@@ -181,7 +181,9 @@ pub fn encode(
     if let Some(adapter) = root_outcome {
         component.custom_section(&wasm_encoder::CustomSection {
             name: "memobits.component.outcome".into(),
-            data: if adapter.standalone {
+            data: if adapter.nested_option {
+                (&b"root-nested-option-v1"[..]).into()
+            } else if adapter.standalone {
                 (&b"root-option-v1"[..]).into()
             } else if adapter.optional {
                 (&b"root-optional-error-v1"[..]).into()
@@ -237,7 +239,13 @@ pub fn encode(
                 component.core_instantiate(None, shim, [("inner", ModuleArg::Instance(imports))]);
             let shim_func =
                 component.core_alias_export(None, shim_instance, "main", ExportKind::Func);
-            let result = if adapter.standalone {
+            let result = if adapter.nested_option {
+                let (inner_option, definition) = component.type_defined(None);
+                definition.option(ComponentValType::Primitive(adapter.success));
+                let (outer_option, definition) = component.type_defined(None);
+                definition.option(ComponentValType::Type(inner_option));
+                outer_option
+            } else if adapter.standalone {
                 let (option, definition) = component.type_defined(None);
                 definition.option(ComponentValType::Primitive(adapter.success));
                 option

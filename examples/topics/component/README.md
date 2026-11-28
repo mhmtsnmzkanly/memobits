@@ -24,10 +24,13 @@ with parameters. Application entries may return `T?` with bool, char, integer
 or float `T`, producing `Some(value)` or `None`, and may return `T ! Error` or `T ?! Error`
 (equivalent to `T? ! Error`) when `T` is bool, char, integer or float, and the error
 is exactly the root `Error` type. The optional form supports `Ok(Some(value))`,
-`Ok(None)` and `Err(error)`; executable facts are in
-[`enums_outcomes.mb`](../../guide/src/enums_outcomes.mb). Nested options, aggregate option payloads, derived errors, Unit
-outcome payloads, library functions with option or outcome signatures, and
-other aggregate signatures remain gated. The CLI console capability
+`Ok(None)` and `Err(error)`. In addition, the application entry shape exactly
+`(i32?)?` is exposed as WIT `option<option<s32>>`, preserving `None`,
+`Some(None)` and `Some(Some(42))` in source, core Wasm and Component execution.
+Executable facts are in [`enums_outcomes.mb`](../../guide/src/enums_outcomes.mb),
+and parity is checked by the CLI tests. Other nested option types, aggregate
+option payloads, derived errors, Unit outcome payloads, library functions with
+option or outcome signatures, and other aggregate signatures remain gated. The CLI console capability
 can also be imported through WIT; see [the host example](../host-capability/README.md). `mb run` and `mb test` continue to use core Wasm.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.

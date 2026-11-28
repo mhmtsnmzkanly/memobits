@@ -36,8 +36,10 @@ test fn optional_sugar() {
 
 // A zero-argument application entry may return `T?` for a primitive T.
 // For the Component setup, see ../topics/component/README.md and use
-// `mb build --component`; the entry is exposed as WIT `option<T>`. Nested
-// options, aggregate payloads and library option exports remain gated.
+// `mb build --component`; a primitive entry option is WIT `option<T>`. The
+// application entry `(i32?)?` is also supported as `option<option<s32>>`;
+// other nested options, aggregate payloads and library option exports remain
+// gated.
 fn component_option_value(present: bool) -> i32? {
     if present { Some(42) } else { None }
 }
@@ -45,6 +47,23 @@ fn component_option_value(present: bool) -> i32? {
 test fn component_option_entry_facts() {
     assert(match component_option_value(true) { Some(value) => value == 42, None => false });
     assert(match component_option_value(false) { Some(_) => false, None => true });
+}
+
+// Only this two-layer application entry shape currently crosses the Component
+// boundary. See the component topic for the CLI setup and source/core/Component
+// parity checks; all three states are kept distinct.
+fn component_nested_option_value(state: u32) -> (i32?)? {
+    match state {
+        0 => None,
+        1 => Some(None),
+        _ => Some(Some(42)),
+    }
+}
+
+test fn component_nested_option_entry_facts() {
+    assert(match component_nested_option_value(0) { None => true, _ => false });
+    assert(match component_nested_option_value(1) { Some(None) => true, _ => false });
+    assert(match component_nested_option_value(2) { Some(Some(value)) => value == 42, _ => false });
 }
 
 // A `string ! E` may be stored in a struct field or a fixed-array element

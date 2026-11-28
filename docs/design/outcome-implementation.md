@@ -9,7 +9,8 @@ Owned `T?`, `T ! E`, and `T ?! E` execute inside Memobits
 functions. `T ?! E` is exactly `T? ! E` (that is, `T? ! E`); there is no
 separate three-state type, and values are built and matched as `Ok(Some(v))`,
 `Ok(None)` and `Err(e)` with nested patterns. Zero-argument application entries
-support `T ! E` and `T ?! E` with primitive success payloads. The full B4 contract is in
+support primitive `T?`, exactly `(i32?)?`, and `T ! E` / `T ?! E` with primitive
+success payloads. The full B4 contract is in
 [decisions.md](decisions.md).
 
 ## Implemented gates
@@ -125,21 +126,26 @@ fn main() -> i32 {
 
 - The supported success payloads are `bool`, `char`, integers through 64 bits,
   and `f32` and `f64`. The application adapter accepts zero-argument
-  `T?`, `T ! E` and `T ?! E` entries, including aliases. Nested `T?`
-  entries, outcomes with aggregate success payloads, other aggregate
-  application signatures, and aggregate library exports get LE900.
-- The internal version 2 adapter exports `main` with two Wasm `i32` results
+  `T?`, exactly `(i32?)?`, `T ! E` and `T ?! E` entries, including aliases
+  where their shapes match the supported forms. Other nested options,
+  outcomes with aggregate success payloads, other aggregate application
+  signatures, and aggregate library exports get LE900.
+- The internal version 3 adapter exports `main` with two Wasm `i32` results
   (address and size) and its backing memory as `__mb_entry_memory_v1`. The
   caller-owned return cell follows the configured guest stack. The guest call
-  retains the full configured stack budget.
+  retains the full configured stack budget. The decoder remains compatible
+  with version 2 metadata.
 - The `memobits.entry` custom section carries a version byte, outcome family,
   success primitive tag, payload offset, optional inner offset (zero for
-  `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell),
+  `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell;
+  for `(i32?)?` the inner scalar offset inside the outer option payload),
   the little-endian result size and declared Error ID. Option tags are 0 for
-  `Some` and 1 for `None`. A bounded UTF-8 error name follows the header;
-  standalone `T?` uses error ID 0 and an empty name. For outcomes, version 2
-  (which replaced the three-state family of version 1 with `T ?! E`) records
-  only the declared `E`. Owning a concrete error through an ancestor type
+  `Some` and 1 for `None`. The nested-option family currently accepts exactly
+  `i32??` with offsets 4/4 and size 12. A bounded UTF-8 error name follows the
+  header; standalone option families use error ID 0 and an empty name. Version
+  2 replaced the three-state family of version 1 with `T ?! E`; version 3 adds
+  the nested-option family. Outcome metadata records only the declared `E`.
+  Owning a concrete error through an ancestor type
   requires a separate conversion feature. The host checks the stored error
   identity against the declared ID before displaying the qualified concrete name and
   `code`.
@@ -147,8 +153,10 @@ fn main() -> i32 {
   control characters in names, and checks the adapter signature, memory,
   returned size, address alignment, bounds, and active variant before
   rendering. Source and standalone artifact runs share the decoder. `Some(v)`,
-  `None`, `Ok(v)`, `Ok(Some(v))`, `Ok(None)` and `Err` are normal returns printed on stdout
-  (`Result: Some(i32(42))`, `Result: None`, `Result: Ok(i32(42))`,
+  `None`, `Some(None)`, `Some(Some(v))`, `Ok(v)`, `Ok(Some(v))`, `Ok(None)`
+  and `Err` are normal returns printed on stdout (`Result: Some(i32(42))`,
+  `Result: None`, `Result: Some(None)`, `Result: Some(Some(i32(42)))`,
+  `Result: Ok(i32(42))`,
   `Result: Ok(Some(bool(true)))`, `Result: Ok(None)`,
   `Result: Err(Error, code=5)`). Guest traps use runtime
   diagnostics. This adapter is private to the current backend and runner.
@@ -182,11 +190,11 @@ live loans, and immutable share handles. Wasm tests exercise transitive
 reborrows, whole ancestor stores on array elements, and invalid IR ancestry.
 Resolver tests cover imported aliases, invalid variants, and
 nested public signature privacy. CLI tests cover cross-module derivation and
-coercion, field privacy, and source and standalone artifact
-execution with a primitive entry result. A counter checks once-only
+coercion, field privacy, and source, core artifact and Component execution of
+the bounded nested option entry. A counter checks once-only
 evaluation of success and failure payloads.
 
-CLI tests also cover every outcome variant, standalone artifact parity,
+CLI tests also cover every outcome variant, standalone and nested-option artifact parity,
 and checked and stack traps during outcome execution. A cross-module regression
 returns a leaf error after whole stores through both its immediate ancestor
 and root shares. It checks the concrete identity, the updated code, and the

@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Status snapshot: 2026-11-26. The Current status section summarizes implemented
+Status snapshot: 2026-11-28. The Current status section summarizes implemented
 milestones and present boundaries. The [roadmap](../roadmap.md) is the
 authoritative restart point, verification record, and list of next work. Dated
 checkpoints in topic documents remain implementation history.
@@ -66,7 +66,7 @@ its crate exists. The Current status section reflects the snapshot above.
 
 ## Current status
 
-### Current implementation status (2026-11-26)
+### Current implementation status (2026-11-28)
 
 The following is the current milestone summary. Detailed historical design
 checkpoints remain in the topic documents linked below; the
@@ -94,9 +94,12 @@ checkpoints remain in the topic documents linked below; the
   `Bytes` is removed; use `array<u8, N>`. Owner transport still has the
   specific restrictions recorded in the roadmap.
 - **Tooling and outside-world boundary.** `mb fmt` is shipped (Stage 5 step 1).
-  The next work is Wasmtime execution parity and Component Model support, then
-  packages and LSP. The current host capability is the single bounded CLI
-  `write_i32` Wasm import; broader host integration and stable ABI are deferred.
+  Wasmtime execution parity and the first Component Model slices are shipped;
+  the application entry `(i32?)?` maps to WIT `option<option<s32>>`. Library
+  option/outcome exports, other nested and aggregate mappings, and broader host
+  integration remain open. Packages and LSP follow in Stage 5. The current host
+  capability is the single bounded CLI `write_i32` Wasm import; a stable ABI is
+  deferred. See the [roadmap](../roadmap.md) for verification and current limits.
 
 The roadmap records the verification counts and exact next steps. Topic documents
 such as [struct implementation](struct-implementation.md), [enum implementation](enum-implementation.md), [Box](box.md), [Wasm backend](wasm-backend.md), and [formatting](formatting.md) provide lower-level implementation detail.
@@ -116,8 +119,9 @@ Owned `T?`, `T ! E`, and `T ?! E` use the enum pipeline
 for construction, internal calls, and `match`. The compiler-known `Error`
 root has a public `code: u32` field. Derived error types inherit fields in
 ancestor-first order and carry a hidden concrete type tag. Zero-argument
-application entries can return `T ! E` or `T ?! E` with primitive success
-payloads. The runtime reports the same outcome in source and artifact runs.
+  application entries can return primitive `T?`, exactly `(i32?)?`, `T ! E`
+  or `T ?! E` with primitive success payloads. The runtime reports the same
+  result in source and artifact runs.
 The [outcome implementation plan](outcome-implementation.md) describes the
 adapter and the function-local `(borrow T)?` slice. Explicit local
 annotations enable construction, consuming local moves and matches with

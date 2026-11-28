@@ -1277,7 +1277,8 @@ fn outcome_entry(
     };
     if !function.signature.parameters.is_empty() {
         return Err(
-            "`T?`, `T ! E` and `T ?! E` application entries must take no parameters".into(),
+            "`T?`, `(i32?)?`, `T ! E` and `T ?! E` application entries must take no parameters"
+                .into(),
         );
     }
 
@@ -1300,30 +1301,56 @@ fn outcome_entry(
         Primitive::Unit => None,
     };
     if outcome == memobits_ir::EntryOutcome::Option {
-        let success = match variants[0].payload.as_slice() {
-            [Type::Primitive(kind)] => scalar(kind),
-            _ => None,
-        }
-        .ok_or(
-            "application entry option requires a primitive payload (bool, char, integer, or float)",
-        )?;
         let layout = &layouts[id.0 as usize];
         let payload_offset =
             layout.enum_layout.as_ref().expect("laid out enum").variants[0].offsets[0];
         let size = layout.size;
+        let (success, family, inner_offset) = match variants[0].payload.as_slice() {
+            [Type::Primitive(kind)] => (
+                scalar(kind).ok_or("application entry option requires a primitive payload (bool, char, integer, or float)")?,
+                entry_abi::Family::Option,
+                0,
+            ),
+            [Type::Enum(inner)] => {
+                let inner_definition = &program.types[inner.0 as usize];
+                let TypeDefKind::Enum { variants: inner_variants } = &inner_definition.kind else {
+                    return Err("nested application entry option must be exactly `(i32?)?`".into());
+                };
+                let supported = inner_definition.entry_outcome == Some(memobits_ir::EntryOutcome::Option)
+                    && inner_definition.error_ancestry.is_none()
+                    && matches!(inner_variants.as_slice(), [some, none]
+                        if some.name == "Some"
+                            && some.payload == [Type::Primitive(Primitive::I32)]
+                            && none.name == "None"
+                            && none.payload.is_empty());
+                if !supported {
+                    return Err("nested application entry option currently supports exactly `(i32?)?`".into());
+                }
+                let inner_offset = layouts[inner.0 as usize]
+                    .enum_layout
+                    .as_ref()
+                    .expect("laid out inner option")
+                    .variants[0]
+                    .offsets[0];
+                (entry_abi::Scalar::I32, entry_abi::Family::NestedI32Option, inner_offset)
+            }
+            _ => return Err("application entry option requires a primitive payload or exactly `(i32?)?`".into()),
+        };
         let metadata = entry_abi::Metadata {
-            family: entry_abi::Family::Option,
+            family,
             success,
             payload_offset: payload_offset
                 .try_into()
                 .map_err(|_| "invalid entry payload offset")?,
-            inner_offset: 0,
+            inner_offset: inner_offset
+                .try_into()
+                .map_err(|_| "invalid nested entry option payload offset")?,
             size,
             error_id: 0,
             error_name: "",
         }
         .encode()
-        .ok_or("application entry option does not fit the version 2 metadata format")?;
+        .ok_or("application entry option does not fit the entry metadata format")?;
         let address = static_layout.reserve(size).map_err(|error| match error {
             LayoutError::AddressOverflow => "application entry result exceeds the 32-bit memory",
             LayoutError::PageLimit => "application entry result exceeds the supported memory size",

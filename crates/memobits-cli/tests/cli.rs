@@ -11162,6 +11162,72 @@ fn component_standalone_options_match_source_and_core() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_nested_i32_options_match_source_core_and_component() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='component-nested-option'\nentry='main::main'\n",
+    );
+    for (source, expected) in [
+        ("fn main() -> (i32?)? { None }", "Result: None\n"),
+        (
+            "fn main() -> (i32?)? { Some(None) }",
+            "Result: Some(None)\n",
+        ),
+        (
+            "fn main() -> (i32?)? { Some(Some(42)) }",
+            "Result: Some(Some(i32(42)))\n",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let source_run = f.run(&["run"]);
+        for args in [
+            &["build", "--output", "nested-core.wasm"][..],
+            &["build", "--component", "--output", "nested-component.wasm"][..],
+        ] {
+            let build = f.run(args);
+            assert!(build.status.success(), "{source}: {build:?}");
+        }
+        let bytes = fs::read(f.0.join("nested-component.wasm")).unwrap();
+        let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+            wit_parser::decoding::decode(&bytes).unwrap()
+        else {
+            panic!("expected component")
+        };
+        let main = resolve.worlds[world]
+            .exports
+            .values()
+            .find_map(|item| match item {
+                wit_parser::WorldItem::Function(f) if f.name == "main" => Some(f),
+                _ => None,
+            })
+            .unwrap();
+        let Some(wit_parser::Type::Id(outer_id)) = main.result else {
+            panic!("expected outer option result")
+        };
+        let wit_parser::TypeDefKind::Option(wit_parser::Type::Id(inner_id)) =
+            resolve.types[outer_id].kind
+        else {
+            panic!("expected nested WIT option")
+        };
+        assert!(matches!(
+            resolve.types[inner_id].kind,
+            wit_parser::TypeDefKind::Option(wit_parser::Type::S32)
+        ));
+
+        let core = f.run(&["run", "nested-core.wasm"]);
+        let core_exec = f.run(&["exec", "nested-core.wasm"]);
+        let component = f.run(&["exec", "nested-component.wasm"]);
+        for output in [&source_run, &core, &core_exec, &component] {
+            assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
+            assert_eq!(output.stdout, expected.as_bytes(), "{source}: {output:?}");
+            assert!(output.stderr.is_empty(), "{source}: {output:?}");
+        }
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn component_root_outcomes_match_source_and_core() {
     let f = Fixture::new();
     f.write(
@@ -11587,7 +11653,8 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
     for source in [
         "type Pretend [Some(i32), None] fn main() -> Pretend { Pretend::Some(7) }",
         "type Pretend [Some(i32), None] fn main() -> Pretend ! Error { Ok(Pretend::Some(7)) }",
-        "fn main() -> (i32?)? { Some(Some(7)) }",
+        "fn main() -> (i64?)? { Some(Some(7)) }",
+        "fn main() -> ((i32?)?)? { Some(Some(Some(7))) }",
         "fn main() -> array<i32, 1>? { Some([7]) }",
     ] {
         f.write("src/main.mb", source);

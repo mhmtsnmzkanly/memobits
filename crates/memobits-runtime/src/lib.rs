@@ -83,6 +83,8 @@ pub enum RunValue {
     Outcome(EntryOutcome),
     /// A standalone primitive optional application entry.
     Option(Option<EntrySuccess>),
+    /// The supported `(i32?)?` application entry.
+    NestedOption(Option<Option<EntrySuccess>>),
 }
 
 /// An error while validating, instantiating, or calling a module.

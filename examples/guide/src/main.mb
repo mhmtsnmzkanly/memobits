@@ -7,8 +7,9 @@
 // For an import-free scalar component, see ../topics/component/README.md:
 // `mb build --component` produces an application component for `mb exec`;
 // `--lib --component` exposes selected scalar library functions. This guide's
-// `i32 ! Error` entry also supports components; primitive `T?` and
-// `bool ?! Error` are supported for application entries too. Derived errors and Unit outcome payloads
+// `i32 ! Error` entry also supports components; primitive `T?`, exactly
+// `(i32?)?`, and `bool ?! Error` are supported application results too.
+// Deeper or other nested options, derived errors and Unit outcome payloads
 // remain gated. The console host
 // import is supported via WIT; see ../topics/host-capability/README.md.
 //
@@ -63,9 +64,9 @@ use text::byte_length;
 //   forwarding are limited to the examples above; generic nominal structs are
 //   demonstrated above.
 
-// A zero-argument application entry can return primitive `T?`, `T ! E`,
-// or `T ?! E` with a primitive success payload. Both runners show the variant and typed value
-// or the concrete error type and code.
+// A zero-argument application entry can return primitive `T?`, exactly
+// `(i32?)?`, `T ! E`, or `T ?! E` with a primitive success payload. Both
+// runners show the variant and typed value or the concrete error type and code.
 //
 // This main combines three guide features: a fixed array summed through a
 // borrow (collections), the UTF-8 byte length of a string (text), and the

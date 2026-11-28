@@ -1,7 +1,7 @@
 # Remaining work and priorities
 
 This document is a planning guide for contributors who are new to Memobits. It
-summarizes the work remaining after commit `35d4646` and suggests an order. It
+summarizes current remaining work and suggests an order. It
 is not a release schedule or a promise that every open idea will be implemented.
 The [roadmap](roadmap.md) records project status, the
 [feature inventory](design/feature-inventory.md) describes individual features
@@ -16,11 +16,11 @@ The project can also build experimental WebAssembly Components, whose public
 interfaces use WIT (WebAssembly Interface Types).
 
 The current Component implementation supports scalar application and library
-functions. Application entries can also return primitive `T?`, `T ! Error`,
-and `T ?! Error` values, with the exact built-in root `Error` for the two
-result forms. The CLI console capability is available as a WIT import. These
-slices do not establish a stable external ABI or complete the broader Component
-Model work.
+functions. Application entries can also return primitive `T?`, exactly
+`(i32?)?`, `T ! Error`, and `T ?! Error` values, with the exact built-in root
+`Error` for the two result forms. The CLI console capability is available as a
+WIT import. These slices do not establish a stable external ABI or complete the
+broader Component Model work.
 
 ## How to read the estimates
 
@@ -38,23 +38,10 @@ the ranges to produce a delivery date: work overlaps, can be split or run in
 parallel, and may change after design. Estimates for ownership, packaging, and
 LSP are especially uncertain.
 
-## Next task
-
-Add support for exactly the two-layer `(i32?)?` result of an application entry.
-The Component export must have WIT result type `option<option<s32>>`. Source,
-core Wasm, and Component execution must each preserve all three distinct
-values: `None`, `Some(None)`, and `Some(Some(42))`. Compare their observable
-results in tests, including successful exit status and empty stderr.
-
-This task does not include library returns, other primitive types, deeper option
-nesting, or other composed results. Those are separate follow-on work. Continue
-to reject unsupported forms clearly rather than emitting a lossy interface.
-
 ## Prioritized work
 
 | Priority | Work | Purpose and benefit | Estimate | Dependencies and risks |
 | --- | --- | --- | --- | --- |
-| P1 | Two-layer `(i32?)?` application entry | Preserve `None`, `Some(None)`, and `Some(Some(42))` across source, core Wasm, and Component execution. See [Next task](#next-task) for the exact boundary. | 3–6 days | The two layers need correct WIT tags, alignment, and parity tests. Other nested types and composed results are separate follow-on work. |
 | P1 | Library option and outcome exports | Let explicitly exported library functions return supported `T?`, `T ! Error`, and `T ?! Error` values to other hosts. | 5–10 days | Unlike the application entry, library exports may have parameters and multiple functions. Export naming, canonical adapters, and unsupported signatures need tests. |
 | P1 | Component boundary hardening | Close gaps in WIT name and collision handling, independent type validation, diagnostics, traps, fuel, determinism, and failure atomicity. This makes later mappings safer to build on. | 3–7 days | Some checks already exist; audit coverage first. This does not by itself make the external ABI stable. |
 | P2 | WIT `string` mapping | Exchange text across Component boundaries and support more useful host interactions. | 8–15 days | Requires UTF-8 validation, canonical allocation and transfer, post-return cleanup, and tests for leaks, invalid input, and repeated calls. |
@@ -69,9 +56,9 @@ to reject unsupported forms clearly rather than emitting a lossy interface.
 
 ## Suggested sequence
 
-1. Implement the [next task](#next-task), then address library results, other
-   composed values, and the boundary checks required by those changes as
-   separate slices.
+1. Add library option and outcome exports and harden the Component boundary in
+   separately reviewable slices. Keep other nested forms outside the boundary
+   until their WIT tags, layouts and parity tests are specified.
 2. Agree on memory ownership and cleanup for external values. Implement `string`
    first, then lists and other aggregates as separate changes.
 3. Settle package identity and local linking, then implement local dependencies.

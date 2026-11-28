@@ -69,6 +69,7 @@ pub fn run(
         value != b"root-error-v1"
             && value != b"root-optional-error-v1"
             && value != b"root-option-v1"
+            && value != b"root-nested-option-v1"
     }) {
         return Err(entry::invalid(
             "invalid or unsupported component outcome metadata",
@@ -77,6 +78,9 @@ pub fn run(
     let optional_outcome = marker == Some(&b"root-optional-error-v1"[..]);
     let root_option = marker == Some(&b"root-option-v1"[..])
         && matches!(results.as_slice(), [Type::Option(option)] if scalar(&option.ty()));
+    let root_nested_option = marker == Some(&b"root-nested-option-v1"[..])
+        && matches!(results.as_slice(), [Type::Option(outer)]
+            if matches!(outer.ty(), Type::Option(ref inner) if matches!(inner.ty(), Type::S32)));
     let root_outcome = match results.as_slice() {
         [Type::Result(result)] if marker.is_some() && marker != Some(&b"root-option-v1"[..]) => {
             (if optional_outcome {
@@ -93,8 +97,14 @@ pub fn run(
             "component option metadata does not match its result",
         ));
     }
+    if marker == Some(&b"root-nested-option-v1"[..]) && !root_nested_option {
+        return Err(entry::invalid(
+            "component nested option metadata does not match its result",
+        ));
+    }
     if !root_outcome
         && !root_option
+        && !root_nested_option
         && !matches!(
             results.as_slice(),
             [] | [Type::Bool
@@ -175,6 +185,16 @@ pub fn run(
         Some(Val::Option(value)) if root_option => {
             RunValue::Option(value.map(|v| component_success(*v)).transpose()?)
         }
+        Some(Val::Option(value)) if root_nested_option => {
+            let nested = match value {
+                None => None,
+                Some(inner) => match *inner {
+                    Val::Option(value) => Some(value.map(|v| component_success(*v)).transpose()?),
+                    _ => return Err(entry::invalid("invalid inner component option")),
+                },
+            };
+            RunValue::NestedOption(nested)
+        }
         Some(Val::Result(Ok(Some(value)))) if root_outcome => {
             let outcome = if optional_outcome {
                 match *value {
@@ -202,7 +222,7 @@ pub fn run(
                 code: *code,
             }))
         }
-        _ if root_outcome || root_option => {
+        _ if root_outcome || root_option || root_nested_option => {
             return Err(entry::invalid("invalid component outcome"))
         }
         _ => unreachable!("validated scalar component result"),

@@ -1936,7 +1936,7 @@ R1 owning overwrite and the H3 generics step).
 
 ## Execution engines and the Component Model (2026-11-26, user decision)
 
-> Implementation status: S5-2a is complete. S5-2b and S5-2c have shipped first slices; other aggregate mappings and additional host capabilities remain future work. See the [roadmap](../roadmap.md) for current limits.
+> Implementation status: S5-2a is complete. S5-2b and S5-2c have shipped first slices, including application `(i32?)?` as WIT `option<option<s32>>`; other nested and aggregate mappings and additional host capabilities remain future work. See the [roadmap](../roadmap.md) for current limits.
 
 - Two engines are used, selected by command rather than by a flag:
   - `mb run` and `mb test` use **wasmi** (interpreter: instant start, fuel
@@ -1949,7 +1949,7 @@ R1 owning overwrite and the H3 generics step).
   `mb exec`. wasmtime is built behind a
   Cargo feature that is enabled by default for `mb`.
 - The Component Model is the external ABI direction: supported exported
-  signatures map scalar types, primitive application options and selected error outcomes; the broader mapping
+  signatures map scalar types, primitive application options, exactly `(i32?)?`, and selected error outcomes; the broader mapping
   plan includes `string`→`string`, `List<T>`→`list<T>`, `T?`→`option<T>`,
   `T ! E`→`result<T, E>`, structs→`record`, enums→`variant`, tuples→`tuple`,
   with names in kebab-case. This broader mapping is not fully implemented.
@@ -1957,7 +1957,7 @@ R1 owning overwrite and the H3 generics step).
   host capabilities mapped from `[host] profile` remain future work.
 - Original planned order and current status: (1) `mb exec` with wasmtime and
   engine parity tests — complete; (2) WIT type mapping and
-  `mb build --component` — partial, with scalar components, primitive application options and a limited
+  `mb build --component` — partial, with scalar components, primitive application options, the bounded nested i32 option and a limited
   application outcome slice shipped; (3) host capabilities as WIT imports —
   partial, with the CLI console import shipped. Other aggregate mappings, derived
   errors, Unit outcome payloads, library option and outcome exports and additional

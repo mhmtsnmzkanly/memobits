@@ -31,9 +31,10 @@ cargo run -p memobits-cli -- run examples/topics/numeric/target/memobits/app.was
 
 Source and artifact execution use the same Wasm runtime. Standalone scalar
 artifacts display raw Wasm numeric types. Application entries returning
-`T ! E` or `T ?! E` with a primitive success payload display the same
-variant, typed payload, or concrete error in both modes. This uses a private
-Wasm adapter for `main`. Function-local `(borrow T)?` supports explicit
+primitive `T?`, the bounded nested option `(i32?)?`, or `T ! E` / `T ?! E`
+with a primitive success payload display the same variant, typed payload, or
+concrete error in both modes. This uses a private Wasm adapter for `main`.
+Function-local `(borrow T)?` supports explicit
 construction, local moves and consuming matches. See the [outcome implementation notes](docs/design/outcome-implementation.md).
 
 Inspection commands:
@@ -115,7 +116,7 @@ cargo run -p memobits-cli -- exec examples/guide/target/memobits/app.wasm
 
 `mb run` and `mb test` use Wasmi. `mb exec` accepts core Wasm artifacts,
 scalar/Unit components and application components returning primitive `T?`,
-`T ! Error` or `T ?! Error` (equivalently, `T? ! Error`) for bool, char,
+exactly `(i32?)?`, `T ! Error` or `T ?! Error` (equivalently, `T? ! Error`) for bool, char,
 integer or float `T`; result forms require the exact root `Error` type. It accepts
 `--entry`, `--project`, and the same fuel options as artifact `run`. Build the
 CLI with `--no-default-features` to omit Wasmtime and `mb exec`. Component

@@ -91,6 +91,16 @@ pub(crate) fn decode(
         )?))),
         (Family::Option, 1) => Ok(RunValue::Option(None)),
         (Family::Option, _) => Err(invalid("unknown optional tag")),
+        (Family::NestedI32Option, 0) => match payload[0] {
+            0 => Ok(RunValue::NestedOption(Some(Some(read_success(
+                metadata.success,
+                &payload[usize::from(metadata.inner_offset)..],
+            )?)))),
+            1 => Ok(RunValue::NestedOption(Some(None))),
+            _ => Err(invalid("unknown nested optional tag")),
+        },
+        (Family::NestedI32Option, 1) => Ok(RunValue::NestedOption(None)),
+        (Family::NestedI32Option, _) => Err(invalid("unknown optional tag")),
         (Family::Result, 0) => Ok(RunValue::Outcome(EntryOutcome::Ok(read_success(
             metadata.success,
             payload,
@@ -171,7 +181,12 @@ mod tests {
         .unwrap()
     }
 
-    fn guest(address: u32, size: u32, result: [u8; 12], export_memory: bool) -> Vec<u8> {
+    fn guest<const N: usize>(
+        address: u32,
+        size: u32,
+        result: [u8; N],
+        export_memory: bool,
+    ) -> Vec<u8> {
         let mut module = Module::new();
         let mut types = TypeSection::new();
         types.ty().function([], [ValType::I32, ValType::I32]);
@@ -248,6 +263,14 @@ mod tests {
                 EntrySuccess::Bool(false)
             )))
         );
+        let mut version_two = valid.clone();
+        version_two[0] = 2;
+        assert_eq!(
+            run(&attach(&version_two), ENTRY_EXPORT),
+            Ok(crate::RunValue::Outcome(EntryOutcome::Ok(
+                EntrySuccess::Bool(false)
+            )))
+        );
         assert!(matches!(
             run(&module, ENTRY_EXPORT),
             Err(RunError::Signature(_))
@@ -260,8 +283,8 @@ mod tests {
 
         let mut bad = vec![valid[..9].to_vec(), vec![0; 8192]];
         for (index, value) in [
-            (0, 1),
-            (0, 3),
+            (0, 0),
+            (0, 4),
             (1, 9),
             (2, 0),
             (3, 3),
@@ -401,6 +424,66 @@ mod tests {
     }
 
     #[test]
+    fn validates_nested_i32_option_tags_and_decodes_all_three_values() {
+        let metadata = Metadata {
+            family: Family::NestedI32Option,
+            success: Scalar::I32,
+            payload_offset: 4,
+            inner_offset: 4,
+            size: 12,
+            error_id: 0,
+            error_name: "",
+        }
+        .encode()
+        .unwrap();
+        let run_guest = |result: [u8; 12]| {
+            let bytes = with_custom_section(&guest(16, 12, result, true), SECTION, &metadata);
+            let expected = run(&bytes, ENTRY_EXPORT);
+            #[cfg(feature = "wasmtime")]
+            assert_eq!(
+                crate::exec_with_capabilities(
+                    &bytes,
+                    ENTRY_EXPORT,
+                    &crate::RunOptions::default(),
+                    &[]
+                ),
+                expected
+            );
+            expected
+        };
+        let mut outer_none = [0; 12];
+        outer_none[0] = 1;
+        assert_eq!(run_guest(outer_none), Ok(RunValue::NestedOption(None)));
+
+        let mut inner_none = [0; 12];
+        inner_none[4] = 1;
+        assert_eq!(
+            run_guest(inner_none),
+            Ok(RunValue::NestedOption(Some(None)))
+        );
+
+        let mut some_value = [0; 12];
+        some_value[8..12].copy_from_slice(&42_i32.to_le_bytes());
+        assert_eq!(
+            run_guest(some_value),
+            Ok(RunValue::NestedOption(Some(Some(EntrySuccess::I32(42)))))
+        );
+
+        let mut invalid_outer = [0; 12];
+        invalid_outer[0] = 2;
+        assert_eq!(
+            run_guest(invalid_outer),
+            Err(invalid("unknown optional tag"))
+        );
+        let mut invalid_inner = [0; 12];
+        invalid_inner[4] = 2;
+        assert_eq!(
+            run_guest(invalid_inner),
+            Err(invalid("unknown nested optional tag"))
+        );
+    }
+
+    #[test]
     fn validates_char_outcome_payloads() {
         for (family, inner) in [(Family::Result, 0), (Family::OptionalResult, 4)] {
             let metadata = Metadata {
@@ -430,7 +513,7 @@ mod tests {
                     Some(value) => Ok(crate::RunValue::Outcome(match family {
                         Family::Result => EntryOutcome::Ok(EntrySuccess::Char(value)),
                         Family::OptionalResult => EntryOutcome::OkSome(EntrySuccess::Char(value)),
-                        Family::Option => unreachable!(),
+                        Family::Option | Family::NestedI32Option => unreachable!(),
                     })),
                     None => Err(invalid("invalid char success payload")),
                 };

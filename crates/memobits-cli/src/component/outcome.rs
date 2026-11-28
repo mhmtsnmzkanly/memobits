@@ -10,6 +10,7 @@ pub(super) struct Adapter {
     pub success: wasm_encoder::PrimitiveValType,
     pub optional: bool,
     pub standalone: bool,
+    pub nested_option: bool,
     pub module: Vec<u8>,
 }
 
@@ -47,9 +48,11 @@ pub(super) fn prepare(
     let data = memobits_runtime::custom_section(core, memobits_entry_abi::SECTION)
         .ok_or("missing outcome metadata")?;
     let meta = Metadata::decode(data).ok_or("invalid outcome metadata")?;
-    if standalone != (meta.family == Family::Option) {
+    let metadata_option = matches!(meta.family, Family::Option | Family::NestedI32Option);
+    if standalone != metadata_option {
         return Err("incompatible component option metadata".into());
     }
+    let nested_option = meta.family == Family::NestedI32Option;
     if !standalone && meta.error_name != "Error" {
         return Err("component outcomes currently require the exact root Error type".into());
     }
@@ -129,7 +132,7 @@ pub(super) fn prepare(
     body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
     body.instruction(&Instruction::Unreachable);
     body.instruction(&Instruction::End);
-    if standalone {
+    if standalone && !nested_option {
         let tag = MemArg {
             offset: 0,
             align: 0,
@@ -142,6 +145,48 @@ pub(super) fn prepare(
         body.instruction(&Instruction::I32Const(1));
         body.instruction(&Instruction::I32Xor);
         body.instruction(&Instruction::I32Store8(tag));
+    } else if nested_option {
+        let outer_tag = MemArg {
+            offset: 0,
+            align: 0,
+            target: wasm_encoder::MemArgTarget::Memory(0),
+            ordering: None,
+        };
+        let inner_tag = MemArg {
+            offset: u64::from(meta.payload_offset),
+            align: 0,
+            target: wasm_encoder::MemArgTarget::Memory(0),
+            ordering: None,
+        };
+        // Validate and reverse the inner tag only when the outer option is Some.
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::I32Load8U(outer_tag));
+        body.instruction(&Instruction::I32Eqz);
+        body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::I32Load8U(inner_tag));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32GtU);
+        body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        body.instruction(&Instruction::Unreachable);
+        body.instruction(&Instruction::End);
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::I32Load8U(inner_tag));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Xor);
+        body.instruction(&Instruction::I32Store8(inner_tag));
+        body.instruction(&Instruction::End);
+        // Both internal option tags use Some=0, None=1; canonical WIT uses
+        // None=0, Some=1, so reverse the outer tag after the inner one.
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::I32Load8U(outer_tag));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Xor);
+        body.instruction(&Instruction::I32Store8(outer_tag));
+    } else if standalone {
+        unreachable!("standalone option handled above");
     } else {
         body.instruction(&Instruction::LocalGet(0));
         body.instruction(&Instruction::I32Load8U(MemArg {
@@ -222,6 +267,7 @@ pub(super) fn prepare(
         success,
         optional,
         standalone,
+        nested_option,
         module: module.finish(),
     }))
 }
