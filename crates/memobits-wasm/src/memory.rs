@@ -45,6 +45,23 @@ impl StaticLayout {
         Ok(start)
     }
 
+    pub(super) fn reserve_aligned(
+        &mut self,
+        bytes: u32,
+        alignment: u32,
+    ) -> Result<u32, LayoutError> {
+        let mut candidate = *self;
+        let aligned = candidate
+            .end
+            .checked_add(alignment - 1)
+            .ok_or(LayoutError::AddressOverflow)?
+            & !(alignment - 1);
+        candidate.reserve(aligned - candidate.end)?;
+        let address = candidate.reserve(bytes)?;
+        *self = candidate;
+        Ok(address)
+    }
+
     pub(super) fn end(self) -> u32 {
         self.end
     }

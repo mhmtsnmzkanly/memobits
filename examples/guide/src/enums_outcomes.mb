@@ -38,8 +38,8 @@ test fn optional_sugar() {
 // For the Component setup, see ../topics/component/README.md and use
 // `mb build --component`; a primitive entry option is WIT `option<T>`. The
 // application entry `(i32?)?` is also supported as `option<option<s32>>`;
-// other nested options, aggregate payloads and library option exports remain
-// gated.
+// other nested options and aggregate payloads remain gated. Library option
+// and outcome exports with owned scalar parameters are checked below.
 fn component_option_value(present: bool) -> i32? {
     if present { Some(42) } else { None }
 }
@@ -245,6 +245,45 @@ test fn component_char_outcome_facts() {
     assert(match component_char_result() { Ok(value) => value == 'é', Err(_) => false });
     assert(match component_optional_char(true) { Ok(Some(value)) => value == '🦀', _ => false });
     assert(match component_optional_char(false) { Ok(None) => true, _ => false });
+}
+
+// Component library exports can use these primitive result shapes with up to
+// 16 owned scalar parameters; outcomes require exact root Error. See
+// ../topics/component/README.md for the manifest
+// export setup; `mb exec` can select only zero-argument exports, so an external
+// Component host must pass arguments to call the parameterized examples.
+fn library_option(value: i32) -> i32? {
+    if value >= 0 { Some(value) } else { None }
+}
+
+fn library_result(value: i32) -> i32 ! Error {
+    if value >= 0 { Ok(value) } else { Err(Error { code: 17 }) }
+}
+
+fn library_optional_result(value: i32) -> i32 ?! Error {
+    if value > 0 {
+        Ok(Some(value))
+    } else if value == 0 {
+        Ok(None)
+    } else {
+        Err(Error { code: 23 })
+    }
+}
+
+test fn component_library_option_facts() {
+    assert(match library_option(42) { Some(value) => value == 42, None => false });
+    assert(match library_option(-1) { None => true, Some(_) => false });
+}
+
+test fn component_library_result_facts() {
+    assert(match library_result(42) { Ok(value) => value == 42, Err(_) => false });
+    assert(match library_result(-1) { Err(error) => error.code == 17, Ok(_) => false });
+}
+
+test fn component_library_optional_result_facts() {
+    assert(match library_optional_result(1) { Ok(Some(value)) => value == 1, _ => false });
+    assert(match library_optional_result(0) { Ok(None) => true, _ => false });
+    assert(match library_optional_result(-1) { Err(error) => error.code == 23, _ => false });
 }
 
 // Owned outcomes and nominal errors.

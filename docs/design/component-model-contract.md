@@ -38,8 +38,8 @@ implementation slice.
 | Unit function result | No WIT result | Unit parameters or stored Unit values require an explicit representation decision; reject them initially. |
 | `string` | `string` | UTF-8 value with canonical ABI validation and transfer; enable only after allocation and cleanup rules are tested. |
 | `List<T>` | `list<T>` | Element mapping must itself be supported; enable only after ownership and allocation tests. |
-| `T?` | `option<T>` | Application results support bool, char, integer and float `T` and preserve `Some`/`None`. The exact application result `(i32?)?` additionally maps to `option<option<s32>>` and preserves all three states. Other nested options, aggregate payloads and library exports remain gated. Internal tags and payloads are converted to the canonical ABI. |
-| `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application outcomes with bool, char, integer or float `T` and exact root `Error` are supported. Derived errors, other payloads and library outcomes remain gated. Returned `Err` is not a trap. |
+| `T?` | `option<T>` | Application results and explicitly exported library results support bool, char, integer and float `T` and preserve `Some`/`None`. Library parameters may be owned scalar values. The exact application result `(i32?)?` additionally maps to `option<option<s32>>` and preserves all three states. Other nested options and aggregate payloads remain gated. Internal tags and payloads are converted to the canonical ABI. |
+| `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application results and explicitly exported library results support bool, char, integer or float `T` and exact root `Error`. Library parameters may be owned scalar values. Derived errors and other payloads remain gated. Returned `Err` is not a trap. |
 | Tuple | `tuple<...>` | Preserve element order. Source tuple labels do not create WIT fields. |
 | Struct or structural record | Named WIT `record` | Preserve fields and mapped names. Open only for externally visible fields and types with an agreed identity and complete conversion. |
 | Enum | Named WIT `variant` | Preserve case order, case names and payloads; do not infer a host ABI from internal discriminants. |
@@ -78,9 +78,14 @@ an unsupported command must produce a clear error before guest execution.
 
 For libraries, the existing manifest export table selects functions; public
 visibility alone does not add exports. Scalar owned parameters and scalar or
-Unit results are supported, with deterministic WIT names and ordering. A host
-can call parameterized exports; `mb exec` currently calls zero-argument exports
-only. Type exports and unsupported signatures remain gated. Application and library selection, export aliases, visibility,
+Unit results are supported, as are scalar owned parameters with primitive
+`T?`, `T ! Error`, or `T ?! Error` results. The optional payload and outcome
+success payload must be bool, char, integer, or float; outcomes require exact
+root `Error`. Deterministic WIT names and ordering apply. A host can call
+parameterized exports with up to 16 scalar parameters; larger flat signatures
+are rejected because indirect canonical parameter lowering is not implemented.
+`mb exec` currently calls zero-argument exports only.
+Type exports and unsupported signatures remain gated. Application and library selection, export aliases, visibility,
 and failure atomicity must continue to follow the existing artifact contract.
 The world name and package above are illustrative: the component currently
 contains an inspectable function type but does not encode a named WIT package
@@ -135,17 +140,17 @@ must not be resumed under the current CLI lifecycle. Do not translate lexical
 `borrow` or `share` to component resource handles without a separate lifetime,
 identity, mutation and reentrancy contract.
 
-For the outcome boundary, bool, char, integer or float successes and the exact
-built-in root `Error` are accepted for both result forms. The optional form
+For application and library outcome boundaries, bool, char, integer or float
+successes and the exact built-in root `Error` are accepted for both result forms.
+Library functions can also take owned scalar parameters. The optional form
 preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`. Unit successes remain gated. The root error is exposed in the `types` interface as a named `error` record
 with one `code: u32` field. The WIT result is `result<T, error>` or
 `result<option<T>, error>` for supported primitive `T`. The adapter checks the private concrete identity before removing
 that internal word and presenting the code; it rejects a mismatched identity.
 It uses the canonical result layout and does not allocate. Repeated calls
-repopulate the private return cell before it is lifted. Derived errors and
-outcome exports from libraries remain gated: their full fields,
-dynamic identity and stable external names need a separate contract. Do not
-reduce arbitrary derived errors to a code or string.
+repopulate the private return cell before it is lifted. Derived errors remain
+gated: their full fields, dynamic identity and stable external names need a
+separate contract. Do not reduce arbitrary derived errors to a code or string.
 
 ## Imports, acceptance and implementation sequence
 

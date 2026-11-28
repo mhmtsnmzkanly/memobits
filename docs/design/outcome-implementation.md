@@ -176,6 +176,30 @@ fn main() -> i32 {
    Ancestor reference coercion is currently limited to direct internal call
    arguments. `message: string` depends on string support.
 
+## Library outcome exports
+
+The application entry adapter above remains specific to zero-argument
+`main`. An explicitly selected manifest library export may take owned scalar
+parameters and return primitive `T?`, `T ! Error` or `T ?! Error`. Optional
+and success payloads support bool, char, integer and float types. Outcome
+errors must be the exact root `Error`; derived errors, Unit outcomes, aggregate
+payloads and reference parameters are not part of this slice. `T ?! Error`
+preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`.
+
+For core Wasm, each outcome export has a private two-word `(ptr, size)` wrapper
+result and exact manifest-alias metadata in `memobits.library.exports`. Each
+export has its own 16-byte-aligned result cell. Its next call reuses that cell,
+so a host must copy the result or finish reading it before calling the same
+export again. The alias metadata keeps distinct exports' result layouts and
+outcome families separate.
+
+The Component boundary converts these values to canonical WIT `option<T>`,
+`result<T, error>` or `result<option<T>, error>` as appropriate. It accepts at
+most 16 scalar parameters because indirect canonical parameter lowering is
+not yet implemented. See the [Component Model contract](component-model-contract.md)
+and the [runnable component example](../../examples/topics/component/README.md)
+for export selection and the CLI's zero-argument invocation limit.
+
 ## Acceptance evidence
 
 Analysis tests cover alias interning, nested outcomes, inference and arity

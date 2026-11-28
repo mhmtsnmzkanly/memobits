@@ -2478,7 +2478,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
         (
             r#"pub fn main() -> string ! Error { Ok("é") }"#,
             &["build", "--lib"][..],
-            "exported signatures cannot return enums",
+            "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
@@ -2488,7 +2488,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
         (
             r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
             &["build", "--lib"][..],
-            "exported signatures cannot return enums",
+            "primitive success payload",
         ),
         (
             r#"pub fn main() -> string ! Utf8Error { let input: array<u8, 1> = [65]; input.to_utf8_string(1) }"#,
@@ -7228,7 +7228,7 @@ fn outcome_entry_stack_overflow_is_a_trap() {
 }
 
 #[test]
-fn outcome_entries_gate_aggregate_successes_parameters_and_library_exports() {
+fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
     let f = Fixture::new();
     f.write(
         "project.toml",
@@ -7254,7 +7254,7 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_library_exports() {
     }
     f.write(
         "src/main.mb",
-        "pub fn work() -> i32 ! Error { Ok(7) } fn main() {}",
+        "pub type Lookalike [ Ok(i32), Err(Error) ] pub fn work() -> Lookalike { Lookalike::Ok(7) } fn main() {}",
     );
     let message = err(f.run(&["build", "--lib"]), "LE900");
     assert!(message.contains("cannot return enums"), "{message}");
@@ -11005,6 +11005,313 @@ fn scalar_library_component_exports_selected_functions_with_wit_names() {
     let rejected = f.run(&["exec", "library.wasm", "--entry", "add-numbers"]);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("takes parameters"));
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_outcomes_preserve_export_names_arguments_and_values() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new();
+    let manifest = "[package]\nname='library-outcomes'\nentry='main::main'\n";
+    let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nthe_scalar='main::scalar'\n";
+    let functions = r#"
+        pub fn maybe(input_value: i64, present: bool) -> i64? {
+            if present { Some(input_value) } else { None }
+        }
+        pub fn checked(fail: bool) -> i32 ! Error {
+            if fail { Err(Error { code: 4294967295 }) } else { Ok(42) }
+        }
+        pub fn optional(state: i32, value: f64) -> f64 ?! Error {
+            if state == 0 { Ok(None) } else if state == 1 { Ok(Some(value)) }
+            else { Err(Error { code: 7 }) }
+        }
+        pub fn scalar() -> i32 { 19 }
+    "#;
+    let cases = [
+        (
+            "some",
+            "i64?",
+            "maybe(4294967297, true)",
+            "Some(i64(4294967297))",
+        ),
+        ("none", "i64?", "maybe(0, false)", "None"),
+        ("success", "i32 ! Error", "checked(false)", "Ok(i32(42))"),
+        (
+            "failure",
+            "i32 ! Error",
+            "checked(true)",
+            "Err(Error, code=4294967295)",
+        ),
+        (
+            "present",
+            "f64 ?! Error",
+            "optional(1, 2.5)",
+            "Ok(Some(f64(2.5)))",
+        ),
+        ("absent", "f64 ?! Error", "optional(0, 0.0)", "Ok(None)"),
+        (
+            "failed",
+            "f64 ?! Error",
+            "optional(2, 0.0)",
+            "Err(Error, code=7)",
+        ),
+    ];
+    let mut manifest = format!("{manifest}{exports}");
+    let mut library = functions.to_owned();
+    for (name, ty, call, expected) in cases {
+        manifest.push_str(&format!("{name}='main::{name}'\n"));
+        library.push_str(&format!("pub fn {name}() -> {ty} {{ {call} }}\n"));
+        f.write("project.toml", &manifest);
+        f.write(
+            "src/main.mb",
+            &format!("{library}fn main() -> {ty} {{ {call} }}"),
+        );
+        let source = f.run(&["run"]);
+        assert!(source.status.success(), "{name}: {source:?}");
+        assert_eq!(
+            source.stdout,
+            format!("Result: {expected}\n").as_bytes(),
+            "{name}"
+        );
+    }
+    f.write("project.toml", &format!("{manifest}main='main::some'\n"));
+    f.write("src/main.mb", &format!("{library}fn main() {{}}"));
+    for args in [
+        &["build", "--lib", "--output", "core.wasm"][..],
+        &[
+            "build",
+            "--lib",
+            "--component",
+            "--output",
+            "component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    for (name, _, _, expected) in cases.into_iter().chain([
+        ("main", "", "", "Some(i64(4294967297))"),
+        ("the_scalar", "", "", "i32(19)"),
+    ]) {
+        let component_name = name.replace('_', "-");
+        for (command, artifact, entry) in [
+            ("run", "core.wasm", name),
+            ("exec", "core.wasm", name),
+            ("exec", "component.wasm", component_name.as_str()),
+        ] {
+            let output = f.run(&[command, artifact, "--entry", entry]);
+            assert!(
+                output.status.success(),
+                "{command} {artifact} {entry}: {output:?}"
+            );
+            assert_eq!(output.stdout, format!("Result: {expected}\n").as_bytes());
+        }
+    }
+    let engine = wasmtime::Engine::default();
+    let core = wasmtime::Module::new(&engine, fs::read(f.0.join("core.wasm")).unwrap()).unwrap();
+    let mut core_store = wasmtime::Store::new(&engine, ());
+    let core = wasmtime::Instance::new(&mut core_store, &core, &[]).unwrap();
+    let memory = core
+        .get_memory(&mut core_store, memobits_entry_abi::MEMORY_EXPORT)
+        .unwrap();
+    let core_maybe = core
+        .get_typed_func::<(i64, i32), (i32, i32)>(&mut core_store, "maybeValue")
+        .unwrap();
+    let core_optional = core
+        .get_typed_func::<(i32, f64), (i32, i32)>(&mut core_store, "optionalValue")
+        .unwrap();
+    let (maybe_address, maybe_size) = core_maybe.call(&mut core_store, (4294967297, 1)).unwrap();
+    let maybe_start = maybe_address as usize;
+    let maybe_end = maybe_start + maybe_size as usize;
+    let saved = memory.data(&core_store)[maybe_start..maybe_end].to_vec();
+    let (optional_address, optional_size) = core_optional.call(&mut core_store, (1, 2.5)).unwrap();
+    let optional_start = optional_address as usize;
+    let optional_end = optional_start + optional_size as usize;
+    let alignment = memobits_entry_abi::RESULT_ALIGNMENT as usize;
+    assert_eq!(maybe_start % alignment, 0);
+    assert_eq!(optional_start % alignment, 0);
+    let first_alias = core
+        .get_typed_func::<(), (i32, i32)>(&mut core_store, "some")
+        .unwrap();
+    let second_alias = core
+        .get_typed_func::<(), (i32, i32)>(&mut core_store, "main")
+        .unwrap();
+    let (first_address, first_size) = first_alias.call(&mut core_store, ()).unwrap();
+    let (second_address, second_size) = second_alias.call(&mut core_store, ()).unwrap();
+    assert_eq!(first_size, second_size);
+    assert_ne!(first_address, second_address);
+    assert!(maybe_end <= optional_start || optional_end <= maybe_start);
+    assert_eq!(memory.data(&core_store)[maybe_start..maybe_end], saved);
+    assert_eq!(
+        core_maybe.call(&mut core_store, (0, 0)).unwrap(),
+        (maybe_address, maybe_size)
+    );
+    assert_ne!(memory.data(&core_store)[maybe_start..maybe_end], saved);
+
+    let bytes = fs::read(f.0.join("component.wasm")).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(wit, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component");
+    };
+    let maybe = wit.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(f) if f.name == "maybe-value" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        maybe.params,
+        [
+            ("input-value".into(), wit_parser::Type::S64),
+            ("present".into(), wit_parser::Type::Bool),
+        ]
+    );
+    let Some(wit_parser::Type::Id(option)) = maybe.result else {
+        panic!("expected option");
+    };
+    assert!(matches!(
+        wit.types[option].kind,
+        wit_parser::TypeDefKind::Option(wit_parser::Type::S64)
+    ));
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let maybe = instance
+        .get_typed_func::<(i64, bool), (Option<i64>,)>(&mut store, "maybe-value")
+        .unwrap();
+    let optional = instance.get_func(&mut store, "optional-value").unwrap();
+    for (state, present) in [(1, true), (0, false), (2, true), (1, true)] {
+        let value = 4294967297 + i64::from(state);
+        assert_eq!(
+            maybe.call(&mut store, (value, present)).unwrap(),
+            (present.then_some(value),)
+        );
+        maybe.post_return(&mut store).unwrap();
+        let mut results = [Val::Bool(false)];
+        optional
+            .call(
+                &mut store,
+                &[Val::S32(state), Val::Float64(2.5)],
+                &mut results,
+            )
+            .unwrap();
+        match (state, &results[0]) {
+            (0, Val::Result(Ok(Some(value)))) => assert!(matches!(**value, Val::Option(None))),
+            (1, Val::Result(Ok(Some(value)))) => {
+                assert!(
+                    matches!(&**value, Val::Option(Some(value)) if matches!(**value, Val::Float64(2.5)))
+                );
+            }
+            (2, Val::Result(Err(Some(value)))) => {
+                assert!(
+                    matches!(&**value, Val::Record(fields) if matches!(fields.as_slice(), [(name, Val::U32(7))] if name == "code"))
+                );
+            }
+            _ => panic!("unexpected result for {state}: {results:?}"),
+        }
+        optional.post_return(&mut store).unwrap();
+    }
+    for (command, artifact, entry) in [
+        ("run", "core.wasm", "maybeValue"),
+        ("exec", "core.wasm", "maybeValue"),
+        ("exec", "component.wasm", "maybe-value"),
+    ] {
+        let rejected = f.run(&[command, artifact, "--entry", entry]);
+        assert!(!rejected.status.success());
+        let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+        assert!(
+            diagnostic.contains("this runner accepts no arguments"),
+            "{diagnostic}"
+        );
+    }
+    let duplicate = memobits_runtime::with_custom_section(
+        &bytes,
+        "memobits.component.outcome",
+        b"library-v1\0maybe-value\0root-option-v1",
+    );
+    fs::write(f.0.join("duplicate-component.wasm"), duplicate).unwrap();
+    let output = f.run(&["exec", "duplicate-component.wasm", "--entry", "some"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("duplicate component outcome metadata")
+    );
+
+    let bytes = fs::read(f.0.join("core.wasm")).unwrap();
+    let duplicate =
+        memobits_runtime::with_custom_section(&bytes, memobits_entry_abi::LIBRARY_SECTION, b"");
+    fs::write(f.0.join("duplicate-core.wasm"), duplicate).unwrap();
+    for command in ["run", "exec"] {
+        let output = f.run(&[command, "duplicate-core.wasm", "--entry", "some"]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("duplicate library export metadata")
+        );
+    }
+}
+
+#[test]
+fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='library-outcomes'\n[export]\nwork='main::work'\n",
+    );
+    for (source, expected) in [
+        ("pub fn work() -> (i32?)? { Some(None) }", "nested"),
+        ("pub fn work() -> array<i32, 1>? { Some([7]) }", "primitive payload"),
+        ("pub fn work() -> () ! Error { Ok(()) }", "primitive success payload"),
+        (
+            "pub type Derived: Error {} pub fn work() -> i32 ! Derived { Err(Derived { code: 4 }) }",
+            "exact root Error",
+        ),
+        ("pub fn work(value: i32?) -> i32? { value }", "owned scalar parameters"),
+    ] {
+        f.write("src/main.mb", source);
+        for args in [
+            &["build", "--lib", "--output", "library.wasm"][..],
+            &["build", "--lib", "--component", "--output", "library.wasm"][..],
+        ] {
+            f.write("library.wasm", "existing artifact");
+            let diagnostic = err(f.run(args), "LE900");
+            assert!(diagnostic.contains(expected), "{source}: {diagnostic}");
+            assert!(
+                diagnostic.contains("src/main.mb") || diagnostic.contains("main:"),
+                "{source}: {diagnostic}"
+            );
+            assert_eq!(
+                fs::read(f.0.join("library.wasm")).unwrap(),
+                b"existing artifact"
+            );
+        }
+    }
+    let parameters = (0..17)
+        .map(|index| format!("value{index}: i32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    f.write(
+        "src/main.mb",
+        &format!("pub fn work({parameters}) -> i32? {{ Some(value0) }}"),
+    );
+    let core = f.run(&["build", "--lib", "--output", "core.wasm"]);
+    assert!(core.status.success(), "{core:?}");
+    let diagnostic = err(
+        f.run(&["build", "--lib", "--component", "--output", "library.wasm"]),
+        "PE006",
+    );
+    assert!(
+        diagnostic.contains("at most 16 scalar parameters"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        fs::read(f.0.join("library.wasm")).unwrap(),
+        b"existing artifact"
+    );
 }
 
 #[test]

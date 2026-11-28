@@ -1,6 +1,8 @@
 //! Private wire format shared by the Wasm backend and runner.
 
 pub const SECTION: &str = "memobits.entry";
+/// Versioned per-export outcome metadata for library artifacts.
+pub const LIBRARY_SECTION: &str = "memobits.library.exports";
 pub const ENTRY_EXPORT: &str = "main";
 pub const MEMORY_EXPORT: &str = "__mb_entry_memory_v1";
 pub const RESULT_ALIGNMENT: u32 = 16;
@@ -12,6 +14,7 @@ const VERSION: u8 = 3;
 const PREVIOUS_VERSION: u8 = 2;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
+const LIBRARY_VERSION: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -176,6 +179,94 @@ impl<'a> Metadata<'a> {
     }
 }
 
+/// Outcome adapter metadata bound to one exact core Wasm export alias.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryMetadata<'a> {
+    pub alias: &'a str,
+    pub outcome: Metadata<'a>,
+}
+
+impl<'a> LibraryMetadata<'a> {
+    /// Encode a whole library export table. Each entry contains an exact alias
+    /// and a normal outcome record, so names cannot accidentally share ABI
+    /// metadata.
+    pub fn encode_all(items: &[Self]) -> Option<Vec<u8>> {
+        let count: u16 = items.len().try_into().ok()?;
+        let mut bytes = vec![LIBRARY_VERSION];
+        bytes.extend(count.to_le_bytes());
+        for (index, item) in items.iter().enumerate() {
+            if item.alias.is_empty()
+                || item.alias.len() > MAX_NAME_BYTES
+                || item.alias.bytes().any(|byte| byte == 0)
+                || items[..index]
+                    .iter()
+                    .any(|previous| previous.alias == item.alias)
+            {
+                return None;
+            }
+            let alias_len: u16 = item.alias.len().try_into().ok()?;
+            if item.outcome.family == Family::NestedI32Option
+                || (item.outcome.family != Family::Option && item.outcome.error_name != "Error")
+            {
+                return None;
+            }
+            let encoded = item.outcome.encode()?;
+            let outcome_len: u16 = encoded.len().try_into().ok()?;
+            bytes.extend(alias_len.to_le_bytes());
+            bytes.extend(item.alias.as_bytes());
+            bytes.extend(outcome_len.to_le_bytes());
+            bytes.extend(encoded);
+        }
+        Some(bytes)
+    }
+
+    /// Decode a library export table, rejecting unsupported versions,
+    /// malformed records, duplicate aliases, and trailing bytes.
+    pub fn decode_all(bytes: &'a [u8]) -> Option<Vec<Self>> {
+        if bytes.len() < 3 || bytes[0] != LIBRARY_VERSION {
+            return None;
+        }
+        let count = u16::from_le_bytes(bytes[1..3].try_into().ok()?) as usize;
+        if count > bytes.len().saturating_sub(3) / 6 {
+            return None;
+        }
+        let mut cursor = 3;
+        let mut items = Vec::with_capacity(count.min(256));
+        let mut aliases = std::collections::HashSet::with_capacity(count.min(256));
+        for _ in 0..count {
+            let alias_len = read_u16(bytes, &mut cursor)? as usize;
+            if alias_len == 0 || alias_len > MAX_NAME_BYTES {
+                return None;
+            }
+            let alias = std::str::from_utf8(take(bytes, &mut cursor, alias_len)?).ok()?;
+            if alias.bytes().any(|byte| byte == 0) || !aliases.insert(alias) {
+                return None;
+            }
+            let outcome_len = read_u16(bytes, &mut cursor)? as usize;
+            let outcome_bytes = take(bytes, &mut cursor, outcome_len)?;
+            let outcome = Metadata::decode(outcome_bytes)?;
+            if outcome.family == Family::NestedI32Option
+                || (outcome.family != Family::Option && outcome.error_name != "Error")
+            {
+                return None;
+            }
+            items.push(Self { alias, outcome });
+        }
+        (cursor == bytes.len()).then_some(items)
+    }
+}
+
+fn take<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Option<&'a [u8]> {
+    let end = cursor.checked_add(len)?;
+    let result = bytes.get(*cursor..end)?;
+    *cursor = end;
+    Some(result)
+}
+
+fn read_u16(bytes: &[u8], cursor: &mut usize) -> Option<u16> {
+    Some(u16::from_le_bytes(take(bytes, cursor, 2)?.try_into().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +405,46 @@ mod tests {
             .is_none());
             assert!(Metadata::decode(&encoded[..HEADER_BYTES]).is_none());
         }
+    }
+
+    #[test]
+    fn library_metadata_is_versioned_and_bound_to_exact_unique_aliases() {
+        let outcome = Metadata {
+            family: Family::Result,
+            success: Scalar::I32,
+            payload_offset: 4,
+            inner_offset: 0,
+            size: 12,
+            error_id: 7,
+            error_name: "Error",
+        };
+        let records = [
+            LibraryMetadata {
+                alias: "pkg::first",
+                outcome,
+            },
+            LibraryMetadata {
+                alias: "renamed",
+                outcome: Metadata {
+                    family: Family::Option,
+                    success: Scalar::Bool,
+                    payload_offset: 1,
+                    inner_offset: 0,
+                    size: 2,
+                    error_id: 0,
+                    error_name: "",
+                },
+            },
+        ];
+        let bytes = LibraryMetadata::encode_all(&records).unwrap();
+        assert_eq!(bytes[0], LIBRARY_VERSION);
+        assert_eq!(LibraryMetadata::decode_all(&bytes), Some(records.to_vec()));
+        assert!(LibraryMetadata::encode_all(&[records[0], records[0]]).is_none());
+        let mut bad_version = bytes.clone();
+        bad_version[0] = LIBRARY_VERSION + 1;
+        assert!(LibraryMetadata::decode_all(&bad_version).is_none());
+        let mut trailing = bytes;
+        trailing.push(0);
+        assert!(LibraryMetadata::decode_all(&trailing).is_none());
     }
 }

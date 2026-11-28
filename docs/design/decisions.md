@@ -1960,5 +1960,8 @@ R1 owning overwrite and the H3 generics step).
   `mb build --component` — partial, with scalar components, primitive application options, the bounded nested i32 option and a limited
   application outcome slice shipped; (3) host capabilities as WIT imports —
   partial, with the CLI console import shipped. Other aggregate mappings, derived
-  errors, Unit outcome payloads, library option and outcome exports and additional
-  capabilities remain gated.
+  errors, Unit outcome payloads and additional capabilities remain gated.
+  Core Wasm and Component library exports now also support primitive `T?`,
+  `T ! Error` and `T ?! Error` results with owned scalar parameters; outcomes
+  require exact root `Error`. Component functions accept at most 16 scalar
+  parameters. The CLI runner still invokes only zero-argument exports.

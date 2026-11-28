@@ -157,6 +157,46 @@ pub(crate) fn invalid(message: &str) -> RunError {
     RunError::EntryAbi(message.into())
 }
 
+pub(crate) fn application_metadata<'a>(
+    module: &'a [u8],
+    export: &str,
+) -> Result<Option<Metadata<'a>>, RunError> {
+    if export != memobits_entry_abi::ENTRY_EXPORT {
+        return Ok(None);
+    }
+    let mut sections = crate::traps::custom_sections(module, memobits_entry_abi::SECTION);
+    let Some(bytes) = sections.next() else {
+        return Ok(None);
+    };
+    let metadata =
+        Metadata::decode(bytes).ok_or_else(|| invalid("invalid or unsupported entry metadata"))?;
+    if sections.next().is_some() {
+        return Err(invalid("duplicate entry metadata"));
+    }
+    Ok(Some(metadata))
+}
+
+/// Find outcome metadata for an exact library export alias. The returned
+/// fields borrow the custom section bytes, which remain alive for the run.
+pub(crate) fn library_metadata<'a>(
+    module: &'a [u8],
+    alias: &str,
+) -> Result<Option<Metadata<'a>>, RunError> {
+    let mut sections = crate::traps::custom_sections(module, memobits_entry_abi::LIBRARY_SECTION);
+    let Some(bytes) = sections.next() else {
+        return Ok(None);
+    };
+    if sections.next().is_some() {
+        return Err(invalid("duplicate library export metadata"));
+    }
+    let records = memobits_entry_abi::LibraryMetadata::decode_all(bytes)
+        .ok_or_else(|| invalid("invalid or unsupported library export metadata"))?;
+    Ok(records
+        .into_iter()
+        .find(|record| record.alias == alias)
+        .map(|record| record.outcome))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +219,30 @@ mod tests {
         }
         .encode()
         .unwrap()
+    }
+
+    #[test]
+    fn library_metadata_selects_only_the_exact_alias() {
+        let record = memobits_entry_abi::LibraryMetadata {
+            alias: "pkg::run",
+            outcome: Metadata {
+                family: Family::Result,
+                success: Scalar::I32,
+                payload_offset: 4,
+                inner_offset: 0,
+                size: 12,
+                error_id: 3,
+                error_name: "Error",
+            },
+        };
+        let section = memobits_entry_abi::LibraryMetadata::encode_all(&[record]).unwrap();
+        let core = [0, b'a', b's', b'm', 1, 0, 0, 0];
+        let module = with_custom_section(&core, memobits_entry_abi::LIBRARY_SECTION, &section);
+        assert_eq!(
+            library_metadata(&module, "pkg::run").unwrap(),
+            Some(record.outcome)
+        );
+        assert_eq!(library_metadata(&module, "run").unwrap(), None);
     }
 
     fn guest<const N: usize>(

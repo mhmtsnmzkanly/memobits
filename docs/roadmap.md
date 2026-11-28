@@ -18,7 +18,7 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Backend | size-class guest allocator |
 | Stage 5 step 1 | `mb fmt` |
 | Stage 5 step 2a | `mb exec` for core Wasm via Wasmtime, with tested engine parity for supported artifacts; Wasmi remains the `run`/`test` engine |
-| Stage 5 step 2b, first slices | Scalar application and library components, primitive application `T?`, exactly `(i32?)?` as WIT `option<option<s32>>`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; outcome forms require exact root `Error`. Other nested options, aggregate payloads, derived errors, Unit outcome payloads, library option/outcome exports and other aggregate mappings remain gated |
+| Stage 5 step 2b, first slices | Scalar application and library components, primitive application `T?`, exactly `(i32?)?` as WIT `option<option<s32>>`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; outcome forms require exact root `Error`. Core Wasm and Component library exports additionally support primitive `T?`, `T ! Error` and `T ?! Error` with owned scalar parameters; outcomes require exact root `Error`. Components accept up to 16 scalar parameters. Other nested options, aggregate payloads, derived errors, Unit outcome payloads and other aggregate mappings remain gated |
 | Stage 5 step 2c, first slice | CLI console capability through a WIT import |
 
 Verification on 2026-11-28: 1,657 workspace tests pass, 0 fail. The guide
@@ -30,8 +30,8 @@ return `Result: Ok(i32(42))`.
 1. **S5-2b/c Component Model** — continue from the shipped first slices; see
    the 2026-11-26 decision in [design/decisions.md](design/decisions.md) and the
    [component interface design](design/component-model-contract.md). Other nested options and aggregate
-   mappings, derived errors, Unit outcome payloads, library option and outcome exports,
-   additional WIT host capabilities and broader Component Model support remain
+   mappings, derived errors, Unit outcome payloads, additional WIT host
+   capabilities and broader Component Model support remain
    open.
 2. **S5-3 packages** — dependencies in `project.toml`, package identity,
    cross-package extensions (see PKG-03/PKG-04 in the inventory).

@@ -364,7 +364,16 @@ Application builds export the manifest entry as
 integer, or a float as `T` for the outcome forms.
 The private adapter applies to `main` and uses the `memobits.entry` custom
 section. Library builds preserve export aliases and support scalar function
-signatures.
+signatures. Core library exports may also take owned scalar parameters and
+return primitive `T?`, `T ! Error` or `T ?! Error`; their private `(ptr, size)`
+result wrapper uses exact alias metadata and a separate 16-byte-aligned return
+cell for each export. A host should copy or finish reading the result before
+calling that same export again, because its cell is reused. Option and success
+payloads must be bool, char, integer or float; outcomes require the exact root
+`Error`. Component library exports support the same signatures with at most 16
+scalar parameters because indirect canonical parameter lowering is not yet
+implemented. The CLI runner invokes zero-argument exports only, so call
+parameterized library exports from an external host.
 The CLI host profile supports the single typed declaration
 `extern fn write_i32(value: i32);`, backed by the matching manifest capability.
 Other source-declared imports and type exports remain unsupported. The output is replaced atomically only after resolution, checking,

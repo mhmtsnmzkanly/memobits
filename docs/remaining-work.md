@@ -15,8 +15,12 @@ engine for development; `mb exec` uses Wasmtime to execute built artifacts.
 The project can also build experimental WebAssembly Components, whose public
 interfaces use WIT (WebAssembly Interface Types).
 
-The current Component implementation supports scalar application and library
-functions. Application entries can also return primitive `T?`, exactly
+The current core Wasm and Component library boundaries support scalar
+functions and library functions with owned scalar parameters and primitive
+`T?`, `T ! Error` or `T ?! Error` results; the result types require primitive
+payloads and exact root `Error` for both outcome forms. Components accept up to
+16 scalar parameters. Application entries
+can also return primitive `T?`, exactly
 `(i32?)?`, `T ! Error`, and `T ?! Error` values, with the exact built-in root
 `Error` for the two result forms. The CLI console capability is available as a
 WIT import. These slices do not establish a stable external ABI or complete the
@@ -42,7 +46,6 @@ LSP are especially uncertain.
 
 | Priority | Work | Purpose and benefit | Estimate | Dependencies and risks |
 | --- | --- | --- | --- | --- |
-| P1 | Library option and outcome exports | Let explicitly exported library functions return supported `T?`, `T ! Error`, and `T ?! Error` values to other hosts. | 5–10 days | Unlike the application entry, library exports may have parameters and multiple functions. Export naming, canonical adapters, and unsupported signatures need tests. |
 | P1 | Component boundary hardening | Close gaps in WIT name and collision handling, independent type validation, diagnostics, traps, fuel, determinism, and failure atomicity. This makes later mappings safer to build on. | 3–7 days | Some checks already exist; audit coverage first. This does not by itself make the external ABI stable. |
 | P2 | WIT `string` mapping | Exchange text across Component boundaries and support more useful host interactions. | 8–15 days | Requires UTF-8 validation, canonical allocation and transfer, post-return cleanup, and tests for leaks, invalid input, and repeated calls. |
 | P2 | WIT lists and other aggregates | Exchange lists, tuples, records, and variants instead of restricting external interfaces largely to scalars. | 15–30 days | Split into separately reviewable mappings. Lists need allocation and cleanup; records and variants need visibility, naming, and type-identity rules. Fixed arrays need a representation that preserves their length. |
@@ -56,8 +59,7 @@ LSP are especially uncertain.
 
 ## Suggested sequence
 
-1. Add library option and outcome exports and harden the Component boundary in
-   separately reviewable slices. Keep other nested forms outside the boundary
+1. Harden the Component boundary. Keep other nested forms outside the boundary
    until their WIT tags, layouts and parity tests are specified.
 2. Agree on memory ownership and cleanup for external values. Implement `string`
    first, then lists and other aggregates as separate changes.

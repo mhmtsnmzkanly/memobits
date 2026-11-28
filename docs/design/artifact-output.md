@@ -9,7 +9,14 @@ successful writing, with temporary files removed after failures.
 Application output exposes the selected package entry as `main`. Library output
 uses the external aliases from the manifest export table and starts resolution
 from those exports. It must not introduce the application entry automatically.
-Library function exports use scalar signatures. A zero-argument application
+Core Wasm library function exports support scalar signatures and can also
+return primitive `T?`, `T ! Error` or `T ?! Error` outcomes when they take
+owned scalar parameters. These outcomes use a private `(ptr, size)` result
+wrapper, exact manifest-alias metadata, and separate 16-byte-aligned return
+cells. Each export reuses its return cell on the next call; a host must copy or
+finish using a result before calling that same export again. Component output
+supports these library signatures with up to 16 scalar parameters; larger flat
+signatures are rejected. A zero-argument application
 entry returning primitive `T?`, exactly `(i32?)?`, `T ! E` or `T ?! E` with a primitive success payload uses
 the private [outcome entry adapter](outcome-implementation.md). Other aggregate
 application signatures and aggregate library exports are rejected with LE900.
@@ -19,7 +26,8 @@ can also produce application and library components with scalar
 parameters and scalar or Unit results, as well as application `T?`, exactly
 `(i32?)?`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms require
 exact root `Error`; see the [component contract](component-model-contract.md) for
-gates. Option and outcome signatures remain unsupported for library exports.
+gates. Library option and outcome exports are limited to primitive payloads,
+exact root `Error`, and owned scalar parameters.
 Neither form carries a stable Memobits ABI, dependency packaging, or a
 compatibility promise. Typed host imports are supported through the current
 experimental `extern` interface and the WIT console import. Other component host imports remain pending.

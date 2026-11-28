@@ -1,6 +1,6 @@
 //! Bounded canonical adapter for primitive root `Error` application outcomes.
 use memobits_entry_abi::{Family, Metadata, Scalar};
-use memobits_ir::{ErrorAncestry, Primitive, Program, Type, TypeDefKind};
+use memobits_ir::{ErrorAncestry, ParameterType, Primitive, Program, Type, TypeDefKind};
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
     Instruction, MemArg, MemoryType, Module, TypeSection, ValType,
@@ -14,11 +14,56 @@ pub(super) struct Adapter {
     pub module: Vec<u8>,
 }
 
+pub(super) fn marker_tag(adapter: &Adapter) -> &'static [u8] {
+    if adapter.nested_option {
+        b"root-nested-option-v1"
+    } else if adapter.standalone {
+        b"root-option-v1"
+    } else if adapter.optional {
+        b"root-optional-error-v1"
+    } else {
+        b"root-error-v1"
+    }
+}
+
 pub(super) fn prepare(
     core: &[u8],
     program: &Program,
+    parameters: &[ParameterType],
     ty: &Type,
 ) -> Result<Option<Adapter>, String> {
+    let Some(standalone) = classify(program, ty)? else {
+        return Ok(None);
+    };
+    let data = memobits_runtime::custom_section(core, memobits_entry_abi::SECTION)
+        .ok_or("missing outcome metadata")?;
+    let meta = Metadata::decode(data).ok_or("invalid outcome metadata")?;
+    prepare_from_metadata(core, meta, standalone, parameters)
+}
+
+/// Prepare a library export adapter using metadata selected by its exact
+/// source export alias. Library metadata is intentionally keyed by alias so
+/// each export can carry a different outcome family and payload layout.
+pub(super) fn prepare_library(
+    core: &[u8],
+    records: &[memobits_entry_abi::LibraryMetadata<'_>],
+    program: &Program,
+    alias: &str,
+    parameters: &[ParameterType],
+    ty: &Type,
+) -> Result<Option<Adapter>, String> {
+    let Some(standalone) = classify(program, ty)? else {
+        return Ok(None);
+    };
+    let Some(record) = records.iter().find(|record| record.alias == alias) else {
+        return Err(format!(
+            "missing library outcome metadata for export '{alias}'"
+        ));
+    };
+    prepare_from_metadata(core, record.outcome, standalone, parameters)
+}
+
+fn classify(program: &Program, ty: &Type) -> Result<Option<bool>, String> {
     let Type::Enum(id) = ty else { return Ok(None) };
     let def = &program.types[id.0 as usize];
     let standalone = match def.entry_outcome {
@@ -45,9 +90,15 @@ pub(super) fn prepare(
             return Err("component outcomes currently require the exact root Error type".into());
         }
     }
-    let data = memobits_runtime::custom_section(core, memobits_entry_abi::SECTION)
-        .ok_or("missing outcome metadata")?;
-    let meta = Metadata::decode(data).ok_or("invalid outcome metadata")?;
+    Ok(Some(standalone))
+}
+
+fn prepare_from_metadata(
+    core: &[u8],
+    meta: Metadata<'_>,
+    standalone: bool,
+    parameters: &[ParameterType],
+) -> Result<Option<Adapter>, String> {
     let metadata_option = matches!(meta.family, Family::Option | Family::NestedI32Option);
     if standalone != metadata_option {
         return Err("incompatible component option metadata".into());
@@ -98,10 +149,34 @@ pub(super) fn prepare(
         }
     }
     let memory = memory.ok_or("missing outcome memory")?;
+    let mut core_parameters = Vec::with_capacity(parameters.len());
+    for parameter in parameters {
+        let Type::Primitive(primitive) = &parameter.ty else {
+            return Err("component outcome adapters support only scalar parameters".into());
+        };
+        core_parameters.push(match primitive {
+            Primitive::Unit => return Err("component parameters cannot use Unit".into()),
+            Primitive::Bool
+            | Primitive::Char
+            | Primitive::I8
+            | Primitive::I16
+            | Primitive::I32
+            | Primitive::U8
+            | Primitive::U16
+            | Primitive::U32 => ValType::I32,
+            Primitive::I64 | Primitive::U64 => ValType::I64,
+            Primitive::F32 => ValType::F32,
+            Primitive::F64 => ValType::F64,
+        });
+    }
+    let address_local = parameters.len() as u32;
+    let size_local = address_local + 1;
     let mut module = Module::new();
     let mut types = TypeSection::new();
-    types.ty().function([], [ValType::I32, ValType::I32]);
-    types.ty().function([], [ValType::I32]);
+    types
+        .ty()
+        .function(core_parameters.clone(), [ValType::I32, ValType::I32]);
+    types.ty().function(core_parameters.clone(), [ValType::I32]);
     let mut imports = ImportSection::new();
     imports.import("inner", "main", EntityType::Function(0));
     imports.import("inner", "memory", EntityType::Memory(memory));
@@ -110,17 +185,20 @@ pub(super) fn prepare(
     let mut exports = ExportSection::new();
     exports.export("main", ExportKind::Func, 1);
     let mut body = Function::new([(2, ValType::I32)]);
+    for index in 0..parameters.len() {
+        body.instruction(&Instruction::LocalGet(index as u32));
+    }
     body.instruction(&Instruction::Call(0));
-    body.instruction(&Instruction::LocalSet(1)); // size
-    body.instruction(&Instruction::LocalSet(0)); // address
-    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::LocalSet(size_local)); // size
+    body.instruction(&Instruction::LocalSet(address_local)); // address
+    body.instruction(&Instruction::LocalGet(size_local));
     body.instruction(&Instruction::I32Const(meta.size as i32));
     body.instruction(&Instruction::I32Ne);
     body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
     body.instruction(&Instruction::Unreachable);
     body.instruction(&Instruction::End);
     // Reject unknown variant tags before canonical lifting.
-    body.instruction(&Instruction::LocalGet(0));
+    body.instruction(&Instruction::LocalGet(address_local));
     body.instruction(&Instruction::I32Load8U(MemArg {
         offset: 0,
         align: 0,
@@ -139,8 +217,8 @@ pub(super) fn prepare(
             target: wasm_encoder::MemArgTarget::Memory(0),
             ordering: None,
         };
-        body.instruction(&Instruction::LocalGet(0));
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(tag));
         body.instruction(&Instruction::I32Const(1));
         body.instruction(&Instruction::I32Xor);
@@ -159,19 +237,19 @@ pub(super) fn prepare(
             ordering: None,
         };
         // Validate and reverse the inner tag only when the outer option is Some.
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(outer_tag));
         body.instruction(&Instruction::I32Eqz);
         body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(inner_tag));
         body.instruction(&Instruction::I32Const(1));
         body.instruction(&Instruction::I32GtU);
         body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
         body.instruction(&Instruction::Unreachable);
         body.instruction(&Instruction::End);
-        body.instruction(&Instruction::LocalGet(0));
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(inner_tag));
         body.instruction(&Instruction::I32Const(1));
         body.instruction(&Instruction::I32Xor);
@@ -179,8 +257,8 @@ pub(super) fn prepare(
         body.instruction(&Instruction::End);
         // Both internal option tags use Some=0, None=1; canonical WIT uses
         // None=0, Some=1, so reverse the outer tag after the inner one.
-        body.instruction(&Instruction::LocalGet(0));
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(outer_tag));
         body.instruction(&Instruction::I32Const(1));
         body.instruction(&Instruction::I32Xor);
@@ -188,7 +266,7 @@ pub(super) fn prepare(
     } else if standalone {
         unreachable!("standalone option handled above");
     } else {
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load8U(MemArg {
             offset: 0,
             align: 0,
@@ -199,7 +277,7 @@ pub(super) fn prepare(
         body.instruction(&Instruction::I32Eq);
         body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
         let payload = u64::from(meta.payload_offset);
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load(MemArg {
             offset: payload,
             align: 2,
@@ -213,8 +291,8 @@ pub(super) fn prepare(
         body.instruction(&Instruction::End);
         // The private layout prefixes Error.code with an internal identity word.
         // Canonical `record { code: u32 }` has only the code word.
-        body.instruction(&Instruction::LocalGet(0));
-        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(address_local));
+        body.instruction(&Instruction::LocalGet(address_local));
         body.instruction(&Instruction::I32Load(MemArg {
             offset: payload + 4,
             align: 2,
@@ -237,15 +315,15 @@ pub(super) fn prepare(
                 target: wasm_encoder::MemArgTarget::Memory(0),
                 ordering: None,
             };
-            body.instruction(&Instruction::LocalGet(0));
+            body.instruction(&Instruction::LocalGet(address_local));
             body.instruction(&Instruction::I32Load8U(option));
             body.instruction(&Instruction::I32Const(1));
             body.instruction(&Instruction::I32GtU);
             body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
             body.instruction(&Instruction::Unreachable);
             body.instruction(&Instruction::End);
-            body.instruction(&Instruction::LocalGet(0));
-            body.instruction(&Instruction::LocalGet(0));
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::LocalGet(address_local));
             body.instruction(&Instruction::I32Load8U(option));
             body.instruction(&Instruction::I32Const(1));
             body.instruction(&Instruction::I32Xor);
@@ -253,7 +331,7 @@ pub(super) fn prepare(
         }
         body.instruction(&Instruction::End);
     }
-    body.instruction(&Instruction::LocalGet(0));
+    body.instruction(&Instruction::LocalGet(address_local));
     body.instruction(&Instruction::End);
     let mut code = CodeSection::new();
     code.function(&body);

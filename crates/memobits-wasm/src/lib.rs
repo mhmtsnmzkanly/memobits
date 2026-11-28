@@ -145,7 +145,7 @@ pub fn compile_traced(
 }
 
 /// Compile the project's application entry. A supported outcome result uses
-/// the private versioned runner adapter; library exports are scalar-only.
+/// the private versioned application runner adapter.
 pub fn compile_application_traced(
     program: &Program,
     entry: FunctionId,
@@ -162,7 +162,7 @@ fn compile_target(
     application: bool,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let stack_size = options.stack_size;
-    let Some(static_layout) = StaticLayout::new(stack_size) else {
+    let Some(mut static_layout) = StaticLayout::new(stack_size) else {
         return Err(vec![diagnostic(
             format!(
                 "invalid stack size {stack_size}: it must be a non-zero multiple of 16 bytes that fits a 32-bit memory"
@@ -234,7 +234,8 @@ fn compile_target(
         }
     }
     let mut entry = None;
-    for id in exports.values() {
+    let mut library_adapters = Vec::new();
+    for (alias, id) in exports {
         if let Some(function) = program.functions.get(id.0 as usize) {
             if function
                 .signature
@@ -275,17 +276,24 @@ fn compile_target(
                 ));
                 continue;
             }
-            if application {
-                match outcome_entry(program, function, &structs, static_layout) {
-                    Ok(Some(adapter)) => {
+            match outcome_entry(program, function, &structs, static_layout, application) {
+                Ok(Some(adapter)) => {
+                    static_layout = adapter.static_layout;
+                    if application {
                         entry = Some(adapter);
-                        continue;
+                    } else {
+                        library_adapters.push(LibraryAdapter {
+                            alias: alias.clone(),
+                            function: *id,
+                            adapter,
+                        });
                     }
-                    Ok(None) => {}
-                    Err(message) => {
-                        errors.push(diagnostic(message, Some(function.span)));
-                        continue;
-                    }
+                    continue;
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    errors.push(diagnostic(message, Some(function.span)));
+                    continue;
                 }
             }
             if function
@@ -342,6 +350,20 @@ fn compile_target(
                     Some(function.span),
                 ));
             }
+        }
+    }
+    if !library_adapters.is_empty() {
+        if let Some(id) = exports.get(entry_abi::MEMORY_EXPORT) {
+            errors.push(diagnostic(
+                format!(
+                    "export name '{}' is reserved for outcome memory",
+                    entry_abi::MEMORY_EXPORT
+                ),
+                program
+                    .functions
+                    .get(id.0 as usize)
+                    .map(|function| function.span),
+            ));
         }
     }
     for (function, heap) in program.functions.iter().zip(&heap_strings) {
@@ -460,9 +482,17 @@ fn compile_target(
         return Err(errors);
     }
 
-    encode(program, exports, stack_size, entry, &calls, &heap_strings)
-        .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
-        .map_err(|message| vec![diagnostic(message, None)])
+    encode(
+        program,
+        exports,
+        stack_size,
+        entry,
+        library_adapters,
+        &calls,
+        &heap_strings,
+    )
+    .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
+    .map_err(|message| vec![diagnostic(message, None)])
 }
 
 fn host_import(function: &Function) -> Option<(&str, &str)> {
@@ -1262,11 +1292,18 @@ struct EntryAdapter {
     static_layout: StaticLayout,
 }
 
+struct LibraryAdapter {
+    alias: String,
+    function: FunctionId,
+    adapter: EntryAdapter,
+}
+
 fn outcome_entry(
     program: &Program,
     function: &Function,
     layouts: &[StructLayout],
     mut static_layout: StaticLayout,
+    application: bool,
 ) -> Result<Option<EntryAdapter>, String> {
     let Type::Enum(id) = function.signature.result.as_ref() else {
         return Ok(None);
@@ -1275,12 +1312,24 @@ fn outcome_entry(
     let Some(outcome) = definition.entry_outcome else {
         return Ok(None);
     };
-    if !function.signature.parameters.is_empty() {
+
+    if application && !function.signature.parameters.is_empty() {
         return Err(
             "`T?`, `(i32?)?`, `T ! E` and `T ?! E` application entries must take no parameters"
                 .into(),
         );
     }
+    if function.signature.parameters.iter().any(|param| {
+        param.access != memobits_ir::Access::Owned
+            || !matches!(param.ty, Type::Primitive(primitive) if primitive != Primitive::Unit)
+    }) {
+        return Err("library outcome exports may take only owned scalar parameters".into());
+    }
+    let boundary = if application {
+        "application entry"
+    } else {
+        "library export"
+    };
 
     let TypeDefKind::Enum { variants } = &definition.kind else {
         unreachable!("validated outcome definition");
@@ -1307,10 +1356,13 @@ fn outcome_entry(
         let size = layout.size;
         let (success, family, inner_offset) = match variants[0].payload.as_slice() {
             [Type::Primitive(kind)] => (
-                scalar(kind).ok_or("application entry option requires a primitive payload (bool, char, integer, or float)")?,
+                scalar(kind).ok_or_else(|| format!("{boundary} option requires a primitive payload (bool, char, integer, or float)"))?,
                 entry_abi::Family::Option,
                 0,
             ),
+            [Type::Enum(_)] if !application => {
+                return Err("nested options are not supported in library exports".into());
+            }
             [Type::Enum(inner)] => {
                 let inner_definition = &program.types[inner.0 as usize];
                 let TypeDefKind::Enum { variants: inner_variants } = &inner_definition.kind else {
@@ -1334,7 +1386,10 @@ fn outcome_entry(
                     .offsets[0];
                 (entry_abi::Scalar::I32, entry_abi::Family::NestedI32Option, inner_offset)
             }
-            _ => return Err("application entry option requires a primitive payload or exactly `(i32?)?`".into()),
+            _ => {
+                let extra = if application { " or exactly `(i32?)?`" } else { "" };
+                return Err(format!("{boundary} option requires a primitive payload{extra}"));
+            }
         };
         let metadata = entry_abi::Metadata {
             family,
@@ -1350,11 +1405,17 @@ fn outcome_entry(
             error_name: "",
         }
         .encode()
-        .ok_or("application entry option does not fit the entry metadata format")?;
-        let address = static_layout.reserve(size).map_err(|error| match error {
-            LayoutError::AddressOverflow => "application entry result exceeds the 32-bit memory",
-            LayoutError::PageLimit => "application entry result exceeds the supported memory size",
-        })?;
+        .ok_or_else(|| format!("{boundary} option does not fit the metadata format"))?;
+        let address = static_layout
+            .reserve_aligned(size, entry_abi::RESULT_ALIGNMENT)
+            .map_err(|error| match error {
+                LayoutError::AddressOverflow => {
+                    format!("{boundary} result exceeds the 32-bit memory")
+                }
+                LayoutError::PageLimit => {
+                    format!("{boundary} result exceeds the supported memory size")
+                }
+            })?;
         return Ok(Some(EntryAdapter {
             address,
             size,
@@ -1401,14 +1462,17 @@ fn outcome_entry(
         }
         _ => (None, 0, entry_abi::Family::Result),
     };
-    let success = success.ok_or(
-        "application entry outcomes require a primitive success payload (bool, char, integer, or float), or an optional one for `T ?! E`",
-    )?;
+    let success = success.ok_or_else(|| {
+        format!("{boundary} outcomes require a primitive success payload (bool, char, integer, or float), or an optional one for `T ?! E`")
+    })?;
     let failure_variant = outcome.variants().len() - 1;
     let [Type::Struct(error)] = variants[failure_variant].payload.as_slice() else {
         unreachable!("validated outcome error payload");
     };
     let error_def = &program.types[error.0 as usize];
+    if !application && error_def.error_ancestry != Some(ErrorAncestry::Root) {
+        return Err("library outcome exports require the exact root Error type".into());
+    }
     let error_layout = &layouts[error.0 as usize];
     let path = &error_def.path;
     let error_name = if error_def.error_ancestry == Some(ErrorAncestry::Root) {
@@ -1442,13 +1506,17 @@ fn outcome_entry(
         error_name: &error_name,
     }
     .encode()
-    .ok_or("application entry outcome does not fit the version 2 metadata format")?;
+    .ok_or_else(|| format!("{boundary} outcome does not fit the metadata format"))?;
     // Keep the return cell outside the guest stack so the configured stack
     // budget still belongs entirely to guest calls.
-    let address = static_layout.reserve(size).map_err(|error| match error {
-        LayoutError::AddressOverflow => "application entry result exceeds the 32-bit memory",
-        LayoutError::PageLimit => "application entry result exceeds the supported memory size",
-    })?;
+    let address = static_layout
+        .reserve_aligned(size, entry_abi::RESULT_ALIGNMENT)
+        .map_err(|error| match error {
+            LayoutError::AddressOverflow => format!("{boundary} result exceeds the 32-bit memory"),
+            LayoutError::PageLimit => {
+                format!("{boundary} result exceeds the supported memory size")
+            }
+        })?;
     Ok(Some(EntryAdapter {
         address,
         size,
@@ -1462,6 +1530,7 @@ fn encode(
     exports: &BTreeMap<String, FunctionId>,
     stack_size: u32,
     entry: Option<EntryAdapter>,
+    library_adapters: Vec<LibraryAdapter>,
     calls: &[HashMap<u32, memobits_ir::Signature>],
     heap_strings: &[memobits_ir::HeapStrings],
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
@@ -1482,6 +1551,7 @@ fn encode(
         false,
         stack_size,
         entry,
+        library_adapters,
         calls,
         heap_strings,
     )
@@ -1514,6 +1584,7 @@ fn encode_frames(
         observe,
         stack_size,
         None,
+        Vec::new(),
         &[],
         &program.heap_strings(),
     )
@@ -1578,6 +1649,7 @@ fn encode_frames_traced(
     observe: bool,
     stack_size: u32,
     entry: Option<EntryAdapter>,
+    library_adapters: Vec<LibraryAdapter>,
     calls: &[HashMap<u32, memobits_ir::Signature>],
     heap_strings: &[memobits_ir::HeapStrings],
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
@@ -1648,7 +1720,11 @@ fn encode_frames_traced(
             (*id, index)
         })
         .collect::<BTreeMap<_, _>>();
-    let mut static_layout = match &entry {
+    let layout = library_adapters
+        .last()
+        .map(|item| &item.adapter)
+        .or(entry.as_ref());
+    let mut static_layout = match layout {
         Some(adapter) => adapter.static_layout,
         None => {
             StaticLayout::new(stack_size).ok_or("stack size does not fit the Wasm address space")?
@@ -1738,9 +1814,16 @@ fn encode_frames_traced(
             functions.function(*type_index);
         }
     }
+    let adapter_indices: BTreeMap<_, _> = library_adapters
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (&item.alias, selected.len() as u32 + index as u32))
+        .collect();
     let mut export_section = ExportSection::new();
     for (name, function) in exports {
-        let index = if entry.is_some() && name == entry_abi::ENTRY_EXPORT {
+        let index = if let Some(&index) = adapter_indices.get(name) {
+            index
+        } else if entry.is_some() && name == entry_abi::ENTRY_EXPORT {
             selected.len() as u32
         } else {
             indices[&function.0]
@@ -1750,8 +1833,23 @@ fn encode_frames_traced(
     if entry.is_some() {
         types.ty().function([], [ValType::I32, ValType::I32]);
         functions.function(signatures.len() as u32);
+    }
+    let adapter_type_start = signatures.len() as u32 + u32::from(entry.is_some());
+    for (index, adapter) in library_adapters.iter().enumerate() {
+        let function = &program.functions[adapter.function.0 as usize];
+        let params = function
+            .signature
+            .parameters
+            .iter()
+            .map(|parameter| wasm_type(&parameter.ty))
+            .collect::<Vec<_>>();
+        types.ty().function(params, [ValType::I32, ValType::I32]);
+        functions.function(adapter_type_start + index as u32);
+    }
+    if entry.is_some() || !library_adapters.is_empty() {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
+    let adapter_count = u32::from(entry.is_some()) + library_adapters.len() as u32;
     let has_list_push = reachable.iter().any(|id| {
         program.functions[*id as usize]
             .blocks
@@ -1773,7 +1871,6 @@ fn encode_frames_traced(
             !facts.locals.is_empty() || facts.returns_heap_ok
         });
     let heap_copy_index = use_heap.then(|| {
-        let adapter_count = u32::from(entry.is_some());
         let first = signatures.len() as u32 + adapter_count;
         types.ty().function([ValType::I32; 5], [ValType::I32]); // String copy
         types.ty().function([ValType::I32], []); // block release
@@ -1797,7 +1894,7 @@ fn encode_frames_traced(
                 .any(|inst| matches!(inst.kind, InstructionKind::ValidateUtf8 { .. }))
         })
         .then(|| {
-            let prior = u32::from(entry.is_some())
+            let prior = adapter_count
                 + if use_heap {
                     3 + u32::from(has_list_push)
                 } else {
@@ -1846,7 +1943,7 @@ fn encode_frames_traced(
         None
     };
     let fmt = has_interpolation.then(|| {
-        let prior = u32::from(entry.is_some())
+        let prior = adapter_count
             + if use_heap {
                 3 + u32::from(has_list_push)
             } else {
@@ -1954,6 +2051,19 @@ fn encode_frames_traced(
         wrapper.instruction(&WasmInstruction::End);
         code.function(&wrapper);
     }
+    for adapter in &library_adapters {
+        let function = &program.functions[adapter.function.0 as usize];
+        let mut wrapper = WasmFunction::new([]);
+        for index in 0..function.signature.parameters.len() {
+            wrapper.instruction(&WasmInstruction::LocalGet(index as u32));
+        }
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::Call(indices[&adapter.function.0]));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.size as i32));
+        wrapper.instruction(&WasmInstruction::End);
+        code.function(&wrapper);
+    }
     if let Some(copy) = heap_copy_index {
         code.function(&string_heap::copy_ranges(copy + 2));
         code.function(&string_heap::releaser(heap_table));
@@ -2039,7 +2149,8 @@ fn encode_frames_traced(
     }
     let mut memories = MemorySection::new();
     let mut globals = GlobalSection::new();
-    let has_memory = has_frames || entry.is_some() || strings.start.is_some();
+    let has_memory =
+        has_frames || entry.is_some() || !library_adapters.is_empty() || strings.start.is_some();
     if has_memory {
         let pages = static_layout.pages();
         memories.memory(MemoryType {
@@ -2152,6 +2263,25 @@ fn encode_frames_traced(
         module.section(&CustomSection {
             name: entry_abi::SECTION.into(),
             data: adapter.metadata.into(),
+        });
+    }
+    if !library_adapters.is_empty() {
+        let records = library_adapters
+            .iter()
+            .map(|adapter| {
+                let outcome = entry_abi::Metadata::decode(&adapter.adapter.metadata)?;
+                Some(entry_abi::LibraryMetadata {
+                    alias: &adapter.alias,
+                    outcome,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or("invalid library outcome metadata")?;
+        let data = entry_abi::LibraryMetadata::encode_all(&records)
+            .ok_or("library outcome metadata exceeds its wire format")?;
+        module.section(&CustomSection {
+            name: entry_abi::LIBRARY_SECTION.into(),
+            data: data.into(),
         });
     }
     Ok((module.finish(), traps.spans))

@@ -207,21 +207,10 @@ pub fn run_with_capabilities(
         }
     }
 
-    let metadata = if export == entry_abi::ENTRY_EXPORT {
-        let mut sections = traps::custom_sections(bytes, entry_abi::SECTION);
-        let metadata = sections
-            .next()
-            .map(|section| {
-                entry_abi::Metadata::decode(section)
-                    .ok_or_else(|| entry::invalid("invalid or unsupported entry metadata"))
-            })
-            .transpose()?;
-        if sections.next().is_some() {
-            return Err(entry::invalid("duplicate entry metadata"));
-        }
-        metadata
-    } else {
-        None
+    let app_metadata = entry::application_metadata(bytes, export)?;
+    let metadata = match app_metadata {
+        Some(metadata) => Some(metadata),
+        None => entry::library_metadata(bytes, export)?,
     };
     let export_type = module
         .get_export(export)
@@ -230,6 +219,12 @@ pub fn run_with_capabilities(
         ExternType::Func(function_type) => function_type,
         _ => return Err(RunError::MissingExport(export.to_owned())),
     };
+    if app_metadata.is_none() && !function_type.params().is_empty() {
+        return Err(RunError::Signature(format!(
+            "'{export}' takes {} parameter(s); this runner accepts no arguments",
+            function_type.params().len()
+        )));
+    }
     if metadata.is_some() {
         if !function_type.params().is_empty()
             || function_type.results() != [ValType::I32, ValType::I32]
@@ -243,12 +238,6 @@ pub fn run_with_capabilities(
             return Err(entry::invalid("missing 32-bit entry memory export"));
         }
     } else {
-        if !function_type.params().is_empty() {
-            return Err(RunError::Signature(format!(
-                "'{export}' takes {} parameter(s); this runner accepts no arguments",
-                function_type.params().len()
-            )));
-        }
         match function_type.results() {
             [] | [ValType::I32 | ValType::I64 | ValType::F32 | ValType::F64] => {}
             [ty] => {

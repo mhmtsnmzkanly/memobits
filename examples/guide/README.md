@@ -43,7 +43,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 159 passed; 0 failed; 0 filtered out
+test result: ok. 162 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a
@@ -67,5 +67,8 @@ application entries returning primitive `T?`, exactly `(i32?)?`, or
 `T ! Error` / `T ?! Error` with bool, char, integer or float success payloads
 and exact root `Error`. Standalone options, the bounded nested option, and
 optional outcomes have executable facts in `enums_outcomes.mb`. Other nested
-options, aggregate payloads, derived errors, Unit outcome payloads and library
-option/outcome exports remain gated.
+options, aggregate payloads, derived errors and Unit outcome payloads remain
+gated. Primitive library option/outcome results with owned scalar parameters
+are checked in `enums_outcomes.mb`; the linked component example shows how
+manifest exports expose them to Component hosts. The CLI runner invokes only
+zero-argument exports.

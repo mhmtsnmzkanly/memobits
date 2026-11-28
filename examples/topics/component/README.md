@@ -9,18 +9,29 @@ target/debug/mb build --component --project examples/topics/component/project.to
 target/debug/mb exec "$artifact_dir/component.wasm"
 ```
 
-The same project exports a zero-argument scalar library function. Build the
-library component and select the normalized WIT export:
+The same project explicitly exports a zero-argument scalar library function
+and three parameterized library outcome functions. Build the library component
+and select the normalized WIT export:
 
 ```sh
 target/debug/mb build --lib --component --project examples/topics/component/project.toml --output "$artifact_dir/library.wasm"
 target/debug/mb exec "$artifact_dir/library.wasm" --entry library-answer
 ```
 
-This component slice accepts application entries and explicitly
-exported library functions with scalar parameters and scalar or Unit results.
-The CLI runner only calls zero-argument exports; other hosts can call functions
-with parameters. Application entries may return `T?` with bool, char, integer
+The manifest also exports `library-optional`, `library-result` and
+`library-optional-result`. They take an owned `i32` and return `i32?`,
+`i32 ! Error` and `i32 ?! Error`, respectively. The example's source tests
+check `Some`, `Err` and `Ok(None)`. Build the component with the same command
+above; the CLI runner only calls zero-argument exports, so a Component host
+must supply arguments to exercise these three functions. The zero-argument
+`library-answer` run above remains executable with `mb exec`.
+
+This component slice accepts zero-argument application entries and explicitly
+exported library functions with up to 16 scalar parameters and scalar or Unit
+results. Library functions additionally accept primitive option and outcome
+results when they take owned scalar parameters: `T?`, `T ! Error` and
+`T ?! Error`, where `T` is bool, char, integer or float and the outcome error
+is exactly the root `Error`. Application entries may return `T?` with bool, char, integer
 or float `T`, producing `Some(value)` or `None`, and may return `T ! Error` or `T ?! Error`
 (equivalent to `T? ! Error`) when `T` is bool, char, integer or float, and the error
 is exactly the root `Error` type. The optional form supports `Ok(Some(value))`,
@@ -29,8 +40,8 @@ is exactly the root `Error` type. The optional form supports `Ok(Some(value))`,
 `Some(None)` and `Some(Some(42))` in source, core Wasm and Component execution.
 Executable facts are in [`enums_outcomes.mb`](../../guide/src/enums_outcomes.mb),
 and parity is checked by the CLI tests. Other nested option types, aggregate
-option payloads, derived errors, Unit outcome payloads, library functions with
-option or outcome signatures, and other aggregate signatures remain gated. The CLI console capability
+option payloads, derived errors, Unit outcome payloads, and other aggregate
+signatures remain gated. The CLI console capability
 can also be imported through WIT; see [the host example](../host-capability/README.md). `mb run` and `mb test` continue to use core Wasm.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.
@@ -42,7 +53,7 @@ cargo run -p memobits-cli -- test --project examples/topics/component/project.to
 ```
 
 ```text
-test result: ok. 1 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

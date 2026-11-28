@@ -1,8 +1,40 @@
 // A scalar entry can be lifted into an import-free WebAssembly Component.
 pub fn answer() -> i32 { 42 }
 
+// These exported functions show the bounded library outcome signatures.
+// Parameters are owned scalar values; their names are selected in project.toml.
+pub fn maybe_answer(value: i32) -> i32? {
+    if value >= 0 { Some(value) } else { None }
+}
+
+pub fn checked_answer(value: i32) -> i32 ! Error {
+    if value >= 0 { Ok(value) } else { Err(Error { code: 17 }) }
+}
+
+pub fn poll_answer(value: i32) -> i32 ?! Error {
+    if value > 0 {
+        Ok(Some(value))
+    } else if value == 0 {
+        Ok(None)
+    } else {
+        Err(Error { code: 23 })
+    }
+}
+
 test fn answer_is_42() {
     assert(answer() == 42);
+}
+
+test fn library_option_with_scalar_parameter() {
+    assert(match maybe_answer(42) { Some(value) => value == 42, None => false });
+}
+
+test fn library_result_with_scalar_parameter() {
+    assert(match checked_answer(-1) { Err(error) => error.code == 17, Ok(_) => false });
+}
+
+test fn library_optional_result_with_scalar_parameter() {
+    assert(match poll_answer(0) { Ok(None) => true, _ => false });
 }
 
 fn main() -> i32 { answer() }

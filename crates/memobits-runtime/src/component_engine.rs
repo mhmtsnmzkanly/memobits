@@ -60,21 +60,51 @@ pub fn run(
                 | Type::Char
         )
     };
-    let mut outcome_sections = traps::custom_sections(bytes, "memobits.component.outcome");
-    let marker = outcome_sections.next();
-    if outcome_sections.next().is_some() {
+    let outcome_sections: Vec<_> =
+        traps::custom_sections(bytes, "memobits.component.outcome").collect();
+    let is_tag = |value: &[u8]| {
+        value == b"root-error-v1"
+            || value == b"root-optional-error-v1"
+            || value == b"root-option-v1"
+            || value == b"root-nested-option-v1"
+    };
+    let mut selected_library_marker = false;
+    let marker = if outcome_sections.is_empty() {
+        None
+    } else if outcome_sections.len() == 1 && is_tag(outcome_sections[0]) {
+        // Compatibility with application components emitted before library
+        // outcomes were keyed by their canonical WIT export name.
+        Some(outcome_sections[0])
+    } else if outcome_sections.iter().all(|section| is_tag(section)) {
         return Err(entry::invalid("duplicate component outcome metadata"));
-    }
-    if marker.is_some_and(|value| {
-        value != b"root-error-v1"
-            && value != b"root-optional-error-v1"
-            && value != b"root-option-v1"
-            && value != b"root-nested-option-v1"
-    }) {
-        return Err(entry::invalid(
-            "invalid or unsupported component outcome metadata",
-        ));
-    }
+    } else {
+        let mut selected = None;
+        let mut names = std::collections::HashSet::new();
+        for section in &outcome_sections {
+            let Some(rest) = section.strip_prefix(b"library-v1\0") else {
+                return Err(entry::invalid(
+                    "invalid or unsupported component outcome metadata",
+                ));
+            };
+            let Some(split) = rest.iter().position(|byte| *byte == 0) else {
+                return Err(entry::invalid("invalid component outcome metadata"));
+            };
+            let name = std::str::from_utf8(&rest[..split])
+                .map_err(|_| entry::invalid("invalid component outcome export name"))?;
+            let tag = &rest[split + 1..];
+            if name.is_empty() || !is_tag(tag) {
+                return Err(entry::invalid("invalid component outcome metadata"));
+            }
+            if !names.insert(name) {
+                return Err(entry::invalid("duplicate component outcome metadata"));
+            }
+            if name == export {
+                selected = Some(tag);
+                selected_library_marker = true;
+            }
+        }
+        selected
+    };
     let optional_outcome = marker == Some(&b"root-optional-error-v1"[..]);
     let root_option = marker == Some(&b"root-option-v1"[..])
         && matches!(results.as_slice(), [Type::Option(option)] if scalar(&option.ty()));
@@ -92,6 +122,17 @@ pub fn run(
         }
         _ => false,
     };
+    if selected_library_marker
+        && (marker == Some(&b"root-nested-option-v1"[..])
+            || !((marker == Some(&b"root-error-v1"[..])
+                || marker == Some(&b"root-optional-error-v1"[..]))
+                && root_outcome
+                || marker == Some(&b"root-option-v1"[..]) && root_option))
+    {
+        return Err(entry::invalid(
+            "component outcome metadata does not match its selected export",
+        ));
+    }
     if marker == Some(&b"root-option-v1"[..]) && !root_option {
         return Err(entry::invalid(
             "component option metadata does not match its result",
@@ -223,7 +264,7 @@ pub fn run(
             }))
         }
         _ if root_outcome || root_option || root_nested_option => {
-            return Err(entry::invalid("invalid component outcome"))
+            return Err(entry::invalid("invalid component outcome"));
         }
         _ => unreachable!("validated scalar component result"),
     })

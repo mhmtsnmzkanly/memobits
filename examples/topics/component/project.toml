@@ -4,3 +4,6 @@ entry = "main::main"
 
 [export]
 library_answer = "main::answer"
+library_optional = "main::maybe_answer"
+library_result = "main::checked_answer"
+library_optional_result = "main::poll_answer"

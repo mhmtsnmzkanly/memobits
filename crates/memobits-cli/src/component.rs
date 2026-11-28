@@ -93,7 +93,21 @@ pub fn encode(
     program: &Program,
     exports: &BTreeMap<String, FunctionId>,
     library: bool,
-) -> Result<Vec<u8>, ComponentError> {
+) -> Result<(Vec<u8>, usize), ComponentError> {
+    // Decode the section once, then select each outcome by its source alias.
+    // A library with no outcome exports may omit the section entirely.
+    let library_metadata = if library {
+        match memobits_runtime::custom_section(core, memobits_entry_abi::LIBRARY_SECTION) {
+            Some(data) => {
+                memobits_entry_abi::LibraryMetadata::decode_all(data).ok_or_else(|| {
+                    ComponentError::from("invalid library outcome metadata".to_owned())
+                })?
+            }
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
     let mut console_import = false;
     for payload in wasmparser::Parser::new(0).parse_all(core) {
         if let wasmparser::Payload::ImportSection(imports) = payload.map_err(|e| e.to_string())? {
@@ -129,6 +143,16 @@ pub fn encode(
                 function.span,
             ));
         }
+        // Wasmtime's canonical ABI implementation limits flat function
+        // parameters to 16 values. Indirect parameter lowering is not yet
+        // available in the component adapter.
+        if function.signature.parameters.len() > 16 {
+            return Err(at(
+                "component signatures support at most 16 scalar parameters (canonical ABI limit)"
+                    .into(),
+                function.span,
+            ));
+        }
         let mut params = Vec::new();
         let mut names = HashMap::new();
         for (i, param) in function.signature.parameters.iter().enumerate() {
@@ -159,10 +183,23 @@ pub fn encode(
             ));
         }
         let outcome = if library {
-            None
+            outcome::prepare_library(
+                core,
+                &library_metadata,
+                program,
+                alias,
+                &function.signature.parameters,
+                &function.signature.result,
+            )
+            .map_err(|message| at(message, function.span))?
         } else {
-            outcome::prepare(core, program, &function.signature.result)
-                .map_err(|message| at(message, function.span))?
+            outcome::prepare(
+                core,
+                program,
+                &function.signature.parameters,
+                &function.signature.result,
+            )
+            .map_err(|message| at(message, function.span))?
         };
         if outcome.is_none() {
             scalar(&function.signature.result, true)
@@ -176,20 +213,52 @@ pub fn encode(
             function.signature.result.as_ref(),
         ));
     }
-    let root_outcome = items.iter().find_map(|item| item.3.as_ref());
+    if library {
+        let expected: std::collections::BTreeSet<_> = items
+            .iter()
+            .filter(|item| item.3.is_some())
+            .map(|item| item.0.as_str())
+            .collect();
+        let recorded: std::collections::BTreeSet<_> =
+            library_metadata.iter().map(|record| record.alias).collect();
+        if expected != recorded {
+            return Err(ComponentError::from(
+                "library outcome metadata does not match exported outcome functions".to_owned(),
+            ));
+        }
+    }
+    let needs_error_type = items
+        .iter()
+        .any(|item| item.3.as_ref().is_some_and(|adapter| !adapter.standalone));
+    if needs_error_type {
+        if let Some(item) = items.iter().find(|item| item.1 == "types") {
+            return Err(at(
+                "component export 'types' collides with the required outcome types interface"
+                    .into(),
+                program.functions[exports[item.0].0 as usize].span,
+            ));
+        }
+    }
     let mut component = ComponentBuilder::default();
-    if let Some(adapter) = root_outcome {
+    if library {
+        // Outcome metadata is selected by the canonical WIT export name. This
+        // keeps multiple library exports with different result types distinct.
+        for item in &items {
+            if let Some(adapter) = item.3.as_ref() {
+                let mut data = b"library-v1\0".to_vec();
+                data.extend(item.1.as_bytes());
+                data.push(0);
+                data.extend(outcome::marker_tag(adapter));
+                component.custom_section(&wasm_encoder::CustomSection {
+                    name: "memobits.component.outcome".into(),
+                    data: data.into(),
+                });
+            }
+        }
+    } else if let Some(adapter) = items.iter().find_map(|item| item.3.as_ref()) {
         component.custom_section(&wasm_encoder::CustomSection {
             name: "memobits.component.outcome".into(),
-            data: if adapter.nested_option {
-                (&b"root-nested-option-v1"[..]).into()
-            } else if adapter.standalone {
-                (&b"root-option-v1"[..]).into()
-            } else if adapter.optional {
-                (&b"root-optional-error-v1"[..]).into()
-            } else {
-                (&b"root-error-v1"[..]).into()
-            },
+            data: outcome::marker_tag(adapter).into(),
         });
     }
     let module = component.core_module_raw(None, core);
@@ -217,6 +286,16 @@ pub fn encode(
         )
     } else {
         component.core_instantiate(None, module, [])
+    };
+    let shared_error_type = if needs_error_type {
+        let (error, definition) = component.type_defined(None);
+        definition.record([("code", PrimitiveValType::U32)]);
+        let types =
+            component.instantiate_exports(None, [("error", ComponentExportKind::Type, error)]);
+        component.export("types", ComponentExportKind::Instance, types, None);
+        Some(component.alias_export(types, "error", ComponentExportKind::Type))
+    } else {
+        None
     };
     for (alias, name, params, outcome, result) in items {
         let core_func = component.core_alias_export(None, instance, alias, ExportKind::Func);
@@ -250,12 +329,7 @@ pub fn encode(
                 definition.option(ComponentValType::Primitive(adapter.success));
                 option
             } else {
-                let (error, definition) = component.type_defined(None);
-                definition.record([("code", PrimitiveValType::U32)]);
-                let types = component
-                    .instantiate_exports(None, [("error", ComponentExportKind::Type, error)]);
-                component.export("types", ComponentExportKind::Instance, types, None);
-                let error = component.alias_export(types, "error", ComponentExportKind::Type);
+                let error = shared_error_type.expect("result adapter has shared Error type");
                 let success = if adapter.optional {
                     let (option, definition) = component.type_defined(None);
                     definition.option(ComponentValType::Primitive(adapter.success));
@@ -295,5 +369,5 @@ pub fn encode(
     wasmparser::Validator::new()
         .validate_all(&bytes)
         .map_err(|e| ComponentError::from(format!("invalid generated component: {e}")))?;
-    Ok(bytes)
+    Ok((bytes, exports.len() + usize::from(needs_error_type)))
 }
