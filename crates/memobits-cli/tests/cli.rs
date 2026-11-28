@@ -10871,6 +10871,35 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='component-metadata-mismatch'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    let build = f.run(&["build", "--component", "--output", "component.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+
+    let bytes = fs::read(f.0.join("component.wasm")).unwrap();
+    let corrupted = memobits_runtime::with_custom_section(
+        &bytes,
+        "memobits.component.outcome",
+        b"root-option-v1",
+    );
+    fs::write(f.0.join("mismatched.wasm"), corrupted).unwrap();
+    let run = f.run(&["exec", "mismatched.wasm"]);
+    assert!(!run.status.success(), "{run:?}");
+    assert!(run.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("component option metadata does not match its result"),
+        "{run:?}"
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
     let f = Fixture::new();
     f.write(
@@ -11090,6 +11119,18 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
+    let repeated_build = f.run(&[
+        "build",
+        "--lib",
+        "--component",
+        "--output",
+        "component-again.wasm",
+    ]);
+    assert!(repeated_build.status.success(), "{repeated_build:?}");
+    assert_eq!(
+        fs::read(f.0.join("component.wasm")).unwrap(),
+        fs::read(f.0.join("component-again.wasm")).unwrap()
+    );
     for (name, _, _, expected) in cases.into_iter().chain([
         ("main", "", "", "Some(i64(4294967297))"),
         ("the_scalar", "", "", "i32(19)"),
@@ -11451,6 +11492,60 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
             b"previous artifact"
         );
     }
+}
+
+#[test]
+fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='component-parameter-collision'\n[export]\nsum='math::sum'\n",
+    );
+    f.write(
+        "src/math.mb",
+        "pub fn sum(value_one: i32, valueOne: i32) -> i32 { value_one + valueOne }",
+    );
+    f.write("library.wasm", "previous artifact");
+
+    let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    assert!(!output.status.success(), "{output:?}");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("value_one") && diagnostic.contains("valueOne"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("value-one"), "{diagnostic}");
+    assert!(diagnostic.contains("src/math.mb:"), "{diagnostic}");
+    assert_eq!(
+        fs::read(f.0.join("library.wasm")).unwrap(),
+        b"previous artifact"
+    );
+}
+
+#[test]
+fn outcome_types_export_collision_does_not_replace_component_output() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='component-types-collision'\n[export]\ntypes='math::scalar'\nchecked='math::checked'\n",
+    );
+    f.write(
+        "src/math.mb",
+        "pub fn scalar() -> i32 { 42 } pub fn checked() -> i32 ! Error { Ok(42) }",
+    );
+    f.write("library.wasm", "previous artifact");
+
+    let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+    assert!(!output.status.success(), "{output:?}");
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("collides with the required outcome types interface"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        fs::read(f.0.join("library.wasm")).unwrap(),
+        b"previous artifact"
+    );
 }
 
 #[cfg(feature = "wasmtime")]

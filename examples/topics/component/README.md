@@ -34,6 +34,9 @@ results when they take owned scalar parameters: `T?`, `T ! Error` and
 is exactly the root `Error`. The Component API boundary test calls an export
 with exactly 16 scalar parameters; the 17-parameter negative test checks that
 the build rejects the signature without replacing an existing artifact.
+Additional CLI boundary tests cover normalized parameter collisions, the
+reserved outcome `types` name, deterministic repeated builds, and rejecting a
+component outcome marker that disagrees with the exported WIT result.
 Application entries may return `T?` with bool, char, integer
 or float `T`, producing `Some(value)` or `None`, and may return `T ! Error` or `T ?! Error`
 (equivalent to `T? ! Error`) when `T` is bool, char, integer or float, and the error

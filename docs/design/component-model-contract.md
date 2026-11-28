@@ -130,6 +130,9 @@ Tests cover the 16-parameter canonical flat limit and reject the 17-parameter
 case before output replacement. They also verify that aliases and parameters
 which normalize to a non-letter kebab-case segment are rejected before output,
 with source diagnostics and an existing artifact preserved.
+Normalized parameter collisions, the reserved outcome `types` export name,
+repeat-build byte stability, and a forged outcome marker that disagrees with
+the actual WIT result are also covered by rejection or determinism tests.
 
 ## Canonical ABI and ownership
 

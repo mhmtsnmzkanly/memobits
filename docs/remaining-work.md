@@ -46,7 +46,6 @@ LSP are especially uncertain.
 
 | Priority | Work | Purpose and benefit | Estimate | Dependencies and risks |
 | --- | --- | --- | --- | --- |
-| P1 | Component boundary hardening | Close remaining gaps in WIT name and collision handling, independent type validation, diagnostics, traps, fuel, determinism, and failure atomicity. The 16/17 flat-parameter boundary and invalid kebab-segment rejection are now covered. This makes later mappings safer to build on. | 3–7 days | The parameter-limit edges, normalized-name validation and output preservation are covered; audit the remaining checks before widening mappings. This does not by itself make the external ABI stable. |
 | P2 | WIT `string` mapping | Exchange text across Component boundaries and support more useful host interactions. | 8–15 days | Requires UTF-8 validation, canonical allocation and transfer, post-return cleanup, and tests for leaks, invalid input, and repeated calls. |
 | P2 | WIT lists and other aggregates | Exchange lists, tuples, records, and variants instead of restricting external interfaces largely to scalars. | 15–30 days | Split into separately reviewable mappings. Lists need allocation and cleanup; records and variants need visibility, naming, and type-identity rules. Fixed arrays need a representation that preserves their length. |
 | P2 | Additional outcome and error forms | Support Unit success payloads and preserve derived Error fields and identity across the Component boundary. | 5–12 days | The derived-error external representation, names, and dynamic identity need a contract before implementation. Do not silently reduce a derived error to its code. |
@@ -59,10 +58,11 @@ LSP are especially uncertain.
 
 ## Suggested sequence
 
-1. Harden the Component boundary. Keep other nested forms outside the boundary
-   until their WIT tags, layouts and parity tests are specified.
-2. Agree on memory ownership and cleanup for external values. Implement `string`
-   first, then lists and other aggregates as separate changes.
+1. Implement WIT `string` with UTF-8 validation, canonical allocation/transfer,
+   and post-return cleanup. Prove repeated calls, invalid input and failure do
+   not leak or corrupt guest memory.
+2. Agree on memory ownership and cleanup for external values, then implement
+   lists and other aggregates as separate mappings.
 3. Settle package identity and local linking, then implement local dependencies.
    Treat distribution and remote fetching as later work.
 4. Define a bounded LSP and deliver diagnostics, navigation, and completion.
