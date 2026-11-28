@@ -30,13 +30,12 @@ pub enum FormatError {
 
 /// Format one source text. Returns the canonical text.
 pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError> {
-    let normalized = text.replace("\r\n", "\n");
-    let parsed = parse(source, &normalized);
+    let parsed = parse(source, text);
     if !parsed.diagnostics.is_empty() {
         return Err(FormatError::Syntax(parsed.diagnostics));
     }
-    let output = Formatter::new(source, &normalized, &parsed.module).format();
-    verify(source, &normalized, &parsed.module, &output)?;
+    let output = Formatter::new(source, text, &parsed.module).format();
+    verify(source, text, &parsed.module, &output)?;
     Ok(output)
 }
 
@@ -1147,9 +1146,10 @@ impl<'a> Formatter<'a> {
             Prev::Group(_) => true,
             Prev::Tok(i) => match &self.tokens[i].kind {
                 TokenKind::Word(w) => !is_keyword(w) || (i > 0 && self.sym(i - 1) == "."),
-                TokenKind::Number(_) | TokenKind::StringLiteral(_) | TokenKind::CharLiteral(_) => {
-                    true
-                }
+                TokenKind::Number(_)
+                | TokenKind::StringLiteral(_)
+                | TokenKind::RawStringLiteral(_)
+                | TokenKind::CharLiteral(_) => true,
                 TokenKind::Symbol(s) => s == "?" || (s == ">" && self.generic[i]),
                 TokenKind::Eof => false,
             },

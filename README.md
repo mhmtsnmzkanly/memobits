@@ -125,6 +125,10 @@ building and its current limits are demonstrated by the [component example](exam
 
 ## Language notes
 
+- Double-quoted `string` literals support escapes. Backtick literals preserve
+  multiline text, and `next_scalar` and `slice` use UTF-8 byte offsets.
+  See the [text guide](examples/guide/src/text.mb) and the
+  [UTF-8 text reference](docs/design/utf8-text-slice.md).
 - The guide's [collections module](examples/guide/src/collections.mb) demonstrates `contains(value) -> bool` and
   `index_of(value) -> u32?` on fixed arrays of numbers or `bool`
   (including `array<u8, N>`) and on `List<u8>` and `List<u32>`.

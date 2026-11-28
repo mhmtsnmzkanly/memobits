@@ -456,3 +456,49 @@ test fn interpolation_follows_loans() {
     assert(size == 4);
     assert(copy.len() == 5);
 }
+
+// Double quoted strings decode escapes. Backtick strings preserve their
+// contents, including indentation and newlines, without interpolation.
+test fn string_escapes_and_raw_strings() {
+    assert("line\nnext".len() == 9);
+    assert(byte_is("line\nnext".byte_at(4), 10));
+    assert(byte_is("a\tb".byte_at(1), 9));
+    assert(byte_is("a\rb".byte_at(1), 13));
+    assert(byte_is("\\".byte_at(0), 92));
+    assert(byte_is("\"".byte_at(0), 34));
+    let lines := `first
+  second`;
+    assert(lines.len() == 14);
+    assert(byte_is(lines.byte_at(5), 10));
+    assert(byte_is(lines.byte_at(6), 32));
+    assert(byte_is(lines.byte_at(7), 32));
+    assert(`tick `` mark`.len() == 11);
+    assert(byte_is(`tick `` mark`.byte_at(5), 96));
+    assert(byte_is(`{literal}`.byte_at(0), 123));
+    assert(byte_is(`\n`.byte_at(0), 92));
+}
+
+// String offsets use UTF-8 bytes. next_scalar returns the scalar and the byte
+// offset immediately after it; slice copies a checked range into an owned
+// optional String, so callers must handle invalid bounds or scalar boundaries.
+fn set_start_and_return_end(start: share u32) -> u32 {
+    start = 2;
+    3
+}
+
+test fn string_scalar_steps_and_slices() {
+    let text := "Aé😀Z";
+    match text.next_scalar(1) {
+        Some(step) => { assert(step.0 == 233); assert(step.1 == 3); }
+        None => assert(false),
+    }
+    match text.next_scalar(2) { Some(_) => assert(false), None => assert(true) }
+    match text.slice(1, 7) { Some(part) => assert(part.len() == 6), None => assert(false) }
+    match text.slice(2, 3) { Some(_) => assert(false), None => assert(true) }
+    match text.slice(3, 3) { Some(part) => assert(part.len() == 0), None => assert(false) }
+    var start: u32 = 1;
+    match text.slice(start, set_start_and_return_end(start.share())) {
+        Some(part) => assert(part.len() == 2),
+        None => assert(false),
+    }
+}

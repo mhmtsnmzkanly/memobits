@@ -448,6 +448,17 @@ pub enum InstructionKind {
         source: Operand,
         offset: Operand,
     },
+    /// Read a scalar and its next byte offset, returning an optional tuple.
+    StringNextScalar {
+        source: Operand,
+        offset: Operand,
+    },
+    /// Copy a checked UTF-8 subrange into an optional owned String.
+    StringSlice {
+        source: Operand,
+        start: Operand,
+        end: Operand,
+    },
     /// Decode the scalar that starts at a byte offset known to be a boundary
     /// below the byte length (checked by the loop that emits it). `width: false`
     /// produces the `Char`; `width: true` produces its UTF-8 byte width as u32.
@@ -2029,6 +2040,8 @@ fn validate_instruction(
         | InstructionKind::StringIsCharBoundary { source, .. }
         | InstructionKind::StringByteAt { source, .. }
         | InstructionKind::StringScalarAt { source, .. }
+        | InstructionKind::StringNextScalar { source, .. }
+        | InstructionKind::StringSlice { source, .. }
         | InstructionKind::StringScalarRead { source, .. } => {
             let input = operand_type(program, function, source, errors, id, block);
             if !input.as_ref().is_some_and(|ty| {
@@ -2046,6 +2059,7 @@ fn validate_instruction(
             if let InstructionKind::StringIsCharBoundary { offset, .. }
             | InstructionKind::StringByteAt { offset, .. }
             | InstructionKind::StringScalarAt { offset, .. }
+            | InstructionKind::StringNextScalar { offset, .. }
             | InstructionKind::StringScalarRead { offset, .. } = &instruction.kind
             {
                 if operand_type(program, function, offset, errors, id, block)
@@ -2053,6 +2067,21 @@ fn validate_instruction(
                     || offset.mode != UseMode::Read
                 {
                     push(errors, id, Some(block), "String offset must be read as u32");
+                }
+            }
+            if let InstructionKind::StringSlice { start, end, .. } = &instruction.kind {
+                for bound in [start, end] {
+                    if operand_type(program, function, bound, errors, id, block)
+                        != Some(Type::Primitive(Primitive::U32))
+                        || bound.mode != UseMode::Read
+                    {
+                        push(
+                            errors,
+                            id,
+                            Some(block),
+                            "String slice bounds must be read as u32",
+                        );
+                    }
                 }
             }
             let valid_result = match &instruction.kind {
@@ -2065,6 +2094,42 @@ fn validate_instruction(
                     };
                     matches!(out, Some(Type::Enum(id))
                         if program.types.get(id.0 as usize).is_some_and(|ty| ty.is_scalar_option(name, payload)))
+                }
+                InstructionKind::StringNextScalar { .. } => {
+                    let tuple_option = |ty: &TypeDef| {
+                        let TypeDefKind::Enum { variants } = &ty.kind else {
+                            return false;
+                        };
+                        let [some, none] = variants.as_slice() else {
+                            return false;
+                        };
+                        let [Type::Struct(tuple_id)] = some.payload.as_slice() else {
+                            return false;
+                        };
+                        none.payload.is_empty()
+                            && matches!(ty.entry_outcome, None | Some(EntryOutcome::Option))
+                            && program.types.get(tuple_id.0 as usize).is_some_and(|tuple| {
+                                matches!(&tuple.kind, TypeDefKind::Struct { fields }
+                                    if matches!(fields.as_slice(), [a, b]
+                                        if a.ty == Type::Primitive(Primitive::U32)
+                                            && b.ty == Type::Primitive(Primitive::U32)))
+                            })
+                    };
+                    matches!(out, Some(Type::Enum(type_id))
+                        if program.types.get(type_id.0 as usize).is_some_and(tuple_option))
+                }
+                InstructionKind::StringSlice { .. } => {
+                    let string_option = |ty: &TypeDef| {
+                        let TypeDefKind::Enum { variants } = &ty.kind else {
+                            return false;
+                        };
+                        matches!(variants.as_slice(), [some, none]
+                            if matches!(ty.entry_outcome, None | Some(EntryOutcome::Option))
+                                && some.payload.as_slice() == [Type::String]
+                                && none.payload.is_empty())
+                    };
+                    matches!(out, Some(Type::Enum(type_id))
+                        if program.types.get(type_id.0 as usize).is_some_and(string_option))
                 }
                 InstructionKind::StringIsCharBoundary { .. } => {
                     out == Some(&Type::Primitive(Primitive::Bool))
@@ -4389,9 +4454,15 @@ fn validate_operand_escapes(
                 | InstructionKind::StringIsCharBoundary { source, offset }
                 | InstructionKind::StringByteAt { source, offset }
                 | InstructionKind::StringScalarAt { source, offset }
+                | InstructionKind::StringNextScalar { source, offset }
                 | InstructionKind::StringScalarRead { source, offset, .. } => {
                     report(block_id, source, false, false);
                     report(block_id, offset, false, false);
+                }
+                InstructionKind::StringSlice { source, start, end } => {
+                    report(block_id, source, false, false);
+                    report(block_id, start, false, false);
+                    report(block_id, end, false, false);
                 }
                 InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
                 InstructionKind::ListPush { target, value } => {

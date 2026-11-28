@@ -142,6 +142,34 @@ fn check_both(source: &str, result: u64, cap: bool) {
 }
 
 #[test]
+fn owned_string_slices_release_returned_and_discarded_copies() {
+    check_both(
+        r#"
+fn slice_from_owner() -> string? {
+    let text := "Aé😀Z".concat("!");
+    text.slice(1, 7)
+}
+
+fn main() -> u32 {
+    loop i in 0..10_000 {
+        let result := slice_from_owner();
+        let extra := "a".concat("b");
+        if extra.len() != 2 { return 3; }
+        match result {
+            Some(copy) => if copy.len() != 6 { return 1; },
+            None => { return 2; }
+        }
+        "Aé😀Z".slice(1, 7);
+    }
+    42
+}
+"#,
+        42,
+        true,
+    );
+}
+
+#[test]
 fn small_frees_before_larger_allocations_stay_fast() {
     // 60,000 small blocks are freed at once and then 60,000 larger strings
     // are allocated. A single first-fit free list rescans every freed small

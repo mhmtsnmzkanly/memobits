@@ -513,6 +513,8 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::StringIsCharBoundary { .. }
         | InstructionKind::StringByteAt { .. }
         | InstructionKind::StringScalarAt { .. }
+        | InstructionKind::StringNextScalar { .. }
+        | InstructionKind::StringSlice { .. }
         | InstructionKind::StringScalarRead { .. }
         | InstructionKind::ValidateUtf8 { .. }
         | InstructionKind::Assign { .. } => None,

@@ -16,7 +16,8 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
    ([`same_syntax`](../../crates/memobits-syntax/src/format.rs)).
    Numeric literals keep their written spelling (`0xFF_FF`, `0b1010`,
    `1_000.5e-3`), string and character literals are copied byte for byte
-   (including `{name}` placeholders and `{{`/`}}`), and parentheses written by
+   (including escapes, interpolation placeholders, and multiline raw-string
+   content), and parentheses written by
    the user are kept: `(a + b) + c` and `((a))` stay as written.
 2. **Comments are never lost or reordered.** Line, nested block and `///` doc
    comments are all ordinary comments. A comment stays attached to the token it

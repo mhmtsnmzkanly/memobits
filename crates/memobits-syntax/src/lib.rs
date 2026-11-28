@@ -408,6 +408,7 @@ pub enum TokenKind {
     Word(String),
     Number(NumberLiteral),
     StringLiteral(String),
+    RawStringLiteral(String),
     CharLiteral(char),
     Symbol(String),
     Eof,
@@ -480,7 +481,11 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
             }
             continue;
         }
-        let kind = if c == '"' {
+        let kind = if c == '`' {
+            let (end, token) = lex_raw_string(source, text, start, &mut diagnostics);
+            i = end;
+            token
+        } else if c == '"' {
             let (end, token) = lex_string(source, text, start, &mut diagnostics);
             i = end;
             token
@@ -709,48 +714,52 @@ fn lex_string(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> (usize, TokenKind) {
     let body = start + 1;
-    let mut escaped = false;
-    let mut reported_escape = false;
-    for (offset, c) in text[body..].char_indices() {
+    let mut characters = text[body..].char_indices().peekable();
+    while let Some((offset, character)) = characters.next() {
         let end = body + offset;
-        if matches!(c, '\n' | '\r') {
-            diagnostics.push(diagnostic(
-                1,
-                Span { source, start, end },
-                "newline in string literal",
-            ));
-            return (end, TokenKind::StringLiteral(text[body..end].into()));
-        }
-        if escaped {
-            // Skip an escaped quote for recovery only. The literal is invalid.
-            escaped = false;
-        } else if c == '"' {
-            if let Err(error) = split_interpolation(&text[body..end]) {
+        match character {
+            '\n' | '\r' => {
                 diagnostics.push(diagnostic(
                     1,
-                    Span {
-                        source,
-                        start: body + error.start,
-                        end: body + error.end,
-                    },
-                    error.message,
+                    Span { source, start, end },
+                    "newline in string literal",
                 ));
+                return (end, TokenKind::StringLiteral(text[body..end].into()));
             }
-            return (end + 1, TokenKind::StringLiteral(text[body..end].into()));
-        } else if c == '\\' {
-            if !reported_escape {
-                diagnostics.push(diagnostic(
-                    1,
-                    Span {
-                        source,
-                        start: end,
-                        end: end + 1,
-                    },
-                    "escapes in string literals are not supported yet",
-                ));
-                reported_escape = true;
+            '"' => {
+                let raw = &text[body..end];
+                if let Err(error) = split_interpolation(raw) {
+                    diagnostics.push(diagnostic(
+                        1,
+                        Span {
+                            source,
+                            start: body + error.start,
+                            end: body + error.end,
+                        },
+                        error.message,
+                    ));
+                }
+                return (end + 1, TokenKind::StringLiteral(raw.into()));
             }
-            escaped = true;
+            '\\' => {
+                // Leave physical newlines for the normal recovery path.
+                if let Some((escaped_offset, escaped)) =
+                    characters.next_if(|(_, escaped)| !matches!(escaped, '\n' | '\r'))
+                {
+                    if string_escape(escaped).is_none() {
+                        diagnostics.push(diagnostic(
+                            1,
+                            Span {
+                                source,
+                                start: end,
+                                end: body + escaped_offset + escaped.len_utf8(),
+                            },
+                            r#"invalid string escape; expected \n, \r, \t, \\ or \""#,
+                        ));
+                    }
+                }
+            }
+            _ => {}
         }
     }
     let end = text.len();
@@ -762,6 +771,48 @@ fn lex_string(
     (end, TokenKind::StringLiteral(text[body..end].into()))
 }
 
+fn string_escape(character: char) -> Option<char> {
+    match character {
+        'n' => Some('\n'),
+        'r' => Some('\r'),
+        't' => Some('\t'),
+        '\\' | '"' => Some(character),
+        _ => None,
+    }
+}
+
+fn lex_raw_string(
+    source: SourceId,
+    text: &str,
+    start: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (usize, TokenKind) {
+    let mut body = String::new();
+    let mut cursor = start + 1;
+    while cursor < text.len() {
+        if text[cursor..].starts_with("``") {
+            body.push('`');
+            cursor += 2;
+        } else if text.as_bytes()[cursor] == b'`' {
+            return (cursor + 1, TokenKind::RawStringLiteral(body));
+        } else {
+            let c = text[cursor..].chars().next().unwrap();
+            body.push(c);
+            cursor += c.len_utf8();
+        }
+    }
+    diagnostics.push(diagnostic(
+        1,
+        Span {
+            source,
+            start,
+            end: text.len(),
+        },
+        "unterminated raw string literal",
+    ));
+    (text.len(), TokenKind::RawStringLiteral(body))
+}
+
 /// Build the expression for a string literal token. A literal without
 /// placeholders stays a plain literal (with `{{`/`}}` unescaped); an invalid
 /// body was already reported by the lexer and keeps its raw text.
@@ -771,7 +822,7 @@ fn string_expression(literal: Span, text: String) -> ExprKind {
     };
     if !parts.iter().any(|part| matches!(part, RawPart::Name(..))) {
         return ExprKind::StringLiteral(match parts.into_iter().next() {
-            Some(RawPart::Text(text)) => text,
+            Some(RawPart::Text(text)) => decode_string_escapes(&text),
             _ => String::new(),
         });
     }
@@ -779,7 +830,7 @@ fn string_expression(literal: Span, text: String) -> ExprKind {
         parts
             .into_iter()
             .map(|part| match part {
-                RawPart::Text(text) => InterpolationPart::Text(text),
+                RawPart::Text(text) => InterpolationPart::Text(decode_string_escapes(&text)),
                 RawPart::Name(name, start, end) => InterpolationPart::Value(Expr {
                     span: Span {
                         source: literal.source,
@@ -791,6 +842,29 @@ fn string_expression(literal: Span, text: String) -> ExprKind {
             })
             .collect(),
     )
+}
+
+fn decode_string_escapes(text: &str) -> String {
+    let mut decoded = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some(escaped) => {
+                    if let Some(character) = string_escape(escaped) {
+                        decoded.push(character);
+                    } else {
+                        decoded.push('\\');
+                        decoded.push(escaped);
+                    }
+                }
+                None => decoded.push('\\'),
+            }
+        } else {
+            decoded.push(c);
+        }
+    }
+    decoded
 }
 
 /// Parse declarations, recovering at declaration and statement boundaries.
@@ -2133,6 +2207,10 @@ impl Parser {
                     kind => kind,
                 }
             }
+            TokenKind::RawStringLiteral(text) => {
+                self.bump();
+                ExprKind::StringLiteral(text)
+            }
             TokenKind::Word(word) if word == "true" || word == "false" => {
                 self.bump();
                 ExprKind::Bool(word == "true")
@@ -2402,6 +2480,10 @@ impl Parser {
                     let literal = self.current().span;
                     self.bump();
                     string_expression(literal, text)
+                }
+                TokenKind::RawStringLiteral(text) => {
+                    self.bump();
+                    ExprKind::StringLiteral(text)
                 }
                 TokenKind::CharLiteral(value) => {
                     self.bump();

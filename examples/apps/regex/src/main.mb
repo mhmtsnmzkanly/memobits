@@ -387,6 +387,7 @@ test fn literals_dot_and_full_match() {
     assert(match_is("cat", "cat", true));
     assert(match_is("cat", "cats", false));
     assert(match_is("c.t", "cat", true));
+    assert(match_is("c.t", "c\nt", true));
 }
 
 test fn classes_groups_and_alternation() {

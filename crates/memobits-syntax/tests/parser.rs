@@ -425,10 +425,7 @@ fn malformed_character_literals_report_scalar_errors_and_recover() {
 #[test]
 fn malformed_string_literals_report_lexical_errors_and_recover() {
     for (source, message) in [
-        (
-            r#"fn f() { "é\"ok"; } fn next() {}"#,
-            "escapes in string literals",
-        ),
+        (r#"fn f() { "é\q"; } fn next() {}"#, "invalid string escape"),
         (
             "fn f() { \"é\n; } fn next() {}",
             "newline in string literal",
@@ -437,7 +434,12 @@ fn malformed_string_literals_report_lexical_errors_and_recover() {
             "fn f() { \"é\r\n; } fn next() {}",
             "newline in string literal",
         ),
+        (
+            "fn f() { \"é\\\n; } fn next() {}",
+            "newline in string literal",
+        ),
         ("fn f() { \"é", "unterminated string literal"),
+        ("fn f() { `é\n``", "unterminated raw string literal"),
     ] {
         let lexed = lex(SourceId(0), source);
         assert_eq!(lexed.diagnostics.len(), 1, "{source:?}");
@@ -454,6 +456,15 @@ fn malformed_string_literals_report_lexical_errors_and_recover() {
             );
         }
     }
+}
+
+#[test]
+fn interpolation_diagnostics_after_an_escape_cover_original_bytes() {
+    let source = r#"fn f() { "é\n{bad expression}"; }"#;
+    let lexed = lex(SourceId(0), source);
+    assert_eq!(lexed.diagnostics.len(), 1);
+    let span = lexed.diagnostics[0].span.unwrap();
+    assert_eq!(&source[span.start..span.end], "{bad expression}");
 }
 
 #[test]

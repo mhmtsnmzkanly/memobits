@@ -126,6 +126,15 @@ fn string_literals_and_interpolation_are_byte_for_byte() {
 }
 
 #[test]
+fn escaped_and_raw_string_literals_keep_their_written_bytes() {
+    let source = "fn f() { let a := \"line\\nnext\\t\"; let b := `first\n  second`; let c := `tick `` mark`; }\n";
+    let formatted = fmt(source);
+    for literal in ["\"line\\nnext\\t\"", "`first\n  second`", "`tick `` mark`"] {
+        assert!(formatted.contains(literal), "{literal:?} in {formatted:?}");
+    }
+}
+
+#[test]
 fn numeric_literals_keep_their_spelling() {
     let source = "fn f() { let a := 0xFF_FF; let b := 0b1010; let c := 0o777; let d := 1_000.5e-3; let e := 0XAB; let g := 1_0; }\n";
     let formatted = fmt(source);

@@ -758,7 +758,9 @@ Facts about the shipped behavior; no new decisions.
   lone `}`, an unterminated `{`, an empty `{}` and anything else inside the
   braces (spaces, expressions, field access, calls, `:` format specifiers,
   nested braces, string literals) is a lexical error SE001 whose span covers
-  the offending braces. Backslash escapes remain unsupported. A literal
+  the offending braces. Backslash escapes were outside the G4 slice. See the
+  [current literal syntax](utf8-text-slice.md#executable-literals-and-ownership).
+  A literal
   without placeholders is exactly the old static literal (`{{`/`}}` become
   single braces), so programs without interpolation lower and encode
   byte-identically (checked on all 14 example artifacts and 112 command

@@ -1775,6 +1775,14 @@ impl<'a> Builder<'a> {
                     source: read(receiver),
                     index: read(self.scalar(index)?),
                 }
+            } else if method == "slice" {
+                let source = read(self.borrow(receiver, Access::Borrow)?);
+                let start = self.lower_expr(&arguments[0])?;
+                let start = self.scalar(start)?;
+                let start = read(self.owned(start)?);
+                let end = self.lower_expr(&arguments[1])?;
+                let end = read(self.scalar(end)?);
+                InstructionKind::StringSlice { source, start, end }
             } else {
                 // Keep the receiver loan live while evaluating the offset.
                 let source = read(self.borrow(receiver, Access::Borrow)?);
@@ -1783,6 +1791,7 @@ impl<'a> Builder<'a> {
                 match method {
                     "byte_at" => InstructionKind::StringByteAt { source, offset },
                     "scalar_at" => InstructionKind::StringScalarAt { source, offset },
+                    "next_scalar" => InstructionKind::StringNextScalar { source, offset },
                     _ => InstructionKind::StringIsCharBoundary { source, offset },
                 }
             };
@@ -3573,6 +3582,8 @@ impl<'a> Builder<'a> {
                             | "is_char_boundary"
                             | "byte_at"
                             | "scalar_at"
+                            | "next_scalar"
+                            | "slice"
                     ) {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }

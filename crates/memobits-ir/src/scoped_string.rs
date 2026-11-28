@@ -234,6 +234,7 @@ impl super::Program {
                             construct_string: true,
                             ..
                         }
+                        | InstructionKind::StringSlice { .. }
                         | InstructionKind::EnumNew { .. } => {
                             if matches!(instruction.kind, InstructionKind::EnumNew { .. }) {
                                 let enum_destination =
@@ -304,14 +305,25 @@ impl super::Program {
                                 }
                             }
                             let (value, source) = match instruction.kind {
-                                InstructionKind::ValidateUtf8 { .. } => (instruction.output, None),
+                                InstructionKind::ValidateUtf8 { .. }
+                                | InstructionKind::StringSlice { .. } => (instruction.output, None),
                                 _ => match owned_ok(self, function, instruction) {
                                     Some((value, source)) => (Some(value), Some(source)),
                                     None => (None, None),
                                 },
                             };
                             if let Some(value) = value {
-                                let destination = if returns_ok(block, position, value) {
+                                let destination = if matches!(
+                                    instruction.kind,
+                                    InstructionKind::StringSlice { .. }
+                                ) {
+                                    if returns_ok(block, position, value) {
+                                        Some(Slot::Return(index))
+                                    } else {
+                                        enum_binding(function, &block.instructions[position..])
+                                            .map(|target| Slot::Local(index, target))
+                                    }
+                                } else if returns_ok(block, position, value) {
                                     Some(Slot::ResultReturn(index))
                                 } else {
                                     immediate_result_match(self, function, block, position)
@@ -640,7 +652,7 @@ pub(super) fn immediate_result_match(
         return None;
     };
     let definition = program.types.get(ty.0 as usize)?;
-    if definition.entry_outcome != Some(EntryOutcome::Result)
+    if !matches!(definition.entry_outcome, Some(EntryOutcome::Result))
         || !matches!(&definition.kind, super::TypeDefKind::Enum { variants }
             if variants.first().is_some_and(|ok| ok.payload == [Type::String]))
     {
@@ -1337,7 +1349,10 @@ pub(super) fn enum_binding(function: &Function, instructions: &[Instruction]) ->
         return None;
     };
     let output = constructor.output?;
-    if !matches!(constructor.kind, InstructionKind::EnumNew { .. }) {
+    if !matches!(
+        constructor.kind,
+        InstructionKind::EnumNew { .. } | InstructionKind::StringSlice { .. }
+    ) {
         return None;
     }
     let InstructionKind::Assign {

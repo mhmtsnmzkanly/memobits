@@ -258,9 +258,16 @@ fn transfer_instruction(
         | InstructionKind::StringIsCharBoundary { source, offset }
         | InstructionKind::StringByteAt { source, offset }
         | InstructionKind::StringScalarAt { source, offset }
+        | InstructionKind::StringNextScalar { source, offset }
         | InstructionKind::StringScalarRead { source, offset, .. } => {
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             transfer_operand(offset, state, diagnostics, function);
+        }
+        InstructionKind::StringSlice { source, start, end } => {
+            let mut diagnostics = diagnostics;
+            transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(start, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(end, state, diagnostics, function);
         }
         InstructionKind::ListLen { source }
         | InstructionKind::Copy { source }

@@ -4154,6 +4154,9 @@ impl Checker {
         if method == "concat" {
             self.require_alloc(expression.span, "String concat()");
         }
+        if method == "slice" {
+            self.require_alloc(expression.span, "String slice()");
+        }
         self.allow_array_value(base);
         let previous = self.concat_destination;
         if method != "concat" {
@@ -4186,7 +4189,11 @@ impl Checker {
                 "concat requires a whole String local, a direct String field initializer or assignment on a local struct, a standalone statement, an immediate read-only method, or an owned or explicit borrow String argument to a direct internal call",
             );
         }
-        let expected = usize::from(method != "len");
+        let expected = match method {
+            "len" => 0,
+            "slice" => 2,
+            _ => 1,
+        };
         let mut diverges = receiver == Ty::Never;
         for (index, argument) in arguments.iter().enumerate() {
             let argument_type = if method == "concat" {
@@ -4195,7 +4202,7 @@ impl Checker {
             } else {
                 &offset_type
             };
-            let want = (expected == 1 && index == 0).then_some(argument_type);
+            let want = (index < expected).then_some(argument_type);
             let actual = read_type(self.expr(argument, want));
             diverges |= actual == Ty::Never;
             if let Some(want) = want {
@@ -4214,6 +4221,28 @@ impl Checker {
             Ty::String if diverges => Ty::Never,
             Ty::String if method == "is_char_boundary" => BOOL,
             Ty::String if method == "concat" => Ty::String,
+            Ty::String if method == "slice" => self.table.instantiate_enum(
+                registry::by_id(registry::TemplateId::Option),
+                vec![ResolvedArgument::Type(Ty::String)],
+                expression.span,
+            ),
+            Ty::String if method == "next_scalar" => {
+                let tuple = match self
+                    .table
+                    .instantiate_tuple(vec![(None, U32), (None, U32)], expression.span)
+                {
+                    Ok(tuple) => tuple,
+                    Err(failure) => {
+                        self.error(failure.code, failure.span, failure.message);
+                        return Ty::Error;
+                    }
+                };
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(tuple)],
+                    expression.span,
+                )
+            }
             Ty::String if matches!(method, "byte_at" | "scalar_at") => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::Primitive(
@@ -7701,7 +7730,13 @@ impl Checker {
                     }
                     if matches!(
                         name.as_str(),
-                        "len" | "is_char_boundary" | "byte_at" | "scalar_at" | "concat"
+                        "len"
+                            | "is_char_boundary"
+                            | "byte_at"
+                            | "scalar_at"
+                            | "next_scalar"
+                            | "slice"
+                            | "concat"
                     ) {
                         return self.string_read(expr, base, name, arguments);
                     }

@@ -689,7 +689,9 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         | InstructionKind::StringIsCharBoundary { source, offset }
         | InstructionKind::StringByteAt { source, offset }
         | InstructionKind::StringScalarAt { source, offset }
+        | InstructionKind::StringNextScalar { source, offset }
         | InstructionKind::StringScalarRead { source, offset, .. } => vec![source, offset],
+        InstructionKind::StringSlice { source, start, end } => vec![source, start, end],
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => strings.iter().collect(),
         InstructionKind::InitInterpolatedString { parts, .. } => parts

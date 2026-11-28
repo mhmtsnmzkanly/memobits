@@ -35,12 +35,19 @@ already exercises that distinction.
 
 ## Executable literals and ownership
 
-Single-line double-quoted literals carry direct UTF-8 text, including the
-empty literal. The frontend rejects escapes, line breaks (LF and CR), and
-unterminated literals. Raw literals remain pending. A literal with `{name}`
-placeholders is an interpolation (see "Shipped G4 details" in
-[the decisions](decisions.md)): `{{` and `}}` are literal braces, and a
-literal without placeholders is unchanged static text.
+Double-quoted literals carry UTF-8 text and support `\n`, `\r`, `\t`, `\\`,
+and `\"`. Physical LF and CR are rejected inside double quotes. A literal
+with `{name}` placeholders is an interpolation (see
+[the G4 decisions](decisions.md#shipped-g4-details-2026-11-24)). `{{` and
+`}}` are literal braces, and a literal without placeholders is static text.
+
+Backtick-delimited raw literals preserve UTF-8 text, physical line endings,
+indentation, braces, double quotes, and backslashes. Two consecutive backticks
+inside the literal produce a single backtick. The first line break after the
+opening delimiter and whitespace before the closing delimiter are part of the
+value. A raw literal has no interpolation or backslash escapes. Both forms
+require a closing delimiter. The [runnable text guide](../../examples/guide/src/text.mb)
+demonstrates both forms.
 
 String literals retain their UTF-8 payload in typed IR. Ownership checks and
 execution use the same IR. Owned bindings and internal calls transfer the
@@ -108,7 +115,13 @@ checks empty, ASCII, and multibyte text from source and standalone Wasm.
 CLI tests cover owner reads during a read-only loan, last-use release,
 and rejected reads after a move or during a live exclusive loan.
 
-## Later operations
+## Advancing by one scalar
+
+`text.next_scalar(offset)` takes a `u32` byte offset and returns `(u32, u32)?`.
+The tuple contains the Unicode scalar value and the byte offset immediately
+after it. End of input, offsets beyond the end, and continuation-byte offsets
+return `None`. A successful step over the last scalar returns the byte length
+as its next offset. The operation borrows the receiver and does not allocate.
 
 Use Rust's operations as semantic references for future iteration APIs.
 `.byte_at` reads encoded bytes and `.scalar_at` reads one Unicode scalar at a
@@ -123,12 +136,20 @@ The runnable guide already walks mixed text with an explicit loop. It reads
 each scalar with `scalar_at`, advances by that scalar's UTF-8 width, and
 checks the starting byte offsets and final length.
 
-Text slicing should use checked half-open byte ranges. Require
-`0 <= start <= end <= byte length` and both endpoints on scalar boundaries.
-Zero and the byte length are valid endpoints. In `Aé`, the range `[1, 3)`
-yields `é` and `[1, 2)` fails. Prefer a fallible operation for invalid
-ranges, along the lines of Rust's `get`. Single-integer string indexing
-remains unsupported. A `borrow string` points to the owner's whole descriptor.
+## Owned substring
+
+`text.slice(start, end)` takes two `u32` offsets and returns `string?`. It
+borrows the original string and copies the valid half-open byte range into
+a separate owned string. Require `start <= end <= text.len()` and both
+endpoints on scalar boundaries. Zero and the byte length are valid endpoints.
+In `Aé`, `slice(1, 3)` gives `Some("é")` and `slice(1, 2)` gives `None`.
+A valid empty range gives `Some("")`. Invalid ranges return `None` before
+allocating. The method requires the alloc layer, and heap exhaustion follows
+the existing allocation trap behavior.
+
+## Later text views
+
+Single-integer string indexing remains unsupported. A `borrow string` points to the owner's whole descriptor.
 A subrange needs its own base address and length while retaining the loan of
 the original owner. A borrow of a temporary descriptor would instead track
 the temporary's storage. The current local `(borrow T)?` can carry a
