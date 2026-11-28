@@ -1,0 +1,455 @@
+// A small bounded ASCII regex engine. Parsing emits postfix tokens, Thompson
+// fragments compile to a fixed NFA, and matching advances deduplicated sets.
+type RegexError: Error { offset: i32? }
+type Token { kind: i32, low: i32, high: i32 }
+type State { kind: i32, low: i32, high: i32, out1: i32, out2: i32 }
+type Fragment { start: i32, end: i32 }
+const EPSILON: i32 = 0;
+const LITERAL: i32 = 1;
+const CLASS: i32 = 2;
+const CONCAT: i32 = 3;
+const ALTERNATE: i32 = 4;
+const STAR: i32 = 5;
+const PLUS: i32 = 6;
+const OPTIONAL: i32 = 7;
+
+type Machine {
+    states: array<State, 128>,
+    count: i32,
+}
+
+fn byte(text: borrow string, offset: u32) -> i32 {
+    match text.byte_at(offset) { Some(value) => value as i32, None => -1 }
+}
+
+fn syntax(offset: i32) -> RegexError { RegexError { code: 1, offset: Some(offset) } }
+fn capacity() -> RegexError { RegexError { code: 2, offset: None } }
+
+fn add_state(machine: share Machine, kind: i32, low: i32, high: i32) -> i32 ! RegexError {
+    if machine.count >= 128 { return Err(capacity()); }
+    let index := machine.count;
+    machine.states[index] = State { kind: kind, low: low, high: high, out1: -1, out2: -1 };
+    machine.count += 1;
+    Ok(index)
+}
+
+fn operator(kind: i32) -> bool { kind == CONCAT || kind == ALTERNATE }
+fn precedence(kind: i32) -> i32 { if kind == CONCAT { 2 } else { 1 } }
+
+fn emit(tokens: share array<Token, 128>, count: share i32, token: Token) -> bool {
+    if count.copy() >= 128 { return false; }
+    tokens[count.copy()] = token;
+    count += 1;
+    true
+}
+
+fn push_operator(
+    operators: share array<i32, 128>,
+    op_count: share i32,
+    tokens: share array<Token, 128>,
+    token_count: share i32,
+    kind: i32,
+) -> bool {
+    loop {
+        if op_count.copy() == 0 { break; }
+        let top := operators[op_count.copy() - 1];
+        if top == EPSILON || !operator(top) || precedence(top) < precedence(kind) { break; }
+        op_count -= 1;
+        if !emit(tokens, token_count, Token { kind: top, low: 0, high: 0 }) { return false; }
+    }
+    if op_count.copy() >= 128 { return false; }
+    operators[op_count.copy()] = kind;
+    op_count += 1;
+    true
+}
+
+fn postfix(pattern: borrow string) -> (array<Token, 128>, i32) ! RegexError {
+    let mut_tokens: array<Token, 128> = [Token { kind: EPSILON, low: 0, high: 0 }; 128];
+    var tokens := mut_tokens;
+    var token_count := 0;
+    var operators: array<i32, 128> = [0; 128];
+    var op_count := 0;
+    var expect_atom := true;
+    var quantified := false;
+    var index: u32 = 0;
+    let length := pattern.len();
+    loop {
+        if index >= length { break; }
+        let current := byte(pattern, index);
+        if current == 40 { // (
+            if !expect_atom {
+                if !push_operator(
+                    operators.share(),
+                    op_count.share(),
+                    tokens.share(),
+                    token_count.share(),
+                    CONCAT,
+                ) {
+                    return Err(capacity());
+                }
+            }
+            if op_count >= 128 { return Err(capacity()); }
+            operators[op_count] = EPSILON;
+            op_count += 1;
+            expect_atom = true;
+            quantified = false;
+        } else if current == 41 { // )
+            if expect_atom { return Err(syntax(index as i32)); }
+            loop {
+                if op_count == 0 { return Err(syntax(index as i32)); }
+                let top := operators[op_count - 1];
+                if top == EPSILON { break; }
+                op_count -= 1;
+                if !emit(
+                    tokens.share(),
+                    token_count.share(),
+                    Token { kind: top, low: 0, high: 0 },
+                ) {
+                    return Err(capacity());
+                }
+            }
+            op_count -= 1;
+            expect_atom = false;
+            quantified = false;
+        } else if current == 124 { // |
+            if expect_atom { return Err(syntax(index as i32)); }
+            if !push_operator(
+                operators.share(),
+                op_count.share(),
+                tokens.share(),
+                token_count.share(),
+                ALTERNATE,
+            ) {
+                return Err(capacity());
+            }
+            expect_atom = true;
+        } else if current == 42 || current == 43 || current == 63 { // * + ?
+            if expect_atom || token_count == 0 { return Err(syntax(index as i32)); }
+            if quantified { return Err(syntax(index as i32)); }
+            let kind := if current == 42 { STAR } else if current == 43 { PLUS } else { OPTIONAL };
+            if !emit(tokens.share(), token_count.share(), Token { kind: kind, low: 0, high: 0 }) {
+                return Err(capacity());
+            }
+            expect_atom = false;
+            quantified = true;
+        } else {
+            var low := current;
+            var high := current;
+            var kind := LITERAL;
+            if current == 91 { // [a-z], exactly one ascending ASCII range
+                if index + 4 >= length
+                    || byte(pattern, index + 2) != 45
+                    || byte(pattern, index + 4) != 93 {
+                    return Err(syntax(index as i32));
+                }
+                low = byte(pattern, index + 1);
+                high = byte(pattern, index + 3);
+                if low < 0 || high > 127 || low > high { return Err(syntax(index as i32)); }
+                index += 4;
+                kind = CLASS;
+            } else if current == 46 { // .
+                low = 0;
+                high = 127;
+                kind = CLASS;
+            } else if current > 127 || current == 93 || current == 123 || current == 125 || current == 94 || current == 36 {
+                return Err(syntax(index as i32));
+            }
+            if !expect_atom {
+                if !push_operator(
+                    operators.share(),
+                    op_count.share(),
+                    tokens.share(),
+                    token_count.share(),
+                    CONCAT,
+                ) {
+                    return Err(capacity());
+                }
+            }
+            if !emit(
+                tokens.share(),
+                token_count.share(),
+                Token { kind: kind, low: low, high: high },
+            ) {
+                return Err(capacity());
+            }
+            expect_atom = false;
+            quantified = false;
+        }
+        index += 1;
+    }
+    if expect_atom && length != 0 { return Err(syntax(length as i32)); }
+    loop {
+        if op_count == 0 { break; }
+        let top := operators[op_count - 1];
+        if top == EPSILON { return Err(syntax(length as i32)); }
+        op_count -= 1;
+        if !emit(tokens.share(), token_count.share(), Token { kind: top, low: 0, high: 0 }) {
+            return Err(capacity());
+        }
+    }
+    Ok((tokens, token_count))
+}
+
+fn connect(machine: share Machine, from: i32, to: i32) {
+    machine.states[from].kind = EPSILON;
+    machine.states[from].out1 = to;
+}
+
+fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
+    let (tokens, token_count) := try postfix(pattern) else error { return Err(error); };
+    let mut_machine := Machine {
+        states: [State { kind: EPSILON, low: 0, high: 0, out1: -1, out2: -1 }; 128],
+        count: 0,
+    };
+    var machine := mut_machine;
+    var fragments: array<Fragment, 128> = [Fragment { start: -1, end: -1 }; 128];
+    var top := 0;
+    var index := 0;
+    if token_count == 0 {
+        let start := try add_state(machine.share(), EPSILON, 0, 0) else error {
+            return Err(error);
+        };
+        let accept := try add_state(machine.share(), EPSILON, 0, 0) else error {
+            return Err(error);
+        };
+        machine.states[start].out1 = accept;
+        return Ok((machine, start, accept));
+    }
+    loop {
+        if index >= token_count { break; }
+        if tokens[index].kind == LITERAL || tokens[index].kind == CLASS {
+            let start := try add_state(
+                machine.share(),
+                tokens[index].kind,
+                tokens[index].low,
+                tokens[index].high,
+            ) else error { return Err(error); };
+            let end := try add_state(machine.share(), EPSILON, 0, 0) else error {
+                return Err(error);
+            };
+            machine.states[start].out1 = end;
+            fragments[top] = Fragment { start: start, end: end };
+            top += 1;
+        } else if tokens[index].kind == CONCAT {
+            if top < 2 { return Err(syntax(index)); }
+            let right_start := fragments[top - 1].start;
+            let right_end := fragments[top - 1].end;
+            let left_start := fragments[top - 2].start;
+            let left_end := fragments[top - 2].end;
+            connect(machine.share(), left_end, right_start);
+            top -= 1;
+            fragments[top - 1] = Fragment { start: left_start, end: right_end };
+        } else if tokens[index].kind == ALTERNATE {
+            if top < 2 { return Err(syntax(index)); }
+            let right_start := fragments[top - 1].start;
+            let right_end := fragments[top - 1].end;
+            let left_start := fragments[top - 2].start;
+            let left_end := fragments[top - 2].end;
+            let start := try add_state(machine.share(), EPSILON, 0, 0) else error {
+                return Err(error);
+            };
+            let end := try add_state(machine.share(), EPSILON, 0, 0) else error {
+                return Err(error);
+            };
+            machine.states[start].out1 = left_start;
+            machine.states[start].out2 = right_start;
+            connect(machine.share(), left_end, end);
+            connect(machine.share(), right_end, end);
+            top -= 1;
+            fragments[top - 1] = Fragment { start: start, end: end };
+        } else {
+            if top < 1 { return Err(syntax(index)); }
+            let child_start := fragments[top - 1].start;
+            let child_end := fragments[top - 1].end;
+            let start := try add_state(machine.share(), EPSILON, 0, 0) else error {
+                return Err(error);
+            };
+            let end := try add_state(machine.share(), EPSILON, 0, 0) else error {
+                return Err(error);
+            };
+            machine.states[start].out1 = child_start;
+            if tokens[index].kind != PLUS {
+                machine.states[start].out2 = end;
+            }
+            connect(machine.share(), child_end, end);
+            if tokens[index].kind != OPTIONAL { machine.states[child_end].out2 = child_start; }
+            fragments[top - 1] = Fragment { start: start, end: end };
+        }
+        index += 1;
+    }
+    if top != 1 { return Err(syntax(0)); }
+    Ok((machine, fragments[0].start, fragments[0].end))
+}
+
+fn closure(machine: borrow Machine, active: share array<bool, 128>) {
+    var queue: array<i32, 128> = [0; 128];
+    var head := 0;
+    var tail := 0;
+    var seed := 0;
+    loop {
+        if seed >= machine.count { break; }
+        if active[seed] { queue[tail] = seed; tail += 1; }
+        seed += 1;
+    }
+    loop {
+        if head >= tail { break; }
+        let state := queue[head];
+        head += 1;
+        if machine.states[state].kind != EPSILON { continue; }
+        let first := machine.states[state].out1;
+        let second := machine.states[state].out2;
+        if first >= 0 && !active[first] { active[first] = true; queue[tail] = first; tail += 1; }
+        if second >= 0 && !active[second] {
+            active[second] = true;
+            queue[tail] = second;
+            tail += 1;
+        }
+    }
+}
+
+fn matches(pattern: borrow string, input: borrow string) -> bool ! RegexError {
+    if input.len() > 128 { return Err(capacity()); }
+    let (machine, start, accept) := try compile(pattern) else error { return Err(error); };
+    var active: array<bool, 128> = [false; 128];
+    var next: array<bool, 128> = [false; 128];
+    active[start] = true;
+    closure(machine.borrow(), active.share());
+    var position: u32 = 0;
+    loop {
+        if position >= input.len() { break; }
+        let value := byte(input, position);
+        if value < 0 || value > 127 { return Err(syntax(position as i32)); }
+        next = [false; 128];
+        var state := 0;
+        loop {
+            if state >= machine.count { break; }
+            if active[state] {
+                if (machine.states[state].kind == LITERAL && machine.states[state].low == value)
+                    || (
+                    machine.states[state].kind == CLASS
+                        && machine.states[state].low <= value
+                        && value <= machine.states[state].high
+                ) {
+                    if machine.states[state].out1 >= 0 { next[machine.states[state].out1] = true; }
+                }
+            }
+            state += 1;
+        }
+        closure(machine.borrow(), next.share());
+        active = next;
+        position += 1;
+    }
+    Ok(active[accept])
+}
+
+fn match_is(pattern: string, input: string, wanted: bool) -> bool {
+    match matches(pattern.borrow(), input.borrow()) {
+        Ok(actual) => actual == wanted,
+        Err(_) => false,
+    }
+}
+
+fn error_is(pattern: string, input: string, wanted_code: u32, wanted_offset: i32) -> bool {
+    match matches(pattern.borrow(), input.borrow()) {
+        Err(error) => {
+            if error.code != wanted_code { return false; }
+            match error.offset { Some(offset) => offset == wanted_offset, None => false }
+        }
+        Ok(_) => false,
+    }
+}
+
+fn error_code_is(pattern: string, input: string, wanted_code: u32) -> bool {
+    match matches(pattern.borrow(), input.borrow()) {
+        Err(error) => {
+            if error.code != wanted_code { return false; }
+            match error.offset { None => true, Some(_) => false }
+        }
+        Ok(_) => false,
+    }
+}
+
+fn main() -> i32 ! Error {
+    let pattern := "(ab|c)+d?";
+    let positive_input := "abcabd";
+    let negative_input := "abcabx";
+    let positive := try matches(pattern.borrow(), positive_input.borrow()) else error {
+        return Err(Error { code: error.code });
+    };
+    let negative := try matches(pattern.borrow(), negative_input.borrow()) else error {
+        return Err(Error { code: error.code });
+    };
+    if !positive || negative { return Err(Error { code: 3 }); }
+    Ok(0)
+}
+
+test fn literals_dot_and_full_match() {
+    assert(match_is("cat", "cat", true));
+    assert(match_is("cat", "cats", false));
+    assert(match_is("c.t", "cat", true));
+}
+
+test fn classes_groups_and_alternation() {
+    assert(match_is("([a-z]x|Q)", "mx", true));
+    assert(match_is("([a-z]x|Q)", "Q", true));
+    assert(match_is("([a-z]x|Q)", "9x", false));
+}
+
+test fn repetition_and_precedence() {
+    assert(match_is("(ab|c)+d?", "abcabd", true));
+    assert(match_is("(ab|c)+d?", "cc", true));
+    assert(match_is("(ab|c)+d?", "abcabx", false));
+    assert(match_is("a(b|c)*d", "abcbcd", true));
+}
+
+test fn nullable_repetition_terminates() {
+    assert(match_is("a?", "", true));
+    assert(match_is("a*", "", true));
+    assert(match_is("(a?)*", "", true));
+    assert(match_is("(a?)*", "aaa", true));
+    assert(match_is("", "", true));
+}
+
+test fn syntax_errors_are_reported() {
+    assert(error_is("a|", "a", 1, 2));
+    assert(error_is("(ab", "ab", 1, 3));
+    assert(error_is("a**", "a", 1, 2));
+    assert(error_is("[z-a]", "z", 1, 0));
+    assert(error_is("a)", "a", 1, 1));
+    assert(error_is("é", "e", 1, 0));
+    assert(error_is(".", "é", 1, 0));
+}
+
+test fn input_capacity_boundary_is_inclusive() {
+    assert(
+        match_is(
+            "a*",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            true,
+        ),
+    );
+}
+
+test fn capacity_errors_are_reported() {
+    assert(
+        error_code_is(
+            "a",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            2,
+        ),
+    );
+    assert(
+        match_is(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            true,
+        ),
+    );
+    assert(
+        error_code_is(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            2,
+        ),
+    );
+}
