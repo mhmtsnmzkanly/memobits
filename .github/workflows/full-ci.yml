@@ -1,0 +1,77 @@
+name: Full CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    # Use draft PRs for fast iteration; ready PRs must pass the full matrix.
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    name: ${{ matrix.os }} / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-full
+          cache-all-crates: true
+      - name: Record toolchain
+        run: rustc --version --verbose && cargo --version
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Workspace check
+        run: cargo check --locked --workspace
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets
+      - name: Workspace tests (default features)
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: CLI build (default features)
+        id: default_build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p memobits-cli
+      - name: CLI smoke tests (default features)
+        if: ${{ !cancelled() && steps.default_build.outcome == 'success' }}
+        shell: bash
+        run: bash .github/scripts/cli-smoke.sh debug default
+      - name: CLI tests (no default features)
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p memobits-cli --no-default-features --no-fail-fast
+      - name: CLI build (no default features)
+        id: light_build
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p memobits-cli --no-default-features
+      - name: CLI smoke tests (no default features)
+        if: ${{ !cancelled() && steps.light_build.outcome == 'success' }}
+        shell: bash
+        run: bash .github/scripts/cli-smoke.sh debug light
