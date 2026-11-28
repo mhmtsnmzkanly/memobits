@@ -31,7 +31,10 @@ exported library functions with up to 16 scalar parameters and scalar or Unit
 results. Library functions additionally accept primitive option and outcome
 results when they take owned scalar parameters: `T?`, `T ! Error` and
 `T ?! Error`, where `T` is bool, char, integer or float and the outcome error
-is exactly the root `Error`. Application entries may return `T?` with bool, char, integer
+is exactly the root `Error`. The Component API boundary test calls an export
+with exactly 16 scalar parameters; the 17-parameter negative test checks that
+the build rejects the signature without replacing an existing artifact.
+Application entries may return `T?` with bool, char, integer
 or float `T`, producing `Some(value)` or `None`, and may return `T ! Error` or `T ?! Error`
 (equivalent to `T? ! Error`) when `T` is bool, char, integer or float, and the error
 is exactly the root `Error` type. The optional form supports `Ok(Some(value))`,

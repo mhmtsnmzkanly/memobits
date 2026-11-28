@@ -82,7 +82,10 @@ fn wit_name(name: &str) -> Result<String, String> {
     while result.ends_with('-') {
         result.pop();
     }
-    if !result.starts_with(|c: char| c.is_ascii_lowercase()) {
+    if result
+        .split('-')
+        .any(|part| !part.starts_with(|c: char| c.is_ascii_lowercase()))
+    {
         return Err(format!("invalid component identifier '{name}'"));
     }
     Ok(result)

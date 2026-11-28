@@ -21,10 +21,12 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Stage 5 step 2b, first slices | Scalar application and library components, primitive application `T?`, exactly `(i32?)?` as WIT `option<option<s32>>`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; outcome forms require exact root `Error`. Core Wasm and Component library exports additionally support primitive `T?`, `T ! Error` and `T ?! Error` with owned scalar parameters; outcomes require exact root `Error`. Components accept up to 16 scalar parameters. Other nested options, aggregate payloads, derived errors, Unit outcome payloads and other aggregate mappings remain gated |
 | Stage 5 step 2c, first slice | CLI console capability through a WIT import |
 
-Verification on 2026-11-29: 1,661 workspace tests pass, 0 fail. The guide
+Verification on 2026-11-29: 1,663 workspace tests pass, 0 fail. The guide
 passes 162 tests; its source, standalone core Wasm and Component runs each
 return `Result: Ok(i32(42))`. Parameterized library option/outcome exports are
-covered by Component API tests.
+covered by Component API tests. The Component API test accepts 16 scalar
+parameters; the adjacent negative test rejects 17 and preserves existing output.
+With default features disabled, 804 CLI tests pass, 0 fail.
 
 ## Next: Stage 5 (outside world)
 

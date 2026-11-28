@@ -16,7 +16,9 @@ wrapper, exact manifest-alias metadata, and separate 16-byte-aligned return
 cells. Each export reuses its return cell on the next call; a host must copy or
 finish using a result before calling that same export again. Component output
 supports these library signatures with up to 16 scalar parameters; larger flat
-signatures are rejected. A zero-argument application
+signatures are rejected. Boundary tests build and call exactly 16 parameters,
+and verify that 17 parameters are rejected without replacing an existing
+artifact. A zero-argument application
 entry returning primitive `T?`, exactly `(i32?)?`, `T ! E` or `T ?! E` with a primitive success payload uses
 the private [outcome entry adapter](outcome-implementation.md). Other aggregate
 application signatures and aggregate library exports are rejected with LE900.

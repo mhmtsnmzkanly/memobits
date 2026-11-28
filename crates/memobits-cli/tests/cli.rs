@@ -11314,6 +11314,89 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
     );
 }
 
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new();
+    let suffixes = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    ];
+    let parameters = suffixes
+        .iter()
+        .map(|suffix| format!("value_{suffix}: i32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sum = suffixes
+        .iter()
+        .map(|suffix| format!("value_{suffix}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-arity-boundary'\n[export]\nsumValues='math::sum_values'\n",
+    );
+    f.write(
+        "src/math.mb",
+        &format!("pub fn sum_values({parameters}) -> i32 {{ {sum} }}"),
+    );
+
+    for args in [
+        &["build", "--lib", "--output", "library.wasm"][..],
+        &[
+            "build",
+            "--lib",
+            "--component",
+            "--output",
+            "component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+
+    let bytes = fs::read(f.0.join("component.wasm")).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component");
+    };
+    let function = resolve.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "sum-values" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(function.params.len(), 16);
+    assert!(function
+        .params
+        .iter()
+        .zip(suffixes.iter())
+        .all(|((name, ty), suffix)| {
+            name == &format!("value-{suffix}") && *ty == wit_parser::Type::S32
+        }));
+    assert_eq!(function.result, Some(wit_parser::Type::S32));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let sum = instance.get_func(&mut store, "sum-values").unwrap();
+    let params = (1..=16).map(Val::S32).collect::<Vec<_>>();
+    let mut results = [Val::S32(0)];
+    sum.call(&mut store, &params, &mut results).unwrap();
+    assert!(matches!(results, [Val::S32(136)]));
+    sum.post_return(&mut store).unwrap();
+}
+
 #[test]
 fn library_component_rejects_normalized_name_collisions_without_overwrite() {
     let f = Fixture::new();
@@ -11333,6 +11416,41 @@ fn library_component_rejects_normalized_name_collisions_without_overwrite() {
         "{message}"
     );
     assert_eq!(fs::read(f.0.join("library.wasm")).unwrap(), b"preserve");
+}
+
+#[test]
+fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
+    let f = Fixture::new();
+    f.write(
+        "src/math.mb",
+        "pub fn answer(value_0: i32) -> i32 { value_0 }",
+    );
+
+    for (alias, expected_name, expected_file) in [
+        ("bad_0", "bad_0", "src/math.mb:"),
+        ("answer", "value_0", "src/math.mb:"),
+    ] {
+        f.write(
+            "project.toml",
+            &format!(
+                "[package]\nname='component-invalid-name'\n[export]\n{alias}='math::answer'\n"
+            ),
+        );
+        f.write("library.wasm", "previous artifact");
+        let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
+        assert!(!output.status.success(), "{output:?}");
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.contains("invalid component identifier"),
+            "{diagnostic}"
+        );
+        assert!(diagnostic.contains(expected_name), "{diagnostic}");
+        assert!(diagnostic.contains(expected_file), "{diagnostic}");
+        assert_eq!(
+            fs::read(f.0.join("library.wasm")).unwrap(),
+            b"previous artifact"
+        );
+    }
 }
 
 #[cfg(feature = "wasmtime")]

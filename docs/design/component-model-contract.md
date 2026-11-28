@@ -1,6 +1,6 @@
 # Component Model interface contract for S5-2b
 
-Status: implementation in progress, updated 2026-11-28. An experimental
+Status: implementation in progress, updated 2026-11-29. An experimental
 scalar/Unit application component, application components returning
 primitive `T?`, exactly `(i32?)?`, or `T ! Error` / `T ?! Error` for bool, char,
 integer or float `T` with exact root `Error`, and a scalar library component
@@ -87,6 +87,10 @@ are rejected because indirect canonical parameter lowering is not implemented.
 `mb exec` currently calls zero-argument exports only.
 Type exports and unsupported signatures remain gated. Application and library selection, export aliases, visibility,
 and failure atomicity must continue to follow the existing artifact contract.
+The flat-parameter boundary is tested at both edges: a 16-parameter library
+export builds, exposes ordered kebab-case WIT parameters, and can be called
+through the Component API; a 17-parameter export is rejected without replacing
+an existing output artifact.
 The world name and package above are illustrative: the component currently
 contains an inspectable function type but does not encode a named WIT package
 or world. These names do not establish a package-identity, versioning,
@@ -106,8 +110,10 @@ The proposed deterministic normalization for generated WIT identifiers is:
    before the final capital in an uppercase run followed by lowercase (so
    `HTTPServer`, `http_server` and `http-server` all become `http-server`).
    Lowercase ASCII letters and join non-empty words with one hyphen. Digits
-   remain within their word. Reject an empty result or a result whose first
-   character is not a letter.
+   remain within their word; because WIT kebab-case requires every hyphenated
+   segment to start with a letter, reject names such as `value_0` rather than
+   emitting `value-0` and relying on component validation to fail later.
+   Reject an empty result or a result whose first character is not a letter.
 3. Escape a WIT keyword with `%` in WIT source without changing its external
    name. Validate the result against the pinned WIT parser and Component Model
    name rules; reject anything those rules disallow.
@@ -120,6 +126,10 @@ cases and parameters in their respective WIT namespaces. Manifest export
 aliases are normalized by the same algorithm. WIT package naming and long-term
 compatibility are separate from the loader's current opaque package value and
 remain S5-3 decisions.
+Tests cover the 16-parameter canonical flat limit and reject the 17-parameter
+case before output replacement. They also verify that aliases and parameters
+which normalize to a non-letter kebab-case segment are rejected before output,
+with source diagnostics and an existing artifact preserved.
 
 ## Canonical ABI and ownership
 
@@ -170,8 +180,9 @@ is implied. Further host capabilities and profiles require separate contracts.
 2. Emit and independently validate a component, inspect its world and export
    signature, and exercise the same fixture through source, core Wasm and
    component execution. Test explicit missing exports, invalid components,
-   fuel, traps and feature-disabled builds. Do not claim components work until
-   `mb exec` actually executes them.
+   fuel, traps and feature-disabled builds. Test the exact accepted and rejected
+   flat-parameter limits and preserve an existing artifact on rejection. Do not
+   claim components work until `mb exec` actually executes them.
 3. Add each aggregate mapping only with the necessary canonical ABI adapter,
    ownership, failure and cleanup tests. Check nested values and returned
    outcomes independently. Keep unsupported references, recursion, fixed arrays
