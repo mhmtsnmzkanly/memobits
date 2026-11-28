@@ -26,52 +26,52 @@ can also return primitive `T?`, exactly
 WIT import. These slices do not establish a stable external ABI or complete the
 broader Component Model work.
 
-## How to read the estimates
+## Priority and estimates
 
-The priorities below are a suggested technical order, not an accepted project
-commitment. **P1** unblocks or strengthens the next Component slices; **P2**
-adds broader interoperability and package support; **P3** covers subsequent
-platform and language improvements. A user-facing blocker may justify changing
-that order.
+**P1** delivers an end-to-end text workflow and a runnable example that exercises
+it. **P2** extends the language and interoperability where those foundations
+are available. **P3** covers larger design decisions and follow-on tooling.
+Within a priority, the table gives the suggested order. A confirmed correctness
+defect that blocks active work can be fixed in any phase.
 
-Estimates are rough **working days for one developer familiar with this
-repository**, including implementation, tests, review preparation, and relevant
-documentation. They are not derived from measured project velocity. Unsettled
-design decisions, review feedback, and defects can increase them. Do not add
-the ranges to produce a delivery date: work overlaps, can be split or run in
-parallel, and may change after design. Estimates for ownership, packaging, and
-LSP are especially uncertain.
+Existing estimates are rough working days for one developer familiar with the
+repository, including tests, review, and documentation. New items are left
+unestimated until their scope is defined. Independent tasks can overlap.
 
-## Prioritized work
+## P1: Text input, output, and validation
 
-| Priority | Work | Purpose and benefit | Estimate | Dependencies and risks |
-| --- | --- | --- | --- | --- |
-| P2 | WIT `string` mapping | Exchange text across Component boundaries and support more useful host interactions. | 8–15 days | Requires UTF-8 validation, canonical allocation and transfer, post-return cleanup, and tests for leaks, invalid input, and repeated calls. |
-| P2 | WIT lists and other aggregates | Exchange lists, tuples, records, and variants instead of restricting external interfaces largely to scalars. | 15–30 days | Split into separately reviewable mappings. Lists need allocation and cleanup; records and variants need visibility, naming, and type-identity rules. Fixed arrays need a representation that preserves their length. |
-| P2 | Additional outcome and error forms | Support Unit success payloads and preserve derived Error fields and identity across the Component boundary. | 5–12 days | The derived-error external representation, names, and dynamic identity need a contract before implementation. Do not silently reduce a derived error to its code. |
-| P2 | Additional WIT host capabilities — S5-2c | Provide capabilities beyond the existing typed CLI console import. | 3–8 days per capability | The next capabilities and profiles are not selected. Each needs a contract, host implementation, import validation, and source/core/component tests. |
-| P2 | Local package dependencies — S5-3 | Allow source packages and local Wasm dependencies, with selected public imports, cycle rejection, and interface checks. | 15–30 days | Package identity, artifact layout, transitive linking, and interface compatibility need decisions. Manifest parsing alone does not provide linking. |
-| P3 | Package distribution and reproducibility | Make separate or bundled dependencies reproducible and distributable, with appropriate identity and integrity checks. | 10–25 days | Depends on S5-3. Identity/version/hash policy, lock and update flow, layout, and transitive policy remain open; remote fetching is deferred. |
-| P3 | Language Server Protocol (LSP) — S5-4 | Provide editor diagnostics, go-to-definition, and completion. | 10–20 days for a bounded initial version | Define transport, project behavior, completion scope, and whether incremental analysis is included. A fuller implementation may take longer. |
-| P3 | Known language and ownership gaps | Address concrete limitations such as whole `share fn` parameter reassignment, moving owner fields, certain nested `Box` patterns, and the `array<string, N>` field IR failure. | 1–8 days per slice | Prioritize by user impact. Ownership changes need focused move, loan, cleanup, and regression tests. |
-| P3 | Language ergonomics and tooling | Consider explicit generic call arguments, more patterns and numeric helpers, interpolation formats, and formatter line breaking. | 2–10 days per slice | Some behaviors and syntax are still open proposals; decide their contracts before implementing them. |
+The [text guide](../examples/guide/src/text.mb) already demonstrates string
+escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, and owned
+substrings with `slice`. The CSV example can start with embedded fixtures
+while the Component text boundary is developed.
 
-## Suggested sequence
+| Work | Estimate | Dependencies and acceptance |
+| --- | --- | --- |
+| WIT `string` mapping | 8–15 days | Accept and return text through typed Component interfaces. Validate incoming UTF-8, implement canonical allocation and transfer, and verify post-return cleanup across repeated calls, invalid input, and allocation failure. |
+| Runnable CSV parser | Unestimated | Start with existing byte-offset APIs and embedded fixtures. Check quoted commas, doubled quotes, empty fields, CRLF, and an unterminated quoted field. Once text I/O is available, run the same parser with host-supplied text. Record where current APIs lead to repeated parsing code. |
+| CLI text input and output — S5-2c | Existing estimate: 3–8 days per capability | Use the Component text mapping to support reading from standard input and writing text with a declared CLI host capability. Test EOF, preservation of line endings, and invalid UTF-8, with explicit behavior for each. Verify source, core Wasm, and Component execution wherever the host contract supports them. Consider file access separately as a later host capability. |
 
-1. Implement WIT `string` with UTF-8 validation, canonical allocation/transfer,
-   and post-return cleanup. Prove repeated calls, invalid input and failure do
-   not leak or corrupt guest memory.
-2. Agree on memory ownership and cleanup for external values, then implement
-   lists and other aggregates as separate mappings.
-3. Settle package identity and local linking, then implement local dependencies.
-   Treat distribution and remote fetching as later work.
-4. Define a bounded LSP and deliver diagnostics, navigation, and completion.
-5. Address language bugs and ergonomics alongside these stages when their user
-   impact justifies it; they do not all depend on Component or package work.
+## P2: Text processing and interoperability
 
-This ordering is a recommendation. In particular, package support or LSP can be
-prioritized earlier if they are more important to current users. Host capabilities
-should be chosen from actual use cases rather than implemented speculatively.
+| Work | Estimate | Dependencies and acceptance |
+| --- | --- | --- |
+| Text search and splitting | Unestimated | Start with `starts_with`, `find`, and delimiter-based splitting. Offset results use UTF-8 byte positions. Specify how missing matches, empty delimiters, and empty fields are handled. Exercise multibyte inputs and use the CSV example to identify routines worth sharing. |
+| Regex example expansion | Unestimated | Extend the [ASCII Thompson NFA example](../examples/apps/regex/README.md) with multiple ranges in one class, pattern escapes, and substring search with start and end byte offsets. Define which match wins when several are possible. Preserve bounded execution and test nullable patterns, competing matches, and capacity errors. This work can proceed independently of the Component boundary. |
+| Text accumulation API | Unestimated | Support efficient construction from many pieces using a growable buffer. Specify ownership, valid UTF-8, and allocation failure behavior. Check that repeated appends avoid copying the complete prefix on every step and that storage is reclaimed. CSV output is a candidate consumer. |
+| WIT lists and other aggregates | 15–30 days | Build on the allocation and cleanup contract established for WIT strings. Ship mappings separately. Lists need allocation and cleanup, records and variants need visibility and type identity rules, and fixed arrays need to preserve length. |
+| Additional outcome and error forms | 5–12 days | Support Unit success payloads and preserve derived Error fields and identity across the Component boundary. Define the external representation and naming, and verify preservation of derived error identity and fields. |
+| Local package dependencies — S5-3 | 15–30 days | Define package identity, artifact layout, and interface compatibility before linking source packages and local Wasm dependencies. Verify selected public imports, cycle rejection, and interface mismatches. |
+
+## P3: Ownership design, distribution, and tooling
+
+| Work | Estimate | Dependencies and acceptance |
+| --- | --- | --- |
+| Borrowed substring views | Unestimated | Define a read-only, zero-copy view of a checked UTF-8 byte range. Verify that views cannot outlive their source, respect move and mutation rules, and leave existing owned `slice` behavior available. The initial text search and splitting APIs can use owned results or offsets. |
+| Package distribution and reproducibility | 10–25 days | Depends on local package dependencies. Define identity, versions, hashes, the lock and update flow, and transitive policy for separate or bundled dependencies. Remote fetching remains deferred. |
+| Language Server Protocol (LSP) — S5-4 | 10–20 days for a bounded initial version | Define transport, project behavior, and whether incremental analysis is in scope. Start with diagnostics, go-to-definition, and basic completion. |
+| Other WIT host capabilities — S5-2c | 3–8 days per capability | Choose capabilities from concrete applications, including file access if needed. Each needs a contract, host implementation, import validation, and tests for supported execution modes. |
+| Known language and ownership gaps | 1–8 days per slice | Prioritize user-visible failures such as whole `share fn` parameter reassignment, moving owner fields, certain nested `Box` patterns, and the `array<string, N>` field IR failure. Verify move, loan, and cleanup behavior for each fix. |
+| Language ergonomics and tooling | 2–10 days per slice | Consider explicit generic call arguments, more patterns and numeric helpers, interpolation formats, and formatter line breaking. Define behavior before implementation. |
 
 ## Decisions and verification that apply across slices
 
