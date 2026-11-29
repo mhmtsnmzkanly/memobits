@@ -169,6 +169,25 @@ matched delimiter.
 The method borrows both strings and needs no heap allocation. Use `view`
 to read a returned range as borrowed text or `slice` to keep an owned copy.
 
+## Building text incrementally
+
+Start with a mutable `string` and use `push_str(piece)` to append UTF-8
+text. The receiver is a mutable whole String local or a direct
+`share string` parameter. Appending through a read-only loan is rejected.
+The receiver and argument still follow the existing loan rules.
+
+A heap-owned string can append into spare capacity. When it needs more
+space, the allocator can reserve a larger block, copy the old text once,
+and move the string to the new block. This lets repeated small appends
+reuse capacity for several steps. Literal-backed strings move to heap
+storage when they first need to grow. Normal owner cleanup releases the
+final allocation, and allocation failure follows the existing guest heap
+trap behavior.
+
+The [CSV example](../../examples/apps/csv/README.md) borrows each source
+piece with `view` and appends it to an owned output string while decoding
+doubled quotes. The view avoids intermediate substring copies.
+
 ## Owned substring
 
 `text.slice(start, end)` takes two `u32` offsets and returns `string?`. It

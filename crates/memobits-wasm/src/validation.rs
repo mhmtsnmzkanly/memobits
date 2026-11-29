@@ -509,6 +509,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::EndListLocal { .. }
         | InstructionKind::EmptyList
         | InstructionKind::InitConcatString { .. }
+        | InstructionKind::AppendString { .. }
         | InstructionKind::StringEquals { .. }
         | InstructionKind::InitInterpolatedString { .. }
         | InstructionKind::StringIsCharBoundary { .. }

@@ -270,6 +270,167 @@ pub(super) fn copy_ranges(reserve: u32) -> Function {
     body
 }
 
+/// Append a String's validated UTF-8 bytes to an owned String descriptor.
+/// Returns one on success and zero if the new length cannot fit in Wasm memory
+/// or its backing block cannot be reserved. The owner is unchanged on failure.
+pub(super) fn append(reserve: u32, release: u32) -> Function {
+    const OWNER: u32 = 0;
+    const SUFFIX: u32 = 1;
+    const OLD_ADDRESS: u32 = 2;
+    const OLD_LENGTH: u32 = 3;
+    const OLD_BLOCK: u32 = 4;
+    const SUFFIX_ADDRESS: u32 = 5;
+    const SUFFIX_LENGTH: u32 = 6;
+    const REQUIRED: u32 = 7;
+    const CAPACITY: u32 = 8;
+    const BLOCK: u32 = 9;
+    const NEW_CAPACITY: u32 = 10;
+    const WIDE: u32 = 11;
+    const MAX_BYTES: i64 = (memory::MAX_PAGES * memory::PAGE_BYTES) as i64 - HEADER_BYTES as i64;
+
+    // Locals 0-1 are params, 2-10 are i32 scratch, 11 is an i64 scratch.
+    let mut body = Function::new([(9, ValType::I32), (1, ValType::I64)]);
+
+    body.instructions().local_get(SUFFIX);
+    string_descriptor::load_length(&mut body);
+    body.instructions()
+        .local_tee(SUFFIX_LENGTH)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end();
+
+    body.instructions().local_get(OWNER);
+    string_descriptor::load_address(&mut body);
+    body.instructions().local_set(OLD_ADDRESS).local_get(OWNER);
+    string_descriptor::load_length(&mut body);
+    body.instructions().local_set(OLD_LENGTH).local_get(OWNER);
+    string_descriptor::load_allocation(&mut body);
+    body.instructions().local_set(OLD_BLOCK).local_get(SUFFIX);
+    string_descriptor::load_address(&mut body);
+    body.instructions()
+        .local_set(SUFFIX_ADDRESS)
+        .local_get(OLD_LENGTH)
+        .i64_extend_i32_u()
+        .local_get(SUFFIX_LENGTH)
+        .i64_extend_i32_u()
+        .i64_add()
+        .local_tee(WIDE)
+        .i64_const(MAX_BYTES)
+        .i64_gt_u();
+    failure_if(&mut body);
+
+    body.instructions()
+        .local_get(WIDE)
+        .i32_wrap_i64()
+        .local_set(REQUIRED)
+        .local_get(OLD_BLOCK)
+        .if_(BlockType::Empty)
+        .local_get(OLD_BLOCK);
+    load_capacity(&mut body);
+    body.instructions()
+        .local_set(CAPACITY)
+        .local_get(CAPACITY)
+        .local_get(REQUIRED)
+        .i32_ge_u()
+        .if_(BlockType::Empty)
+        // An in-place append is safe even for overlapping source and target:
+        // memory.copy has memmove semantics. Publish the length after copying.
+        .local_get(OLD_ADDRESS)
+        .local_get(OLD_LENGTH)
+        .i32_add()
+        .local_get(SUFFIX_ADDRESS)
+        .local_get(SUFFIX_LENGTH)
+        .memory_copy(0, 0)
+        .local_get(OWNER)
+        .local_get(REQUIRED);
+    string_descriptor::store_length(&mut body);
+    body.instructions().i32_const(1).return_().end().end();
+
+    // Grow geometrically when possible, but never request more than the Wasm
+    // addressable heap. If that reservation fails, retry the exact requirement.
+    body.instructions()
+        .local_get(REQUIRED)
+        .local_set(NEW_CAPACITY)
+        .local_get(OLD_BLOCK)
+        .if_(BlockType::Empty)
+        .local_get(CAPACITY)
+        .i64_extend_i32_u()
+        .i64_const(2)
+        .i64_mul()
+        .local_tee(WIDE)
+        .i64_const(MAX_BYTES)
+        .i64_le_u()
+        .if_(BlockType::Empty)
+        .local_get(WIDE)
+        .i32_wrap_i64()
+        .local_tee(NEW_CAPACITY)
+        .local_get(REQUIRED)
+        .i32_lt_u()
+        .if_(BlockType::Empty)
+        .local_get(REQUIRED)
+        .local_set(NEW_CAPACITY)
+        .end()
+        .end()
+        .end()
+        .local_get(NEW_CAPACITY)
+        .call(reserve)
+        .local_tee(BLOCK)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .local_get(NEW_CAPACITY)
+        .local_get(REQUIRED)
+        .i32_ne()
+        .if_(BlockType::Empty)
+        .local_get(REQUIRED)
+        .call(reserve)
+        .local_set(BLOCK)
+        .end()
+        .end()
+        .local_get(BLOCK)
+        .i32_eqz();
+    failure_if(&mut body);
+
+    // Keep the old allocation live until both source ranges have been copied;
+    // the suffix may itself point into that allocation.
+    body.instructions()
+        .local_get(BLOCK)
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_get(OLD_ADDRESS)
+        .local_get(OLD_LENGTH)
+        .memory_copy(0, 0)
+        .local_get(BLOCK)
+        .i32_const(HEADER_BYTES)
+        .i32_add()
+        .local_get(OLD_LENGTH)
+        .i32_add()
+        .local_get(SUFFIX_ADDRESS)
+        .local_get(SUFFIX_LENGTH)
+        .memory_copy(0, 0);
+
+    body.instructions()
+        .local_get(OWNER)
+        .local_get(BLOCK)
+        .i32_const(HEADER_BYTES)
+        .i32_add();
+    string_descriptor::store_address(&mut body);
+    body.instructions().local_get(OWNER).local_get(REQUIRED);
+    string_descriptor::store_length(&mut body);
+    body.instructions().local_get(OWNER).local_get(BLOCK);
+    string_descriptor::store_allocation(&mut body);
+    body.instructions()
+        .local_get(OLD_BLOCK)
+        .if_(BlockType::Empty)
+        .local_get(OLD_BLOCK)
+        .call(release)
+        .end()
+        .i32_const(1)
+        .end();
+    body
+}
+
 fn extend_heap(body: &mut Function) {
     // Calculate the aligned exclusive end in i64, including the block header.
     body.instructions()

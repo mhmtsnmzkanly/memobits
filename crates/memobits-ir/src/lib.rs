@@ -370,6 +370,12 @@ pub enum InstructionKind {
         target: LocalId,
         strings: [Operand; 2],
     },
+    /// Append a borrowed String to a String reached through an exclusive loan.
+    /// Returns no value; allocation failure is handled at the instruction span.
+    AppendString {
+        owner: Operand,
+        suffix: Operand,
+    },
     /// Compare two Strings byte for byte, producing a `bool`. Both operands
     /// are read-only String borrows; nothing is moved or allocated.
     StringEquals {
@@ -1681,6 +1687,23 @@ fn validate_instruction(
                     id,
                     Some(block),
                     "List push requires a mutable owner or share and a matching element",
+                );
+            }
+        }
+        InstructionKind::AppendString { owner, suffix } => {
+            let owner_ty = operand_type(program, function, owner, errors, id, block);
+            let suffix_ty = operand_type(program, function, suffix, errors, id, block);
+            if !matches!(owner_ty, Some(Type::Reference { access: Access::Share, inner }) if *inner == Type::String)
+                || !matches!(suffix_ty, Some(Type::Reference { access: Access::Borrow, inner }) if *inner == Type::String)
+                || owner.mode != UseMode::Read
+                || suffix.mode != UseMode::Read
+                || instruction.output.is_some()
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "String append requires an exclusive String owner and a borrowed String suffix",
                 );
             }
         }
@@ -4664,6 +4687,10 @@ fn validate_operand_escapes(
                     for source in strings {
                         report(block_id, source, false, false);
                     }
+                }
+                InstructionKind::AppendString { owner, suffix } => {
+                    report(block_id, owner, false, false);
+                    report(block_id, suffix, false, false);
                 }
                 InstructionKind::InitInterpolatedString { parts, .. } => {
                     for part in parts {

@@ -707,6 +707,7 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         } => vec![source, start, end],
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => strings.iter().collect(),
+        InstructionKind::AppendString { owner, suffix } => vec![owner, suffix],
         InstructionKind::InitInterpolatedString { parts, .. } => parts
             .iter()
             .filter_map(|part| match part {
@@ -1744,6 +1745,37 @@ fn check_instruction(
                     diagnostics,
                 );
             }
+        }
+        InstructionKind::AppendString { owner, suffix } => {
+            let provenance = operand_provenance(function, state, owner);
+            if immutable_root(function, &provenance.roots) {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    "cannot write through Share access to an immutable owner",
+                ));
+            }
+            let own = parent_closure(&provenance.loans, infos);
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, Access::Share, active_before, &own)
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "write",
+                    (function, program),
+                    conflict,
+                ));
+            }
+            check_reference_read(
+                program,
+                function,
+                state,
+                suffix,
+                instruction.span,
+                active_before,
+                infos,
+                diagnostics,
+            );
         }
         InstructionKind::InitInterpolatedString { parts, .. } => {
             for part in parts {

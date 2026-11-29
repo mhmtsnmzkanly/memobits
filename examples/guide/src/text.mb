@@ -339,6 +339,16 @@ test fn text_concat() {
     assert(count == 21);
 }
 
+test fn text_repeated_push_str() {
+    var text := "";
+    loop _ in 0..128 {
+        text.push_str("x");
+    }
+    assert(text.len() == 128);
+    assert(byte_is(text.byte_at(0), 120));
+    assert(byte_is(text.byte_at(127), 120));
+}
+
 // Internal Results can return static text. The match moves the String out
 // of Ok. Exported String results remain gated.
 fn static_label(found: bool) -> string ! Error {

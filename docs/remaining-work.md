@@ -59,11 +59,11 @@ boundary.
 
 The [ASCII Thompson NFA example](../examples/apps/regex/README.md) supports
 multiple ranges per class, pattern escapes, and leftmost-longest substring
-search with byte offsets.
+search with byte offsets. The [CSV example](../examples/apps/csv/README.md)
+uses borrowed pieces and capacity-reusing `push_str` to decode doubled quotes.
 
 | Work | Estimate | Dependencies and acceptance |
 | --- | --- | --- |
-| Text accumulation API | Unestimated | Support efficient construction from many pieces using a growable buffer. Specify ownership, valid UTF-8, and allocation failure behavior. Check that repeated appends avoid copying the complete prefix on every step and that storage is reclaimed. CSV output is a candidate consumer. |
 | WIT lists and other aggregates | 15–30 days | Build on the allocation and cleanup contract established for WIT strings. Ship mappings separately. Lists need allocation and cleanup, records and variants need visibility and type identity rules, and fixed arrays need to preserve length. |
 | Additional outcome and error forms | 5–12 days | Support Unit success payloads and preserve derived Error fields and identity across the Component boundary. Define the external representation and naming, and verify preservation of derived error identity and fields. |
 | Local package dependencies — S5-3 | 15–30 days | Define package identity, artifact layout, and interface compatibility before linking source packages and local Wasm dependencies. Verify selected public imports, cycle rejection, and interface mismatches. |

@@ -205,6 +205,10 @@ fn transfer_instruction(
                 transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             }
         }
+        InstructionKind::AppendString { owner, suffix } => {
+            transfer_operand(owner, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(suffix, state, diagnostics.as_deref_mut(), function);
+        }
         InstructionKind::InitInterpolatedString { target, parts } => {
             for part in parts {
                 if let memobits_ir::InterpolationPart::Value(source) = part {

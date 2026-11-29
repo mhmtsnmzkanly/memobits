@@ -362,6 +362,16 @@ impl super::Program {
                                     .push(destination);
                             }
                         }
+                        InstructionKind::AppendString { owner, .. } => {
+                            if let Some((local, shared)) = swap_root(function, owner) {
+                                match shared {
+                                    Some(parameter) => {
+                                        pending.push(Slot::ShareWrite(index, parameter))
+                                    }
+                                    None => pending.push(Slot::Local(index, local)),
+                                }
+                            }
+                        }
                         InstructionKind::SwapPlaces { left, right } => {
                             let slots = [left, right].map(|reference| {
                                 swap_root(function, reference).map(|(local, shared)| {

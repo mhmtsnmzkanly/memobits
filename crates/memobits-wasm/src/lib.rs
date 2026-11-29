@@ -880,6 +880,10 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
         for instruction in &block.instructions {
             match &instruction.kind {
                 InstructionKind::ListPush { value, .. } => count(value),
+                InstructionKind::AppendString { owner, suffix } => {
+                    count(owner);
+                    count(suffix);
+                }
                 InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
                 InstructionKind::EndListLocal { .. }
                 | InstructionKind::DropLocal { .. }
@@ -1998,6 +2002,13 @@ fn encode_frames_traced(
             .flat_map(|block| &block.instructions)
             .any(|inst| matches!(inst.kind, InstructionKind::ListPush { .. }))
     });
+    let has_string_append = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| matches!(inst.kind, InstructionKind::AppendString { .. }))
+    });
     let has_interpolation = reachable.iter().any(|id| {
         program.functions[*id as usize]
             .blocks
@@ -2006,6 +2017,7 @@ fn encode_frames_traced(
             .any(|inst| matches!(inst.kind, InstructionKind::InitInterpolatedString { .. }))
     });
     let use_heap = has_list_push
+        || has_string_append
         || has_interpolation
         || reachable.iter().any(|id| {
             program.functions[*id as usize]
@@ -2030,6 +2042,10 @@ fn encode_frames_traced(
             types.ty().function([ValType::I32; 2], [ValType::I32]);
             functions.function(first + 3);
         }
+        if has_string_append {
+            types.ty().function([ValType::I32; 2], [ValType::I32]);
+            functions.function(first + 3 + u32::from(has_list_push));
+        }
         selected.len() as u32 + adapter_count
     });
     let utf8 = reachable
@@ -2044,7 +2060,7 @@ fn encode_frames_traced(
         .then(|| {
             let prior = adapter_count
                 + if use_heap {
-                    3 + u32::from(has_list_push)
+                    3 + u32::from(has_list_push) + u32::from(has_string_append)
                 } else {
                     0
                 };
@@ -2093,7 +2109,7 @@ fn encode_frames_traced(
     let fmt = has_interpolation.then(|| {
         let prior = adapter_count
             + if use_heap {
-                3 + u32::from(has_list_push)
+                3 + u32::from(has_list_push) + u32::from(has_string_append)
             } else {
                 0
             }
@@ -2183,6 +2199,9 @@ fn encode_frames_traced(
             &strings.offsets,
             &heap_strings[*id as usize].locals,
             heap_copy_index,
+            heap_copy_index
+                .filter(|_| has_string_append)
+                .map(|copy| copy + 3 + u32::from(has_list_push)),
             utf8,
             fmt,
             &mut traps,
@@ -2218,6 +2237,9 @@ fn encode_frames_traced(
         code.function(&string_heap::reserve(heap_table));
         if has_list_push {
             code.function(&list_descriptor::append(copy + 2, copy + 1));
+        }
+        if has_string_append {
+            code.function(&string_heap::append(copy + 2, copy + 1));
         }
     }
     if utf8.is_some() {
@@ -2456,6 +2478,7 @@ fn compile_function(
     strings: &BTreeMap<&str, u32>,
     heap_locals: &HashSet<LocalId>,
     heap_copy_index: Option<u32>,
+    string_append_index: Option<u32>,
     utf8: Option<(u32, &Program)>,
     fmt: Option<u32>,
     traps: &mut Traps,
@@ -2609,6 +2632,7 @@ fn compile_function(
                 heap_locals,
                 &program.types,
                 heap_copy_index,
+                string_append_index,
                 utf8,
                 fmt,
                 traps,
@@ -3986,6 +4010,7 @@ fn compile_instruction(
     heap_locals: &HashSet<LocalId>,
     type_definitions: &[TypeDef],
     heap_copy_index: Option<u32>,
+    string_append_index: Option<u32>,
     utf8: Option<(u32, &Program)>,
     fmt: Option<u32>,
     traps: &mut Traps,
@@ -4159,6 +4184,19 @@ fn compile_instruction(
             );
             body.instruction(&WasmInstruction::Call(
                 heap_copy_index.ok_or("missing String allocation helper")?,
+            ));
+            body.instruction(&WasmInstruction::I32Eqz);
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::HeapAllocation,
+            );
+        }
+        InstructionKind::AppendString { owner, suffix } => {
+            emit_operand(body, function, param_count, owner, layout, frame)?;
+            emit_operand(body, function, param_count, suffix, layout, frame)?;
+            body.instruction(&WasmInstruction::Call(
+                string_append_index.ok_or("missing String append helper")?,
             ));
             body.instruction(&WasmInstruction::I32Eqz);
             trap_if(

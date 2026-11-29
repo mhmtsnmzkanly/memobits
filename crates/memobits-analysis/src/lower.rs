@@ -1541,12 +1541,12 @@ impl<'a> Builder<'a> {
         base: &Expr,
         suffix: &Expr,
     ) -> Option<Operand> {
-        let PathTarget::Local(target) = self.path(base) else {
+        let PathTarget::Local(_) = self.path(base) else {
             unreachable!("checked push_str receiver")
         };
         let receiver = self.lower_expr(base)?;
-        // Keep the exclusive loan live across suffix evaluation. Reborrow
-        // read-only for concat, then end both loans before replacing the slot.
+        // Keep the exclusive loan live across suffix evaluation. The append
+        // instruction mutates through it after the suffix has been evaluated.
         let exclusive = self.borrow(receiver, Access::Share)?;
         let scope_start = self.owned_locals.len();
         let suffix_span = suffix.span;
@@ -1554,14 +1554,13 @@ impl<'a> Builder<'a> {
         // A heap String call result is staged so the suffix is released here.
         let suffix = self.stage_fresh_call(suffix, &Type::String, suffix_span);
         let right = self.borrow(suffix, Access::Borrow)?;
-        let left = self.borrow(exclusive, Access::Borrow)?;
-        let staged = self.hidden_local("String append result", Type::String, expr.span);
-        self.initialize_concat(staged, left, right, expr.span);
-        self.replace_local(
-            target,
-            consume(op(Source::Local(staged), expr.span)),
-            base.span,
+        self.emit(
             expr.span,
+            InstructionKind::AppendString {
+                owner: exclusive,
+                suffix: right,
+            },
+            None,
         );
         self.end_owned_locals(scope_start, expr.span);
         self.owned_locals.truncate(scope_start);
