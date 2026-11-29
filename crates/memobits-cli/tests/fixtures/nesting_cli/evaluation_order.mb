@@ -1,0 +1,7 @@
+type P { x: i32, y: i32 }
+fn next(c: share i32) -> i32 { c += 1; c + 0 }
+fn main() -> i32 {
+var c := 0;
+let a := [P { x: next(c.share()), y: 0 }; 4];
+a[0].x * 1000 + a[1].x * 100 + a[2].x * 10 + a[3].x + c * 10000
+}

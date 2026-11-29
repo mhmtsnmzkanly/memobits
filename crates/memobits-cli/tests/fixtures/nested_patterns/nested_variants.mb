@@ -1,0 +1,13 @@
+fn classify(r: u32? ! Error) -> u32 {
+                 match r {
+                     Ok(Some(v)) => v + 100,
+                     Ok(None) => 7,
+                     Err(e) => e.code,
+                 }
+             }
+             fn main() -> i32 {
+                 let a: u32? ! Error = Ok(Some(5));
+                 let b: u32? ! Error = Ok(None);
+                 let c: u32? ! Error = Err(Error { code: 9 });
+                 (classify(a) + classify(b) + classify(c)) as i32
+             }

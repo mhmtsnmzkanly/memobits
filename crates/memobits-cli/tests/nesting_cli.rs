@@ -82,43 +82,7 @@ fn a_particle_system_mutates_nested_arrays_and_sums_through_a_borrow() {
     // Three polygons of four points each; a nested loop bumps every point by
     // its polygon index, then a borrow parameter sums all of them.
     assert_eq!(
-        f.result(
-            "type Pt { x: i32, y: i32 }\n\
-             type Poly { id: u8, pts: array<Pt, 4> }\n\
-             fn make() -> Poly { Poly { id: 0, pts: [Pt { x: 1, y: 2 }; 4] } }\n\
-             fn total(polys: borrow array<Poly, 3>) -> i32 {\n\
-                 var sum := 0;\n\
-                 var i := 0;\n\
-                 loop {\n\
-                     if i == 3 { break; }\n\
-                     var j := 0;\n\
-                     loop {\n\
-                         if j == 4 { break; }\n\
-                         sum += polys[i].pts[j].x + polys[i].pts[j].y;\n\
-                         j += 1;\n\
-                     }\n\
-                     i += 1;\n\
-                 }\n\
-                 sum\n\
-             }\n\
-             fn main() -> i32 {\n\
-                 var polys := [make(), make(), make()];\n\
-                 var i := 0;\n\
-                 loop {\n\
-                     if i == 3 { break; }\n\
-                     polys[i].id = 7;\n\
-                     var j := 0;\n\
-                     loop {\n\
-                         if j == 4 { break; }\n\
-                         polys[i].pts[j].x += i;\n\
-                         polys[i].pts[j].y = polys[i].pts[j].y * 2;\n\
-                         j += 1;\n\
-                     }\n\
-                     i += 1;\n\
-                 }\n\
-                 total(polys.borrow())\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/nesting_cli/polygon_indexing.mb")),
         // Per point: x = 1 + i, y = 4; per polygon 4 * (5 + i); i = 0, 1, 2: 20 + 24 + 28.
         "Result: i32(72)"
     );
@@ -155,33 +119,7 @@ fn nested_structs_and_array_fields_read_write_and_replace() {
 fn mixed_widths_nest_inside_structs_inside_arrays() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            "type Q { a: u8, b: i64, f: f32, ok: bool }\n\
-             type R { tag: u8, q: Q, xs: array<Q, 2>, last: i16 }\n\
-             fn bump(r: share R) { r.xs[1].b += 5; r.xs[0].ok = true; r.last = -3; r.q.f = 2.5; }\n\
-             fn mk() -> R {\n\
-                 R { tag: 1, q: Q { a: 1, b: 2, f: 0.5, ok: false },\n\
-                     xs: [Q { a: 7, b: 8, f: 1.0, ok: true }, Q { a: 9, b: 10, f: 1.5, ok: false }],\n\
-                     last: 11 }\n\
-             }\n\
-             fn score(r: borrow R) -> i32 {\n\
-                 var s := 0;\n\
-                 if r.tag == 1 { s += 1; }\n\
-                 if r.q.a == 1 { s += 2; }\n\
-                 if r.q.b == 2 { s += 4; }\n\
-                 if r.q.f == 2.5 { s += 8; }\n\
-                 if r.q.ok { s += 100000; }\n\
-                 if r.xs[0].a == 7 { s += 16; }\n\
-                 if r.xs[0].b == 8 { s += 32; }\n\
-                 if r.xs[0].ok { s += 64; }\n\
-                 if r.xs[1].a == 9 { s += 128; }\n\
-                 if r.xs[1].b == 15 { s += 256; }\n\
-                 if r.xs[1].ok { s += 200000; }\n\
-                 if r.last == -3 { s += 512; }\n\
-                 s\n\
-             }\n\
-             fn main() -> i32 { var r := mk(); bump(r.share()); score(r.borrow()) }"
-        ),
+        f.result(include_str!("fixtures/nesting_cli/nested_layout.mb")),
         "Result: i32(1023)"
     );
 }
@@ -264,15 +202,7 @@ fn zero_length_arrays_of_structs_and_per_element_repetition() {
         "Result: i32(5)"
     );
     assert_eq!(
-        f.result(
-            "type P { x: i32, y: i32 }\n\
-             fn next(c: share i32) -> i32 { c += 1; c + 0 }\n\
-             fn main() -> i32 {\n\
-                 var c := 0;\n\
-                 let a := [P { x: next(c.share()), y: 0 }; 4];\n\
-                 a[0].x * 1000 + a[1].x * 100 + a[2].x * 10 + a[3].x + c * 10000\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/nesting_cli/evaluation_order.mb")),
         "Result: i32(41234)"
     );
 }

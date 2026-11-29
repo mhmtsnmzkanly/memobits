@@ -1,0 +1,13 @@
+use shapes::Shape;
+type Alias = shapes::Shape;
+type Local = Shape;
+fn area(s: Alias) -> i32 {
+match s {
+Alias::Empty => 0,
+shapes::Shape::Circle(_) => 1,
+Local::Rect(w, h) => w * h,
+}
+}
+fn main() -> i32 {
+area(shapes::square(6)) + area(Alias::Circle(1.0)) + area(Local::Empty)
+}
