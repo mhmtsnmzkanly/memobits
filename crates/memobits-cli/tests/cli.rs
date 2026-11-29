@@ -4975,16 +4975,7 @@ fn generic_nominal_structs_specialize_types_and_const_lengths_in_source_and_wasm
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Box<T> { value: T }
-        type Buffer<T, const N: u32> { data: array<T, N> }
-        fn main() -> i32 {
-            let left := Box<i32> { value: 40 };
-            let right := Box<u32> { value: 1 };
-            let tail := Buffer<u8, 1> { data: [1] };
-            left.value + right.value as i32 + tail.data[0] as i32
-        }
-    "#,
+        include_str!("fixtures/cli/nominal/struct_const_lengths.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5028,27 +5019,7 @@ fn generic_nominal_enums_construct_and_match_contextual_instances() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Maybe<T> [None, Some(T)]
-        fn main() -> i32 {
-            let signed: Maybe<i32> = Maybe::Some(40);
-            let absent: Maybe<u32> = Maybe::None;
-            let unsigned: Maybe<u32> = Maybe::Some(2);
-            let first := match signed {
-                Maybe::Some(value) => value,
-                Maybe::None => 0,
-            };
-            let second := match absent {
-                Maybe::Some(value) => value as i32,
-                Maybe::None => 0,
-            };
-            let third := match unsigned {
-                Maybe::Some(value) => value as i32,
-                Maybe::None => 0,
-            };
-            first + second + third
-        }
-    "#,
+        include_str!("fixtures/cli/nominal/enum_contextual_instances.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5069,20 +5040,7 @@ fn generic_nominal_enums_substitute_const_array_payloads_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Packet<const N: u32> [Data(array<u8, N>)]
-        fn main() -> i32 {
-            let one: Packet<1> = Packet::Data([40]);
-            let three: Packet<3> = Packet::Data([1, 1, 1]);
-            let first := match one {
-                Packet::Data(bytes) => bytes[0] as i32,
-            };
-            let count := match three {
-                Packet::Data(bytes) => bytes[0] as i32 + bytes[1] as i32 + bytes[2] as i32,
-            };
-            first + count
-        }
-    "#,
+        include_str!("fixtures/cli/nominal/enum_const_payload.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5142,7 +5100,7 @@ entry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        "fn identity<T>(value: T) -> T { value }\nfn choose<T>(value: T, enabled: bool, fallback: T) -> T { if enabled { value } else { fallback } }\nfn forward<T>(value: T) -> T { identity(value) }\nfn recurse<T>(value: T, again: bool) -> T { if again { recurse(value, false) } else { value } }\nfn main() -> i32 { let enabled: bool = identity(true); let value: i32 = identity(40); let selected: i32 = choose(value, enabled, 0); let forwarded: i32 = forward(selected); if enabled { recurse(forwarded, true) + identity(2) } else { 0 } }\n",
+        include_str!("fixtures/cli/generic_functions/specialize_recursive.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5177,7 +5135,7 @@ fn generic_functions_forward_array_type_and_const_arguments_in_source_and_wasm()
     );
     f.write(
         "src/main.mb",
-        "fn echo<T, const N: u32>(value: array<T, N>) -> array<T, N> { value }\nfn relay<T, const N: u32>(value: array<T, N>) -> array<T, N> { echo(value) }\nfn main() -> i32 { let one: array<i32, 1> = [40]; let two: array<i32, 2> = [1, 1]; let a := relay(one); let b := relay(two); a[0] + b[0] + b[1] }\n",
+        include_str!("fixtures/cli/generic_functions/forward_const_array.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5214,7 +5172,7 @@ fn generic_functions_forward_caller_selected_interface_evidence() {
     );
     f.write(
         "src/main.mb",
-        "type Point { value: i32 }\ninterface Draw { fn draw(borrow self) -> i32; }\nextend Point of Draw { fn draw(borrow self) -> i32 { self.value } }\nfn render<T>(value: T) -> i32 where T: Draw { value.draw() of Draw }\nfn relay<T>(value: T) -> i32 where T: Draw { render(value) }\nfn main() -> i32 { let point := Point { value: 42 }; relay(point) }\n",
+        include_str!("fixtures/cli/generic_functions/forward_evidence.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5251,14 +5209,23 @@ fn generic_interface_evidence_specializations_keep_caller_selections_distinct() 
     );
     f.write(
         "src/model.mb",
-        "pub type Point { pub value: i32 } pub interface Draw { fn draw(borrow self) -> i32; }",
+        include_str!("fixtures/cli/generic_functions/evidence/model.mb"),
     );
-    f.write("src/common.mb", "use model; pub fn render<T>(value: T) -> i32 where T: model::Draw { value.draw() of model::Draw } pub fn relay<T>(value: T) -> i32 where T: model::Draw { render(value) }");
-    f.write("src/left.mb", "use model; use common; extend model::Point of model::Draw { fn draw(borrow self) -> i32 { 20 } } pub fn run() -> i32 { let point := model::Point { value: 1 }; common::relay(point) }");
-    f.write("src/right.mb", "use model; use common; extend model::Point of model::Draw { fn draw(borrow self) -> i32 { 22 } } pub fn run() -> i32 { let point := model::Point { value: 1 }; common::relay(point) }");
+    f.write(
+        "src/common.mb",
+        include_str!("fixtures/cli/generic_functions/evidence/common.mb"),
+    );
+    f.write(
+        "src/left.mb",
+        include_str!("fixtures/cli/generic_functions/evidence/left.mb"),
+    );
+    f.write(
+        "src/right.mb",
+        include_str!("fixtures/cli/generic_functions/evidence/right.mb"),
+    );
     f.write(
         "src/main.mb",
-        "use left; use right; fn main() -> i32 { left::run() + right::run() }",
+        include_str!("fixtures/cli/generic_functions/evidence/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5296,10 +5263,16 @@ fn generic_interface_evidence_rejects_missing_and_ambiguous_candidates() {
         "project.toml",
         "[package]\nname='generic-interface-evidence-errors'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "type Point { value: i32 } interface Draw { fn draw(borrow self) -> i32; } fn render<T>(value: T) -> i32 where T: Draw { value.draw() of Draw } fn main() -> i32 { let point := Point { value: 1 }; render(point) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_functions/evidence_missing.mb"),
+    );
     let missing = err(f.run(&["run"]), "TE007");
     assert!(missing.contains("no visible implementation"), "{missing}");
-    f.write("src/main.mb", "type Point { value: i32 } interface Draw { fn draw(borrow self) -> i32; } extend Point of Draw { fn draw(borrow self) -> i32 { 1 } } extend Point of Draw { fn draw(borrow self) -> i32 { 2 } } fn render<T>(value: T) -> i32 where T: Draw { value.draw() of Draw } fn main() -> i32 { let point := Point { value: 1 }; render(point) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_functions/evidence_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["run"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous generic evidence"),
@@ -5316,7 +5289,7 @@ fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
     );
     f.write(
         "src/main.mb",
-        "fn tick(counter: share i32) -> i32 { counter += 1; 0 }\nfn relay<T, const N: u32>(marker: i32, value: array<T, N>) -> array<T, N> { value }\nfn main() -> i32 { var counter := 0; let input: array<i32, 1> = [42]; let output := relay(tick(counter.share()), input); if counter == 1 { output[0] } else { 0 } }\n",
+        include_str!("fixtures/cli/generic_functions/array_written_order.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5345,7 +5318,7 @@ fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
 
     f.write(
         "src/main.mb",
-        "fn consume_then_infer<T>(marker: i32, first: string, second: T) -> T { second } fn main() -> i32 { let text := \"owned\"; let result := consume_then_infer(0, text, text); result.len() as i32 }\n",
+        include_str!("fixtures/cli/generic_functions/consume_then_infer.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "BE001");
     assert!(diagnostic.contains("text"), "{diagnostic}");
@@ -5423,7 +5396,7 @@ fn generic_array_function_rejects_conflicting_const_arguments() {
     );
     f.write(
         "src/main.mb",
-        "fn same<T, const N: u32>(first: array<T, N>, second: array<T, N>) -> array<T, N> { first }\nfn main() -> i32 { let one: array<i32, 1> = [1]; let two: array<i32, 2> = [2, 3]; same(one, two)[0] }\n",
+        include_str!("fixtures/cli/generic_functions/conflicting_const.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "TE002");
     assert!(
@@ -5518,15 +5491,15 @@ fn generic_specialization_keeps_declaring_module_imports_and_prelude_in_source_a
     );
     f.write(
         "src/ops.mb",
-        "pub fn identity<T>(value: T) -> T { value } pub fn normalize(value: bool) -> bool { value }",
+        include_str!("fixtures/cli/generic_functions/import_env/ops.mb"),
     );
     f.write(
         "src/wrappers.mb",
-        "use self::ops::identity as echo; pub fn wrap<T>(value: T, enabled: bool) -> T { if prelude_normalize(enabled) { echo(value) } else { value } }",
+        include_str!("fixtures/cli/generic_functions/import_env/wrappers.mb"),
     );
     f.write(
         "src/main.mb",
-        "use self::wrappers::wrap; fn main() -> i32 { if wrap(42, true) == 42 && wrap(true, false) { 42 } else { 0 } }",
+        include_str!("fixtures/cli/generic_functions/import_env/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5547,15 +5520,15 @@ fn generic_specialization_uses_declaring_module_extensions_in_source_and_wasm() 
     );
     f.write(
         "src/main.mb",
-        "use self::wrappers::exercise; use methods; pub type Point { pub value: i32 } pub interface Measure { fn measure(borrow self) -> i32; } fn main() -> i32 { let point := Point { value: 21 }; let result := exercise(point); result.value * 2 }",
+        include_str!("fixtures/cli/generic_functions/extension_env/main.mb"),
     );
     f.write(
         "src/methods.mb",
-        "use self::main::{Point, Measure}; pub extend Point { pub fn doubled(borrow self) -> i32 { self.value * 2 } } pub extend Point of Measure { fn measure(borrow self) -> i32 { self.value } }",
+        include_str!("fixtures/cli/generic_functions/extension_env/methods.mb"),
     );
     f.write(
         "src/wrappers.mb",
-        "use methods; use self::main::Measure; pub fn exercise<T>(point: T) -> T { let doubled := point.doubled(); let measured := point.measure() of Measure; point }",
+        include_str!("fixtures/cli/generic_functions/extension_env/wrappers.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5568,7 +5541,7 @@ fn generic_specialization_uses_declaring_module_extensions_in_source_and_wasm() 
 
     f.write(
         "src/wrappers.mb",
-        "pub fn exercise<T>(point: T) -> T { let doubled := point.doubled(); point }",
+        include_str!("fixtures/cli/generic_functions/extension_env/missing_import.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "TE024");
     assert!(

@@ -1,0 +1,1 @@
+type Point { value: i32 } interface Draw { fn draw(borrow self) -> i32; } fn render<T>(value: T) -> i32 where T: Draw { value.draw() of Draw } fn main() -> i32 { let point := Point { value: 1 }; render(point) }

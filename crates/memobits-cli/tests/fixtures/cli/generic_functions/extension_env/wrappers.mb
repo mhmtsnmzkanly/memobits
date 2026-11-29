@@ -1,0 +1,1 @@
+use methods; use self::main::Measure; pub fn exercise<T>(point: T) -> T { let doubled := point.doubled(); let measured := point.measure() of Measure; point }

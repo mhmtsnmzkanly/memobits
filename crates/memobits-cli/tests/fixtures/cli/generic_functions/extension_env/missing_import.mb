@@ -1,0 +1,1 @@
+pub fn exercise<T>(point: T) -> T { let doubled := point.doubled(); point }

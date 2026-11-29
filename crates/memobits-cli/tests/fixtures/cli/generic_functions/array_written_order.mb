@@ -1,0 +1,3 @@
+fn tick(counter: share i32) -> i32 { counter += 1; 0 }
+fn relay<T, const N: u32>(marker: i32, value: array<T, N>) -> array<T, N> { value }
+fn main() -> i32 { var counter := 0; let input: array<i32, 1> = [42]; let output := relay(tick(counter.share()), input); if counter == 1 { output[0] } else { 0 } }

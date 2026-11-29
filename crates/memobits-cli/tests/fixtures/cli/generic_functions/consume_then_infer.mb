@@ -1,0 +1,1 @@
+fn consume_then_infer<T>(marker: i32, first: string, second: T) -> T { second } fn main() -> i32 { let text := "owned"; let result := consume_then_infer(0, text, text); result.len() as i32 }

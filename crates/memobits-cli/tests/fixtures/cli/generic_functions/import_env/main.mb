@@ -1,0 +1,1 @@
+use self::wrappers::wrap; fn main() -> i32 { if wrap(42, true) == 42 && wrap(true, false) { 42 } else { 0 } }

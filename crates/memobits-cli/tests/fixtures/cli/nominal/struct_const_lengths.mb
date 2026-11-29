@@ -1,0 +1,10 @@
+
+        type Box<T> { value: T }
+        type Buffer<T, const N: u32> { data: array<T, N> }
+        fn main() -> i32 {
+            let left := Box<i32> { value: 40 };
+            let right := Box<u32> { value: 1 };
+            let tail := Buffer<u8, 1> { data: [1] };
+            left.value + right.value as i32 + tail.data[0] as i32
+        }
+    

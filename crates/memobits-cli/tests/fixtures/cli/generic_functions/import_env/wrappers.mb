@@ -1,0 +1,1 @@
+use self::ops::identity as echo; pub fn wrap<T>(value: T, enabled: bool) -> T { if prelude_normalize(enabled) { echo(value) } else { value } }

@@ -1,0 +1,2 @@
+fn same<T, const N: u32>(first: array<T, N>, second: array<T, N>) -> array<T, N> { first }
+fn main() -> i32 { let one: array<i32, 1> = [1]; let two: array<i32, 2> = [2, 3]; same(one, two)[0] }
