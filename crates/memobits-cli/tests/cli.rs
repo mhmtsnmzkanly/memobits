@@ -2129,32 +2129,7 @@ fn user_defined_add_selects_core_ops_interface_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use other;
-        pub type Point { pub value: i32 }
-        pub type Counter { pub value: i32 }
-        use core::ops::Add;
-        extend Point of Add {
-            type Rhs = Point;
-            type Output = Point;
-            fn add(self, rhs: Point) -> Point {
-                Point { value: self.value + rhs.value }
-            }
-        }
-        fn make_left(counter: share Counter) -> Point {
-            counter.value = counter.value + 1;
-            Point { value: counter.value * 10 }
-        }
-        fn make_right(counter: share Counter) -> Point {
-            counter.value = counter.value + 1;
-            Point { value: counter.value }
-        }
-        fn main() -> i32 {
-            var counter := Counter { value: 0 };
-            let total := make_left(counter.share()) + make_right(counter.share());
-            if total.value == 12 && counter.value == 2 { 42 } else { 0 }
-        }
-        "#,
+        include_str!("fixtures/cli/arithmetic/add_interface_identity.mb"),
     );
     f.write(
         "src/other.mb",
@@ -2179,7 +2154,7 @@ fn user_defined_sub_supports_heterogeneous_generic_operands_in_source_and_wasm()
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Left { value: i32 } type Right { value: i32 } type Difference { value: i32 } extend Left of Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: self.value - rhs.value } } } fn subtract<T>(left: T, right: T::Rhs) -> T::Output where T: Sub { left - right } fn main() -> i32 { let result: Difference = subtract(Left { value: 50 }, Right { value: 8 }); result.value }",
+        include_str!("fixtures/cli/arithmetic/sub_generic_operands.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2200,7 +2175,7 @@ fn user_defined_mul_supports_heterogeneous_generic_operands_in_source_and_wasm()
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Left { value: i32 } type Right { value: i32 } type Product { value: i32 } extend Left of Mul { type Rhs = Right; type Output = Product; fn mul(self, rhs: Right) -> Product { Product { value: self.value * rhs.value } } } fn multiply<T>(left: T, right: T::Rhs) -> T::Output where T: Mul { left * right } fn main() -> i32 { let result: Product = multiply(Left { value: 6 }, Right { value: 7 }); result.value }",
+        include_str!("fixtures/cli/arithmetic/mul_generic_operands.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2221,7 +2196,7 @@ fn user_defined_mul_rejects_wrong_rhs_type() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Difference { value: i32 } extend Left of Mul { type Rhs = Right; type Output = Difference; fn mul(self, rhs: Right) -> Difference { Difference { value: self.value * rhs.value } } } fn main() -> i32 { let result := Left { value: 50 } * Other { value: 8 }; result.value }",
+        include_str!("fixtures/cli/arithmetic/mul_wrong_rhs.mb"),
     );
     let diagnostic = err(f.run(&["build", "--output", "mul-rhs.wasm"]), "TE007");
     assert!(
@@ -2263,7 +2238,7 @@ fn user_defined_mul_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Left {} type Right {} type Difference { value: i32 } extend Left of Mul { type Rhs = Right; type Output = Difference; fn mul(self, rhs: Right) -> Difference { Difference { value: 20 } } } extend Left of Mul { type Rhs = Right; type Output = Difference; fn mul(self, rhs: Right) -> Difference { Difference { value: 22 } } } fn main() -> i32 { let value := Left {} * Right {}; value.value }",
+        include_str!("fixtures/cli/arithmetic/mul_ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2281,7 +2256,7 @@ fn user_defined_sub_rejects_wrong_rhs_type() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Difference { value: i32 } extend Left of Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: self.value - rhs.value } } } fn main() -> i32 { let result := Left { value: 50 } - Other { value: 8 }; result.value }",
+        include_str!("fixtures/cli/arithmetic/sub_wrong_rhs.mb"),
     );
     let diagnostic = err(f.run(&["build", "--output", "sub-rhs.wasm"]), "TE007");
     assert!(
@@ -2323,7 +2298,7 @@ fn user_defined_sub_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Left {} type Right {} type Difference { value: i32 } extend Left of Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: 20 } } } extend Left of Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: 22 } } } fn main() -> i32 { let value := Left {} - Right {}; value.value }",
+        include_str!("fixtures/cli/arithmetic/sub_ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2341,7 +2316,7 @@ fn user_defined_sub_consumes_both_owned_operands() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Point { value: i32 } extend Point of Sub { type Rhs = Point; type Output = Point; fn sub(self, rhs: Point) -> Point { Point { value: self.value - rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let difference := left - right; take(left); difference.value }",
+        include_str!("fixtures/cli/arithmetic/sub_move_left.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("left"), "{diagnostic}");
@@ -2356,7 +2331,7 @@ fn user_defined_sub_rhs_early_return_unwinds_staged_owned_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Point { value: i32 } extend Point of Sub { type Rhs = Point; type Output = Point; fn sub(self, rhs: Point) -> Point { Point { value: self.value - rhs.value } } } fn main() -> i32 { let left := Point { value: 20 }; let difference := left - { return 42; Point { value: 22 } }; difference.value }",
+        include_str!("fixtures/cli/arithmetic/sub_early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2377,13 +2352,13 @@ fn user_defined_mul_consumes_both_owned_operands() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Point { value: i32 } extend Point of Mul { type Rhs = Point; type Output = Point; fn mul(self, rhs: Point) -> Point { Point { value: self.value * rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let difference := left * right; take(left); difference.value }",
+        include_str!("fixtures/cli/arithmetic/mul_move_left.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("left"), "{diagnostic}");
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Point { value: i32 } extend Point of Mul { type Rhs = Point; type Output = Point; fn mul(self, rhs: Point) -> Point { Point { value: self.value * rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let product := left * right; take(right); product.value }",
+        include_str!("fixtures/cli/arithmetic/mul_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -2398,7 +2373,7 @@ fn user_defined_mul_rhs_early_return_unwinds_staged_owned_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Point { value: i32 } extend Point of Mul { type Rhs = Point; type Output = Point; fn mul(self, rhs: Point) -> Point { Point { value: self.value * rhs.value } } } fn main() -> i32 { let left := Point { value: 20 }; let difference := left * { return 42; Point { value: 22 } }; difference.value }",
+        include_str!("fixtures/cli/arithmetic/mul_early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2419,7 +2394,7 @@ fn user_defined_div_supports_heterogeneous_generic_operands_in_source_and_wasm()
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Left { value: i32 } type Right { value: i32 } type Quotient { value: i32 } extend Left of Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: self.value / rhs.value } } } fn divide<T>(left: T, right: T::Rhs) -> T::Output where T: Div { left / right } fn main() -> i32 { let result: Quotient = divide(Left { value: 84 }, Right { value: 2 }); result.value }",
+        include_str!("fixtures/cli/arithmetic/div_generic_operands.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2440,7 +2415,7 @@ fn user_defined_div_rejects_wrong_rhs_type() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Quotient { value: i32 } extend Left of Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: self.value / rhs.value } } } fn main() -> i32 { let result := Left { value: 84 } / Other { value: 2 }; result.value }",
+        include_str!("fixtures/cli/arithmetic/div_wrong_rhs.mb"),
     );
     let diagnostic = err(f.run(&["build", "--output", "div-rhs.wasm"]), "TE007");
     assert!(
@@ -2482,7 +2457,7 @@ fn user_defined_div_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Left {} type Right {} type Quotient { value: i32 } extend Left of Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: 20 } } } extend Left of Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: 22 } } } fn main() -> i32 { let value := Left {} / Right {}; value.value }",
+        include_str!("fixtures/cli/arithmetic/div_ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2500,13 +2475,13 @@ fn user_defined_div_consumes_both_owned_operands() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Point { value: i32 } extend Point of Div { type Rhs = Point; type Output = Point; fn div(self, rhs: Point) -> Point { Point { value: self.value / rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 84 }; let right := Point { value: 2 }; let quotient := left / right; take(left); quotient.value }",
+        include_str!("fixtures/cli/arithmetic/div_move_left.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("left"), "{diagnostic}");
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Point { value: i32 } extend Point of Div { type Rhs = Point; type Output = Point; fn div(self, rhs: Point) -> Point { Point { value: self.value / rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 84 }; let right := Point { value: 2 }; let quotient := left / right; take(right); quotient.value }",
+        include_str!("fixtures/cli/arithmetic/div_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -2521,7 +2496,7 @@ fn user_defined_div_rhs_early_return_unwinds_staged_owned_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Point { value: i32 } extend Point of Div { type Rhs = Point; type Output = Point; fn div(self, rhs: Point) -> Point { Point { value: self.value / rhs.value } } } fn main() -> i32 { let left := Point { value: 84 }; let quotient := left / { return 42; Point { value: 2 } }; quotient.value }",
+        include_str!("fixtures/cli/arithmetic/div_early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2542,7 +2517,7 @@ fn user_defined_rem_supports_heterogeneous_generic_operands_in_source_and_wasm()
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Left { value: i32 } type Right { value: i32 } type Remainder { value: i32 } extend Left of Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: self.value % rhs.value } } } fn remainder<T>(left: T, right: T::Rhs) -> T::Output where T: Rem { left % right } fn main() -> i32 { let result: Remainder = remainder(Left { value: 84 }, Right { value: 2 }); result.value }",
+        include_str!("fixtures/cli/arithmetic/rem_generic_operands.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2563,7 +2538,7 @@ fn user_defined_rem_rejects_wrong_rhs_type() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Remainder { value: i32 } extend Left of Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: self.value % rhs.value } } } fn main() -> i32 { let result := Left { value: 84 } % Other { value: 2 }; result.value }",
+        include_str!("fixtures/cli/arithmetic/rem_wrong_rhs.mb"),
     );
     let diagnostic = err(f.run(&["build", "--output", "rem-rhs.wasm"]), "TE007");
     assert!(
@@ -2605,7 +2580,7 @@ fn user_defined_rem_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Left {} type Right {} type Remainder { value: i32 } extend Left of Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: 20 } } } extend Left of Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: 22 } } } fn main() -> i32 { let value := Left {} % Right {}; value.value }",
+        include_str!("fixtures/cli/arithmetic/rem_ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2623,13 +2598,13 @@ fn user_defined_rem_consumes_both_owned_operands() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Point { value: i32 } extend Point of Rem { type Rhs = Point; type Output = Point; fn rem(self, rhs: Point) -> Point { Point { value: self.value % rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 84 }; let right := Point { value: 2 }; let remainder := left % right; take(left); remainder.value }",
+        include_str!("fixtures/cli/arithmetic/rem_move_left.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("left"), "{diagnostic}");
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Point { value: i32 } extend Point of Rem { type Rhs = Point; type Output = Point; fn rem(self, rhs: Point) -> Point { Point { value: self.value % rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 84 }; let right := Point { value: 2 }; let remainder := left % right; take(right); remainder.value }",
+        include_str!("fixtures/cli/arithmetic/rem_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -2644,7 +2619,7 @@ fn user_defined_rem_rhs_early_return_unwinds_staged_owned_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Point { value: i32 } extend Point of Rem { type Rhs = Point; type Output = Point; fn rem(self, rhs: Point) -> Point { Point { value: self.value % rhs.value } } } fn main() -> i32 { let left := Point { value: 84 }; let remainder := left % { return 42; Point { value: 2 } }; remainder.value }",
+        include_str!("fixtures/cli/arithmetic/rem_early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

@@ -1,0 +1,1 @@
+use core::ops::Mul; type Point { value: i32 } extend Point of Mul { type Rhs = Point; type Output = Point; fn mul(self, rhs: Point) -> Point { Point { value: self.value * rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let product := left * right; take(right); product.value }

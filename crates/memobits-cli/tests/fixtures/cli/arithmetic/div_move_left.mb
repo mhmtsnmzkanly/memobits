@@ -1,0 +1,1 @@
+use core::ops::Div; type Point { value: i32 } extend Point of Div { type Rhs = Point; type Output = Point; fn div(self, rhs: Point) -> Point { Point { value: self.value / rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 84 }; let right := Point { value: 2 }; let quotient := left / right; take(left); quotient.value }
