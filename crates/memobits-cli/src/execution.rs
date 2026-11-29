@@ -2,8 +2,9 @@ use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_va
 use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{
-    diagnostic, print_warnings, project_error, render_source_diagnostics, runtime_error,
+    print_warnings, project_error, render_source_diagnostics, runtime_error,
 };
+use super::errors::{CliError, CliResult};
 use super::{help, host_capabilities};
 use memobits_ir::{Primitive, Type};
 use memobits_project::Project;
@@ -58,7 +59,7 @@ fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> St
     }
 }
 
-pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String, String> {
+pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<String> {
     if arguments.first().is_some_and(|arg| is_help(arg)) {
         ensure_help_end(arguments.len() != 1)?;
         return Ok(help());
@@ -86,8 +87,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
                 continue;
             }
             if arg != "--entry" {
-                return Err(diagnostic(
-                    4,
+                return Err(CliError::usage(
                     format!(
                         "unexpected run argument '{}'; artifact mode accepts only --entry, --project, --fuel, and --no-fuel-limit",
                         arg.to_string_lossy()
@@ -121,7 +121,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
     }
 
     if exec {
-        return Err(diagnostic(4, "exec requires a core Wasm artifact path"));
+        return Err(CliError::usage("exec requires a core Wasm artifact path"));
     }
     let mut selected = None;
     let mut fuel = FuelArgs::default();
@@ -135,8 +135,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
             continue;
         }
         if arg != "--project" {
-            return Err(diagnostic(
-                4,
+            return Err(CliError::usage(
                 format!(
                     "source run accepts only --project, --fuel, and --no-fuel-limit, found '{}'",
                     arg.to_string_lossy()
@@ -150,21 +149,24 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
     let resolution = resolve(&project, Target::Application);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
-        return Err(render_source_diagnostics(
+        return Err(CliError::rendered(render_source_diagnostics(
             &resolution.diagnostics,
             &resolution,
-        ));
+        )));
     }
     let program = memobits_analysis::lower_resolved(&project, &resolution)
-        .map_err(|diagnostics| render_source_diagnostics(&diagnostics, &resolution))?;
-    let exports = build_exports(&project, &resolution, &program, false)?;
+        .map_err(|diagnostics| {
+            CliError::rendered(render_source_diagnostics(&diagnostics, &resolution))
+        })?;
+    let exports = build_exports(&project, &resolution, &program, false).map_err(CliError::rendered)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]
         .signature
         .result
         .as_ref();
     let options = backend_options(&project);
-    let bytes = compile_with_locations(&program, &exports, &options, &resolution, false)?;
+    let bytes = compile_with_locations(&program, &exports, &options, &resolution, false)
+        .map_err(CliError::rendered)?;
     let capabilities = host_capabilities(Some(&project));
     let value =
         memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)

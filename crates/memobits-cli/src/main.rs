@@ -52,11 +52,11 @@ fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
         return Ok(help());
     }
     if command == "run" {
-        return execution::run_command(args.collect(), false).map_err(CliError::rendered);
+        return execution::run_command(args.collect(), false);
     }
     if command == "exec" {
         #[cfg(feature = "wasmtime")]
-        return execution::run_command(args.collect(), true).map_err(CliError::rendered);
+        return execution::run_command(args.collect(), true);
         #[cfg(not(feature = "wasmtime"))]
         return Err(CliError::usage(
             "exec is unavailable: CLI was built without the wasmtime feature",

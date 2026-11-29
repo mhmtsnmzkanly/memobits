@@ -1,4 +1,5 @@
-use super::diagnostics::diagnostic;
+use super::diagnostics::{diagnostic, render_runtime_error};
+use memobits_runtime::RunError;
 use std::{fmt, io};
 
 pub(super) type CliResult<T> = Result<T, CliError>;
@@ -36,6 +37,7 @@ pub(super) enum CliError {
         message: String,
     },
     TemporaryOutput,
+    Runtime(Box<RunError>),
     Rendered(String),
 }
 
@@ -65,6 +67,10 @@ impl CliError {
         }
     }
 
+    pub(super) fn runtime(error: RunError) -> Self {
+        Self::Runtime(Box::new(error))
+    }
+
     pub(super) fn rendered(message: String) -> Self {
         Self::Rendered(message)
     }
@@ -84,12 +90,20 @@ impl fmt::Display for CliError {
                 1,
                 "could not allocate a temporary build output",
             )),
+            Self::Runtime(error) => f.write_str(&render_runtime_error(error)),
             Self::Rendered(message) => f.write_str(message),
         }
     }
 }
 
-impl std::error::Error for CliError {}
+impl std::error::Error for CliError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Runtime(error) => Some(error.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 // Temporary bridge for command modules not yet migrated to CliResult.
 // Remove it once every command returns typed errors.
@@ -176,6 +190,71 @@ mod tests {
             CliError::TemporaryOutput.to_string(),
             diagnostic(1, "could not allocate a temporary build output")
         );
+    }
+
+    #[test]
+    fn runtime_errors_keep_the_original_codes_and_details() {
+        use memobits_runtime::TrapReason;
+
+        let cases = [
+            (RunError::Validate("bad module".into()), "RE001"),
+            (
+                RunError::UnsupportedImport {
+                    module: "host".into(),
+                    name: "write".into(),
+                },
+                "RE002",
+            ),
+            (RunError::Instantiate("bad instance".into()), "RE003"),
+            (RunError::MissingExport("main".into()), "RE004"),
+            (RunError::Signature("bad signature".into()), "RE005"),
+            (RunError::FuelExhausted, "RE006"),
+            (RunError::Trap("guest trap".into()), "RE007"),
+            (RunError::StackOverflow, "RE008"),
+            (RunError::EntryAbi("bad adapter".into()), "RE009"),
+            (
+                RunError::Checked {
+                    reason: TrapReason::AddOverflow,
+                    location: None,
+                },
+                "RE007",
+            ),
+        ];
+        for (source, code) in cases {
+            let error = CliError::runtime(source.clone());
+            assert_eq!(error, CliError::Runtime(Box::new(source.clone())));
+            let text = error.to_string();
+            assert!(text.starts_with(&format!("error[{code}]: ")), "{text}");
+            assert_eq!(text, render_runtime_error(&source));
+            assert!(std::error::Error::source(&error).is_some());
+        }
+    }
+
+    #[test]
+    fn runtime_errors_preserve_fuel_guidance_and_source_locations() {
+        use memobits_runtime::{SourceLocation, TrapReason};
+
+        let fuel = CliError::runtime(RunError::FuelExhausted).to_string();
+        assert_eq!(
+            fuel,
+            "error[RE006]: WebAssembly execution fuel exhausted; raise the budget with --fuel N or run without a limit using --no-fuel-limit\n"
+        );
+        let source = RunError::Checked {
+            reason: TrapReason::AddOverflow,
+            location: Some(SourceLocation {
+                file: "src/app.mb".into(),
+                line: 2,
+                column: 5,
+                width: 1,
+                text: "    x + 1".into(),
+            }),
+        };
+        let text = CliError::runtime(source.clone()).to_string();
+        assert_eq!(text, render_runtime_error(&source));
+        assert!(text.starts_with("error[RE007]: integer overflow in addition\n"));
+        assert!(text.contains("src/app.mb:2:5"));
+        assert!(text.contains("x + 1"));
+        assert!(text.contains('^'));
     }
 
     #[test]

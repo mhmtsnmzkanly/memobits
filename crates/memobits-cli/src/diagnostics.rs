@@ -54,9 +54,13 @@ pub(super) fn render_source_diagnostics(
         .collect()
 }
 
-pub(super) fn runtime_error(error: memobits_runtime::RunError) -> String {
+pub(super) fn runtime_error(error: memobits_runtime::RunError) -> CliError {
+    CliError::runtime(error)
+}
+
+pub(super) fn render_runtime_error(error: &memobits_runtime::RunError) -> String {
     use memobits_runtime::RunError;
-    let code = match &error {
+    let code = match error {
         RunError::Validate(_) => 1,
         RunError::UnsupportedImport { .. } => 2,
         RunError::Instantiate(_) => 3,
@@ -68,7 +72,7 @@ pub(super) fn runtime_error(error: memobits_runtime::RunError) -> String {
         RunError::Checked { .. } => 7,
         RunError::EntryAbi(_) => 9,
     };
-    let message = match &error {
+    let message = match error {
         RunError::FuelExhausted => format!(
             "{error}; raise the budget with --fuel N or run without a limit using --no-fuel-limit"
         ),
@@ -77,7 +81,7 @@ pub(super) fn runtime_error(error: memobits_runtime::RunError) -> String {
     if let RunError::Checked {
         reason,
         location: Some(location),
-    } = &error
+    } = error
     {
         let mut output = format!("error[RE{code:03}]: {}\n", reason.message());
         write_location(
@@ -90,7 +94,7 @@ pub(super) fn runtime_error(error: memobits_runtime::RunError) -> String {
         );
         return output;
     }
-    let message = match &error {
+    let message = match error {
         RunError::Checked { reason, .. } => reason.message().to_owned(),
         _ => message,
     };

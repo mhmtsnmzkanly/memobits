@@ -1,7 +1,8 @@
 use super::args::{ensure_help_end, is_help, take_project, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
-use super::diagnostics::{diagnostic, project_error, runtime_error};
+use super::diagnostics::{project_error, runtime_error};
+use super::errors::{CliError, CliResult};
 use super::{help, host_capabilities, plural};
 use memobits_diagnostics::write_location;
 use memobits_project::Project;
@@ -15,7 +16,7 @@ fn run_test_artifact(
     filter: Option<&str>,
     options: &memobits_runtime::RunOptions,
     capabilities: &[HostCapability],
-) -> Result<(String, bool), String> {
+) -> CliResult<(String, bool)> {
     let mut tests: Vec<(String, String)> = memobits_runtime::exported_functions(bytes)
         .map_err(runtime_error)?
         .into_iter()
@@ -79,7 +80,7 @@ fn run_test_artifact(
 
 /// `mb test`: returns the stdout report and whether the command succeeded.
 /// Compile and usage errors are returned as `Err` (stderr, exit status 1).
-pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), String> {
+pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<(String, bool)> {
     let mut selected = None;
     let mut fuel = FuelArgs::default();
     let mut positional: Vec<String> = Vec::new();
@@ -98,8 +99,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
         }
         let text = arg.to_string_lossy().into_owned();
         if text.starts_with('-') && text != "-" {
-            return Err(diagnostic(
-                4,
+            return Err(CliError::usage(
                 format!(
                     "unexpected test argument '{text}'; test accepts --project, --fuel, --no-fuel-limit and a FILTER"
                 ),
@@ -114,8 +114,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
         .cloned();
     let filter_index = usize::from(artifact.is_some());
     if positional.len() > filter_index + 1 {
-        return Err(diagnostic(
-            4,
+        return Err(CliError::usage(
             "test accepts at most one FILTER (after an optional FILE.wasm)",
         ));
     }
@@ -130,7 +129,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
     let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
-    let (bytes, _) = compile_tests(&project)?;
+    let (bytes, _) = compile_tests(&project).map_err(CliError::rendered)?;
     let capabilities = host_capabilities(Some(&project));
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }
