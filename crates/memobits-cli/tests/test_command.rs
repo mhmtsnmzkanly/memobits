@@ -75,7 +75,10 @@ fn source_and_standalone_artifact_print_identical_reports() {
     assert!(report.contains("test main::passes ... ok\n"), "{report}");
     assert!(report.contains("test main::fails ... FAILED\n"), "{report}");
     assert!(report.contains("    assertion failed\n"), "{report}");
-    assert!(report.contains("src/main.mb:8:5"), "{report}");
+    assert!(
+        report.replace('\\', "/").contains("src/main.mb:8:5"),
+        "{report}"
+    );
     assert!(report.contains("assert(value == 5);"), "{report}");
     assert!(
         report.ends_with("test result: FAILED. 2 passed; 1 failed; 0 filtered out\n"),
@@ -205,7 +208,10 @@ fn assert_in_ordinary_code_traps_with_its_location_in_source_and_wasm() {
     assert_eq!(source.status.code(), Some(1), "{source:?}");
     let text = stderr(&source);
     assert!(text.contains("assertion failed"), "{text}");
-    assert!(text.contains("src/main.mb:3:5"), "{text}");
+    assert!(
+        text.replace('\\', "/").contains("src/main.mb:3:5"),
+        "{text}"
+    );
     assert!(text.contains("assert(value == 2);"), "{text}");
     let artifact = f.path("app.wasm");
     assert!(f.run(&["build", "--output", &artifact]).status.success());
