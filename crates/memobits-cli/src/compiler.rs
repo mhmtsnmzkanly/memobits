@@ -1,4 +1,4 @@
-use super::{diagnostic, print_warnings, render_source_diagnostics};
+use super::diagnostics::{diagnostic, print_warnings, render_source_diagnostics};
 use memobits_diagnostics::Span;
 use memobits_ir::{FunctionId, Program};
 use memobits_project::Project;

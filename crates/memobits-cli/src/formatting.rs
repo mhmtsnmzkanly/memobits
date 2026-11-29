@@ -1,4 +1,5 @@
-use super::{diagnostic, help, project_error};
+use super::diagnostics::{diagnostic, project_error};
+use super::help;
 use memobits_diagnostics::{render_with, SourceFile, SourceId};
 use memobits_project::Project;
 use std::{

@@ -1,4 +1,5 @@
-use super::{diagnostic, help};
+use super::diagnostics::diagnostic;
+use super::help;
 use memobits_diagnostics::{render, SourceFile, SourceId};
 use std::{ffi::OsString, path::PathBuf};
 

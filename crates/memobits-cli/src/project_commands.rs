@@ -1,10 +1,10 @@
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
 };
-use super::{
-    component, default_build_output, diagnostic, help, plural, print_warnings, project_error,
-    render_in, render_source_diagnostics, write_atomically,
+use super::diagnostics::{
+    diagnostic, print_warnings, project_error, render_in, render_source_diagnostics,
 };
+use super::{component, default_build_output, help, plural, write_atomically};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, Project};
 use memobits_resolve::{resolve, Target};

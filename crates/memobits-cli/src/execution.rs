@@ -1,8 +1,8 @@
 use super::compiler::{backend_options, build_exports, compile_with_locations};
-use super::{
-    diagnostic, help, host_capabilities, print_warnings, project_error, render_source_diagnostics,
-    runtime_error, FuelArgs,
+use super::diagnostics::{
+    diagnostic, print_warnings, project_error, render_source_diagnostics, runtime_error,
 };
+use super::{help, host_capabilities, FuelArgs};
 use memobits_ir::{Primitive, Type};
 use memobits_project::Project;
 use memobits_resolve::{resolve, Target};
