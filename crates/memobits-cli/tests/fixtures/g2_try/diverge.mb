@@ -1,0 +1,73 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+type Tok [ Word(string), Num(u32), Stop ]
+fn prim(c: bool) -> u32 {
+    let o: u32 = if c { 5 } else { return 7; };
+    o
+}
+fn prim_first(c: bool) -> u32 {
+    let o: u32 = if c { return 8; } else { 6 };
+    o
+}
+fn a1(c: bool) -> u32 {
+    let a := "aa".concat("");
+    let o := if c { return 7; } else { a };
+    o.len()
+}
+fn a2(c: bool) -> u32 {
+    let a := "aa".concat("");
+    let o := if c { a } else { return 7; };
+    o.len()
+}
+fn m1(t: Tok) -> u32 {
+    let w := match t { Word(s) => s, Num(n) => { return n; }, Stop => { return 99; } };
+    w.len()
+}
+fn m2(t: Tok) -> u32 {
+    let z: u32 = match t { Word(s) => s.len(), Num(n) => n, Stop => { return 99; } };
+    z
+}
+fn m3(t: Tok) -> u32 {
+    let z: u32 = match t { Stop => { return 1; }, Word(s) => s.len(), Num(n) => n };
+    z
+}
+fn s1(c: bool) -> u32 {
+    let l := Label { text: "q".concat("r"), n: 3 };
+    let m := if c { l } else { return 8; };
+    m.text.len() + m.n
+}
+fn l1(c: bool) -> u32 {
+    var xs: List<u32> = [];
+    xs.push(1);
+    xs.push(2);
+    let ys := if c { xs } else { return 4; };
+    ys.len()
+}
+fn loops() -> u32 {
+    var t: u32 = 0;
+    var i: u32 = 0;
+    loop {
+        i += 1;
+        let q := "x".concat("y");
+        let s := if i < 3 { q } else if i < 6 { continue; } else { break; };
+        t += s.len();
+    }
+    t
+}
+fn nested(x: bool, y: bool) -> u32 {
+    let a := "aa".concat("");
+    let o := if x { if y { a } else { return 1; } } else { return 2; };
+    o.len()
+}
+fn blk(x: bool) -> u32 {
+    let a := "aa".concat("");
+    let o := if x { a } else { let z := "k".concat("k"); if z.len() > 0 { return 11; } else { return 12; } };
+    o.len()
+}
+fn main() -> u32 {
+    let w := "abc".concat("");
+    prim(true) + prim(false) + prim_first(true) + prim_first(false) + m3(Stop) + m3(Num(4))
+        + a1(false) + a2(true) + a2(false) + m1(Word(w)) + m1(Num(5)) + m2(Stop) + s1(true) + s1(false)
+        + l1(true) + l1(false) + loops() + nested(true, true) + nested(true, false)
+        + nested(false, true) + blk(true) + blk(false)
+}

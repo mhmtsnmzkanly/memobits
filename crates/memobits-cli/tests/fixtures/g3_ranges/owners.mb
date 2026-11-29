@@ -1,0 +1,57 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+fn body_owner(n: u32) -> u32 {
+    var total: u32 = 0;
+    loop i in 0..n {
+        let s := "TEXT".concat("");
+        let l := Label { text: "TEXT".concat(""), n: i };
+        total += s.len() + l.text.len() + l.n;
+    }
+    total
+}
+fn with_continue(n: u32) -> u32 {
+    var total: u32 = 0;
+    loop i in 0..=n {
+        let s := "TEXT".concat("");
+        if i % 2 == 0 { continue; }
+        total += s.len();
+    }
+    total
+}
+fn with_break(n: u32) -> u32 {
+    var total: u32 = 0;
+    loop i in 0..n {
+        let s := "TEXT".concat("");
+        if i == 3 { break; }
+        total += s.len();
+    }
+    total
+}
+fn early(n: u32) -> u32 {
+    loop i in 0..n {
+        let s := "TEXT".concat("");
+        if i == 2 { return s.len() + i; }
+    }
+    0
+}
+fn lists(n: u32) -> u32 {
+    var items: List<string> = [];
+    loop i in 0..n {
+        let s := "TEXT".concat("");
+        items.push(s);
+    }
+    let count := items.len();
+    items.clear();
+    count
+}
+fn main() -> u32 {
+    var total: u32 = 0;
+    loop round in 0..ITERATIONS {
+        total += body_owner(2);
+        total += with_continue(3);
+        total += with_break(5);
+        total += early(5);
+        total += lists(3);
+    }
+    total
+}

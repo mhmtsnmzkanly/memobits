@@ -1,0 +1,35 @@
+fn parse(s: string) -> u32 ! Error {
+    if s.len() == 0 { return Err(Error { code: 5 }); }
+    Ok(s.len())
+}
+fn opt(n: u32) -> u32? { if n > 2 { Some(n) } else { None } }
+fn a(s: string) -> u32 ! Error {
+    let n := try parse(s) else e { return Err(e); };
+    Ok(n + 1)
+}
+fn b(s: string) -> u32 {
+    let n := try parse(s) else e { e.code };
+    n
+}
+fn c(n: u32) -> u32 {
+    let v := try opt(n) else { return 100; };
+    v + 1
+}
+fn d() -> u32 {
+    var x: u32 = 1;
+    x = try opt(5);
+    x = try opt(1);
+    try opt(0);
+    try parse("");
+    x
+}
+fn ops() -> u32 {
+    // A call argument, an arithmetic operand and a method receiver position.
+    let n := 3 + try opt(4) else { 0 };
+    let m := b("xy") + try opt(9) else { 1 };
+    n + m
+}
+fn main() -> u32 ! Error {
+    let r := try a("abc") else e { return Err(e); };
+    Ok(r + b("") + c(1) + c(3) + d() + ops())
+}
