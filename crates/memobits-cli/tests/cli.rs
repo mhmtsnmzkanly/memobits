@@ -2640,7 +2640,7 @@ fn user_defined_bitand_supports_heterogeneous_generic_operands_in_source_and_was
     );
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Left { value: u32 } type Right { value: u32 } type MaskResult { value: u32 } extend Left of BitAnd { type Rhs = Right; type Output = MaskResult; fn bitand(self, rhs: Right) -> MaskResult { MaskResult { value: self.value & rhs.value } } } fn intersect<T>(lhs: T, operand: T::Rhs) -> T::Output where T: BitAnd { lhs & operand } fn main() -> u32 { let lhs := Left { value: 12 }; let operand := Right { value: 10 }; let result: MaskResult = intersect(lhs, operand); result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_interface.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2695,7 +2695,7 @@ fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations()
 
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Left {} type Right {} type Output { value: u32 } extend Left of BitAnd { type Rhs = Right; type Output = Output; fn bitand(self, rhs: Right) -> Output { Output { value: 20 } } } extend Left of BitAnd { type Rhs = Right; type Output = Output; fn bitand(self, rhs: Right) -> Output { Output { value: 22 } } } fn main() -> u32 { let result := Left {} & Right {}; result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2713,19 +2713,19 @@ fn user_defined_bitand_consumes_owned_operands_and_unwinds_rhs_early_return() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Point { value: u32 } extend Point of BitAnd { type Rhs = Point; type Output = Point; fn bitand(self, rhs: Point) -> Point { Point { value: self.value & rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 15 }; let right := Point { value: 10 }; let result := left & right; take(left); result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_move_left.mb"),
     );
     let moved_left = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_left.contains("left"), "{moved_left}");
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Point { value: u32 } extend Point of BitAnd { type Rhs = Point; type Output = Point; fn bitand(self, rhs: Point) -> Point { Point { value: self.value & rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 15 }; let right := Point { value: 10 }; let result := left & right; take(right); result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_move_right.mb"),
     );
     let moved_right = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_right.contains("right"), "{moved_right}");
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Point { value: u32 } extend Point of BitAnd { type Rhs = Point; type Output = Point; fn bitand(self, rhs: Point) -> Point { Point { value: self.value & rhs.value } } } fn main() -> u32 { let left := Point { value: 15 }; let result := left & { return 42; Point { value: 10 } }; result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2746,7 +2746,7 @@ fn user_defined_bitand_evaluates_operands_left_to_right() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Point { value: u32 } extend Point of BitAnd { type Rhs = Point; type Output = Point; fn bitand(self, rhs: Point) -> Point { Point { value: self.value & rhs.value } } } fn main() -> u32 { var order: u32 = 0; let result := { order = order * 10 + 1; Point { value: 15 } } & { if order != 1 { return 0; } order = order * 10 + 2; Point { value: 10 } }; if order != 12 { return 0; } result.value }",
+        include_str!("fixtures/cli/bitwise/bitand_order.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2765,7 +2765,10 @@ fn user_defined_bitor_supports_heterogeneous_generic_operands_in_source_and_wasm
         "project.toml",
         "[package]\nname='bitor-interface'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitOr; type Left { value: u32 } type Right { value: u32 } type MergeResult { value: u32 } extend Left of BitOr { type Rhs = Right; type Output = MergeResult; fn bitor(self, rhs: Right) -> MergeResult { MergeResult { value: self.value | rhs.value } } } fn merge<T>(lhs: T, operand: T::Rhs) -> T::Output where T: BitOr { lhs | operand } fn main() -> u32 { let result: MergeResult = merge(Left { value: 12 }, Right { value: 10 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_interface.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
@@ -2796,7 +2799,10 @@ fn user_defined_bitor_rejects_wrong_rhs_and_missing_implementation() {
         "{missing}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOr; type Left {} type Right {} type Output { value: u32 } extend Left of BitOr { type Rhs = Right; type Output = Output; fn bitor(self, rhs: Right) -> Output { Output { value: 20 } } } extend Left of BitOr { type Rhs = Right; type Output = Output; fn bitor(self, rhs: Right) -> Output { Output { value: 22 } } } fn main() -> u32 { let result := Left {} | Right {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous BitOr implementation"),
@@ -2819,13 +2825,22 @@ fn user_defined_bitor_consumes_owned_operands_and_unwinds_rhs_early_return() {
         "project.toml",
         "[package]\nname='bitor-move'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitOr; type Point { value: u32 } extend Point of BitOr { type Rhs = Point; type Output = Point; fn bitor(self, rhs: Point) -> Point { Point { value: self.value | rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left | right; take(left); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_move_left.mb"),
+    );
     let moved = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved.contains("left"), "{moved}");
-    f.write("src/main.mb", "use core::ops::BitOr; type Point { value: u32 } extend Point of BitOr { type Rhs = Point; type Output = Point; fn bitor(self, rhs: Point) -> Point { Point { value: self.value | rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left | right; take(right); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_move_right.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::BitOr; type Point { value: u32 } extend Point of BitOr { type Rhs = Point; type Output = Point; fn bitor(self, rhs: Point) -> Point { Point { value: self.value | rhs.value } } } fn main() -> u32 { let left := Point { value: 12 }; let result := left | { return 42; Point { value: 10 } }; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_early_return.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
@@ -2843,7 +2858,10 @@ fn user_defined_bitor_evaluates_operands_left_to_right() {
         "project.toml",
         "[package]\nname='bitor-order'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitOr; type Point { value: u32 } extend Point of BitOr { type Rhs = Point; type Output = Point; fn bitor(self, rhs: Point) -> Point { Point { value: self.value | rhs.value } } } fn main() -> u32 { var order: u32 = 0; let result := { order = order * 10 + 1; Point { value: 12 } } | { if order != 1 { return 0; } order = order * 10 + 2; Point { value: 10 } }; if order != 12 { return 0; } result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitor_order.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
@@ -2861,7 +2879,10 @@ fn user_defined_bitxor_supports_heterogeneous_generic_operands_in_source_and_was
         "project.toml",
         "[package]\nname='bitxor-interface'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitXor; type Left { value: u32 } type Right { value: u32 } type MergeResult { value: u32 } extend Left of BitXor { type Rhs = Right; type Output = MergeResult; fn bitxor(self, rhs: Right) -> MergeResult { MergeResult { value: self.value ^ rhs.value } } } fn merge<T>(lhs: T, operand: T::Rhs) -> T::Output where T: BitXor { lhs ^ operand } fn main() -> u32 { let result: MergeResult = merge(Left { value: 12 }, Right { value: 10 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_interface.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(6)\n");
@@ -2892,7 +2913,10 @@ fn user_defined_bitxor_rejects_wrong_rhs_and_missing_implementation() {
         "{missing}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXor; type Left {} type Right {} type Output { value: u32 } extend Left of BitXor { type Rhs = Right; type Output = Output; fn bitxor(self, rhs: Right) -> Output { Output { value: 20 } } } extend Left of BitXor { type Rhs = Right; type Output = Output; fn bitxor(self, rhs: Right) -> Output { Output { value: 22 } } } fn main() -> u32 { let result := Left {} ^ Right {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous BitXor implementation"),
@@ -2915,13 +2939,22 @@ fn user_defined_bitxor_consumes_owned_operands_and_unwinds_rhs_early_return() {
         "project.toml",
         "[package]\nname='bitxor-move'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left ^ right; take(left); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_move_left.mb"),
+    );
     let moved = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved.contains("left"), "{moved}");
-    f.write("src/main.mb", "use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left ^ right; take(right); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_move_right.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn main() -> u32 { let left := Point { value: 12 }; let result := left ^ { return 42; Point { value: 10 } }; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_early_return.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
@@ -2941,7 +2974,7 @@ fn user_defined_bitxor_consumes_rhs_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left ^ right; take(right); result.value }",
+        include_str!("fixtures/cli/bitwise/bitxor_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -2954,7 +2987,10 @@ fn user_defined_bitxor_evaluates_operands_left_to_right() {
         "project.toml",
         "[package]\nname='bitxor-order'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn main() -> u32 { var order: u32 = 0; let result := { order = order * 10 + 1; Point { value: 12 } } ^ { if order != 1 { return 0; } order = order * 10 + 2; Point { value: 10 } }; if order != 12 { return 0; } result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/bitxor_order.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(6)\n");
@@ -2972,7 +3008,10 @@ fn user_defined_shl_supports_heterogeneous_generic_operands_in_source_and_wasm()
         "project.toml",
         "[package]\nname='shl-interface'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shl; type Left { value: u32 } type Right { value: u32 } type MergeResult { value: u32 } extend Left of Shl { type Rhs = Right; type Output = MergeResult; fn shl(self, rhs: Right) -> MergeResult { MergeResult { value: self.value << rhs.value } } } fn merge<T>(lhs: T, operand: T::Rhs) -> T::Output where T: Shl { lhs << operand } fn main() -> u32 { let result: MergeResult = merge(Left { value: 12 }, Right { value: 10 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_interface.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12288)\n");
@@ -3000,7 +3039,10 @@ fn user_defined_shl_rejects_wrong_rhs_and_missing_implementation() {
         "{missing}"
     );
 
-    f.write("src/main.mb", "use core::ops::Shl; type Left {} type Right {} type Output { value: u32 } extend Left of Shl { type Rhs = Right; type Output = Output; fn shl(self, rhs: Right) -> Output { Output { value: 20 } } } extend Left of Shl { type Rhs = Right; type Output = Output; fn shl(self, rhs: Right) -> Output { Output { value: 22 } } } fn main() -> u32 { let result := Left {} << Right {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous Shl implementation"),
@@ -3023,13 +3065,22 @@ fn user_defined_shl_consumes_owned_operands_and_unwinds_rhs_early_return() {
         "project.toml",
         "[package]\nname='shl-move'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shl; type Point { value: u32 } extend Point of Shl { type Rhs = Point; type Output = Point; fn shl(self, rhs: Point) -> Point { Point { value: self.value << rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left << right; take(left); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_move_left.mb"),
+    );
     let moved = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved.contains("left"), "{moved}");
-    f.write("src/main.mb", "use core::ops::Shl; type Point { value: u32 } extend Point of Shl { type Rhs = Point; type Output = Point; fn shl(self, rhs: Point) -> Point { Point { value: self.value << rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left << right; take(right); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_move_right.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::Shl; type Point { value: u32 } extend Point of Shl { type Rhs = Point; type Output = Point; fn shl(self, rhs: Point) -> Point { Point { value: self.value << rhs.value } } } fn main() -> u32 { let left := Point { value: 12 }; let result := left << { return 42; Point { value: 10 } }; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_early_return.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
@@ -3049,7 +3100,7 @@ fn user_defined_shl_consumes_rhs_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Shl; type Point { value: u32 } extend Point of Shl { type Rhs = Point; type Output = Point; fn shl(self, rhs: Point) -> Point { Point { value: self.value << rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left << right; take(right); result.value }",
+        include_str!("fixtures/cli/bitwise/shl_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -3062,7 +3113,10 @@ fn user_defined_shl_evaluates_operands_left_to_right() {
         "project.toml",
         "[package]\nname='shl-order'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shl; type Point { value: u32 } extend Point of Shl { type Rhs = Point; type Output = Point; fn shl(self, rhs: Point) -> Point { Point { value: self.value << rhs.value } } } fn main() -> u32 { var order: u32 = 0; let result := { order = order * 10 + 1; Point { value: 12 } } << { if order != 1 { return 0; } order = order * 10 + 2; Point { value: 10 } }; if order != 12 { return 0; } result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shl_order.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12288)\n");
@@ -3080,7 +3134,10 @@ fn user_defined_neg_supports_nominal_owned_receiver_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='neg-interface'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Neg; type Input { value: i32 } type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: -self.value } } } fn main() -> i32 { let result := -Input { value: 5 }; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/neg_interface.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(-5)\n");
@@ -3109,7 +3166,10 @@ fn user_defined_neg_rejects_missing_implementation_and_consumes_receiver() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::Neg; type Input { value: i32 } type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: -self.value } } } fn take(value: Input) {} fn main() -> i32 { let input := Input { value: 5 }; let result := -input; take(input); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/neg_move_receiver.mb"),
+    );
     let moved = f.run(&["run"]);
     assert!(!moved.status.success(), "{moved:?}");
 }
@@ -3137,7 +3197,10 @@ fn user_defined_neg_rejects_inactive_private_and_ambiguous_implementations() {
         "{private}"
     );
 
-    f.write("src/main.mb", "use core::ops::Neg; type Input {} type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: 20 } } } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: 22 } } } fn main() -> i32 { let result := -Input {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/neg_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous Neg implementation for `-`"),
@@ -3152,7 +3215,10 @@ fn user_defined_neg_evaluates_operand_once_and_primitive_negation_stays_builtin(
         "project.toml",
         "[package]\nname='neg-order'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Neg; type Input { value: i32 } type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: -self.value } } } fn main() -> i32 { var count: i32 = 0; let result := -{ count = count + 1; Input { value: 5 } }; if count != 1 { return 0; } result.value + -2 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/neg_order.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(-7)\n");
@@ -3170,7 +3236,10 @@ fn user_defined_shr_supports_heterogeneous_generic_operands_in_source_and_wasm()
         "project.toml",
         "[package]\nname='shr-interface'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shr; type Left { value: u32 } type Right { value: u32 } type MergeResult { value: u32 } extend Left of Shr { type Rhs = Right; type Output = MergeResult; fn shr(self, rhs: Right) -> MergeResult { MergeResult { value: self.value >> rhs.value } } } fn merge<T>(lhs: T, operand: T::Rhs) -> T::Output where T: Shr { lhs >> operand } fn main() -> u32 { let result: MergeResult = merge(Left { value: 12 }, Right { value: 2 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_interface.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(3)\n");
@@ -3203,7 +3272,10 @@ fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
         "{missing}"
     );
 
-    f.write("src/main.mb", "use core::ops::Shr; type Left {} type Right {} type Output { value: u32 } extend Left of Shr { type Rhs = Right; type Output = Output; fn shr(self, rhs: Right) -> Output { Output { value: 20 } } } extend Left of Shr { type Rhs = Right; type Output = Output; fn shr(self, rhs: Right) -> Output { Output { value: 22 } } } fn main() -> u32 { let result := Left {} >> Right {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous Shr implementation"),
@@ -3226,13 +3298,22 @@ fn user_defined_shr_consumes_owned_operands_and_unwinds_rhs_early_return() {
         "project.toml",
         "[package]\nname='shr-move'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shr; type Point { value: u32 } extend Point of Shr { type Rhs = Point; type Output = Point; fn shr(self, rhs: Point) -> Point { Point { value: self.value >> rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 2 }; let result := left >> right; take(left); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_move_left.mb"),
+    );
     let moved = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved.contains("left"), "{moved}");
-    f.write("src/main.mb", "use core::ops::Shr; type Point { value: u32 } extend Point of Shr { type Rhs = Point; type Output = Point; fn shr(self, rhs: Point) -> Point { Point { value: self.value >> rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 2 }; let result := left >> right; take(right); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_move_right.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::Shr; type Point { value: u32 } extend Point of Shr { type Rhs = Point; type Output = Point; fn shr(self, rhs: Point) -> Point { Point { value: self.value >> rhs.value } } } fn main() -> u32 { let left := Point { value: 12 }; let result := left >> { return 42; Point { value: 2 } }; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_early_return.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
@@ -3252,7 +3333,7 @@ fn user_defined_shr_consumes_rhs_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Shr; type Point { value: u32 } extend Point of Shr { type Rhs = Point; type Output = Point; fn shr(self, rhs: Point) -> Point { Point { value: self.value >> rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 2 }; let result := left >> right; take(right); result.value }",
+        include_str!("fixtures/cli/bitwise/shr_move_right.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("right"), "{diagnostic}");
@@ -3265,7 +3346,10 @@ fn user_defined_shr_evaluates_operands_left_to_right() {
         "project.toml",
         "[package]\nname='shr-order'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shr; type Point { value: u32 } extend Point of Shr { type Rhs = Point; type Output = Point; fn shr(self, rhs: Point) -> Point { Point { value: self.value >> rhs.value } } } fn main() -> u32 { var order: u32 = 0; let result := { order = order * 10 + 1; Point { value: 12 } } >> { if order != 1 { return 0; } order = order * 10 + 2; Point { value: 2 } }; if order != 12 { return 0; } result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/bitwise/shr_order.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(3)\n");

@@ -1,0 +1,1 @@
+use core::ops::BitAnd; type Point { value: u32 } extend Point of BitAnd { type Rhs = Point; type Output = Point; fn bitand(self, rhs: Point) -> Point { Point { value: self.value & rhs.value } } } fn main() -> u32 { let left := Point { value: 15 }; let result := left & { return 42; Point { value: 10 } }; result.value }

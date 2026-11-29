@@ -1,0 +1,1 @@
+use core::ops::Neg; type Input { value: i32 } type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: -self.value } } } fn take(value: Input) {} fn main() -> i32 { let input := Input { value: 5 }; let result := -input; take(input); result.value }
