@@ -1839,7 +1839,8 @@ R1 owning overwrite and the H3 generics step).
   value and cannot be reassigned as a whole yet". Pre-existing limits found while testing,
   unchanged: a struct with an `array<string, N>` field built from a named array local, and
   a struct with an array-of-String field read through `shelf.items[i]`, fail IR validation
-  (TE018) with or without reassignment.
+  (TE018) with or without reassignment. The later string-array ownership fix
+  covers named array moves into struct fields and indexed reads in that case.
 - **Const generic parameters as values.** Inside a generic function, type or method with
   `const N: u32`, a name `N` that no local shadows is a `u32` value of the specialization
   being checked: arithmetic, comparisons, casts, `loop i in 0..N` and `0..=N`, interpolation
