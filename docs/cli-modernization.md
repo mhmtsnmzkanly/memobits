@@ -51,3 +51,25 @@ Verified on 2026-11-29 at 262d41106c119cfdbd05465272ec3aef6e4533a4.
 5. WP-05: consolidate duplicated test helpers incrementally, run Full and Release CI, and coordinate final integration.
 
 Keep CLI production changes and test changes in separate small commits where practical. No new output format or dependency is authorized by this audit alone.
+
+## WP-03c.6 — parser architecture decision (2026-11-29)
+
+Decision: retain the shared hand-written parser for production during this modernization. Defer Clap adoption rather than add a compatibility shim and a second grammar without measured benefit. Reconsider when a concrete completion/help requirement justifies it or a prototype meets the compatibility gates.
+
+Evidence:
+- WP-03c.1 and .2 centralized project/fuel, help, duplicate flags and option values in args.rs. Fast and Full CI passed at 83128aa9108e4648bfa873537a68b5800f36ba8c.
+- WP-03c.3 added seven integration tests at f99e75a518b407665503175023d5fb38184a61a4. Fast CI 46286425799 passed; Full CI 46286430457 passed on Linux and Windows but failed on macOS in both feature configurations because APFS rejected the deliberately invalid UTF-8 output filename (PE001, os error 92). The integration test now uses invalid UTF-8 on Linux and a Unicode filename with spaces elsewhere. The Unix parser unit test still verifies unmodified non-UTF-8 OsString values without filesystem I/O. Revalidation is required.
+- Isolated research/cli-clap-prototype at edbd492341f7fc92cac1b0923ee3f887094f46be, Clap 4.6.10. Probe CI 46287181376 succeeded in all six OS/feature combinations. Every job reported 24 matching parse outcome classes and six differences out of 30. Passing the probe means it measured differences, not that migration succeeded.
+
+| Argument array (excluding mb) | Existing parser | Clap prototype |
+| --- | --- | --- |
+| --help extra | UsageError | Help |
+| build --help extra | UsageError | Help |
+| project --project=project.toml | UsageError | Accepted |
+| project --project "" | UsageError | Accepted |
+| syntax src/app.mb --help | UsageError | Help |
+| test one two | UsageError | Accepted |
+
+Limits: the probe compares outcome classes only, not byte-exact stdout/stderr, typed values, runtime side effects or exhaustive argument permutations. No binary-size/build-time comparison or production lockfile was generated. The prototype's separate workspace and workflow must not be merged into the modernization branch as a production dependency. Existing diagnostics, help, feature gating and native paths remain the compatibility contract.
+
+Next: after the corrected Full CI passes, close WP-03c and begin WP-04a with a small typed CLI error boundary. Keep PE codes, rendering, output streams and exit status unchanged. No new presentation modes or dependencies in that first step. PR #2 remains an integration dependency; do not merge PR #3 until coordinated review.

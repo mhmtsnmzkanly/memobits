@@ -238,12 +238,15 @@ fn build_and_run_accept_native_output_paths_without_lossy_conversion() {
         "[package]\nname='demo'\nentry='app::main'\n",
     );
     f.write("project with spaces/src/app.mb", "fn main() -> i32 { 42 }");
-    #[cfg(unix)]
+    // Linux permits non-UTF-8 filenames on the CI filesystem. macOS APFS
+    // rejects this byte sequence; native argument preservation is covered
+    // separately by the Unix parser unit test, without filesystem I/O.
+    #[cfg(target_os = "linux")]
     let name = {
         use std::os::unix::ffi::OsStringExt;
         OsString::from_vec(b"output \xff.wasm".to_vec())
     };
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     let name = OsString::from("output ü with spaces.wasm");
     let output = Command::new(env!("CARGO_BIN_EXE_mb"))
         .current_dir(&f.0)
