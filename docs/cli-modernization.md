@@ -73,3 +73,18 @@ Evidence:
 Limits: the probe compares outcome classes only, not byte-exact stdout/stderr, typed values, runtime side effects or exhaustive argument permutations. No binary-size/build-time comparison or production lockfile was generated. The prototype's separate workspace and workflow must not be merged into the modernization branch as a production dependency. Existing diagnostics, help, feature gating and native paths remain the compatibility contract.
 
 Next: after the corrected Full CI passes, close WP-03c and begin WP-04a with a small typed CLI error boundary. Keep PE codes, rendering, output streams and exit status unchanged. No new presentation modes or dependencies in that first step. PR #2 remains an integration dependency; do not merge PR #3 until coordinated review.
+
+## WP-04a — typed CLI errors (2026-11-29)
+
+WP-03c closure: corrected Full CI 46287778455 passed on all three platforms at a2306441beddf21c4e211524d7d837bfaf310861.
+
+WP-04a.1–.6 implemented a shared CliResult<T> for the CLI command boundaries, with usage, file, project, temporary output, runtime, export, source diagnostic and formatter variants. Runtime errors retain the original RunError; source diagnostics retain Diagnostic objects and only the referenced source files. Project and filesystem errors retain their classification and formatted detail, not the underlying error objects. The temporary Rendered variant and From<CliError> for String bridge were removed. The component module's two private String-returning helpers still feed its structured ComponentError at the command boundary. No new dependencies, public output formats or changes to other crates were introduced.
+
+Static review at 01402d851223cddb8b2f7ac90d5f26cd50a81eaa:
+- All public CLI command entry points return CliResult. The test command's per-test guest failure remains a report outcome, not a CLI usage error. fmt --check differences likewise remain an unsuccessful outcome, and per-file failures accumulate in input order.
+- Existing PE/RE code mappings, diagnostic ordering, source fallback and path presentation were retained by the implementation. Warnings continue to print before subsequent command errors. fmt prints its stdout report before rendering accumulated errors to stderr. Runtime source-location rendering continues using the same renderer.
+- No remaining automatic conversion from CliError to String or legacy Rendered variant. Existing private component helpers are not a command-boundary bypass.
+- 24 CLI binary unit test declarations across args, errors, standalone, formatting and project_commands (10 + 9 + 2 + 2 + 1). Fast CI 46302730651 passed, but its quick test selection does not execute these binary unit tests or the complete CLI integration suite. Full CI is required before claiming compatibility across configurations.
+- Compared with the WP-03 checkpoint, the changes touch only 11 CLI source files (including new errors.rs). No Cargo manifest, lockfile, runtime crate or compiler crate edits. This checkpoint adds only documentation.
+
+Validation: advance the existing PR #3 branch by fast-forward from the validated WP-03 commit to the WP-04a checkpoint so its ready-for-review PR triggers Full CI on Linux, Windows and macOS, with and without default features. Do not merge into main. The independent PR #2 remains open. Full and Release CI have not yet been verified for this checkpoint. Next: resolve any Full CI failure; after WP-04a validation, proceed to WP-04b structured command reports without changing default output or introducing an unsolicited new format.
