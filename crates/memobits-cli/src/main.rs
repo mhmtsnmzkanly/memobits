@@ -6,6 +6,7 @@ mod diagnostics;
 mod errors;
 mod execution;
 mod formatting;
+mod outcome;
 mod project_commands;
 mod standalone;
 mod testing;
@@ -14,6 +15,7 @@ use args::{ensure_help_end, is_help};
 use errors::{CliError, CliResult};
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
+use outcome::CommandOutcome;
 use std::{ffi::OsString, process::ExitCode};
 
 const HELP: &str = "Memobits project tools\n\nUsage: mb project [--project PATH]\n       mb syntax FILE\n       mb analyze FILE\n       mb ownership FILE\n       mb resolve [--project PATH] [--lib]\n       mb analyze-project [--project PATH] [--lib]\n       mb ownership-project [--project PATH] [--lib]\n       mb build [--project PATH] [--lib] [--component] [--output PATH]\n       mb check [--project PATH] [--lib]\n       mb build --tests [--project PATH] [--output PATH]\n       mb check --tests [--project PATH]\n       mb run [--project PATH] [--fuel N | --no-fuel-limit]\n       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb fmt [--check] [--project PATH | FILE...]\n       mb --help\n\nCommands:\n  syntax FILE      Parse one source file (no semantic checking)\n  analyze FILE     Check standalone types and loop control (no ownership)\n  ownership FILE   Check supported typed IR moves and loans\n  analyze-project  Check types across reachable local modules (no ownership)\n  ownership-project Check supported typed IR moves and loans across modules\n  build            Compile the selected target to WebAssembly\n  check            Run every build stage without writing an artifact\n  run              Run the application entry or a Wasm artifact\n  test             Run the project's `test fn` items (or those in a test artifact)\n  fmt              Format source modules in place to the canonical style (see docs/design/formatting.md)\n  project          Display the manifest and sorted source-module inventory\n  resolve          Resolve reachable local modules and names from the target root\n\nOptions:\n  --project PATH   Select a manifest file (default: ./project.toml)\n  --check          fmt: list files that would change and exit 1 without writing\n  --lib            Resolve library exports instead of the application entry\n  --component      Build a supported application or library component\n  --tests          Build or check the test artifact (every `test fn`) instead of the app or library\n  FILTER           Run only tests whose qualified name (module::name) contains FILTER\n  --output PATH    Write the Wasm artifact at PATH\n  --entry NAME     Select an export in a Wasm artifact (default: main)\n  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)\n  --no-fuel-limit  Run without an execution fuel limit\n  -h, --help       Show this help\n\nBuild defaults to target/memobits/app.wasm or target/memobits/library.wasm beside the selected manifest. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, exactly `(i32?)?`, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support owned scalar parameters and scalar, Unit, primitive option, or exact root Error outcome results. The CLI host profile supports one typed source-declared Wasm import, memobits:console.write_i32(i32) -> unit; other external signatures are unsupported. Run compiles source and artifacts through the same WebAssembly runtime with a fuel budget and prints results without using them as the process exit code. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check runs the same stages as build (resolve, types, lowering, IR validation, Wasm layout gates) and reports the same diagnostics, but writes no artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/memobits/tests.wasm) and `mb test FILE.wasm` runs it with the same report.\n";
@@ -68,53 +70,25 @@ fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
     project_commands::project_command(command, args)
 }
 
-fn main() -> ExitCode {
-    let mut arguments = std::env::args_os().skip(1).peekable();
+fn dispatch(arguments: impl IntoIterator<Item = OsString>) -> CliResult<CommandOutcome> {
+    let mut arguments = arguments.into_iter().peekable();
     if arguments.peek().is_some_and(|command| command == "fmt") {
         arguments.next();
-        return match formatting::fmt_command(arguments.collect()) {
-            Ok(outcome) => {
-                print!("{}", outcome.stdout);
-                for error in outcome.errors {
-                    eprint!("{error}");
-                }
-                if outcome.ok {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(error) => {
-                eprint!("{error}");
-                ExitCode::FAILURE
-            }
-        };
+        return formatting::fmt_command(arguments.collect());
     }
     if arguments.peek().is_some_and(|command| command == "test") {
         arguments.next();
-        return match testing::test_command(arguments.collect()) {
-            Ok((report, passed)) => {
-                print!("{report}");
-                if passed {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(error) => {
-                eprint!("{error}");
-                ExitCode::FAILURE
-            }
-        };
+        return testing::test_command(arguments.collect())
+            .map(|(report, passed)| CommandOutcome::report(report, passed));
     }
-    match run(arguments) {
-        Ok(output) => {
-            print!("{output}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprint!("{error}");
-            ExitCode::FAILURE
-        }
+    run(arguments).map(CommandOutcome::success)
+}
+
+fn main() -> ExitCode {
+    let outcome = CommandOutcome::from_result(dispatch(std::env::args_os().skip(1)));
+    print!("{}", outcome.stdout);
+    for error in &outcome.errors {
+        eprint!("{error}");
     }
+    outcome.exit_code()
 }

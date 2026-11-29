@@ -3,6 +3,7 @@ use super::artifacts::{read_text, write_text};
 use super::diagnostics::project_error;
 use super::errors::{CliError, CliResult};
 use super::help;
+use super::outcome::CommandOutcome;
 use memobits_diagnostics::{SourceFile, SourceId};
 use memobits_project::Project;
 use std::{
@@ -10,21 +11,6 @@ use std::{
     fmt::Write,
     path::{Path, PathBuf},
 };
-
-/// What `mb fmt` produced: the stdout report, ordered errors and whether the
-/// command succeeded (exit status 0).
-pub(super) struct FmtOutcome {
-    pub(super) stdout: String,
-    pub(super) errors: Vec<CliError>,
-    pub(super) ok: bool,
-}
-
-impl FmtOutcome {
-    fn record_error(&mut self, error: CliError) {
-        self.errors.push(error);
-        self.ok = false;
-    }
-}
 
 /// Lines removed and added once the unchanged head and tail are trimmed.
 fn changed_lines(before: &str, after: &str) -> (usize, usize) {
@@ -52,7 +38,7 @@ fn display_path(path: &Path) -> String {
 }
 
 /// `mb fmt [--check] [--project PATH | FILE...]`.
-pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<FmtOutcome> {
+pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome> {
     let mut check = false;
     let mut selected = None;
     let mut files: Vec<PathBuf> = Vec::new();
@@ -60,11 +46,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<FmtOutcome> {
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok(FmtOutcome {
-                stdout: help(),
-                errors: Vec::new(),
-                ok: true,
-            });
+            return Ok(CommandOutcome::success(help()));
         }
         if arg == "--check" {
             check = true;
@@ -92,11 +74,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<FmtOutcome> {
             .map(|module| module.path.clone())
             .collect();
     }
-    let mut outcome = FmtOutcome {
-        stdout: String::new(),
-        errors: Vec::new(),
-        ok: true,
-    };
+    let mut outcome = CommandOutcome::success(String::new());
     let (mut changed, mut unchanged) = (0usize, 0usize);
     for (index, path) in files.iter().enumerate() {
         let name = display_path(path);
@@ -176,11 +154,7 @@ mod tests {
 
     #[test]
     fn fmt_keeps_errors_in_order_and_marks_failure() {
-        let mut outcome = FmtOutcome {
-            stdout: "report\n".to_owned(),
-            errors: Vec::new(),
-            ok: true,
-        };
+        let mut outcome = CommandOutcome::success("report\n".to_owned());
         outcome.record_error(CliError::usage("first"));
         outcome.record_error(CliError::usage("second"));
         assert_eq!(outcome.stdout, "report\n");
