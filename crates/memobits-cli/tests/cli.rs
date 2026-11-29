@@ -7809,7 +7809,10 @@ entry = "main::main"
         "src/math.mb",
         "pub fn update(value: share i32) { value += 2; }",
     );
-    f.write("src/main.mb", "use self::math::update; fn main() -> i32 { var value := 40; update(value.share()); value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/ownership/cross_module_share_main.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(
         source.status.success(),
@@ -7914,18 +7917,18 @@ fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
     // The element expression runs once per slot, in order: elements are 1, 2, 3.
     let out = run_both(
         &f,
-        "fn next(c: share i32) -> i32 { c += 1; c + 0 } fn main() -> i32 { var n := 0; let a := [next(n.share()); 3]; a[0] * 100 + a[1] * 10 + a[2] }",
+        include_str!("fixtures/cli/arrays/repetition_evaluation_order.mb"),
     );
     assert!(out.contains("123"), "{out}");
     let out = run_both(
         &f,
-        "fn main() -> i32 { var a := [0; 8]; var i := 0; loop { if i >= 8 { break; } a[i] = i * i; i += 1; } a[3] += 1; let b := a; b[3] + b[7] }",
+        include_str!("fixtures/cli/arrays/mutation_and_whole_array_move.mb"),
     );
     assert!(out.contains("59"), "{out}");
     // Element writes trap out of range from both runs.
     f.write(
         "src/app.mb",
-        "fn put(n: i32) -> i32 { var a := [1, 2]; a[n] = 3; a[0] + 0 } fn main() -> i32 { let n := 1; put(n + 1) }",
+        include_str!("fixtures/cli/arrays/dynamic_write_bounds_trap.mb"),
     );
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
@@ -7992,7 +7995,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
     // A dynamic out-of-range index traps from both source and artifact runs.
     f.write(
         "src/app.mb",
-        "fn pick(n: i32) -> i32 { let a := [1, 2, 3]; a[n] + 0 } fn main() -> i32 { let n := 2; pick(n + 1) }",
+        include_str!("fixtures/cli/arrays/dynamic_read_bounds_trap.mb"),
     );
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
@@ -8020,7 +8023,7 @@ fn fixed_array_types_are_checked_without_enabling_execution() {
     let f = Fixture::new();
     f.write(
         "arrays.mb",
-        "fn main() { let values: array<i8, 3> = [1, 2, 3]; let nested := [[1, 2], [3, 4]]; }",
+        include_str!("fixtures/cli/arrays/fixed_types_and_nested_arrays.mb"),
     );
     let checked = f.run(&["analyze", "arrays.mb"]);
     assert!(
@@ -8051,8 +8054,8 @@ fn array_parameters_run_from_source_and_artifact() {
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
     );
-    let sum = "fn sum(a: borrow array<i32, 3>) -> i32 { var i := 0; var t := 0; loop { if i >= 3 { break; } t += a[i]; i += 1; } t } ";
-    let fill = "fn fill(a: share array<i32, 4>, v: i32) { var i := 0; loop { if i >= 4 { break; } a[i] = v + i; i += 1; } } ";
+    let sum = include_str!("fixtures/cli/arrays/borrow_parameter_sum_helper.mb");
+    let fill = include_str!("fixtures/cli/arrays/share_parameter_fill_helper.mb");
     // A borrow parameter called twice on the same array.
     let out = run_both(
         &f,
@@ -8070,20 +8073,20 @@ fn array_parameters_run_from_source_and_artifact() {
     // An owned parameter moves the source and the callee sees the contents.
     let out = run_both(
         &f,
-        "fn f(a: array<i32, 3>) -> i32 { a[0] + a[2] } fn main() -> i32 { let a := [1, 2, 3]; f(a) + f([10, 20, 30]) }",
+        include_str!("fixtures/cli/arrays/owned_parameter_move.mb"),
     );
     assert!(out.contains("44"), "{out}");
     // Recursion with an array borrow parameter.
     let out = run_both(
         &f,
-        "fn rec(a: borrow array<i32, 3>, n: i32) -> i32 { let m := n + 0; var l := [m + 0, m * 2, m * 3]; if m + 0 == 0 { a[0] + 0 } else { let r := rec(a, m - 1); r + l[2] } } fn main() -> i32 { let a := [100, 2, 3]; rec(a.borrow(), 3) }",
+        include_str!("fixtures/cli/arrays/recursive_borrow_parameter.mb"),
     );
     assert!(out.contains("118"), "{out}");
 
     // A dynamic out-of-range index inside the callee traps in both runs.
     f.write(
         "src/app.mb",
-        "fn get(a: borrow array<i32, 3>, n: i32) -> i32 { a[n] + 0 } fn main() -> i32 { let a := [1, 2, 3]; let n := 2; get(a.borrow(), n + 1) }",
+        include_str!("fixtures/cli/arrays/borrow_parameter_dynamic_bounds.mb"),
     );
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(1));
@@ -8096,27 +8099,27 @@ fn array_parameters_run_from_source_and_artifact() {
     // Compile-time diagnostics.
     f.write(
         "src/app.mb",
-        "fn get(a: borrow array<i32, 3>) -> i32 { a[3] + 0 } fn main() -> i32 { 0 }",
+        include_str!("fixtures/cli/arrays/borrow_parameter_static_bounds.mb"),
     );
     err(f.run(&["run"]), "TE008");
     f.write(
         "src/app.mb",
-        "fn get(a: borrow array<i32, 3>) -> i32 { a[0] + 0 } fn main() -> i32 { let a := [1, 2]; get(a.borrow()) }",
+        include_str!("fixtures/cli/arrays/borrow_parameter_length_mismatch.mb"),
     );
     err(f.run(&["run"]), "TE002");
     f.write(
         "src/app.mb",
-        "fn own(a: array<i32, 2>) -> i32 { a[0] + 0 } fn main() -> i32 { let a := [1, 2]; let r := own(a); a[0] + r }",
+        include_str!("fixtures/cli/arrays/owned_parameter_use_after_move.mb"),
     );
     err(f.run(&["run"]), "BE001");
     f.write(
         "src/app.mb",
-        "fn put(a: borrow array<i32, 2>) { a[0] = 1; } fn main() -> i32 { 0 }",
+        include_str!("fixtures/cli/arrays/borrow_parameter_write_rejected.mb"),
     );
     err(f.run(&["run"]), "TE004");
     f.write(
         "src/app.mb",
-        "fn two(a: share array<i32, 2>, b: share array<i32, 2>) {} fn main() -> i32 { var a := [1, 2]; two(a.share(), a.share()); 0 }",
+        include_str!("fixtures/cli/arrays/overlapping_share_parameters.mb"),
     );
     err(f.run(&["run"]), "BE005");
 }
@@ -8128,7 +8131,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
     );
-    let sum = "fn sum(a: borrow array<i32, 3>) -> i32 { var i := 0; var t := 0; loop { if i >= 3 { break; } t += a[i]; i += 1; } t } ";
+    let sum = include_str!("fixtures/cli/arrays/borrow_parameter_sum_helper.mb");
     // A repetition-built result consumed by a borrow-taking sum and an owned call.
     let out = run_both(
         &f,
@@ -8140,13 +8143,13 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
     // An if-value chosen dynamically and recursion returning arrays.
     let out = run_both(
         &f,
-        "fn pick(c: bool) -> array<i32, 2> { if c { [1, 2] } else { [3, 4] } } fn fib(n: i32) -> array<i32, 2> { if n <= 0 { return [0, 1]; } let p := fib(n - 1); [p[1] + 0, p[0] + p[1]] } fn main() -> i32 { let a := pick(true); let b := pick(false); let c := fib(10); a[1] * 1000 + b[0] * 100 + c[0] }",
+        include_str!("fixtures/cli/arrays/conditional_and_recursive_results.mb"),
     );
     assert!(out.contains("2355"), "{out}");
     // A 3x3 matrix filled by nested loops, then traced and summed.
     let out = run_both(
         &f,
-        "fn main() -> i32 { var m := [[0; 3]; 3]; var i := 0; loop { if i >= 3 { break; } var j := 0; loop { if j >= 3 { break; } m[i][j] = i * 3 + j; j += 1; } i += 1; } var tr := 0; var total := 0; var k := 0; loop { if k >= 3 { break; } tr += m[k][k]; var l := 0; loop { if l >= 3 { break; } total += m[k][l]; l += 1; } k += 1; } tr * 100 + total }",
+        include_str!("fixtures/cli/arrays/nested_matrix_trace_and_sum.mb"),
     );
     assert!(out.contains("1236"), "{out}");
     // Rows by borrow/share and a whole-row replacement.
@@ -8160,7 +8163,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
     // Evaluation order of nested assignment: index, index, right-hand side.
     let out = run_both(
         &f,
-        "fn d(log: share i32, k: i32) -> i32 { log = log * 10 + k; 0 } fn main() -> i32 { var log := 0; var m := [[0; 2]; 2]; m[d(log.share(), 1)][d(log.share(), 2)] = d(log.share(), 3); log }",
+        include_str!("fixtures/cli/arrays/nested_assignment_evaluation_order.mb"),
     );
     assert!(out.contains("123"), "{out}");
 
@@ -8194,20 +8197,20 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
             "TE008",
         ),
         (
-            "fn main() -> i32 { var m := [[1, 2], [3, 4]]; let r := m.borrow(); m[0][0] = 1; r[0][0] + 0 }",
+            include_str!("fixtures/cli/arrays/nested_write_with_live_borrow.mb"),
             "BE005",
         ),
         (
-            "fn make() -> array<i32, 2> { [1, 2] } fn main() -> i32 { let a := make(); let b := a; a[0] + 0 }",
+            include_str!("fixtures/cli/arrays/result_use_after_move.mb"),
             "BE001",
         ),
         (
-            "fn make() -> array<i32, 2> { [1, 2] } fn main() -> i32 { make()[0] + 0 }",
+            include_str!("fixtures/cli/arrays/result_temporary_index_rejected.mb"),
             "TE017",
         ),
         ("fn main() -> array<i32, 2> { [1, 2] }", "LE900"),
         (
-            "fn main() -> i32 { let m: array<array<i32, 4000>, 4000> = [[0; 4000]; 4000]; 0 }",
+            include_str!("fixtures/cli/arrays/nested_frame_size_limit.mb"),
             "LE900",
         ),
     ] {
@@ -8225,15 +8228,12 @@ fn primitive_copy_runs_from_source_and_artifact_and_is_checked() {
     );
     let out = run_both(
         &f,
-        "fn mk(v: i32) -> array<i32, 3> { [v.copy(), v.copy() + 1, v + 2] } \
-         fn swap(a: share array<i32, 3>, i: i32, j: i32) { let t := a[i].copy(); a[i] = a[j].copy(); a[j] = t; } \
-         fn main() -> i32 { var a := mk(1); swap(a.share(), 0, 2); a[0] * 100 + a[1] * 10 + a[2] }",
+        include_str!("fixtures/cli/ownership/explicit_primitive_copy_swap.mb"),
     );
     assert!(out.contains("321"), "{out}");
     let out = run_both(
         &f,
-        "fn pick(flags: borrow array<bool, 2>, i: i32) -> bool { flags[i].copy() } \
-         fn main() -> i32 { let flags := [false, true]; let on := pick(flags.borrow(), 1); if on { 7 } else { 0 } }",
+        include_str!("fixtures/cli/ownership/explicit_boolean_copy.mb"),
     );
     assert!(out.contains('7'), "{out}");
     // Compile-time rejections.
@@ -8265,25 +8265,14 @@ fn implicit_primitive_copies_run_from_source_and_artifact() {
     );
     let out = run_both(
         &f,
-        "type P { x: i32, y: i32 } \
-         fn bump(n: i32) -> i32 { n + 1 } \
-         fn mk(v: i32) -> array<i32, 3> { [v, v + 1, v + 2] } \
-         fn get(r: borrow i32) -> i32 { r } \
-         fn swap(a: share array<i32, 3>) { let t := a[0]; a[0] = a[2]; a[2] = t; } \
-         fn main() -> i32 { \
-           let x := 4; let y := x; \
-           var i := 0; var acc := 0; loop { if i >= 3 { break; } acc += bump(i); i += 1; } \
-           var a := mk(1); swap(a.share()); \
-           let rep := [x; 3]; let p := P { x: 5, y: 6 }; let flags := [false, true]; let on := flags[1]; \
-           let g := get(x.borrow()); \
-           if on { x + y + acc + a[0] * 100 + rep[2] + bump(p.x) + g } else { 0 } }",
+        include_str!("fixtures/cli/ownership/implicit_primitive_copy.mb"),
     );
     // 4 + 4 + 6 + 300 + 4 + 6 + 4
     assert!(out.contains("328"), "{out}");
     // Implicit copies are reads: a live share still conflicts.
     f.write(
         "src/app.mb",
-        "fn main() -> i32 { var x := 1; var s := x.share(); let y := x; s += 1; y }",
+        include_str!("fixtures/cli/ownership/implicit_copy_live_share.mb"),
     );
     err(f.run(&["run"]), "BE005");
 }
@@ -8297,14 +8286,11 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     );
     f.write(
         "src/vec.mb",
-        "pub fn total(a: borrow array<i32, 3>) -> i32 { var i := 0; var t := 0; loop { if i >= 3 { break; } t += a[i]; i += 1; } t }\n\
-         pub fn scale(a: share array<i32, 3>, k: i32) { var i := 0; loop { if i >= 3 { break; } a[i] *= k; i += 1; } }\n\
-         pub fn first(a: array<i32, 3>) -> i32 { a[0] + 0 }\n",
+        include_str!("fixtures/cli/arrays/cross_module_vector_helpers.mb"),
     );
     f.write(
         "src/main.mb",
-        "use vec::total; use vec::scale; use vec::first;\n\
-         fn main() -> i32 { var a := [1, 2, 3]; scale(a.share(), 10); let t := total(a.borrow()); t + first(a) }\n",
+        include_str!("fixtures/cli/arrays/cross_module_parameter_main.mb"),
     );
     assert!(f.run(&["analyze-project"]).status.success());
     assert!(f.run(&["ownership-project"]).status.success());
@@ -8322,7 +8308,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     // Mismatched array types across a module boundary are type errors.
     f.write(
         "src/main.mb",
-        "use vec::total; fn main() -> i32 { let a := [1, 2]; total(a.borrow()) }",
+        include_str!("fixtures/cli/arrays/cross_module_length_mismatch.mb"),
     );
     err(f.run(&["run"]), "TE002");
 
@@ -8352,32 +8338,25 @@ fn structs_run_from_source_and_artifact() {
     );
     let out = run_both(
         &f,
-        "type P { x: i32, y: i32 } fn main() -> i32 { let p := P { x: 3, y: 4 }; p.x * p.y }",
+        include_str!("fixtures/cli/structs/field_reads_and_construction.mb"),
     );
     assert!(out.contains("Result: i32(12)"), "{out}");
     // Mixed widths: every field reads back, `.copy()` yields an owned value.
     let out = run_both(
         &f,
-        "type M { a: u8, b: i64, c: bool, d: f32, e: i16 } \
-         fn main() -> i64 { let m := M { e: -7, a: 200, d: 1.5, c: true, b: 5000000000 }; \
-             let b := m.b.copy(); if m.c { b + 1 } else { 0 } }",
+        include_str!("fixtures/cli/structs/mixed_field_widths.mb"),
     );
     assert!(out.contains("5000000001"), "{out}");
     // Initialisers run in source order, not declaration order.
     let out = run_both(
         &f,
-        "type P { a: i32, b: i32, c: i32 } \
-         fn next(c: share i32) -> i32 { c += 1; c.copy() } \
-         fn main() -> i32 { var n := 0; \
-             let p := P { c: next(n.share()), a: next(n.share()), b: next(n.share()) }; \
-             p.a * 100 + p.b * 10 + p.c }",
+        include_str!("fixtures/cli/structs/initializer_evaluation_order.mb"),
     );
     assert!(out.contains("Result: i32(231)"), "{out}");
     // Bool field as a condition; alias to a struct; a parenthesised literal.
     let out = run_both(
         &f,
-        "type Flags { on: bool, n: i32 } type F = Flags; \
-         fn main() -> i32 { let f: F = F { n: 9, on: true }; if f.on { f.n + 1 } else { 0 } }",
+        include_str!("fixtures/cli/structs/alias_and_boolean_field.mb"),
     );
     assert!(out.contains("Result: i32(10)"), "{out}");
 }
@@ -8471,7 +8450,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
     );
     f.write(
         "src/app.mb",
-        "pub type P { pub x: i32 } pub fn f(p: P) -> i32 { 0 } fn main() -> i32 { 0 }",
+        include_str!("fixtures/cli/structs/exported_parameter_rejected.mb"),
     );
     err(f.run(&["build", "--lib"]), "LE900");
 }
@@ -8485,15 +8464,11 @@ fn cross_module_extension_accepts_lowercase_string_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        "use text_ops;\n\
-         pub type Point { pub marker: i32 }\n\
-         pub interface Echo { fn echo(borrow self, input: string) -> string; }\n\
-         fn main() -> i32 { let point := Point { marker: 0 }; let output := (point.echo(\"hello\") of Echo); output.len() as i32 }",
+        include_str!("fixtures/cli/structs/cross_module_extension_main.mb"),
     );
     f.write(
         "src/text_ops.mb",
-        "use self::main::{Point, Echo};\n\
-         pub extend Point of Echo { fn echo(borrow self, input: string) -> string { input } }",
+        include_str!("fixtures/cli/structs/cross_module_extension_text_ops.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -8521,16 +8496,11 @@ fn structs_cross_module_boundaries_by_visibility() {
     );
     f.write(
         "src/geom.mb",
-        "pub type Point { pub x: i32, pub y: i32 }\n\
-         pub type Account { pub id: i32, balance: i32 }\n\
-         pub type Meters = Point;\n\
-         pub fn opening() -> i32 { let a := Account { id: 1, balance: 40 }; a.balance + a.id }\n",
+        include_str!("fixtures/cli/structs/cross_module_geometry.mb"),
     );
     f.write(
         "src/main.mb",
-        "use geom::Point; use geom::Meters; use geom::opening;\n\
-         fn main() -> i32 { let p := Point { y: 4, x: 3 }; let m := geom::Point { x: 5, y: 6 }; \
-             let q := Meters { x: 7, y: 8 }; p.x * p.y + m.x + q.y + opening() }\n",
+        include_str!("fixtures/cli/structs/cross_module_visibility_main.mb"),
     );
     assert!(f.run(&["analyze-project"]).status.success());
     assert!(f.run(&["ownership-project"]).status.success());
@@ -8549,8 +8519,7 @@ fn structs_cross_module_boundaries_by_visibility() {
     // its private field is not readable there either.
     f.write(
         "src/main.mb",
-        "use geom::Account;\n\
-         fn main() -> i32 { let a := Account { id: 1, balance: 2 }; a.balance + 0 }\n",
+        include_str!("fixtures/cli/structs/private_field_access_rejected.mb"),
     );
     let message = err(f.run(&["run"]), "TE025");
     assert!(
@@ -8587,7 +8556,7 @@ fn stack_project(f: &Fixture, build: &str, source: &str) {
 #[test]
 fn build_stack_size_controls_frame_limits() {
     let f = Fixture::new();
-    let big = "pub fn main() -> i32 { let a: array<i32, 524288> = [1; 524288]; a[524287] }";
+    let big = include_str!("fixtures/cli/memory/large_stack_frame.mb");
     stack_project(&f, "", big);
     let text = err(f.run(&["run"]), "LE900");
     assert!(
@@ -8601,7 +8570,7 @@ fn build_stack_size_controls_frame_limits() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let grid = "pub fn main() -> i32 { var g: array<array<i32, 100>, 100> = [[0; 100]; 100]; g[99][99] = 4; g[99][99] }";
+    let grid = include_str!("fixtures/cli/memory/nested_array_stack_frame.mb");
     stack_project(&f, "", grid);
     assert!(f.run(&["build"]).status.success());
 }
@@ -8609,9 +8578,7 @@ fn build_stack_size_controls_frame_limits() {
 #[test]
 fn stack_exhaustion_is_a_distinct_runtime_error() {
     let f = Fixture::new();
-    let source = "fn rec(n: i32) -> i32 { let a: array<i32, 1024> = [n; 1024]; \
-        if n == 0 { 0 } else { rec(n - 1) + a[1023] } } \
-        pub fn main() -> i32 { rec(100000) }";
+    let source = include_str!("fixtures/cli/memory/recursive_stack_exhaustion.mb");
     stack_project(&f, "[build]\nstack_size = 65536\n", source);
     let text = err(f.run(&["run"]), "RE008");
     assert!(text.contains("stack overflow"), "{text}");
@@ -8654,7 +8621,7 @@ fn run_fuel_options_control_the_execution_budget() {
     );
     f.write(
         "src/app.mb",
-        "fn main() -> i32 { var i := 0; var s := 0; loop { if i == 100000 { break; } s = s + 1; i += 1; } s }",
+        include_str!("fixtures/cli/memory/execution_fuel_budget.mb"),
     );
     let default = f.run(&["run"]);
     assert!(default.status.success(), "{default:?}");
@@ -8717,8 +8684,7 @@ fn deep_recursion_with_frame_arrays_reports_stack_overflow_not_fuel() {
     );
     f.write(
         "src/app.mb",
-        "fn r(n: i32) -> i32 { let a := [n; 1000]; if n == 0 { 0 } else { r(n - 1) + a[0] } } \
-         fn main() -> i32 { r(100000) }",
+        include_str!("fixtures/cli/memory/deep_recursive_array_frames.mb"),
     );
     let text = err(f.run(&["run"]), "RE008");
     assert!(!text.contains("RE006"), "{text}");
@@ -8734,50 +8700,7 @@ fn list_iteration_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn bytes(calls: share u32, empty: bool) -> List<u8> {
-            calls += 1;
-            var items: List<u8> = [];
-            if !empty {
-                items.push(255);
-                items.push(2);
-                items.push(3);
-                items.push(4);
-            }
-            items
-        }
-        fn first(items: borrow List<u32>) -> u32 {
-            loop value in items { return value; }
-            0
-        }
-        fn from_temporary(calls: share u32) -> u8 {
-            loop value in bytes(calls, false) { return value; }
-            0
-        }
-        fn main() -> bool ! Error {
-            var calls: u32 = 0;
-            loop value in bytes(calls.share(), true) { return Ok(false); }
-            var order: u32 = 0;
-            loop value in bytes(calls.share(), false) {
-                if value == 255 { order = 1; continue; }
-                if value == 4 { return Ok(false); }
-                if value == 2 { order = order * 10 + 2; }
-                if value == 3 { order = order * 10 + 3; break; }
-            }
-            var words: List<u32> = [];
-            words.push(4_294_967_295);
-            var handle := words.share();
-            if first(handle.borrow()) != 4_294_967_295 { return Ok(false); }
-            loop value in handle {
-                if value != 4_294_967_295 { return Ok(false); }
-            }
-            handle.clear();
-            var count: u32 = 0;
-            loop value in bytes(calls.share(), false) { count += 1; }
-            let first_byte := from_temporary(calls.share());
-            Ok(order == 123 && count == 4 && first_byte == 255 && calls == 4)
-        }
-        "#,
+        include_str!("fixtures/cli/ownership/list_iteration_and_temporary_owners.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -8798,37 +8721,7 @@ fn explicit_drop_releases_owners_and_allows_reinitialization() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn consume(value: List<u32>) { drop(value); }
-        fn check(drop_first: bool) -> bool {
-            var text := "old".concat("!");
-            var bytes: List<u8> = [];
-            bytes.push(42);
-            if drop_first {
-                let loan := text.borrow();
-                if loan.len() != 4 { return false; }
-                drop(text);
-                drop(bytes);
-            }
-            text = "new".concat("!");
-            bytes = [];
-            bytes.push(7);
-            {
-                let scoped := "temp".concat("!");
-                drop(scoped);
-                text = "kept".concat("!");
-            }
-            let other := "next".concat("!");
-            var words: List<u32> = [];
-            words.push(1024);
-            consume(words);
-            let literal := "static";
-            drop(literal);
-            text.len() == 5 && other.len() == 5 && bytes.contains(7)
-                && match text.byte_at(0) { Some(byte) => byte == 107, None => false }
-        }
-        fn main() -> bool ! Error { Ok(check(true) && check(false)) }
-        "#,
+        include_str!("fixtures/cli/ownership/explicit_drop_and_reinitialization.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -8903,7 +8796,7 @@ fn user_drop_function_takes_precedence() {
     );
     f.write(
         "src/main.mb",
-        "fn drop(n: u32) -> u32 { n + 1 } fn main() -> u32 ! Error { Ok(drop(41)) }",
+        include_str!("fixtures/cli/ownership/user_drop_function_precedence.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

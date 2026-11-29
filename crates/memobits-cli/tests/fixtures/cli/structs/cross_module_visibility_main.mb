@@ -1,0 +1,2 @@
+use geom::Point; use geom::Meters; use geom::opening;
+fn main() -> i32 { let p := Point { y: 4, x: 3 }; let m := geom::Point { x: 5, y: 6 }; let q := Meters { x: 7, y: 8 }; p.x * p.y + m.x + q.y + opening() }

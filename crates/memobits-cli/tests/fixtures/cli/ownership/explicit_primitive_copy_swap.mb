@@ -1,0 +1,1 @@
+fn mk(v: i32) -> array<i32, 3> { [v.copy(), v.copy() + 1, v + 2] } fn swap(a: share array<i32, 3>, i: i32, j: i32) { let t := a[i].copy(); a[i] = a[j].copy(); a[j] = t; } fn main() -> i32 { var a := mk(1); swap(a.share(), 0, 2); a[0] * 100 + a[1] * 10 + a[2] }

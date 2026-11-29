@@ -1,0 +1,1 @@
+fn sum(a: borrow array<i32, 3>) -> i32 { var i := 0; var t := 0; loop { if i >= 3 { break; } t += a[i]; i += 1; } t } 

@@ -1,0 +1,1 @@
+fn drop(n: u32) -> u32 { n + 1 } fn main() -> u32 ! Error { Ok(drop(41)) }

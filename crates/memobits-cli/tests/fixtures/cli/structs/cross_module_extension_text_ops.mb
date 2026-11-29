@@ -1,0 +1,2 @@
+use self::main::{Point, Echo};
+pub extend Point of Echo { fn echo(borrow self, input: string) -> string { input } }

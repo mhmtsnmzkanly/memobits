@@ -1,0 +1,4 @@
+use text_ops;
+pub type Point { pub marker: i32 }
+pub interface Echo { fn echo(borrow self, input: string) -> string; }
+fn main() -> i32 { let point := Point { marker: 0 }; let output := (point.echo("hello") of Echo); output.len() as i32 }

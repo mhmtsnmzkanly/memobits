@@ -1,0 +1,1 @@
+fn two(a: share array<i32, 2>, b: share array<i32, 2>) {} fn main() -> i32 { var a := [1, 2]; two(a.share(), a.share()); 0 }

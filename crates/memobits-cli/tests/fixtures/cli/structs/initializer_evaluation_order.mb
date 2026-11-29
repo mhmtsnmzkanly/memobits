@@ -1,0 +1,1 @@
+type P { a: i32, b: i32, c: i32 } fn next(c: share i32) -> i32 { c += 1; c.copy() } fn main() -> i32 { var n := 0; let p := P { c: next(n.share()), a: next(n.share()), b: next(n.share()) }; p.a * 100 + p.b * 10 + p.c }
