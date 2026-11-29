@@ -307,7 +307,9 @@ fn argument_passing_follows_the_target_modes() {
 
 #[test]
 fn wasm_uses_a_function_table_and_call_indirect() {
-    let f = Fixture::new(include_str!("fixtures/h1_function_values/wasm_indirect_calls.mb"));
+    let f = Fixture::new(include_str!(
+        "fixtures/h1_function_values/wasm_indirect_calls.mb"
+    ));
     verify(&f, 0, 2 + 4 - 3 + 4 + 1, "table");
     let bytes = fs::read(f.0.join("h1.wasm")).unwrap();
     let mut tables = 0;
