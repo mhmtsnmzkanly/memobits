@@ -1,9 +1,10 @@
+use super::args::{take_project, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{
     diagnostic, print_warnings, project_error, render_source_diagnostics, runtime_error,
 };
-use super::{help, host_capabilities, FuelArgs};
+use super::{help, host_capabilities};
 use memobits_ir::{Primitive, Type};
 use memobits_project::Project;
 use memobits_resolve::{resolve, Target};
@@ -88,17 +89,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
                 continue;
             }
             if arg == "--project" {
-                if selected.is_some() {
-                    return Err(diagnostic(4, "--project may only be specified once"));
-                }
-                selected = Some(
-                    args.next()
-                        .filter(|value| {
-                            !value.is_empty() && !value.to_string_lossy().starts_with('-')
-                        })
-                        .map(PathBuf::from)
-                        .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?,
-                );
+                take_project(&mut selected, &mut args)?;
                 continue;
             }
             if arg != "--entry" {
@@ -165,15 +156,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
                 ),
             ));
         }
-        if selected.is_some() {
-            return Err(diagnostic(4, "--project may only be specified once"));
-        }
-        selected = Some(
-            args.next()
-                .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-                .map(PathBuf::from)
-                .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?,
-        );
+        take_project(&mut selected, &mut args)?;
     }
     let run_options = fuel.options()?;
     let project = Project::load(".", selected.as_deref()).map_err(project_error)?;

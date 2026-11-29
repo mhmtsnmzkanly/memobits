@@ -1,3 +1,4 @@
+mod args;
 mod artifacts;
 mod compiler;
 mod component;
@@ -37,70 +38,6 @@ fn host_capabilities(project: Option<&Project>) -> Vec<HostCapability> {
 
 fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
-/// The `--fuel N` and `--no-fuel-limit` options shared by both run forms.
-#[derive(Default)]
-struct FuelArgs {
-    limit: Option<u64>,
-    unlimited: bool,
-}
-
-impl FuelArgs {
-    /// Consumes `arg` (and its value, if any) when it is a fuel option.
-    fn take(
-        &mut self,
-        arg: &OsString,
-        args: &mut impl Iterator<Item = OsString>,
-    ) -> Result<bool, String> {
-        match arg.to_str() {
-            Some("--no-fuel-limit") => {
-                if self.unlimited {
-                    return Err(diagnostic(4, "--no-fuel-limit may only be specified once"));
-                }
-                self.unlimited = true;
-                Ok(true)
-            }
-            Some("--fuel") => {
-                if self.limit.is_some() {
-                    return Err(diagnostic(4, "--fuel may only be specified once"));
-                }
-                let value = args
-                    .next()
-                    .ok_or_else(|| diagnostic(4, "--fuel requires a positive integer"))?;
-                let text = value.to_string_lossy();
-                let limit = text
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|limit| *limit > 0)
-                    .ok_or_else(|| {
-                        diagnostic(
-                            4,
-                            format!("--fuel requires a positive integer, found '{text}'"),
-                        )
-                    })?;
-                self.limit = Some(limit);
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
-    }
-
-    fn options(&self) -> Result<memobits_runtime::RunOptions, String> {
-        if self.unlimited && self.limit.is_some() {
-            return Err(diagnostic(
-                4,
-                "--fuel and --no-fuel-limit cannot be used together",
-            ));
-        }
-        Ok(memobits_runtime::RunOptions {
-            fuel: if self.unlimited {
-                None
-            } else {
-                Some(self.limit.unwrap_or(memobits_runtime::DEFAULT_FUEL))
-            },
-        })
-    }
 }
 
 fn run(args: impl IntoIterator<Item = OsString>) -> Result<String, String> {

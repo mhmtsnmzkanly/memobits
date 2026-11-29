@@ -1,3 +1,4 @@
+use super::args::take_project;
 use super::artifacts::{read_text, write_text};
 use super::diagnostics::{diagnostic, project_error};
 use super::help;
@@ -62,15 +63,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
         if arg == "--check" {
             check = true;
         } else if arg == "--project" {
-            if selected.is_some() {
-                return Err(diagnostic(4, "--project may only be specified once"));
-            }
-            selected = Some(
-                args.next()
-                    .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-                    .map(PathBuf::from)
-                    .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?,
-            );
+            take_project(&mut selected, &mut args)?;
         } else if arg.to_string_lossy().starts_with('-') {
             return Err(diagnostic(
                 4,

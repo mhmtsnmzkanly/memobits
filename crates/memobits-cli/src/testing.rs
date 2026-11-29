@@ -1,11 +1,12 @@
+use super::args::{take_project, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{diagnostic, project_error, runtime_error};
-use super::{help, host_capabilities, plural, FuelArgs};
+use super::{help, host_capabilities, plural};
 use memobits_diagnostics::write_location;
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
-use std::{ffi::OsString, fmt::Write, path::PathBuf};
+use std::{ffi::OsString, fmt::Write};
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
 /// each in a fresh instance. Returns the report and whether all tests passed.
@@ -94,15 +95,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
             continue;
         }
         if arg == "--project" {
-            if selected.is_some() {
-                return Err(diagnostic(4, "--project may only be specified once"));
-            }
-            selected = Some(
-                args.next()
-                    .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-                    .map(PathBuf::from)
-                    .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?,
-            );
+            take_project(&mut selected, &mut args)?;
             continue;
         }
         let text = arg.to_string_lossy().into_owned();

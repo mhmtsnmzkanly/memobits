@@ -1,3 +1,4 @@
+use super::args::take_project;
 use super::artifacts::{default_build_output, default_test_output, write_atomically};
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
@@ -89,14 +90,7 @@ pub(super) fn project_command(
                 ),
             ));
         }
-        if selected.is_some() {
-            return Err(diagnostic(4, "--project may only be specified once"));
-        }
-        let value = args
-            .next()
-            .filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with('-'))
-            .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?;
-        selected = Some(PathBuf::from(value));
+        take_project(&mut selected, &mut args)?;
     }
     if tests && library {
         return Err(diagnostic(4, "--tests cannot be combined with --lib"));
