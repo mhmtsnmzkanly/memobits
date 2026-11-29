@@ -1586,12 +1586,16 @@ fn wasm_gates_unsupported_string_struct_uses() {
     );
     for (source, code, message) in [
         (
-            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"),
+            include_str!(
+                "fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"
+            ),
             "TE018",
             "heap String call result must be assigned directly",
         ),
         (
-            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_02.mb"),
+            include_str!(
+                "fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_02.mb"
+            ),
             "LE900",
             "requires a direct String literal",
         ),
@@ -1601,7 +1605,9 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "requires a direct String literal",
         ),
         (
-            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_03.mb"),
+            include_str!(
+                "fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_03.mb"
+            ),
             "TE018",
             "can only move directly into a new local",
         ),
@@ -1616,7 +1622,9 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "cannot be stored in local bindings",
         ),
         (
-            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_04.mb"),
+            include_str!(
+                "fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_04.mb"
+            ),
             "LE900",
             "requires a named owner",
         ),
@@ -6042,7 +6050,9 @@ fn option_some_value_roundtrips_through_match() {
     );
     f.write(
         "src/main.mb",
-        include_str!("fixtures/cli/remaining/option_some_value_roundtrips_through_match/case_01.mb"),
+        include_str!(
+            "fixtures/cli/remaining/option_some_value_roundtrips_through_match/case_01.mb"
+        ),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6625,7 +6635,9 @@ fn interface_selection_requires_a_receiver_method_call() {
     );
     f.write(
         "src/main.mb",
-        include_str!("fixtures/cli/remaining/interface_selection_requires_a_receiver_method_call/case_01.mb"),
+        include_str!(
+            "fixtures/cli/remaining/interface_selection_requires_a_receiver_method_call/case_01.mb"
+        ),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -7362,7 +7374,9 @@ fn ownership_project_accepts_supported_imported_calls() {
     f.write("src/math.mb", "pub fn add(a: i32, b: i32) -> i32 { a + b }");
     f.write(
         "src/main.mb",
-        include_str!("fixtures/cli/remaining/ownership_project_accepts_supported_imported_calls/case_01.mb"),
+        include_str!(
+            "fixtures/cli/remaining/ownership_project_accepts_supported_imported_calls/case_01.mb"
+        ),
     );
     let output = f.run(&["ownership-project"]);
     assert!(
