@@ -1,0 +1,1 @@
+fn make() -> (outer: (first: i32, second: i32), tag: i32) { (outer: (first: 40, second: 2), tag: 0) } fn consume(value: (container: (left: i32, right: i32), marker: i32)) -> i32 { value.container.left + value.container.right } fn main() -> i32 { consume(make()) }

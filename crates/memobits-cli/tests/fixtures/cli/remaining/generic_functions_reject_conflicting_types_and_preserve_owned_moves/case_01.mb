@@ -1,0 +1,1 @@
+fn identity<T>(value: T) -> T { value } fn main() -> i32 { let text := "owned"; let returned := identity(text); returned.len() as i32 }

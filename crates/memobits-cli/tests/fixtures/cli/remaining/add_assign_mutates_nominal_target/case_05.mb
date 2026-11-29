@@ -1,0 +1,1 @@
+use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter += 1; counter.value }

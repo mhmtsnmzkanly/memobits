@@ -1,0 +1,1 @@
+use other::marker; use core::ops::Rem; pub type Left {} pub type Right {} pub type Remainder { pub value: i32 } fn main() -> i32 { let value := Left {} % Right {}; value.value }

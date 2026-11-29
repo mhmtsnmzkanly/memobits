@@ -1,0 +1,1 @@
+use self::main::Counter; pub fn marker() {} extend Counter of core::ops::SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } }

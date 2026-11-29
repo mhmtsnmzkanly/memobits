@@ -1,0 +1,2 @@
+fn make() -> string { "a" }
+                fn main() { let named := make(); let label := Label { text: named }; }

@@ -791,7 +791,10 @@ fn list_returns_keep_temporary_and_abi_gates() {
         assert!(diagnostic.contains(message), "{body}: {diagnostic}");
     }
     // A List call result is an ordinary owner since F2: a tail call forwards it.
-    f.write("list.mb", "use alloc::List; fn make() -> List<u8> { let items: List<u8> = []; items } fn forward() -> List<u8> { make() }");
+    f.write(
+        "list.mb",
+        include_str!("fixtures/cli/remaining/list_returns_keep_temporary_and_abi_gates/case_01.mb"),
+    );
     assert!(f.run(&["ownership", "list.mb"]).status.success());
 
     f.write(
@@ -1039,34 +1042,23 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
     let f = Fixture::new();
     for (source, code) in [
         (
-            r#"use alloc::List; fn add(view: share List<u8>) { view.push(1); }
-             fn main() { var items: List<u8> = []; let view := items.borrow();
-                         add(items.share()); view.len(); }"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_01.mb"),
             "BE005",
         ),
         (
-            r#"use alloc::List; fn both(left: share List<u8>, right: share List<u8>) {
-                  left.push(1); right.push(2);
-             }
-             fn main() { var items: List<u8> = []; both(items.share(), items.share()); }"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_02.mb"),
             "BE005",
         ),
         (
-            r#"use alloc::List; fn add(view: share List<u8>) {
-                  let held := view.borrow(); view.push(1); held.len();
-             }
-             fn main() {}"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_03.mb"),
             "BE005",
         ),
         (
-            r#"use alloc::List; fn reset(view: share List<u8>) {
-                  let held := view.borrow(); view = []; held.len();
-               } fn main() {}"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_04.mb"),
             "BE005",
         ),
         (
-            r#"use alloc::List; fn main() { var items: List<u8> = []; var handle := items.share();
-                         let held := handle.borrow(); handle = []; held.len(); }"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_05.mb"),
             "BE005",
         ),
         (
@@ -1074,12 +1066,11 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
             "TE004",
         ),
         (
-            r#"use alloc::List; fn main() { var items: List<u8> = []; var alias := items.share();
-                         let held := alias.borrow(); alias.push(1); held.len(); }"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_06.mb"),
             "BE005",
         ),
         (
-            r#"use alloc::List; fn main() { var items: List<u8> = []; var alias := items.borrow(); alias.push(1); }"#,
+            include_str!("fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_07.mb"),
             "TE017",
         ),
         (
@@ -1595,14 +1586,12 @@ fn wasm_gates_unsupported_string_struct_uses() {
     );
     for (source, code, message) in [
         (
-            r#"fn make() -> string { let text := "a".concat("b"); text }
-                fn main() { let label := Label { text: { make() } }; }"#,
+            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"),
             "TE018",
             "heap String call result must be assigned directly",
         ),
         (
-            r#"fn make() -> string { "a" }
-                fn main() { let named := make(); let label := Label { text: named }; }"#,
+            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_02.mb"),
             "LE900",
             "requires a direct String literal",
         ),
@@ -1612,11 +1601,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "requires a direct String literal",
         ),
         (
-            r#"fn main() {
-                let text := "a".concat("b");
-                let label := Label { text: text };
-                let Label { text: field } := label;
-            }"#,
+            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_03.mb"),
             "TE018",
             "can only move directly into a new local",
         ),
@@ -1631,9 +1616,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "cannot be stored in local bindings",
         ),
         (
-            r#"fn inspect(label: borrow Label) {}
-                fn forward(label: borrow Label) { inspect(label); }
-                fn main() {}"#,
+            include_str!("fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_04.mb"),
             "LE900",
             "requires a named owner",
         ),
@@ -1720,37 +1703,37 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
     );
     for (source, code, message) in [
         (
-            "type Label { text: string } fn inspect(label: share Label) {} fn main() { let label := Label { text: \"x\" }; inspect(label.share()); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_01.mb"),
             "TE017",
             "share conversion requires a mutable local owner",
         ),
         (
-            "type Label { text: string } fn inspect(label: share Label) {} fn main() { var label := Label { text: \"x\" }; let view := label.share(); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"),
             "LE900",
             "cannot be stored in local bindings",
         ),
         (
-            "type Label { text: string } fn inspect(left: share Label, right: share Label) {} fn main() { var label := Label { text: \"x\" }; inspect(label.share(), label.share()); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_03.mb"),
             "BE005",
             "already shares it",
         ),
         (
-            "type Label { text: string } fn inspect(label: share Label, extra: u32) {} fn main() { var label := Label { text: \"x\" }; inspect(label.share(), label.text.len()); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_04.mb"),
             "BE005",
             "while it is shared",
         ),
         (
-            "type Label { text: string } fn inspect(label: share Label, extra: u32) {} fn main() { var label := Label { text: \"x\" }; inspect(label.share(), { label.text = \"y\"; 0 }); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_05.mb"),
             "BE005",
             "while it is shared",
         ),
         (
-            "type Label { text: string } fn replace(label: share Label) { label.text = \"new\"; } fn main() { var label := Label { text: \"old\" }; let view := label.text.borrow(); replace(label.share()); view.len(); }",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_06.mb"),
             "BE005",
             "while it is borrowed",
         ),
         (
-            "type Label { text: string } fn inspect(label: share Label) {} fn forward(label: share Label) { inspect(label); } fn main() {}",
+            include_str!("fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"),
             "LE900",
             "requires a named owner and direct use",
         ),
@@ -2133,7 +2116,7 @@ fn user_defined_add_selects_core_ops_interface_in_source_and_wasm() {
     );
     f.write(
         "src/other.mb",
-        "use self::main::Point; pub interface Add { fn add(self, rhs: Point) -> Point; } pub extend Point of Add { fn add(self, rhs: Point) -> Point { Point { value: 0 } } }",
+        include_str!("fixtures/cli/remaining/add_selects_core_ops_interface/case_01.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2214,7 +2197,7 @@ fn user_defined_mul_rejects_missing_inactive_and_ambiguous_implementations() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Mul; type Left {} type Right {} fn main() -> i32 { let value := Left {} * Right {}; 0 }",
+        include_str!("fixtures/cli/remaining/mul/case_01.mb"),
     );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2224,11 +2207,11 @@ fn user_defined_mul_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use other::marker; use core::ops::Mul; pub type Left {} pub type Right {} pub type Difference { pub value: i32 } fn main() -> i32 { let value := Left {} * Right {}; value.value }",
+        include_str!("fixtures/cli/remaining/mul/case_02.mb"),
     );
     f.write(
         "src/other.mb",
-        "use self::main::Left; use self::main::Right; use self::main::Difference; pub fn marker() {} pub extend Left of core::ops::Mul { type Rhs = Right; type Output = Difference; fn mul(self, rhs: Right) -> Difference { Difference { value: 42 } } }",
+        include_str!("fixtures/cli/remaining/mul/case_03.mb"),
     );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2274,7 +2257,7 @@ fn user_defined_sub_rejects_missing_inactive_and_ambiguous_implementations() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Sub; type Left {} type Right {} fn main() -> i32 { let value := Left {} - Right {}; 0 }",
+        include_str!("fixtures/cli/remaining/sub/case_01.mb"),
     );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2284,11 +2267,11 @@ fn user_defined_sub_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use other::marker; use core::ops::Sub; pub type Left {} pub type Right {} pub type Difference { pub value: i32 } fn main() -> i32 { let value := Left {} - Right {}; value.value }",
+        include_str!("fixtures/cli/remaining/sub/case_02.mb"),
     );
     f.write(
         "src/other.mb",
-        "use self::main::Left; use self::main::Right; use self::main::Difference; pub fn marker() {} pub extend Left of core::ops::Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: 42 } } }",
+        include_str!("fixtures/cli/remaining/sub/case_03.mb"),
     );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2433,7 +2416,7 @@ fn user_defined_div_rejects_missing_inactive_and_ambiguous_implementations() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Div; type Left {} type Right {} fn main() -> i32 { let value := Left {} / Right {}; 0 }",
+        include_str!("fixtures/cli/remaining/div/case_01.mb"),
     );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2443,11 +2426,11 @@ fn user_defined_div_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use other::marker; use core::ops::Div; pub type Left {} pub type Right {} pub type Quotient { pub value: i32 } fn main() -> i32 { let value := Left {} / Right {}; value.value }",
+        include_str!("fixtures/cli/remaining/div/case_02.mb"),
     );
     f.write(
         "src/other.mb",
-        "use self::main::Left; use self::main::Right; use self::main::Quotient; pub fn marker() {} pub extend Left of core::ops::Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: 42 } } }",
+        include_str!("fixtures/cli/remaining/div/case_03.mb"),
     );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2556,7 +2539,7 @@ fn user_defined_rem_rejects_missing_inactive_and_ambiguous_implementations() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Rem; type Left {} type Right {} fn main() -> i32 { let value := Left {} % Right {}; 0 }",
+        include_str!("fixtures/cli/remaining/rem/case_01.mb"),
     );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2566,11 +2549,11 @@ fn user_defined_rem_rejects_missing_inactive_and_ambiguous_implementations() {
 
     f.write(
         "src/main.mb",
-        "use other::marker; use core::ops::Rem; pub type Left {} pub type Right {} pub type Remainder { pub value: i32 } fn main() -> i32 { let value := Left {} % Right {}; value.value }",
+        include_str!("fixtures/cli/remaining/rem/case_02.mb"),
     );
     f.write(
         "src/other.mb",
-        "use self::main::Left; use self::main::Right; use self::main::Remainder; pub fn marker() {} pub extend Left of core::ops::Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: 42 } } }",
+        include_str!("fixtures/cli/remaining/rem/case_03.mb"),
     );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2661,7 +2644,7 @@ fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations()
     );
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of BitAnd { type Rhs = Right; type Output = Output; fn bitand(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} & Other {}; result.value }",
+        include_str!("fixtures/cli/remaining/bitand/case_01.mb"),
     );
     let wrong = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2671,7 +2654,7 @@ fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations()
 
     f.write(
         "src/main.mb",
-        "use core::ops::BitAnd; type Left {} type Right {} fn main() -> u32 { let result := Left {} & Right {}; 0 }",
+        include_str!("fixtures/cli/remaining/bitand/case_02.mb"),
     );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2681,11 +2664,11 @@ fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations()
 
     f.write(
         "src/main.mb",
-        "use other::marker; use core::ops::BitAnd; pub type Left {} pub type Right {} pub type MaskResult { pub value: u32 } fn main() -> u32 { let result := Left {} & Right {}; result.value }",
+        include_str!("fixtures/cli/remaining/bitand/case_03.mb"),
     );
     f.write(
         "src/other.mb",
-        "use self::main::Left; use self::main::Right; use self::main::MaskResult; pub fn marker() {} pub extend Left of core::ops::BitAnd { type Rhs = Right; type Output = MaskResult; fn bitand(self, rhs: Right) -> MaskResult { MaskResult { value: 42 } } }",
+        include_str!("fixtures/cli/remaining/bitand/case_04.mb"),
     );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -2786,13 +2769,19 @@ fn user_defined_bitor_rejects_wrong_rhs_and_missing_implementation() {
         "project.toml",
         "[package]\nname='bitor-selection'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitOr; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of BitOr { type Rhs = Right; type Output = Output; fn bitor(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} | Other {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitor/case_01.mb"),
+    );
     let wrong = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         wrong.contains("BitOr requires an owned receiver"),
         "{wrong}"
     );
-    f.write("src/main.mb", "use core::ops::BitOr; type Left {} type Right {} fn main() -> u32 { let result := Left {} | Right {}; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitor/case_02.mb"),
+    );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         missing.contains("no visible BitOr implementation"),
@@ -2809,8 +2798,14 @@ fn user_defined_bitor_rejects_wrong_rhs_and_missing_implementation() {
         "{ambiguous}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitOr; pub type Left {} pub type Right {} pub type Output { pub value: u32 } fn main() -> u32 { let result := Left {} | Right {}; result.value }");
-    f.write("src/other.mb", "use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::BitOr { type Rhs = Right; type Output = Output; fn bitor(self, rhs: Right) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitor/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/bitor/case_04.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible BitOr implementation"),
@@ -2900,13 +2895,19 @@ fn user_defined_bitxor_rejects_wrong_rhs_and_missing_implementation() {
         "project.toml",
         "[package]\nname='bitxor-selection'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitXor; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of BitXor { type Rhs = Right; type Output = Output; fn bitxor(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} ^ Other {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitxor/case_01.mb"),
+    );
     let wrong = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         wrong.contains("BitXor requires an owned receiver"),
         "{wrong}"
     );
-    f.write("src/main.mb", "use core::ops::BitXor; type Left {} type Right {} fn main() -> u32 { let result := Left {} ^ Right {}; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitxor/case_02.mb"),
+    );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         missing.contains("no visible BitXor implementation"),
@@ -2923,8 +2924,14 @@ fn user_defined_bitxor_rejects_wrong_rhs_and_missing_implementation() {
         "{ambiguous}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitXor; pub type Left {} pub type Right {} pub type Output { pub value: u32 } fn main() -> u32 { let result := Left {} ^ Right {}; result.value }");
-    f.write("src/other.mb", "use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::BitXor { type Rhs = Right; type Output = Output; fn bitxor(self, rhs: Right) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/bitxor/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/bitxor/case_04.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible BitXor implementation"),
@@ -3029,10 +3036,16 @@ fn user_defined_shl_rejects_wrong_rhs_and_missing_implementation() {
         "project.toml",
         "[package]\nname='shl-selection'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shl; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of Shl { type Rhs = Right; type Output = Output; fn shl(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} << Other {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shl/case_01.mb"),
+    );
     let wrong = err(f.run(&["analyze-project"]), "TE007");
     assert!(wrong.contains("Shl requires an owned receiver"), "{wrong}");
-    f.write("src/main.mb", "use core::ops::Shl; type Left {} type Right {} fn main() -> u32 { let result := Left {} << Right {}; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shl/case_02.mb"),
+    );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         missing.contains("no visible Shl implementation"),
@@ -3049,8 +3062,14 @@ fn user_defined_shl_rejects_wrong_rhs_and_missing_implementation() {
         "{ambiguous}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::Shl; pub type Left {} pub type Right {} pub type Output { pub value: u32 } fn main() -> u32 { let result := Left {} << Right {}; result.value }");
-    f.write("src/other.mb", "use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::Shl { type Rhs = Right; type Output = Output; fn shl(self, rhs: Right) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shl/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/shl/case_04.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible Shl implementation"),
@@ -3181,16 +3200,28 @@ fn user_defined_neg_rejects_inactive_private_and_ambiguous_implementations() {
         "project.toml",
         "[package]\nname='neg-visibility'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use other::marker; use core::ops::Neg; pub type Input {} pub type Output { pub value: i32 } fn main() -> i32 { let result := -Input {}; result.value }");
-    f.write("src/other.mb", "use self::main::Input; use self::main::Output; pub fn marker() {} pub extend Input of core::ops::Neg { type Output = Output; fn neg(self) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/neg_rejects_inactive_private_and_ambiguous_implementations/case_01.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/neg_rejects_inactive_private_and_ambiguous_implementations/case_02.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible Neg implementation"),
         "{inactive}"
     );
 
-    f.write("src/main.mb", "use other; use core::ops::Neg; pub type Input {} pub type Output { pub value: i32 } fn main() -> i32 { let result := -Input {}; result.value }");
-    f.write("src/other.mb", "use self::main::Input; use self::main::Output; pub fn marker() {} extend Input of core::ops::Neg { type Output = Output; fn neg(self) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/neg_rejects_inactive_private_and_ambiguous_implementations/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/neg_rejects_inactive_private_and_ambiguous_implementations/case_04.mb"),
+    );
     let private = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         private.contains("matching Neg implementation is private or inactive"),
@@ -3257,7 +3288,10 @@ fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
         "project.toml",
         "[package]\nname='shr-selection'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Shr; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of Shr { type Rhs = Right; type Output = Output; fn shr(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} >> Other {}; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shr/case_01.mb"),
+    );
     let wrong = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         wrong.contains(
@@ -3265,7 +3299,10 @@ fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
         ),
         "{wrong}"
     );
-    f.write("src/main.mb", "use core::ops::Shr; type Left {} type Right {} fn main() -> u32 { let result := Left {} >> Right {}; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shr/case_02.mb"),
+    );
     let missing = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         missing.contains("no visible Shr implementation"),
@@ -3282,8 +3319,14 @@ fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
         "{ambiguous}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::Shr; pub type Left {} pub type Right {} pub type Output { pub value: u32 } fn main() -> u32 { let result := Left {} >> Right {}; result.value }");
-    f.write("src/other.mb", "use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::Shr { type Rhs = Right; type Output = Output; fn shr(self, rhs: Right) -> Output { Output { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/shr/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/shr/case_04.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible Shr implementation"),
@@ -3410,12 +3453,24 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
         ambiguous.contains("ambiguous PartialOrd implementation for `<`"),
         "{ambiguous}"
     );
-    f.write("src/main.mb", "use other; use core::ops::PartialOrd; pub type Key { value: u32 } fn main() -> bool { Key { value: 1 } < Key { value: 2 } }");
-    f.write("src/other.mb", "use self::main::Key; pub fn marker() {} extend Key of core::ops::PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/ordering_borrows_receiver/case_01.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/ordering_borrows_receiver/case_02.mb"),
+    );
     let private = err(f.run(&["analyze-project"]), "TE007");
     assert!(private.contains("private or inactive"), "{private}");
-    f.write("src/main.mb", "use other::marker; use core::ops::PartialOrd; pub type Key { value: u32 } fn main() -> bool { Key { value: 1 } < Key { value: 2 } }");
-    f.write("src/other.mb", "use self::main::Key; pub fn marker() {} pub extend Key of core::ops::PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/ordering_borrows_receiver/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/ordering_borrows_receiver/case_04.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible PartialOrd implementation"),
@@ -3462,7 +3517,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
     assert_eq!(generic_artifact.stdout, b"Result: i32(12)\n");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Plain { value: u32 } fn update<T>(target: T, rhs: T::Rhs) -> T where T: AddAssign { var value := target; value += rhs; value } fn main() -> u32 { let result := update(Plain { value: 7 }, 5); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_01.mb"),
+    );
     let missing_evidence = f.run(&["analyze-project"]);
     assert!(!missing_evidence.status.success(), "{missing_evidence:?}");
     assert!(
@@ -3487,7 +3545,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     );
     assert_eq!(primitive_artifact.stdout, b"Result: i32(12)\n");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter += { return 9; 5 }; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_02.mb"),
+    );
     let early_return = f.run(&["run"]);
     assert!(early_return.status.success(), "{early_return:?}");
     assert_eq!(early_return.stdout, b"Result: u32(9)\n");
@@ -3533,7 +3594,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(field_wasm.status.success(), "{field_wasm:?}");
     assert_eq!(field_wasm.stdout, b"Result: i32(12)\n");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = bool; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter += true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_03.mb"),
+    );
     let wrong_signature = f.run(&["analyze-project"]);
     assert!(!wrong_signature.status.success(), "{wrong_signature:?}");
     assert!(
@@ -3556,7 +3620,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter += 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_04.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -3564,11 +3631,17 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter += 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_05.mb"),
+    );
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter += true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_06.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
@@ -3583,8 +3656,14 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::AddAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter += 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_07.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/add_assign_mutates_nominal_target/case_08.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -3626,7 +3705,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
     assert_eq!(generic_artifact.stdout, b"Result: i32(13)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Plain { value: u32 } fn update<T>(target: T, rhs: T::Rhs) -> T where T: SubAssign { var value := target; value -= rhs; value } fn main() -> u32 { let result := update(Plain { value: 20 }, 7); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_01.mb"),
+    );
     let missing_evidence = f.run(&["analyze-project"]);
     assert!(!missing_evidence.status.success(), "{missing_evidence:?}");
     assert!(
@@ -3642,7 +3724,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic_wrong_rhs = f.run(&["analyze-project"]);
     assert!(!generic_wrong_rhs.status.success(), "{generic_wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= { return 13; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_02.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
@@ -3678,7 +3763,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(15)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 1 }; counter -= 2; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_03.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -3686,11 +3774,17 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_04.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter -= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_05.mb"),
+    );
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
@@ -3705,8 +3799,14 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::SubAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_07.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -3714,8 +3814,14 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::SubAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} extend Counter of core::ops::SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/sub_assign_mutates_nominal_target/case_08.mb"),
+    );
     // Keep the imported module live while its implementation remains private.
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
@@ -3772,7 +3878,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(88)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= { return 13; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_01.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
@@ -3808,7 +3917,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(15)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 1 }; counter *= 2; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_02.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -3816,7 +3928,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_03.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
@@ -3844,7 +3959,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "{moved_rhs:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Plain { value: u32 } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: MulAssign { var value := initial; value *= rhs; value } fn main() -> u32 { let result := scale(Plain { value: 7 }, 6); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_04.mb"),
+    );
     let missing_generic = f.run(&["analyze-project"]);
     assert!(!missing_generic.status.success(), "{missing_generic:?}");
     assert!(
@@ -3876,7 +3994,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     );
     assert_eq!(primitive_artifact.stdout, b"Result: i32(42)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter *= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_05.mb"),
+    );
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
@@ -3891,8 +4012,14 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::MulAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_07.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -3900,8 +4027,14 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::MulAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} extend Counter of core::ops::MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/mul_assign_mutates_nominal_target/case_08.mb"),
+    );
     // Keep the imported module live while its implementation remains private.
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
@@ -3950,7 +4083,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(19)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= { return 13; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_01.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
@@ -3986,7 +4122,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(15)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 1 }; counter /= 2; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_02.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -3994,7 +4133,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_03.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
@@ -4028,7 +4170,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let generic_wrong_rhs = f.run(&["analyze-project"]);
     assert!(!generic_wrong_rhs.status.success(), "{generic_wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Plain { value: u32 } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: DivAssign { var value := initial; value /= rhs; value } fn main() -> u32 { let result := scale(Plain { value: 81 }, 3); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_04.mb"),
+    );
     let missing_evidence = f.run(&["analyze-project"]);
     assert!(!missing_evidence.status.success(), "{missing_evidence:?}");
     assert!(
@@ -4037,7 +4182,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing_evidence:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter /= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_05.mb"),
+    );
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
@@ -4052,8 +4200,14 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::DivAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_07.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -4061,8 +4215,14 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::DivAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} extend Counter of core::ops::DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/div_assign_mutates_nominal_target/case_08.mb"),
+    );
     // Keep the imported module live while its implementation remains private.
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
@@ -4119,7 +4279,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(2)\n");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= { return 13; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_01.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(13)\n");
@@ -4155,7 +4318,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(15)\n");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 1 }; counter %= 2; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_02.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -4163,18 +4329,27 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= true; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_03.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; fn scale<T>(initial: T, rhs: T::Rhs) where T: RemAssign { var value := initial; value %= rhs; } fn main() -> u32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_04.mb"),
+    );
     let generic = f.run(&["analyze-project"]);
     assert!(
         generic.status.success(),
         "generic constrained RemAssign is accepted when never called: {generic:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } } fn main() -> u32 { let counter := Counter { value: 4 }; counter %= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_05.mb"),
+    );
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
@@ -4189,8 +4364,14 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::RemAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_07.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -4198,8 +4379,14 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::RemAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= 1; counter.value }");
-    f.write("src/other.mb", "use self::main::Counter; pub fn marker() {} extend Counter of core::ops::RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_06.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/rem_assign_mutates_nominal_target/case_08.mb"),
+    );
     // Keep the imported module live while its implementation remains private.
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
@@ -4292,10 +4479,16 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
     let artifact = f.run(&["run", "partial-eq.wasm"]);
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(12)\n");
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key { value: u32 } extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { self.value == rhs.value } } fn main() -> u32 { let left := Key { value: 1 }; let right := Key { value: 1 }; let _equal := left == right; right.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_01.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key {} type Other {} extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { true } } fn main() -> bool { Key {} == Other {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_02.mb"),
+    );
     let wrong_rhs = err(f.run(&["analyze-project"]), "TE007");
     assert!(wrong_rhs.contains("PartialEq requires"), "{wrong_rhs}");
     f.write(
@@ -4307,22 +4500,34 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
         missing.contains("no visible PartialEq implementation"),
         "{missing}"
     );
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key {} extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { true } } extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { false } } fn main() -> bool { Key {} != Key {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_03.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous PartialEq implementation for `!=`"),
         "{ambiguous}"
     );
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key {} extend Key of PartialEq { type Rhs = Key; fn eq(self, rhs: Key) -> bool { true } } fn main() -> bool { Key {} == Key {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_04.mb"),
+    );
     let wrong_receiver = err(f.run(&["analyze-project"]), "ME005");
     assert!(
         wrong_receiver.contains("does not match interface"),
         "{wrong_receiver}"
     );
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key {} extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> u32 { 1 } } fn main() -> bool { Key {} == Key {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_05.mb"),
+    );
     let wrong_result = err(f.run(&["analyze-project"]), "ME005");
     assert!(wrong_result.contains("bool"), "{wrong_result}");
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key {} extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { true } } fn main() -> u32 { let lhs := Key {}; let result := lhs == { return 42; Key {} }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_06.mb"),
+    );
     let early_return = f.run(&["run"]);
     assert!(early_return.status.success(), "{early_return:?}");
     assert_eq!(early_return.stdout, b"Result: u32(42)\n");
@@ -4339,11 +4544,17 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
     assert!(order_artifact.status.success(), "{order_artifact:?}");
     assert_eq!(order_artifact.stdout, b"Result: i32(42)\n");
     f.write("src/main.mb", "use other; use core::ops::PartialEq; pub type Key {} fn main() -> bool { Key {} == Key {} }");
-    f.write("src/other.mb", "use self::main::Key; pub fn marker() {} extend Key of core::ops::PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { true } }");
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_07.mb"),
+    );
     let private = err(f.run(&["analyze-project"]), "TE007");
     assert!(private.contains("private or inactive"), "{private}");
     f.write("src/main.mb", "use other::marker; use core::ops::PartialEq; pub type Key {} fn main() -> bool { Key {} == Key {} }");
-    f.write("src/other.mb", "use self::main::Key; pub fn marker() {} pub extend Key of core::ops::PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { true } }");
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/equality_borrows_receiver/case_08.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible PartialEq implementation"),
@@ -4372,16 +4583,28 @@ fn core_add_extension_requires_direct_public_module_visibility() {
         "project.toml",
         "[package]\nname='add-visibility'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use other::marker; pub type Point { pub value: i32 } use core::ops::Add; fn main() -> i32 { let a := Point { value: 1 }; let b := Point { value: 2 }; (a + b).value }");
-    f.write("src/other.mb", "use self::main::Point; pub fn marker() {} pub extend Point of core::ops::Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { Point { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/core_add_extension_requires_direct_public_module_visibility/case_01.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/core_add_extension_requires_direct_public_module_visibility/case_02.mb"),
+    );
     let inactive = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         inactive.contains("no visible Add implementation"),
         "{inactive}"
     );
 
-    f.write("src/main.mb", "use other; pub type Point { pub value: i32 } use core::ops::Add; fn main() -> i32 { let a := Point { value: 1 }; let b := Point { value: 2 }; (a + b).value }");
-    f.write("src/other.mb", "use self::main::Point; pub fn marker() {} extend Point of core::ops::Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { Point { value: 42 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/core_add_extension_requires_direct_public_module_visibility/case_03.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/remaining/core_add_extension_requires_direct_public_module_visibility/case_04.mb"),
+    );
     let private = err(f.run(&["analyze-project"]), "TE007");
     assert!(private.contains("private or inactive"), "{private}");
 }
@@ -4598,8 +4821,8 @@ fn tuple_labels_are_occurrence_local_independently_of_function_order() {
         "[package]\nname='tuple-label-scope'\nentry='main::main'\n",
     );
     for (index, source) in [
-        "fn left(pair: (left: i32, right: i32)) -> i32 { pair.left } fn right(pair: (right: i32, left: i32)) -> i32 { pair.left } fn main() -> i32 { left((left: 40, right: 0)) + right((right: 0, left: 2)) }",
-        "fn right(pair: (right: i32, left: i32)) -> i32 { pair.left } fn left(pair: (left: i32, right: i32)) -> i32 { pair.left } fn main() -> i32 { left((left: 40, right: 0)) + right((right: 0, left: 2)) }",
+        include_str!("fixtures/cli/remaining/tuple_labels_are_occurrence_local_independently_of_function_order/case_01.mb"),
+        include_str!("fixtures/cli/remaining/tuple_labels_are_occurrence_local_independently_of_function_order/case_02.mb"),
     ]
     .into_iter()
     .enumerate()
@@ -4648,7 +4871,10 @@ fn tuple_reference_elements_are_gated_before_ir_validation() {
 #[test]
 fn tuple_nested_option_reference_is_gated_before_owner_can_escape() {
     let f = Fixture::new();
-    f.write("option-reference.mb", "fn main() -> i32 { var value := 1; let maybe: (borrow i32)? = None; let tuple := (maybe, 0); value = 2; tuple.1 }");
+    f.write(
+        "option-reference.mb",
+        include_str!("fixtures/cli/remaining/tuple_nested_option_reference_is_gated_before_owner_can_escape/case_01.mb"),
+    );
     let message = err(f.run(&["analyze", "option-reference.mb"]), "TE017");
     assert!(
         message.contains("reference type arguments require embedded-loan tracking")
@@ -4665,7 +4891,10 @@ fn tuples_preserve_order_across_internal_arguments_results_and_projections() {
         "project.toml",
         "[package]\nname='tuples'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn identity(pair: (i32, bool)) -> (i32, bool) { (pair.0, pair.1) } fn main() -> i32 { let value := identity((40, true)); if value.1 { value.0 + 2 } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/tuples_preserve_order_across_internal_arguments_results_and_projections/case_01.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
@@ -4727,7 +4956,7 @@ fn scalar_tuple_destructuring_runs_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        "fn main() -> i32 { let pair := (40, true); let (number, enabled) := pair; if enabled { number + 2 } else { 0 } }",
+        include_str!("fixtures/cli/remaining/scalar_tuple_destructuring_runs/case_01.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4805,7 +5034,10 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
 #[test]
 fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
     let f = Fixture::new();
-    f.write("move.mb", "fn forward(pair: (string, u32)) -> u32 { let (text, count) := pair; count } fn main() { let pair := (\"x\", 1 as u32); forward(pair); pair.1; }");
+    f.write(
+        "move.mb",
+        include_str!("fixtures/cli/remaining/owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs/case_01.mb"),
+    );
     let moved = err(f.run(&["ownership", "move.mb"]), "BE001");
     assert!(moved.contains("pair"), "{moved}");
     f.write("project.toml", "[package]\nname='nominal-owner-gate'\nentry='main::main'\n[export]\nforward='main::forward'\n");
@@ -4818,7 +5050,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
 
     f.write(
         "src/main.mb",
-        "pub type Box { pub text: string, pub nested: (i32, bool) } pub fn forward(value: Box) -> Box { value } fn main() {}",
+        include_str!("fixtures/cli/remaining/owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs/case_02.mb"),
     );
     let nominal_nested = err(f.run(&["build", "--lib"]), "LE900");
     // F3 admits tuple fields in the shared transport rule; an exported
@@ -4878,7 +5110,10 @@ fn labeled_tuple_initializer_reorders_written_values_to_local_alias_slots() {
         "project.toml",
         "[package]\nname='tuple-labels'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn sum(pair: (left: i32, right: i32)) -> i32 { pair.left + pair.right } fn main() -> i32 { let pair := (right: 2, left: 40); sum(pair) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/labeled_tuple_initializer_reorders_written_values_to_local_alias_slots/case_01.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
@@ -4897,8 +5132,8 @@ fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
         "[package]\nname='nested-tuple-labels'\nentry='main::main'\n",
     );
     for (index, source_text) in [
-        "fn make() -> (outer: (first: i32, second: i32), tag: i32) { (outer: (first: 40, second: 2), tag: 0) } fn consume(value: (container: (left: i32, right: i32), marker: i32)) -> i32 { value.container.left + value.container.right } fn main() -> i32 { consume(make()) }",
-        "fn consume(value: (container: (left: i32, right: i32), marker: i32)) -> i32 { value.container.left + value.container.right } fn make() -> (outer: (first: i32, second: i32), tag: i32) { (outer: (first: 40, second: 2), tag: 0) } fn main() -> i32 { consume(make()) }",
+        include_str!("fixtures/cli/remaining/nested_tuple_identity_ignores_occurrence_local_labels/case_01.mb"),
+        include_str!("fixtures/cli/remaining/nested_tuple_identity_ignores_occurrence_local_labels/case_02.mb"),
     ]
     .into_iter()
     .enumerate()
@@ -4996,7 +5231,7 @@ fn generic_nominal_structs_reject_mismatched_and_missing_arguments() {
     );
     for (source, message) in [
         (
-            "type Box<T> { value: T } fn main() -> i32 { let boxed: Box<i32> = Box<u32> { value: 1 }; boxed.value }",
+            include_str!("fixtures/cli/remaining/generic_nominal_structs_reject_mismatched_and_missing_arguments/case_01.mb"),
             "expected Box<i32>, found Box<u32>",
         ),
         (
@@ -5061,22 +5296,22 @@ fn generic_nominal_enum_constructors_reject_invalid_origins_and_payloads() {
     );
     for (source, code, message) in [
         (
-            "type Packet<const N: u32> [Data(array<u8, N>)] type Other<const N: u32> [Data(array<u8, N>)] fn main() { let packet: Packet<1> = Other::Data([1]); }",
+            include_str!("fixtures/cli/remaining/generic_nominal_enum_constructors_reject_invalid_origins_and_payloads/case_01.mb"),
             "TE009",
             "unresolved or unsupported qualified function 'Other::Data'",
         ),
         (
-            "type Packet<const N: u32> [Data(array<u8, N>)] fn main() { let packet: Packet<2> = Packet::Data([1]); }",
+            include_str!("fixtures/cli/remaining/generic_nominal_enum_constructors_reject_invalid_origins_and_payloads/case_02.mb"),
             "TE002",
             "expected array<u8, 2>, found array<u8, 1>",
         ),
         (
-            "type Packet<const N: u32> [Data(array<u8, N>)] fn main() { let packet: Packet<1> = Packet::Data(); }",
+            include_str!("fixtures/cli/remaining/generic_nominal_enum_constructors_reject_invalid_origins_and_payloads/case_03.mb"),
             "TE010",
             "variant 'Packet<1>::Data' expects 1 argument(s), found 0",
         ),
         (
-            "type Packet<const N: u32> [Data(array<u8, N>)] fn main() { let packet: Packet<1> = Packet::Missing; }",
+            include_str!("fixtures/cli/remaining/generic_nominal_enum_constructors_reject_invalid_origins_and_payloads/case_04.mb"),
             "NE004",
             "unknown variant 'Packet::Missing'",
         ),
@@ -5406,7 +5641,7 @@ fn generic_array_function_rejects_conflicting_const_arguments() {
 
     f.write(
         "src/main.mb",
-        "fn nested<T>(value: T?) -> T? { value } fn main() -> i32 { let o: i32? = Some(3); let r := nested(o); match r { Some(v) => v, None => 0 } }\n",
+        include_str!("fixtures/cli/remaining/generic_array_function_rejects_conflicting_const_arguments/case_01.mb"),
     );
     let output = f.run(&["run"]);
     assert!(output.status.success(), "{output:?}");
@@ -5442,7 +5677,7 @@ fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
 
     f.write(
         "src/main.mb",
-        "fn identity<T>(value: T) -> T { value } fn main() -> i32 { let text := \"owned\"; let returned := identity(text); returned.len() as i32 }",
+        include_str!("fixtures/cli/remaining/generic_functions_reject_conflicting_types_and_preserve_owned_moves/case_01.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -5459,7 +5694,7 @@ fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
 
     f.write(
         "src/main.mb",
-        "fn identity<T>(value: T) -> T { value } fn main() { let text := \"owned\"; let returned := identity(text); text.len(); returned.len(); }",
+        include_str!("fixtures/cli/remaining/generic_functions_reject_conflicting_types_and_preserve_owned_moves/case_02.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "BE001");
     assert!(diagnostic.contains("text"), "{diagnostic}");
@@ -5580,7 +5815,7 @@ fn bodyless_nominal_types_remain_distinct_and_unconstructable() {
     );
     f.write(
         "src/main.mb",
-        "type Token; type Empty {} fn accept(token: Token) {} fn main() { let value := Empty {}; accept(value); }",
+        include_str!("fixtures/cli/remaining/bodyless_nominal_types_remain_distinct_and_unconstructable/case_01.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "TE002");
     assert!(
@@ -5661,11 +5896,11 @@ fn inherent_extension_selection_rejects_wrong_receivers_and_ambiguity() {
     );
     for (source, message) in [
         (
-            "type Point { x: i32 } type Other { x: i32 } extend Point { fn value(borrow self) -> i32 { self.x } } fn main() -> i32 { let other := Other { x: 42 }; other.value() }",
+            include_str!("fixtures/cli/remaining/inherent_extension_selection_rejects_wrong_receivers_and_ambiguity/case_01.mb"),
             "no visible inherent method 'value' for Other",
         ),
         (
-            "type Point { x: i32 } extend Point { fn value(borrow self) -> i32 { self.x } } extend Point { fn value(borrow self) -> i32 { self.x + 1 } } fn main() -> i32 { let point := Point { x: 41 }; point.value() }",
+            include_str!("fixtures/cli/remaining/inherent_extension_selection_rejects_wrong_receivers_and_ambiguity/case_02.mb"),
             "ambiguous inherent method 'value'",
         ),
     ] {
@@ -5805,7 +6040,10 @@ fn option_some_value_roundtrips_through_match() {
         "project.toml",
         "[package]\nname='option-roundtrip'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn main() -> i32 { let present: i32? = Some(40); match present { Some(value) => value, None => 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/option_some_value_roundtrips_through_match/case_01.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(40)\n");
@@ -6238,7 +6476,7 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
     }
     f.write(
         "src/main.mb",
-        "pub type Lookalike [ Ok(i32), Err(Error) ] pub fn work() -> Lookalike { Lookalike::Ok(7) } fn main() {}",
+        include_str!("fixtures/cli/remaining/outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums/case_01.mb"),
     );
     let message = err(f.run(&["build", "--lib"]), "LE900");
     assert!(message.contains("cannot return enums"), "{message}");
@@ -6387,7 +6625,7 @@ fn interface_selection_requires_a_receiver_method_call() {
     );
     f.write(
         "src/main.mb",
-        "interface Draw { fn draw(borrow self) -> i32; }\nfn draw() -> i32 { 42 }\nfn main() -> i32 { draw() of Draw }",
+        include_str!("fixtures/cli/remaining/interface_selection_requires_a_receiver_method_call/case_01.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6779,7 +7017,10 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
         "project.toml",
         "[package]\nname='exec-stack'\nentry='main::main'\n[build]\nstack_size=65536\n",
     );
-    f.write("src/main.mb", "fn r(n: i32) -> i32 { let a := [n; 1000]; if n == 0 { 0 } else { r(n - 1) + a[0] } } fn main() -> i32 { r(100000) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/exec_parity_for_export_selection_invalid_input_and_stack_overflow/case_01.mb"),
+    );
     let build = f.run(&["build", "--output", "stack.wasm"]);
     assert!(build.status.success(), "{build:?}");
     for args in [
@@ -7121,7 +7362,7 @@ fn ownership_project_accepts_supported_imported_calls() {
     f.write("src/math.mb", "pub fn add(a: i32, b: i32) -> i32 { a + b }");
     f.write(
         "src/main.mb",
-        "use self::math::add as math_add; fn main() -> i32 { math_add(1, 2) + other_add(3, 4) + self::math::add(5, 6) }",
+        include_str!("fixtures/cli/remaining/ownership_project_accepts_supported_imported_calls/case_01.mb"),
     );
     let output = f.run(&["ownership-project"]);
     assert!(
@@ -7719,7 +7960,10 @@ fn library_build_excludes_same_module_entry_and_unrelated_bodies() {
         "project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nanswer='main::answer'\n",
     );
-    f.write("src/main.mb", "fn main() -> i32 { 99 } fn helper() -> i32 { 42 } fn unused() -> i32 { 7 } pub fn answer() -> i32 { helper() }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/remaining/library_build_excludes_same_module_entry_and_unrelated_bodies/case_01.mb"),
+    );
     let output = f.run(&["build", "--lib", "--output", "library.wasm"]);
     assert!(
         output.status.success(),

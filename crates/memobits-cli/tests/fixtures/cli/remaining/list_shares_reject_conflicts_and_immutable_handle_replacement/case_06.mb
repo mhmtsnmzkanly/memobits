@@ -1,0 +1,2 @@
+use alloc::List; fn main() { var items: List<u8> = []; var alias := items.share();
+                         let held := alias.borrow(); alias.push(1); held.len(); }

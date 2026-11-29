@@ -1,0 +1,1 @@
+pub type Box { pub text: string, pub nested: (i32, bool) } pub fn forward(value: Box) -> Box { value } fn main() {}

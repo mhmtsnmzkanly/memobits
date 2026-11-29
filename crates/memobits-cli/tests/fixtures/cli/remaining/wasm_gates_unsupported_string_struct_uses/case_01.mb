@@ -1,0 +1,2 @@
+fn make() -> string { let text := "a".concat("b"); text }
+                fn main() { let label := Label { text: { make() } }; }

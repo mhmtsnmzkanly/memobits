@@ -1,0 +1,1 @@
+use core::ops::Shl; type Left {} type Right {} type Other {} type Output { value: u32 } extend Left of Shl { type Rhs = Right; type Output = Output; fn shl(self, rhs: Right) -> Output { Output { value: 42 } } } fn main() -> u32 { let result := Left {} << Other {}; result.value }

@@ -1,0 +1,1 @@
+use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= { return 13; 0 }; 0 }

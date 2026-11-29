@@ -1,0 +1,1 @@
+use core::ops::AddAssign; type Plain { value: u32 } fn update<T>(target: T, rhs: T::Rhs) -> T where T: AddAssign { var value := target; value += rhs; value } fn main() -> u32 { let result := update(Plain { value: 7 }, 5); result.value }

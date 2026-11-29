@@ -1,0 +1,1 @@
+use self::main::Counter; pub fn marker() {} pub extend Counter of core::ops::DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } }

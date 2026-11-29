@@ -1,0 +1,1 @@
+use other::marker; use core::ops::Neg; pub type Input {} pub type Output { pub value: i32 } fn main() -> i32 { let result := -Input {}; result.value }

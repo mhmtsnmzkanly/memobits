@@ -1,0 +1,1 @@
+fn forward(pair: (string, u32)) -> u32 { let (text, count) := pair; count } fn main() { let pair := ("x", 1 as u32); forward(pair); pair.1; }

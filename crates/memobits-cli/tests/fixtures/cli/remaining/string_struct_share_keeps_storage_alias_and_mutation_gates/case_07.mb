@@ -1,0 +1,1 @@
+type Label { text: string } fn inspect(label: share Label) {} fn forward(label: share Label) { inspect(label); } fn main() {}

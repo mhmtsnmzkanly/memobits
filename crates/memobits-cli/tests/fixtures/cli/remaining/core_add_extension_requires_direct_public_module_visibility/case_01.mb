@@ -1,0 +1,1 @@
+use other::marker; pub type Point { pub value: i32 } use core::ops::Add; fn main() -> i32 { let a := Point { value: 1 }; let b := Point { value: 2 }; (a + b).value }

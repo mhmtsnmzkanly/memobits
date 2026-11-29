@@ -1,0 +1,3 @@
+use alloc::List; fn reset(view: share List<u8>) {
+                  let held := view.borrow(); view = []; held.len();
+               } fn main() {}

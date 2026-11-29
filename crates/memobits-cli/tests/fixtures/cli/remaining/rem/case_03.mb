@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::Remainder; pub fn marker() {} pub extend Left of core::ops::Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: 42 } } }
