@@ -1,4 +1,5 @@
-use super::diagnostics::{diagnostic, print_warnings, render_source_diagnostics};
+use super::diagnostics::{print_warnings, source_error};
+use super::errors::{CliError, CliResult};
 use memobits_diagnostics::Span;
 use memobits_ir::{FunctionId, Program};
 use memobits_project::Project;
@@ -40,21 +41,19 @@ pub(super) fn build_exports(
     resolution: &memobits_resolve::Resolution,
     program: &Program,
     library: bool,
-) -> Result<BTreeMap<String, FunctionId>, String> {
+) -> CliResult<BTreeMap<String, FunctionId>> {
     let mut exports = BTreeMap::new();
     if library {
         for (alias, target) in &project.manifest.export {
             let Some(function) = canonical_function_id(program, target) else {
                 if is_type_export(resolution, target) {
-                    return Err(diagnostic(
-                        6,
-                        format!("type export '{alias}' is unsupported by the Wasm backend"),
-                    ));
+                    return Err(CliError::export(format!(
+                        "type export '{alias}' is unsupported by the Wasm backend"
+                    )));
                 }
-                return Err(diagnostic(
-                    6,
-                    format!("library export '{alias}' does not identify a lowered function"),
-                ));
+                return Err(CliError::export(format!(
+                    "library export '{alias}' does not identify a lowered function"
+                )));
             };
             exports.insert(alias.clone(), function);
         }
@@ -64,12 +63,11 @@ pub(super) fn build_exports(
             .package
             .entry
             .as_deref()
-            .ok_or_else(|| diagnostic(6, "application build requires package.entry"))?;
+            .ok_or_else(|| CliError::export("application build requires package.entry"))?;
         let function = canonical_function_id(program, entry).ok_or_else(|| {
-            diagnostic(
-                6,
-                format!("application entry '{entry}' is not a lowered function"),
-            )
+            CliError::export(format!(
+                "application entry '{entry}' is not a lowered function"
+            ))
         })?;
         exports.insert("main".into(), function);
     }
@@ -83,7 +81,7 @@ pub(super) const TEST_EXPORT_PREFIX: &str = "test::";
 fn build_test_exports(
     resolution: &memobits_resolve::Resolution,
     program: &Program,
-) -> Result<BTreeMap<String, FunctionId>, String> {
+) -> CliResult<BTreeMap<String, FunctionId>> {
     let mut exports = BTreeMap::new();
     for (module, source) in &resolution.modules {
         for item in &source.syntax.items {
@@ -95,10 +93,9 @@ fn build_test_exports(
             };
             let function = canonical_function_id(program, &format!("{module}::{name}"))
                 .ok_or_else(|| {
-                    diagnostic(
-                        6,
-                        format!("test '{module}::{name}' is not a lowered function"),
-                    )
+                    CliError::export(format!(
+                        "test '{module}::{name}' is not a lowered function"
+                    ))
                 })?;
             exports.insert(format!("{TEST_EXPORT_PREFIX}{module}::{name}"), function);
         }
@@ -108,17 +105,14 @@ fn build_test_exports(
 
 /// Resolve every project module, check it with its tests, and compile the test
 /// artifact. Returns the Wasm bytes and the number of tests it exports.
-pub(super) fn compile_tests(project: &Project) -> Result<(Vec<u8>, usize), String> {
+pub(super) fn compile_tests(project: &Project) -> CliResult<(Vec<u8>, usize)> {
     let resolution = resolve(project, Target::Test);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
-        return Err(render_source_diagnostics(
-            &resolution.diagnostics,
-            &resolution,
-        ));
+        return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
     let program = memobits_analysis::lower_resolved(project, &resolution)
-        .map_err(|diagnostics| render_source_diagnostics(&diagnostics, &resolution))?;
+        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project);
     let bytes = compile_with_locations(&program, &exports, &options, &resolution, true)?;
@@ -172,13 +166,13 @@ pub(super) fn compile_with_locations(
     options: &memobits_wasm::CompileOptions,
     resolution: &memobits_resolve::Resolution,
     library: bool,
-) -> Result<Vec<u8>, String> {
+) -> CliResult<Vec<u8>> {
     let compiled = if library {
         memobits_wasm::compile_traced(program, exports, options)
     } else {
         memobits_wasm::compile_application_traced(program, exports["main"], options)
     }
-    .map_err(|diagnostics| render_source_diagnostics(&diagnostics, resolution))?;
+    .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {
         return Ok(compiled.bytes);
     }

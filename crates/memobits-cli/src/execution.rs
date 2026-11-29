@@ -1,7 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_value, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
-use super::diagnostics::{print_warnings, project_error, render_source_diagnostics, runtime_error};
+use super::diagnostics::{print_warnings, project_error, runtime_error, source_error};
 use super::errors::{CliError, CliResult};
 use super::{help, host_capabilities};
 use memobits_ir::{Primitive, Type};
@@ -145,25 +145,18 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
     let resolution = resolve(&project, Target::Application);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
-        return Err(CliError::rendered(render_source_diagnostics(
-            &resolution.diagnostics,
-            &resolution,
-        )));
+        return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program =
-        memobits_analysis::lower_resolved(&project, &resolution).map_err(|diagnostics| {
-            CliError::rendered(render_source_diagnostics(&diagnostics, &resolution))
-        })?;
-    let exports =
-        build_exports(&project, &resolution, &program, false).map_err(CliError::rendered)?;
+    let program = memobits_analysis::lower_resolved(&project, &resolution)
+        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+    let exports = build_exports(&project, &resolution, &program, false)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]
         .signature
         .result
         .as_ref();
     let options = backend_options(&project);
-    let bytes = compile_with_locations(&program, &exports, &options, &resolution, false)
-        .map_err(CliError::rendered)?;
+    let bytes = compile_with_locations(&program, &exports, &options, &resolution, false)?;
     let capabilities = host_capabilities(Some(&project));
     let value =
         memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)

@@ -1,4 +1,5 @@
 use super::diagnostics::{diagnostic, render_runtime_error};
+use memobits_diagnostics::{render_with, Diagnostic, SourceFile, SourceId};
 use memobits_runtime::RunError;
 use std::{fmt, io};
 
@@ -23,6 +24,69 @@ impl ProjectErrorKind {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct OwnedSource {
+    id: SourceId,
+    name: String,
+    text: String,
+}
+
+/// Owned diagnostic context, retained only for sources referenced by errors.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct SourceDiagnostics {
+    diagnostics: Vec<Diagnostic>,
+    sources: Vec<OwnedSource>,
+}
+
+impl SourceDiagnostics {
+    fn new<'a>(
+        diagnostics: Vec<Diagnostic>,
+        lookup: impl Fn(SourceId) -> Option<SourceFile<'a>>,
+    ) -> Self {
+        let mut sources: Vec<OwnedSource> = Vec::new();
+        for diagnostic in &diagnostics {
+            for span in diagnostic
+                .span
+                .into_iter()
+                .chain(diagnostic.labels.iter().map(|label| label.span))
+            {
+                if sources.iter().any(|source| source.id == span.source) {
+                    continue;
+                }
+                if let Some(source) = lookup(span.source) {
+                    sources.push(OwnedSource {
+                        id: source.id,
+                        name: source.name.to_owned(),
+                        text: source.text.to_owned(),
+                    });
+                }
+            }
+        }
+        Self {
+            diagnostics,
+            sources,
+        }
+    }
+
+    fn render(&self) -> String {
+        self.diagnostics
+            .iter()
+            .map(|diagnostic| {
+                render_with(diagnostic, &|id| {
+                    self.sources
+                        .iter()
+                        .find(|source| source.id == id)
+                        .map(|source| SourceFile {
+                            id: source.id,
+                            name: &source.name,
+                            text: &source.text,
+                        })
+                })
+            })
+            .collect()
+    }
+}
+
 /// CLI errors retain their meaning until the output boundary.
 /// Rendered errors temporarily bridge command modules that still return text.
 #[derive(Debug, PartialEq, Eq)]
@@ -38,6 +102,8 @@ pub(super) enum CliError {
     },
     TemporaryOutput,
     Runtime(Box<RunError>),
+    Export(String),
+    Source(SourceDiagnostics),
     Rendered(String),
 }
 
@@ -67,6 +133,17 @@ impl CliError {
         }
     }
 
+    pub(super) fn export(message: impl Into<String>) -> Self {
+        Self::Export(message.into())
+    }
+
+    pub(super) fn source_diagnostics<'a>(
+        diagnostics: Vec<Diagnostic>,
+        lookup: impl Fn(SourceId) -> Option<SourceFile<'a>>,
+    ) -> Self {
+        Self::Source(SourceDiagnostics::new(diagnostics, lookup))
+    }
+
     pub(super) fn runtime(error: RunError) -> Self {
         Self::Runtime(Box::new(error))
     }
@@ -91,6 +168,8 @@ impl fmt::Display for CliError {
                 "could not allocate a temporary build output",
             )),
             Self::Runtime(error) => f.write_str(&render_runtime_error(error)),
+            Self::Export(message) => f.write_str(&diagnostic(6, message.as_str())),
+            Self::Source(report) => f.write_str(&report.render()),
             Self::Rendered(message) => f.write_str(message),
         }
     }
@@ -255,6 +334,62 @@ mod tests {
         assert!(text.contains("src/app.mb:2:5"));
         assert!(text.contains("x + 1"));
         assert!(text.contains('^'));
+    }
+
+    #[test]
+    fn source_diagnostics_preserve_order_labels_help_and_missing_sources() {
+        use memobits_diagnostics::{Category, DiagnosticCode, Severity, Span};
+
+        let first = SourceId(1);
+        let second = SourceId(2);
+        let missing = SourceId(3);
+        let span = |source| Span {
+            source,
+            start: 0,
+            end: 1,
+        };
+        let mut diagnostic = Diagnostic::new(
+            DiagnosticCode::new(Category::Borrow, 1).unwrap(),
+            Severity::Error,
+            "conflict",
+        );
+        diagnostic.span = Some(span(first));
+        diagnostic.help = Some("change the borrow".into());
+        diagnostic = diagnostic
+            .with_label(span(second), "other declaration")
+            .with_label(span(missing), "missing source");
+        let diagnostics = vec![diagnostic.clone(), diagnostic];
+        let lookup = |id| match id {
+            SourceId(1) => Some(SourceFile {
+                id,
+                name: "first.mb",
+                text: "a",
+            }),
+            SourceId(2) => Some(SourceFile {
+                id,
+                name: "second.mb",
+                text: "b",
+            }),
+            _ => None,
+        };
+        let expected: String = diagnostics
+            .iter()
+            .map(|diagnostic| render_with(diagnostic, &lookup))
+            .collect();
+        let error = CliError::source_diagnostics(diagnostics.clone(), lookup);
+        let CliError::Source(report) = &error else {
+            panic!("expected source diagnostics");
+        };
+        assert_eq!(report.diagnostics, diagnostics);
+        assert_eq!(report.sources.len(), 2);
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(String::from(error), expected);
+    }
+
+    #[test]
+    fn export_errors_keep_pe006() {
+        let error = CliError::export("missing export");
+        assert_eq!(error.to_string(), diagnostic(6, "missing export"));
     }
 
     #[test]

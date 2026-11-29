@@ -129,7 +129,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<(String, bool)
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
     let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
-    let (bytes, _) = compile_tests(&project).map_err(CliError::rendered)?;
+    let (bytes, _) = compile_tests(&project)?;
     let capabilities = host_capabilities(Some(&project));
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }

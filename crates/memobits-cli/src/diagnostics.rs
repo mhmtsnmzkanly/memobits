@@ -54,6 +54,23 @@ pub(super) fn render_source_diagnostics(
         .collect()
 }
 
+pub(super) fn source_error(
+    diagnostics: Vec<Diagnostic>,
+    resolution: &memobits_resolve::Resolution,
+) -> CliError {
+    CliError::source_diagnostics(diagnostics, |id| {
+        resolution
+            .modules
+            .values()
+            .find(|module| module.id == id)
+            .map(|module| SourceFile {
+                id: module.id,
+                name: module.path.to_str().unwrap_or("<source>"),
+                text: &module.text,
+            })
+    })
+}
+
 pub(super) fn runtime_error(error: memobits_runtime::RunError) -> CliError {
     CliError::runtime(error)
 }
