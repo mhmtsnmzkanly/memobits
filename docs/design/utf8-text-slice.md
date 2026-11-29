@@ -149,6 +149,26 @@ allocate no heap storage and work with `[build] alloc = false`. For example,
 `"😀éx".find("é")` returns `Some(4)`. Byte positions can be passed to
 `slice` where an owned substring is needed.
 
+## Delimiter-based splitting
+
+`text.split_next(delimiter, start)` returns `(u32, u32, bool)?`.
+Start with byte offset `0`. A result of `Some((end, next, true))` gives
+field range `[start, end)` and the byte offset `next` immediately after
+the delimiter. Pass `next` to the next call. A result of
+`Some((len, len, false))` gives the final field and ends iteration.
+`None` means that `start` is outside the string or inside a UTF-8 scalar.
+
+Leading, consecutive, and trailing delimiters produce empty fields.
+For example, splitting `",x,"` at commas gives the ranges `[0, 0)`,
+`[1, 2)`, and `[3, 3)`. The empty string has one empty field. An empty
+delimiter yields the remainder as a single field. Comparisons use exact
+UTF-8 bytes and each step takes the first matching delimiter at or after
+`start`. Overlapping separators are skipped by resuming after the whole
+matched delimiter.
+
+The method borrows both strings and needs no heap allocation. Use `slice`
+on a returned range when the caller needs a separate owned string.
+
 ## Owned substring
 
 `text.slice(start, end)` takes two `u32` offsets and returns `string?`. It

@@ -33,6 +33,14 @@ test fn search_without_allocation() {
     assert(text.starts_with("éa"));
     assert(text.ends_with("abc"));
     assert(!text.ends_with("éabc"));
+    match text.split_next("abc", 0) {
+        Some(step) => {
+            assert(step.0 == 2);
+            assert(step.1 == 5);
+            assert(step.2);
+        }
+        None => assert(false),
+    }
     match text.find("abc") {
         Some(offset) => assert(offset == 2),
         None => assert(false),

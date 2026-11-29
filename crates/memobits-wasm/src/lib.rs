@@ -891,9 +891,17 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
                     count(source);
                     count(offset);
                 }
-                InstructionKind::StringSearch { source, needle, .. } => {
+                InstructionKind::StringSearch {
+                    source,
+                    needle,
+                    start,
+                    ..
+                } => {
                     count(source);
                     count(needle);
+                    if let Some(start) = start {
+                        count(start);
+                    }
                 }
                 InstructionKind::StringSlice { source, start, end } => {
                     count(source);
@@ -4615,9 +4623,13 @@ fn compile_instruction(
         InstructionKind::StringSearch {
             source,
             needle,
+            start,
             mode,
         } => {
+            const NO_MATCH: i32 = -1;
+            const INVALID_START: i32 = -2;
             let output = output.ok_or("StringSearch lacks an output")?;
+            let source_len = search_scratch;
             let needle_len = search_scratch + 1;
             let inner = search_scratch + 2;
             // The result local is the candidate byte offset. The dedicated
@@ -4628,32 +4640,59 @@ fn compile_instruction(
             body.instruction(&WasmInstruction::LocalSet(needle_len));
             emit_operand(body, function, param_count, source, layout, frame)?;
             string_descriptor::load_length(body);
-            body.instruction(&WasmInstruction::LocalSet(search_scratch));
-            body.instruction(&WasmInstruction::I32Const(0));
-            body.instruction(&WasmInstruction::LocalSet(output));
+            body.instruction(&WasmInstruction::LocalSet(source_len));
             body.instruction(&WasmInstruction::Block(BlockType::Result(ValType::I32)));
+            if *mode == StringSearchMode::SplitNext {
+                let start = start.as_ref().ok_or("split_next lacks start")?;
+                emit_operand(body, function, param_count, start, layout, frame)?;
+                body.instruction(&WasmInstruction::LocalSet(output));
+                emit_string_boundary_test(
+                    body,
+                    function,
+                    param_count,
+                    source,
+                    start,
+                    inner,
+                    layout,
+                    frame.ok_or("split_next requires frame")?,
+                )?;
+                body.instruction(&WasmInstruction::I32Eqz);
+                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                body.instruction(&WasmInstruction::I32Const(INVALID_START));
+                body.instruction(&WasmInstruction::Br(1));
+                body.instruction(&WasmInstruction::End);
+                body.instruction(&WasmInstruction::LocalGet(needle_len));
+                body.instruction(&WasmInstruction::I32Eqz);
+                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
+                body.instruction(&WasmInstruction::Br(1));
+                body.instruction(&WasmInstruction::End);
+            } else {
+                body.instruction(&WasmInstruction::I32Const(0));
+                body.instruction(&WasmInstruction::LocalSet(output));
+            }
             body.instruction(&WasmInstruction::Loop(BlockType::Empty));
             body.instruction(&WasmInstruction::LocalGet(needle_len));
-            body.instruction(&WasmInstruction::LocalGet(search_scratch));
+            body.instruction(&WasmInstruction::LocalGet(source_len));
             body.instruction(&WasmInstruction::I32GtU);
             body.instruction(&WasmInstruction::If(BlockType::Empty));
-            body.instruction(&WasmInstruction::I32Const(-1));
+            body.instruction(&WasmInstruction::I32Const(NO_MATCH));
             body.instruction(&WasmInstruction::Br(2));
             body.instruction(&WasmInstruction::End);
             if *mode == StringSearchMode::Suffix {
                 // The needle fits. Compare at the last possible byte offset.
-                body.instruction(&WasmInstruction::LocalGet(search_scratch));
+                body.instruction(&WasmInstruction::LocalGet(source_len));
                 body.instruction(&WasmInstruction::LocalGet(needle_len));
                 body.instruction(&WasmInstruction::I32Sub);
                 body.instruction(&WasmInstruction::LocalSet(output));
             } else {
                 body.instruction(&WasmInstruction::LocalGet(output));
-                body.instruction(&WasmInstruction::LocalGet(search_scratch));
+                body.instruction(&WasmInstruction::LocalGet(source_len));
                 body.instruction(&WasmInstruction::LocalGet(needle_len));
                 body.instruction(&WasmInstruction::I32Sub);
                 body.instruction(&WasmInstruction::I32GtU);
                 body.instruction(&WasmInstruction::If(BlockType::Empty));
-                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
                 body.instruction(&WasmInstruction::Br(2));
                 body.instruction(&WasmInstruction::End);
             }
@@ -4701,14 +4740,14 @@ fn compile_instruction(
             body.instruction(&WasmInstruction::LocalGet(output));
             body.instruction(&WasmInstruction::Br(2));
             body.instruction(&WasmInstruction::End);
-            if *mode == StringSearchMode::Find {
+            if matches!(mode, StringSearchMode::Find | StringSearchMode::SplitNext) {
                 body.instruction(&WasmInstruction::LocalGet(output));
                 body.instruction(&WasmInstruction::I32Const(1));
                 body.instruction(&WasmInstruction::I32Add);
                 body.instruction(&WasmInstruction::LocalSet(output));
                 body.instruction(&WasmInstruction::Br(0));
             } else {
-                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
                 body.instruction(&WasmInstruction::Br(1));
             }
             body.instruction(&WasmInstruction::End);
@@ -4726,12 +4765,78 @@ fn compile_instruction(
                 emit_store(body, Primitive::U32);
                 emit_address(body, frame, tag);
                 body.instruction(&WasmInstruction::LocalGet(output));
-                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
                 body.instruction(&WasmInstruction::I32Eq);
                 emit_store(body, Primitive::U8);
+            } else if *mode == StringSearchMode::SplitNext {
+                let frame = frame.ok_or("split_next requires a frame")?;
+                let value = instruction.output.ok_or("split_next lacks output")?;
+                let (tag, payload) = scalar_option_offsets(layout, function, value)?;
+                let Type::Enum(option_id) = function.values[value.0 as usize] else {
+                    return Err("split_next output is not optional".into());
+                };
+                let TypeDefKind::Enum { variants } = &type_definitions[option_id.0 as usize].kind
+                else {
+                    return Err("split_next option is not an enum".into());
+                };
+                let Some(Type::Struct(tuple_id)) =
+                    variants.first().and_then(|variant| variant.payload.first())
+                else {
+                    return Err("split_next payload is not a tuple".into());
+                };
+                let tuple = layout
+                    .structs
+                    .get(tuple_id.0 as usize)
+                    .ok_or("missing split_next tuple layout")?;
+                if tuple.offsets.len() != 3 {
+                    return Err("split_next tuple has wrong arity".into());
+                }
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::LocalSet(inner));
+                // A non-match describes the remaining suffix; a match describes
+                // the field before it and advances past the delimiter.
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
+                body.instruction(&WasmInstruction::I32Eq);
+                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                body.instruction(&WasmInstruction::LocalGet(source_len));
+                body.instruction(&WasmInstruction::LocalSet(output));
+                body.instruction(&WasmInstruction::End);
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::I32Const(INVALID_START));
+                body.instruction(&WasmInstruction::I32Eq);
+                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                emit_address(body, frame, tag);
+                body.instruction(&WasmInstruction::I32Const(1));
+                emit_store(body, Primitive::U8);
+                body.instruction(&WasmInstruction::Else);
+                emit_address(body, frame, payload + tuple.offsets[0]);
+                body.instruction(&WasmInstruction::LocalGet(output));
+                emit_store(body, Primitive::U32);
+                emit_address(body, frame, payload + tuple.offsets[1]);
+                body.instruction(&WasmInstruction::LocalGet(inner));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
+                body.instruction(&WasmInstruction::I32Eq);
+                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
+                body.instruction(&WasmInstruction::LocalGet(source_len));
+                body.instruction(&WasmInstruction::Else);
+                body.instruction(&WasmInstruction::LocalGet(inner));
+                body.instruction(&WasmInstruction::LocalGet(needle_len));
+                body.instruction(&WasmInstruction::I32Add);
+                body.instruction(&WasmInstruction::End);
+                emit_store(body, Primitive::U32);
+                emit_address(body, frame, payload + tuple.offsets[2]);
+                body.instruction(&WasmInstruction::LocalGet(inner));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
+                body.instruction(&WasmInstruction::I32Ne);
+                emit_store(body, Primitive::U8);
+                emit_address(body, frame, tag);
+                body.instruction(&WasmInstruction::I32Const(0));
+                emit_store(body, Primitive::U8);
+                body.instruction(&WasmInstruction::End);
             } else {
                 body.instruction(&WasmInstruction::LocalGet(output));
-                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Const(NO_MATCH));
                 body.instruction(&WasmInstruction::I32Ne);
                 body.instruction(&WasmInstruction::LocalSet(output));
             }

@@ -1722,7 +1722,8 @@ impl<'a> Builder<'a> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let search = matches!(method, "contains" | "index_of");
-            let string_search = matches!(method, "starts_with" | "ends_with" | "find");
+            let string_search =
+                matches!(method, "starts_with" | "ends_with" | "find" | "split_next");
             let string_field =
                 (matches!(base.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
                     && matches!(self.ty(base), Some(Type::String | Type::List(_))))
@@ -1735,12 +1736,21 @@ impl<'a> Builder<'a> {
             };
             let instruction = if string_search {
                 let needle = self.lower_read_receiver(&arguments[0])?;
+                let start = if method == "split_next" {
+                    let value = self.lower_expr(&arguments[1])?;
+                    let value = self.scalar(value)?;
+                    Some(read(self.owned(value)?))
+                } else {
+                    None
+                };
                 InstructionKind::StringSearch {
                     source: read(receiver),
                     needle: read(needle),
+                    start,
                     mode: match method {
                         "starts_with" => StringSearchMode::Prefix,
                         "ends_with" => StringSearchMode::Suffix,
+                        "split_next" => StringSearchMode::SplitNext,
                         _ => StringSearchMode::Find,
                     },
                 }
@@ -3599,12 +3609,14 @@ impl<'a> Builder<'a> {
                     ) {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }
-                    let mut string_receiver =
-                        if matches!(name.as_str(), "starts_with" | "ends_with" | "find") {
-                            self.ty(base)
-                        } else {
-                            None
-                        };
+                    let mut string_receiver = if matches!(
+                        name.as_str(),
+                        "starts_with" | "ends_with" | "find" | "split_next"
+                    ) {
+                        self.ty(base)
+                    } else {
+                        None
+                    };
                     while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
                         string_receiver
                     {
@@ -3612,7 +3624,10 @@ impl<'a> Builder<'a> {
                     }
                     let string_receiver = matches!(string_receiver, Some(Type::String));
                     if string_receiver
-                        && matches!(name.as_str(), "starts_with" | "ends_with" | "find")
+                        && matches!(
+                            name.as_str(),
+                            "starts_with" | "ends_with" | "find" | "split_next"
+                        )
                     {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }

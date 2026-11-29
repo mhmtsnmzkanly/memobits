@@ -4192,12 +4192,15 @@ impl Checker {
         }
         let expected = match method {
             "len" => 0,
-            "slice" => 2,
+            "slice" | "split_next" => 2,
             _ => 1,
         };
         let mut diverges = receiver == Ty::Never;
         for (index, argument) in arguments.iter().enumerate() {
-            let argument_type = if matches!(method, "concat" | "starts_with" | "ends_with" | "find")
+            let argument_type = if matches!(
+                method,
+                "concat" | "starts_with" | "ends_with" | "find" | "split_next"
+            ) && index == 0
             {
                 self.allow_array_value(argument);
                 &Ty::String
@@ -4206,7 +4209,7 @@ impl Checker {
             };
             let want = (index < expected).then_some(argument_type);
             let previous_concat = self.concat_destination;
-            if matches!(method, "starts_with" | "ends_with" | "find") {
+            if matches!(method, "starts_with" | "ends_with" | "find" | "split_next") && index == 0 {
                 self.concat_destination = Some(argument as *const Expr as usize);
             }
             let actual = read_type(self.expr(argument, want));
@@ -4233,6 +4236,23 @@ impl Checker {
                 vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
                 expression.span,
             ),
+            Ty::String if method == "split_next" => {
+                let tuple = match self.table.instantiate_tuple(
+                    vec![(None, U32), (None, U32), (None, BOOL)],
+                    expression.span,
+                ) {
+                    Ok(tuple) => tuple,
+                    Err(failure) => {
+                        self.error(failure.code, failure.span, failure.message);
+                        return Ty::Error;
+                    }
+                };
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(tuple)],
+                    expression.span,
+                )
+            }
             Ty::String if method == "concat" => Ty::String,
             Ty::String if method == "slice" => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
@@ -7741,7 +7761,10 @@ impl Checker {
                     if name == "push_str" {
                         return self.string_push_str(expr, base, arguments);
                     }
-                    if matches!(name.as_str(), "starts_with" | "ends_with" | "find") {
+                    if matches!(
+                        name.as_str(),
+                        "starts_with" | "ends_with" | "find" | "split_next"
+                    ) {
                         let local_type = match &base.kind {
                             ExprKind::Path(path) if path.len() == 1 => self
                                 .lookup(&path[0])

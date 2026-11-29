@@ -359,6 +359,7 @@ pub enum StringSearchMode {
     Prefix,
     Suffix,
     Find,
+    SplitNext,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -444,6 +445,7 @@ pub enum InstructionKind {
     StringSearch {
         source: Operand,
         needle: Operand,
+        start: Option<Operand>,
         mode: StringSearchMode,
     },
     /// Test whether a byte offset is an endpoint or starts a UTF-8 scalar.
@@ -2083,7 +2085,13 @@ fn validate_instruction(
                     push(errors, id, Some(block), "String offset must be read as u32");
                 }
             }
-            if let InstructionKind::StringSearch { needle, .. } = &instruction.kind {
+            if let InstructionKind::StringSearch {
+                needle,
+                start,
+                mode,
+                ..
+            } = &instruction.kind
+            {
                 let input = operand_type(program, function, needle, errors, id, block);
                 if !input.as_ref().is_some_and(|ty| {
                     matches!(ty, Type::String)
@@ -2095,6 +2103,27 @@ fn validate_instruction(
                         id,
                         Some(block),
                         "String search needle must be read as a String or String reference",
+                    );
+                }
+                if let Some(start) = start {
+                    if *mode != StringSearchMode::SplitNext
+                        || operand_type(program, function, start, errors, id, block)
+                            != Some(Type::Primitive(Primitive::U32))
+                        || start.mode != UseMode::Read
+                    {
+                        push(
+                            errors,
+                            id,
+                            Some(block),
+                            "String split start must be read as u32",
+                        );
+                    }
+                } else if *mode == StringSearchMode::SplitNext {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String split requires a start offset",
                     );
                 }
             }
@@ -2172,6 +2201,32 @@ fn validate_instruction(
                     ..
                 } => {
                     matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(|ty| ty.is_scalar_option("u32?", Primitive::U32)))
+                }
+                InstructionKind::StringSearch {
+                    mode: StringSearchMode::SplitNext,
+                    ..
+                } => {
+                    let tuple_option = |ty: &TypeDef| {
+                        let TypeDefKind::Enum { variants } = &ty.kind else {
+                            return false;
+                        };
+                        let [some, none] = variants.as_slice() else {
+                            return false;
+                        };
+                        let [Type::Struct(tuple_id)] = some.payload.as_slice() else {
+                            return false;
+                        };
+                        matches!(ty.entry_outcome, None | Some(EntryOutcome::Option))
+                            && none.payload.is_empty()
+                            && program.types.get(tuple_id.0 as usize).is_some_and(|tuple| {
+                                matches!(&tuple.kind, TypeDefKind::Struct { fields }
+                                    if matches!(fields.as_slice(), [a, b, c]
+                                        if a.ty == Type::Primitive(Primitive::U32)
+                                            && b.ty == Type::Primitive(Primitive::U32)
+                                            && c.ty == Type::Primitive(Primitive::Bool)))
+                            })
+                    };
+                    matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(tuple_option))
                 }
                 InstructionKind::StringScalarRead { width, .. } => {
                     out == Some(&Type::Primitive(if *width {
@@ -4498,9 +4553,17 @@ fn validate_operand_escapes(
                     report(block_id, source, false, false);
                     report(block_id, offset, false, false);
                 }
-                InstructionKind::StringSearch { source, needle, .. } => {
+                InstructionKind::StringSearch {
+                    source,
+                    needle,
+                    start,
+                    ..
+                } => {
                     report(block_id, source, false, false);
                     report(block_id, needle, false, false);
+                    if let Some(start) = start {
+                        report(block_id, start, false, false);
+                    }
                 }
                 InstructionKind::StringSlice { source, start, end } => {
                     report(block_id, source, false, false);
