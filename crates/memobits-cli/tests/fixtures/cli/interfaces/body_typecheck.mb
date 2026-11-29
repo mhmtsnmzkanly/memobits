@@ -1,0 +1,4 @@
+type Point { x: i32 }
+interface Draw { fn draw(borrow self) -> i32; }
+extend Point of Draw { fn draw(borrow self) -> i32 { true } }
+fn main() -> i32 { 0 }

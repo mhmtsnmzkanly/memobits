@@ -6253,7 +6253,7 @@ fn explicit_interface_selector_resolves_a_unique_candidate() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface Draw { fn draw(borrow self) -> i32; }\nextend Point of Draw { fn draw(borrow self) -> i32 { self.x } }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }\n",
+        include_str!("fixtures/cli/interfaces/unique.mb"),
     );
     let analysis = f.run(&["analyze-project"]);
     assert!(analysis.status.success(), "{analysis:?}");
@@ -6276,7 +6276,7 @@ fn explicit_interface_selection_reports_all_ambiguous_candidates() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface Draw { fn draw(borrow self) -> i32; }\nextend Point of Draw { fn draw(borrow self) -> i32 { 1 } }\nextend Point of Draw { fn draw(borrow self) -> i32 { 2 } }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }\n",
+        include_str!("fixtures/cli/interfaces/ambiguous.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6297,15 +6297,15 @@ fn imported_extensions_from_two_modules_are_ambiguous() {
     );
     f.write(
         "src/main.mb",
-        "use left; use right; pub type Point { pub x: i32 }\npub interface Draw { fn draw(borrow self) -> i32; }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }",
+        include_str!("fixtures/cli/interfaces/two_imports/main.mb"),
     );
     f.write(
         "src/left.mb",
-        "use self::main::{Point, Draw}; pub extend Point of Draw { fn draw(borrow self) -> i32 { 1 } }",
+        include_str!("fixtures/cli/interfaces/two_imports/left.mb"),
     );
     f.write(
         "src/right.mb",
-        "use self::main::{Point, Draw}; pub extend Point of Draw { fn draw(borrow self) -> i32 { 2 } }",
+        include_str!("fixtures/cli/interfaces/two_imports/right.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6325,11 +6325,11 @@ fn explicit_interface_selection_reports_private_imported_extension() {
     );
     f.write(
         "src/main.mb",
-        "use graphics; pub type Point { pub x: i32 }\npub interface Draw { fn draw(borrow self) -> i32; }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }",
+        include_str!("fixtures/cli/interfaces/private/main.mb"),
     );
     f.write(
         "src/graphics.mb",
-        "use self::main::Point; use self::main::Draw; extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }",
+        include_str!("fixtures/cli/interfaces/private/graphics.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6347,7 +6347,7 @@ fn explicit_interface_selection_reports_missing_implementation() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface Draw { fn draw(borrow self) -> i32; }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }",
+        include_str!("fixtures/cli/interfaces/missing.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6365,11 +6365,11 @@ fn symbol_import_loads_but_does_not_activate_an_extension() {
     );
     f.write(
         "src/main.mb",
-        "use self::graphics::ping; pub type Point { pub x: i32 }\npub interface Draw { fn draw(borrow self) -> i32; }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }",
+        include_str!("fixtures/cli/interfaces/symbol_import/main.mb"),
     );
     f.write(
         "src/graphics.mb",
-        "use self::main::{Point, Draw}; pub fn ping() -> i32 { 0 } pub extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }",
+        include_str!("fixtures/cli/interfaces/symbol_import/graphics.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -6405,7 +6405,7 @@ fn extension_method_bodies_are_typechecked() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface Draw { fn draw(borrow self) -> i32; }\nextend Point of Draw { fn draw(borrow self) -> i32 { true } }\nfn main() -> i32 { 0 }",
+        include_str!("fixtures/cli/interfaces/body_typecheck.mb"),
     );
     let diagnostic = err(f.run(&["analyze-project"]), "TE");
     assert!(diagnostic.contains("expected i32"), "{diagnostic}");
@@ -6420,7 +6420,7 @@ fn selected_extension_calls_preserve_receiver_access_modes() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface BorrowValue { fn value(borrow self) -> i32; }\ninterface ShareValue { fn value(share self) -> i32; }\ninterface TakeValue { fn value(self) -> i32; }\nextend Point of BorrowValue { fn value(borrow self) -> i32 { self.x } }\nextend Point of ShareValue { fn value(share self) -> i32 { self.x } }\nextend Point of TakeValue { fn value(self) -> i32 { self.x } }\nfn main() -> i32 { var point := Point { x: 42 }; point.value() of BorrowValue + point.value() of ShareValue + point.value() of TakeValue }",
+        include_str!("fixtures/cli/interfaces/receiver_modes.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6441,7 +6441,7 @@ fn borrowed_extension_receiver_remains_live_through_later_arguments() {
     );
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\ninterface Check { fn check(borrow self, value: i32) -> i32; }\nextend Point of Check { fn check(borrow self, value: i32) -> i32 { self.x + value } }\nfn consume(point: Point) -> i32 { point.x }\nfn main() -> i32 { var point := Point { x: 42 }; point.check(consume(point)) of Check }",
+        include_str!("fixtures/cli/interfaces/receiver_loan.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE");
     assert!(
@@ -6485,11 +6485,11 @@ fn directly_imported_public_extension_runs_from_another_module() {
     );
     f.write(
         "src/main.mb",
-        "use graphics; pub type Point { pub x: i32 }\npub interface Draw { fn draw(borrow self) -> i32; }\nfn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }",
+        include_str!("fixtures/cli/interfaces/public_import/main.mb"),
     );
     f.write(
         "src/graphics.mb",
-        "use self::main::{Point, Draw}; pub extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }",
+        include_str!("fixtures/cli/interfaces/public_import/graphics.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

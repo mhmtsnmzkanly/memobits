@@ -1,0 +1,8 @@
+type Point { x: i32 }
+interface BorrowValue { fn value(borrow self) -> i32; }
+interface ShareValue { fn value(share self) -> i32; }
+interface TakeValue { fn value(self) -> i32; }
+extend Point of BorrowValue { fn value(borrow self) -> i32 { self.x } }
+extend Point of ShareValue { fn value(share self) -> i32 { self.x } }
+extend Point of TakeValue { fn value(self) -> i32 { self.x } }
+fn main() -> i32 { var point := Point { x: 42 }; point.value() of BorrowValue + point.value() of ShareValue + point.value() of TakeValue }

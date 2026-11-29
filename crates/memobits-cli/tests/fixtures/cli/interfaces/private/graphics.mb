@@ -1,0 +1,1 @@
+use self::main::Point; use self::main::Draw; extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }
