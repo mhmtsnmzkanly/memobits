@@ -1,0 +1,6 @@
+fn make(text: string) -> string ! Error { Ok(text) }
+fn main() -> u32 {
+    let result := make("a".concat("b"));
+    let items := [result];
+    match items[0] { Ok(text) => text.len(), Err(error) => error.code }
+}

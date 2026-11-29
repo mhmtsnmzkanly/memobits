@@ -1,0 +1,7 @@
+type Box { text: string ! Error, n: u32 }
+fn main() -> u32 {
+    let text := "a".concat("b");
+    let result: string ! Error = Ok(text);
+    let boxed := Box { text: result, n: 1 };
+    boxed.n
+}

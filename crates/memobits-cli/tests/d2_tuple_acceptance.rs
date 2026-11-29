@@ -81,15 +81,7 @@ impl Drop for Fixture {
 fn tuple_label_and_ordinal_address_the_same_storage_in_source_and_wasm() {
     let f = Fixture::new();
     f.project(
-        r#"
-        fn main() -> i32 {
-            var pair := (left: 1, right: 2);
-            let before := pair.left + pair.1;
-            pair.0 = 30;
-            pair.right = 12;
-            before * 100 + pair.left + pair.1
-        }
-        "#,
+        include_str!("fixtures/d2_tuple_acceptance/label_ordinal_storage.mb"),
         "",
     );
     // before = 1 + 2 = 3; after writes through ordinal 0 and label `right`,
@@ -101,16 +93,7 @@ fn tuple_label_and_ordinal_address_the_same_storage_in_source_and_wasm() {
 fn labeled_tuple_initializers_evaluate_in_written_order_in_source_and_wasm() {
     let f = Fixture::new();
     f.project(
-        r#"
-        fn take(pair: (left: i32, right: i32)) -> i32 {
-            pair.left * 10 + pair.right
-        }
-        fn main() -> i32 {
-            var order: i32 = 0;
-            let result := take((right: { order += 1; order }, left: { order += 1; order }));
-            result + order * 100
-        }
-        "#,
+        include_str!("fixtures/d2_tuple_acceptance/initializer_order.mb"),
         "",
     );
     // `right` is written first and evaluates to 1, `left` second and gets 2,
