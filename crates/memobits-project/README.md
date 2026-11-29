@@ -5,6 +5,9 @@ executing, or compiling source files. The default manifest is `project.toml`;
 `Project::load` accepts another manifest path (relative to its directory argument,
 or absolute). Relative source paths resolve against the selected manifest.
 
+The [host profile manifest design](../../docs/design/host-profiles.md) describes
+the next schema. The examples below use the schema accepted by the current CLI.
+
 ```toml
 [package]
 name = "example"

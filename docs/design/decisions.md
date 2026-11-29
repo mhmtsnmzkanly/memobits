@@ -10,6 +10,10 @@ remain proposals.
 
 ## Project and build
 
+The [host profile manifest design](host-profiles.md) records the next schema
+for per-host entry points, interfaces, and artifact settings. The rules below
+describe the existing schema where their field locations differ.
+
 - The project is a Rust workspace with crates under `crates/`; implementation
   begins with project discovery/configuration and diagnostics.
 - The default manifest is `project.toml`. `--project PATH` selects another
