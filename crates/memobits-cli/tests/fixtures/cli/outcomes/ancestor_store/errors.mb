@@ -1,0 +1,9 @@
+pub type Base: Error { pub stage: u8 }
+         pub type Leaf: Base { pub line: u16 }
+         pub type Failure = i32 ! Leaf;
+         fn reset(e: share Error) { e = Error { code: 17 }; }
+         pub fn replace(e: share Base) {
+             e = Base { code: 11, stage: 3 };
+             reset(e.share());
+         }
+         pub fn report(e: Leaf) -> Failure { Err(e) }

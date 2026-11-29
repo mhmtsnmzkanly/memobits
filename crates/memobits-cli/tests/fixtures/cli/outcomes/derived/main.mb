@@ -1,0 +1,17 @@
+use model::ParseError;
+         use model::Work;
+         use model::wrap;
+         fn inspect(work: Work) -> u32 {
+             match work {
+                 Ok(Some(read)) => match read { Err(e) => e.code + 10 * e.stage + 100 * e.line, Ok(n) => n },
+                 Err(e) => e.code,
+                 Ok(None) => 0
+             }
+         }
+         fn main() -> i32 {
+             var err := ParseError { line: 3, code: 1, stage: 2 };
+             origin::bump(err.share());
+             let n := origin::code(err.borrow());
+             let failed: Work = Err(ParseError { stage: 9, code: 7, line: 8 });
+             if n == 5 && inspect(wrap(err)) + inspect(failed) == 332 { 332 } else { 0 }
+         }

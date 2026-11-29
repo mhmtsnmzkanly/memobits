@@ -1,0 +1,1 @@
+pub type Point { pub x: i32 } extend { pub fn doubled(borrow self) -> i32 { self.x * 2 } }

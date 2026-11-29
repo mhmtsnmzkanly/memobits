@@ -1,0 +1,10 @@
+
+        type Point { x: i32 }
+        extend {
+            fn doubled(borrow self) -> i32 { self.x + self.x }
+        }
+        fn main() -> i32 {
+            let point := Point { x: 21 };
+            point.doubled()
+        }
+    

@@ -1,0 +1,21 @@
+use model::Maybe;
+         use model::Read as R;
+         use model::Work;
+         use model::bump;
+         use model::fail;
+         use model::zero as nothing;
+         fn read(value: Work) -> u32 {
+             match value {
+                 Work::Ok(Some(r)) => match r { Ok(n) => n, R::Err(e) => e.code },
+                 Work::Ok(None) => nothing(),
+                 Err(e) => e.code
+             }
+         }
+         fn main() -> i32 {
+             var count: u32 = 0;
+             let value := Work::Ok(Some(Ok(bump(count.share()))));
+             let failure: Work = Err(fail(count.share()));
+             let miss := model::Work::Ok(None);
+             let optional := match Maybe::Some(7) { Maybe::Some(n) => n, Maybe::None => 0 };
+             if optional + read(value) + read(failure) + read(miss) + count * 10 == 30 { 30 } else { 0 }
+         }

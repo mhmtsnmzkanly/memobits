@@ -5559,7 +5559,7 @@ fn postfix_optional_type_runs_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        "fn main() -> i32 { let present: i32? = Some(40); let absent: i32? = None; (match present { Some(value) => value, None => 0 }) + (match absent { Some(_) => 0, None => 2 }) }",
+        include_str!("fixtures/cli/optional/postfix.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5615,16 +5615,7 @@ fn inherent_extension_methods_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Point { x: i32 }
-        extend {
-            fn doubled(borrow self) -> i32 { self.x + self.x }
-        }
-        fn main() -> i32 {
-            let point := Point { x: 21 };
-            point.doubled()
-        }
-    "#,
+        include_str!("fixtures/cli/inherent/methods.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5645,11 +5636,11 @@ fn directly_imported_public_inherent_extension_runs_from_source_and_wasm() {
     );
     f.write(
         "src/geometry.mb",
-        "pub type Point { pub x: i32 } extend { pub fn doubled(borrow self) -> i32 { self.x * 2 } }",
+        include_str!("fixtures/cli/inherent/imported/geometry.mb"),
     );
     f.write(
         "src/main.mb",
-        "use geometry; fn main() -> i32 { let point := geometry::Point { x: 21 }; point.doubled() }",
+        include_str!("fixtures/cli/inherent/imported/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5770,18 +5761,7 @@ fn postfix_optional_some_evaluates_its_payload_once_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Counter { calls: u32 }
-        fn payload(counter: share Counter) -> i32 {
-            counter.calls += 1;
-            40
-        }
-        fn main() -> i32 {
-            var counter := Counter { calls: 0 };
-            let value: i32? = Some(payload(counter.share()));
-            (match value { Some(number) => number, None => 0 }) + counter.calls as i32 + 1
-        }
-    "#,
+        include_str!("fixtures/cli/optional/payload_once.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -5903,21 +5883,11 @@ fn inferred_options_execute_payload_once_in_source_and_artifact() {
     );
     f.write(
         "src/helper.mb",
-        "pub fn bump(n: share i32) -> i32 { n += 1; n }",
+        include_str!("fixtures/cli/optional/inferred/helper.mb"),
     );
     f.write(
         "src/main.mb",
-        "use helper::bump;
-        fn main() -> i32 {
-            var count := 0;
-            let value := Some(Some(bump(count.share())));
-            let empty: i32? = None;
-            let result := match value {
-                Some(inner) => match inner { Some(n) => n, None => 0 },
-                None => 0
-            };
-            result + count * 10 + match empty { Some(n) => n, None => 0 }
-        }",
+        include_str!("fixtures/cli/optional/inferred/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{:?}", source);
@@ -5959,37 +5929,11 @@ fn owned_outcomes_execute_once_through_imported_aliases_in_source_and_artifact()
     );
     f.write(
         "src/model.mb",
-        "pub type Maybe = u32?;
-         pub type Failure = Error;
-         pub type Read = u32 ! Failure;
-         pub type Work = Read ?! Failure;
-         pub fn bump(n: share u32) -> u32 { n += 1; n }
-         pub fn fail(n: share u32) -> Failure { Error { code: bump(n) } }
-         pub fn zero() -> u32 { 0 }",
+        include_str!("fixtures/cli/outcomes/aliases/model.mb"),
     );
     f.write(
         "src/main.mb",
-        "use model::Maybe;
-         use model::Read as R;
-         use model::Work;
-         use model::bump;
-         use model::fail;
-         use model::zero as nothing;
-         fn read(value: Work) -> u32 {
-             match value {
-                 Work::Ok(Some(r)) => match r { Ok(n) => n, R::Err(e) => e.code },
-                 Work::Ok(None) => nothing(),
-                 Err(e) => e.code
-             }
-         }
-         fn main() -> i32 {
-             var count: u32 = 0;
-             let value := Work::Ok(Some(Ok(bump(count.share()))));
-             let failure: Work = Err(fail(count.share()));
-             let miss := model::Work::Ok(None);
-             let optional := match Maybe::Some(7) { Maybe::Some(n) => n, Maybe::None => 0 };
-             if optional + read(value) + read(failure) + read(miss) + count * 10 == 30 { 30 } else { 0 }
-         }",
+        include_str!("fixtures/cli/outcomes/aliases/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6035,38 +5979,15 @@ fn derived_errors_execute_across_modules_in_source_and_artifact() {
     );
     f.write(
         "src/origin.mb",
-        "pub type Base: Error { pub stage: u32 }
-         pub type Parent = Base;
-         pub fn bump(e: share Parent) { e.code += 4; }
-         pub fn code(e: borrow Error) -> u32 { e.code }",
+        include_str!("fixtures/cli/outcomes/derived/origin.mb"),
     );
     f.write(
         "src/model.mb",
-        "use origin::Parent as Ancestor;
-         pub type ParseError: Ancestor { pub line: u32 }
-         pub type Read = u32 ! ParseError;
-         pub type Work = Read ?! ParseError;
-         pub fn wrap(e: ParseError) -> Work { Ok(Some(Err(e))) }",
+        include_str!("fixtures/cli/outcomes/derived/model.mb"),
     );
     f.write(
         "src/main.mb",
-        "use model::ParseError;
-         use model::Work;
-         use model::wrap;
-         fn inspect(work: Work) -> u32 {
-             match work {
-                 Ok(Some(read)) => match read { Err(e) => e.code + 10 * e.stage + 100 * e.line, Ok(n) => n },
-                 Err(e) => e.code,
-                 Ok(None) => 0
-             }
-         }
-         fn main() -> i32 {
-             var err := ParseError { line: 3, code: 1, stage: 2 };
-             origin::bump(err.share());
-             let n := origin::code(err.borrow());
-             let failed: Work = Err(ParseError { stage: 9, code: 7, line: 8 });
-             if n == 5 && inspect(wrap(err)) + inspect(failed) == 332 { 332 } else { 0 }
-         }",
+        include_str!("fixtures/cli/outcomes/derived/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6089,29 +6010,15 @@ fn inherited_private_fields_keep_their_declaring_module() {
     );
     f.write(
         "src/origin.mb",
-        "use model::Leaf;
-         pub type Base: Error { secret: u32 }
-         pub fn make() -> Leaf {
-             var value := Leaf { code: 2, secret: 3, line: 5 };
-             value.secret += 1;
-             value
-         }
-         pub fn read(value: Leaf) -> u32 {
-             let Leaf { code, secret, line } := value;
-             code + secret + line
-         }",
+        include_str!("fixtures/cli/outcomes/private_fields/origin.mb"),
     );
     f.write(
         "src/model.mb",
-        "use origin::Base;
-         pub type Mid: Base {}
-         pub type Leaf: Mid { pub line: u32 }",
+        include_str!("fixtures/cli/outcomes/private_fields/model.mb"),
     );
     f.write(
         "src/main.mb",
-        "use origin::make;
-         use origin::read;
-         fn main() -> u32 { read(make()) }",
+        include_str!("fixtures/cli/outcomes/private_fields/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6246,31 +6153,11 @@ fn whole_ancestor_share_stores_keep_the_leaf_identity_and_fields() {
     );
     f.write(
         "src/errors.mb",
-        "pub type Base: Error { pub stage: u8 }
-         pub type Leaf: Base { pub line: u16 }
-         pub type Failure = i32 ! Leaf;
-         fn reset(e: share Error) { e = Error { code: 17 }; }
-         pub fn replace(e: share Base) {
-             e = Base { code: 11, stage: 3 };
-             reset(e.share());
-         }
-         pub fn report(e: Leaf) -> Failure { Err(e) }",
+        include_str!("fixtures/cli/outcomes/ancestor_store/errors.mb"),
     );
     f.write(
         "src/main.mb",
-        "use errors::Leaf;
-         use errors::Failure;
-         type Cell { leaf: Leaf }
-         fn main() -> Failure {
-             var cell := Cell { leaf: Leaf { code: 1, stage: 2, line: 500 } };
-             errors::replace(cell.leaf.share());
-             let Cell { leaf } := cell;
-             if leaf.line == 500 && leaf.stage == 3 {
-                 errors::report(leaf)
-             } else {
-                 Ok(0)
-             }
-         }",
+        include_str!("fixtures/cli/outcomes/ancestor_store/main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -6295,12 +6182,7 @@ fn outcome_entry_traps_keep_runtime_diagnostics() {
     );
     f.write(
         "src/main.mb",
-        "fn divide(n: i32) -> i32 { 1 / n }
-         fn consume(text: string, value: i32) -> i32 { value }
-         fn main() -> i32 ! Error {
-             let text := \"a\".concat(\"b\");
-             Ok(consume(text, divide(0)))
-         }",
+        include_str!("fixtures/cli/outcomes/entry_trap.mb"),
     );
     let source = err(f.run(&["run"]), "RE007");
     assert!(
@@ -6321,10 +6203,7 @@ fn outcome_entry_stack_overflow_is_a_trap() {
     );
     f.write(
         "src/main.mb",
-        "fn dive(n: i32) -> i32 ! Error {
-             if n == 0 { Ok(1) } else { dive(n - 1) }
-         }
-         fn main() -> i32 ! Error { dive(10000) }",
+        include_str!("fixtures/cli/outcomes/stack_overflow.mb"),
     );
     let source = err(f.run(&["run"]), "RE008");
     let build = f.run(&["build", "--output", "entry.wasm"]);

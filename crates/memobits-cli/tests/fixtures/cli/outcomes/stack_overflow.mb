@@ -1,0 +1,4 @@
+fn dive(n: i32) -> i32 ! Error {
+             if n == 0 { Ok(1) } else { dive(n - 1) }
+         }
+         fn main() -> i32 ! Error { dive(10000) }
