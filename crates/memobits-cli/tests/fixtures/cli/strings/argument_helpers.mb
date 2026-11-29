@@ -1,0 +1,10 @@
+
+        pub fn consume(early: bool, value: string) -> u32 {
+            if early { return value.len(); }
+            let moved := value;
+            moved.len()
+        }
+        pub fn forward(early: bool, value: string) -> u32 {
+            consume(early, value)
+        }
+    

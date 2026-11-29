@@ -1,0 +1,31 @@
+
+        fn use_owner(value: string) -> u32 { value.len() }
+        fn add(value: borrow string) -> string {
+            let result := value.concat("😀");
+            result
+        }
+        fn check(move_first: bool) -> bool {
+            var text := "é";
+            text = text.concat("!");
+            text = text.concat("x");
+            text = text;
+            var new_text := add(text.borrow());
+            if move_first { use_owner(text); }
+            text = new_text;
+            new_text = "ok";
+            if text.len() != 8 || new_text.len() != 2 { return false; }
+            text = add(text.borrow());
+            let suffix_ok := match text.scalar_at(8) {
+                Some(value) => value == 128_512, None => false
+            };
+            text = "done";
+            suffix_ok && text.len() == 4
+        }
+        fn early() -> u32 {
+            var text := "é".concat("!");
+            text = text.concat({ return use_owner_before_exit(text.borrow()); "unreachable" });
+            text.len()
+        }
+        fn use_owner_before_exit(value: borrow string) -> u32 { value.len() }
+        fn main() -> bool ! Error { Ok(check(true) && check(false) && early() == 3) }
+        

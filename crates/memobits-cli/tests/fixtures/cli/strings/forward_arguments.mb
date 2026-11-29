@@ -1,0 +1,10 @@
+
+        use self::text::forward;
+        fn literal_echo(value: string, extra: u32) -> string { value }
+        fn main() -> u32 ! Error {
+            let first := "é".concat("!");
+            let second := "a".concat("😀");
+            let echoed := literal_echo("ok", 0);
+            Ok(forward(true, first) + forward(false, second) + forward(false, echoed))
+        }
+    

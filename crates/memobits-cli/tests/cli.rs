@@ -16,30 +16,7 @@ fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn byte_is(s: borrow string, offset: u32, expected: u8) -> bool {
-            match s.byte_at(offset) { Some(byte) => byte == expected, None => false }
-        }
-        fn doubled(input: borrow string, descend: bool) -> bool {
-            let joined := input.concat(input);
-            if descend && !doubled(joined.borrow(), false) { return false; }
-            // The callee's released region can be reused while joined is live.
-            let joined_again := joined.concat("");
-            joined.len() == input.len() * 2
-                && byte_is(joined.borrow(), input.len(), 195)
-                && byte_is(joined_again.borrow(), joined_again.len() - 1, 169)
-        }
-        fn main() -> bool ! Error {
-            let text := "".concat("é");
-            let pair := text.concat("😀");
-            Ok(doubled(text.borrow(), true)
-                && byte_is(text.borrow(), 1, 169)
-                && pair.len() == 6
-                && byte_is(pair.borrow(), 1, 169)
-                && byte_is(pair.borrow(), 2, 240)
-                && byte_is(pair.borrow(), 5, 128))
-        }
-    "#,
+        include_str!("fixtures/cli/strings/concat_aliases.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -121,27 +98,7 @@ fn string_push_str_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn append(text: share string, suffix: borrow string) {
-            text.push_str(suffix)
-        }
-        fn early(text: share string, stop: bool) {
-            text.push_str({ if stop { return; } "wrong" });
-        }
-        fn main() -> bool ! Error {
-            let suffix := "😀".concat("!");
-            let view := suffix.borrow();
-            var text := "";
-            text.push_str("é");
-            text.push_str("");
-            append(text.share(), view);
-            early(text.share(), true);
-            let scalar := match text.scalar_at(2) {
-                Some(value) => value == 128_512, None => false
-            };
-            Ok(text.len() == 7 && scalar && view.len() == 5)
-        }
-    "#,
+        include_str!("fixtures/cli/strings/push_str.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -198,26 +155,7 @@ fn share_string_replacement_preserves_caller_owned_storage() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn extend(text: share string, early: bool) {
-            text = text.concat({ if early { return; } "😀" });
-        }
-        fn read_exclusive(text: share string) -> u32 { text.len() }
-        fn clear(text: share string) { text = "ok"; }
-        fn into_len(text: string) -> u32 { text.len() }
-        fn main() -> bool ! Error {
-            var text := "é";
-            extend(text.share(), false);
-            extend(text.share(), true);
-            if read_exclusive(text.share()) != 6 { return Ok(false); }
-            let last := match text.scalar_at(2) {
-                Some(value) => value == 128_512, None => false
-            };
-            var other := "".concat("!");
-            clear(other.share());
-            Ok(last && other.len() == 2 && into_len(text) == 6)
-        }
-    "#,
+        include_str!("fixtures/cli/strings/share_replacement.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -279,37 +217,7 @@ fn heap_string_replacement_preserves_rhs_reads_and_handles_mixed_moves() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn use_owner(value: string) -> u32 { value.len() }
-        fn add(value: borrow string) -> string {
-            let result := value.concat("😀");
-            result
-        }
-        fn check(move_first: bool) -> bool {
-            var text := "é";
-            text = text.concat("!");
-            text = text.concat("x");
-            text = text;
-            var new_text := add(text.borrow());
-            if move_first { use_owner(text); }
-            text = new_text;
-            new_text = "ok";
-            if text.len() != 8 || new_text.len() != 2 { return false; }
-            text = add(text.borrow());
-            let suffix_ok := match text.scalar_at(8) {
-                Some(value) => value == 128_512, None => false
-            };
-            text = "done";
-            suffix_ok && text.len() == 4
-        }
-        fn early() -> u32 {
-            var text := "é".concat("!");
-            text = text.concat({ return use_owner_before_exit(text.borrow()); "unreachable" });
-            text.len()
-        }
-        fn use_owner_before_exit(value: borrow string) -> u32 { value.len() }
-        fn main() -> bool ! Error { Ok(check(true) && check(false) && early() == 3) }
-        "#,
+        include_str!("fixtures/cli/strings/rhs_replacement.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -330,23 +238,7 @@ fn multiple_heap_arguments_keep_order_and_can_return_an_owner() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn select(first: string, order: i32, second: string, last: i32) -> string {
-            if first.len() == 3 && order == 1 && last == 2 { return second; }
-            first
-        }
-        fn main() -> u32 ! Error {
-            let first := "é".concat("!");
-            let second := "a".concat("😀");
-            var order := 0;
-            let selected := select(first, { order = 1; order }, second, {
-                let scratch := "x".concat("y");
-                if scratch.len() == 2 { order += 1; }
-                order
-            });
-            Ok(selected.len())
-        }
-        "#,
+        include_str!("fixtures/cli/strings/argument_order.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -367,36 +259,11 @@ fn heap_returns_chain_through_immutable_locals_and_preserve_static_paths() {
     );
     f.write(
         "src/text.mb",
-        r#"
-        pub fn choose(early: bool) -> string {
-            let joined := "é".concat("😀");
-            if early { return joined; }
-            "ok"
-        }
-        fn identity(owned: string) -> string { owned }
-        pub fn forward(early: bool) -> string {
-            let owned := choose(early);
-            let forwarded := identity(owned);
-            forwarded
-        }
-    "#,
+        include_str!("fixtures/cli/strings/return_helpers.mb"),
     );
     f.write(
         "src/main.mb",
-        r#"
-        use self::text::forward;
-        fn byte_is(s: borrow string, index: u32, expected: u8) -> bool {
-            match s.byte_at(index) { Some(byte) => byte == expected, None => false }
-        }
-        fn main() -> bool ! Error {
-            let first := forward(true);
-            let literal := forward(false);
-            let another := "a".concat("b");
-            Ok(first.len() == 6 && byte_is(first.borrow(), 5, 128)
-                && literal.len() == 2 && byte_is(literal.borrow(), 0, 111)
-                && byte_is(another.borrow(), 0, 97))
-        }
-    "#,
+        include_str!("fixtures/cli/strings/return_chain.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -417,26 +284,7 @@ fn discarded_heap_results_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make(text: string, early: bool) -> string {
-            if early { return text; }
-            let result := text.concat("!");
-            result
-        }
-        fn early_concat() -> bool {
-            let first := "é".concat("!");
-            first.concat({ return first.len() == 3; "unreachable" });
-            false
-        }
-        fn main() -> bool ! Error {
-            let first := "é".concat("!");
-            make(first, true);
-            "x".concat("😀");
-            let second := "a".concat("b");
-            make(second, { return Ok(early_concat()); false });
-            Ok(false)
-        }
-        "#,
+        include_str!("fixtures/cli/strings/discarded_results.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -457,17 +305,7 @@ fn discarded_heap_call_preserves_trap_diagnostics() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make(text: string, divisor: i32) -> string {
-            let quotient := 1 / divisor;
-            if quotient == 0 { return "zero"; }
-            text
-        }
-        fn main() {
-            let text := "é".concat("!");
-            make(text, 0);
-        }
-        "#,
+        include_str!("fixtures/cli/strings/discarded_trap.mb"),
     );
     let source = err(f.run(&["run"]), "RE007");
     assert!(source.contains("division by zero"), "{source}");
@@ -485,40 +323,7 @@ fn immediate_heap_string_reads_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make() -> string {
-            let text := "é".concat("😀");
-            text
-        }
-        fn byte_is(value: u8?, expected: u8) -> bool {
-            match value { Some(byte) => byte == expected, None => false }
-        }
-        fn scalar_is(value: u32?, expected: u32) -> bool {
-            match value { Some(scalar) => scalar == expected, None => false }
-        }
-        fn early() -> bool {
-            make().byte_at({ return true; 0 });
-            false
-        }
-        fn order() -> bool {
-            var step := 0;
-            let result := "é".concat({ step = 1; "😀" }).scalar_at({
-                if step != 1 { return false; }
-                step = 2;
-                2
-            });
-            scalar_is(result, 128_512) && step == 2
-        }
-        fn main() -> bool ! Error {
-            Ok("é".concat("😀").len() == 6 && make().len() == 6
-                && byte_is("é".concat("😀").byte_at(1), 169)
-                && byte_is(make().byte_at(5), 128)
-                && "é".concat("😀").is_char_boundary(2) && !make().is_char_boundary(1)
-                && scalar_is("é".concat("😀").scalar_at(0), 233)
-                && scalar_is(make().scalar_at(2), 128_512)
-                && early() && order())
-        }
-        "#,
+        include_str!("fixtures/cli/strings/immediate_reads.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -539,29 +344,7 @@ fn temporary_string_borrows_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make() -> string {
-            let result := "a".concat("😀");
-            result
-        }
-        fn inspect(first: borrow string, second: borrow string, order: i32) -> bool {
-            first.len() == 3 && second.len() == 5 && order == 2
-        }
-        fn early() -> bool {
-            let unused := "unused";
-            inspect(make().borrow(), { return true; unused.borrow() }, 0)
-        }
-        fn main() -> bool ! Error {
-            var order := 0;
-            let read := inspect("é".concat({ order = 1; "!" }).borrow(),
-                make().borrow(), {
-                    if order != 1 { return Ok(false); }
-                    order = 2;
-                    order
-                });
-            Ok(read && early())
-        }
-        "#,
+        include_str!("fixtures/cli/strings/temporary_borrows.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -612,33 +395,7 @@ fn temporary_owned_string_arguments_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make(ordered: bool) -> string {
-            let text := "a".concat("😀");
-            if ordered { return text; }
-            "wrong order"
-        }
-        fn select(first: string, view: borrow string, second: string, last: i32) -> string {
-            if first.len() == 3 && view.len() == 2 && last == 2 { return second; }
-            first
-        }
-        fn early() -> bool {
-            select(make(true), "v".concat("w").borrow(), "a".concat("b"), {
-                return true;
-                0
-            });
-            false
-        }
-        fn main() -> bool ! Error {
-            var order := 0;
-            let result := select("é".concat({ order = 1; "!" }),
-                "v".concat("w").borrow(), make(order == 1), {
-                    order += 1;
-                    order
-                });
-            Ok(result.len() == 5 && order == 2 && early())
-        }
-        "#,
+        include_str!("fixtures/cli/strings/temporary_owned_arguments.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -681,29 +438,11 @@ fn owned_heap_arguments_forward_and_leave_literal_only_calls_available() {
     );
     f.write(
         "src/text.mb",
-        r#"
-        pub fn consume(early: bool, value: string) -> u32 {
-            if early { return value.len(); }
-            let moved := value;
-            moved.len()
-        }
-        pub fn forward(early: bool, value: string) -> u32 {
-            consume(early, value)
-        }
-    "#,
+        include_str!("fixtures/cli/strings/argument_helpers.mb"),
     );
     f.write(
         "src/main.mb",
-        r#"
-        use self::text::forward;
-        fn literal_echo(value: string, extra: u32) -> string { value }
-        fn main() -> u32 ! Error {
-            let first := "é".concat("!");
-            let second := "a".concat("😀");
-            let echoed := literal_echo("ok", 0);
-            Ok(forward(true, first) + forward(false, second) + forward(false, echoed))
-        }
-    "#,
+        include_str!("fixtures/cli/strings/forward_arguments.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -724,26 +463,7 @@ fn concat_moves_across_nested_scopes_release_once_on_either_branch() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn first_is(value: borrow string, expected: u8) -> bool {
-            match value.byte_at(0) { Some(byte) => byte == expected, None => false }
-        }
-        fn check(move_inward: bool) -> bool {
-            let joined := "a".concat("b");
-            let size := if move_inward {
-                let inner := joined;
-                { let moved := inner; moved.len() }
-            } else {
-                joined.len()
-            };
-            let first := "x".concat("y");
-            let second := "m".concat("n");
-            size == 2 && first_is(first.borrow(), 120) && first_is(second.borrow(), 109)
-        }
-        fn main() -> bool ! Error {
-            Ok(check(true) && check(false) && check(true))
-        }
-    "#,
+        include_str!("fixtures/cli/strings/nested_scope_moves.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -760,11 +480,7 @@ fn concat_move_on_one_branch_invalidates_the_original_at_the_join() {
     let f = Fixture::new();
     f.write(
         "text.mb",
-        r#"fn main(flag: bool) -> u32 {
-        let joined := "é".concat("😀");
-        if flag { let moved := joined; moved.len(); }
-        joined.len()
-    }"#,
+        include_str!("fixtures/cli/strings/branch_join_move.mb"),
     );
     let diagnostic = err(f.run(&["ownership", "text.mb"]), "BE001");
     assert!(diagnostic.contains("on some paths"), "{diagnostic}");
@@ -779,22 +495,7 @@ fn string_scope_exits_preserve_values_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn choose(outer: string, early: bool) -> string {
-            var step := 0;
-            loop {
-                let outer := "é";
-                if early { return outer; }
-                step += 1;
-                if step == 1 { continue; }
-                break;
-            }
-            { let moved := outer; moved }
-        }
-        fn main() -> u32 ! Error {
-            Ok(choose("outer", true).len() + choose("outer", false).len())
-        }
-    "#,
+        include_str!("fixtures/cli/strings/scope_exits.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

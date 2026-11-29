@@ -1,0 +1,2 @@
+# Preserve the original LF bytes when include_str! embeds source fixtures.
+*.mb text eol=lf
