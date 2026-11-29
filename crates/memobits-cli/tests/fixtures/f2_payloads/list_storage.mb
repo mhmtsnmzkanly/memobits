@@ -1,0 +1,42 @@
+use alloc::List;
+type S { l: List<i32>, n: i32 }
+type T { a: S, names: List<string> }
+fn ml(n: i32) -> List<i32> {
+    var l: List<i32> = [];
+    var i := 0;
+    loop { if i == n { break; } l.push(i); i += 1; }
+    l
+}
+fn mks(n: i32) -> S { S { l: ml(n), n: n } }
+fn word() -> string { let s := "ab".concat("cd"); s }
+fn count(s: S) -> i32 { s.l.len() as i32 + s.n }
+fn main() -> i32 {
+    var t := 0;
+    var s := mks(3);
+    s.l.push(10);
+    s.l.push(11);
+    t += s.l.len() as i32;
+    let old := replace(s.l, ml(2));
+    t += old.len() as i32 + s.l.len() as i32;
+    var a: array<List<i32>, 2> = [ml(1), ml(4)];
+    swap(a[0], a[1]);
+    a[0].push(1);
+    t += a[0].len() as i32 + a[1].len() as i32;
+    a[1] = ml(7);
+    t += a[1].len() as i32;
+    var tup := (ml(2), 9);
+    tup.0.push(1);
+    t += tup.0.len() as i32 + tup.1;
+    var names: List<string> = [];
+    names.push(word());
+    names.push(word());
+    let nest := T { a: mks(2), names: names };
+    t += nest.a.l.len() as i32 + nest.names.len() as i32 + nest.names[0].len() as i32;
+    var c := 0;
+    loop x in s.l { c += x as i32; }
+    t += c;
+    t += count(mks(4));
+    s.l[0] = 50;
+    t += s.l[0] as i32;
+    t
+}

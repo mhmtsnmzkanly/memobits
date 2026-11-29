@@ -198,44 +198,7 @@ fn run_capped(source: &str) -> (Fixture, Output) {
 /// `Ok(Some(heap))`, `Ok(list)`, a struct literal inside `Ok(..)` / `Some(..)`
 /// / a user variant, `Some(list)`, an enum with a List payload and a heap
 /// `Ok(x)` inside `if` branches. Hand-computed total 53.
-const PAYLOADS: &str = r#"use alloc::List;
-type Label { text: string }
-type Pair { name: string, n: i32 }
-type E [ Many(List<i32>), Named(Pair), Nothing ]
-fn g() -> string { let s := "ab".concat("cd"); s }
-fn gl() -> Label { Label { text: g() } }
-fn ml(n: i32) -> List<i32> {
-    var l: List<i32> = [];
-    var i := 0;
-    loop { if i == n { break; } l.push(i); i += 1; }
-    l
-}
-fn a1() -> (Label?) ! Error { Ok(Some(gl())) }
-fn a2() -> List<i32> ! Error { Ok(ml(3)) }
-fn a3() -> Label ! Error { Ok(Label { text: g() }) }
-fn a4() -> List<i32>? { Some(ml(5)) }
-fn a5(k: i32) -> E {
-    if k == 0 { E::Many(ml(7)) } else if k == 1 { E::Named(Pair { name: g(), n: 9 }) } else { E::Nothing }
-}
-fn a6(c: bool) -> Label ! Error { if c { Ok(gl()) } else { Err(Error { code: 5 }) } }
-fn a7() -> Pair? { Some(Pair { name: g(), n: 2 }) }
-fn a8() -> (List<i32>?) ! Error { Ok(Some(ml(2))) }
-fn main() -> i32 {
-    var t := 0;
-    t += match a1() { Ok(Some(l)) => l.text.len() as i32, Ok(None) => 100, Err(_) => 101 };
-    t += match a2() { Ok(l) => l.len() as i32, Err(_) => 100 };
-    t += match a3() { Ok(l) => l.text.len() as i32, Err(_) => 100 };
-    t += match a4() { Some(l) => l.len() as i32, None => 100 };
-    t += match a5(0) { E::Many(l) => l.len() as i32, E::Named(p) => 100, E::Nothing => 101 };
-    t += match a5(1) { E::Many(l) => 100, E::Named(p) => p.name.len() as i32 + p.n, E::Nothing => 101 };
-    t += match a5(2) { E::Many(l) => 100, E::Named(p) => 101, E::Nothing => 0 };
-    t += match a6(true) { Ok(l) => l.text.len() as i32, Err(e) => 100 };
-    t += match a6(false) { Ok(l) => 100, Err(e) => e.code as i32 };
-    t += match a7() { Some(p) => p.name.len() as i32 + p.n, None => 100 };
-    t += match a8() { Ok(Some(l)) => l.len() as i32, Ok(None) => 100, Err(_) => 101 };
-    t
-}
-"#;
+const PAYLOADS: &str = include_str!("fixtures/f2_payloads/payloads.mb");
 
 #[test]
 fn heap_payloads_compose_inside_results_options_and_variants() {
@@ -244,48 +207,7 @@ fn heap_payloads_compose_inside_results_options_and_variants() {
 
 /// `string ! E` call results beyond the immediate consuming match, plus
 /// literal patterns on the `Ok` payload. Hand-computed total 268.
-const STRING_RESULTS: &str = r#"use alloc::List;
-type H { r: string ! Error, n: i32 }
-fn g() -> string { let s := "ab".concat("cd"); s }
-fn f(n: i32) -> string ! Error { if n > 0 { Ok(g()) } else { Err(Error { code: 3 }) } }
-fn eat(r: string ! Error) -> i32 { match r { Ok(s) => s.len() as i32, Err(e) => 100 + e.code as i32 } }
-fn pass(n: i32) -> string ! Error { f(n) }
-fn pass2(n: i32) -> string ! Error { let r := f(n); r }
-fn fwd(n: i32) -> string ! Error {
-    let s := try f(n) else e { return Err(e); };
-    let t := s.concat("!");
-    Ok(t)
-}
-fn lit(n: i32) -> i32 { match f(n) { Ok("abcd") => 1, Ok(_) => 2, Err(_) => 3 } }
-fn lit_or(n: i32) -> i32 { match f(n) { Ok("zz" | "abcd") => 4, Ok(_) => 5, Err(e) => e.code as i32 } }
-fn main() -> i32 {
-    var t := 0;
-    t += eat(f(1));
-    t += eat(f(0));
-    t += eat(pass(1));
-    t += eat(pass2(1));
-    t += eat(fwd(1));
-    t += eat(fwd(0));
-    let r := f(1);
-    t += eat(r);
-    let h := H { r: f(1), n: 2 };
-    t += match h.r { Ok(s) => s.len() as i32 + h.n, Err(_) => 100 };
-    let tup := (f(1), 5);
-    t += match tup { (Ok(s), n) => s.len() as i32 + n, (Err(_), _) => 100 };
-    var xs: List<string ! Error> = [];
-    xs.push(f(1));
-    xs.push(f(0));
-    t += match xs[0] { Ok(s) => s.len() as i32, Err(_) => 100 };
-    t += match xs[1] { Ok(_) => 100, Err(e) => e.code as i32 };
-    let arr := [f(1), f(0)];
-    t += match arr[0] { Ok(s) => s.len() as i32, Err(_) => 100 };
-    let o: (string ! Error)? = Some(f(1));
-    t += match o { Some(Ok(s)) => s.len() as i32, Some(Err(_)) => 100, None => 101 };
-    t += lit(1) + lit(0);
-    t += lit_or(1) + lit_or(0);
-    t
-}
-"#;
+const STRING_RESULTS: &str = include_str!("fixtures/f2_payloads/string_results.mb");
 
 #[test]
 fn string_results_work_beyond_the_immediate_match_with_literal_patterns() {
@@ -293,41 +215,7 @@ fn string_results_work_beyond_the_immediate_match_with_literal_patterns() {
 }
 
 /// List call results in every value position. Hand-computed total 39.
-const LIST_RESULTS: &str = r#"use alloc::List;
-type S { l: List<i32>, n: i32 }
-fn ml(n: i32) -> List<i32> {
-    var l: List<i32> = [];
-    var i := 0;
-    loop { if i == n { break; } l.push(i); i += 1; }
-    l
-}
-fn t1() -> List<i32> { ml(3) }
-fn t2(c: bool) -> List<i32> { if c { return ml(4); } t1() }
-fn eat(l: List<i32>) -> i32 { l.len() as i32 }
-fn main() -> i32 {
-    var t := 0;
-    let a := t2(true);
-    let b := t2(false);
-    t += a.len() as i32 + b.len() as i32;
-    t += eat(t1());
-    t += ml(5).len() as i32;
-    var outer: List<List<i32>> = [];
-    outer.push(ml(2));
-    outer.push(t1());
-    t += outer[1].len() as i32 + outer.len() as i32;
-    var l := ml(1);
-    l = t2(true);
-    t += l.len() as i32;
-    let s := S { l: ml(6), n: 1 };
-    t += s.l.len() as i32 + s.n;
-    let tup := (ml(2), t1());
-    t += tup.0.len() as i32 + tup.1.len() as i32;
-    let arr: array<List<i32>, 2> = [ml(1), t1()];
-    t += arr[1].len() as i32;
-    ml(9);
-    t
-}
-"#;
+const LIST_RESULTS: &str = include_str!("fixtures/f2_payloads/list_results.mb");
 
 #[test]
 fn list_call_results_work_in_every_value_position() {
@@ -336,49 +224,7 @@ fn list_call_results_work_in_every_value_position() {
 
 /// Lists in struct fields, tuples and arrays: construction, element and field
 /// places, `replace`, `swap`, nested owners, iteration. Total 104.
-const LIST_STORAGE: &str = r#"use alloc::List;
-type S { l: List<i32>, n: i32 }
-type T { a: S, names: List<string> }
-fn ml(n: i32) -> List<i32> {
-    var l: List<i32> = [];
-    var i := 0;
-    loop { if i == n { break; } l.push(i); i += 1; }
-    l
-}
-fn mks(n: i32) -> S { S { l: ml(n), n: n } }
-fn word() -> string { let s := "ab".concat("cd"); s }
-fn count(s: S) -> i32 { s.l.len() as i32 + s.n }
-fn main() -> i32 {
-    var t := 0;
-    var s := mks(3);
-    s.l.push(10);
-    s.l.push(11);
-    t += s.l.len() as i32;
-    let old := replace(s.l, ml(2));
-    t += old.len() as i32 + s.l.len() as i32;
-    var a: array<List<i32>, 2> = [ml(1), ml(4)];
-    swap(a[0], a[1]);
-    a[0].push(1);
-    t += a[0].len() as i32 + a[1].len() as i32;
-    a[1] = ml(7);
-    t += a[1].len() as i32;
-    var tup := (ml(2), 9);
-    tup.0.push(1);
-    t += tup.0.len() as i32 + tup.1;
-    var names: List<string> = [];
-    names.push(word());
-    names.push(word());
-    let nest := T { a: mks(2), names: names };
-    t += nest.a.l.len() as i32 + nest.names.len() as i32 + nest.names[0].len() as i32;
-    var c := 0;
-    loop x in s.l { c += x as i32; }
-    t += c;
-    t += count(mks(4));
-    s.l[0] = 50;
-    t += s.l[0] as i32;
-    t
-}
-"#;
+const LIST_STORAGE: &str = include_str!("fixtures/f2_payloads/list_storage.mb");
 
 #[test]
 fn lists_live_in_struct_fields_tuples_and_arrays() {
@@ -387,26 +233,7 @@ fn lists_live_in_struct_fields_tuples_and_arrays() {
 
 /// Tuples that hold String-owning enums: built from a call, moved into a call,
 /// returned, kept in arrays, matched in place and by value. Total 40.
-const TUPLE_ENUMS: &str = r#"type Kind [ Word(string), Num(i32) ]
-fn g() -> string { let s := "ab".concat("cd"); s }
-fn gk() -> Kind { Kind::Word(g()) }
-fn ret() -> (Kind, i32) { (gk(), 7) }
-fn take(t: (Kind, i32)) -> i32 { match t { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), m) => n + m } }
-fn main() -> i32 {
-    var t := 0;
-    let a := (gk(), 1);
-    t += match a { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
-    t += match ret() { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
-    let k := gk();
-    let b := (k, 2);
-    t += take(b);
-    t += take((Kind::Num(3), 4));
-    let arr := [(gk(), 1), (Kind::Num(3), 2)];
-    t += match arr[0] { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
-    t += match arr[1] { (Kind::Word(_), _) => 100, (Kind::Num(n), m) => n * m };
-    t
-}
-"#;
+const TUPLE_ENUMS: &str = include_str!("fixtures/f2_payloads/tuple_enums.mb");
 
 #[test]
 fn tuples_hold_string_owning_enums() {
@@ -414,20 +241,7 @@ fn tuples_hold_string_owning_enums() {
 }
 
 /// A variant that mixes String and other payloads, with the String unbound.
-const MIXED_VARIANTS: &str = r#"type K [ Two(string, string), One(string, i32), Zero ]
-fn g() -> string { let s := "ab".concat("cd"); s }
-fn mkk(n: i32) -> K {
-    if n == 0 { K::Zero } else if n == 1 { K::One(g(), 5) } else { K::Two(g(), g()) }
-}
-fn main() -> i32 {
-    let a := match mkk(2) { K::Two(_, b) => b.len() as i32, K::One(_, n) => n, K::Zero => 0 };
-    let b := match mkk(2) { K::Two(a, _) => a.len() as i32, _ => 0 };
-    let c := match mkk(1) { K::One(s, _) => s.len() as i32, _ => 0 };
-    let d := match mkk(2) { K::Two(_, _) => 1, _ => 0 };
-    let e := match mkk(1) { K::One(_, n) => n, _ => 0 };
-    a * 10000 + b * 1000 + c * 100 + d * 10 + e
-}
-"#;
+const MIXED_VARIANTS: &str = include_str!("fixtures/f2_payloads/mixed_variants.mb");
 
 #[test]
 fn unbound_string_payloads_in_mixed_variants_are_released() {
@@ -664,37 +478,7 @@ fn storage_compositions_release_exactly_under_the_cap() {
 /// Guards of owned matches see Strings inside String-owning tuples that sit in
 /// enum payloads (and bind the whole tuple), literals test inside them, and a
 /// failed guard leaves the owner for the later arms. Total 11275 + 13 + 12.
-const GUARDS: &str = r#"type P [ Pair((string, i32)), Nope ]
-type Lb { s: string, n: i32 }
-type Q [ Box(Lb), Empty ]
-fn g() -> string { let s := "ab".concat("cd"); s }
-fn mk2() -> P { P::Pair((g(), 3)) }
-fn main() -> i32 {
-    let a := match mk2() {
-        P::Pair((s, n)) if s.len() > 9 => n,
-        P::Pair((s, n)) if n > 5 => 7,
-        P::Pair(("abcd", n)) if n == 3 => 11,
-        P::Pair(_) => 0,
-        P::Nope => 9,
-    };
-    let b := match (mk2(), 4) {
-        (P::Pair((s, n)), m) if m > 5 => 1,
-        (P::Pair((s, n)), m) if s.len() == 4 && n == m - 1 => 2,
-        (_, _) => 3,
-    };
-    let q := Q::Box(Lb { s: g(), n: 5 });
-    let c := match q {
-        Q::Box(b) if b.n > 9 => 1,
-        Q::Box(b) if b.s.len() == 4 => b.n + 20,
-        Q::Box(_) => 3,
-        Q::Empty => 4,
-    };
-    let d := match mk2() { P::Pair(t) if t.1 > 2 => 50, P::Pair(_) => 0, P::Nope => 9 };
-    let e := match mk2() { P::Pair(("abcd", n)) => n + 10, P::Pair(_) => 0, P::Nope => 9 };
-    let f := match mk2() { P::Pair(("zzzz", n)) => 1, P::Pair((_, n)) => n + 9, P::Nope => 9 };
-    a * 1000 + b * 100 + c + d + e + f
-}
-"#;
+const GUARDS: &str = include_str!("fixtures/f2_payloads/guards.mb");
 
 #[test]
 fn guards_and_literals_see_strings_inside_tuples_in_payloads() {
