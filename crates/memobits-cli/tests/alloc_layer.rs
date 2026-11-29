@@ -121,9 +121,7 @@ fn list_without_an_import_is_an_unknown_type_with_a_note() {
         LIST_BODY.to_owned(),
         // `use alloc::List;` of another symbol or the module path alone is not enough.
         format!("use alloc;\n{LIST_BODY}"),
-        LIST_BODY
-            .replace("List<u8>", "alloc::List<u8>")
-            .replacen("fn main", "fn main", 1),
+        LIST_BODY.replace("List<u8>", "alloc::List<u8>"),
     ] {
         let project = Fixture::new("", &source);
         for command in ["check", "build", "run"] {

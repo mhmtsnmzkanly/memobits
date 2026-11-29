@@ -30,3 +30,24 @@ The first Windows run (46203075879) failed five tests in the cli integration bin
 6. Run targeted integration tests for each migration, Fast CI for each small commit, and Full CI at architectural checkpoints. Release CI is required for final validation; record known baseline failures separately. Defer path normalization to its own branch after modernization.
 
 Do not add dependencies or empty abstraction modules just to match a proposed directory tree. Keep implementation and documentation in English.
+
+## WP-02q.18 — architectural checkpoint
+
+Verified on 2026-11-29 at 262d41106c119cfdbd05465272ec3aef6e4533a4.
+
+- Test migration: 761 tracked .mb fixtures, 74 Rust test files; the original cli.rs is now a 62-line module registry with 19 test modules and one support module. The 302 test declarations and 574 include references were audited at 23d07d5. Feature gates mean fewer tests execute in each configuration.
+- Full CI run 46219727919 passed all nine validation stages on Linux, Windows and macOS. Fast CI run 46219724260 passed. Windows baseline failures were resolved with test-only diagnostic path comparisons, LF checkout attributes for .mb sources and an 8 MiB native stack reservation for the MSVC mb executable. Displayed diagnostic paths and guest Wasm stack settings were not changed.
+- Production architecture remains largely at the baseline: main.rs (1,441 lines excluding terminal newline) and the existing component modules. The command dispatcher, hand-written argument parsing, compilation, formatting, error rendering and output remain coupled. No clap migration, typed CLI error model, structured output or completion support has been implemented.
+- Shared helpers inside cli_cases/support.rs serve the cli test target only. Other integration targets still maintain independent fixtures; tests/common does not exist. Large operator and component test modules remain, but further fixture splitting is lower priority than production architecture.
+- Full CI Clippy succeeded with non-fatal CLI test warnings: redundant replacement, unused constant, excessive float precision, single-element loops and manual divisibility checks. Remove only demonstrably redundant code in this checkpoint; avoid changing numeric test intent or minimum toolchain requirements without review.
+- PR #3 remains open and includes the unmerged CI baseline PR #2. Do not merge while the parallel feature branch is being developed without coordinating integration. Release CI has not been verified. A successful Full CI is not evidence that the whole original modernization plan is complete.
+
+### Remaining implementation sequence
+
+1. WP-03a: extract the fmt command and its outcome into a focused module, preserving stdout/stderr and help behavior.
+2. WP-03b: separate test command, run/exec and project/standalone command orchestration in small, independently validated moves.
+3. WP-03c: consolidate shared parsing and add compatibility tests for duplicate/missing flags, command-specific help, exit codes and OS-native paths. Evaluate clap migration against those tests before introducing dependencies.
+4. WP-04: extract typed errors and structured reports; introduce opt-in presentation features only with explicit compatibility coverage.
+5. WP-05: consolidate duplicated test helpers incrementally, run Full and Release CI, and coordinate final integration.
+
+Keep CLI production changes and test changes in separate small commits where practical. No new output format or dependency is authorized by this audit alone.

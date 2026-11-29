@@ -111,7 +111,6 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
 }
 
 const ITERATIONS: u32 = 4_096;
-const TEXT_BYTES: usize = 1_024;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
