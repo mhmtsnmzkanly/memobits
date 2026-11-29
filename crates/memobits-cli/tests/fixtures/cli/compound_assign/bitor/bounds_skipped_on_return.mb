@@ -1,0 +1,1 @@
+use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitOrAssign { type Rhs = Mask; fn bitor_assign(share self, rhs: Mask) { self.value |= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] |= { index = 0; Mask { value: 1 } }; 0 }

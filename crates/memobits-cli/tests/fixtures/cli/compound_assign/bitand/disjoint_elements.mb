@@ -1,0 +1,1 @@
+use core::ops::BitAndAssign; type Bits { value: u32 } extend Bits of BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } } fn rhs(item: share Bits) -> u32 { item.value = 5; 7 } fn main() -> u32 { var items := [Bits { value: 15 }, Bits { value: 9 }]; items[0] &= rhs(items[1].share()); items[0].value + items[1].value }

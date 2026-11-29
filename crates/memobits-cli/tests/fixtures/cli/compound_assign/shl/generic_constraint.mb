@@ -1,0 +1,1 @@
+use core::ops::ShlAssign; fn update<T>(target: T, rhs: T::Rhs) where T: ShlAssign { var value := target; value <<= rhs; } fn main() -> u32 { 0 }

@@ -1,0 +1,1 @@
+use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: ShrAssign { var value := target; value >>= rhs; value } fn main() -> u32 { let result := update(Flags { value: 64 }, 3); result.value }

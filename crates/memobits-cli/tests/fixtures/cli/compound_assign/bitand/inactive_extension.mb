@@ -1,0 +1,1 @@
+use other::marker; use core::ops::BitAndAssign; pub type Bits { value: u32 } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= 1; bits.value }

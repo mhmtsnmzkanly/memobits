@@ -8810,7 +8810,10 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='bitand-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } type Wrapper { item: Bits } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var bits := Bits { value: 15 }; let m1 := Mask { value: 6 }; bits &= m1; var wrapper := Wrapper { item: Bits { value: 11 } }; let m2 := Mask { value: 3 }; wrapper.item &= m2; var calls: u32 = 0; var items := [Bits { value: 13 }]; let m3 := Mask { value: 5 }; items[index(calls.share())] &= m3; if calls == 1 { bits.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/local_field_index.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(14)\n");
@@ -8838,10 +8841,16 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         assert_eq!(artifact.stdout, format!("Result: i32({value})\n").as_bytes());
     }
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/overlapping_loan.mb"),
+    );
     // The owner loan survives the RHS, but checked element-address formation is
     // delayed until the RHS completes, so an early return skips bounds checking.
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn main() -> u32 { var items := [Bits { value: 1 }]; var index: u32 = 0; index += 1; items[index] &= { return 24; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/bounds_skipped_on_return.mb"),
+    );
     let out_of_bounds = f.run(&["run"]);
     assert!(out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert_eq!(out_of_bounds.stdout, b"Result: u32(24)\n");
@@ -8871,7 +8880,10 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         assert_eq!(artifact.stdout, b"Result: i32(25)\n");
     }
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/overlapping_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -8879,7 +8891,10 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } extend Bits of BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } } fn rhs(item: share Bits) -> u32 { item.value = 5; 7 } fn main() -> u32 { var items := [Bits { value: 15 }, Bits { value: 9 }]; items[0] &= rhs(items[1].share()); items[0].value + items[1].value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/disjoint_elements.mb"),
+    );
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(12)\n");
@@ -8889,7 +8904,10 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(disjoint_artifact.status.success(), "{disjoint_artifact:?}");
     assert_eq!(disjoint_artifact.stdout, b"Result: i32(12)\n");
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= Mask { value: 1 }; bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/missing_implementation.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -8897,8 +8915,14 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitAndAssign; pub type Bits { value: u32 } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= 1; bits.value }");
-    f.write("src/other.mb", "use self::main::Bits; pub fn marker() {} pub extend Bits of core::ops::BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/inactive_extension_module.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -8907,16 +8931,28 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitAndAssign; pub type Bits { value: u32 } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= 1; bits.value }");
-    f.write("src/other.mb", "use self::main::Bits; pub fn marker() {} extend Bits of core::ops::BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/private_extension_module.mb"),
+    );
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } extend Bits of BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= true; bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/malformed_implementation.mb"),
+    );
     let malformed = f.run(&["analyze-project"]);
     assert!(!malformed.status.success(), "{malformed:?}");
 
-    f.write("src/main.mb", "use core::ops::BitAndAssign; fn mask<T>(initial: T, rhs: T::Rhs) where T: BitAndAssign { var value := initial; value &= rhs; } fn main() -> u32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitand/generic_constraint.mb"),
+    );
     let generic = f.run(&["analyze-project"]);
     assert!(
         generic.status.success(),
@@ -8947,7 +8983,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='bitor-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } type Boxed { item: Flags } extend Flags of BitOrAssign { type Rhs = Mask; fn bitor_assign(share self, rhs: Mask) { self.value |= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var flags := Flags { value: 8 }; let m1 := Mask { value: 3 }; flags |= m1; var boxed := Boxed { item: Flags { value: 4 } }; let m2 := Mask { value: 1 }; boxed.item |= m2; var calls: u32 = 0; var items := [Flags { value: 16 }]; let m3 := Mask { value: 2 }; items[index(calls.share())] |= m3; if calls == 1 { flags.value + boxed.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/local_field_index.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(34)\n");
@@ -8957,7 +8996,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(34)\n");
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitOrAssign { type Rhs = Mask; fn bitor_assign(share self, rhs: Mask) { self.value |= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] |= { return 29; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/early_return.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
@@ -8967,7 +9009,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(29)\n");
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitOrAssign { type Rhs = Mask; fn bitor_assign(share self, rhs: Mask) { self.value |= rhs.value; } } fn read(flags: borrow Flags) -> Mask { Mask { value: flags.value } } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= read(flags.borrow()); flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/overlapping_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -8975,7 +9020,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } extend Flags of BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } } fn change(other: share Flags) -> u32 { other.value = 4; 2 } fn main() -> u32 { var items := [Flags { value: 1 }, Flags { value: 8 }]; items[0] |= change(items[1].share()); items[0].value + items[1].value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/disjoint_elements.mb"),
+    );
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(7)\n");
@@ -8985,7 +9033,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(7)\n");
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitOrAssign { type Rhs = Mask; fn bitor_assign(share self, rhs: Mask) { self.value |= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] |= { index = 0; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/bounds_skipped_on_return.mb"),
+    );
     let out_of_bounds = f.run(&["run"]);
     assert!(!out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert!(
@@ -9001,7 +9052,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } type Mask { value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= Mask { value: 2 }; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/missing_implementation.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -9009,19 +9063,31 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } extend Flags of BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= true; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/wrong_rhs.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; fn update<T>(target: T, rhs: T::Rhs) where T: BitOrAssign { var value := target; value |= rhs; } fn main() -> u32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/generic_constraint.mb"),
+    );
     let generic = f.run(&["analyze-project"]);
     assert!(
         generic.status.success(),
         "generic constrained BitOrAssign is accepted when never called: {generic:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitOrAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/inactive_extension_module.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -9029,8 +9095,14 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitOrAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} extend Flags of core::ops::BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/private_extension_module.mb"),
+    );
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
     assert!(
@@ -9038,7 +9110,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{private:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } extend Flags of BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } } extend Flags of BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/ambiguous_extension.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -9046,7 +9121,10 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitOrAssign; type Flags { value: u32 } extend Flags of BitOrAssign { type Rhs = u32; fn bitor_assign(borrow self, rhs: u32) { self.value |= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitor/malformed_implementation.mb"),
+    );
     let malformed = f.run(&["analyze-project"]);
     assert!(!malformed.status.success(), "{malformed:?}");
 
@@ -9070,7 +9148,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='bitxor-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } type Mask { value: u32 } type Boxed { item: Flags } extend Flags of BitXorAssign { type Rhs = Mask; fn bitxor_assign(share self, rhs: Mask) { self.value ^= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var flags := Flags { value: 10 }; let m1 := Mask { value: 3 }; flags ^= m1; var boxed := Boxed { item: Flags { value: 4 } }; let m2 := Mask { value: 1 }; boxed.item ^= m2; var calls: u32 = 0; var items := [Flags { value: 16 }]; let m3 := Mask { value: 2 }; items[index(calls.share())] ^= m3; if calls == 1 { flags.value + boxed.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/local_field_index.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(32)\n");
@@ -9080,7 +9161,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(32)\n");
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitXorAssign { type Rhs = Mask; fn bitxor_assign(share self, rhs: Mask) { self.value ^= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] ^= { return 29; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/early_return.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
@@ -9090,7 +9174,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(29)\n");
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitXorAssign { type Rhs = Mask; fn bitxor_assign(share self, rhs: Mask) { self.value ^= rhs.value; } } fn read(flags: borrow Flags) -> Mask { Mask { value: flags.value } } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= read(flags.borrow()); flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/overlapping_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -9098,7 +9185,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } } fn change(other: share Flags) -> u32 { other.value = 4; 2 } fn main() -> u32 { var items := [Flags { value: 1 }, Flags { value: 8 }]; items[0] ^= change(items[1].share()); items[0].value + items[1].value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/disjoint_elements.mb"),
+    );
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(7)\n");
@@ -9108,7 +9198,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(7)\n");
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of BitXorAssign { type Rhs = Mask; fn bitxor_assign(share self, rhs: Mask) { self.value ^= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] ^= { index = 0; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/bounds_skipped_on_return.mb"),
+    );
     let out_of_bounds = f.run(&["run"]);
     assert!(!out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert!(
@@ -9124,7 +9217,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } type Mask { value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= Mask { value: 2 }; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/missing_implementation.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -9132,19 +9228,31 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= true; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/wrong_rhs.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; fn update<T>(target: T, rhs: T::Rhs) where T: BitXorAssign { var value := target; value ^= rhs; } fn main() -> u32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/generic_constraint.mb"),
+    );
     let generic = f.run(&["analyze-project"]);
     assert!(
         generic.status.success(),
         "generic constrained BitXorAssign is accepted when never called: {generic:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitXorAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/inactive_extension_module.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -9153,8 +9261,14 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::BitXorAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} extend Flags of core::ops::BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/private_extension_module.mb"),
+    );
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
     assert!(
@@ -9162,7 +9276,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{private:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/ambiguous_extension.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -9170,7 +9287,10 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::BitXorAssign; type Flags { value: u32 } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(borrow self, rhs: u32) { self.value ^= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags ^= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/bitxor/malformed_implementation.mb"),
+    );
     let malformed = f.run(&["analyze-project"]);
     assert!(!malformed.status.success(), "{malformed:?}");
 
@@ -9194,7 +9314,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='shl-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } type Boxed { item: Flags } extend Flags of ShlAssign { type Rhs = Mask; fn shl_assign(share self, rhs: Mask) { self.value <<= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var flags := Flags { value: 10 }; let m1 := Mask { value: 3 }; flags <<= m1; var boxed := Boxed { item: Flags { value: 4 } }; let m2 := Mask { value: 1 }; boxed.item <<= m2; var calls: u32 = 0; var items := [Flags { value: 16 }]; let m3 := Mask { value: 2 }; items[index(calls.share())] <<= m3; if calls == 1 { flags.value + boxed.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/local_field_index.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(152)\n");
@@ -9204,7 +9327,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(152)\n");
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShlAssign { type Rhs = Mask; fn shl_assign(share self, rhs: Mask) { self.value <<= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] <<= { return 29; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/early_return.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
@@ -9214,7 +9340,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(29)\n");
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShlAssign { type Rhs = Mask; fn shl_assign(share self, rhs: Mask) { self.value <<= rhs.value; } } fn read(flags: borrow Flags) -> Mask { Mask { value: flags.value } } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= read(flags.borrow()); flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/overlapping_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -9222,7 +9351,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } extend Flags of ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } } fn change(other: share Flags) -> u32 { other.value = 4; 2 } fn main() -> u32 { var items := [Flags { value: 1 }, Flags { value: 8 }]; items[0] <<= change(items[1].share()); items[0].value + items[1].value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/disjoint_elements.mb"),
+    );
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(8)\n");
@@ -9232,7 +9364,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(8)\n");
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShlAssign { type Rhs = Mask; fn shl_assign(share self, rhs: Mask) { self.value <<= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] <<= { index = 0; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/bounds_skipped_on_return.mb"),
+    );
     let out_of_bounds = f.run(&["run"]);
     assert!(!out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert!(
@@ -9248,7 +9383,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= Mask { value: 2 }; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/missing_implementation.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -9256,19 +9394,31 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } extend Flags of ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= true; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/wrong_rhs.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; fn update<T>(target: T, rhs: T::Rhs) where T: ShlAssign { var value := target; value <<= rhs; } fn main() -> u32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/generic_constraint.mb"),
+    );
     let generic = f.run(&["analyze-project"]);
     assert!(
         generic.status.success(),
         "generic constrained ShlAssign is accepted when never called: {generic:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::ShlAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/shl/inactive_extension_module.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -9276,8 +9426,14 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::ShlAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} extend Flags of core::ops::ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/shl/private_extension_module.mb"),
+    );
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
     assert!(
@@ -9285,7 +9441,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{private:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } extend Flags of ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } } extend Flags of ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/ambiguous_extension.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -9293,7 +9452,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Flags { value: u32 } extend Flags of ShlAssign { type Rhs = u32; fn shl_assign(borrow self, rhs: u32) { self.value <<= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/malformed_implementation.mb"),
+    );
     let malformed = f.run(&["analyze-project"]);
     assert!(!malformed.status.success(), "{malformed:?}");
 
@@ -9364,7 +9526,10 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShlAssign; type Bits { value: u32 } type Count { value: u32 } extend Bits of ShlAssign { type Rhs = Count; fn shl_assign(share self, rhs: Count) { self.value += 1; } } fn main() -> u32 { var bits := Bits { value: 1 }; let count := Count { value: 32 }; bits <<= count; bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shl/custom_rhs.mb"),
+    );
     let custom_rhs = f.run(&["run"]);
     assert!(custom_rhs.status.success(), "{custom_rhs:?}");
     assert_eq!(custom_rhs.stdout, b"Result: u32(2)\n");
@@ -9377,7 +9542,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='shr-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } type Mask { value: u32 } type Boxed { item: Flags } extend Flags of ShrAssign { type Rhs = Mask; fn shr_assign(share self, rhs: Mask) { self.value >>= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var flags := Flags { value: 10 }; let m1 := Mask { value: 3 }; flags >>= m1; var boxed := Boxed { item: Flags { value: 4 } }; let m2 := Mask { value: 1 }; boxed.item >>= m2; var calls: u32 = 0; var items := [Flags { value: 16 }]; let m3 := Mask { value: 2 }; items[index(calls.share())] >>= m3; if calls == 1 { flags.value + boxed.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/local_field_index.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(7)\n");
@@ -9387,7 +9555,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(7)\n");
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShrAssign { type Rhs = Mask; fn shr_assign(share self, rhs: Mask) { self.value >>= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] >>= { return 29; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/early_return.mb"),
+    );
     let early = f.run(&["run"]);
     assert!(early.status.success(), "{early:?}");
     assert_eq!(early.stdout, b"Result: u32(29)\n");
@@ -9397,7 +9568,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(29)\n");
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShrAssign { type Rhs = Mask; fn shr_assign(share self, rhs: Mask) { self.value >>= rhs.value; } } fn read(flags: borrow Flags) -> Mask { Mask { value: flags.value } } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= read(flags.borrow()); flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/overlapping_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -9405,7 +9579,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{alias:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } fn change(other: share Flags) -> u32 { other.value = 4; 2 } fn main() -> u32 { var items := [Flags { value: 1 }, Flags { value: 8 }]; items[0] >>= change(items[1].share()); items[0].value + items[1].value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/disjoint_elements.mb"),
+    );
     let disjoint = f.run(&["run"]);
     assert!(disjoint.status.success(), "{disjoint:?}");
     assert_eq!(disjoint.stdout, b"Result: u32(4)\n");
@@ -9415,7 +9592,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(4)\n");
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShrAssign { type Rhs = Mask; fn shr_assign(share self, rhs: Mask) { self.value >>= rhs.value; } } fn main() -> u32 { var items := [Flags { value: 1 }]; var index: u32 = 0; index += 1; items[index] >>= { index = 0; Mask { value: 1 } }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/bounds_skipped_on_return.mb"),
+    );
     let out_of_bounds = f.run(&["run"]);
     assert!(!out_of_bounds.status.success(), "{out_of_bounds:?}");
     assert!(
@@ -9431,7 +9611,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } type Mask { value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= Mask { value: 2 }; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/missing_implementation.mb"),
+    );
     let missing = f.run(&["analyze-project"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(
@@ -9439,11 +9622,17 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= true; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/wrong_rhs.mb"),
+    );
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: ShrAssign { var value := target; value >>= rhs; value } fn main() -> u32 { let result := update(Flags { value: 64 }, 3); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/generic_constraint.mb"),
+    );
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(8)\n");
@@ -9453,7 +9642,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(8)\n");
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Plain { value: u32 } fn update<T>(target: T, rhs: T::Rhs) -> T where T: ShrAssign { var value := target; value >>= rhs; value } fn main() -> u32 { let result := update(Plain { value: 64 }, 3); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/missing_generic_evidence.mb"),
+    );
     let missing_evidence = f.run(&["analyze-project"]);
     assert!(!missing_evidence.status.success(), "{missing_evidence:?}");
     assert!(
@@ -9462,8 +9654,14 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing_evidence:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::ShrAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/shr/inactive_extension_module.mb"),
+    );
     let inactive = f.run(&["analyze-project"]);
     assert!(!inactive.status.success(), "{inactive:?}");
     assert!(
@@ -9471,8 +9669,14 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{inactive:?}"
     );
 
-    f.write("src/main.mb", "use other::marker; use core::ops::ShrAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= 2; flags.value }");
-    f.write("src/other.mb", "use self::main::Flags; pub fn marker() {} extend Flags of core::ops::ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/inactive_extension.mb"),
+    );
+    f.write(
+        "src/other.mb",
+        include_str!("fixtures/cli/compound_assign/shr/private_extension_module.mb"),
+    );
     let private = f.run(&["analyze-project"]);
     assert!(!private.status.success(), "{private:?}");
     assert!(
@@ -9480,7 +9684,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{private:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(share self, rhs: u32) { self.value >>= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/ambiguous_extension.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -9488,7 +9695,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{ambiguous:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(borrow self, rhs: u32) { self.value >>= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= 2; flags.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/malformed_implementation.mb"),
+    );
     let malformed = f.run(&["analyze-project"]);
     assert!(!malformed.status.success(), "{malformed:?}");
 
@@ -9559,7 +9769,10 @@ fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
         "{artifact:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::ShrAssign; type Bits { value: u32 } type Count { value: u32 } extend Bits of ShrAssign { type Rhs = Count; fn shr_assign(share self, rhs: Count) { self.value += 1; } } fn main() -> u32 { var bits := Bits { value: 1 }; let count := Count { value: 32 }; bits >>= count; bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/compound_assign/shr/custom_rhs.mb"),
+    );
     let custom_rhs = f.run(&["run"]);
     assert!(custom_rhs.status.success(), "{custom_rhs:?}");
     assert_eq!(custom_rhs.stdout, b"Result: u32(2)\n");

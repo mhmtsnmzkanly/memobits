@@ -1,0 +1,1 @@
+use self::main::Flags; pub fn marker() {} extend Flags of core::ops::ShlAssign { type Rhs = u32; fn shl_assign(share self, rhs: u32) { self.value <<= rhs; } }

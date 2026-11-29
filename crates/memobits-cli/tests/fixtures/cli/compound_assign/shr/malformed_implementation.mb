@@ -1,0 +1,1 @@
+use core::ops::ShrAssign; type Flags { value: u32 } extend Flags of ShrAssign { type Rhs = u32; fn shr_assign(borrow self, rhs: u32) { self.value >>= rhs; } } fn main() -> u32 { var flags := Flags { value: 1 }; flags >>= 2; flags.value }
