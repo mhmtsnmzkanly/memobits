@@ -1,0 +1,11 @@
+use alloc::List;
+fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn main() -> i32 {
+    let first := "ab".concat("");
+    let second := "cde".concat("");
+    var w: List<string> = [first, second];
+    each(fn(i) { swap(w[0], w[1]); }, 3);
+    var s := "q".concat("");
+    each(fn(i) { let o := replace(s, "zz".concat("")); }, 2);
+    (w[0].len() as i32) * 10 + (s.len() as i32)
+}

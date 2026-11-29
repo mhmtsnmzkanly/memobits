@@ -1,0 +1,10 @@
+fn main() -> i32 {
+    var total := 0;
+    let f := fn(x: i32) { total += x; };
+    f(1);
+    f(2);
+    total += 10;
+    let g := fn(x: i32) { total += x; };
+    g(100);
+    total + 1
+}

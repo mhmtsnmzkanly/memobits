@@ -1,0 +1,21 @@
+use alloc::List;
+fn fill(l: share List<i32>, n: i32) { loop i in 0..n { l.push(i); } }
+fn total(l: borrow List<i32>) -> i32 { var t := 0; loop x in l { t += x; } t }
+fn make(n: i32) -> List<i32> { var l: List<i32> = []; fill(l.share(), n); l }
+fn consume(l: List<i32>) -> i32 { l.len() as i32 }
+fn run(f: fn(share List<i32>, i32), g: fn(borrow List<i32>) -> i32, mk: fn(i32) -> List<i32>, c: fn(List<i32>) -> i32) -> i32 {
+    var l: List<i32> = [];
+    f(l.share(), 5);
+    let m := mk(4);
+    g(l.borrow()) + g(m.borrow()) + c(m)
+}
+fn with_list(f: borrow fn(share List<i32>, i32), n: i32) -> i32 {
+    var l: List<i32> = [];
+    f(l.share(), n);
+    total(l.borrow())
+}
+fn main() -> i32 {
+    let k := 100;
+    run(fill, total, make, consume)
+        + with_list(fn(l, n) { loop i in 0..n { l.push(i + k); } }, 2)
+}

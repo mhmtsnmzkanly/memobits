@@ -1,0 +1,8 @@
+use alloc::List;
+fn make() -> List<i32> { var l: List<i32> = []; l.push(1); l.push(2); l }
+fn take(l: List<i32>, k: i32) -> i32 { (l.len() as i32) + k }
+fn indirect(f: fn(List<i32>, i32) -> i32, l: List<i32>, k: i32) -> i32 { f(l, k) }
+fn main() -> i32 {
+    let f: fn(List<i32>, i32) -> i32 = take;
+    take(make(), 0) + f(make(), 0) + indirect(take, make(), 0) + indirect(f, make(), 0)
+}

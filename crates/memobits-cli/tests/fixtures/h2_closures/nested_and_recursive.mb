@@ -1,0 +1,20 @@
+fn call2(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) + f(x + 1) }
+fn pass_on(f: borrow fn(i32) -> i32) -> i32 { call2(f, 10) }
+fn wrap(f: borrow fn(i32) -> i32, k: i32) -> i32 {
+    // A closure that captures a `borrow fn` parameter and only calls it.
+    call2(fn(x) => f(x) + k, 1)
+}
+fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn nested(n: i32) -> i32 {
+    var total := 0;
+    each(fn(a) => each(fn(b) => total += a * b, n), n);
+    total
+}
+fn fact(f: borrow fn(i32) -> i32, n: i32) -> i32 {
+    if n <= 1 { f(1) } else { n * fact(f, n - 1) }
+}
+fn main() -> i32 {
+    let base := 3;
+    let add := fn(x: i32) -> i32 => x + base;
+    pass_on(add) + wrap(add, 100) + nested(4) + fact(fn(x) => x + base, 4)
+}

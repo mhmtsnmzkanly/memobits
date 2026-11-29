@@ -1,0 +1,12 @@
+use alloc::List;
+type P { x: i32 }
+type Q { pts: List<P> }
+fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn main() -> i32 {
+    var pts: List<P> = [];
+    pts.push(P { x: 1 });
+    pts.push(P { x: 2 });
+    var q := Q { pts: pts };
+    each(fn(i) { q.pts[1].x += i; }, 3);
+    q.pts[1].x
+}

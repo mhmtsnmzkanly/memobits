@@ -123,27 +123,7 @@ fn primitive_captures_are_read_and_mutated() {
     // total = 3 * (0+1+2+3) = 18; flag = true; wide = 6000; ratio = 4.0;
     // shifted = 1 + 18 + 7 = 26; plain = 42; out = 27.
     // 27 + 6 + 4 + 42 = 79.
-    let source = r#"fn inc(x: i32) -> i32 { x + 1 }
-fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn probe(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    var total := 0;
-    var flag := false;
-    var wide: u64 = 0;
-    var ratio := 0.5;
-    let scale := 3;
-    let offset: u8 = 7;
-    visit(fn(i) { total += i * scale; }, 4);
-    visit(fn(i) { if i == 2 { flag = true; } }, 4);
-    visit(fn(i) { wide += (i as u64) * 1000; }, 4);
-    visit(fn(i) { ratio = ratio * 2.0; }, 3);
-    let shifted := probe(fn(x) => x + total + (offset as i32), 1);
-    let plain := probe(inc, 41);
-    var out := shifted;
-    if flag { out += 1; }
-    out + (wide / 1000) as i32 + (ratio as i32) + plain
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/plain_and_capturing.mb");
     single(source, 0, 79, "primitive captures");
 }
 
@@ -152,27 +132,7 @@ fn strings_structs_and_lists_are_captured_in_place() {
     // p.x = 1+0+1+2 = 4, p.y = 2*2*2*2 = 16; l = [0,1,4,9]; s = "ab---";
     // bag.items = [0,1]; acc = 14 (a loop over a captured List inside the
     // closure); n = 5 + 4 + 3 = 12. 4 + 16 + 12 + 14 + 2 = 48.
-    let source = r#"use alloc::List;
-type Point { x: i32, y: i32 }
-type Bag { items: List<i32>, label: string }
-fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn peek_len(f: borrow fn() -> u32) -> u32 { f() }
-fn main() -> i32 {
-    var p := Point { x: 1, y: 2 };
-    var l: List<i32> = [];
-    var s := "ab";
-    let sep := "-";
-    var bag := Bag { items: [], label: "bag" };
-    var acc := 0;
-    visit(fn(i) { p.x += i; p.y = p.y * 2; }, 3);
-    visit(fn(i) { l.push(i * i); }, 4);
-    visit(fn(i) { s.push_str(sep); }, 3);
-    visit(fn(i) { bag.items.push(i); }, 2);
-    visit(fn(i) { loop v in l { acc += v; } }, 1);
-    let n := peek_len(fn() => s.len() + (l.len() as u32) + bag.label.len());
-    p.x + p.y + (n as i32) + acc + (bag.items.len() as i32)
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/aggregate_captures.mb");
     single(source, 0, 48, "heap captures");
 }
 
@@ -180,21 +140,7 @@ fn main() -> i32 {
 fn closures_bound_with_let_are_called_and_passed_on() {
     // bump is shared; after its last use `total` is accessible again.
     // total = 1 + 5 + 5 + 100 = 111; read_twice(peek) = 222; peek() = 111.
-    let source = r#"fn call_twice(f: share fn(i32), x: i32) { f(x); f(x); }
-fn read_twice(f: borrow fn() -> i32) -> i32 { f() + f() }
-fn main() -> i32 {
-    var total := 0;
-    let bump := fn(x: i32) { total += x; };
-    bump(1);
-    call_twice(bump, 5);
-    total += 100;
-    let peek := fn() -> i32 => total;
-    let a := read_twice(peek);
-    let b := peek();
-    total = 0;
-    a + b + total
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/shared_captures.mb");
     single(source, 0, 333, "let-bound closures");
 }
 
@@ -202,27 +148,7 @@ fn main() -> i32 {
 fn nested_closures_and_recursion_through_helpers() {
     // call2(add, 10) = 13 + 14 = 27; wrap = (1+3+100) + (2+3+100) = 209;
     // nested(4) = (0+1+2+3)^2 = 36; fact(f, 4) = 4*3*2*f(1) = 96.
-    let source = r#"fn call2(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) + f(x + 1) }
-fn pass_on(f: borrow fn(i32) -> i32) -> i32 { call2(f, 10) }
-fn wrap(f: borrow fn(i32) -> i32, k: i32) -> i32 {
-    // A closure that captures a `borrow fn` parameter and only calls it.
-    call2(fn(x) => f(x) + k, 1)
-}
-fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn nested(n: i32) -> i32 {
-    var total := 0;
-    each(fn(a) => each(fn(b) => total += a * b, n), n);
-    total
-}
-fn fact(f: borrow fn(i32) -> i32, n: i32) -> i32 {
-    if n <= 1 { f(1) } else { n * fact(f, n - 1) }
-}
-fn main() -> i32 {
-    let base := 3;
-    let add := fn(x: i32) -> i32 => x + base;
-    pass_on(add) + wrap(add, 100) + nested(4) + fact(fn(x) => x + base, 4)
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/nested_and_recursive.mb");
     single(source, 0, 368, "nested closures");
 }
 
@@ -231,35 +157,13 @@ fn function_type_parameters_take_borrow_and_share_functions() {
     // `h` is a parameter of type `fn(borrow fn(i32) -> i32) -> i32`; the
     // argument is a closure whose own parameter is a `borrow fn`.
     // higher(fn(g) => g(1) + base) = 2 + 7 = 9; higher(plain) = 10.
-    let source = r#"fn higher(h: borrow fn(borrow fn(i32) -> i32) -> i32) -> i32 {
-    h(fn(x) => x * 2)
-}
-fn plain(g: borrow fn(i32) -> i32) -> i32 => g(5)
-fn main() -> i32 {
-    let base := 7;
-    higher(fn(g) => g(1) + base) + higher(plain)
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/higher_order.mb");
     single(source, 0, 19, "function-typed parameters");
 }
 
 #[test]
 fn closures_work_in_test_functions_and_with_the_alloc_layer_off() {
-    let source = r#"fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn total_of(n: i32) -> i32 {
-    var total := 0;
-    let step := 2;
-    visit(fn(i) { total += i * step; }, n);
-    total
-}
-test fn closure_in_a_test() {
-    var seen := 0;
-    visit(fn(i) { seen += 1; }, 4);
-    assert(seen == 4);
-    assert(total_of(4) == 12);
-}
-fn main() -> i32 { total_of(5) }
-"#;
+    let source = include_str!("fixtures/h2_closures/test_functions_no_alloc.mb");
     // 2 * (0+1+2+3+4) = 20; no heap is involved.
     verify(
         &Fixture::with(source, "[build]\nalloc = false\n"),
@@ -277,28 +181,7 @@ fn lists_in_function_types_follow_direct_call_rules() {
     // run: f fills 5 (sum 10), mk(4) sums to 6, c consumes a 4-element List.
     // A closure with a capture takes a `share List<i32>` parameter too:
     // fill_with adds k = 100 to each pushed index, 2 elements -> 100 + 101.
-    let source = r#"use alloc::List;
-fn fill(l: share List<i32>, n: i32) { loop i in 0..n { l.push(i); } }
-fn total(l: borrow List<i32>) -> i32 { var t := 0; loop x in l { t += x; } t }
-fn make(n: i32) -> List<i32> { var l: List<i32> = []; fill(l.share(), n); l }
-fn consume(l: List<i32>) -> i32 { l.len() as i32 }
-fn run(f: fn(share List<i32>, i32), g: fn(borrow List<i32>) -> i32, mk: fn(i32) -> List<i32>, c: fn(List<i32>) -> i32) -> i32 {
-    var l: List<i32> = [];
-    f(l.share(), 5);
-    let m := mk(4);
-    g(l.borrow()) + g(m.borrow()) + c(m)
-}
-fn with_list(f: borrow fn(share List<i32>, i32), n: i32) -> i32 {
-    var l: List<i32> = [];
-    f(l.share(), n);
-    total(l.borrow())
-}
-fn main() -> i32 {
-    let k := 100;
-    run(fill, total, make, consume)
-        + with_list(fn(l, n) { loop i in 0..n { l.push(i + k); } }, 2)
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/list_captures.mb");
     single(source, 0, 20 + 201, "lists in function types");
 }
 
@@ -307,19 +190,7 @@ fn main() -> i32 {
 
 #[test]
 fn indirect_calls_take_a_trailing_environment_pointer() {
-    let f = Fixture::new(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn apply(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    var total := 0;
-    let k := 10;
-    let mut_add := fn(x: i32) { total += x + k; };
-    mut_add(1);
-    mut_add(2);
-    apply(inc, 1) + apply(fn(x) => x * k, 2) + total
-}
-"#,
-    );
+    let f = Fixture::new(include_str!("fixtures/h2_closures/environment_pointer.mb"));
     // 2 + 20 + (11 + 12) = 45.
     verify(&f, 0, 45, "environment convention");
     let bytes = fs::read(f.0.join("h2.wasm")).unwrap();
@@ -632,17 +503,7 @@ fn a_read_closure_blocks_writes_and_moves_of_its_captures() {
 
 #[test]
 fn access_after_the_last_use_of_a_closure_is_allowed() {
-    let source = r#"fn main() -> i32 {
-    var total := 0;
-    let f := fn(x: i32) { total += x; };
-    f(1);
-    f(2);
-    total += 10;
-    let g := fn(x: i32) { total += x; };
-    g(100);
-    total + 1
-}
-"#;
+    let source = include_str!("fixtures/h2_closures/last_use.mb");
     single(source, 0, 114, "access after the last use");
 }
 
@@ -855,15 +716,7 @@ fn mutation_check_keeping_a_list_string_per_round_exhausts_the_capped_memory() {
 fn a_temporary_list_owner_is_accepted_directly_and_through_a_function_value() {
     // 2 + 2 + 2 + 2: the same owner temporary, four routes.
     single(
-        r#"use alloc::List;
-fn make() -> List<i32> { var l: List<i32> = []; l.push(1); l.push(2); l }
-fn take(l: List<i32>, k: i32) -> i32 { (l.len() as i32) + k }
-fn indirect(f: fn(List<i32>, i32) -> i32, l: List<i32>, k: i32) -> i32 { f(l, k) }
-fn main() -> i32 {
-    let f: fn(List<i32>, i32) -> i32 = take;
-    take(make(), 0) + f(make(), 0) + indirect(take, make(), 0) + indirect(f, make(), 0)
-}
-"#,
+        include_str!("fixtures/h2_closures/owner_temporaries.mb"),
         0,
         8,
         "temporary List owners",
@@ -917,19 +770,7 @@ fn deeply_nested_closures_check_in_linear_time() {
 #[test]
 fn mutation_through_a_nested_projection_makes_a_share_capture() {
     single(
-        r#"use alloc::List;
-type P { x: i32 }
-type Q { pts: List<P> }
-fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn main() -> i32 {
-    var pts: List<P> = [];
-    pts.push(P { x: 1 });
-    pts.push(P { x: 2 });
-    var q := Q { pts: pts };
-    each(fn(i) { q.pts[1].x += i; }, 3);
-    q.pts[1].x
-}
-"#,
+        include_str!("fixtures/h2_closures/nested_projection.mb"),
         0,
         5,
         "nested projection",
@@ -1012,34 +853,13 @@ fn a_variable_mutated_only_outside_the_closure_is_a_read_capture() {
 #[test]
 fn builtin_mutators_and_overwrites_make_share_captures() {
     single(
-        r#"use alloc::List;
-fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn main() -> i32 {
-    var l: List<i32> = [];
-    var s := "a".concat("");
-    var t := 0;
-    each(fn(i) { l.push(i); s.push_str("b"); t = i + 1; }, 3);
-    each(fn(i) { l.clear(); }, 1);
-    (l.len() as i32) + (s.len() as i32) + t
-}
-"#,
+        include_str!("fixtures/h2_closures/builtin_mutators.mb"),
         0,
         7,
         "push, push_str, clear, overwrite",
     );
     single(
-        r#"use alloc::List;
-fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn main() -> i32 {
-    let first := "ab".concat("");
-    let second := "cde".concat("");
-    var w: List<string> = [first, second];
-    each(fn(i) { swap(w[0], w[1]); }, 3);
-    var s := "q".concat("");
-    each(fn(i) { let o := replace(s, "zz".concat("")); }, 2);
-    (w[0].len() as i32) * 10 + (s.len() as i32)
-}
-"#,
+        include_str!("fixtures/h2_closures/overwrites.mb"),
         0,
         32,
         "swap and replace",

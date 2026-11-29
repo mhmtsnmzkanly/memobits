@@ -1,0 +1,54 @@
+use alloc::List;
+type Handler { name: u32, run: fn(i32) -> i32 }
+type Op [ Unary(fn(i32) -> i32), Binary(fn(i32, i32) -> i32), Nothing ]
+type Pair = (fn(i32) -> i32, i32);
+fn inc(x: i32) -> i32 { x + 1 }
+fn dbl(x: i32) -> i32 { x * 2 }
+fn add(a: i32, b: i32) -> i32 { a + b }
+fn run_op(op: Op, x: i32) -> i32 {
+    match op {
+        Unary(f) => f(x),
+        Binary(g) => g(x, x),
+        Nothing => 0,
+    }
+}
+fn maybe(f: (fn(i32) -> i32)?, x: i32) -> i32 {
+    match f { Some(g) => g(x), None => -1 }
+}
+fn run_pair(p: Pair) -> i32 { p.0(p.1) }
+test fn fields_and_tuples() {
+    let h := Handler { name: 7, run: dbl };
+    assert(h.run(21) == 42);
+    assert(h.name == 7);
+    let record := { op: inc, base: 10 };
+    assert(record.op(record.base) == 11);
+    assert(run_pair((dbl, 4)) == 8);
+}
+test fn arrays_and_lists() {
+    let table := [inc, dbl, inc];
+    assert(table[0](1) == 2);
+    assert(table[1](5) == 10);
+    var total := 0;
+    loop f in table { total += f(10); }
+    assert(total == 11 + 20 + 11);
+    var fs: List<fn(i32) -> i32> = [];
+    fs.push(inc);
+    fs.push(fn(x: i32) -> i32 => x * 100);
+    assert(fs.len() == 2);
+    // A stored function value is called in place; `get` would copy it.
+    assert(fs[1](2) == 200);
+    match fs.pop() { Some(f) => assert(f(3) == 300), None => assert(false) }
+    assert(fs.len() == 1);
+}
+test fn enums_and_options() {
+    assert(run_op(Op::Unary(inc), 5) == 6);
+    assert(run_op(Op::Binary(add), 5) == 10);
+    assert(run_op(Op::Nothing, 5) == 0);
+    assert(maybe(Some(inc), 1) == 2);
+    assert(maybe(None, 1) == -1);
+}
+fn main() -> i32 {
+    var h := Handler { name: 1, run: inc };
+    h.run = dbl;
+    h.run(8) + run_op(Op::Unary(inc), 1) + maybe(Some(dbl), 2)
+}

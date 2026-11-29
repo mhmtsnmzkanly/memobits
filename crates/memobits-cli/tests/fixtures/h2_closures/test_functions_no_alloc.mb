@@ -1,0 +1,14 @@
+fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn total_of(n: i32) -> i32 {
+    var total := 0;
+    let step := 2;
+    visit(fn(i) { total += i * step; }, n);
+    total
+}
+test fn closure_in_a_test() {
+    var seen := 0;
+    visit(fn(i) { seen += 1; }, 4);
+    assert(seen == 4);
+    assert(total_of(4) == 12);
+}
+fn main() -> i32 { total_of(5) }

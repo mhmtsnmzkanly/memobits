@@ -1,0 +1,64 @@
+use alloc::List;
+const FACTOR: i32 = 3;
+type Box1 { f: fn(i32) -> i32 }
+fn scale(x: i32) -> i32 => x * FACTOR
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn make() -> fn(i32) -> i32 { fn(x: i32) -> i32 => x + 100 }
+fn make_inferred() -> fn(i32) -> i32 { fn(x) => x + 200 }
+test fn positions() {
+    // Argument, with and without annotations.
+    assert(apply(fn(x: i32) -> i32 => x + 1, 1) == 2);
+    assert(apply(fn(x) => x + 2, 1) == 3);
+    assert(apply(fn(x) { x + 3 }, 1) == 4);
+    assert(apply(fn(x: i32) -> i32 { let y := x * 2; y + 1 }, 4) == 9);
+    // Local binding, annotated or inferred from the expected type.
+    let a := fn(x: i32) -> i32 => x - 1;
+    let b: fn(i32) -> i32 = fn(x) => x - 2;
+    assert(a(10) == 9);
+    assert(b(10) == 8);
+    // Result of a function.
+    assert(make()(1) == 101);
+    assert(make_inferred()(1) == 201);
+    // Struct field, array element, List element, Option payload, tuple.
+    let holder := Box1 { f: fn(x) => x * 5 };
+    assert(holder.f(3) == 15);
+    let table := [fn(x: i32) -> i32 => x, fn(x: i32) -> i32 => x * 2];
+    assert(table[1](4) == 8);
+    var fs: List<fn(i32) -> i32> = [];
+    fs.push(fn(x) => x + 7);
+    assert(fs[0](1) == 8);
+    let maybe: (fn(i32) -> i32)? = Some(fn(x) => x * 9);
+    match maybe { Some(f) => assert(f(2) == 18), None => assert(false) }
+    let pair: (fn(i32) -> i32, i32) = (fn(x) => x + 1, 1);
+    assert(pair.0(pair.1) == 2);
+    // Constants and top-level functions are not captures.
+    assert(apply(fn(x) => scale(x) + FACTOR, 2) == 9);
+    // Immediately called.
+    assert((fn(x: i32) -> i32 => x + 1)(5) == 6);
+    // Nested.
+    let nested := fn(x: i32) -> i32 { apply(fn(y) => y * 2, x) + 1 };
+    assert(nested(4) == 9);
+    // Reassigned.
+    var current: fn(i32) -> i32 = fn(x) => x;
+    assert(current(1) == 1);
+    // A whole function value is replaced, not assigned.
+    let previous := replace(current, fn(x) => x + 10);
+    assert(previous(1) == 1);
+    assert(current(1) == 11);
+}
+test fn shapes() {
+    let no_parameters := fn() -> i32 => 42;
+    assert(no_parameters() == 42);
+    let two := fn(a: i32, b: i32) -> i32 => a - b;
+    assert(two(9, 4) == 5);
+    let unit_result := fn(x: i32) { assert(x == 3); };
+    unit_result(3);
+    let early := fn(x: i32) -> i32 { if x > 5 { return 5; } x };
+    assert(early(9) == 5);
+    assert(early(2) == 2);
+    var total := 0;
+    let adder := fn(var n: i32) -> i32 { n += 1; n };
+    total += adder(1);
+    assert(total == 2);
+}
+fn main() -> i32 { apply(fn(x) => x + 40, 2) }

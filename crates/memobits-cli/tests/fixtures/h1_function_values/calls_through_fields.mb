@@ -1,0 +1,42 @@
+type Holder { callback: fn(i32) -> i32, n: i32 }
+type Both { run: fn(i32) -> i32 }
+extend Both {
+    // A method of the same name wins over the field.
+    fn run(borrow self, x: i32) -> i32 => x + 1000
+}
+fn inc(x: i32) -> i32 { x + 1 }
+fn dbl(x: i32) -> i32 { x * 2 }
+fn make() -> fn(i32) -> i32 { dbl }
+fn choose(flag: bool) -> fn(i32) -> i32 { if flag { inc } else { dbl } }
+test fn field_calls() {
+    let h := Holder { callback: inc, n: 4 };
+    assert(h.callback(h.n) == 5);
+    var m := Holder { callback: dbl, n: 4 };
+    assert(m.callback(m.n) == 8);
+    m.callback = inc;
+    assert(m.callback(m.n) == 5);
+}
+test fn method_wins() {
+    let b := Both { run: dbl };
+    assert(b.run(1) == 1001);
+    // A stored value leaves its field only through `replace`.
+    var c := Both { run: dbl };
+    let field_value := replace(c.run, inc);
+    assert(field_value(4) == 8);
+    assert(c.run(1) == 1001);
+}
+test fn element_group_and_result_calls() {
+    let table := [inc, dbl];
+    assert(table[0](1) == 2);
+    assert(table[1](4) == 8);
+    assert((make())(3) == 6);
+    assert(make()(3) == 6);
+    assert(choose(true)(1) + choose(false)(1) == 4);
+    assert((table[1])(5) == 10);
+}
+test fn shadowing() {
+    // A local of function type shadows a top-level function of that name.
+    let inc := dbl;
+    assert(inc(5) == 10);
+}
+fn main() -> i32 { choose(false)(21) }
