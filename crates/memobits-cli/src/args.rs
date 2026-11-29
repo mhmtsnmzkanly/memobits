@@ -17,7 +17,9 @@ pub(super) fn ensure_help_end(has_trailing_arguments: bool) -> CliResult<()> {
 
 pub(super) fn ensure_unique(already_set: bool, flag: &str) -> CliResult<()> {
     if already_set {
-        return Err(CliError::usage(format!("{flag} may only be specified once")));
+        return Err(CliError::usage(format!(
+            "{flag} may only be specified once"
+        )));
     }
     Ok(())
 }
@@ -79,8 +81,9 @@ impl FuelArgs {
                     .ok()
                     .filter(|limit| *limit > 0)
                     .ok_or_else(|| {
-                        CliError::usage(format!("--fuel requires a positive integer, found '{text}'"),
-                        )
+                        CliError::usage(format!(
+                            "--fuel requires a positive integer, found '{text}'"
+                        ))
                     })?;
                 self.limit = Some(limit);
                 Ok(true)
@@ -91,7 +94,8 @@ impl FuelArgs {
 
     pub(super) fn options(&self) -> CliResult<memobits_runtime::RunOptions> {
         if self.unlimited && self.limit.is_some() {
-            return Err(CliError::usage("--fuel and --no-fuel-limit cannot be used together",
+            return Err(CliError::usage(
+                "--fuel and --no-fuel-limit cannot be used together",
             ));
         }
         Ok(memobits_runtime::RunOptions {
@@ -128,7 +132,9 @@ mod tests {
             assert!(flag);
             assert_eq!(
                 set_flag(&mut flag, name),
-                Err(CliError::usage(format!("{name} may only be specified once")))
+                Err(CliError::usage(format!(
+                    "{name} may only be specified once"
+                )))
             );
         }
     }
@@ -141,7 +147,10 @@ mod tests {
         ] {
             for value in [None, Some(""), Some("--help"), Some("-")] {
                 let mut args = value.map(OsString::from).into_iter();
-                assert_eq!(take_value(&mut args, message), Err(CliError::usage(message)));
+                assert_eq!(
+                    take_value(&mut args, message),
+                    Err(CliError::usage(message))
+                );
             }
             let mut args = [OsString::from("value with spaces")].into_iter();
             assert_eq!(
@@ -234,11 +243,14 @@ mod tests {
         assert!(fuel.take(&unlimited, &mut args).unwrap());
         assert_eq!(
             fuel.take(&unlimited, &mut args),
-            Err(CliError::usage("--no-fuel-limit may only be specified once"))
+            Err(CliError::usage(
+                "--no-fuel-limit may only be specified once"
+            ))
         );
         assert_eq!(
             fuel.options().err(),
-            Some(CliError::usage("--fuel and --no-fuel-limit cannot be used together"
+            Some(CliError::usage(
+                "--fuel and --no-fuel-limit cannot be used together"
             ))
         );
     }
