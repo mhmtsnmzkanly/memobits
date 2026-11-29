@@ -7306,15 +7306,7 @@ fn u8_to_u32_cast_and_method_run_from_source_and_standalone_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> u32 ! Error {
-            let bytes: array<u8, 4> = [0, 127, 128, 255];
-            let value := bytes[0] as u32 + bytes[1].to_u32()
-                + bytes[2] as u32 + bytes[3].to_u32();
-            let precedence := bytes[2] as u32 * 2 + 1;
-            Ok(value + precedence - 257)
-        }
-        "#,
+        include_str!("fixtures/cli/numeric/u8_cast.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -7588,14 +7580,7 @@ fn u32_wrapping_add_and_mul_match_source_and_standalone_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> u32 ! Error {
-            let constant: u32 = 4294967295.wrapping_add(1);
-            if constant != 0 { return Err(Error { code: 1 }); }
-            let max: u32 = 4294967295;
-            Ok(max.wrapping_add(1).wrapping_add(max.wrapping_mul(2)).wrapping_add(2))
-        }
-        "#,
+        include_str!("fixtures/cli/numeric/wrapping_arithmetic.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -7656,26 +7641,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn shift_left(value: u32, count: u32) -> u32 { value << count }
-        fn shift_right(value: u32, count: u32) -> u32 { value >> count }
-        fn main() -> u32 ! Error {
-            let high: u32 = 2147483648;
-            let pattern: u32 = 2863311530;
-            let method_constant: u32 = 4294967295.bit_xor(0);
-            let parity := 1 | 2 ^ 3 & 7;
-            if method_constant != 4294967295 || parity != 1 || (12 ^ 10) != 6
-                || pattern.bit_xor(1431655765) != 4294967295
-                || pattern.bit_and(15) != 10 || pattern.bit_or(5) != 2863311535
-                || 1 << 31 != high || high >> 31 != 1 || 1 << 0 != 1
-                || shift_left(1, 0) != 1 || shift_left(1, 31) != high
-                || shift_right(high, 31) != 1
-                || 4294967295 << 1 != 4294967294 {
-                return Err(Error { code: 1 });
-            }
-            Ok(42)
-        }
-        "#,
+        include_str!("fixtures/cli/numeric/bitwise_shifts.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
