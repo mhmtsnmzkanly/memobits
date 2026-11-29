@@ -153,30 +153,7 @@ fn owned_flat_string_struct_arguments_run_in_source_and_wasm() {
     project(
         &f,
         "owned-struct-args",
-        r#"type Label { text: string, n: u32 }
-fn take(label: Label) -> u32 { label.text.len() + label.n }
-fn early(label: Label, flag: bool) -> u32 { if flag { return 1; } label.text.len() }
-fn two(first: Label, second: Label) -> u32 { first.text.len() + second.text.len() }
-fn main() -> u32 {
-    let heap := "ab".concat("cd");
-    let first := Label { text: heap, n: 3 };
-    let a := take(first);
-    let literal := Label { text: "lit", n: 1 };
-    let b := take(literal);
-    let heap_two := "xx".concat("y");
-    let second := Label { text: heap_two, n: 0 };
-    let c := early(second, true);
-    let heap_three := "xx".concat("y");
-    let third := Label { text: heap_three, n: 0 };
-    let d := early(third, false);
-    let left_heap := "l".concat("l");
-    let left := Label { text: left_heap, n: 0 };
-    let right_heap := "rrr".concat("r");
-    let right := Label { text: right_heap, n: 0 };
-    let e := two(left, right);
-    a + b + c + d + e
-}
-"#,
+        include_str!("fixtures/d2_owned_struct_transport/owned_struct_args.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -338,25 +315,7 @@ fn moved_string_struct_locals_are_not_released_twice() {
     project(
         &f,
         "owned-struct-double-free",
-        r#"type Label { text: string, n: u32 }
-fn take(label: Label) -> u32 { label.text.len() }
-fn main() -> u32 {
-    var i: u32 = 0;
-    var total: u32 = 0;
-    loop {
-        if i == 3 { break; }
-        let t := "ab".concat("cd");
-        let l := Label { text: t, n: 3 };
-        let a := take(l);
-        let p := "AAAA".concat("1");
-        let q := "BBBB".concat("2");
-        let r := "CCCC".concat("3");
-        total += a + p.len() + q.len() + r.len();
-        i += 1;
-    }
-    total
-}
-"#,
+        include_str!("fixtures/d2_owned_struct_transport/owned_struct_double_free.mb"),
     );
     build_wasm(&f, "owned-struct-double-free.wasm");
     let mut child = Command::new(env!("CARGO_BIN_EXE_mb"))
@@ -429,35 +388,7 @@ fn owned_flat_string_struct_results_run_in_source_and_wasm() {
     project(
         &f,
         "owned-struct-results",
-        r#"type Label { text: string, n: u32 }
-fn make(k: u32) -> Label {
-    let t := "ab".concat("cd");
-    let l := Label { text: t, n: k };
-    l
-}
-fn take(l: Label) -> u32 { l.n }
-fn lit() -> Label { let l := Label { text: "zz", n: 2 }; l }
-fn early(flag: bool) -> Label {
-    let t := "ab".concat("cd");
-    let l := Label { text: t, n: 1 };
-    if flag {
-        let u := "q".concat("r");
-        let m := Label { text: u, n: 9 };
-        return m;
-    }
-    l
-}
-fn forward(k: u32) -> Label { let inner := make(k); inner }
-fn main() -> u32 {
-    let a := make(3);
-    let b := lit();
-    let c := early(true);
-    let d := early(false);
-    let e := forward(5);
-    let unused := make(7);
-    a.text.len() + a.n + b.text.len() + c.n + d.n + e.n + take(e)
-}
-"#,
+        include_str!("fixtures/d2_owned_struct_transport/owned_struct_results.mb"),
     );
     let source = f.run(&["run"]);
     assert!(

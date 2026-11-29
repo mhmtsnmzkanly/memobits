@@ -1,0 +1,22 @@
+fn name_len(r: borrow { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
+fn take(r: { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
+fn early(r: { name: string, n: u32 }, flag: bool) -> u32 {
+    if flag { return 1; }
+    take(r)
+}
+fn make() -> { name: string, n: u32 } {
+    let h := "ab".concat("c");
+    let r: { name: string, n: u32 } = { name: h, n: 1 };
+    r
+}
+fn main() -> u32 {
+    let h := "ab".concat("cd");
+    let r: { name: string, n: u32 } = { name: h, n: 1 };
+    let a := name_len(r.borrow());
+    let m := make();
+    let e_heap := "e".concat("e");
+    let e: { name: string, n: u32 } = { name: e_heap, n: 1 };
+    let f_heap := "ff".concat("f");
+    let f: { name: string, n: u32 } = { name: f_heap, n: 1 };
+    a + take(r) + take(m) + early(e, true) + early(f, false)
+}

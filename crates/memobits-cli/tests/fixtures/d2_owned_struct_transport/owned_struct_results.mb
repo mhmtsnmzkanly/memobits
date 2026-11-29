@@ -1,0 +1,28 @@
+type Label { text: string, n: u32 }
+fn make(k: u32) -> Label {
+    let t := "ab".concat("cd");
+    let l := Label { text: t, n: k };
+    l
+}
+fn take(l: Label) -> u32 { l.n }
+fn lit() -> Label { let l := Label { text: "zz", n: 2 }; l }
+fn early(flag: bool) -> Label {
+    let t := "ab".concat("cd");
+    let l := Label { text: t, n: 1 };
+    if flag {
+        let u := "q".concat("r");
+        let m := Label { text: u, n: 9 };
+        return m;
+    }
+    l
+}
+fn forward(k: u32) -> Label { let inner := make(k); inner }
+fn main() -> u32 {
+    let a := make(3);
+    let b := lit();
+    let c := early(true);
+    let d := early(false);
+    let e := forward(5);
+    let unused := make(7);
+    a.text.len() + a.n + b.text.len() + c.n + d.n + e.n + take(e)
+}
