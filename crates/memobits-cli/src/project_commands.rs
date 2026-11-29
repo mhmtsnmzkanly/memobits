@@ -1,4 +1,4 @@
-use super::args::take_project;
+use super::args::{ensure_help_end, ensure_unique, is_help, set_flag, take_project, take_value};
 use super::artifacts::{default_build_output, default_test_output, write_atomically};
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
@@ -37,10 +37,8 @@ pub(super) fn project_command(
     let mut component_output = false;
     let mut output = None;
     while let Some(arg) = args.next() {
-        if arg == "--help" || arg == "-h" {
-            if args.next().is_some() {
-                return Err(diagnostic(4, "unexpected arguments after --help"));
-            }
+        if is_help(&arg) {
+            ensure_help_end(args.next().is_some())?;
             return Ok(help());
         }
         if arg == "--lib"
@@ -50,34 +48,20 @@ pub(super) fn project_command(
                 || command == "build"
                 || command == "check")
         {
-            if library {
-                return Err(diagnostic(4, "--lib may only be specified once"));
-            }
-            library = true;
+            set_flag(&mut library, "--lib")?;
             continue;
         }
         if arg == "--tests" && (command == "build" || command == "check") {
-            if tests {
-                return Err(diagnostic(4, "--tests may only be specified once"));
-            }
-            tests = true;
+            set_flag(&mut tests, "--tests")?;
             continue;
         }
         if arg == "--component" && command == "build" {
-            if component_output {
-                return Err(diagnostic(4, "--component may only be specified once"));
-            }
-            component_output = true;
+            set_flag(&mut component_output, "--component")?;
             continue;
         }
         if arg == "--output" && command == "build" {
-            if output.is_some() {
-                return Err(diagnostic(4, "--output may only be specified once"));
-            }
-            let value = args
-                .next()
-                .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-                .ok_or_else(|| diagnostic(4, "--output requires a file path"))?;
+            ensure_unique(output.is_some(), "--output")?;
+            let value = take_value(&mut args, "--output requires a file path")?;
             output = Some(PathBuf::from(value));
             continue;
         }

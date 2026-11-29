@@ -1,4 +1,4 @@
-use super::args::{take_project, FuelArgs};
+use super::args::{ensure_help_end, is_help, take_project, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{diagnostic, project_error, runtime_error};
@@ -85,10 +85,8 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
     let mut positional: Vec<String> = Vec::new();
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--help" || arg == "-h" {
-            if args.next().is_some() {
-                return Err(diagnostic(4, "unexpected arguments after --help"));
-            }
+        if is_help(&arg) {
+            ensure_help_end(args.next().is_some())?;
             return Ok((help(), true));
         }
         if fuel.take(&arg, &mut args)? {

@@ -1,4 +1,4 @@
-use super::args::take_project;
+use super::args::{ensure_help_end, is_help, take_project};
 use super::artifacts::{read_text, write_text};
 use super::diagnostics::{diagnostic, project_error};
 use super::help;
@@ -50,10 +50,8 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
     let mut files: Vec<PathBuf> = Vec::new();
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--help" || arg == "-h" {
-            if args.next().is_some() {
-                return Err(diagnostic(4, "unexpected arguments after --help"));
-            }
+        if is_help(&arg) {
+            ensure_help_end(args.next().is_some())?;
             return Ok(FmtOutcome {
                 stdout: help(),
                 stderr: String::new(),

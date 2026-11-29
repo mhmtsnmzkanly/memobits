@@ -1,4 +1,4 @@
-use super::args::{take_project, FuelArgs};
+use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_value, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{
@@ -59,13 +59,8 @@ fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> St
 }
 
 pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String, String> {
-    if arguments
-        .first()
-        .is_some_and(|arg| arg == "--help" || arg == "-h")
-    {
-        if arguments.len() != 1 {
-            return Err(diagnostic(4, "unexpected arguments after --help"));
-        }
+    if arguments.first().is_some_and(|arg| is_help(arg)) {
+        ensure_help_end(arguments.len() != 1)?;
         return Ok(help());
     }
     if arguments
@@ -79,10 +74,8 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
         let mut fuel = FuelArgs::default();
         let mut args = arguments.into_iter().skip(1);
         while let Some(arg) = args.next() {
-            if arg == "--help" || arg == "-h" {
-                if args.next().is_some() {
-                    return Err(diagnostic(4, "unexpected arguments after --help"));
-                }
+            if is_help(&arg) {
+                ensure_help_end(args.next().is_some())?;
                 return Ok(help());
             }
             if fuel.take(&arg, &mut args)? {
@@ -101,14 +94,10 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
                     ),
                 ));
             }
-            if explicit_entry {
-                return Err(diagnostic(4, "--entry may only be specified once"));
-            }
-            entry = args
-                .next()
-                .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-                .map(|value| value.to_string_lossy().into_owned())
-                .ok_or_else(|| diagnostic(4, "--entry requires an export name"))?;
+            ensure_unique(explicit_entry, "--entry")?;
+            entry = take_value(&mut args, "--entry requires an export name")?
+                .to_string_lossy()
+                .into_owned();
             explicit_entry = true;
         }
         let run_options = fuel.options()?;
@@ -138,10 +127,8 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
     let mut fuel = FuelArgs::default();
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--help" || arg == "-h" {
-            if args.next().is_some() {
-                return Err(diagnostic(4, "unexpected arguments after --help"));
-            }
+        if is_help(&arg) {
+            ensure_help_end(args.next().is_some())?;
             return Ok(help());
         }
         if fuel.take(&arg, &mut args)? {

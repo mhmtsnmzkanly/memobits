@@ -1,3 +1,4 @@
+use super::args::{ensure_help_end, is_help};
 use super::artifacts::read_text;
 use super::diagnostics::diagnostic;
 use super::help;
@@ -11,10 +12,8 @@ pub(super) fn source_command(
     let path = args
         .next()
         .ok_or_else(|| diagnostic(4, "source command requires a source file"))?;
-    if path == "--help" || path == "-h" {
-        if args.next().is_some() {
-            return Err(diagnostic(4, "unexpected arguments after --help"));
-        }
+    if is_help(&path) {
+        ensure_help_end(args.next().is_some())?;
         return Ok(help());
     }
     if args.next().is_some() {

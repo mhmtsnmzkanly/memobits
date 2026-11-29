@@ -1,18 +1,50 @@
 use super::diagnostics::diagnostic;
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
+
+pub(super) fn is_help(arg: &OsStr) -> bool {
+    arg == "--help" || arg == "-h"
+}
+
+pub(super) fn ensure_help_end(has_trailing_arguments: bool) -> Result<(), String> {
+    if has_trailing_arguments {
+        return Err(diagnostic(4, "unexpected arguments after --help"));
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_unique(already_set: bool, flag: &str) -> Result<(), String> {
+    if already_set {
+        return Err(diagnostic(4, format!("{flag} may only be specified once")));
+    }
+    Ok(())
+}
+
+pub(super) fn set_flag(flag: &mut bool, name: &str) -> Result<(), String> {
+    ensure_unique(*flag, name)?;
+    *flag = true;
+    Ok(())
+}
+
+/// Read a nonempty, non-option value without converting its native encoding.
+pub(super) fn take_value(
+    args: &mut impl Iterator<Item = OsString>,
+    missing_message: &str,
+) -> Result<OsString, String> {
+    args.next()
+        .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
+        .ok_or_else(|| diagnostic(4, missing_message))
+}
 
 /// Consume the value of an already recognized `--project` option.
 pub(super) fn take_project(
     selected: &mut Option<PathBuf>,
     args: &mut impl Iterator<Item = OsString>,
 ) -> Result<(), String> {
-    if selected.is_some() {
-        return Err(diagnostic(4, "--project may only be specified once"));
-    }
-    let value = args
-        .next()
-        .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-        .ok_or_else(|| diagnostic(4, "--project requires a manifest path"))?;
+    ensure_unique(selected.is_some(), "--project")?;
+    let value = take_value(args, "--project requires a manifest path")?;
     *selected = Some(PathBuf::from(value));
     Ok(())
 }
@@ -33,16 +65,11 @@ impl FuelArgs {
     ) -> Result<bool, String> {
         match arg.to_str() {
             Some("--no-fuel-limit") => {
-                if self.unlimited {
-                    return Err(diagnostic(4, "--no-fuel-limit may only be specified once"));
-                }
-                self.unlimited = true;
+                set_flag(&mut self.unlimited, "--no-fuel-limit")?;
                 Ok(true)
             }
             Some("--fuel") => {
-                if self.limit.is_some() {
-                    return Err(diagnostic(4, "--fuel may only be specified once"));
-                }
+                ensure_unique(self.limit.is_some(), "--fuel")?;
                 let value = args
                     .next()
                     .ok_or_else(|| diagnostic(4, "--fuel requires a positive integer"))?;
@@ -84,6 +111,49 @@ impl FuelArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_aliases_and_trailing_arguments() {
+        assert!(is_help(OsStr::new("--help")));
+        assert!(is_help(OsStr::new("-h")));
+        assert!(!is_help(OsStr::new("--HELP")));
+        assert_eq!(ensure_help_end(false), Ok(()));
+        assert_eq!(
+            ensure_help_end(true),
+            Err(diagnostic(4, "unexpected arguments after --help"))
+        );
+    }
+
+    #[test]
+    fn unique_flags_preserve_the_original_error() {
+        for name in ["--lib", "--tests", "--component", "--no-fuel-limit"] {
+            let mut flag = false;
+            assert_eq!(set_flag(&mut flag, name), Ok(()));
+            assert!(flag);
+            assert_eq!(
+                set_flag(&mut flag, name),
+                Err(diagnostic(4, format!("{name} may only be specified once")))
+            );
+        }
+    }
+
+    #[test]
+    fn option_values_preserve_command_specific_errors() {
+        for message in [
+            "--output requires a file path",
+            "--entry requires an export name",
+        ] {
+            for value in [None, Some(""), Some("--help"), Some("-")] {
+                let mut args = value.map(OsString::from).into_iter();
+                assert_eq!(take_value(&mut args, message), Err(diagnostic(4, message)));
+            }
+            let mut args = [OsString::from("value with spaces")].into_iter();
+            assert_eq!(
+                take_value(&mut args, message),
+                Ok(OsString::from("value with spaces"))
+            );
+        }
+    }
 
     #[test]
     fn project_requires_a_nonempty_nonflag_value() {

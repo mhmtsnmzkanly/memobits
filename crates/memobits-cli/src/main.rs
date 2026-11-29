@@ -9,6 +9,7 @@ mod project_commands;
 mod standalone;
 mod testing;
 
+use args::{ensure_help_end, is_help};
 use diagnostics::diagnostic;
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
@@ -45,10 +46,8 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<String, String> {
     let command = args
         .next()
         .ok_or_else(|| diagnostic(4, "expected a command; use mb --help"))?;
-    if command == "--help" || command == "-h" {
-        if args.next().is_some() {
-            return Err(diagnostic(4, "unexpected arguments after --help"));
-        }
+    if is_help(&command) {
+        ensure_help_end(args.next().is_some())?;
         return Ok(help());
     }
     if command == "run" {
