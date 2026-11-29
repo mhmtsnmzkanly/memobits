@@ -4356,7 +4356,7 @@ fn user_defined_add_ignores_local_interface_named_add() {
     let f = Fixture::new();
     f.write(
         "add-gate.mb",
-        "type Point { value: i32 } interface Add { fn add(self, rhs: Point) -> Point; } extend Point of Add { fn add(self, rhs: Point) -> Point { self } } fn main() -> i32 { let left := Point { value: 1 }; let right := Point { value: 2 }; let result := left + right; result.value }",
+        include_str!("fixtures/cli/generic_ops/local_add_gate.mb"),
     );
     let diagnostic = err(f.run(&["analyze", "add-gate.mb"]), "TE007");
     assert!(
@@ -4393,7 +4393,10 @@ fn generic_add_bound_dispatches_through_core_evidence() {
         "project.toml",
         "[package]\nname='generic-add-bound'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Add; type Point { value: i32 } type Right { value: i32 } type Output { value: i32 } extend Point of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn sum<T>(left: T, right: Right) -> Output where T: Add { left + right } fn main() -> i32 { let result: Output = sum(Point { value: 20 }, Right { value: 22 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_ops/core_evidence.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
@@ -4411,28 +4414,40 @@ fn heterogeneous_add_rejects_wrong_rhs_missing_bindings_and_unresolved_projectio
         "project.toml",
         "[package]\nname='add-associated-rejections'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::Add; type Left { value: i32 } type Right { value: i32 } type Output { value: i32 } type Other { value: i32 } extend Left of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn main() -> i32 { let left := Left { value: 20 }; let wrong := Other { value: 22 }; let result := left + wrong; result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_ops/wrong_rhs.mb"),
+    );
     let wrong_rhs = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         wrong_rhs.contains("matching its associated Rhs"),
         "{wrong_rhs}"
     );
 
-    f.write("src/main.mb", "use core::ops::Add; type Left { value: i32 } type Right { value: i32 } type Output { value: i32 } extend Left of Add { type Rhs = Right; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn main() -> i32 { 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_ops/missing_bindings.mb"),
+    );
     let missing_binding = err(f.run(&["analyze-project"]), "ME005");
     assert!(
         missing_binding.contains("missing associated type binding 'Output'"),
         "{missing_binding}"
     );
 
-    f.write("src/main.mb", "use core::ops::Add; type Left { value: i32 } type Right { value: i32 } type Output { value: i32 } extend Left of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn project<T>(left: T) -> T::Output { left } fn main() { let value := project(Left { value: 1 }); value.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_ops/unresolved_projection.mb"),
+    );
     let unresolved_projection = err(f.run(&["analyze-project"]), "TE008");
     assert!(
         unresolved_projection.contains("associated type projection 'T::Output' is unresolved"),
         "{unresolved_projection}"
     );
 
-    f.write("src/main.mb", "use core::ops::Add; type Left { value: i32 } type Right { value: i32 } type Output { value: i32 } extend Left of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } extend Left of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn combine<T>(right: T::Rhs, left: T) -> T::Output where T: Add { left + right } fn main() -> i32 { let output := combine(Right { value: 1 }, Left { value: 2 }); output.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/generic_ops/reversed_arguments.mb"),
+    );
     let ambiguous_projection = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous_projection.contains("ambiguous generic evidence"),
@@ -4449,14 +4464,23 @@ fn generic_heterogeneous_add_forwards_each_callers_selected_evidence() {
     );
     f.write(
         "src/model.mb",
-        "pub type Left {} pub type Right {} pub type Output { pub value: i32 }",
+        include_str!("fixtures/cli/generic_ops/evidence_model.mb"),
     );
-    f.write("src/common.mb", "use model; pub fn combine<T>(right: T::Rhs, left: T) -> T::Output where T: core::ops::Add { left + right }");
-    f.write("src/left.mb", "use model; use common; use core::ops::Add; extend model::Left of Add { type Rhs = model::Right; type Output = model::Output; fn add(self, rhs: model::Right) -> model::Output { model::Output { value: 20 } } } pub fn run() -> i32 { let output: model::Output = common::combine(model::Right {}, model::Left {}); output.value }");
-    f.write("src/right.mb", "use model; use common; use core::ops::Add; extend model::Left of Add { type Rhs = model::Right; type Output = model::Output; fn add(self, rhs: model::Right) -> model::Output { model::Output { value: 22 } } } pub fn run() -> i32 { let output: model::Output = common::combine(model::Right {}, model::Left {}); output.value }");
+    f.write(
+        "src/common.mb",
+        include_str!("fixtures/cli/generic_ops/evidence_common.mb"),
+    );
+    f.write(
+        "src/left.mb",
+        include_str!("fixtures/cli/generic_ops/evidence_left.mb"),
+    );
+    f.write(
+        "src/right.mb",
+        include_str!("fixtures/cli/generic_ops/evidence_right.mb"),
+    );
     f.write(
         "src/main.mb",
-        "use left; use right; fn main() -> i32 { left::run() + right::run() }",
+        include_str!("fixtures/cli/generic_ops/evidence_main.mb"),
     );
     let source = f.run(&["run"]);
     assert!(
@@ -4493,7 +4517,7 @@ fn user_defined_add_consumes_both_owned_operands() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Add; type Point { value: i32 } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { Point { value: self.value + rhs.value } } } fn take(value: Point) {} fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let total := left + right; take(left); total.value }",
+        include_str!("fixtures/cli/generic_ops/move_left.mb"),
     );
     let diagnostic = err(f.run(&["ownership-project"]), "BE001");
     assert!(diagnostic.contains("left"), "{diagnostic}");
@@ -4508,7 +4532,7 @@ fn user_defined_add_rhs_early_return_unwinds_staged_owned_operand() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Add; type Point { value: i32 } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { Point { value: self.value + rhs.value } } } fn main() -> i32 { let left := Point { value: 20 }; let total := left + { return 42; Point { value: 22 } }; total.value }",
+        include_str!("fixtures/cli/generic_ops/early_return.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4529,7 +4553,7 @@ fn user_defined_add_rejects_wrong_signature_and_ambiguous_evidence() {
     );
     f.write(
         "src/main.mb",
-        "use core::ops::Add; type Point { value: i32 } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: i32) -> Point { self } } fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let total := left + right; total.value }",
+        include_str!("fixtures/cli/generic_ops/wrong_signature.mb"),
     );
     let wrong_signature = err(f.run(&["analyze-project"]), "ME005");
     assert!(
@@ -4539,7 +4563,7 @@ fn user_defined_add_rejects_wrong_signature_and_ambiguous_evidence() {
 
     f.write(
         "src/main.mb",
-        "use core::ops::Add; type Point { value: i32 } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { self } } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { rhs } } fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let total := left + right; total.value }",
+        include_str!("fixtures/cli/generic_ops/ambiguous.mb"),
     );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
@@ -4682,7 +4706,7 @@ fn tuple_destructuring_moves_owned_elements_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        "fn first() -> i32 { let text := \"xy\".concat(\"!\"); let second := \"ab\".concat(\"?\"); let pair := (text, second, 36 as u32); let (moved, moved_second, count) := pair; if moved.len() == 3 && moved_second.len() == 3 { (count as i32) + 6 } else { 0 } } fn last() -> i32 { let text := \"xy\".concat(\"!\"); let second := \"ab\".concat(\"?\"); let pair := (39 as u32, text, second); let (count, moved, moved_second) := pair; if moved.len() == 3 && moved_second.len() == 3 { (count as i32) + 3 } else { 0 } } fn main() -> i32 { first() + last() }",
+        include_str!("fixtures/cli/tuples/owned_destructure.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4724,14 +4748,7 @@ fn nested_tuple_patterns_and_string_wildcards_transfer_cleanup_in_source_and_was
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> i32 {
-            let text := "xy".concat("!");
-            let tuple := ((40, true), text, 0 as u32);
-            let ((number, enabled), _, _) := tuple;
-            if enabled { number + 2 } else { 0 }
-        }
-        "#,
+        include_str!("fixtures/cli/tuples/nested_wildcards.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4752,22 +4769,7 @@ fn nested_string_tuple_patterns_cover_final_binding_and_all_wildcards_in_source_
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> i32 {
-            let () := ();
-            let first := "a".concat("");
-            let last := "bc".concat("");
-            let nested := ((40, true), first, last);
-            let ((number, enabled), _, final_text) := nested;
-
-            let discard_left := "left".concat("");
-            let discard_right := "right".concat("");
-            let discard := ((1, false), discard_left, discard_right);
-            let ((_, _), _, _) := discard;
-
-            if enabled { number + final_text.len() as i32 } else { 0 }
-        }
-        "#,
+        include_str!("fixtures/cli/tuples/final_binding.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4788,30 +4790,7 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn forward(pair: (string, u32), early: bool) -> (string, u32) {
-            if early { return pair; }
-            pair
-        }
-        fn exact(value: borrow string) -> bool {
-            value.len() == 3 && match value.byte_at(0) {
-                Some(a) => a == 120 && match value.byte_at(1) {
-                    Some(b) => b == 121 && match value.byte_at(2) {
-                        Some(c) => c == 33,
-                        None => false
-                    },
-                    None => false
-                },
-                None => false
-            }
-        }
-        fn main() -> i32 {
-            let text := "xy".concat("!");
-            let pair := (text, 39 as u32);
-            let forwarded := forward(pair, true);
-            if exact(forwarded.0.borrow()) && forwarded.1 == 39 { 42 } else { 0 }
-        }
-    "#,
+        include_str!("fixtures/cli/tuples/owned_transport.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -4857,7 +4836,10 @@ fn later_argument_early_return_cleans_staged_owned_tuple() {
         "project.toml",
         "[package]\nname='tuple-owner-early-argument'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn forward(pair: (string, u32), later: bool) -> (string, u32) { pair } fn main() -> i32 { let text := \"xy\".concat(\"!\"); let pair := (text, 39 as u32); let forwarded := forward(pair, { return 42; false }); 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/tuples/early_return.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
@@ -4875,7 +4857,10 @@ fn tuples_nest_in_struct_fields_and_enum_payloads() {
         "project.toml",
         "[package]\nname='nested-tuples'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "type Holder { pair: (i32, bool) } type Data [Pair((i32, bool))] fn main() -> i32 { let holder := Holder { pair: (40, true) }; let data := Data::Pair((holder.pair.0, holder.pair.1)); match data { Data::Pair(pair) => if pair.1 { pair.0 + 2 } else { 0 } } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/tuples/nested_payloads.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: i32(42)\n");
@@ -4930,7 +4915,10 @@ fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
         assert_eq!(wasm.stdout, source.stdout);
     }
 
-    f.write("src/main.mb", "fn make() -> (outer: (first: i32, second: i32), tag: i32) { (outer: (first: 40, second: 2), tag: 0) } fn consume(value: (container: (left: i32, right: bool), marker: i32)) -> i32 { value.container.left } fn main() -> i32 { consume(make()) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/tuples/occurrence_labels.mb"),
+    );
     let output = f.run(&["analyze", "src/main.mb"]);
     assert!(!output.status.success(), "{output:?}");
     assert!(

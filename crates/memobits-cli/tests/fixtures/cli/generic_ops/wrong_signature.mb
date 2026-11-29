@@ -1,0 +1,1 @@
+use core::ops::Add; type Point { value: i32 } extend Point of Add { type Rhs = Point; type Output = Point; fn add(self, rhs: i32) -> Point { self } } fn main() -> i32 { let left := Point { value: 20 }; let right := Point { value: 22 }; let total := left + right; total.value }

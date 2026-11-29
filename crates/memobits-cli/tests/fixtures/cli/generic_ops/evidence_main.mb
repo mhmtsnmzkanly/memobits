@@ -1,0 +1,1 @@
+use left; use right; fn main() -> i32 { left::run() + right::run() }

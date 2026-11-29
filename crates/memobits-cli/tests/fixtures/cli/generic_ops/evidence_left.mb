@@ -1,0 +1,1 @@
+use model; use common; use core::ops::Add; extend model::Left of Add { type Rhs = model::Right; type Output = model::Output; fn add(self, rhs: model::Right) -> model::Output { model::Output { value: 20 } } } pub fn run() -> i32 { let output: model::Output = common::combine(model::Right {}, model::Left {}); output.value }
