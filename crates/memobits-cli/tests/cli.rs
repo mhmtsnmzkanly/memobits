@@ -1323,30 +1323,11 @@ fn strings_execute_from_source_and_artifact_with_private_utf8_data() {
     );
     f.write(
         "src/text.mb",
-        r#"pub type Text = string;
-           pub fn make() -> Text { "é😀" }
-           pub fn inspect(s: borrow Text) -> i32 {
-               let byte_ok := match s.byte_at(1) { Some(byte) => byte == 169, None => false };
-               let scalar_ok := match s.scalar_at(2) { Some(scalar) => scalar == 128_512, None => false };
-               if s.len() == 6 && s.is_char_boundary(2) && !s.is_char_boundary(1)
-                   && byte_ok && scalar_ok { 42 } else { 0 }
-           }
-           fn unused() -> Text { "unreachable literal" }"#,
+        include_str!("fixtures/cli/string_results/private_utf8_helpers.mb"),
     );
     f.write(
         "src/main.mb",
-        r#"use self::text::Text;
-           use self::text::make;
-           use self::text::inspect;
-           fn consume(s: Text) {}
-           fn main() -> i32 ! Error {
-               let s := make();
-               let view := s.borrow();
-               let checked := inspect(view);
-               consume(s);
-               consume("");
-               Ok(checked)
-           }"#,
+        include_str!("fixtures/cli/string_results/private_utf8_main.mb"),
     );
     let expected = b"Result: Ok(i32(42))\n";
     let source = f.run(&["run"]);
@@ -1409,30 +1390,7 @@ fn internal_static_string_results_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type TextError: Error { offset: i32 }
-        fn literal() -> string { "😀" }
-        fn make(use_literal: bool, fail: bool) -> string ! TextError {
-            if fail { return Err(TextError { code: 7, offset: 2 }); }
-            if use_literal { return Ok("é"); }
-            let text := literal();
-            Ok(text)
-        }
-        fn inspect(result: string ! TextError) -> u32 {
-            match result {
-                Ok(text) => match text.scalar_at(0) { Some(value) => value, None => 0 },
-                Err(error) => {
-                    let TextError { code, offset } := error;
-                    if offset == 2 { code } else { 0 }
-                }
-            }
-        }
-        fn main() -> bool ! Error {
-            let first := make(true, false);
-            Ok(inspect(first) == 233 && inspect(make(false, false)) == 128_512
-                && inspect(make(false, true)) == 7)
-        }
-    "#,
+        include_str!("fixtures/cli/string_results/static_results.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1453,24 +1411,7 @@ fn immediately_matched_heap_string_results_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn into_len(value: string) -> u32 { value.len() }
-        fn check(early: bool) -> bool {
-            let text := "é".concat("😀");
-            let result: string ! Error = Ok(text);
-            match result {
-                Ok(value) => {
-                    if early { return value.len() == 6; }
-                    let scalar := match value.scalar_at(2) {
-                        Some(code) => code == 128_512, None => false
-                    };
-                    scalar && into_len(value) == 6
-                },
-                Err(_) => false
-            }
-        }
-        fn main() -> bool ! Error { Ok(check(false) && check(true)) }
-    "#,
+        include_str!("fixtures/cli/string_results/immediate_match.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1491,30 +1432,7 @@ fn returned_heap_string_results_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn make(mode: i32, text: string) -> string ! Error {
-            if mode == 1 { return Ok("é"); }
-            if mode == 2 { return Err(Error { code: 7 }); }
-            Ok(text)
-        }
-        fn length(mode: i32) -> u32 {
-            let result := make(mode, "a".concat("😀"));
-            match result {
-                Ok(value) => {
-                    if value.len() == 5 { return value.len(); }
-                    value.len()
-                },
-                Err(error) => error.code
-            }
-        }
-        fn main() -> bool ! Error {
-            let empty := match make(0, "".concat("")) {
-                Ok(value) => value.len() == 0,
-                Err(_) => false
-            };
-            Ok(empty && length(0) == 5 && length(1) == 2 && length(2) == 7)
-        }
-    "#,
+        include_str!("fixtures/cli/string_results/returned_results.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1607,12 +1525,7 @@ fn internal_string_results_match_in_place_through_a_borrow() {
     let f = Fixture::new();
     f.write(
         "text.mb",
-        r#"
-        fn main() -> u32 {
-            let result: string ! Error = Ok("é");
-            match result.borrow() { Ok(text) => text.len(), Err(_) => 0 }
-        }
-    "#,
+        include_str!("fixtures/cli/string_results/borrowed_match.mb"),
     );
     let output = f.run(&["ownership", "text.mb"]);
     assert!(
@@ -1765,25 +1678,7 @@ fn string_struct_share_reads_keep_caller_ownership_and_artifact_parity() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Label { text: string, number: u32 }
-        fn inspect(label: share Label, expected: u8) -> bool {
-            label.number == 7 && label.text.len() == 3
-                && match label.text.byte_at(2) {
-                    Some(byte) => byte == expected,
-                    None => false,
-                }
-        }
-        pub fn main() -> bool ! Error {
-            let prefix := "é";
-            var label := Label { text: prefix.concat("!"), number: 7 };
-            let first := inspect(label.share(), 33);
-            label.text = prefix.concat("?");
-            let second := inspect(label.share(), 63);
-            let moved := label;
-            Ok(first && second && moved.text.len() == 3)
-        }
-        "#,
+        include_str!("fixtures/cli/string_structs/shared_reads.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1804,45 +1699,7 @@ fn string_struct_share_replaces_fields_with_caller_cleanup_and_parity() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Record { text: string, sibling: string, number: u32 }
-        fn byte_is(value: borrow string, index: u32, expected: u8) -> bool {
-            match value.byte_at(index) { Some(byte) => byte == expected, None => false }
-        }
-        fn direct_result() -> string { let text := "call".concat("!"); text }
-        fn replace(record: share Record, mode: u32) {
-            let sibling := record.sibling.borrow();
-            if mode == 0 {
-                record.text = "fresh".concat("!");
-            } else if mode == 1 {
-                let next := "other".concat("?");
-                record.text = next;
-            } else if mode == 2 {
-                record.text = record.text.concat("!");
-            } else if mode == 3 {
-                record.text = direct_result();
-            } else {
-                record.text = "fixed";
-            }
-            if sibling.len() != 4 { return; }
-        }
-        pub fn main() -> bool ! Error {
-            var record := Record { text: "old", sibling: "keep", number: 8 };
-            replace(record.share(), 0);
-            if record.text.len() != 6 || !byte_is(record.text.borrow(), 5, 33) { return Ok(false); }
-            replace(record.share(), 1);
-            if record.text.len() != 6 || !byte_is(record.text.borrow(), 5, 63) { return Ok(false); }
-            replace(record.share(), 2);
-            if record.text.len() != 7 || !byte_is(record.text.borrow(), 6, 33) { return Ok(false); }
-            replace(record.share(), 3);
-            if record.text.len() != 5 || !byte_is(record.text.borrow(), 4, 33) { return Ok(false); }
-            replace(record.share(), 4);
-            let moved := record;
-            Ok(moved.number == 8 && moved.text.len() == 5
-                && byte_is(moved.text.borrow(), 0, 102)
-                && byte_is(moved.sibling.borrow(), 0, 107))
-        }
-        "#,
+        include_str!("fixtures/cli/string_structs/shared_replacement.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1991,15 +1848,7 @@ fn temporary_string_field_initializer_keeps_operand_loan_live() {
     let f = Fixture::new();
     f.write(
         "text.mb",
-        r#"
-        type Label { text: string }
-        fn main() {
-            var original := Label { text: "old" };
-            let label := Label {
-                text: original.text.concat({ original.text = "new"; "!" }),
-            };
-        }
-        "#,
+        include_str!("fixtures/cli/string_structs/initializer_loan.mb"),
     );
     err(f.run(&["ownership", "text.mb"]), "BE005");
 }
@@ -2188,45 +2037,7 @@ fn strict_utf8_construction_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn convert(input: borrow array<u8, 4>, length: i32) -> string ! Utf8Error {
-            input.to_utf8_string(length)
-        }
-        fn byte_is(text: borrow string, offset: u32, expected: u8) -> bool {
-            match text.byte_at(offset) { Some(byte) => byte == expected, None => false }
-        }
-        fn error_is(input: borrow array<u8, 4>, length: i32, code: u32, offset: i32) -> bool {
-            match input.to_utf8_string(length) {
-                Ok(text) => false,
-                Err(error) => {
-                    let Utf8Error { code: actual, offset: found } := error;
-                    actual == code && match found {
-                        Some(value) => value == offset, None => offset == -1
-                    }
-                }
-            }
-        }
-        fn main() -> bool ! Error {
-            let input: array<u8, 4> = [195, 169, 0, 255];
-            let result := convert(input.borrow(), 3);
-            let exact := match result {
-                Ok(text) => text.len() == 3 && byte_is(text.borrow(), 0, 195)
-                    && byte_is(text.borrow(), 1, 169) && byte_is(text.borrow(), 2, 0),
-                Err(_) => false
-            };
-            let empty_input: array<u8, 2> = [255, 255];
-            let empty := match empty_input.to_utf8_string(0) {
-                Ok(text) => text.len() == 0, Err(_) => false
-            };
-            let malformed: array<u8, 4> = [65, 237, 160, 128];
-            Ok(exact && empty && input[3] == 255
-                && error_is(input.borrow(), 4, 2, 3)
-                && error_is(input.borrow(), 1, 3, 1)
-                && error_is(input.borrow(), -1, 1, -1)
-                && error_is(input.borrow(), 5, 1, -1)
-                && error_is(malformed.borrow(), 3, 4, 2))
-        }
-    "#,
+        include_str!("fixtures/cli/utf8/strict_construction.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -2292,41 +2103,7 @@ fn scalar_traversal_counts_scalars_separately_from_utf8_bytes_in_source_and_wasm
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn scalar_width(value: u32) -> u32 {
-            if value <= 127 { 1 }
-            else if value <= 2_047 { 2 }
-            else if value <= 65_535 { 3 }
-            else { 4 }
-        }
-        fn scalar_count(value: borrow string) -> u32 {
-            let bytes := value.len();
-            var offset: u32 = 0;
-            var count: u32 = 0;
-            loop {
-                if offset == bytes { break; }
-                let scalar := match value.scalar_at(offset) {
-                    Some(decoded) => decoded,
-                    None => { return count; },
-                };
-                offset += scalar_width(scalar);
-                count += 1;
-            }
-            count
-        }
-        fn main() -> bool ! Error {
-            let text := "aé€😀";
-            let ascii_text := "abc";
-            let supplementary_text := "😀";
-            let empty_text := "";
-            let count := scalar_count(text.borrow());
-            let moved := text;
-            Ok(count == 4 && moved.len() == 10
-                && scalar_count(ascii_text.borrow()) == 3 && ascii_text.len() == 3
-                && scalar_count(supplementary_text.borrow()) == 1 && supplementary_text.len() == 4
-                && scalar_count(empty_text.borrow()) == 0 && empty_text.len() == 0)
-        }
-    "#,
+        include_str!("fixtures/cli/utf8/scalar_traversal.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

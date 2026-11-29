@@ -1,0 +1,39 @@
+
+        type Record { text: string, sibling: string, number: u32 }
+        fn byte_is(value: borrow string, index: u32, expected: u8) -> bool {
+            match value.byte_at(index) { Some(byte) => byte == expected, None => false }
+        }
+        fn direct_result() -> string { let text := "call".concat("!"); text }
+        fn replace(record: share Record, mode: u32) {
+            let sibling := record.sibling.borrow();
+            if mode == 0 {
+                record.text = "fresh".concat("!");
+            } else if mode == 1 {
+                let next := "other".concat("?");
+                record.text = next;
+            } else if mode == 2 {
+                record.text = record.text.concat("!");
+            } else if mode == 3 {
+                record.text = direct_result();
+            } else {
+                record.text = "fixed";
+            }
+            if sibling.len() != 4 { return; }
+        }
+        pub fn main() -> bool ! Error {
+            var record := Record { text: "old", sibling: "keep", number: 8 };
+            replace(record.share(), 0);
+            if record.text.len() != 6 || !byte_is(record.text.borrow(), 5, 33) { return Ok(false); }
+            replace(record.share(), 1);
+            if record.text.len() != 6 || !byte_is(record.text.borrow(), 5, 63) { return Ok(false); }
+            replace(record.share(), 2);
+            if record.text.len() != 7 || !byte_is(record.text.borrow(), 6, 33) { return Ok(false); }
+            replace(record.share(), 3);
+            if record.text.len() != 5 || !byte_is(record.text.borrow(), 4, 33) { return Ok(false); }
+            replace(record.share(), 4);
+            let moved := record;
+            Ok(moved.number == 8 && moved.text.len() == 5
+                && byte_is(moved.text.borrow(), 0, 102)
+                && byte_is(moved.sibling.borrow(), 0, 107))
+        }
+        

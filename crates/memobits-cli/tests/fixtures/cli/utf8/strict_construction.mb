@@ -1,0 +1,39 @@
+
+        fn convert(input: borrow array<u8, 4>, length: i32) -> string ! Utf8Error {
+            input.to_utf8_string(length)
+        }
+        fn byte_is(text: borrow string, offset: u32, expected: u8) -> bool {
+            match text.byte_at(offset) { Some(byte) => byte == expected, None => false }
+        }
+        fn error_is(input: borrow array<u8, 4>, length: i32, code: u32, offset: i32) -> bool {
+            match input.to_utf8_string(length) {
+                Ok(text) => false,
+                Err(error) => {
+                    let Utf8Error { code: actual, offset: found } := error;
+                    actual == code && match found {
+                        Some(value) => value == offset, None => offset == -1
+                    }
+                }
+            }
+        }
+        fn main() -> bool ! Error {
+            let input: array<u8, 4> = [195, 169, 0, 255];
+            let result := convert(input.borrow(), 3);
+            let exact := match result {
+                Ok(text) => text.len() == 3 && byte_is(text.borrow(), 0, 195)
+                    && byte_is(text.borrow(), 1, 169) && byte_is(text.borrow(), 2, 0),
+                Err(_) => false
+            };
+            let empty_input: array<u8, 2> = [255, 255];
+            let empty := match empty_input.to_utf8_string(0) {
+                Ok(text) => text.len() == 0, Err(_) => false
+            };
+            let malformed: array<u8, 4> = [65, 237, 160, 128];
+            Ok(exact && empty && input[3] == 255
+                && error_is(input.borrow(), 4, 2, 3)
+                && error_is(input.borrow(), 1, 3, 1)
+                && error_is(input.borrow(), -1, 1, -1)
+                && error_is(input.borrow(), 5, 1, -1)
+                && error_is(malformed.borrow(), 3, 4, 2))
+        }
+    
