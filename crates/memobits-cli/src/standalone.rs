@@ -68,17 +68,17 @@ pub(super) fn source_command(
         let program =
             memobits_analysis::lower_module(&parsed.module, "standalone", &["source".into()])
                 .map_err(|diagnostics| {
-                let name = path.display().to_string();
-                let source = SourceFile {
-                    id: SourceId(0),
-                    name: &name,
-                    text: &text,
-                };
-                diagnostics
-                    .iter()
-                    .map(|d| render(d, Some(source)))
-                    .collect::<String>()
-            })?;
+                    let name = path.display().to_string();
+                    let source = SourceFile {
+                        id: SourceId(0),
+                        name: &name,
+                        text: &text,
+                    };
+                    diagnostics
+                        .iter()
+                        .map(|d| render(d, Some(source)))
+                        .collect::<String>()
+                })?;
         let diagnostics = memobits_ownership::check_ownership(&program);
         if !diagnostics.is_empty() {
             let name = path.display().to_string();
@@ -92,7 +92,10 @@ pub(super) fn source_command(
                 .map(|d| render(d, Some(source)))
                 .collect());
         }
-        return Ok(format!("Ownership check passed: {} (supported moves, loans and aggregate access checked)\n", path.display()));
+        return Ok(format!(
+            "Ownership check passed: {} (supported moves, loans and aggregate access checked)\n",
+            path.display()
+        ));
     }
     if command == "analyze" {
         return Ok(format!("Analysis passed: {} (standalone types and loop control checked; ownership not checked)\n", path.display()));
