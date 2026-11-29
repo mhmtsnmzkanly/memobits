@@ -130,9 +130,7 @@ mod tests {
     fn fuel_defaults_and_unknown_arguments() {
         let mut fuel = FuelArgs::default();
         let mut args = [OsString::from("untouched")].into_iter();
-        assert!(!fuel
-            .take(&OsString::from("--project"), &mut args)
-            .unwrap());
+        assert!(!fuel.take(&OsString::from("--project"), &mut args).unwrap());
         assert_eq!(args.next(), Some(OsString::from("untouched")));
         assert_eq!(
             fuel.options().unwrap().fuel,
