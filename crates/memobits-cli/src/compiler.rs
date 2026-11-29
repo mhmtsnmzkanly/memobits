@@ -93,9 +93,7 @@ fn build_test_exports(
             };
             let function = canonical_function_id(program, &format!("{module}::{name}"))
                 .ok_or_else(|| {
-                    CliError::export(format!(
-                        "test '{module}::{name}' is not a lowered function"
-                    ))
+                    CliError::export(format!("test '{module}::{name}' is not a lowered function"))
                 })?;
             exports.insert(format!("{TEST_EXPORT_PREFIX}{module}::{name}"), function);
         }
