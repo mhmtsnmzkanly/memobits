@@ -80,9 +80,10 @@ impl fmt::Display for CliError {
             Self::Project { kind, message } => {
                 f.write_str(&diagnostic(kind.code(), message.as_str()))
             }
-            Self::TemporaryOutput => {
-                f.write_str(&diagnostic(1, "could not allocate a temporary build output"))
-            }
+            Self::TemporaryOutput => f.write_str(&diagnostic(
+                1,
+                "could not allocate a temporary build output",
+            )),
             Self::Rendered(message) => f.write_str(message),
         }
     }
