@@ -384,5 +384,4 @@ mod tests {
         let error = CliError::export("missing export");
         assert_eq!(error.to_string(), diagnostic(6, "missing export"));
     }
-
 }

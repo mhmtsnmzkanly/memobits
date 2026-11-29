@@ -285,14 +285,17 @@ mod tests {
     #[test]
     fn project_argument_conflicts_remain_typed_usage_errors() {
         for (flags, message) in [
-            (["--tests", "--lib"], "--tests cannot be combined with --lib"),
+            (
+                ["--tests", "--lib"],
+                "--tests cannot be combined with --lib",
+            ),
             (
                 ["--component", "--tests"],
                 "--component cannot be combined with --tests",
             ),
         ] {
-            let error = project_command("build".into(), flags.into_iter().map(OsString::from))
-                .unwrap_err();
+            let error =
+                project_command("build".into(), flags.into_iter().map(OsString::from)).unwrap_err();
             assert_eq!(error, CliError::usage(message));
         }
     }
