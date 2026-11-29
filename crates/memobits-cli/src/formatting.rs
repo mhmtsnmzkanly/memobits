@@ -99,7 +99,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
         let text = match read_text(path, &name) {
             Ok(text) => text,
             Err(error) => {
-                outcome.stderr.push_str(&error);
+                outcome.stderr.push_str(&error.to_string());
                 outcome.ok = false;
                 continue;
             }
@@ -117,7 +117,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
                     );
                     outcome.ok = false;
                 } else if let Err(error) = write_text(path, &name, &formatted) {
-                    outcome.stderr.push_str(&error);
+                    outcome.stderr.push_str(&error.to_string());
                     outcome.ok = false;
                 } else {
                     let _ = writeln!(

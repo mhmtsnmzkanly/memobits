@@ -1,4 +1,4 @@
-use super::diagnostics::diagnostic;
+use super::errors::{CliError, CliResult};
 use memobits_project::Project;
 use std::{
     fmt::Display,
@@ -34,28 +34,27 @@ pub(super) fn default_test_output(project: &Project) -> PathBuf {
     default_output(project, "tests.wasm")
 }
 
-pub(super) fn read_bytes(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
+pub(super) fn read_bytes(path: impl AsRef<Path>) -> CliResult<Vec<u8>> {
     let path = path.as_ref();
-    fs::read(path).map_err(|error| diagnostic(1, format!("{}: {error}", path.display())))
+    fs::read(path).map_err(|error| CliError::file(path.display(), error))
 }
 
 // The caller supplies the displayed name: fmt intentionally uses a different
 // presentation of paths than the standalone source commands.
-pub(super) fn read_text(path: &Path, name: impl Display) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|error| diagnostic(1, format!("{name}: {error}")))
+pub(super) fn read_text(path: &Path, name: impl Display) -> CliResult<String> {
+    fs::read_to_string(path).map_err(|error| CliError::file(name, error))
 }
 
-pub(super) fn write_text(path: &Path, name: impl Display, text: &str) -> Result<(), String> {
-    fs::write(path, text).map_err(|error| diagnostic(1, format!("{name}: {error}")))
+pub(super) fn write_text(path: &Path, name: impl Display, text: &str) -> CliResult<()> {
+    fs::write(path, text).map_err(|error| CliError::file(name, error))
 }
 
-pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> CliResult<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)
-        .map_err(|error| diagnostic(1, format!("{}: {error}", parent.display())))?;
+    fs::create_dir_all(parent).map_err(|error| CliError::file(parent.display(), error))?;
     let mut temp_path = None;
     let mut temp_file = None;
     for _ in 0..16 {
@@ -75,11 +74,11 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> 
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(diagnostic(1, format!("{}: {error}", candidate.display()))),
+            Err(error) => return Err(CliError::file(candidate.display(), error)),
         }
     }
     let Some(temp_path) = temp_path else {
-        return Err(diagnostic(1, "could not allocate a temporary build output"));
+        return Err(CliError::TemporaryOutput);
     };
     let mut temp_file = temp_file.expect("temporary file path and handle are paired");
     if let Err(error) = temp_file
@@ -87,12 +86,12 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> 
         .and_then(|()| temp_file.sync_all())
     {
         let _ = fs::remove_file(&temp_path);
-        return Err(diagnostic(1, format!("{}: {error}", temp_path.display())));
+        return Err(CliError::file(temp_path.display(), error));
     }
     drop(temp_file);
     if let Err(error) = fs::rename(&temp_path, path) {
         let _ = fs::remove_file(&temp_path);
-        return Err(diagnostic(1, format!("{}: {error}", path.display())));
+        return Err(CliError::file(path.display(), error));
     }
     Ok(())
 }

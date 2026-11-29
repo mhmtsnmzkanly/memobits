@@ -1,3 +1,4 @@
+use super::errors::CliError;
 use memobits_diagnostics::{
     render, render_with, write_location, Category, Diagnostic, DiagnosticCode, Severity, SourceFile,
 };
@@ -14,14 +15,8 @@ pub(super) fn diagnostic(number: u16, message: impl Into<String>) -> String {
     )
 }
 
-pub(super) fn project_error(error: Error) -> String {
-    let code = match &error {
-        Error::Io { .. } => 1,
-        Error::Toml(_) => 2,
-        Error::Invalid(_) => 3,
-        Error::Build(_) => 7,
-    };
-    diagnostic(code, error.to_string())
+pub(super) fn project_error(error: Error) -> CliError {
+    CliError::project(error)
 }
 
 pub(super) fn render_in(
