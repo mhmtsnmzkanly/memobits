@@ -75,7 +75,9 @@ fn main() -> ExitCode {
         return match formatting::fmt_command(arguments.collect()) {
             Ok(outcome) => {
                 print!("{}", outcome.stdout);
-                eprint!("{}", outcome.stderr);
+                for error in outcome.errors {
+                    eprint!("{error}");
+                }
                 if outcome.ok {
                     ExitCode::SUCCESS
                 } else {

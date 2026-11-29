@@ -103,6 +103,10 @@ pub(super) enum CliError {
     Runtime(Box<RunError>),
     Export(String),
     Source(SourceDiagnostics),
+    Formatter {
+        name: String,
+        message: String,
+    },
 }
 
 impl CliError {
@@ -164,6 +168,10 @@ impl fmt::Display for CliError {
             Self::Runtime(error) => f.write_str(&render_runtime_error(error)),
             Self::Export(message) => f.write_str(&diagnostic(6, message.as_str())),
             Self::Source(report) => f.write_str(&report.render()),
+            Self::Formatter { name, message } => f.write_str(&diagnostic(
+                8,
+                format!("{name}: the formatter could not format this file safely ({message}); it was left unchanged"),
+            )),
         }
     }
 }
@@ -177,14 +185,6 @@ impl std::error::Error for CliError {
     }
 }
 
-// Temporary bridge for command modules not yet migrated to CliResult.
-// Remove it once every command returns typed errors.
-impl From<CliError> for String {
-    fn from(error: CliError) -> Self {
-        error.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,7 +195,6 @@ mod tests {
         let error = CliError::usage(message);
         assert_eq!(error, CliError::Usage(message.to_owned()));
         assert_eq!(error.to_string(), diagnostic(4, message));
-        assert_eq!(String::from(error), diagnostic(4, message));
     }
 
     #[test]
@@ -376,7 +375,18 @@ mod tests {
         assert_eq!(report.diagnostics, diagnostics);
         assert_eq!(report.sources.len(), 2);
         assert_eq!(error.to_string(), expected);
-        assert_eq!(String::from(error), expected);
+    }
+
+    #[test]
+    fn formatter_errors_keep_pe008_and_safety_guidance() {
+        let error = CliError::Formatter {
+            name: "source.mb".to_owned(),
+            message: "round trip mismatch".to_owned(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "error[PE008]: source.mb: the formatter could not format this file safely (round trip mismatch); it was left unchanged\n"
+        );
     }
 
     #[test]

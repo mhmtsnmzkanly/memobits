@@ -1,8 +1,9 @@
 use super::args::{ensure_help_end, is_help, take_project};
 use super::artifacts::{read_text, write_text};
-use super::diagnostics::{diagnostic, project_error};
+use super::diagnostics::project_error;
+use super::errors::{CliError, CliResult};
 use super::help;
-use memobits_diagnostics::{render_with, SourceFile, SourceId};
+use memobits_diagnostics::{SourceFile, SourceId};
 use memobits_project::Project;
 use std::{
     ffi::OsString,
@@ -10,12 +11,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// What `mb fmt` produced: the stdout report, the stderr text and whether the
+/// What `mb fmt` produced: the stdout report, ordered errors and whether the
 /// command succeeded (exit status 0).
 pub(super) struct FmtOutcome {
     pub(super) stdout: String,
-    pub(super) stderr: String,
+    pub(super) errors: Vec<CliError>,
     pub(super) ok: bool,
+}
+
+impl FmtOutcome {
+    fn record_error(&mut self, error: CliError) {
+        self.errors.push(error);
+        self.ok = false;
+    }
 }
 
 /// Lines removed and added once the unchanged head and tail are trimmed.
@@ -44,7 +52,7 @@ fn display_path(path: &Path) -> String {
 }
 
 /// `mb fmt [--check] [--project PATH | FILE...]`.
-pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String> {
+pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<FmtOutcome> {
     let mut check = false;
     let mut selected = None;
     let mut files: Vec<PathBuf> = Vec::new();
@@ -54,7 +62,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
             ensure_help_end(args.next().is_some())?;
             return Ok(FmtOutcome {
                 stdout: help(),
-                stderr: String::new(),
+                errors: Vec::new(),
                 ok: true,
             });
         }
@@ -63,20 +71,16 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
         } else if arg == "--project" {
             take_project(&mut selected, &mut args)?;
         } else if arg.to_string_lossy().starts_with('-') {
-            return Err(diagnostic(
-                4,
-                format!(
-                    "unexpected fmt argument '{}'; fmt accepts --check, --project and source files",
-                    arg.to_string_lossy()
-                ),
-            ));
+            return Err(CliError::usage(format!(
+                "unexpected fmt argument '{}'; fmt accepts --check, --project and source files",
+                arg.to_string_lossy()
+            )));
         } else {
             files.push(PathBuf::from(arg));
         }
     }
     if selected.is_some() && !files.is_empty() {
-        return Err(diagnostic(
-            4,
+        return Err(CliError::usage(
             "fmt takes either --project or source files, not both",
         ));
     }
@@ -90,7 +94,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
     }
     let mut outcome = FmtOutcome {
         stdout: String::new(),
-        stderr: String::new(),
+        errors: Vec::new(),
         ok: true,
     };
     let (mut changed, mut unchanged) = (0usize, 0usize);
@@ -99,8 +103,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
         let text = match read_text(path, &name) {
             Ok(text) => text,
             Err(error) => {
-                outcome.stderr.push_str(&error.to_string());
-                outcome.ok = false;
+                outcome.record_error(error);
                 continue;
             }
         };
@@ -117,8 +120,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
                     );
                     outcome.ok = false;
                 } else if let Err(error) = write_text(path, &name, &formatted) {
-                    outcome.stderr.push_str(&error.to_string());
-                    outcome.ok = false;
+                    outcome.record_error(error);
                 } else {
                     let _ = writeln!(
                         outcome.stdout,
@@ -132,19 +134,12 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
                     name: &name,
                     text: &text,
                 };
-                for diagnostic in &diagnostics {
-                    outcome.stderr.push_str(&render_with(diagnostic, &|wanted| {
-                        (wanted == id).then_some(source)
-                    }));
-                }
-                outcome.ok = false;
+                outcome.record_error(CliError::source_diagnostics(diagnostics, |wanted| {
+                    (wanted == id).then_some(source)
+                }));
             }
             Err(memobits_syntax::format::FormatError::Internal(message)) => {
-                outcome.stderr.push_str(&diagnostic(
-                    8,
-                    format!("{name}: the formatter could not format this file safely ({message}); it was left unchanged"),
-                ));
-                outcome.ok = false;
+                outcome.record_error(CliError::Formatter { name, message });
             }
         }
     }
@@ -160,4 +155,39 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
         )
     };
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflicting_fmt_inputs_are_usage_errors() {
+        let arguments = ["--project", "project.toml", "source.mb"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let error = fmt_command(arguments).err().expect("conflicting inputs");
+        assert_eq!(
+            error,
+            CliError::usage("fmt takes either --project or source files, not both")
+        );
+    }
+
+    #[test]
+    fn fmt_keeps_errors_in_order_and_marks_failure() {
+        let mut outcome = FmtOutcome {
+            stdout: "report\n".to_owned(),
+            errors: Vec::new(),
+            ok: true,
+        };
+        outcome.record_error(CliError::usage("first"));
+        outcome.record_error(CliError::usage("second"));
+        assert_eq!(outcome.stdout, "report\n");
+        assert!(!outcome.ok);
+        assert_eq!(
+            outcome.errors,
+            vec![CliError::usage("first"), CliError::usage("second")]
+        );
+    }
 }
