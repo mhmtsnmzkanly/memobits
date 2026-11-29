@@ -1,0 +1,16 @@
+
+        type Box<T> { value: T } extend {
+            fn read_value(borrow self) -> T { self.value }
+        }
+        type Packet<const N: u32> { values: array<u32, N> } extend {
+            fn first(borrow self) -> u32 { self.values[0] }
+        }
+        fn main() -> i32 {
+            let number := Box<i32> { value: 40 };
+            let flag := Box<bool> { value: true };
+            let packet := Packet<1> { values: [2] };
+            let other := Packet<2> { values: [0, 3] };
+            if number.read_value() + packet.first() as i32 == 42
+                && flag.read_value() && other.first() == 0 { 42 } else { 0 }
+        }
+        
