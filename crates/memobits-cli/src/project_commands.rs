@@ -1,6 +1,8 @@
+use super::compiler::{
+    backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
+};
 use super::{
-    backend_options, build_exports, compile_tests, compile_with_locations, component,
-    default_build_output, diagnostic, help, is_type_export, plural, print_warnings, project_error,
+    component, default_build_output, diagnostic, help, plural, print_warnings, project_error,
     render_in, render_source_diagnostics, write_atomically,
 };
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};

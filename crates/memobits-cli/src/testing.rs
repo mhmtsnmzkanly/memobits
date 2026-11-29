@@ -1,7 +1,5 @@
-use super::{
-    compile_tests, diagnostic, help, host_capabilities, plural, project_error, runtime_error,
-    FuelArgs, TEST_EXPORT_PREFIX,
-};
+use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
+use super::{diagnostic, help, host_capabilities, plural, project_error, runtime_error, FuelArgs};
 use memobits_diagnostics::write_location;
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
