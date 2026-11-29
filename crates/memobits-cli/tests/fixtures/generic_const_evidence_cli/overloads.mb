@@ -1,0 +1,13 @@
+
+            use core::ops::AddAssign;
+            type Cell { value: u32 }
+            extend Cell of AddAssign {
+                type Rhs = Cell;
+                fn add_assign(share self, rhs: Cell) { self.value += 1 / rhs.value; }
+            }
+            fn main() -> i32 {
+                var target := Cell { value: 7 };
+                target = Cell { value: 42 };
+                target.value as i32
+            }
+            

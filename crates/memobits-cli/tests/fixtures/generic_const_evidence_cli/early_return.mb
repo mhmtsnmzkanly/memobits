@@ -1,0 +1,29 @@
+
+        use core::ops::AddAssign;
+        type Cell { value: u32 }
+        extend Cell of AddAssign {
+            type Rhs = Cell;
+            fn add_assign(share self, rhs: Cell) {
+                self.value += 1 / rhs.value;
+            }
+        }
+        fn early<T, const N: u32>(
+            var values: array<T, N>,
+            fallback: array<T, N>,
+            other: array<T, N>,
+            var index: u32
+        ) -> array<T, N> where T: AddAssign {
+            values[{ index += 1; index }] += {
+                if index == 1 { return fallback; }
+                return other;
+                Cell { value: 0 }
+            };
+            values
+        }
+        fn main() -> i32 {
+            let result := early(
+                [Cell { value: 42 }], [Cell { value: 41 }], [Cell { value: 40 }], 0
+            );
+            result[0].value as i32
+        }
+    

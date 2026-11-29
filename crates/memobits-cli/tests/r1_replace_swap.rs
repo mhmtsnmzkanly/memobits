@@ -174,81 +174,7 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
     assert!(stderr.contains(text), "expected `{text}`, got: {stderr}");
 }
 
-const POSITIVE: &str = r#"use alloc::List;
-type Label { text: string, n: u32 }
-type Bag { items: array<Label, 2>, k: u32 }
-type Tok [ Word(string), Num(u32) ]
-fn bump(l: share Label, extra: string) -> u32 {
-    let old := replace(l.text, extra);
-    l.n = l.n + 1;
-    old.len()
-}
-fn set_item(items: share array<string, 2>, v: string) -> u32 {
-    items[1] = v;
-    let o := replace(items[0], "zzz");
-    o.len()
-}
-fn early(flag: bool) -> u32 {
-    let wa := "a".concat("b");
-    let wb := "c".concat("d");
-    var words: array<string, 2> = [wa, wb];
-    let wx := "x".concat("y");
-    words[0] = { if flag { return 5; } wx };
-    words[1].len()
-}
-fn main() -> u32 {
-    let t1 := "hello".concat("");
-    let l1 := Label { text: t1, n: 1 };
-    var lab := l1;
-    let e := "ee".concat("");
-    let r1 := bump(lab.share(), e);
-    let t2 := "ab".concat("");
-    let t3 := "cde".concat("");
-    let la := Label { text: t2, n: 2 };
-    let lb := Label { text: t3, n: 3 };
-    var ls: array<Label, 2> = [la, lb];
-    let t4 := "wxyz".concat("");
-    let lc := Label { text: t4, n: 4 };
-    let old := replace(ls[1], lc);
-    swap(ls[0], ls[1]);
-    let t5 := "q".concat("");
-    let ld := Label { text: t5, n: 5 };
-    ls[0] = ld;
-    let n1 := "nn".concat("");
-    let n2 := "mmm".concat("");
-    let ba := Label { text: n1, n: 6 };
-    let bb := Label { text: n2, n: 7 };
-    let pair: array<Label, 2> = [ba, bb];
-    let bag0 := Bag { items: pair, k: 3 };
-    var bag := bag0;
-    let t6 := "r6".concat("");
-    let ld2 := Label { text: t6, n: 8 };
-    bag.items[1] = ld2;
-    swap(bag.items[0], bag.items[1]);
-    var bname := "newname".concat("");
-    let nm := replace(bname, "k");
-    var s1 := "s1".concat("");
-    let s0 := replace(s1, "t".concat("tt"));
-    let w := "word".concat("");
-    var toks: List<Tok> = [Tok::Word(w), Tok::Num(5)];
-    let w2 := "other".concat("");
-    toks[1] = Tok::Word(w2);
-    let ot := replace(toks[0], Tok::Num(1));
-    let tl := match ot { Tok::Word(x) => x.len(), Tok::Num(n) => n };
-    let am := "m".concat("m");
-    let an := "n".concat("");
-    var arr: array<string, 2> = [am, an];
-    let sv := set_item(arr.share(), "new".concat(""));
-    var nums: array<u32, 3> = [1, 2, 3];
-    let o2 := replace(nums[1], 20);
-    swap(nums[0], nums[2]);
-    var counter: u32 = 7;
-    let oc := replace(counter, 9);
-    r1 + old.text.len() + ls[0].text.len() + ls[1].n + bag.items[0].n + bname.len() + nm.len()
-        + s1.len() + s0.len() + tl + early(true) + early(false) + sv + arr[1].len()
-        + o2 + nums[0] + oc + counter
-}
-"#;
+const POSITIVE: &str = include_str!("fixtures/r1_replace_swap/positive.mb");
 
 #[test]
 fn replace_swap_and_overwrite_work_for_every_place_kind() {
@@ -269,25 +195,7 @@ fn rhs_reads_the_old_value_and_early_return_keeps_the_place() {
     project(
         &f,
         "r1-rhs",
-        r#"fn grow(flag: bool) -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    var words: array<string, 2> = [a, b];
-    words[0] = words[0].concat("!!");
-    let old := replace(words[1], words[0].concat("?"));
-    if flag { return 100; }
-    words[0].len() * 100 + words[1].len() * 10 + old.len()
-}
-fn kept(flag: bool) -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    var words: array<string, 2> = [a, b];
-    let x := "wxyz".concat("");
-    let o := replace(words[0], { if flag { return words[0].len(); } x });
-    o.len() + words[0].len() * 10
-}
-fn main() -> u32 { grow(false) + grow(true) + kept(true) * 1000 + kept(false) * 100000 }
-"#,
+        include_str!("fixtures/r1_replace_swap/rhs.mb"),
     );
     // grow(false): words[0]="abc!!"(5), words[1]="abc!!?"(6), old=1 -> 561; grow(true) 100
     // kept(true): early return with the original 3 -> 3000
@@ -306,21 +214,7 @@ fn loop_over_arrays_of_owners_binds_read_only_borrows() {
     project(
         &f,
         "r1-loop",
-        r#"type Label { text: string, n: u32 }
-fn main() -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    let words: array<string, 2> = [a, b];
-    var total: u32 = 0;
-    loop w in words { total += w.len(); }
-    let t1 := "xyz".concat("");
-    let l1 := Label { text: t1, n: 5 };
-    let l2 := Label { text: "q", n: 6 };
-    let ls := [l1, l2];
-    loop l in ls { total += l.n + l.text.len(); }
-    total
-}
-"#,
+        include_str!("fixtures/r1_replace_swap/loop.mb"),
     );
     run_source_and_wasm(
         &f,

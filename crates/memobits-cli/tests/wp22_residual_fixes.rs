@@ -72,31 +72,11 @@ impl Drop for Fixture {
     }
 }
 
-const BOX: &str = "\
-pub type Box2 { pub v: i32 } extend {
-    pub fn read(borrow self) -> i32 { self.v }
-    pub fn bump(share self) { self.v += 1; }
-    pub fn eat(self) -> i32 { self.v }
-}
-";
+const BOX: &str = include_str!("fixtures/wp22_residual_fixes/box.mb");
 
 // ---- const parameter forwarding ----
 
-const FORWARD: &str = "\
-pub type Tag<const N: u32> { pub v: i32 } extend {
-    pub fn value(borrow self) -> i32 { self.v }
-}
-pub type Slot<T, const N: u32> { pub item: T }
-pub type Holder<const N: u32> { pub a: i32 } extend {
-    pub fn tag(borrow self) -> Tag<N> { Tag<N> { v: self.a } }
-    pub fn local(borrow self) -> i32 { let t: Tag<N> = Tag<N> { v: self.a + 1 }; t.value() }
-}
-pub type Lane<T, const N: u32> { pub a: T, pub items: array<T, N> } extend {
-    pub fn slot(borrow self) -> Slot<T, N> { Slot<T, N> { item: self.a } }
-}
-fn take3(t: Tag<3>) -> i32 { t.value() }
-fn take2(t: Tag<2>) -> i32 { t.value() }
-";
+const FORWARD: &str = include_str!("fixtures/wp22_residual_fixes/forward.mb");
 
 #[test]
 fn const_parameter_forwards_into_nested_types_for_two_instances() {
@@ -181,18 +161,7 @@ fn generic_function_body_forwards_const_into_nested_type() {
     let f = Fixture::new();
     f.write(
         "src/main.mb",
-        "pub type Tag<const N: u32> { pub v: i32 } extend {\n\
-             pub fn value(borrow self) -> i32 { self.v }\n\
-         }\n\
-         pub fn keep<T, const N: u32>(items: array<T, N>) -> array<T, N> {\n\
-             let t: Tag<N> = Tag<N> { v: 7 };\n\
-             if t.value() == 7 { items } else { items }\n\
-         }\n\
-         fn main() -> i32 {\n\
-             let a := keep([1, 2]);\n\
-             let b := keep([1, 2, 3]);\n\
-             if a[1] + b[2] == 5 { 42 } else { 0 }\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/const_receiver.mb"),
     );
     f.both("Result: i32(42)\n");
 }
@@ -394,20 +363,7 @@ fn string_owning_element_receiver_reads_through_borrow_self_repeatedly() {
     let f = Fixture::new();
     f.write(
         "src/main.mb",
-        "pub type Name { pub text: string } extend {\n\
-             pub fn size(borrow self) -> u32 { self.text.len() }\n\
-         }\n\
-         fn main() -> i32 {\n\
-             let names := [Name { text: \"hello\" }, Name { text: \"w\u{f6}rld!\" }];\n\
-             var round := 0;\n\
-             var total := 0;\n\
-             loop {\n\
-                 if round == 256 { break; }\n\
-                 total += names[0].size() as i32 + names[1].size() as i32;\n\
-                 round += 1;\n\
-             }\n\
-             if total == 256 * 12 { 42 } else { 0 }\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/repeated_moves.mb"),
     );
     f.both("Result: i32(42)\n");
 }
@@ -417,14 +373,7 @@ fn interface_selected_borrow_self_reads_a_field_place() {
     let f = Fixture::new();
     f.write(
         "src/main.mb",
-        "pub type Point { pub x: i32 }\n\
-         pub type Shape { pub origin: Point, pub n: i32 }\n\
-         pub interface Draw { fn draw(borrow self) -> i32; }\n\
-         extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }\n\
-         fn main() -> i32 {\n\
-             let s := Shape { origin: Point { x: 42 }, n: 0 };\n\
-             s.origin.draw() of Draw\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/field_place.mb"),
     );
     f.both("Result: i32(42)\n");
 }

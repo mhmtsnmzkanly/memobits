@@ -1,0 +1,13 @@
+
+        use common;
+        extend common::Item of common::SelectIndex {
+            fn index(borrow self) -> u32 { 1 }
+        }
+        pub fn run() -> i32 {
+            let pair: array<common::Item, 2> = [
+                common::Item { value: 1 }, common::Item { value: 1 }
+            ];
+            let changed_pair := common::relay(pair);
+            changed_pair[0].value + changed_pair[1].value
+        }
+        

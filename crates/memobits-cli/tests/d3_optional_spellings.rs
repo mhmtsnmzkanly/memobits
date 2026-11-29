@@ -128,19 +128,7 @@ fn postfix_optional_spelling_produces_no_warning() {
 #[test]
 fn option_spelling_with_borrow_payloads_and_nesting_is_silent() {
     let f = Fixture::new();
-    f.project(
-        r#"
-        fn read(value: borrow i32) -> i32 { value.copy() }
-        type Box { slot: i32? }
-        fn main() -> i32 {
-            var owner := 40;
-            let wrapped: (borrow i32)? = Some(owner.borrow());
-            let inner: i32?? = None;
-            let seen := match wrapped { Some(view) => read(view), None => 0 };
-            seen + 2
-        }
-        "#,
-    );
+    f.project(include_str!("fixtures/d3_optional_spellings/payloads.mb"));
     let output = f.run(&["run"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Result: i32(42)\n");
@@ -171,17 +159,7 @@ fn option_spelling_in_an_imported_module_is_silent() {
 #[test]
 fn contextual_none_and_matching_work_through_calls_and_returns_in_source_and_wasm() {
     let f = Fixture::new();
-    f.project(
-        r#"
-        fn choose(flag: bool) -> i32? { if flag { Some(40) } else { None } }
-        fn value_or(item: i32?, fallback: i32) -> i32 {
-            match item { Some(n) => n, None => fallback }
-        }
-        fn main() -> i32 {
-            value_or(choose(true), 0) + value_or(None, 2) + value_or(choose(false), 0)
-        }
-        "#,
-    );
+    f.project(include_str!("fixtures/d3_optional_spellings/returns.mb"));
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(0), "{}", stderr(&source));
     assert_eq!(stdout(&source), "Result: i32(42)\n");

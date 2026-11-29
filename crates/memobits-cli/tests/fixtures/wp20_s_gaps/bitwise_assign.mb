@@ -1,0 +1,9 @@
+fn main() -> u32 ! Error {
+var a: u32 = 4294967295;
+a &= 255; if a != 255 { return Err(Error { code: 1 }); }
+a |= 3840; if a != 4095 { return Err(Error { code: 2 }); }
+a ^= 1365; if a != 2730 { return Err(Error { code: 3 }); }
+a <<= 4; if a != 43680 { return Err(Error { code: 4 }); }
+a >>= 2; if a != 10920 { return Err(Error { code: 5 }); }
+Ok(a + 2)
+}

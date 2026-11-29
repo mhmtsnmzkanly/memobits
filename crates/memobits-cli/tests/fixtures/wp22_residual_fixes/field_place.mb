@@ -1,0 +1,8 @@
+pub type Point { pub x: i32 }
+pub type Shape { pub origin: Point, pub n: i32 }
+pub interface Draw { fn draw(borrow self) -> i32; }
+extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }
+fn main() -> i32 {
+let s := Shape { origin: Point { x: 42 }, n: 0 };
+s.origin.draw() of Draw
+}
