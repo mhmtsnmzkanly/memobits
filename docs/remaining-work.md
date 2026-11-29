@@ -42,13 +42,14 @@ unestimated until their scope is defined. Independent tasks can overlap.
 
 The [text guide](../examples/guide/src/text.mb) already demonstrates string
 escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, and owned
-substrings with `slice`. The CSV example can start with embedded fixtures
-while the Component text boundary is developed.
+substrings with `slice`. The [CSV example](../examples/apps/csv/README.md) scans embedded fixtures and
+returns field spans. The host-supplied input path depends on the Component text
+boundary.
 
 | Work | Estimate | Dependencies and acceptance |
 | --- | --- | --- |
 | WIT `string` mapping | 8–15 days | Accept and return text through typed Component interfaces. Validate incoming UTF-8, implement canonical allocation and transfer, and verify post-return cleanup across repeated calls, invalid input, and allocation failure. |
-| Runnable CSV parser | Unestimated | Start with existing byte-offset APIs and embedded fixtures. Check quoted commas, doubled quotes, empty fields, CRLF, and an unterminated quoted field. Once text I/O is available, run the same parser with host-supplied text. Record where current APIs lead to repeated parsing code. |
+| CSV with host-supplied input | Unestimated | The embedded fixture slice covers quoted commas, doubled quotes, empty fields, CRLF and unterminated quotes. The example documents byte lookup and lookahead patterns. Once text I/O is available, run the same scanner with host-supplied text. |
 | CLI text input and output — S5-2c | Existing estimate: 3–8 days per capability | Use the Component text mapping to support reading from standard input and writing text with a declared CLI host capability. Test EOF, preservation of line endings, and invalid UTF-8, with explicit behavior for each. Verify source, core Wasm, and Component execution wherever the host contract supports them. Consider file access separately as a later host capability. |
 
 ## P2: Text processing and interoperability
