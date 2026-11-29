@@ -1,0 +1,17 @@
+interface Score { fn score(borrow self) -> i32; }
+type Cat { n: i32 }
+extend Cat of Score { fn score(borrow self) -> i32 { self.n } }
+fn pair_of<A, B>(a: A, b: B) -> (A, B) { (a, b) }
+fn first_of<A, B>(a: A, b: B) -> A { a }
+fn scored<T, U>(a: T, b: U) -> i32 where T: Score, U: Score { a.score() of Score + b.score() of Score }
+fn apply2<A, B, R>(f: fn(A, B) -> R, a: A, b: B) -> R { f(a, b) }
+fn main() -> i32 {
+    let f: fn(i32, bool) -> (i32, bool) = pair_of;
+    let g: fn(i32, bool) -> i32 = first_of;
+    let h: fn(Cat, Cat) -> i32 = scored;
+    let r := apply2(first_of, 5, true);
+    let s := apply2(scored, Cat { n: 1 }, Cat { n: 2 });
+    let made := f(1, true);
+    let (made0, _) := made;
+    made0 + g(10, false) + h(Cat { n: 3 }, Cat { n: 4 }) + r + s
+}

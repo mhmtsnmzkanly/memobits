@@ -1,0 +1,13 @@
+fn first<T, const N: u32>(items: array<T, N>) -> T { items[0] }
+fn pair<T, U, const N: u32>(items: array<T, N>, other: array<U, N>) -> (T, U) {
+    (items[0], other[0])
+}
+fn main() -> i32 {
+    let a: array<i32, 1> = [1];
+    let b: array<i32, 2> = [10, 11];
+    let c: array<bool, 2> = [true, false];
+    let b2: array<i32, 2> = [10, 11];
+    let p := pair(b, c);
+    let (p0, p1) := p;
+    first(a) + first(b2) + p0 + (if p1 { 100 } else { 0 })
+}

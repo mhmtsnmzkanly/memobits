@@ -1,0 +1,6 @@
+use alloc::Box;
+use alloc::List;
+fn main() {
+    let b: Box<List<i32>> = Box([1, 2, 3]);
+    b.push(4);
+}

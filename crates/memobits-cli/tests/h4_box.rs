@@ -121,23 +121,7 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
 #[test]
 fn box_construction_fields_and_assignment_through_the_box() {
     single(
-        r#"use alloc::Box;
-type P { x: i32, y: i32 }
-type Q { p: Box<P>, name: string }
-fn make() -> Box<P> => Box(P { x: 1, y: 2 })
-fn main() -> i32 {
-    var b := Box(P { x: 40, y: 2 });
-    b.x = 30;
-    b.y += 5;
-    let m := make();
-    let p := unbox(b);
-    let q := Q { p: Box(P { x: 3, y: 4 }), name: "hi" };
-    let r := q.p.x + q.p.y;
-    let n := Box(5);
-    let k := unbox(n);
-    p.x + p.y + m.x + r + k
-}
-"#,
+        include_str!("fixtures/h4_box/construction.mb"),
         0,
         50,
         "construction",
@@ -147,32 +131,7 @@ fn main() -> i32 {
 #[test]
 fn methods_indexing_replace_and_swap_see_through_the_box() {
     single(
-        r#"use alloc::Box;
-type Counter { n: i32 }
-extend Counter {
-    fn value(borrow self) -> i32 { self.n }
-    fn bump(share self) { self.n += 1; }
-    fn done(self) -> i32 { self.n * 2 }
-}
-type S { a: Box<i32>, b: Box<i32> }
-fn main() -> i32 {
-    var c := Box(Counter { n: 1 });
-    c.bump();
-    c.bump();
-    let g := c.value();
-    let arr := Box([1, 2, 3]);
-    let second := arr[1];
-    var lb := Box(Counter { n: 5 });
-    lb.n = 7;
-    let old := replace(lb.n, 9);
-    let d := c.done();
-    var s := S { a: Box(1), b: Box(2) };
-    swap(s.a, s.b);
-    let previous := replace(s.a, Box(10));
-    let swapped := unbox(previous) + unbox(replace(s.b, Box(0)));
-    g + second + old + lb.n + d + swapped
-}
-"#,
+        include_str!("fixtures/h4_box/methods_and_indexing.mb"),
         0,
         // 3 + 2 + 7 + 9 + 6 + (2 + 1)
         30,
@@ -183,30 +142,7 @@ fn main() -> i32 {
 #[test]
 fn boxes_hold_strings_lists_functions_enums_and_nest() {
     single(
-        r#"use alloc::Box;
-use alloc::List;
-type Shape [Dot, Line(i32), Rect(i32, i32)]
-type Labeled { text: string, n: i32 }
-fn id<T>(x: T) -> T { x }
-fn main() -> i32 {
-    let hello := "hello".concat(" world");
-    let s := Box(hello);
-    let text := unbox(s);
-    var inner: List<i32> = [];
-    inner.push(1);
-    inner.push(2);
-    inner.push(3);
-    let bl := Box(inner);
-    let list := unbox(bl);
-    let f := Box(fn(x: i32) -> i32 => x + 1);
-    let call := unbox(f);
-    let shapes := Box(Shape::Rect(3, 4));
-    let area := match shapes { Rect(w, h) => w * h, Line(n) => n, Dot => 0 };
-    let nested := Box(Box(Labeled { text: "t", n: 5 }));
-    let g := id(Box(7));
-    (text.len() + list.len()) as i32 + call(1) + area + nested.n + unbox(g)
-}
-"#,
+        include_str!("fixtures/h4_box/nested_values.mb"),
         0,
         // 11 + 3 + 2 + 12 + 5 + 7
         40,
@@ -217,35 +153,7 @@ fn main() -> i32 {
 #[test]
 fn boxes_inside_containers_options_results_and_tuples() {
     single(
-        r#"use alloc::Box;
-use alloc::List;
-type Node { val: i32, next: Box<Node>? }
-type Pair { a: Box<string>, b: Box<List<i32>> }
-fn total(n: borrow Node) -> i32 {
-    match n.next {
-        Some(rest) => n.val + total(rest.borrow()),
-        None => n.val,
-    }
-}
-fn pick(flag: bool) -> Box<i32> ! Error {
-    if flag { Ok(Box(8)) } else { Ok(Box(9)) }
-}
-fn main() -> i32 {
-    let third := Node { val: 3, next: None };
-    let second := Node { val: 2, next: Some(Box(third)) };
-    var first := Node { val: 1, next: Some(Box(second)) };
-    first.val = 10;
-    let t := total(first.borrow());
-    let boxes := [Box(1), Box(2)];
-    var list_of: List<Box<i32>> = [];
-    list_of.push(Box(5));
-    list_of.push(Box(6));
-    let tuple := (Box(11), 4);
-    let (left, right) := tuple;
-    let r := match pick(true) { Ok(b) => unbox(b), Err(_) => 0 };
-    t + list_of.len() as i32 + unbox(left) + right + r
-}
-"#,
+        include_str!("fixtures/h4_box/containers.mb"),
         0,
         // 15 + 2 + 11 + 4 + 8
         40,
@@ -256,44 +164,7 @@ fn main() -> i32 {
 // ---------------------------------------------------------------------------
 // Recursive types: list and tree
 
-const TREE: &str = r#"use alloc::Box;
-type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]
-fn insert(t: Tree, v: i32) -> Tree {
-    match t {
-        Leaf => Node(Box(Leaf), v, Box(Leaf)),
-        Node(l, x, r) => {
-            if v < x {
-                Node(Box(insert(unbox(l), v)), x, r)
-            } else {
-                Node(l, x, Box(insert(unbox(r), v)))
-            }
-        }
-    }
-}
-fn sum(t: borrow Tree) -> i32 {
-    match t {
-        Leaf => 0,
-        Node(l, x, r) => sum(l.borrow()) + x + sum(r.borrow()),
-    }
-}
-fn depth(t: borrow Tree) -> i32 {
-    match t {
-        Leaf => 0,
-        Node(l, _, r) => {
-            let a := depth(l.borrow());
-            let b := depth(r.borrow());
-            1 + if a > b { a } else { b }
-        }
-    }
-}
-fn leftmost(t: borrow Tree) -> i32 {
-    match t {
-        Node(Node(l, x, _), _, _) => x + leftmost(l.borrow()),
-        Node(Leaf, x, _) => x,
-        Leaf => 0,
-    }
-}
-"#;
+const TREE: &str = include_str!("fixtures/h4_box/tree.mb");
 
 #[test]
 fn binary_tree_insert_sum_depth_and_nested_patterns() {
@@ -325,37 +196,7 @@ fn main() -> i32 {{
 #[test]
 fn linked_list_and_owned_match_consume_the_box() {
     single(
-        r#"use alloc::Box;
-type Cell [Nil, Cons(i32, Box<Cell>)]
-fn build(n: i32) -> Cell {
-    if n == 0 { Cell::Nil } else { Cell::Cons(n, Box(build(n - 1))) }
-}
-fn len(c: borrow Cell) -> i32 {
-    match c {
-        Nil => 0,
-        Cons(_, rest) => 1 + len(rest.borrow()),
-    }
-}
-fn total(c: Cell) -> i32 {
-    match c {
-        Nil => 0,
-        Cons(v, rest) => v + total(unbox(rest)),
-    }
-}
-fn consume(b: Box<Cell>) -> i32 {
-    match b {
-        Nil => 0,
-        Cons(v, rest) => v + total(unbox(rest)),
-    }
-}
-fn main() -> i32 {
-    let c := build(200);
-    let n := len(c.borrow());
-    let t := total(c);
-    let owned := Box(build(10));
-    n * 1000 + t + consume(owned)
-}
-"#,
+        include_str!("fixtures/h4_box/linked_list.mb"),
         0,
         // 200 * 1000 + 20100 + 55
         220155,
@@ -366,22 +207,7 @@ fn main() -> i32 {
 #[test]
 fn deep_recursion_stays_within_the_stack() {
     single(
-        r#"use alloc::Box;
-type Cell [Nil, Cons(i32, Box<Cell>)]
-fn build(n: i32) -> Cell {
-    if n == 0 { Cell::Nil } else { Cell::Cons(n, Box(build(n - 1))) }
-}
-fn len(c: borrow Cell) -> i32 {
-    match c {
-        Nil => 0,
-        Cons(_, rest) => 1 + len(rest.borrow()),
-    }
-}
-fn main() -> i32 {
-    let c := build(400);
-    len(c.borrow())
-}
-"#,
+        include_str!("fixtures/h4_box/deep_recursion.mb"),
         0,
         400,
         "deep",
@@ -723,15 +549,7 @@ fn recursion_is_rejected_unless_it_goes_through_a_box() {
     );
     // Through a box, an Option of a box or a List of boxes it is fine.
     single(
-        r#"use alloc::Box;
-use alloc::List;
-type A { b: Box<A>?, kids: List<Box<A>>, n: i32 }
-fn main() -> i32 {
-    let leaf := A { b: None, kids: [], n: 1 };
-    let top := A { b: Some(Box(leaf)), kids: [], n: 2 };
-    top.n
-}
-"#,
+        include_str!("fixtures/h4_box/recursive_containers.mb"),
         0,
         2,
         "recursion",
@@ -780,16 +598,7 @@ fn ownership_errors_through_boxes() {
 #[test]
 fn patterns_inside_a_box_need_an_in_place_match() {
     rejects(
-        r#"use alloc::Box;
-type Tree [Leaf, Node(Box<Tree>, i32)]
-fn depth(t: Tree) -> i32 {
-    match t {
-        Node(Node(_, x), _) => x,
-        _ => 0,
-    }
-}
-fn main() {}
-"#,
+        include_str!("fixtures/h4_box/in_place_pattern.mb"),
         "TE017",
         "a pattern inside a Box needs an in-place match",
     );
@@ -873,18 +682,7 @@ fn live_loans_block_moving_or_writing_a_box() {
 // ---------------------------------------------------------------------------
 // H4b: release of recursive owners does not recurse per node
 
-const GROW_LIST: &str = r#"use alloc::Box;
-type Cell [Nil, Cons(i32, Box<Cell>)]
-type Holder { head: Cell }
-fn grow(h: share Holder, n: i32) {
-    var i: i32 = 0;
-    loop {
-        if i == n { break; }
-        h.head = Cell::Cons(i, Box(replace(h.head, Cell::Nil)));
-        i += 1;
-    }
-}
-"#;
+const GROW_LIST: &str = include_str!("fixtures/h4_box/grow_list.mb");
 
 #[test]
 fn dropping_a_million_node_list_neither_traps_nor_recurses() {
@@ -911,58 +709,7 @@ fn main() -> i32 {{
     );
 }
 
-const SHAPES: &str = r#"use alloc::Box;
-use alloc::List;
-type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]
-type Holder { t: Tree }
-type Kid { name: string, kids: List<Kid> }
-type KidHolder { k: Kid }
-type A [AEnd, AMore(string, Box<B>)]
-type B [BEnd, BMore(i32, Box<A>, string)]
-type AHolder { a: A }
-fn left(n: i32) -> i32 {
-    var h := Holder { t: Tree::Leaf };
-    var i: i32 = 0;
-    loop {
-        if i == n { break; }
-        h.t = Tree::Node(Box(replace(h.t, Tree::Leaf)), i, Box(Tree::Leaf));
-        i += 1;
-    }
-    i
-}
-fn right(n: i32) -> i32 {
-    var h := Holder { t: Tree::Leaf };
-    var i: i32 = 0;
-    loop {
-        if i == n { break; }
-        h.t = Tree::Node(Box(Tree::Leaf), i, Box(replace(h.t, Tree::Leaf)));
-        i += 1;
-    }
-    i
-}
-fn kids(n: i32) -> i32 {
-    var k := KidHolder { k: Kid { name: "root", kids: [] } };
-    var i: i32 = 0;
-    loop {
-        if i == n { break; }
-        let old := replace(k.k, Kid { name: "kid", kids: [] });
-        k.k.kids.push(old);
-        i += 1;
-    }
-    i
-}
-fn mutual(n: i32) -> i32 {
-    var h := AHolder { a: A::AEnd };
-    var i: i32 = 0;
-    loop {
-        if i == n { break; }
-        let b := B::BMore(i, Box(replace(h.a, A::AEnd)), "q");
-        h.a = A::AMore("z", Box(b));
-        i += 1;
-    }
-    i
-}
-"#;
+const SHAPES: &str = include_str!("fixtures/h4_box/shapes.mb");
 
 // Each shape runs in its own program: the allocator reuses released blocks
 // first-fit, so mixing block sizes in one run would only measure its scan.
@@ -1069,46 +816,7 @@ fn mutation_check_keeping_long_lists_exhausts_the_capped_memory() {
 #[test]
 fn builtin_string_and_list_methods_auto_deref_through_boxes() {
     single(
-        r#"use alloc::Box;
-use alloc::List;
-type Bag { items: List<i32>, name: string }
-fn sum(b: borrow Box<List<i32>>) -> i32 {
-    var total: i32 = 0;
-    var i: u32 = 0;
-    loop {
-        if i == b.len() { break; }
-        total += b[i];
-        i += 1;
-    }
-    total
-}
-fn grow(b: share Box<List<i32>>) { b.push(100); }
-fn main() -> i32 {
-    var b: Box<List<i32>> = Box([1, 2, 3]);
-    b.push(4);
-    let n := b.len();
-    let s := Box("héllo");
-    let sl := s.len();
-    let has := b.contains(3);
-    let at := match b.index_of(3) { Some(v) => v, None => 99 };
-    let g := match b.get(1) { Some(v) => v, None => 0 };
-    grow(b.share());
-    let p := match b.pop() { Some(v) => v, None => 0 };
-    var bag := Box(Bag { items: [], name: "x" });
-    bag.items.push(5);
-    bag.items.push(6);
-    let k := bag.items.len() + bag.name.len();
-    let boundary := s.is_char_boundary(2);
-    let first := match s.byte_at(0) { Some(v) => v.to_u32(), None => 0 };
-    var cleared: Box<List<i32>> = Box([7, 8]);
-    cleared.clear();
-    let kept := cleared.len();
-    if has && !boundary && first == 104 {
-        n as i32 * 1000 + sl as i32 * 100 + g * 10 + p + k as i32 + sum(b.borrow())
-            + at as i32 * 10000 + kept as i32
-    } else { 0 }
-}
-"#,
+        include_str!("fixtures/h4_box/builtin_methods.mb"),
         0,
         // n 4, sl 6 ("héllo"), g 2, p 100, k 3, sum 10, at 2, kept 0
         24733,
@@ -1119,24 +827,12 @@ fn main() -> i32 {
 #[test]
 fn builtin_methods_through_a_box_keep_the_write_rules() {
     rejects(
-        r#"use alloc::Box;
-use alloc::List;
-fn main() {
-    let b: Box<List<i32>> = Box([1, 2, 3]);
-    b.push(4);
-}
-"#,
+        include_str!("fixtures/h4_box/immutable_list.mb"),
         "TE017",
         "push() requires a mutable List local",
     );
     rejects(
-        r#"use alloc::Box;
-use alloc::List;
-fn make() -> Box<List<i32>> { Box([1]) }
-fn main() {
-    let n := make().len();
-}
-"#,
+        include_str!("fixtures/h4_box/temporary_list.mb"),
         "TE017",
         "a method through a Box needs the box in a named local",
     );

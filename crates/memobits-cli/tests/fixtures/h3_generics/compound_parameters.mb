@@ -1,0 +1,41 @@
+use alloc::List;
+type Item { text: string }
+fn size_of<T>(x: borrow T) -> i32 { 1 }
+fn store<T>(x: share array<T, 2>, v: T) { x[0] = v; }
+fn pair_of<A, B>(a: A, b: B) -> (A, B) { (a, b) }
+fn first_of<A, B>(p: (A, B)) -> A { let (a, _) := p; a }
+fn wrap<T>(x: T) -> T? { Some(x) }
+fn okay<T, E>(x: T) -> T ! E { Ok(x) }
+fn unwrap_or<T>(o: T?, fallback: T) -> T { match o { Some(v) => v, None => fallback } }
+fn pick<T, E>(r: T ! E, fallback: T) -> T { match r { Ok(v) => v, Err(_) => fallback } }
+fn keep<T>(xs: List<T>) -> List<T> { xs }
+fn passthru<T>(t: T) -> T { t }
+fn twice<T>(x: T, f: fn(T) -> T) -> T { f(f(x)) }
+fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C, x: A) -> C { g(f(x)) }
+fn inc(x: i32) -> i32 { x + 1 }
+fn to_bool(x: i32) -> bool { x > 3 }
+fn text_len(s: borrow string) -> u32 { s.len() }
+fn main() -> i32 {
+    let base := "hi".concat("yo");
+    let s := passthru(base);
+    let label := "abc".concat("d");
+    let item0 := Item { text: label };
+    let item := passthru(item0);
+    let view := item.text.borrow();
+    var arr: array<i32, 2> = [1, 2];
+    store(arr.share(), 9);
+    let p := pair_of(3, true);
+    let w: i32? = wrap(4);
+    let o: i32 ! Error = okay(5);
+    var l: List<u32> = [];
+    l.push(7);
+    let l2 := keep(l);
+    let bumped: fn(i32) -> i32 = passthru;
+    let joined: fn(i32, i32) -> (i32, i32) = pair_of;
+    let made := joined(2, 3);
+    let (joined_first, _) := made;
+    let checked := compose(inc, to_bool, 3);
+    size_of(s.borrow()) + arr[0] + first_of(p) + unwrap_or(w, 0) + pick(o, 0)
+        + twice(1, inc) + bumped(1) + (text_len(view) as i32)
+        + (if checked { 100 } else { 0 }) + (joined_first) + (l2.len() as i32)
+}

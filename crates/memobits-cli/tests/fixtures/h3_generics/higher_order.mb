@@ -1,0 +1,51 @@
+use alloc::List;
+fn apply<T, U>(x: T, f: borrow fn(T) -> U) -> U { f(x) }
+fn fold_list<A>(xs: borrow List<u32>, init: A, f: borrow fn(A, u32) -> A) -> A {
+    var acc := init;
+    var i: u32 = 0;
+    loop {
+        match xs.get(i) {
+            Some(x) => { acc = f(acc, x); },
+            None => { break; },
+        }
+        i += 1;
+    }
+    acc
+}
+fn map_into<T, U, const N: u32>(src: array<T, N>, dst: share array<U, N>, f: borrow fn(T) -> U) {
+    var i: u32 = 0;
+    loop x in src { dst[i] = f(x); i += 1; }
+}
+fn each(xs: borrow List<u32>, f: share fn(u32)) {
+    var i: u32 = 0;
+    loop {
+        match xs.get(i) {
+            Some(x) => { f(x); },
+            None => { break; },
+        }
+        i += 1;
+    }
+}
+fn fold_array<T, A>(xs: array<T, 3>, init: A, f: borrow fn(A, T) -> A) -> A {
+    var acc := init;
+    loop x in xs { acc = f(acc, x); }
+    acc
+}
+fn square(x: i32) -> i32 { x * x }
+fn main() -> i32 {
+    var l: List<u32> = [];
+    l.push(1); l.push(2); l.push(3);
+    let offset: u32 = 10;
+    let sum: u32 = fold_list(l.borrow(), 0, fn(a, x) => a + x + offset);
+    var seen: u32 = 0;
+    each(l.borrow(), fn(x) { seen += x; });
+    let doubled := apply(21, fn(x) => x * 2);
+    let squared := apply(6, square);
+    let flag := apply(7, fn(x) => x > 3);
+    var mapped: array<i32, 3> = [0, 0, 0];
+    map_into([1, 2, 3], mapped.share(), fn(x) => x + offset as i32);
+    let total := fold_array([1, 2, 3], 0, fn(a, x) => a + x) + mapped[2];
+    let as_text := fold_array([1, 2, 3], false, fn(a, x) => a || x == 2);
+    (sum as i32) + (seen as i32) + doubled + squared + (if flag { 1000 } else { 0 })
+        + total + (if as_text { 10000 } else { 0 })
+}

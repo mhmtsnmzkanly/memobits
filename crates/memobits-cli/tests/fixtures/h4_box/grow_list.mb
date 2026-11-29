@@ -1,0 +1,11 @@
+use alloc::Box;
+type Cell [Nil, Cons(i32, Box<Cell>)]
+type Holder { head: Cell }
+fn grow(h: share Holder, n: i32) {
+    var i: i32 = 0;
+    loop {
+        if i == n { break; }
+        h.head = Cell::Cons(i, Box(replace(h.head, Cell::Nil)));
+        i += 1;
+    }
+}

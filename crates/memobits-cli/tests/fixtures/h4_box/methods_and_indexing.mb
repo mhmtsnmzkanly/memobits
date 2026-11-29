@@ -1,0 +1,25 @@
+use alloc::Box;
+type Counter { n: i32 }
+extend Counter {
+    fn value(borrow self) -> i32 { self.n }
+    fn bump(share self) { self.n += 1; }
+    fn done(self) -> i32 { self.n * 2 }
+}
+type S { a: Box<i32>, b: Box<i32> }
+fn main() -> i32 {
+    var c := Box(Counter { n: 1 });
+    c.bump();
+    c.bump();
+    let g := c.value();
+    let arr := Box([1, 2, 3]);
+    let second := arr[1];
+    var lb := Box(Counter { n: 5 });
+    lb.n = 7;
+    let old := replace(lb.n, 9);
+    let d := c.done();
+    var s := S { a: Box(1), b: Box(2) };
+    swap(s.a, s.b);
+    let previous := replace(s.a, Box(10));
+    let swapped := unbox(previous) + unbox(replace(s.b, Box(0)));
+    g + second + old + lb.n + d + swapped
+}

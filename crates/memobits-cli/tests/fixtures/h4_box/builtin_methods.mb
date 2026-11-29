@@ -1,0 +1,39 @@
+use alloc::Box;
+use alloc::List;
+type Bag { items: List<i32>, name: string }
+fn sum(b: borrow Box<List<i32>>) -> i32 {
+    var total: i32 = 0;
+    var i: u32 = 0;
+    loop {
+        if i == b.len() { break; }
+        total += b[i];
+        i += 1;
+    }
+    total
+}
+fn grow(b: share Box<List<i32>>) { b.push(100); }
+fn main() -> i32 {
+    var b: Box<List<i32>> = Box([1, 2, 3]);
+    b.push(4);
+    let n := b.len();
+    let s := Box("héllo");
+    let sl := s.len();
+    let has := b.contains(3);
+    let at := match b.index_of(3) { Some(v) => v, None => 99 };
+    let g := match b.get(1) { Some(v) => v, None => 0 };
+    grow(b.share());
+    let p := match b.pop() { Some(v) => v, None => 0 };
+    var bag := Box(Bag { items: [], name: "x" });
+    bag.items.push(5);
+    bag.items.push(6);
+    let k := bag.items.len() + bag.name.len();
+    let boundary := s.is_char_boundary(2);
+    let first := match s.byte_at(0) { Some(v) => v.to_u32(), None => 0 };
+    var cleared: Box<List<i32>> = Box([7, 8]);
+    cleared.clear();
+    let kept := cleared.len();
+    if has && !boundary && first == 104 {
+        n as i32 * 1000 + sl as i32 * 100 + g * 10 + p + k as i32 + sum(b.borrow())
+            + at as i32 * 10000 + kept as i32
+    } else { 0 }
+}
