@@ -1,0 +1,35 @@
+
+        use alloc::List; fn rebuild(previous: borrow List<u32>) -> List<u32> {
+            var next: List<u32> = [];
+            next.push(0);
+            let old := match previous.get(0) { Some(value) => value, None => 0 };
+            next.push(old + 1);
+            next
+        }
+        fn check(early: bool) -> bool {
+            var items: List<u32> = [];
+            items.push(40);
+            var handle := items.share();
+            handle = { if early { return handle.len() == 1; } rebuild(handle.borrow()) };
+            let preview := handle.borrow();
+            let next := preview.len() + 40;
+            handle.push(next);
+            let moved := items;
+            let old_ok := match moved.get(1) { Some(value) => value == 41, None => false };
+            let pushed := match moved.get(2) { Some(value) => value == 42, None => false };
+            old_ok && pushed
+        }
+        fn main() -> bool ! Error {
+            var bytes: List<u8> = [];
+            bytes.push(7);
+            var next: List<u8> = [];
+            next.push(255);
+            var handle := bytes.share();
+            handle = next;
+            handle.push(128);
+            let appended := match handle.get(1) { Some(value) => value == 128, None => false };
+            let found := match handle.get(0) { Some(value) => value == 255, None => false };
+            handle = [];
+            Ok(found && appended && bytes.len() == 0 && check(false) && check(true))
+        }
+    

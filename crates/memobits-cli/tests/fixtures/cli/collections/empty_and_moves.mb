@@ -1,0 +1,13 @@
+
+        use alloc::List; type Counter { count: u32 }
+        type Words = List<u32>;
+        fn main() -> bool ! Error {
+            let existing: Counter = Counter { count: 7 };
+            let bytes: List<u8> = [];
+            var words: Words = [];
+            let before := bytes.len() + words.len();
+            let moved_bytes := bytes;
+            var moved_words := words;
+            Ok(existing.count == 7 && before == 0 && moved_bytes.len() == 0 && moved_words.len() == 0)
+        }
+    

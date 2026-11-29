@@ -1,0 +1,34 @@
+
+        use alloc::List; fn make_bytes(log: share List<u8>, empty: bool) -> List<u8> {
+            log.push(7);
+            var result: List<u8> = [];
+            if empty { return result; }
+            result.push(255);
+            result
+        }
+        fn make_words() -> List<u32> {
+            var result: List<u32> = [];
+            result.push(4_294_967_295);
+            result
+        }
+        fn forward(items: List<u32>, log: share List<u8>) -> List<u32> {
+            log.push(9);
+            items
+        }
+        fn check_early_exit() -> bool {
+            let staged := make_words();
+            var log: List<u8> = [];
+            forward(staged, { return log.len() == 0; log.share() });
+            false
+        }
+        fn main() -> bool ! Error {
+            var log: List<u8> = [];
+            make_bytes(log.share(), true);
+            make_bytes(log.share(), false);
+            let words := make_words();
+            forward(words, log.share());
+            make_words();
+            let last := match log.get(2) { Some(value) => value == 9, None => false };
+            Ok(log.len() == 3 && last && check_early_exit())
+        }
+    

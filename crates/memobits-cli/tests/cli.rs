@@ -516,39 +516,7 @@ fn list_replacement_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn rebuild(old: borrow List<u32>) -> List<u32> {
-            var result: List<u32> = [];
-            result.push(0);
-            let previous := match old.get(0) { Some(value) => value, None => 0 };
-            result.push(previous + old.len());
-            result
-        }
-        fn consume(items: List<u32>) -> u32 { items.len() }
-        fn pass(items: List<u32>) -> List<u32> { items }
-        fn check(move_old: bool) -> bool {
-            var items: List<u32> = [];
-            items.push(40);
-            items = rebuild(items.borrow());
-            items = items;
-            items = pass(items);
-            let old_ok := match items.get(1) { Some(value) => value == 41, None => false };
-            var next: List<u32> = [];
-            next.push(99);
-            if move_old { consume(items); }
-            items = next;
-            let moved_ok := match items.get(0) { Some(value) => value == 99, None => false };
-            items = [];
-            old_ok && moved_ok && items.len() == 0
-        }
-        fn early() -> bool {
-            var items: List<u8> = [];
-            items.push(255);
-            items = { return items.len() == 1; [] };
-            false
-        }
-        fn main() -> bool ! Error { Ok(check(false) && check(true) && early()) }
-    "#,
+        include_str!("fixtures/cli/collections/replacement.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -594,34 +562,10 @@ fn owned_list_returns_run_from_source_and_wasm() {
         "project.toml",
         "[package]\nname='list-return'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", r#"
-        use alloc::List; fn bytes(empty: bool) -> List<u8> {
-            var result: List<u8> = [];
-            if empty { return result; }
-            result.push(255);
-            result
-        }
-        fn grown() -> List<u32> {
-            var result: List<u32> = [];
-            loop {
-                result.push(result.len() + 100);
-                if result.len() == 128 { break; }
-            }
-            result
-        }
-        fn forward(items: List<u32>, marker: u32) -> List<u32> { items }
-        fn main() -> bool ! Error {
-            let empty := bytes(true);
-            let byte_list := bytes(false);
-            let original := grown();
-            var words := forward(original, 7);
-            words.push(4_294_967_295);
-            let first := match byte_list.get(0) { Some(value) => value == 255, None => false };
-            let grown := match words.get(127) { Some(value) => value == 227, None => false };
-            let last := match words.get(128) { Some(value) => value == 4_294_967_295, None => false };
-            Ok(empty.len() == 0 && first && grown && last && words.len() == 129)
-        }
-    "#);
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/collections/owned_returns.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
@@ -641,40 +585,7 @@ fn discarded_list_returns_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn make_bytes(log: share List<u8>, empty: bool) -> List<u8> {
-            log.push(7);
-            var result: List<u8> = [];
-            if empty { return result; }
-            result.push(255);
-            result
-        }
-        fn make_words() -> List<u32> {
-            var result: List<u32> = [];
-            result.push(4_294_967_295);
-            result
-        }
-        fn forward(items: List<u32>, log: share List<u8>) -> List<u32> {
-            log.push(9);
-            items
-        }
-        fn check_early_exit() -> bool {
-            let staged := make_words();
-            var log: List<u8> = [];
-            forward(staged, { return log.len() == 0; log.share() });
-            false
-        }
-        fn main() -> bool ! Error {
-            var log: List<u8> = [];
-            make_bytes(log.share(), true);
-            make_bytes(log.share(), false);
-            let words := make_words();
-            forward(words, log.share());
-            make_words();
-            let last := match log.get(2) { Some(value) => value == 9, None => false };
-            Ok(log.len() == 3 && last && check_early_exit())
-        }
-    "#,
+        include_str!("fixtures/cli/collections/discarded_returns.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -695,51 +606,7 @@ fn collection_contains_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; type Rows { flags: array<bool, 2> }
-        fn make(log: share List<u8>) -> List<u32> {
-            log.push(1);
-            var words: List<u32> = [];
-            words.push(4_294_967_295);
-            words
-        }
-        fn reads(bytes: borrow array<u8, 2>, words: share List<u32>) -> bool {
-            bytes.contains(bytes[1]) && words.contains(4_294_967_295)
-        }
-        fn main() -> bool ! Error {
-            var log: List<u8> = [];
-            let empty := !log.contains({ log.len(); 0 });
-            let found := make(log.share()).contains({
-                if log.len() != 1 { return Ok(false); }
-                log.push(2);
-                4_294_967_295
-            });
-            var early := false;
-            loop {
-                make(log.share()).contains({ early = true; break; });
-            }
-            let mutating_after_read := log.contains(2) && !log.contains(3);
-            log.clear();
-            let cleared := !log.contains(2);
-            let bytes: array<u8, 2> = [0, 255];
-            var words := make(log.share());
-            let borrowed := reads(bytes.borrow(), words.share());
-            words.clear();
-            let rows := Rows { flags: [false, true] };
-            let nested: array<array<i8, 2>, 1> = [[-2, 3]];
-            let no_values: array<i32, 0> = [];
-            let wide: array<u64, 1> = [4_294_967_296];
-            let floats: array<f32, 2> = [0.0, 1.0];
-            let zero: f32 = 0.0;
-            let nan := zero / zero;
-            let doubles: array<f64, 1> = [0.0];
-            Ok(empty && found && early && mutating_after_read && cleared && borrowed
-                && rows.flags.contains(true) && nested[0].contains(-2)
-                && !no_values.contains(0) && wide.contains(4_294_967_296)
-                && !wide.contains(0) && floats.contains(-0.0) && !floats.contains(nan)
-                && doubles.contains(-0.0) && [1, 2].contains(2))
-        }
-        "#,
+        include_str!("fixtures/cli/collections/contains.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -760,60 +627,7 @@ fn collection_index_of_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; type Flags { values: array<bool, 2> }
-
-        fn at(result: u32?, expected: u32) -> bool {
-            match result { Some(index) => index == expected, None => false }
-        }
-        fn missing(result: u32?) -> bool {
-            match result { Some(_) => false, None => true }
-        }
-        fn make(log: share List<u8>) -> List<u32> {
-            log.push(1);
-            var words: List<u32> = [];
-            words.push(7);
-            words.push(4_294_967_295);
-            words.push(4_294_967_295);
-            words
-        }
-        fn reads(bytes: borrow array<u8, 3>, words: share List<u32>) -> bool {
-            at(bytes.index_of(bytes[2]), 0) && at(words.index_of(4_294_967_295), 1)
-        }
-        fn main() -> bool ! Error {
-            var log: List<u8> = [];
-            var evaluations: u32 = 0;
-            let empty := missing(log.index_of({ evaluations = evaluations + 1; 1 }))
-                && evaluations == 1;
-            let found := make(log.share()).index_of({
-                if log.len() != 1 { return Ok(false); }
-                log.push(2);
-                4_294_967_295
-            });
-            loop {
-                make(log.share()).index_of({ break; });
-            }
-            let order := log.len() == 3 && at(log.index_of(2), 1);
-            log.clear();
-            let cleared := missing(log.index_of(2));
-            let bytes: array<u8, 3> = [255, 0, 255];
-            var words := make(log.share());
-            let borrowed := reads(bytes.borrow(), words.share());
-            let flags := Flags { values: [false, true] };
-            let rows: array<array<i8, 2>, 1> = [[-2, 3]];
-            let empty_array: array<i32, 0> = [];
-            let wide: array<u64, 2> = [0, 4_294_967_296];
-            let floats: array<f32, 2> = [1.0, 0.0];
-            let zero: f32 = 0.0;
-            let nan := zero / zero;
-            let doubles: array<f64, 1> = [0.0];
-            Ok(empty && at(found, 1) && order && cleared && borrowed
-                && at(flags.values.index_of(true), 1) && at(rows[0].index_of(-2), 0)
-                && missing(empty_array.index_of(0)) && at(wide.index_of(4_294_967_296), 1)
-                && at(floats.index_of(-0.0), 1) && missing(floats.index_of(nan))
-                && at(doubles.index_of(-0.0), 0) && at([1, 2].index_of(2), 1))
-        }
-        "#,
+        include_str!("fixtures/cli/collections/index_of.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -863,39 +677,7 @@ fn temporary_list_reads_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn bytes(log: share List<u8>) -> List<u8> {
-            log.push(1);
-            var items: List<u8> = [];
-            items.push(255);
-            items
-        }
-        fn words() -> List<u32> {
-            var items: List<u32> = [];
-            items.push(4_294_967_295);
-            items
-        }
-        fn main() -> bool ! Error {
-            var log: List<u8> = [];
-            let length := bytes(log.share()).len();
-            let byte := bytes(log.share()).get({
-                if log.len() != 2 { return Ok(false); }
-                log.push(2);
-                0
-            });
-            let present := match byte { Some(value) => value == 255, None => false };
-            let word := match words().get(0) {
-                Some(value) => value == 4_294_967_295,
-                None => false
-            };
-            let missing := match bytes(log.share()).get(4_294_967_295) {
-                Some(_) => false,
-                None => true
-            };
-            let final_entry := match log.get(2) { Some(value) => value == 2, None => false };
-            Ok(length == 1 && words().len() == 1 && present && word && missing && final_entry && log.len() == 4)
-        }
-        "#,
+        include_str!("fixtures/cli/collections/temporary_reads.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -916,39 +698,7 @@ fn temporary_list_borrows_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn bytes(log: share List<u8>) -> List<u8> {
-            log.push(1);
-            var items: List<u8> = [];
-            items.push(255);
-            items
-        }
-        fn words(log: share List<u8>) -> List<u32> {
-            log.push(2);
-            var items: List<u32> = [];
-            items.push(log.len() + 1000);
-            items
-        }
-        fn inspect(first: borrow List<u8>, second: borrow List<u32>, order: u32) -> bool {
-            let byte_ok := match first.get(0) { Some(value) => value == 255, None => false };
-            let word_ok := match second.get(0) { Some(value) => value == 1002, None => false };
-            byte_ok && word_ok && order == 3
-        }
-        fn early() -> bool {
-            var log: List<u8> = [];
-            inspect(bytes(log.share()).borrow(), words(log.share()).borrow(), {
-                return log.len() == 2;
-            })
-        }
-        fn main() -> bool ! Error {
-            var log: List<u8> = [];
-            let inspected := inspect(bytes(log.share()).borrow(), words(log.share()).borrow(), {
-                log.push(3);
-                log.len()
-            });
-            Ok(inspected && early())
-        }
-        "#,
+        include_str!("fixtures/cli/collections/temporary_borrows.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1068,53 +818,7 @@ fn owned_list_arguments_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn finish(words: List<u32>) -> bool {
-            match words.get(1) { Some(word) => word == 100, None => false }
-        }
-        fn take(bytes: List<u8>, proceed: bool, var words: List<u32>) -> bool {
-            if !proceed { return false; }
-            words.push(100);
-            let valid := match bytes.get(0) { Some(byte) => byte == 255, None => false };
-            valid && finish(words)
-        }
-        fn make_bytes(log: share List<u8>) -> List<u8> {
-            log.push(1);
-            var bytes: List<u8> = [];
-            bytes.push(255);
-            bytes
-        }
-        fn make_words(log: borrow List<u8>) -> List<u32> {
-            var words: List<u32> = [];
-            if log.len() != 2 { return words; }
-            words.push(99);
-            words
-        }
-        fn run_temporary(skip: bool) -> bool {
-            var log: List<u8> = [];
-            let check := take(make_bytes(log.share()), {
-                if skip { return log.len() == 1; }
-                if log.len() != 1 { return false; }
-                log.push(2);
-                true
-            }, make_words(log.borrow()));
-            check && log.len() == 2
-        }
-        fn run(skip: bool) -> bool {
-            var bytes: List<u8> = [];
-            bytes.push(255);
-            var words: List<u32> = [];
-            words.push(99);
-            var evaluations := 0;
-            let check := take(bytes, {
-                if skip { return words.len() == 1; }
-                evaluations += 1;
-                true
-            }, words);
-            check && evaluations == 1
-        }
-        fn main() -> bool ! Error { Ok(run(false) && run(true) && run_temporary(false) && run_temporary(true)) }
-    "#,
+        include_str!("fixtures/cli/collections/owned_arguments.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1171,32 +875,7 @@ fn shared_list_push_updates_caller_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn add(bytes: share List<u8>, words: share List<u32>) {
-            bytes.push(255);
-            let held := words.borrow();
-            let value := held.len() + 1000;
-            words.push(value);
-        }
-        fn last(words: share List<u32>) -> u32? {
-            words.get(words.len() - 1)
-        }
-        fn main() -> bool ! Error {
-            var bytes: List<u8> = [];
-            var words: List<u32> = [];
-            var index: u32 = 0;
-            loop {
-                add(bytes.share(), words.share());
-                index += 1;
-                if index == 150 { break; }
-            }
-            let word := match last(words.share()) { Some(value) => value == 1149, None => false };
-            let moved := words;
-            let first := match moved.get(0) { Some(value) => value == 1000, None => false };
-            let byte := match bytes.get(149) { Some(value) => value == 255, None => false };
-            Ok(word && first && byte && bytes.len() == 150 && moved.len() == 150)
-        }
-    "#,
+        include_str!("fixtures/cli/collections/shared_push.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1217,37 +896,7 @@ fn shared_list_replacement_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn fresh(previous: borrow List<u32>) -> List<u32> {
-            var result: List<u32> = [];
-            result.push(0);
-            let old := match previous.get(0) { Some(value) => value, None => 0 };
-            result.push(old + 1);
-            result
-        }
-        fn rebuild(items: share List<u32>, early: bool) {
-            items = { if early { return; } fresh(items.borrow()) };
-        }
-        fn install(items: share List<u8>, replacement: List<u8>) { items = replacement; }
-        fn clear(items: share List<u8>) { items = []; }
-        fn main() -> bool ! Error {
-            var words: List<u32> = [];
-            words.push(40);
-            rebuild(words.share(), true);
-            let untouched := words.len() == 1;
-            rebuild(words.share(), false);
-            let moved := words;
-            let last := match moved.get(1) { Some(value) => value == 41, None => false };
-            var bytes: List<u8> = [];
-            bytes.push(7);
-            var next: List<u8> = [];
-            next.push(255);
-            install(bytes.share(), next);
-            let byte := match bytes.get(0) { Some(value) => value == 255, None => false };
-            clear(bytes.share());
-            Ok(untouched && last && byte && bytes.len() == 0)
-        }
-    "#,
+        include_str!("fixtures/cli/collections/shared_replacement.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1268,29 +917,7 @@ fn list_clear_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn reset(words: share List<u32>) { words.clear() }
-        fn main() -> bool ! Error {
-            var bytes: List<u8> = [];
-            bytes.clear();
-            bytes.push(255);
-            bytes.push(42);
-            var handle := bytes.share();
-            let preview := handle.borrow();
-            let before := preview.len();
-            handle.clear();
-            let empty := match bytes.get(0) { None => true, Some(_) => false };
-            bytes.push(7);
-            let new_byte := match bytes.pop() { Some(value) => value == 7, None => false };
-            var words: List<u32> = [];
-            words.push(4_294_967_295);
-            reset(words.share());
-            let word_empty := words.len() == 0;
-            words.push(17);
-            words.clear();
-            Ok(before == 2 && empty && new_byte && word_empty && words.len() == 0)
-        }
-    "#,
+        include_str!("fixtures/cli/collections/clear.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1341,25 +968,7 @@ fn list_pop_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn take(items: share List<u32>) -> u32? { items.pop() }
-        fn main() -> bool ! Error {
-            var bytes: List<u8> = [];
-            let empty := match bytes.pop() { None => true, Some(_) => false };
-            bytes.push(255);
-            bytes.push(42);
-            var handle := bytes.share();
-            let last := match handle.pop() { Some(v) => v == 42, None => false };
-            let first := match bytes.pop() { Some(v) => v == 255, None => false };
-            var words: List<u32> = [];
-            words.push(9);
-            words.push(4_294_967_295);
-            let high := match take(words.share()) { Some(v) => v == 4_294_967_295, None => false };
-            let remaining := match words.get(0) { Some(v) => v == 9, None => false };
-            let removed := match words.get(1) { None => true, Some(_) => false };
-            Ok(empty && last && first && bytes.len() == 0 && high && remaining && removed)
-        }
-    "#,
+        include_str!("fixtures/cli/collections/pop.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1413,41 +1022,7 @@ fn stored_list_share_updates_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn rebuild(previous: borrow List<u32>) -> List<u32> {
-            var next: List<u32> = [];
-            next.push(0);
-            let old := match previous.get(0) { Some(value) => value, None => 0 };
-            next.push(old + 1);
-            next
-        }
-        fn check(early: bool) -> bool {
-            var items: List<u32> = [];
-            items.push(40);
-            var handle := items.share();
-            handle = { if early { return handle.len() == 1; } rebuild(handle.borrow()) };
-            let preview := handle.borrow();
-            let next := preview.len() + 40;
-            handle.push(next);
-            let moved := items;
-            let old_ok := match moved.get(1) { Some(value) => value == 41, None => false };
-            let pushed := match moved.get(2) { Some(value) => value == 42, None => false };
-            old_ok && pushed
-        }
-        fn main() -> bool ! Error {
-            var bytes: List<u8> = [];
-            bytes.push(7);
-            var next: List<u8> = [];
-            next.push(255);
-            var handle := bytes.share();
-            handle = next;
-            handle.push(128);
-            let appended := match handle.get(1) { Some(value) => value == 128, None => false };
-            let found := match handle.get(0) { Some(value) => value == 255, None => false };
-            handle = [];
-            Ok(found && appended && bytes.len() == 0 && check(false) && check(true))
-        }
-    "#,
+        include_str!("fixtures/cli/collections/stored_share.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1540,42 +1115,7 @@ fn borrowed_list_reads_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn word_at(items: borrow List<u32>, index: u32) -> u32? {
-            if index < items.len() { return items.get(index); }
-            None
-        }
-        fn byte_at(items: borrow List<u8>, index: u32) -> u8? {
-            if index < items.len() { return items.get(index); }
-            None
-        }
-        fn word_is(value: u32?, expected: u32) -> bool {
-            match value { Some(word) => word == expected, None => false }
-        }
-        fn main() -> bool ! Error {
-            var words: List<u32> = [];
-            var index: u32 = 0;
-            loop {
-                words.push(index + 10);
-                index += 1;
-                if index == 100 { break; }
-            }
-            let held := words.borrow();
-            let before := held.len() == 100 && word_is(word_at(held, 99), 109);
-            words.push(4_294_967_295);
-            let moved := words;
-            var bytes: List<u8> = [];
-            bytes.push(255);
-            let byte_ok := match byte_at(bytes.borrow(), 0) {
-                Some(byte) => byte == 255, None => false
-            };
-            let view := moved.borrow();
-            let absent := match view.get(4_294_967_295) {
-                Some(_) => false, None => true
-            };
-            Ok(before && byte_ok && absent && word_is(word_at(moved.borrow(), 100), 4_294_967_295))
-        }
-    "#,
+        include_str!("fixtures/cli/collections/borrowed_reads.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1654,48 +1194,7 @@ fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn byte_is(value: u8?, expected: u8) -> bool {
-            match value { Some(byte) => byte == expected, None => false }
-        }
-        fn word_is(value: u32?, expected: u32) -> bool {
-            match value { Some(word) => word == expected, None => false }
-        }
-        fn no_word(value: u32?) -> bool {
-            match value { Some(_) => false, None => true }
-        }
-        fn no_byte(value: u8?) -> bool {
-            match value { Some(_) => false, None => true }
-        }
-        fn main() -> bool ! Error {
-            var bytes: List<u8> = [];
-            var words: List<u32> = [];
-            let empty := no_word(words.get(0)) && no_byte(bytes.get(4_294_967_295));
-            var index: u32 = 0;
-            loop {
-                bytes.push(if index % 2 == 0 { 255 } else { 17 });
-                words.push(305_419_896 + index);
-                index += 1;
-                if index == 200 { break; }
-            }
-            var calls := 0;
-            let appended := words.get({
-                calls += 1;
-                words.push(4_294_967_295);
-                words.len() - 1
-            });
-            let last := words.len();
-            let frozen_words := words;
-            let frozen_bytes := bytes;
-            Ok(empty && calls == 1 && last == 201 && word_is(appended, 4_294_967_295)
-                && word_is(frozen_words.get(0), 305_419_896)
-                && word_is(frozen_words.get(199), 305_420_095)
-                && word_is(frozen_words.get(200), 4_294_967_295)
-                && byte_is(frozen_bytes.get(0), 255) && byte_is(frozen_bytes.get(199), 17)
-                && no_byte(frozen_bytes.get(200)) && no_byte(frozen_bytes.get(4_294_967_295))
-                && no_word(frozen_words.get(last)) && no_word(frozen_words.get(4_294_967_295)))
-        }
-    "#,
+        include_str!("fixtures/cli/collections/get_after_growth.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1731,25 +1230,7 @@ fn list_push_runs_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; fn check(move_it: bool) -> bool {
-            var bytes: List<u8> = [];
-            var words: List<u32> = [];
-            var calls := 0;
-            loop {
-                bytes.push({ calls += 1; 195 });
-                words.push(words.len() + 1);
-                if calls == 20 { break; }
-            }
-            if move_it {
-                var moved := words;
-                moved.push(99);
-                return moved.len() == 21 && bytes.len() == 20 && calls == 20;
-            }
-            words.len() == 20 && bytes.len() == 20
-        }
-        fn main() -> bool ! Error { Ok(check(false) && check(true)) }
-    "#,
+        include_str!("fixtures/cli/collections/push.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
@@ -1786,19 +1267,7 @@ fn empty_lists_and_local_moves_run_from_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        use alloc::List; type Counter { count: u32 }
-        type Words = List<u32>;
-        fn main() -> bool ! Error {
-            let existing: Counter = Counter { count: 7 };
-            let bytes: List<u8> = [];
-            var words: Words = [];
-            let before := bytes.len() + words.len();
-            let moved_bytes := bytes;
-            var moved_words := words;
-            Ok(existing.count == 7 && before == 0 && moved_bytes.len() == 0 && moved_words.len() == 0)
-        }
-    "#,
+        include_str!("fixtures/cli/collections/empty_and_moves.mb"),
     );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");

@@ -1,0 +1,54 @@
+
+        use alloc::List; type Flags { values: array<bool, 2> }
+
+        fn at(result: u32?, expected: u32) -> bool {
+            match result { Some(index) => index == expected, None => false }
+        }
+        fn missing(result: u32?) -> bool {
+            match result { Some(_) => false, None => true }
+        }
+        fn make(log: share List<u8>) -> List<u32> {
+            log.push(1);
+            var words: List<u32> = [];
+            words.push(7);
+            words.push(4_294_967_295);
+            words.push(4_294_967_295);
+            words
+        }
+        fn reads(bytes: borrow array<u8, 3>, words: share List<u32>) -> bool {
+            at(bytes.index_of(bytes[2]), 0) && at(words.index_of(4_294_967_295), 1)
+        }
+        fn main() -> bool ! Error {
+            var log: List<u8> = [];
+            var evaluations: u32 = 0;
+            let empty := missing(log.index_of({ evaluations = evaluations + 1; 1 }))
+                && evaluations == 1;
+            let found := make(log.share()).index_of({
+                if log.len() != 1 { return Ok(false); }
+                log.push(2);
+                4_294_967_295
+            });
+            loop {
+                make(log.share()).index_of({ break; });
+            }
+            let order := log.len() == 3 && at(log.index_of(2), 1);
+            log.clear();
+            let cleared := missing(log.index_of(2));
+            let bytes: array<u8, 3> = [255, 0, 255];
+            var words := make(log.share());
+            let borrowed := reads(bytes.borrow(), words.share());
+            let flags := Flags { values: [false, true] };
+            let rows: array<array<i8, 2>, 1> = [[-2, 3]];
+            let empty_array: array<i32, 0> = [];
+            let wide: array<u64, 2> = [0, 4_294_967_296];
+            let floats: array<f32, 2> = [1.0, 0.0];
+            let zero: f32 = 0.0;
+            let nan := zero / zero;
+            let doubles: array<f64, 1> = [0.0];
+            Ok(empty && at(found, 1) && order && cleared && borrowed
+                && at(flags.values.index_of(true), 1) && at(rows[0].index_of(-2), 0)
+                && missing(empty_array.index_of(0)) && at(wide.index_of(4_294_967_296), 1)
+                && at(floats.index_of(-0.0), 1) && missing(floats.index_of(nan))
+                && at(doubles.index_of(-0.0), 0) && at([1, 2].index_of(2), 1))
+        }
+        

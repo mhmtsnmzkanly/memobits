@@ -1,0 +1,45 @@
+
+        use alloc::List; type Rows { flags: array<bool, 2> }
+        fn make(log: share List<u8>) -> List<u32> {
+            log.push(1);
+            var words: List<u32> = [];
+            words.push(4_294_967_295);
+            words
+        }
+        fn reads(bytes: borrow array<u8, 2>, words: share List<u32>) -> bool {
+            bytes.contains(bytes[1]) && words.contains(4_294_967_295)
+        }
+        fn main() -> bool ! Error {
+            var log: List<u8> = [];
+            let empty := !log.contains({ log.len(); 0 });
+            let found := make(log.share()).contains({
+                if log.len() != 1 { return Ok(false); }
+                log.push(2);
+                4_294_967_295
+            });
+            var early := false;
+            loop {
+                make(log.share()).contains({ early = true; break; });
+            }
+            let mutating_after_read := log.contains(2) && !log.contains(3);
+            log.clear();
+            let cleared := !log.contains(2);
+            let bytes: array<u8, 2> = [0, 255];
+            var words := make(log.share());
+            let borrowed := reads(bytes.borrow(), words.share());
+            words.clear();
+            let rows := Rows { flags: [false, true] };
+            let nested: array<array<i8, 2>, 1> = [[-2, 3]];
+            let no_values: array<i32, 0> = [];
+            let wide: array<u64, 1> = [4_294_967_296];
+            let floats: array<f32, 2> = [0.0, 1.0];
+            let zero: f32 = 0.0;
+            let nan := zero / zero;
+            let doubles: array<f64, 1> = [0.0];
+            Ok(empty && found && early && mutating_after_read && cleared && borrowed
+                && rows.flags.contains(true) && nested[0].contains(-2)
+                && !no_values.contains(0) && wide.contains(4_294_967_296)
+                && !wide.contains(0) && floats.contains(-0.0) && !floats.contains(nan)
+                && doubles.contains(-0.0) && [1, 2].contains(2))
+        }
+        

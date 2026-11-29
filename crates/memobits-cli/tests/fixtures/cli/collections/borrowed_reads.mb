@@ -1,0 +1,36 @@
+
+        use alloc::List; fn word_at(items: borrow List<u32>, index: u32) -> u32? {
+            if index < items.len() { return items.get(index); }
+            None
+        }
+        fn byte_at(items: borrow List<u8>, index: u32) -> u8? {
+            if index < items.len() { return items.get(index); }
+            None
+        }
+        fn word_is(value: u32?, expected: u32) -> bool {
+            match value { Some(word) => word == expected, None => false }
+        }
+        fn main() -> bool ! Error {
+            var words: List<u32> = [];
+            var index: u32 = 0;
+            loop {
+                words.push(index + 10);
+                index += 1;
+                if index == 100 { break; }
+            }
+            let held := words.borrow();
+            let before := held.len() == 100 && word_is(word_at(held, 99), 109);
+            words.push(4_294_967_295);
+            let moved := words;
+            var bytes: List<u8> = [];
+            bytes.push(255);
+            let byte_ok := match byte_at(bytes.borrow(), 0) {
+                Some(byte) => byte == 255, None => false
+            };
+            let view := moved.borrow();
+            let absent := match view.get(4_294_967_295) {
+                Some(_) => false, None => true
+            };
+            Ok(before && byte_ok && absent && word_is(word_at(moved.borrow(), 100), 4_294_967_295))
+        }
+    

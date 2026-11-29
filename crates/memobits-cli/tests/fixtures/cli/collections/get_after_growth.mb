@@ -1,0 +1,42 @@
+
+        use alloc::List; fn byte_is(value: u8?, expected: u8) -> bool {
+            match value { Some(byte) => byte == expected, None => false }
+        }
+        fn word_is(value: u32?, expected: u32) -> bool {
+            match value { Some(word) => word == expected, None => false }
+        }
+        fn no_word(value: u32?) -> bool {
+            match value { Some(_) => false, None => true }
+        }
+        fn no_byte(value: u8?) -> bool {
+            match value { Some(_) => false, None => true }
+        }
+        fn main() -> bool ! Error {
+            var bytes: List<u8> = [];
+            var words: List<u32> = [];
+            let empty := no_word(words.get(0)) && no_byte(bytes.get(4_294_967_295));
+            var index: u32 = 0;
+            loop {
+                bytes.push(if index % 2 == 0 { 255 } else { 17 });
+                words.push(305_419_896 + index);
+                index += 1;
+                if index == 200 { break; }
+            }
+            var calls := 0;
+            let appended := words.get({
+                calls += 1;
+                words.push(4_294_967_295);
+                words.len() - 1
+            });
+            let last := words.len();
+            let frozen_words := words;
+            let frozen_bytes := bytes;
+            Ok(empty && calls == 1 && last == 201 && word_is(appended, 4_294_967_295)
+                && word_is(frozen_words.get(0), 305_419_896)
+                && word_is(frozen_words.get(199), 305_420_095)
+                && word_is(frozen_words.get(200), 4_294_967_295)
+                && byte_is(frozen_bytes.get(0), 255) && byte_is(frozen_bytes.get(199), 17)
+                && no_byte(frozen_bytes.get(200)) && no_byte(frozen_bytes.get(4_294_967_295))
+                && no_word(frozen_words.get(last)) && no_word(frozen_words.get(4_294_967_295)))
+        }
+    

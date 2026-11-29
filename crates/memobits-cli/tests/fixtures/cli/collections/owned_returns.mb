@@ -1,0 +1,28 @@
+
+        use alloc::List; fn bytes(empty: bool) -> List<u8> {
+            var result: List<u8> = [];
+            if empty { return result; }
+            result.push(255);
+            result
+        }
+        fn grown() -> List<u32> {
+            var result: List<u32> = [];
+            loop {
+                result.push(result.len() + 100);
+                if result.len() == 128 { break; }
+            }
+            result
+        }
+        fn forward(items: List<u32>, marker: u32) -> List<u32> { items }
+        fn main() -> bool ! Error {
+            let empty := bytes(true);
+            let byte_list := bytes(false);
+            let original := grown();
+            var words := forward(original, 7);
+            words.push(4_294_967_295);
+            let first := match byte_list.get(0) { Some(value) => value == 255, None => false };
+            let grown := match words.get(127) { Some(value) => value == 227, None => false };
+            let last := match words.get(128) { Some(value) => value == 4_294_967_295, None => false };
+            Ok(empty.len() == 0 && first && grown && last && words.len() == 129)
+        }
+    

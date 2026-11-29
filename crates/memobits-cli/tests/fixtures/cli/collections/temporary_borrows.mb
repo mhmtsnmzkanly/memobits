@@ -1,0 +1,33 @@
+
+        use alloc::List; fn bytes(log: share List<u8>) -> List<u8> {
+            log.push(1);
+            var items: List<u8> = [];
+            items.push(255);
+            items
+        }
+        fn words(log: share List<u8>) -> List<u32> {
+            log.push(2);
+            var items: List<u32> = [];
+            items.push(log.len() + 1000);
+            items
+        }
+        fn inspect(first: borrow List<u8>, second: borrow List<u32>, order: u32) -> bool {
+            let byte_ok := match first.get(0) { Some(value) => value == 255, None => false };
+            let word_ok := match second.get(0) { Some(value) => value == 1002, None => false };
+            byte_ok && word_ok && order == 3
+        }
+        fn early() -> bool {
+            var log: List<u8> = [];
+            inspect(bytes(log.share()).borrow(), words(log.share()).borrow(), {
+                return log.len() == 2;
+            })
+        }
+        fn main() -> bool ! Error {
+            var log: List<u8> = [];
+            let inspected := inspect(bytes(log.share()).borrow(), words(log.share()).borrow(), {
+                log.push(3);
+                log.len()
+            });
+            Ok(inspected && early())
+        }
+        
