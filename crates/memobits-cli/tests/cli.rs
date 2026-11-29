@@ -9869,7 +9869,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
     f.write("component.wasm", "preserve this artifact");
     f.write(
         "src/main.mb",
-        "type MyError: Error {} fn main() -> i32 ! MyError { Err(MyError { code: 1 }) }",
+        include_str!("fixtures/cli/components/gates/derived_error.mb"),
     );
     let result = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(!result.status.success());
@@ -9890,7 +9890,7 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
     f.write("project.toml", "[package]\nname='component-host'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write(
         "src/main.mb",
-        "extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); 7 }",
+        include_str!("fixtures/cli/components/host/write_i32.mb"),
     );
     let output = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(output.status.success(), "{output:?}");
@@ -9933,7 +9933,10 @@ fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
         "project.toml",
         "[package]\nname='component-metadata-mismatch'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/components/scalar/answer.mb"),
+    );
     let build = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
@@ -9962,7 +9965,10 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
         "project.toml",
         "[package]\nname='component-failures'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn main() { assert(false); }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/components/traps/assertion.mb"),
+    );
     let build = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let missing = f.run(&["exec", "component.wasm", "--entry", "missing"]);
@@ -9979,7 +9985,10 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
     let core_trap = f.run(&["run", "core.wasm"]);
     assert_eq!(trap.status.code(), core_trap.status.code());
     assert_eq!(trap.stderr, core_trap.stderr);
-    f.write("src/main.mb", "fn main() { loop {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/components/traps/fuel_exhaustion.mb"),
+    );
     let build = f.run(&["build", "--component", "--output", "loop.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let fuel = f.run(&["exec", "loop.wasm", "--fuel", "100"]);
@@ -9996,9 +10005,12 @@ fn component_checked_traps_and_stack_overflow_match_core() {
         "[package]\nname='component-traps'\nentry='main::main'\n[build]\nstack_size=65536\n",
     );
     for (source, expected) in [
-        ("fn main() -> i32 { var divisor := 0; 7 / divisor }", "division by zero"),
-        ("fn main() -> i32 { var index := 3; let values: array<i32, 2> = [1, 2]; values[index] }", "array index out of bounds"),
-        ("fn r(n: i32) -> i32 { let a := [n; 1000]; if n == 0 { 0 } else { r(n - 1) + a[0] } } fn main() -> i32 { r(100000) }", "stack overflow"),
+        (include_str!("fixtures/cli/components/traps/division_by_zero.mb"), "division by zero"),
+        (
+            include_str!("fixtures/cli/components/traps/array_bounds.mb"),
+            "array index out of bounds",
+        ),
+        (include_str!("fixtures/cli/components/traps/stack_overflow.mb"), "stack overflow"),
     ] {
         f.write("src/main.mb", source);
         for args in [
@@ -10026,7 +10038,10 @@ fn component_build_remains_available_without_wasmtime_execution() {
         "project.toml",
         "[package]\nname='component-no-engine'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn main() -> i32 { 42 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/components/scalar/answer.mb"),
+    );
     let build = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(build.status.success(), "{build:?}");
     wasmparser::Validator::new()
@@ -10042,7 +10057,10 @@ fn component_build_remains_available_without_wasmtime_execution() {
 fn scalar_library_component_exports_selected_functions_with_wit_names() {
     let f = Fixture::new();
     f.write("project.toml", "[package]\nname='component-lib'\n[export]\naddNumbers='math::add'\nthe_answer='math::answer'\n");
-    f.write("src/math.mb", "pub fn add(left_value: i32, right_value: i32) -> i32 { left_value + right_value } pub fn answer() -> i32 { 42 } pub fn private_to_component() -> i32 { 99 }");
+    f.write(
+        "src/math.mb",
+        include_str!("fixtures/cli/components/library/scalar_exports.mb"),
+    );
     let build = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("library.wasm")).unwrap();
@@ -10100,19 +10118,7 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     let f = Fixture::new();
     let manifest = "[package]\nname='library-outcomes'\nentry='main::main'\n";
     let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nthe_scalar='main::scalar'\n";
-    let functions = r#"
-        pub fn maybe(input_value: i64, present: bool) -> i64? {
-            if present { Some(input_value) } else { None }
-        }
-        pub fn checked(fail: bool) -> i32 ! Error {
-            if fail { Err(Error { code: 4294967295 }) } else { Ok(42) }
-        }
-        pub fn optional(state: i32, value: f64) -> f64 ?! Error {
-            if state == 0 { Ok(None) } else if state == 1 { Ok(Some(value)) }
-            else { Err(Error { code: 7 }) }
-        }
-        pub fn scalar() -> i32 { 19 }
-    "#;
+    let functions = include_str!("fixtures/cli/components/library/outcome_exports.mb");
     let cases = [
         (
             "some",
@@ -10360,14 +10366,23 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         "[package]\nname='library-outcomes'\n[export]\nwork='main::work'\n",
     );
     for (source, expected) in [
-        ("pub fn work() -> (i32?)? { Some(None) }", "nested"),
-        ("pub fn work() -> array<i32, 1>? { Some([7]) }", "primitive payload"),
-        ("pub fn work() -> () ! Error { Ok(()) }", "primitive success payload"),
+        (include_str!("fixtures/cli/components/library/gates_nested_option.mb"), "nested"),
         (
-            "pub type Derived: Error {} pub fn work() -> i32 ! Derived { Err(Derived { code: 4 }) }",
+            include_str!("fixtures/cli/components/library/gates_array_payload.mb"),
+            "primitive payload",
+        ),
+        (
+            include_str!("fixtures/cli/components/library/gates_unit_payload.mb"),
+            "primitive success payload",
+        ),
+        (
+            include_str!("fixtures/cli/components/library/gates_derived_error.mb"),
             "exact root Error",
         ),
-        ("pub fn work(value: i32?) -> i32? { value }", "owned scalar parameters"),
+        (
+            include_str!("fixtures/cli/components/library/gates_option_parameter.mb"),
+            "owned scalar parameters",
+        ),
     ] {
         f.write("src/main.mb", source);
         for args in [
@@ -10500,7 +10515,7 @@ fn library_component_rejects_normalized_name_collisions_without_overwrite() {
     f.write("project.toml", "[package]\nname='component-collision'\n[export]\nvalueOne='math::first'\nvalue_one='math::second'\n");
     f.write(
         "src/math.mb",
-        "pub fn first() -> i32 { 1 } pub fn second() -> i32 { 2 }",
+        include_str!("fixtures/cli/components/library/normalized_export_collision.mb"),
     );
     f.write("library.wasm", "preserve");
     let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
@@ -10520,7 +10535,7 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
     let f = Fixture::new();
     f.write(
         "src/math.mb",
-        "pub fn answer(value_0: i32) -> i32 { value_0 }",
+        include_str!("fixtures/cli/components/library/nonletter_kebab_segment.mb"),
     );
 
     for (alias, expected_name, expected_file) in [
@@ -10559,7 +10574,7 @@ fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
     );
     f.write(
         "src/math.mb",
-        "pub fn sum(value_one: i32, valueOne: i32) -> i32 { value_one + valueOne }",
+        include_str!("fixtures/cli/components/library/parameter_name_collision.mb"),
     );
     f.write("library.wasm", "previous artifact");
 
@@ -10587,7 +10602,7 @@ fn outcome_types_export_collision_does_not_replace_component_output() {
     );
     f.write(
         "src/math.mb",
-        "pub fn scalar() -> i32 { 42 } pub fn checked() -> i32 ! Error { Ok(42) }",
+        include_str!("fixtures/cli/components/library/outcome_interface_collision.mb"),
     );
     f.write("library.wasm", "previous artifact");
 
@@ -10611,7 +10626,7 @@ fn component_host_then_trap_preserves_core_output_and_diagnostic() {
     f.write("project.toml", "[package]\nname='component-host-trap'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write(
         "src/main.mb",
-        "extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); assert(false); 7 }",
+        include_str!("fixtures/cli/components/host/write_then_trap.mb"),
     );
     for args in [
         &["build", "--output", "core.wasm"][..],
@@ -10640,57 +10655,57 @@ fn component_standalone_options_match_source_and_core() {
     );
     for (source, expected, wit) in [
         (
-            "fn main() -> bool? { Some(true) }",
+            include_str!("fixtures/cli/components/option/bool_some.mb"),
             "Result: Some(bool(true))\n",
             wit_parser::Type::Bool,
         ),
         (
-            "fn main() -> i8? { Some(-128) }",
+            include_str!("fixtures/cli/components/option/i8_some.mb"),
             "Result: Some(i8(-128))\n",
             wit_parser::Type::S8,
         ),
         (
-            "fn main() -> u16? { Some(65535) }",
+            include_str!("fixtures/cli/components/option/u16_some.mb"),
             "Result: Some(u16(65535))\n",
             wit_parser::Type::U16,
         ),
         (
-            "fn main() -> i32? { Some(42) }",
+            include_str!("fixtures/cli/components/option/i32_some.mb"),
             "Result: Some(i32(42))\n",
             wit_parser::Type::S32,
         ),
         (
-            "fn main() -> i64? { Some(-9223372036854775808) }",
+            include_str!("fixtures/cli/components/option/i64_some.mb"),
             "Result: Some(i64(-9223372036854775808))\n",
             wit_parser::Type::S64,
         ),
         (
-            "fn main() -> u64? { Some(18446744073709551615) }",
+            include_str!("fixtures/cli/components/option/u64_some.mb"),
             "Result: Some(u64(18446744073709551615))\n",
             wit_parser::Type::U64,
         ),
         (
-            "fn main() -> f32? { Some(1.5) }",
+            include_str!("fixtures/cli/components/option/f32_some.mb"),
             "Result: Some(f32(1.5))\n",
             wit_parser::Type::F32,
         ),
         (
-            "fn main() -> f64? { Some(2.5) }",
+            include_str!("fixtures/cli/components/option/f64_some.mb"),
             "Result: Some(f64(2.5))\n",
             wit_parser::Type::F64,
         ),
         (
-            "fn main() -> char? { Some('🦀') }",
+            include_str!("fixtures/cli/components/option/char_some.mb"),
             "Result: Some(char('🦀'))\n",
             wit_parser::Type::Char,
         ),
         (
-            "fn main() -> bool? { None }",
+            include_str!("fixtures/cli/components/option/bool_none.mb"),
             "Result: None\n",
             wit_parser::Type::Bool,
         ),
         (
-            "fn main() -> i64? { None }",
+            include_str!("fixtures/cli/components/option/i64_none.mb"),
             "Result: None\n",
             wit_parser::Type::S64,
         ),
@@ -10745,13 +10760,13 @@ fn component_nested_i32_options_match_source_core_and_component() {
         "[package]\nname='component-nested-option'\nentry='main::main'\n",
     );
     for (source, expected) in [
-        ("fn main() -> (i32?)? { None }", "Result: None\n"),
+        (include_str!("fixtures/cli/components/nested_option/none.mb"), "Result: None\n"),
         (
-            "fn main() -> (i32?)? { Some(None) }",
+            include_str!("fixtures/cli/components/nested_option/some_none.mb"),
             "Result: Some(None)\n",
         ),
         (
-            "fn main() -> (i32?)? { Some(Some(42)) }",
+            include_str!("fixtures/cli/components/nested_option/some_some.mb"),
             "Result: Some(Some(i32(42)))\n",
         ),
     ] {
@@ -10812,63 +10827,63 @@ fn component_root_outcomes_match_source_and_core() {
     );
     for (source, expected) in [
         (
-            "fn main() -> i32 ! Error { Ok(42) }",
+            include_str!("fixtures/cli/components/outcome/i32_ok.mb"),
             "Result: Ok(i32(42))\n",
         ),
         (
-            "fn main() -> i32 ! Error { Err(Error { code: 9 }) }",
+            include_str!("fixtures/cli/components/outcome/i32_err.mb"),
             "Result: Err(Error, code=9)\n",
         ),
         (
-            "fn main() -> i8 ! Error { Ok(-128) }",
+            include_str!("fixtures/cli/components/outcome/i8_ok.mb"),
             "Result: Ok(i8(-128))\n",
         ),
         (
-            "fn main() -> i16 ! Error { Ok(-32768) }",
+            include_str!("fixtures/cli/components/outcome/i16_ok.mb"),
             "Result: Ok(i16(-32768))\n",
         ),
         (
-            "fn main() -> u8 ! Error { Ok(255) }",
+            include_str!("fixtures/cli/components/outcome/u8_ok.mb"),
             "Result: Ok(u8(255))\n",
         ),
         (
-            "fn main() -> u16 ! Error { Ok(65535) }",
+            include_str!("fixtures/cli/components/outcome/u16_ok.mb"),
             "Result: Ok(u16(65535))\n",
         ),
         (
-            "fn main() -> u32 ! Error { Ok(4294967295) }",
+            include_str!("fixtures/cli/components/outcome/u32_ok.mb"),
             "Result: Ok(u32(4294967295))\n",
         ),
         (
-            "fn main() -> i32 ! Error { Err(Error { code: 4294967295 }) }",
+            include_str!("fixtures/cli/components/outcome/max_error_code.mb"),
             "Result: Err(Error, code=4294967295)\n",
         ),
         (
-            "fn main() -> i64 ! Error { Err(Error { code: 123 }) }",
+            include_str!("fixtures/cli/components/outcome/i64_err.mb"),
             "Result: Err(Error, code=123)\n",
         ),
         (
-            "fn main() -> f64 ! Error { Err(Error { code: 321 }) }",
+            include_str!("fixtures/cli/components/outcome/f64_err.mb"),
             "Result: Err(Error, code=321)\n",
         ),
         (
-            "fn main() -> i64 ! Error { Ok(-9223372036854775808) }",
+            include_str!("fixtures/cli/components/outcome/i64_ok.mb"),
             "Result: Ok(i64(-9223372036854775808))\n",
         ),
         (
-            "fn main() -> u64 ! Error { Ok(18446744073709551615) }",
+            include_str!("fixtures/cli/components/outcome/u64_ok.mb"),
             "Result: Ok(u64(18446744073709551615))\n",
         ),
         (
-            "fn main() -> bool ! Error { Ok(true) }",
+            include_str!("fixtures/cli/components/outcome/bool_ok.mb"),
             "Result: Ok(bool(true))\n",
         ),
         (
-            "fn main() -> f32 ! Error { Ok(1.5) }",
+            include_str!("fixtures/cli/components/outcome/f32_ok.mb"),
             "Result: Ok(f32(1.5))\n",
         ),
         (
-            "fn main() -> f64 ! Error { Ok(2.5) }",
+            include_str!("fixtures/cli/components/outcome/f64_ok.mb"),
             "Result: Ok(f64(2.5))\n",
         ),
     ] {
@@ -10963,43 +10978,43 @@ fn component_optional_root_outcomes_match_source_and_core() {
     );
     for (source, expected) in [
         (
-            "fn main() -> i32 ?! Error { Ok(Some(42)) }",
+            include_str!("fixtures/cli/components/optional_outcome/i32_some.mb"),
             "Result: Ok(Some(i32(42)))\n",
         ),
         (
-            "fn main() -> i32 ?! Error { Ok(None) }",
+            include_str!("fixtures/cli/components/optional_outcome/i32_none.mb"),
             "Result: Ok(None)\n",
         ),
         (
-            "fn main() -> i32 ?! Error { Err(Error { code: 9 }) }",
+            include_str!("fixtures/cli/components/optional_outcome/i32_err.mb"),
             "Result: Err(Error, code=9)\n",
         ),
         (
-            "fn main() -> bool ?! Error { Ok(Some(true)) }",
+            include_str!("fixtures/cli/components/optional_outcome/bool_some.mb"),
             "Result: Ok(Some(bool(true)))\n",
         ),
         (
-            "fn main() -> u8 ?! Error { Ok(Some(255)) }",
+            include_str!("fixtures/cli/components/optional_outcome/u8_some.mb"),
             "Result: Ok(Some(u8(255)))\n",
         ),
         (
-            "fn main() -> i64 ?! Error { Ok(Some(-9223372036854775808)) }",
+            include_str!("fixtures/cli/components/optional_outcome/i64_some.mb"),
             "Result: Ok(Some(i64(-9223372036854775808)))\n",
         ),
         (
-            "fn main() -> u64 ?! Error { Ok(Some(18446744073709551615)) }",
+            include_str!("fixtures/cli/components/optional_outcome/u64_some.mb"),
             "Result: Ok(Some(u64(18446744073709551615)))\n",
         ),
         (
-            "fn main() -> f64 ?! Error { Ok(Some(2.5)) }",
+            include_str!("fixtures/cli/components/optional_outcome/f64_some.mb"),
             "Result: Ok(Some(f64(2.5)))\n",
         ),
         (
-            "fn main() -> f64 ?! Error { Ok(None) }",
+            include_str!("fixtures/cli/components/optional_outcome/f64_none.mb"),
             "Result: Ok(None)\n",
         ),
         (
-            "fn main() -> i64 ?! Error { Err(Error { code: 4294967295 }) }",
+            include_str!("fixtures/cli/components/optional_outcome/max_error_code.mb"),
             "Result: Err(Error, code=4294967295)\n",
         ),
     ] {
@@ -11062,32 +11077,32 @@ fn component_char_outcomes_match_source_and_core() {
     );
     for (source, expected, optional) in [
         (
-            "fn main() -> char ! Error { Ok('é') }",
+            include_str!("fixtures/cli/components/outcome/char_ok_accented.mb"),
             "Result: Ok(char('é'))\n",
             false,
         ),
         (
-            "fn main() -> char ! Error { Ok('🦀') }",
+            include_str!("fixtures/cli/components/outcome/char_ok_astral.mb"),
             "Result: Ok(char('🦀'))\n",
             false,
         ),
         (
-            "fn main() -> char ! Error { Err(Error { code: 7 }) }",
+            include_str!("fixtures/cli/components/outcome/char_err.mb"),
             "Result: Err(Error, code=7)\n",
             false,
         ),
         (
-            "fn main() -> char ?! Error { Ok(Some('🦀')) }",
+            include_str!("fixtures/cli/components/optional_outcome/char_some.mb"),
             "Result: Ok(Some(char('🦀')))\n",
             true,
         ),
         (
-            "fn main() -> char ?! Error { Ok(None) }",
+            include_str!("fixtures/cli/components/optional_outcome/char_none.mb"),
             "Result: Ok(None)\n",
             true,
         ),
         (
-            "fn main() -> char ?! Error { Err(Error { code: 9 }) }",
+            include_str!("fixtures/cli/components/optional_outcome/char_err.mb"),
             "Result: Err(Error, code=9)\n",
             true,
         ),
@@ -11155,9 +11170,15 @@ fn component_root_outcome_checked_traps_match_core() {
         "[package]\nname='component-outcome-trap'\nentry='main::main'\n",
     );
     for (source, message) in [
-        ("fn main() -> i32 ! Error { assert(false); Ok(42) }", "assertion failed"),
-        ("fn main() -> i32 ! Error { var divisor := 0; Ok(7 / divisor) }", "division by zero"),
-        ("fn main() -> i32 ! Error { var index := 3; let values: array<i32, 2> = [1, 2]; Ok(values[index]) }", "array index out of bounds"),
+        (include_str!("fixtures/cli/components/traps/outcome_assertion.mb"), "assertion failed"),
+        (
+            include_str!("fixtures/cli/components/traps/outcome_division_by_zero.mb"),
+            "division by zero",
+        ),
+        (
+            include_str!("fixtures/cli/components/traps/outcome_array_bounds.mb"),
+            "array index out of bounds",
+        ),
     ] {
         f.write("src/main.mb", source);
         for args in [&["build", "--output", "core.wasm"][..], &["build", "--component", "--output", "component.wasm"][..]] {
@@ -11182,7 +11203,7 @@ fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
     );
     f.write(
         "src/main.mb",
-        "fn main() -> i32 ! Error { Err(Error { code: 9 }) }",
+        include_str!("fixtures/cli/components/outcome/i32_err.mb"),
     );
     let build = f.run(&["build", "--component", "--output", "outcome.wasm"]);
     assert!(build.status.success(), "{build:?}");
@@ -11227,11 +11248,11 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
         "[package]\nname='component-option-gates'\nentry='main::main'\n",
     );
     for source in [
-        "type Pretend [Some(i32), None] fn main() -> Pretend { Pretend::Some(7) }",
-        "type Pretend [Some(i32), None] fn main() -> Pretend ! Error { Ok(Pretend::Some(7)) }",
-        "fn main() -> (i64?)? { Some(Some(7)) }",
-        "fn main() -> ((i32?)?)? { Some(Some(Some(7))) }",
-        "fn main() -> array<i32, 1>? { Some([7]) }",
+        include_str!("fixtures/cli/components/gates/nominal_option.mb"),
+        include_str!("fixtures/cli/components/gates/nominal_option_outcome.mb"),
+        include_str!("fixtures/cli/components/gates/nested_i64_option.mb"),
+        include_str!("fixtures/cli/components/gates/triple_nested_option.mb"),
+        include_str!("fixtures/cli/components/gates/array_option.mb"),
     ] {
         f.write("src/main.mb", source);
         f.write("component.wasm", "preserve this artifact");
@@ -11256,7 +11277,10 @@ fn component_standalone_option_reuses_result_cell_on_one_instance() {
         "project.toml",
         "[package]\nname='component-option-reuse'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "fn main() -> i32? { Some(42) }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/components/option/i32_some.mb"),
+    );
     let build = f.run(&["build", "--component", "--output", "option.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("option.wasm")).unwrap();
