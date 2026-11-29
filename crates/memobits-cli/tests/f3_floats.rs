@@ -187,18 +187,7 @@ const OK: &str = "Result: i32(42)\n";
 /// The guest hashes a string with two independent polynomial hashes and the
 /// length; Rust computes the same from `format!("{}", v)`, so a large table
 /// is checked without spelling out every byte.
-const MIX: &str = r#"fn mix(s: borrow string) -> u64 {
-    var a: u64 = 7;
-    var b: u64 = 11;
-    loop i in 0..s.len() {
-        let c: u64 = match s.byte_at(i) { Some(x) => x as u64, None => 0 };
-        a = (a * 131 + c) % 1000000007;
-        b = (b * 257 + c) % 998244353;
-    }
-    a * 1000000000 + b
-}
-fn chk(s: borrow string, n: u32, h: u64) -> bool { s.len() == n && mix(s) == h }
-"#;
+const MIX: &str = include_str!("fixtures/f3_floats/mix.mb");
 
 fn mix(text: &str) -> u64 {
     let (mut a, mut b) = (7u64, 11u64);
@@ -666,19 +655,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
 
     // Mutation: keep every formatted string alive in a list that is never
     // emptied. The same cap must now be exhausted and trap in the allocator.
-    let leaking = r#"use alloc::List;
-fn main() -> u32 {
-    var kept: List<string> = [];
-    var i: u32 = 0;
-    loop {
-        if i == 4096 { break; }
-        let x: f64 = (i as f64) * 1.1 / 7.0;
-        kept.push("x={x} i={i}");
-        i += 1;
-    }
-    kept.len()
-}
-"#;
+    let leaking = include_str!("fixtures/f3_floats/leaking.mb");
     f.write("src/main.mb", leaking);
     let leak_path = build_wasm(&f, "f3-leak.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&leak_path).unwrap());

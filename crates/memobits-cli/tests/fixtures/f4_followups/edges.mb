@@ -1,0 +1,19 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+fn hs(a: string) -> string { let r := a.concat("!"); r }
+fn mk(n: u32) -> Label { let t := hs("t"); Label { text: t, n: n } }
+fn eat(l: Label) -> u32 { l.n }
+fn main() -> u32 {
+    var l := mk(1);
+    let n := eat(l);
+    l = mk(5);
+    var s := mk(7);
+    s = s;
+    var k := Label { text: "z", n: 1 };
+    let t := hs("abc");
+    let src := Label { text: t, n: 10 };
+    k = src;
+    var xs: List<string> = [];
+    xs = xs;
+    n + l.n + s.n + s.text.len() + k.n + k.text.len() + xs.len()
+}
