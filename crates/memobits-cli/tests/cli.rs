@@ -3,6 +3,9 @@ use support::{assert_example_runs_in_both_modes, err, run_both, wasm_exports, Fi
 #[path = "cli_cases/analysis.rs"]
 mod analysis;
 
+#[path = "cli_cases/arguments.rs"]
+mod arguments;
+
 #[path = "cli_cases/arrays.rs"]
 mod arrays;
 
