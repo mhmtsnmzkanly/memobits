@@ -1,0 +1,1 @@
+use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: SubAssign { var value := target; value -= rhs; value } fn main() -> u32 { let result := update(Counter { value: 20 }, true); result.value }

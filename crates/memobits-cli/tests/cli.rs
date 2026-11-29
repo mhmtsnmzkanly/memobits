@@ -3367,7 +3367,10 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='partial-ord'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::PartialOrd; type Key { value: u32 } type Other { value: u32 } extend Key of PartialOrd { type Rhs = Other; fn lt(borrow self, rhs: Other) -> bool { self.value < rhs.value } fn le(borrow self, rhs: Other) -> bool { self.value <= rhs.value } fn gt(borrow self, rhs: Other) -> bool { self.value > rhs.value } fn ge(borrow self, rhs: Other) -> bool { self.value >= rhs.value } } fn before<T>(lhs: T, rhs: T::Rhs) -> bool where T: PartialOrd { lhs < rhs } fn main() -> u32 { var order: u32 = 0; let base := { order = 1; Key { value: 10 } }; let gt_left := Key { value: 11 }; let rhs11 := Other { value: 11 }; let rhs10 := Other { value: 10 }; let rhs10d := Other { value: 10 }; let rhs10b := Other { value: 10 }; let rhs9 := Other { value: 9 }; let rhs11b := Other { value: 11 }; let rhs10c := Other { value: 10 }; let rhs11c := Other { value: 11 }; let one := Key { value: 1 }; let two := Other { value: 2 }; let tests := base < rhs11 && !(base < rhs10) && base <= rhs10b && !(base <= rhs9) && gt_left > rhs10d && !(gt_left > rhs11b) && base >= rhs10c && !(base >= rhs11c) && before(one, two); if !tests { return 0; } if order != 1 || base.value != 10 { return 0; } 42 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/ordering_generic.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(42)\n");
@@ -3377,7 +3380,10 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(42)\n");
 
-    f.write("src/main.mb", "use core::ops::PartialOrd; type Key {} type Other {} extend Key of PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } } fn main() -> bool { Key {} < Other {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/ordering_wrong_rhs.mb"),
+    );
     let wrong_rhs = err(f.run(&["analyze-project"]), "TE007");
     assert!(wrong_rhs.contains("PartialOrd requires"), "{wrong_rhs}");
     f.write(
@@ -3389,10 +3395,16 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
         missing.contains("no visible PartialOrd implementation"),
         "{missing}"
     );
-    f.write("src/main.mb", "use core::ops::PartialOrd; type Key { value: u32 } extend Key of PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } } fn main() -> u32 { let left := Key { value: 1 }; let right := Key { value: 2 }; let _less := left < right; right.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/ordering_move_rhs.mb"),
+    );
     let moved_rhs = err(f.run(&["ownership-project"]), "BE001");
     assert!(moved_rhs.contains("right"), "{moved_rhs}");
-    f.write("src/main.mb", "use core::ops::PartialOrd; type Key {} extend Key of PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } } extend Key of PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { false } fn le(borrow self, rhs: Key) -> bool { false } fn gt(borrow self, rhs: Key) -> bool { false } fn ge(borrow self, rhs: Key) -> bool { false } } fn main() -> bool { Key {} < Key {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/ordering_ambiguous.mb"),
+    );
     let ambiguous = err(f.run(&["analyze-project"]), "TE007");
     assert!(
         ambiguous.contains("ambiguous PartialOrd implementation for `<`"),
@@ -3409,7 +3421,10 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
         inactive.contains("no visible PartialOrd implementation"),
         "{inactive}"
     );
-    f.write("src/main.mb", "use core::ops::PartialOrd; type Key {} extend Key of PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> u32 { 1 } } fn main() -> bool { Key {} < Key {} }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/ordering_wrong_signature.mb"),
+    );
     let wrong_signature = err(f.run(&["analyze-project"]), "ME005");
     assert!(wrong_signature.contains("bool"), "{wrong_signature}");
 }
@@ -3421,7 +3436,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='add-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn next_index(c: share u32) -> u32 { c += 1; 0 } fn main() -> u32 { var counter := Counter { value: 4 }; counter += 3; counter += 5; var wrapper := Wrapper { item: Counter { value: 1 } }; wrapper.item += 2; var index_calls: u32 = 0; var items := [Counter { value: 2 }, Counter { value: 3 }]; items[next_index(index_calls.share())] += 2; if index_calls == 1 { counter.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_places.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(19)\n");
@@ -3431,7 +3449,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(19)\n");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of AddAssign { type Rhs = Delta; fn add_assign(share self, rhs: Delta) { self.value += rhs.value; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: AddAssign { var value := target; value += rhs; value } fn main() -> u32 { let result := update(Counter { value: 7 }, Delta { value: 5 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_generic.mb"),
+    );
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(12)\n");
@@ -3478,7 +3499,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
 
     // The indexed place is captured before RHS evaluation. Returning from the
     // RHS block must skip AddAssign and its deliberate dynamic divide-by-zero.
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] += { return 11; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_index_early_return.mb"),
+    );
     let indexed_early_return = f.run(&["run"]);
     assert!(
         indexed_early_return.status.success(),
@@ -3493,7 +3517,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
 
     // A field-projected target must also skip the method when RHS evaluation
     // returns from the enclosing function.
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item += { return 12; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_field_early_return.mb"),
+    );
     let field_early_return = f.run(&["run"]);
     assert!(
         field_early_return.status.success(),
@@ -3514,8 +3541,14 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
         "{wrong_signature:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn read(c: share Counter) -> u32 { c.value += 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter += read(counter.share()); counter.value }");
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_conflicting_loan.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/bitand_assign_conflicting_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -3539,7 +3572,10 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::AddAssign; type Counter { value: u32 } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } extend Counter of AddAssign { type Rhs = u32; fn add_assign(share self, rhs: u32) { self.value += rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter += 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/add_assign_ambiguous.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -3564,7 +3600,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='sub-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } type Delta { value: u32 } type Wrapper { item: Counter } extend Counter of SubAssign { type Rhs = Delta; fn sub_assign(share self, rhs: Delta) { self.value -= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var counter := Counter { value: 20 }; let d1 := Delta { value: 3 }; counter -= d1; var wrapper := Wrapper { item: Counter { value: 10 } }; let d2 := Delta { value: 2 }; wrapper.item -= d2; var calls: u32 = 0; var items := [Counter { value: 8 }]; let d3 := Delta { value: 1 }; items[index(calls.share())] -= d3; if calls == 1 { counter.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_places.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(32)\n");
@@ -3574,7 +3613,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(32)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of SubAssign { type Rhs = Delta; fn sub_assign(share self, rhs: Delta) { self.value -= rhs.value; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: SubAssign { var value := target; value -= rhs; value } fn main() -> u32 { let result := update(Counter { value: 20 }, Delta { value: 7 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_generic.mb"),
+    );
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(13)\n");
@@ -3593,7 +3635,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing_evidence:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn update<T>(target: T, rhs: T::Rhs) -> T where T: SubAssign { var value := target; value -= rhs; value } fn main() -> u32 { let result := update(Counter { value: 20 }, true); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_wrong_rhs.mb"),
+    );
     let generic_wrong_rhs = f.run(&["analyze-project"]);
     assert!(!generic_wrong_rhs.status.success(), "{generic_wrong_rhs:?}");
 
@@ -3607,7 +3652,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(13)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item -= { return 14; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_field_early_return.mb"),
+    );
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
@@ -3617,7 +3665,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(14)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] -= { return 15; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_index_early_return.mb"),
+    );
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
@@ -3643,7 +3694,10 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_ambiguous.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -3682,8 +3736,14 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
     );
     assert_eq!(primitive_artifact.stdout, b"Result: i32(5)\n");
 
-    f.write("src/main.mb", "use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= rhs; } } fn read(c: share Counter) -> u32 { c.value -= 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter -= read(counter.share()); counter.value }");
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/sub_assign_conflicting_loan.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/bitand_assign_conflicting_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -3699,7 +3759,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='sub-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } type Delta { value: u32 } type Wrapper { item: Counter } extend Counter of MulAssign { type Rhs = Delta; fn mul_assign(share self, rhs: Delta) { self.value *= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var counter := Counter { value: 20 }; let d1 := Delta { value: 3 }; counter *= d1; var wrapper := Wrapper { item: Counter { value: 10 } }; let d2 := Delta { value: 2 }; wrapper.item *= d2; var calls: u32 = 0; var items := [Counter { value: 8 }]; let d3 := Delta { value: 1 }; items[index(calls.share())] *= d3; if calls == 1 { counter.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_places.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(88)\n");
@@ -3719,7 +3782,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(13)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item *= { return 14; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_field_early_return.mb"),
+    );
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
@@ -3729,7 +3795,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(14)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] *= { return 15; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_index_early_return.mb"),
+    );
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
@@ -3751,7 +3820,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of MulAssign { type Rhs = Delta; fn mul_assign(share self, rhs: Delta) { self.value *= rhs.value; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: MulAssign { var value := initial; value *= rhs; value } fn main() -> u32 { let result := scale(Counter { value: 7 }, Delta { value: 6 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_generic.mb"),
+    );
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(42)\n");
@@ -3761,7 +3833,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
     assert_eq!(generic_artifact.stdout, b"Result: i32(42)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of MulAssign { type Rhs = Delta; fn mul_assign(share self, rhs: Delta) { self.value *= rhs.value; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: MulAssign { var value := initial; value *= rhs; value } fn main() -> u32 { let rhs := Delta { value: 6 }; let result := scale(Counter { value: 7 }, rhs); rhs.value + result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_move_rhs.mb"),
+    );
     let moved_rhs = f.run(&["ownership-project"]);
     assert!(!moved_rhs.status.success(), "{moved_rhs:?}");
     assert!(
@@ -3778,7 +3853,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
         "{missing_generic:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: MulAssign { var value := initial; value *= rhs; value } fn main() -> u32 { let result := scale(Counter { value: 7 }, true); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_wrong_rhs.mb"),
+    );
     let wrong_generic_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_generic_rhs.status.success(), "{wrong_generic_rhs:?}");
 
@@ -3802,7 +3880,10 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_ambiguous.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -3833,8 +3914,14 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(primitive.status.success(), "{primitive:?}");
     assert_eq!(primitive.stdout, b"Result: u32(36)\n");
 
-    f.write("src/main.mb", "use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn read(c: share Counter) -> u32 { c.value *= 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= read(counter.share()); counter.value }");
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/mul_assign_conflicting_loan.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/bitand_assign_conflicting_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -3850,7 +3937,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='div-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } type Delta { value: u32 } type Wrapper { item: Counter } extend Counter of DivAssign { type Rhs = Delta; fn div_assign(share self, rhs: Delta) { self.value /= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var counter := Counter { value: 20 }; let d1 := Delta { value: 3 }; counter /= d1; var wrapper := Wrapper { item: Counter { value: 10 } }; let d2 := Delta { value: 2 }; wrapper.item /= d2; var calls: u32 = 0; var items := [Counter { value: 8 }]; let d3 := Delta { value: 1 }; items[index(calls.share())] /= d3; if calls == 1 { counter.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_places.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(19)\n");
@@ -3870,7 +3960,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(13)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item /= { return 14; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_field_early_return.mb"),
+    );
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
@@ -3880,7 +3973,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(14)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] /= { return 15; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_index_early_return.mb"),
+    );
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
@@ -3902,7 +3998,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let wrong_rhs = f.run(&["analyze-project"]);
     assert!(!wrong_rhs.status.success(), "{wrong_rhs:?}");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of DivAssign { type Rhs = Delta; fn div_assign(share self, rhs: Delta) { self.value /= rhs.value; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: DivAssign { var value := initial; value /= rhs; value } fn main() -> u32 { let result := scale(Counter { value: 81 }, Delta { value: 3 }); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_generic.mb"),
+    );
     let generic = f.run(&["run"]);
     assert!(generic.status.success(), "{generic:?}");
     assert_eq!(generic.stdout, b"Result: u32(27)\n");
@@ -3912,14 +4011,20 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(generic_artifact.status.success(), "{generic_artifact:?}");
     assert_eq!(generic_artifact.stdout, b"Result: i32(27)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of DivAssign { type Rhs = Delta; fn div_assign(share self, rhs: Delta) { self.value /= rhs.value; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: DivAssign { var value := initial; value /= rhs; value } fn main() -> u32 { let delta := Delta { value: 3 }; let result := scale(Counter { value: 81 }, delta); delta.value + result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_move_rhs.mb"),
+    );
     let moved_rhs = f.run(&["ownership-project"]);
     assert!(
         !moved_rhs.status.success(),
         "owned generic RHS must be consumed: {moved_rhs:?}"
     );
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } type Delta { value: u32 } extend Counter of DivAssign { type Rhs = Delta; fn div_assign(share self, rhs: Delta) { self.value /= rhs.value; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: DivAssign { var value := initial; value /= rhs; value } fn main() -> u32 { let result := scale(Counter { value: 81 }, 3); result.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_wrong_rhs.mb"),
+    );
     let generic_wrong_rhs = f.run(&["analyze-project"]);
     assert!(!generic_wrong_rhs.status.success(), "{generic_wrong_rhs:?}");
 
@@ -3936,7 +4041,10 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_ambiguous.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -3975,8 +4083,14 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
     );
     assert_eq!(primitive_artifact.stdout, b"Result: i32(2)\n");
 
-    f.write("src/main.mb", "use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= rhs; } } fn read(c: share Counter) -> u32 { c.value /= 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= read(counter.share()); counter.value }");
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/div_assign_conflicting_loan.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/bitand_assign_conflicting_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -3992,7 +4106,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='rem-assign'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } type Delta { value: u32 } type Wrapper { item: Counter } extend Counter of RemAssign { type Rhs = Delta; fn rem_assign(share self, rhs: Delta) { self.value %= rhs.value; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var counter := Counter { value: 20 }; let d1 := Delta { value: 3 }; counter %= d1; var wrapper := Wrapper { item: Counter { value: 10 } }; let d2 := Delta { value: 2 }; wrapper.item %= d2; var calls: u32 = 0; var items := [Counter { value: 8 }]; let d3 := Delta { value: 1 }; items[index(calls.share())] %= d3; if calls == 1 { counter.value + wrapper.item.value + items[0].value } else { 0 } }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/rem_assign_places.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(2)\n");
@@ -4012,7 +4129,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(13)\n");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item %= { return 14; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/rem_assign_field_early_return.mb"),
+    );
     let field_early = f.run(&["run"]);
     assert!(field_early.status.success(), "{field_early:?}");
     assert_eq!(field_early.stdout, b"Result: u32(14)\n");
@@ -4022,7 +4142,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, b"Result: i32(14)\n");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] %= { return 15; 0 }; 0 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/rem_assign_index_early_return.mb"),
+    );
     let index_early = f.run(&["run"]);
     assert!(index_early.status.success(), "{index_early:?}");
     assert_eq!(index_early.stdout, b"Result: u32(15)\n");
@@ -4055,7 +4178,10 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
     let immutable = f.run(&["analyze-project"]);
     assert!(!immutable.status.success(), "{immutable:?}");
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= 1; counter.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/rem_assign_ambiguous.mb"),
+    );
     let ambiguous = f.run(&["analyze-project"]);
     assert!(!ambiguous.status.success(), "{ambiguous:?}");
     assert!(
@@ -4131,8 +4257,14 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
         "{remainder_zero_artifact}"
     );
 
-    f.write("src/main.mb", "use core::ops::RemAssign; type Counter { value: u32 } extend Counter of RemAssign { type Rhs = u32; fn rem_assign(share self, rhs: u32) { self.value %= rhs; } } fn read(c: share Counter) -> u32 { c.value %= 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter %= read(counter.share()); counter.value }");
-    f.write("src/main.mb", "use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } extend Bits of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.value &= rhs.value; } } fn read(bits: borrow Bits) -> Mask { Mask { value: bits.value } } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= read(bits.borrow()); bits.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/rem_assign_conflicting_loan.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/bitand_assign_conflicting_loan.mb"),
+    );
     let alias = f.run(&["ownership-project"]);
     assert!(!alias.status.success(), "{alias:?}");
     assert!(
@@ -4148,7 +4280,10 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
         "project.toml",
         "[package]\nname='partial-eq'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key { value: u32 } extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { self.value == rhs.value } } fn same<T>(lhs: T, rhs: T::Rhs) -> bool where T: PartialEq { lhs == rhs } fn main() -> u32 { let left := Key { value: 12 }; let same_key := Key { value: 12 }; let different := Key { value: 13 }; if !(left == same_key) { return 0; } if left != different { return left.value; } if !same(Key { value: 5 }, Key { value: 5 }) { return 0; } left.value }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/equality_generic.mb"),
+    );
     let source = f.run(&["run"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Result: u32(12)\n");
@@ -4191,7 +4326,10 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
     let early_return = f.run(&["run"]);
     assert!(early_return.status.success(), "{early_return:?}");
     assert_eq!(early_return.stdout, b"Result: u32(42)\n");
-    f.write("src/main.mb", "use core::ops::PartialEq; type Key { value: u32 } extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { self.value == rhs.value } } fn main() -> u32 { var order: u32 = 0; let equal := { order = 1; Key { value: 9 } } == { if order != 1 { return 0; } order = 12; Key { value: 9 } }; if order != 12 || !equal { return 0; } 42 }");
+    f.write(
+        "src/main.mb",
+        include_str!("fixtures/cli/comparison_assign/equality_order.mb"),
+    );
     let order_source = f.run(&["run"]);
     assert!(order_source.status.success(), "{order_source:?}");
     assert_eq!(order_source.stdout, b"Result: u32(42)\n");

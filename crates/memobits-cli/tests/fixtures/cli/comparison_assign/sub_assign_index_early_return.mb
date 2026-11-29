@@ -1,0 +1,1 @@
+use core::ops::SubAssign; type Counter { value: u32 } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= 10 / rhs; } } fn index(calls: share u32) -> u32 { calls += 1; 0 } fn main() -> u32 { var calls: u32 = 0; var items := [Counter { value: 4 }]; items[index(calls.share())] -= { return 15; 0 }; 0 }

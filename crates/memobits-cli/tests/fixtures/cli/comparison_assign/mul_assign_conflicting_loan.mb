@@ -1,0 +1,1 @@
+use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn read(c: share Counter) -> u32 { c.value *= 1; c.value } fn main() -> u32 { var counter := Counter { value: 4 }; counter *= read(counter.share()); counter.value }
