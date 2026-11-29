@@ -287,7 +287,9 @@ fn list_returns_keep_temporary_and_abi_gates() {
     // A List call result is an ordinary owner since F2: a tail call forwards it.
     f.write(
         "list.mb",
-        include_str!("../fixtures/cli/remaining/list_returns_keep_temporary_and_abi_gates/case_01.mb"),
+        include_str!(
+            "../fixtures/cli/remaining/list_returns_keep_temporary_and_abi_gates/case_01.mb"
+        ),
     );
     assert!(f.run(&["ownership", "list.mb"]).status.success());
 
