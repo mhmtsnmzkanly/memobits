@@ -171,72 +171,7 @@ fn nested_string_owners_run_in_source_and_wasm() {
     project(
         &f,
         "nested-owner",
-        r#"type Label { text: string, n: u32 }
-type Outer { inner: Label, k: u32 }
-type Both { first: Label, second: Label }
-type Bag { items: array<Label, 2>, k: u32 }
-type Slot [Empty, Full(Outer), One(Label), Many(array<Label, 2>)]
-fn label_len(l: borrow Label) -> u32 { l.text.len() + l.n }
-fn outer_len(o: borrow Outer) -> u32 { o.inner.text.len() + o.inner.n + o.k }
-fn take(o: Outer) -> u32 { o.inner.text.len() + o.k }
-fn early(o: Outer, flag: bool) -> u32 {
-    if flag { return 1; }
-    take(o)
-}
-fn make() -> Outer {
-    let h := "ab".concat("c");
-    let l := Label { text: h, n: 1 };
-    let o := Outer { inner: l, k: 2 };
-    o
-}
-fn lens(b: borrow Both) -> u32 { b.first.text.len() + b.second.text.len() }
-fn array_len(a: array<Label, 2>) -> u32 { label_len(a[0].borrow()) + label_len(a[1].borrow()) }
-fn bag_k(b: Bag) -> u32 { b.k }
-fn slot_len(s: Slot) -> u32 {
-    match s {
-        Slot::Empty => 0,
-        Slot::Full(x) => x.inner.text.len() + x.k,
-        Slot::One(l) => l.text.len() + l.n,
-        Slot::Many(arr) => array_len(arr),
-    }
-}
-fn main() -> u32 {
-    let h := "ab".concat("cd");
-    let l := Label { text: h, n: 1 };
-    let o := Outer { inner: l, k: 2 };
-    let a := outer_len(o.borrow());
-    let m := make();
-    let c_heap := "x".concat("y");
-    let c := Label { text: c_heap, n: 0 };
-    let d_heap := "x".concat("yy");
-    let d := Label { text: d_heap, n: 0 };
-    let both := Both { first: c, second: d };
-    let q_heap := "q".concat("r");
-    let q := Label { text: q_heap, n: 0 };
-    let qo := Outer { inner: q, k: 4 };
-    let z_heap := "zz".concat("z");
-    let z := Label { text: z_heap, n: 1 };
-    let r_heap := "ab".concat("");
-    let r := Label { text: r_heap, n: 1 };
-    let s_heap := "x".concat("y");
-    let s := Label { text: s_heap, n: 2 };
-    let items := [r, s];
-    let bag_heap := "a".concat("b");
-    let bl := Label { text: bag_heap, n: 0 };
-    let bl2 := Label { text: "c", n: 0 };
-    let bag := Bag { items: [bl, bl2], k: 3 };
-    let k_heap := "k".concat("k");
-    let k := Label { text: k_heap, n: 0 };
-    let ko := Outer { inner: k, k: 1 };
-    let e_heap := "e".concat("e");
-    let e := Label { text: e_heap, n: 0 };
-    let eo := Outer { inner: e, k: 1 };
-    var v := Outer { inner: Label { text: "lit", n: 0 }, k: 1 };
-    v.k = 5;
-    a + take(m) + take(o) + lens(both.borrow()) + slot_len(Slot::Full(qo)) + slot_len(Slot::One(z))
-        + slot_len(Slot::Many(items)) + bag_k(bag) + early(ko, true) + early(eo, false) + v.k
-}
-"#,
+        include_str!("fixtures/d2_nested_owner_transport/nested_string_owners.mb"),
     );
     // 7 + 5 + 6 + 5 + 6 + 4 + 7 + 3 + 1 + 3 + 5
     run_source_and_wasm(
