@@ -213,9 +213,9 @@ fn literals_nest_in_variants_tuples_and_static_or_heap_strings() {
 fn string_scrutinees_are_compared_in_place_and_not_moved() {
     // `heap` keeps its storage after matching; the match compares bytes.
     assert_eq!(
-        Fixture::new().result(
-            include_str!("fixtures/g7_patterns/string_match_preserves_owner.mb")
-        ),
+        Fixture::new().result(include_str!(
+            "fixtures/g7_patterns/string_match_preserves_owner.mb"
+        )),
         // heap: 1 + 3; other: (4 + 4) * 10; empty: (3 + 0) * 100
         "Result: u32(384)"
     );
@@ -244,9 +244,9 @@ fn constants_are_patterns_and_repeat_counts_take_any_const_name() {
 fn a_variant_of_the_matched_enum_wins_over_a_constant_of_the_same_name() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            include_str!("fixtures/g7_patterns/variant_constant_name.mb")
-        ),
+        f.result(include_str!(
+            "fixtures/g7_patterns/variant_constant_name.mb"
+        )),
         "Result: i32(2130)"
     );
 }

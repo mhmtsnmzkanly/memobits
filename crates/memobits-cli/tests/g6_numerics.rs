@@ -989,9 +989,7 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
 
 #[test]
 fn checked_results_are_optionals_of_the_receiver_type() {
-    accepts(
-        include_str!("fixtures/g6_numerics/checked_optionals.mb"),
-    );
+    accepts(include_str!("fixtures/g6_numerics/checked_optionals.mb"));
 }
 
 #[test]

@@ -109,10 +109,7 @@ fn runs(f: &Fixture, source: &str) {
 #[test]
 fn every_const_type_works_from_source_and_wasm() {
     let f = Fixture::new();
-    runs(
-        &f,
-        include_str!("fixtures/g5_const/scalar_types.mb"),
-    );
+    runs(&f, include_str!("fixtures/g5_const/scalar_types.mb"));
 }
 
 #[test]
@@ -223,10 +220,7 @@ fn interpolation_reads_constants_as_identifiers() {
 #[test]
 fn local_names_shadow_constants() {
     let f = Fixture::new();
-    runs(
-        &f,
-        include_str!("fixtures/g5_const/shadowing.mb"),
-    );
+    runs(&f, include_str!("fixtures/g5_const/shadowing.mb"));
 }
 
 #[test]
