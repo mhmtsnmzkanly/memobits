@@ -1,0 +1,12 @@
+fn main() -> i32 { 42 }
+fn double(value: i32) -> i32 { value * 2 }
+test fn passes() {
+    assert(double(21) == 42);
+}
+test fn fails() {
+    let value := double(2);
+    assert(value == 5);
+}
+test fn also_passes() {
+    assert(true);
+}

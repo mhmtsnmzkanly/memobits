@@ -1,0 +1,7 @@
+type Point { x: i32, y: i32 }
+fn sum(point: borrow Point) -> i32 { point.x + point.y }
+fn main() -> i32 { 42 }
+test fn private_items() {
+    let point := Point { x: 1, y: 2 };
+    assert(sum(point.borrow()) == 3);
+}
