@@ -168,12 +168,10 @@ fn tests_in_every_module_run_including_modules_main_does_not_import() {
 
 #[test]
 fn a_test_may_use_private_items_of_its_own_module() {
-    let f = Fixture::new(&[
-        (
-            "main",
-            include_str!("fixtures/test_command/private_items.mb"),
-        ),
-    ]);
+    let f = Fixture::new(&[(
+        "main",
+        include_str!("fixtures/test_command/private_items.mb"),
+    )]);
     let output = f.run(&["test"]);
     assert_eq!(
         output.status.code(),
