@@ -42,7 +42,8 @@ unestimated until their scope is defined. Independent tasks can overlap.
 
 The [text guide](../examples/guide/src/text.mb) already demonstrates string
 escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, owned
-substrings with `slice`, and read-only search with `starts_with` and `find`.
+substrings with `slice`, and read-only matching and search with `starts_with`,
+`ends_with`, and `find`.
 The [CSV example](../examples/apps/csv/README.md) scans embedded fixtures and
 returns field spans. The host-supplied input path depends on the Component text
 boundary.

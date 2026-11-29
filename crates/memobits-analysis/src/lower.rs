@@ -5,8 +5,8 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span}
 use memobits_ir::{
     Access, ArrayInit, BinaryOp, Block as IrBlock, BlockId, CanonicalFunction, CanonicalType,
     Constant, Edge, FieldDef, Function, Instruction, InstructionKind, LoanId, Local, LocalId,
-    LocalKind, Operand, Primitive, Program, Source, Terminator, TerminatorKind, Type, TypeDef,
-    TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
+    LocalKind, Operand, Primitive, Program, Source, StringSearchMode, Terminator, TerminatorKind,
+    Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
 };
 use memobits_project::Project;
 use memobits_resolve::Resolution;
@@ -1722,7 +1722,7 @@ impl<'a> Builder<'a> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let search = matches!(method, "contains" | "index_of");
-            let string_search = matches!(method, "starts_with" | "find");
+            let string_search = matches!(method, "starts_with" | "ends_with" | "find");
             let string_field =
                 (matches!(base.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
                     && matches!(self.ty(base), Some(Type::String | Type::List(_))))
@@ -1738,7 +1738,11 @@ impl<'a> Builder<'a> {
                 InstructionKind::StringSearch {
                     source: read(receiver),
                     needle: read(needle),
-                    return_index: method == "find",
+                    mode: match method {
+                        "starts_with" => StringSearchMode::Prefix,
+                        "ends_with" => StringSearchMode::Suffix,
+                        _ => StringSearchMode::Find,
+                    },
                 }
             } else if search {
                 let value = self.lower_expr(&arguments[0])?;
@@ -3595,18 +3599,21 @@ impl<'a> Builder<'a> {
                     ) {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }
-                    let mut string_receiver = if matches!(name.as_str(), "starts_with" | "find") {
-                        self.ty(base)
-                    } else {
-                        None
-                    };
+                    let mut string_receiver =
+                        if matches!(name.as_str(), "starts_with" | "ends_with" | "find") {
+                            self.ty(base)
+                        } else {
+                            None
+                        };
                     while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
                         string_receiver
                     {
                         string_receiver = Some(*inner);
                     }
                     let string_receiver = matches!(string_receiver, Some(Type::String));
-                    if string_receiver && matches!(name.as_str(), "starts_with" | "find") {
+                    if string_receiver
+                        && matches!(name.as_str(), "starts_with" | "ends_with" | "find")
+                    {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }
                     // Any other name is a call through a function-valued field.

@@ -354,6 +354,13 @@ pub enum ArrayInit {
     Zeroed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringSearchMode {
+    Prefix,
+    Suffix,
+    Find,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstructionKind {
     Constant(Constant),
@@ -437,7 +444,7 @@ pub enum InstructionKind {
     StringSearch {
         source: Operand,
         needle: Operand,
-        return_index: bool,
+        mode: StringSearchMode,
     },
     /// Test whether a byte offset is an endpoint or starts a UTF-8 scalar.
     StringIsCharBoundary {
@@ -2157,11 +2164,12 @@ fn validate_instruction(
                     out == Some(&Type::Primitive(Primitive::Bool))
                 }
                 InstructionKind::StringSearch {
-                    return_index: false,
+                    mode: StringSearchMode::Prefix | StringSearchMode::Suffix,
                     ..
                 } => out == Some(&Type::Primitive(Primitive::Bool)),
                 InstructionKind::StringSearch {
-                    return_index: true, ..
+                    mode: StringSearchMode::Find,
+                    ..
                 } => {
                     matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(|ty| ty.is_scalar_option("u32?", Primitive::U32)))
                 }

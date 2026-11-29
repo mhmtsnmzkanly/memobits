@@ -9,8 +9,8 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span}
 use memobits_entry_abi as entry_abi;
 use memobits_ir::{
     ArrayInit, BinaryOp, BlockId, Constant, ErrorAncestry, Function, FunctionId, Instruction,
-    InstructionKind, LocalId, Operand, Primitive, Program, Source, TerminatorKind, Type, TypeDef,
-    TypeDefKind, UnaryOp, UseMode, ValueId,
+    InstructionKind, LocalId, Operand, Primitive, Program, Source, StringSearchMode,
+    TerminatorKind, Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wasm_encoder::{
@@ -4615,7 +4615,7 @@ fn compile_instruction(
         InstructionKind::StringSearch {
             source,
             needle,
-            return_index,
+            mode,
         } => {
             let output = output.ok_or("StringSearch lacks an output")?;
             let needle_len = search_scratch + 1;
@@ -4640,15 +4640,23 @@ fn compile_instruction(
             body.instruction(&WasmInstruction::I32Const(-1));
             body.instruction(&WasmInstruction::Br(2));
             body.instruction(&WasmInstruction::End);
-            body.instruction(&WasmInstruction::LocalGet(output));
-            body.instruction(&WasmInstruction::LocalGet(search_scratch));
-            body.instruction(&WasmInstruction::LocalGet(needle_len));
-            body.instruction(&WasmInstruction::I32Sub);
-            body.instruction(&WasmInstruction::I32GtU);
-            body.instruction(&WasmInstruction::If(BlockType::Empty));
-            body.instruction(&WasmInstruction::I32Const(-1));
-            body.instruction(&WasmInstruction::Br(2));
-            body.instruction(&WasmInstruction::End);
+            if *mode == StringSearchMode::Suffix {
+                // The needle fits. Compare at the last possible byte offset.
+                body.instruction(&WasmInstruction::LocalGet(search_scratch));
+                body.instruction(&WasmInstruction::LocalGet(needle_len));
+                body.instruction(&WasmInstruction::I32Sub);
+                body.instruction(&WasmInstruction::LocalSet(output));
+            } else {
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::LocalGet(search_scratch));
+                body.instruction(&WasmInstruction::LocalGet(needle_len));
+                body.instruction(&WasmInstruction::I32Sub);
+                body.instruction(&WasmInstruction::I32GtU);
+                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::Br(2));
+                body.instruction(&WasmInstruction::End);
+            }
             body.instruction(&WasmInstruction::I32Const(0));
             body.instruction(&WasmInstruction::LocalSet(inner));
             body.instruction(&WasmInstruction::Block(BlockType::Empty));
@@ -4693,22 +4701,23 @@ fn compile_instruction(
             body.instruction(&WasmInstruction::LocalGet(output));
             body.instruction(&WasmInstruction::Br(2));
             body.instruction(&WasmInstruction::End);
-            if !*return_index {
+            if *mode == StringSearchMode::Find {
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::I32Const(1));
+                body.instruction(&WasmInstruction::I32Add);
+                body.instruction(&WasmInstruction::LocalSet(output));
+                body.instruction(&WasmInstruction::Br(0));
+            } else {
                 body.instruction(&WasmInstruction::I32Const(-1));
                 body.instruction(&WasmInstruction::Br(1));
             }
-            body.instruction(&WasmInstruction::LocalGet(output));
-            body.instruction(&WasmInstruction::I32Const(1));
-            body.instruction(&WasmInstruction::I32Add);
-            body.instruction(&WasmInstruction::LocalSet(output));
-            body.instruction(&WasmInstruction::Br(0));
             body.instruction(&WasmInstruction::End);
             // Every path exits the result block through a branch carrying an
             // i32; the loop's syntactic fallthrough is unreachable.
             body.instruction(&WasmInstruction::Unreachable);
             body.instruction(&WasmInstruction::End);
             body.instruction(&WasmInstruction::LocalSet(output));
-            if *return_index {
+            if *mode == StringSearchMode::Find {
                 let frame = frame.ok_or("String find requires a frame")?;
                 let value = instruction.output.ok_or("String find lacks an output")?;
                 let (tag, payload) = scalar_option_offsets(layout, function, value)?;

@@ -522,3 +522,14 @@ test fn string_prefix_and_find() {
     match text.find("") { Some(offset) => assert(offset == 0), None => assert(false) }
     match text.find("missing") { Some(_) => assert(false), None => assert(true) }
 }
+
+// ends_with compares exact UTF-8 bytes and does not allocate.
+test fn string_ends_with() {
+    let text := "Aé😀Z";
+    assert(text.ends_with(""));
+    assert(text.ends_with("😀Z"));
+    assert(!text.ends_with("é"));
+    assert("ab".concat("cd").ends_with("cd"));
+    assert("".ends_with(""));
+    assert(!"".ends_with("x"));
+}

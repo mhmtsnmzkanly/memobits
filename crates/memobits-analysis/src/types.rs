@@ -4197,7 +4197,8 @@ impl Checker {
         };
         let mut diverges = receiver == Ty::Never;
         for (index, argument) in arguments.iter().enumerate() {
-            let argument_type = if matches!(method, "concat" | "starts_with" | "find") {
+            let argument_type = if matches!(method, "concat" | "starts_with" | "ends_with" | "find")
+            {
                 self.allow_array_value(argument);
                 &Ty::String
             } else {
@@ -4205,7 +4206,7 @@ impl Checker {
             };
             let want = (index < expected).then_some(argument_type);
             let previous_concat = self.concat_destination;
-            if matches!(method, "starts_with" | "find") {
+            if matches!(method, "starts_with" | "ends_with" | "find") {
                 self.concat_destination = Some(argument as *const Expr as usize);
             }
             let actual = read_type(self.expr(argument, want));
@@ -4226,7 +4227,7 @@ impl Checker {
         match receiver {
             Ty::String if diverges => Ty::Never,
             Ty::String if method == "is_char_boundary" => BOOL,
-            Ty::String if method == "starts_with" => BOOL,
+            Ty::String if matches!(method, "starts_with" | "ends_with") => BOOL,
             Ty::String if method == "find" => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
@@ -7740,7 +7741,7 @@ impl Checker {
                     if name == "push_str" {
                         return self.string_push_str(expr, base, arguments);
                     }
-                    if matches!(name.as_str(), "starts_with" | "find") {
+                    if matches!(name.as_str(), "starts_with" | "ends_with" | "find") {
                         let local_type = match &base.kind {
                             ExprKind::Path(path) if path.len() == 1 => self
                                 .lookup(&path[0])

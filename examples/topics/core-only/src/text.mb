@@ -31,6 +31,8 @@ test fn digits_of_a_literal() {
 test fn search_without_allocation() {
     let text := "éabcabc";
     assert(text.starts_with("éa"));
+    assert(text.ends_with("abc"));
+    assert(!text.ends_with("éabc"));
     match text.find("abc") {
         Some(offset) => assert(offset == 2),
         None => assert(false),
