@@ -281,51 +281,7 @@ fn complement_matches_rust_for_unsigned_widths() {
 /// Exact narrow-width results at the boundaries, written out by hand.
 #[test]
 fn complement_boundary_values_are_exact() {
-    let source = "\
-test fn narrow_signed() {
-    let a: i8 = -128;
-    let b: i8 = 127;
-    let c: i8 = 0;
-    let d: i8 = -1;
-    assert(~a == 127);
-    assert(~b == -128);
-    assert(~c == -1);
-    assert(~d == 0);
-    let e: i16 = -32768;
-    assert(~e == 32767);
-}
-test fn narrow_unsigned() {
-    let a: u8 = 0;
-    let b: u8 = 255;
-    let c: u8 = 1;
-    assert(~a == 255);
-    assert(~b == 0);
-    assert(~c == 254);
-    let d: u16 = 0;
-    assert(~d == 65535);
-}
-test fn wide() {
-    let a: u32 = 0;
-    let b: u64 = 0;
-    let c: i64 = -9223372036854775807 - 1;
-    assert(~a == 4294967295);
-    assert(~b == 18446744073709551615);
-    assert(~c == 9223372036854775807);
-}
-test fn operands() {
-    let a: u8 = 5;
-    let x: i32 = 7;
-    assert(~a + 1 == 251);
-    assert(~x == -8);
-    assert(-~x == 8);
-    assert(!(~x == 0));
-    assert(~x & 255 == 248);
-    assert(~~a == a);
-    assert(~a as u32 == 250);
-    assert((~a) as u32 == 250);
-}
-fn main() -> i32 { 42 }
-";
+    let source = include_str!("fixtures/g8_complement_self/complement_boundaries.mb");
     let f = Fixture::new(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
@@ -466,23 +422,7 @@ fn static_folds_match_rust_for_every_width() {
 
 #[test]
 fn untyped_literal_complement_defaults_to_u32_like_bitwise_operators() {
-    let source = "\
-const ALL: u32 = ~0;
-const WIDE: u64 = ~0;
-test fn literals() {
-    let a := ~0;
-    let b: i32 = ~0;
-    let c: u8 = ~0;
-    let d: i64 = ~5;
-    assert(a == 4294967295);
-    assert(b == -1);
-    assert(c == 255);
-    assert(d == -6);
-    assert(ALL == 4294967295);
-    assert(WIDE == 18446744073709551615);
-}
-fn main() -> i32 { 42 }
-";
+    let source = include_str!("fixtures/g8_complement_self/literal_complement.mb");
     let f = Fixture::new(source);
     let report = f.run(&["test"]);
     assert!(
@@ -559,162 +499,9 @@ fn complement_rejects_non_integers_and_keeps_nominal_types_primitive_only() {
 // ---------------------------------------------------------------------------
 // `Self`
 
-const SELF_SOURCE: &str = "\
-use shapes;
-use shapes::Cell;
-use shapes::Tag;
-use core::ops::Add;
-use core::ops::Neg;
+const SELF_SOURCE: &str = include_str!("fixtures/g8_complement_self/self_source.mb");
 
-// Inherent extension: result, `let` annotation, struct literal.
-type Point { x: i32, y: i32 }
-extend Point {
-    fn moved(self, dx: i32) -> Self {
-        let next: Self = Self { x: self.x + dx, y: self.y };
-        next
-    }
-}
-
-// Trailing extend on a generic nominal type: `Self` is `Pair<T>`.
-type Pair<T> { a: T, b: T } extend {
-    fn swap(self) -> Self { Self { a: self.b, b: self.a } }
-    fn first(borrow self) -> T { self.a }
-}
-
-// Const-generic receiver: `Self` is `Lane<N>`.
-type Lane<const N: u32> { width: i32 } extend {
-    fn widen(self) -> Self {
-        let wide: Self = Self { width: self.width * 2 };
-        wide
-    }
-    fn size(borrow self) -> i32 { self.width }
-}
-
-// An extension of one instantiation: `Self` is `Pair<i32>`.
-extend Pair<i32> {
-    fn total(self) -> Self { Self { a: self.a + self.b, b: 0 } }
-}
-
-// Enums: `Self::Variant` in expressions and patterns.
-type Color [Red, Green, Blue] extend {
-    fn next(self) -> Self {
-        match self {
-            Self::Red => Self::Green,
-            Self::Green => Self::Blue,
-            Self::Blue => Self::Red,
-        }
-    }
-    fn code(borrow self) -> i32 { match self { Self::Red => 1, Self::Green => 2, Self::Blue => 3 } }
-}
-
-// A generic enum with a payload variant.
-type Slot<T> [Empty, Full(T)] extend {
-    fn keep(self) -> Self {
-        match self { Self::Empty => Self::Empty, Self::Full(v) => Self::Full(v) }
-    }
-    fn fill_or(self, fallback: T) -> Self {
-        match self { Self::Empty => Self::Full(fallback), Self::Full(v) => Self::Full(v) }
-    }
-}
-
-// `extend T of Interface`: `Self` in the associated type, operands and result.
-type Money { cents: i32 }
-extend Money of Add {
-    type Rhs = Self;
-    type Output = Self;
-    fn add(self, rhs: Self) -> Self { Self { cents: self.cents + rhs.cents } }
-}
-extend Money of Neg {
-    type Output = Self;
-    fn neg(self) -> Self { Self { cents: 0 - self.cents } }
-}
-pub interface Describe { fn describe(borrow self) -> i32; }
-extend Money of Describe {
-    fn describe(borrow self) -> i32 {
-        let copy: Self = Self { cents: self.cents };
-        copy.cents
-    }
-}
-
-test fn inherent_extension() {
-    let p := Point { x: 1, y: 5 };
-    let q := p.moved(2);
-    assert(q.x == 3);
-    assert(q.y == 5);
-}
-test fn generic_trailing_extension() {
-    let p := Pair<i32> { a: 1, b: 2 };
-    let q := p.swap();
-    assert(q.first() == 2);
-    let w := Pair<bool> { a: true, b: false };
-    let v := w.swap();
-    assert(!v.first());
-}
-test fn const_generic_receiver() {
-    let lane := Lane<4> { width: 3 };
-    let wide := lane.widen();
-    let wider := wide.widen();
-    assert(wider.size() == 12);
-}
-test fn instantiated_extension() {
-    let p := Pair<i32> { a: 20, b: 22 };
-    let t := p.total();
-    assert(t.a == 42);
-}
-test fn enum_variants() {
-    let c := Color::Red;
-    let d := c.next();
-    assert(d.code() == 2);
-    let e := d.next();
-    assert(e.code() == 3);
-    let f := e.next();
-    assert(f.code() == 1);
-}
-test fn generic_enum_variants() {
-    let empty: Slot<i32> = Slot::Empty;
-    let filled := empty.fill_or(9);
-    let kept := filled.keep();
-    assert(match kept { Slot::Full(v) => v == 9, Slot::Empty => false });
-}
-test fn interface_extensions() {
-    let a := Money { cents: 40 };
-    let b := Money { cents: 2 };
-    let sum := a + b;
-    let described := (sum.describe() of Describe).copy();
-    assert(described == 42);
-    let neg := -sum;
-    assert(neg.cents == -42);
-}
-test fn cross_module_public_extensions() {
-    let cell := Cell { value: 41 };
-    let bumped := cell.bump();
-    assert(bumped.value == 42);
-    let tag := Tag::A;
-    let other := tag.other();
-    assert(match other { Tag::B => true, Tag::A => false });
-}
-
-fn main() -> i32 ! Error {
-    let p := Point { x: 40, y: 0 };
-    let q := p.moved(2);
-    let cell := Cell { value: q.x - 1 };
-    let bumped := cell.bump();
-    Ok(bumped.value)
-}
-";
-
-const SHAPES: &str = "\
-pub type Cell { pub value: i32 }
-pub type Tag [A, B]
-pub extend Cell {
-    pub fn bump(self) -> Self { Self { value: self.value + 1 } }
-}
-pub extend Tag {
-    pub fn other(self) -> Self {
-        match self { Self::A => Self::B, Self::B => Self::A }
-    }
-}
-";
+const SHAPES: &str = include_str!("fixtures/g8_complement_self/shapes.mb");
 
 #[test]
 fn self_names_the_extended_type_in_every_position() {

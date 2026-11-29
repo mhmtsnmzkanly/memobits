@@ -1,0 +1,49 @@
+
+type Shape [ Circle(i32), Named(string), Empty ]
+fn peek(s: borrow Shape) -> i32 {
+    match s {
+        Shape::Named("a") => 1,
+        Shape::Named(n) if n.len() > 3 => 2,
+        Shape::Named(_) => 3,
+        Shape::Circle(r) if r > 3 => r,
+        _ => 0,
+    }
+}
+fn early(n: i32) -> i32 {
+    let r := match n {
+        x if x < 0 => return 99,
+        0 => 1,
+        x => x,
+    };
+    r + 1
+}
+fn text(n: i32) -> string {
+    let base := "ab".concat("c");
+    match n {
+        0 => base,
+        k if k > 5 => "big",
+        _ => "small",
+    }
+}
+fn looped() -> i32 {
+    var i: i32 = 0;
+    var sum: i32 = 0;
+    loop {
+        if i == 6 { break; }
+        i += 1;
+        match i {
+            2 | 4 => continue,
+            x if x == 5 => break,
+            _ => {}
+        }
+        sum += i;
+    }
+    sum
+}
+fn main() -> i32 {
+    let a := Shape::Named("abcd");
+    let b := Shape::Circle(9);
+    let t0 := text(0);
+    let t9 := text(9);
+    peek(a.borrow()) + peek(b.borrow()) * 10 + early(-4) + early(0) * 1000 + t0.len() as i32 + t9.len() as i32 + looped() * 100000
+}

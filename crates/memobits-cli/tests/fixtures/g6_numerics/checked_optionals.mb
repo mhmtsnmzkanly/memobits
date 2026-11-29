@@ -1,0 +1,11 @@
+fn main() -> i32 {
+let a: i64 = 5;
+let b: u8 = 200;
+let x: i64? = a.checked_add(1);
+let y: u8? = b.checked_mul(2);
+let z: i8? = (1 as i8).checked_neg();
+let seven: u32 = 7;
+let w: u32? = seven.checked_shl(3);
+let q := match y { Some(v) => v as i32, None => 0 };
+q
+}

@@ -1,0 +1,56 @@
+
+const A: u32 = 6 * 7;
+const B: u32 = A - 2;
+const C: u32 = (A + B) / 4 % 7;
+const D: i32 = -A_I + 3;
+const A_I: i32 = 10;
+const E: i32 = -(2 + 3) * 4;
+const F: u8 = 300 as u8;
+const G: i8 = 200 as u8 as i8;
+const H: u32 = -1 as u32;
+const I: u64 = 2147483647 as u64 * 8;
+const J: f32 = 7 as f32 / 2 as f32;
+const K: i32 = 2.9 as i32 + (-2.9) as i32;
+const L: u8 = 300.5 as u8;
+const M: u32 = (1 << 4) | 3;
+const N: u32 = 240 >> 4;
+const O: u32 = 12 & 10 ^ 3;
+const P: bool = A > B || B >= A;
+const Q: bool = A == 42 && !(B != 40);
+const R: bool = 'a' == 'a' && 'a' != 'b';
+const S: bool = true == true;
+const T: i64 = 9223372036854775807 - 1;
+const U: i32 = -2147483647 - 1;
+const V: i32 = U % -1;
+const W: f64 = 1.0 / 0.0;
+const X: bool = 0.0 / 0.0 == 0.0 / 0.0;
+const Y: f32 = 16777216.0 + 1.0;
+
+fn main() -> i32 {
+    assert(A == 42);
+    assert(B == 40);
+    assert(C == 20 % 7);
+    assert(D == -7);
+    assert(E == -20);
+    assert(F == 44);
+    assert(G == -56);
+    assert(H == 4294967295);
+    assert(I == 17179869176);
+    assert(J == 3.5);
+    assert(K == 0);
+    assert(L == 255);
+    assert(M == 19);
+    assert(N == 15);
+    assert(O == 12 & 10 ^ 3);
+    assert(P);
+    assert(Q);
+    assert(R);
+    assert(S);
+    assert(T == 9223372036854775806);
+    assert(U == -2147483648);
+    assert(V == 0);
+    assert(W > 1.0e308);
+    assert(!X);
+    assert(Y == 16777216.0);
+    42
+}

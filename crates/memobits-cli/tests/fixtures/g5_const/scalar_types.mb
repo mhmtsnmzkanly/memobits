@@ -1,0 +1,62 @@
+
+const I8_MIN: i8 = -128;
+const I8_MAX: i8 = 127;
+const I16_MIN: i16 = -32768;
+const I16_MAX: i16 = 32767;
+const I32_MIN: i32 = -2147483648;
+const I32_MAX: i32 = 2147483647;
+const I64_MIN: i64 = -9223372036854775808;
+const I64_MAX: i64 = 9223372036854775807;
+const U8_MAX: u8 = 255;
+const U16_MAX: u16 = 65535;
+const U32_MAX: u32 = 4294967295;
+const U64_MAX: u64 = 18446744073709551615;
+const HALF: f32 = 0.5;
+const THIRD: f32 = 1.0 / 3.0;
+const PI: f64 = 3.141592653589793;
+const BIG_F: f64 = 1.0e300;
+const NEG_F: f64 = -2.5;
+const YES: bool = true;
+const NO: bool = false;
+const LETTER: char = 'x';
+const SNOWMAN: char = '☃';
+const TEXT: string = "hello";
+const EMPTY: string = "";
+const UNICODE: string = "héllo ☃";
+
+fn main() -> i32 {
+    assert(I8_MIN == -128);
+    assert(I8_MAX == 127);
+    assert(I16_MIN == -32768);
+    assert(I16_MAX == 32767);
+    assert(I32_MIN == -2147483648);
+    assert(I32_MAX == 2147483647);
+    assert(I64_MIN == -9223372036854775808);
+    assert(I64_MAX == 9223372036854775807);
+    assert(U8_MAX == 255);
+    assert(U16_MAX == 65535);
+    assert(U32_MAX == 4294967295);
+    assert(U64_MAX == 18446744073709551615);
+    assert(HALF == 0.5);
+    let third: f32 = 1.0 / 3.0;
+    assert(THIRD == third);
+    assert(PI == 3.141592653589793);
+    assert(BIG_F == 1.0e300);
+    assert(NEG_F == -2.5);
+    assert(YES);
+    assert(!NO);
+    assert(LETTER == 'x');
+    assert(SNOWMAN == '☃');
+    assert(TEXT.len() == 5);
+    assert(EMPTY.len() == 0);
+    assert(UNICODE.len() == 10);
+    // The value keeps its declared type: a binding without annotation
+    // takes the const's type, not the literal default.
+    let wide := U64_MAX;
+    assert(wide / 2 == 9223372036854775807);
+    let small := U8_MAX;
+    assert(small == 255);
+    let single := HALF;
+    assert(single + single == 1.0);
+    42
+}

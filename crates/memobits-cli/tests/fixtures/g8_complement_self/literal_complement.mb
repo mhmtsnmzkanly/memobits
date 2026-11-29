@@ -1,0 +1,15 @@
+const ALL: u32 = ~0;
+const WIDE: u64 = ~0;
+test fn literals() {
+    let a := ~0;
+    let b: i32 = ~0;
+    let c: u8 = ~0;
+    let d: i64 = ~5;
+    assert(a == 4294967295);
+    assert(b == -1);
+    assert(c == 255);
+    assert(d == -6);
+    assert(ALL == 4294967295);
+    assert(WIDE == 18446744073709551615);
+}
+fn main() -> i32 { 42 }

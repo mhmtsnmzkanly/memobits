@@ -1,0 +1,24 @@
+
+const COUNT: u32 = 12;
+const NEGATIVE: i64 = -9;
+const ON: bool = true;
+const MARK: char = '#';
+const NAME: string = "box";
+
+fn at(s: borrow string, i: u32, want: u8) -> bool {
+    match s.byte_at(i) { Some(b) => b == want, None => false }
+}
+
+fn main() -> i32 {
+    let local: u32 = 5;
+    let s := "{NAME}:{COUNT}:{NEGATIVE}:{ON}:{MARK}:{local}";
+    assert(s.len() == "box:12:-9:true:#:5".len());
+    let t := "{NAME}{NAME}";
+    assert(t.len() == 6);
+    assert(at(t.borrow(), 3, 98));
+    let braces := "{{{COUNT}}}";
+    assert(braces.len() == 4);
+    assert(at(braces.borrow(), 1, 49));
+    assert(at(s.borrow(), 4, 49));
+    42
+}

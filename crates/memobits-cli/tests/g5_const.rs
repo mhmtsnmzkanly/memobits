@@ -111,69 +111,7 @@ fn every_const_type_works_from_source_and_wasm() {
     let f = Fixture::new();
     runs(
         &f,
-        r#"
-const I8_MIN: i8 = -128;
-const I8_MAX: i8 = 127;
-const I16_MIN: i16 = -32768;
-const I16_MAX: i16 = 32767;
-const I32_MIN: i32 = -2147483648;
-const I32_MAX: i32 = 2147483647;
-const I64_MIN: i64 = -9223372036854775808;
-const I64_MAX: i64 = 9223372036854775807;
-const U8_MAX: u8 = 255;
-const U16_MAX: u16 = 65535;
-const U32_MAX: u32 = 4294967295;
-const U64_MAX: u64 = 18446744073709551615;
-const HALF: f32 = 0.5;
-const THIRD: f32 = 1.0 / 3.0;
-const PI: f64 = 3.141592653589793;
-const BIG_F: f64 = 1.0e300;
-const NEG_F: f64 = -2.5;
-const YES: bool = true;
-const NO: bool = false;
-const LETTER: char = 'x';
-const SNOWMAN: char = '☃';
-const TEXT: string = "hello";
-const EMPTY: string = "";
-const UNICODE: string = "héllo ☃";
-
-fn main() -> i32 {
-    assert(I8_MIN == -128);
-    assert(I8_MAX == 127);
-    assert(I16_MIN == -32768);
-    assert(I16_MAX == 32767);
-    assert(I32_MIN == -2147483648);
-    assert(I32_MAX == 2147483647);
-    assert(I64_MIN == -9223372036854775808);
-    assert(I64_MAX == 9223372036854775807);
-    assert(U8_MAX == 255);
-    assert(U16_MAX == 65535);
-    assert(U32_MAX == 4294967295);
-    assert(U64_MAX == 18446744073709551615);
-    assert(HALF == 0.5);
-    let third: f32 = 1.0 / 3.0;
-    assert(THIRD == third);
-    assert(PI == 3.141592653589793);
-    assert(BIG_F == 1.0e300);
-    assert(NEG_F == -2.5);
-    assert(YES);
-    assert(!NO);
-    assert(LETTER == 'x');
-    assert(SNOWMAN == '☃');
-    assert(TEXT.len() == 5);
-    assert(EMPTY.len() == 0);
-    assert(UNICODE.len() == 10);
-    // The value keeps its declared type: a binding without annotation
-    // takes the const's type, not the literal default.
-    let wide := U64_MAX;
-    assert(wide / 2 == 9223372036854775807);
-    let small := U8_MAX;
-    assert(small == 255);
-    let single := HALF;
-    assert(single + single == 1.0);
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/scalar_types.mb"),
     );
 }
 
@@ -182,63 +120,7 @@ fn const_expressions_use_checked_arithmetic_casts_and_operators() {
     let f = Fixture::new();
     runs(
         &f,
-        r#"
-const A: u32 = 6 * 7;
-const B: u32 = A - 2;
-const C: u32 = (A + B) / 4 % 7;
-const D: i32 = -A_I + 3;
-const A_I: i32 = 10;
-const E: i32 = -(2 + 3) * 4;
-const F: u8 = 300 as u8;
-const G: i8 = 200 as u8 as i8;
-const H: u32 = -1 as u32;
-const I: u64 = 2147483647 as u64 * 8;
-const J: f32 = 7 as f32 / 2 as f32;
-const K: i32 = 2.9 as i32 + (-2.9) as i32;
-const L: u8 = 300.5 as u8;
-const M: u32 = (1 << 4) | 3;
-const N: u32 = 240 >> 4;
-const O: u32 = 12 & 10 ^ 3;
-const P: bool = A > B || B >= A;
-const Q: bool = A == 42 && !(B != 40);
-const R: bool = 'a' == 'a' && 'a' != 'b';
-const S: bool = true == true;
-const T: i64 = 9223372036854775807 - 1;
-const U: i32 = -2147483647 - 1;
-const V: i32 = U % -1;
-const W: f64 = 1.0 / 0.0;
-const X: bool = 0.0 / 0.0 == 0.0 / 0.0;
-const Y: f32 = 16777216.0 + 1.0;
-
-fn main() -> i32 {
-    assert(A == 42);
-    assert(B == 40);
-    assert(C == 20 % 7);
-    assert(D == -7);
-    assert(E == -20);
-    assert(F == 44);
-    assert(G == -56);
-    assert(H == 4294967295);
-    assert(I == 17179869176);
-    assert(J == 3.5);
-    assert(K == 0);
-    assert(L == 255);
-    assert(M == 19);
-    assert(N == 15);
-    assert(O == 12 & 10 ^ 3);
-    assert(P);
-    assert(Q);
-    assert(R);
-    assert(S);
-    assert(T == 9223372036854775806);
-    assert(U == -2147483648);
-    assert(V == 0);
-    assert(W > 1.0e308);
-    assert(!X);
-    assert(Y == 16777216.0);
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/constant_expressions.mb"),
     );
 }
 
@@ -260,25 +142,7 @@ fn constants_cross_modules_and_may_appear_in_any_order() {
     project(
         &f,
         "",
-        r#"use geometry::{PERIMETER, DERIVED as TWO};
-use geometry;
-use limits;
-
-const FIRST: u32 = SECOND + 1;
-const SECOND: u32 = PERIMETER - limits::SIDES * 15 + geometry::UNIT * 0 + 1;
-pub const LABEL: string = limits::NAME;
-
-fn main() -> i32 {
-    assert(PERIMETER == 60);
-    assert(TWO == 2);
-    assert(geometry::UNIT == 5);
-    assert(limits::SIDES == 4);
-    assert(SECOND == 1);
-    assert(FIRST == 2);
-    assert(LABEL.len() == 6);
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/cross_module_constants.mb"),
     );
     run_source_and_wasm(&f);
     // Private constants stay private; unknown members are diagnosed.
@@ -314,52 +178,7 @@ fn array_lengths_const_arguments_repeat_counts_and_range_bounds_use_constants() 
     let f = Fixture::new();
     runs(
         &f,
-        r#"
-const SIZE: u32 = 4;
-const WIDE: u32 = SIZE * 2;
-const LIMIT: u8 = 5;
-
-type Lane<const N: u32> { width: i32 }
-type Grid { cells: array<array<u8, SIZE>, 2> }
-
-fn sum(items: array<u32, SIZE>) -> u32 {
-    var total: u32 = 0;
-    loop i in 0..SIZE {
-        total += items[i];
-    }
-    total
-}
-fn echo<T, const N: u32>(value: array<T, N>) -> array<T, N> { value }
-fn make() -> array<u8, WIDE> { [7; WIDE] }
-
-fn main() -> i32 {
-    let summed: array<u32, SIZE> = [1, 2, 3, 4];
-    assert(sum(summed) == 10);
-    let sent: array<u32, SIZE> = [5, 6, 7, 8];
-    let echoed := echo(sent);
-    assert(echoed[0] == 5);
-    let items: array<u32, SIZE> = [1, 2, 3, 4];
-    let zeros: array<u32, SIZE> = [0; SIZE];
-    assert(zeros[3] == 0);
-    let both := make();
-    assert(both[7] == 7);
-    let lane: Lane<SIZE> = Lane<SIZE> { width: 9 };
-    assert(lane.width == 9);
-    let grid := Grid { cells: [[0; SIZE]; 2] };
-    assert(grid.cells[1][3] == 0);
-    // Inclusive and half-open ranges accept constants on either side.
-    var count: u32 = 0;
-    loop i in 0..=SIZE { count += 1; }
-    assert(count == 5);
-    var visited: u8 = 0;
-    loop j in LIMIT..LIMIT + 3 { visited += j; }
-    assert(visited == 5 + 6 + 7);
-    // A constant index is checked statically, like a literal index.
-    let last := items[SIZE - 1];
-    assert(last == 4);
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/array_and_range_constants.mb"),
     );
     rejects(
         &f,
@@ -392,31 +211,7 @@ fn interpolation_reads_constants_as_identifiers() {
     let f = Fixture::new();
     runs(
         &f,
-        r#"
-const COUNT: u32 = 12;
-const NEGATIVE: i64 = -9;
-const ON: bool = true;
-const MARK: char = '#';
-const NAME: string = "box";
-
-fn at(s: borrow string, i: u32, want: u8) -> bool {
-    match s.byte_at(i) { Some(b) => b == want, None => false }
-}
-
-fn main() -> i32 {
-    let local: u32 = 5;
-    let s := "{NAME}:{COUNT}:{NEGATIVE}:{ON}:{MARK}:{local}";
-    assert(s.len() == "box:12:-9:true:#:5".len());
-    let t := "{NAME}{NAME}";
-    assert(t.len() == 6);
-    assert(at(t.borrow(), 3, 98));
-    let braces := "{{{COUNT}}}";
-    assert(braces.len() == 4);
-    assert(at(braces.borrow(), 1, 49));
-    assert(at(s.borrow(), 4, 49));
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/interpolation_constants.mb"),
     );
     // Float constants fold with Rust's `Display` text (see f3_floats.rs).
     runs(
@@ -430,43 +225,7 @@ fn local_names_shadow_constants() {
     let f = Fixture::new();
     runs(
         &f,
-        r#"
-const LIMIT: u32 = 100;
-const NAME: string = "const";
-
-fn param(LIMIT: u32) -> u32 { LIMIT + 1 }
-fn shadow() -> u32 {
-    let LIMIT: u32 = 7;
-    LIMIT
-}
-fn inner() -> u32 {
-    let value := { let LIMIT: u32 = 3; LIMIT };
-    value + LIMIT
-}
-fn looped() -> u32 {
-    var total: u32 = 0;
-    let end: u32 = 3;
-    loop LIMIT in 0..end { total += LIMIT; }
-    total + LIMIT
-}
-fn tuple() -> u32 {
-    let pair: (u32, u32) = (1, 2);
-    let (LIMIT, other) := pair;
-    LIMIT + other
-}
-
-fn main() -> i32 {
-    assert(param(1) == 2);
-    assert(shadow() == 7);
-    assert(inner() == 103);
-    assert(looped() == 103);
-    assert(tuple() == 3);
-    let NAME := "local";
-    assert(NAME.len() == 5);
-    assert(LIMIT == 100);
-    42
-}
-"#,
+        include_str!("fixtures/g5_const/shadowing.mb"),
     );
 }
 
@@ -476,18 +235,7 @@ fn string_constants_are_static_literals_without_the_alloc_layer() {
     project(
         &f,
         "alloc = false",
-        r#"
-const GREETING: string = "hello";
-const SUFFIX: string = GREETING;
-const COUNT: u32 = 5;
-
-fn main() -> i32 {
-    // Interpolating only constants folds to a static literal, so it needs no
-    // allocator.
-    let s := "{GREETING}-{COUNT}";
-    if GREETING.len() == 5 && SUFFIX.len() == 5 && s.len() == 7 { 42 } else { 1 }
-}
-"#,
+        include_str!("fixtures/g5_const/no_alloc_strings.mb"),
     );
     run_source_and_wasm(&f);
     let wasm = fs::read(f.0.join("g5.wasm")).unwrap();
@@ -784,23 +532,7 @@ fn constants_inline_their_values_in_tests_and_standalone_analysis() {
     project(
         &f,
         "",
-        r#"
-const BASE: u32 = 40;
-const OFFSET: u32 = 2;
-
-fn total() -> u32 { BASE + OFFSET }
-fn main() -> i32 { total() as i32 }
-
-test fn base_is_forty() {
-    assert(BASE == 40);
-    assert(total() == 42);
-}
-test fn constants_have_their_type() {
-    let narrow: u8 = 255;
-    const_check(narrow);
-}
-fn const_check(value: u8) { assert(value == 255); }
-"#,
+        include_str!("fixtures/g5_const/test_and_analysis.mb"),
     );
     let test = f.run(&["test"]);
     assert!(

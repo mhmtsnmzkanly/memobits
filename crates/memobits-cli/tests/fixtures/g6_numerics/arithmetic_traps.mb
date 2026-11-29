@@ -1,0 +1,13 @@
+fn add(a: i8, b: i8) -> i8 { a + b }
+fn div(a: i64, b: i64) -> i64 { a / b }
+test fn add_overflow() { assert(add(127, 1) == 0); }
+test fn div_overflow() { assert(div(-9223372036854775808, -1) == 0); }
+test fn checked_never_traps() {
+let a: i64 = -9223372036854775808;
+let z: i64 = 0;
+assert(match a.checked_div(-1) { Some(_) => false, None => true });
+assert(match a.checked_rem(-1) { Some(v) => v == 0, None => false });
+assert(match a.checked_div(z) { Some(_) => false, None => true });
+assert(match a.checked_rem(z) { Some(_) => false, None => true });
+}
+fn main() -> i32 { 42 }

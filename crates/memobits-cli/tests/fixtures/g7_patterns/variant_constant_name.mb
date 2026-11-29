@@ -1,0 +1,6 @@
+
+type Pick [ Low, High ]
+const High: i32 = 1;
+fn f(p: Pick) -> i32 { match p { Low => 10, High => 20 } }
+fn g(n: i32) -> i32 { match n { High => 1, _ => 2 } }
+fn main() -> i32 { f(Pick::Low) + f(Pick::High) + g(1) * 100 + g(5) * 1000 }

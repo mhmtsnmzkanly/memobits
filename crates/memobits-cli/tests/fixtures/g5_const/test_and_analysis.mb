@@ -1,0 +1,16 @@
+
+const BASE: u32 = 40;
+const OFFSET: u32 = 2;
+
+fn total() -> u32 { BASE + OFFSET }
+fn main() -> i32 { total() as i32 }
+
+test fn base_is_forty() {
+    assert(BASE == 40);
+    assert(total() == 42);
+}
+test fn constants_have_their_type() {
+    let narrow: u8 = 255;
+    const_check(narrow);
+}
+fn const_check(value: u8) { assert(value == 255); }

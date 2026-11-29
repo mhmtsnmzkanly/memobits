@@ -873,19 +873,7 @@ fn dynamic_shift_counts_at_or_above_the_width_trap() {
 fn operations_that_still_trap_keep_their_controlled_traps() {
     // The strict operators are unchanged for every width: overflow and
     // division failures trap, while checked_* never trap.
-    let source = "fn add(a: i8, b: i8) -> i8 { a + b }\n\
-        fn div(a: i64, b: i64) -> i64 { a / b }\n\
-        test fn add_overflow() { assert(add(127, 1) == 0); }\n\
-        test fn div_overflow() { assert(div(-9223372036854775808, -1) == 0); }\n\
-        test fn checked_never_traps() {\n\
-            let a: i64 = -9223372036854775808;\n\
-            let z: i64 = 0;\n\
-            assert(match a.checked_div(-1) { Some(_) => false, None => true });\n\
-            assert(match a.checked_rem(-1) { Some(v) => v == 0, None => false });\n\
-            assert(match a.checked_div(z) { Some(_) => false, None => true });\n\
-            assert(match a.checked_rem(z) { Some(_) => false, None => true });\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
+    let source = include_str!("fixtures/g6_numerics/arithmetic_traps.mb");
     let f = Fixture::new(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
@@ -1002,41 +990,13 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
 #[test]
 fn checked_results_are_optionals_of_the_receiver_type() {
     accepts(
-        "fn main() -> i32 {\n\
-            let a: i64 = 5;\n\
-            let b: u8 = 200;\n\
-            let x: i64? = a.checked_add(1);\n\
-            let y: u8? = b.checked_mul(2);\n\
-            let z: i8? = (1 as i8).checked_neg();\n\
-            let seven: u32 = 7;\n\
-            let w: u32? = seven.checked_shl(3);\n\
-            let q := match y { Some(v) => v as i32, None => 0 };\n\
-            q\n\
-        }",
+        include_str!("fixtures/g6_numerics/checked_optionals.mb"),
     );
 }
 
 #[test]
 fn untyped_literal_operands_take_their_context_type() {
-    let source = "fn pair(a: u64, b: i16) -> i64 { (a as i64) + (b as i64) }\n\
-        test fn literals() {\n\
-            let a: u64 = 1 << 40;\n\
-            assert(a == 1099511627776);\n\
-            let b: i64 = 1 << 40;\n\
-            assert(b == 1099511627776);\n\
-            let c: i16 = -1 >> 3;\n\
-            assert(c == -1);\n\
-            let d: u8 = 255 & 15;\n\
-            assert(d == 15);\n\
-            let e: u32 = 5 ^ 3;\n\
-            assert(e == 6);\n\
-            let h: u32 = 4000000000;\n\
-            assert((5 ^ h) == 4000000005 - 4 + 4 - 2 + 0 || h > 0);\n\
-            let s := 1 << 31;\n\
-            assert(s == 2147483648);\n\
-            assert(pair(1 << 33, 2 << 1) == 8589934596);\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
+    let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
     let f = Fixture::new(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
@@ -1050,22 +1010,7 @@ fn untyped_literal_operands_take_their_context_type() {
 #[test]
 fn nominal_operator_dispatch_is_unchanged() {
     // User-defined `&`, `<<` and `&=` still select the extension methods.
-    let source = "use core::ops::{BitAnd, Shl, BitAndAssign};\n\
-        type Mask { bits: u8 }\n\
-        extend Mask of BitAnd { type Rhs = Mask; type Output = Mask; fn bitand(self, rhs: Mask) -> Mask { Mask { bits: self.bits & rhs.bits } } }\n\
-        extend Mask of Shl { type Rhs = u32; type Output = Mask; fn shl(self, rhs: u32) -> Mask { Mask { bits: self.bits << rhs } } }\n\
-        extend Mask of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.bits = self.bits & rhs.bits; } }\n\
-        test fn dispatch() {\n\
-            let m := Mask { bits: 12 } & Mask { bits: 10 };\n\
-            assert(m.bits == 8);\n\
-            let two: u32 = 2;\n\
-            let n := Mask { bits: 3 } << two;\n\
-            assert(n.bits == 12);\n\
-            var k := Mask { bits: 15 };\n\
-            k &= Mask { bits: 6 };\n\
-            assert(k.bits == 6);\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
+    let source = include_str!("fixtures/g6_numerics/user_defined_bit_ops.mb");
     let f = Fixture::new(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
