@@ -262,15 +262,7 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
 fn plain_values_are_move_only_with_fresh_values_per_mention() {
     // A name or non-capturing literal is a fresh value at each mention.
     single(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    let a := inc;
-    let b := inc;
-    let lit1 := fn(x: i32) -> i32 => x + 2;
-    apply(inc, 1) + apply(inc, 2) + a(3) + b(4) + apply(fn(x) => x * 2, 5) + lit1(1) + apply(a, 1) + 13
-}
-"#,
+        include_str!("fixtures/h5b_function_ownership/fresh_values.mb"),
         0,
         // 2 + 3 + 4 + 5 + 10 + 3 + 2 + 13 = 42.
         42,
@@ -334,94 +326,7 @@ fn var_fn_types_in_every_position_and_calls_through_mutable_places() {
     // `var` local, a `share fn` parameter, a field or element of a `var`
     // owner, and a temporary; `fn` converts to `var fn` and both lend to
     // `share fn` (a `fn` also to `borrow fn`).
-    let source = r#"use alloc::List;
-fn inc(x: i32) -> i32 { x + 1 }
-fn counter(start: i32) -> var fn() -> i32 {
-    var c := start;
-    fn() -> i32 { c += 1; c }
-}
-fn reader(n: i32) -> fn() -> i32 { fn() -> i32 => n }
-fn run_twice(var f: var fn() -> i32) -> i32 { f() + f() }
-fn through_share(f: share fn() -> i32) -> i32 { f() + f() }
-fn through_borrow(f: borrow fn() -> i32) -> i32 { f() + f() }
-type Slot { run: var fn() -> i32 }
-type Step [ Run(var fn() -> i32), Skip ]
-type Plain [ Run(fn() -> i32), Skip ]
-fn is_run(step: Step) -> bool { match step { Run(f) => true, Skip => false } }
-fn has_value(m: (var fn() -> i32)?) -> bool { match m { Some(f) => true, None => false } }
-fn call_plain(p: Plain) -> i32 { match p { Run(f) => f(), Skip => 0 } }
-fn maybe(flag: bool) -> (var fn() -> i32)? {
-    if flag { Some(counter(100)) } else { None }
-}
-fn hold<T>(value: T) -> var fn() -> T { fn() -> T => value }
-fn pass<T>(f: var fn() -> T) -> var fn() -> T { f }
-fn adder(n: i32) -> var fn(i32) -> i32 { fn(x) => x + n }
-test fn let_return_and_parameter_positions() {
-    var c := counter(0);
-    assert(c() == 1);
-    assert(c() == 2);
-    assert(run_twice(counter(10)) == 23);
-    // A temporary is a mutable place.
-    assert(counter(5)() == 6);
-    let annotated: var fn() -> i32 = counter(20);
-    var moved := annotated;
-    assert(moved() == 21);
-}
-test fn share_parameters_and_lending() {
-    var c := counter(0);
-    assert(through_share(c) == 3);
-    assert(through_share(c) == 7);
-    assert(c() == 5);
-    // A `fn` value is lent to `borrow fn` and `share fn` parameters.
-    let r := reader(4);
-    assert(through_borrow(r) == 8);
-    assert(through_share(r) == 8);
-    assert(r() == 4);
-    // A `var fn` is lent to a `share fn`, a closure literal that reads goes to either.
-    let k := 3;
-    assert(through_borrow(fn() -> i32 => k) == 6);
-}
-test fn fn_coerces_to_var_fn() {
-    let r := reader(7);
-    let widened: var fn() -> i32 = r;
-    var w := widened;
-    assert(w() == 7);
-    assert(run_twice(reader(2)) == 4);
-    let h := hold(9);
-    var hv := h;
-    assert(hv() == 9);
-    var passed := pass(counter(40));
-    assert(passed() == 41);
-    var add := adder(3);
-    assert(add(4) == 7);
-}
-test fn var_fn_in_fields_elements_and_options() {
-    var slot := Slot { run: counter(30) };
-    assert((slot.run)() == 31);
-    assert(slot.run() == 32);
-    var list: List<var fn() -> i32> = [];
-    list.push(counter(50));
-    list.push(counter(60));
-    assert(list[0]() == 51);
-    assert(list[0]() == 52);
-    assert(list[1]() == 61);
-    var array := [counter(70), counter(80)];
-    assert(array[1]() == 81);
-    // Payload bindings are read-only places: a `var fn` payload is moved
-    // around and dropped, and a plain `fn` payload is called.
-    let step := Step::Run(counter(90));
-    assert(is_run(step));
-    let m := maybe(true);
-    assert(has_value(m));
-    assert(!has_value(maybe(false)));
-    let plain := Plain::Run(reader(5));
-    assert(call_plain(plain) == 5);
-}
-fn main() -> i32 {
-    var c := counter(39);
-    c() + c() - 39
-}
-"#;
+    let source = include_str!("fixtures/h5b_function_ownership/var_fn_matrix.mb");
     single(source, 4, 42, "var fn matrix");
 }
 

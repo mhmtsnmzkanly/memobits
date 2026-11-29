@@ -1,0 +1,41 @@
+use alloc::List;
+fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn compose(f: fn(i32) -> i32, g: fn(i32) -> i32) -> fn(i32) -> i32 { fn(x) => g(f(x)) }
+fn call_owned(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn constant<T>(value: T) -> fn() -> T { fn() -> T => value }
+type Holder { run: fn(i32) -> i32, tag: string }
+type Step [ Run(fn(i32) -> i32), Skip ]
+fn maybe(flag: bool) -> (fn(i32) -> i32)? {
+    let k := 4;
+    if flag { Some(fn(x) => x * k) } else { None }
+}
+fn pick(step: Step, x: i32) -> i32 {
+    match step { Run(f) => f(x), Skip => 0 }
+}
+fn main() -> i32 {
+    let k := 10;
+    let local: fn(i32) -> i32 = fn(x) => x + k;
+    let r1 := local(1);
+    let r2 := adder(10)(2);
+    let holder := Holder { run: adder(10), tag: "t".concat("g") };
+    let r3 := (holder.run)(3);
+    var list: List<fn(i32) -> i32> = [];
+    list.push(adder(10));
+    list.push(fn(x) => x + k + 1);
+    let r4 := list[0](4) + list[1](4);
+    let array := [adder(10), adder(11)];
+    let r5 := array[1](5);
+    let r6 := match maybe(true) { Some(f) => f(6) - 7, None => 0 };
+    let r7 := call_owned(adder(10), 7);
+    let pair := (adder(10), 1);
+    let r8 := (pair.0)(8);
+    let r9 := pick(Run(adder(10)), 9) + pick(Skip, 9);
+    let both := compose(adder(1), adder(2));
+    let r10 := both(0);
+    let seven := constant(7);
+    let r11 := seven();
+    var swap := adder(1);
+    let old := replace(swap, adder(2));
+    let r12 := old(0) + swap(0);
+    r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9 + r10 + r11 + r12 + holder.tag.len() as i32 - 125
+}

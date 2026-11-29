@@ -1,0 +1,20 @@
+fn counter(start: i32) -> var fn() -> i32 {
+    var c := start;
+    fn() -> i32 { c += 1; c }
+}
+fn twice(var f: var fn() -> i32) -> i32 { f() + f() }
+fn shared(f: share fn() -> i32) -> i32 { f() + f() }
+type Slot { run: var fn() -> i32 }
+fn main() -> i32 {
+    var start := 0;
+    var a := counter(start);
+    a();
+    start += 100;
+    let after := a();
+    let t := twice(counter(10));
+    var b := counter(20);
+    let s := shared(b) + shared(b);
+    var slot := Slot { run: counter(30) };
+    let u := (slot.run)() + (slot.run)();
+    after + t + s + u + start - 236
+}

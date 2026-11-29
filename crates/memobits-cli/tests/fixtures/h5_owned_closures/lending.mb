@@ -1,0 +1,18 @@
+fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn probe(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn forward(f: borrow fn(i32) -> i32, x: i32) -> i32 { probe(f, x) + 1 }
+fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn recorder() -> var fn(i32) -> i32 {
+    var seen := 0;
+    fn(x) { seen += x; seen }
+}
+fn main() -> i32 {
+    let f := adder(10);
+    let a := probe(f, 1);
+    let b := forward(f, 2);
+    let c := probe(adder(20), 3);
+    var r := recorder();
+    let d := r(5) + r(6);
+    let e := f(0);
+    a + b + c + d + e - 11 - 13 - 23 - 16 - 10 + 42
+}
