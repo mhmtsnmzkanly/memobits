@@ -3,9 +3,8 @@ use super::artifacts::{default_build_output, default_test_output, write_atomical
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
 };
-use super::diagnostics::{
-    diagnostic, print_warnings, project_error, render_in, render_source_diagnostics,
-};
+use super::diagnostics::{print_warnings, project_error, source_error};
+use super::errors::{CliError, CliResult};
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, Project};
@@ -15,7 +14,7 @@ use std::{ffi::OsString, fmt::Write, path::PathBuf};
 pub(super) fn project_command(
     command: OsString,
     mut args: impl Iterator<Item = OsString>,
-) -> Result<String, String> {
+) -> CliResult<String> {
     if command != "project"
         && command != "resolve"
         && command != "analyze-project"
@@ -23,13 +22,10 @@ pub(super) fn project_command(
         && command != "build"
         && command != "check"
     {
-        return Err(diagnostic(
-            4,
-            format!(
-                "unknown command '{}'; use mb --help",
-                command.to_string_lossy()
-            ),
-        ));
+        return Err(CliError::usage(format!(
+            "unknown command '{}'; use mb --help",
+            command.to_string_lossy()
+        )));
     }
     let mut selected = None;
     let mut library = false;
@@ -66,21 +62,20 @@ pub(super) fn project_command(
             continue;
         }
         if arg != "--project" {
-            return Err(diagnostic(
-                4,
-                format!(
-                    "unexpected argument '{}'; use mb --help",
-                    arg.to_string_lossy()
-                ),
-            ));
+            return Err(CliError::usage(format!(
+                "unexpected argument '{}'; use mb --help",
+                arg.to_string_lossy()
+            )));
         }
         take_project(&mut selected, &mut args)?;
     }
     if tests && library {
-        return Err(diagnostic(4, "--tests cannot be combined with --lib"));
+        return Err(CliError::usage("--tests cannot be combined with --lib"));
     }
     if component_output && tests {
-        return Err(diagnostic(4, "--component cannot be combined with --tests"));
+        return Err(CliError::usage(
+            "--component cannot be combined with --tests",
+        ));
     }
     let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
     if tests {
@@ -121,10 +116,9 @@ pub(super) fn project_command(
                 .iter()
                 .find(|(_, target)| is_type_export(&result, target))
             {
-                return Err(diagnostic(
-                    6,
-                    format!("type export '{alias}' is unsupported by the Wasm backend"),
-                ));
+                return Err(CliError::export(format!(
+                    "type export '{alias}' is unsupported by the Wasm backend"
+                )));
             }
         }
         if command == "analyze-project" && result.diagnostics.is_empty() {
@@ -135,20 +129,15 @@ pub(super) fn project_command(
             result.diagnostics.extend(diagnostics);
         }
         if command == "ownership-project" && result.diagnostics.is_empty() {
-            let program =
-                memobits_analysis::lower_resolved(&project, &result).map_err(|diagnostics| {
-                    diagnostics
-                        .iter()
-                        .map(|d| render_in(d, &result))
-                        .collect::<String>()
-                })?;
+            let program = memobits_analysis::lower_resolved(&project, &result)
+                .map_err(|diagnostics| source_error(diagnostics, &result))?;
             result
                 .diagnostics
                 .extend(memobits_ownership::check_ownership(&program));
         }
         if (command == "build" || command == "check") && result.diagnostics.is_empty() {
             let program = memobits_analysis::lower_resolved(&project, &result)
-                .map_err(|diagnostics| render_source_diagnostics(&diagnostics, &result))?;
+                .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(&project, &result, &program, library)?;
             let options = backend_options(&project);
             let bytes = compile_with_locations(&program, &exports, &options, &result, library)?;
@@ -156,7 +145,7 @@ pub(super) fn project_command(
                 let function = &program.functions[exports
                     .values()
                     .next()
-                    .ok_or_else(|| diagnostic(6, "component requires an exported function"))?
+                    .ok_or_else(|| CliError::export("component requires an exported function"))?
                     .0 as usize];
                 let component_error = |error: component::ComponentError| {
                     let mut diag = Diagnostic::new(
@@ -168,7 +157,7 @@ pub(super) fn project_command(
                     for span in error.spans.iter().skip(1) {
                         diag = diag.with_label(*span, "other conflicting declaration");
                     }
-                    render_source_diagnostics(&[diag], &result)
+                    source_error(vec![diag], &result)
                 };
                 component::encode(&bytes, &program, &exports, library).map_err(component_error)?
             } else {
@@ -199,11 +188,7 @@ pub(super) fn project_command(
             ));
         }
         if !result.diagnostics.is_empty() {
-            return Err(result
-                .diagnostics
-                .iter()
-                .map(|d| render_in(d, &result))
-                .collect::<String>());
+            return Err(source_error(result.diagnostics.clone(), &result));
         }
         let target_name = if library {
             "library exports"
@@ -291,4 +276,24 @@ pub(super) fn project_command(
         let _ = writeln!(output, "  {} -> {}", module.name, relative.display());
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_argument_conflicts_remain_typed_usage_errors() {
+        for (flags, message) in [
+            (["--tests", "--lib"], "--tests cannot be combined with --lib"),
+            (
+                ["--component", "--tests"],
+                "--component cannot be combined with --tests",
+            ),
+        ] {
+            let error = project_command("build".into(), flags.into_iter().map(OsString::from))
+                .unwrap_err();
+            assert_eq!(error, CliError::usage(message));
+        }
+    }
 }

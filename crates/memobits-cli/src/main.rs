@@ -63,9 +63,9 @@ fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
         ));
     }
     if command == "syntax" || command == "analyze" || command == "ownership" {
-        return standalone::source_command(command, args).map_err(CliError::rendered);
+        return standalone::source_command(command, args);
     }
-    project_commands::project_command(command, args).map_err(CliError::rendered)
+    project_commands::project_command(command, args)
 }
 
 fn main() -> ExitCode {

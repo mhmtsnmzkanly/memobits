@@ -44,16 +44,6 @@ pub(super) fn print_warnings(warnings: &[Diagnostic], resolution: &memobits_reso
     }
 }
 
-pub(super) fn render_source_diagnostics(
-    diagnostics: &[Diagnostic],
-    resolution: &memobits_resolve::Resolution,
-) -> String {
-    diagnostics
-        .iter()
-        .map(|diagnostic| render_in(diagnostic, resolution))
-        .collect()
-}
-
 pub(super) fn source_error(
     diagnostics: Vec<Diagnostic>,
     resolution: &memobits_resolve::Resolution,

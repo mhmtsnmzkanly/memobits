@@ -88,7 +88,6 @@ impl SourceDiagnostics {
 }
 
 /// CLI errors retain their meaning until the output boundary.
-/// Rendered errors temporarily bridge command modules that still return text.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum CliError {
     Usage(String),
@@ -104,7 +103,6 @@ pub(super) enum CliError {
     Runtime(Box<RunError>),
     Export(String),
     Source(SourceDiagnostics),
-    Rendered(String),
 }
 
 impl CliError {
@@ -147,10 +145,6 @@ impl CliError {
     pub(super) fn runtime(error: RunError) -> Self {
         Self::Runtime(Box::new(error))
     }
-
-    pub(super) fn rendered(message: String) -> Self {
-        Self::Rendered(message)
-    }
 }
 
 impl fmt::Display for CliError {
@@ -170,7 +164,6 @@ impl fmt::Display for CliError {
             Self::Runtime(error) => f.write_str(&render_runtime_error(error)),
             Self::Export(message) => f.write_str(&diagnostic(6, message.as_str())),
             Self::Source(report) => f.write_str(&report.render()),
-            Self::Rendered(message) => f.write_str(message),
         }
     }
 }
@@ -392,11 +385,4 @@ mod tests {
         assert_eq!(error.to_string(), diagnostic(6, "missing export"));
     }
 
-    #[test]
-    fn rendered_errors_preserve_bytes_and_trailing_newlines() {
-        let text = "error[PE001]: missing file\n";
-        let error = CliError::rendered(text.to_owned());
-        assert_eq!(error.to_string(), text);
-        assert_eq!(String::from(error), text);
-    }
 }
