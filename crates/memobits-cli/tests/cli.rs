@@ -10005,12 +10005,18 @@ fn component_checked_traps_and_stack_overflow_match_core() {
         "[package]\nname='component-traps'\nentry='main::main'\n[build]\nstack_size=65536\n",
     );
     for (source, expected) in [
-        (include_str!("fixtures/cli/components/traps/division_by_zero.mb"), "division by zero"),
+        (
+            include_str!("fixtures/cli/components/traps/division_by_zero.mb"),
+            "division by zero",
+        ),
         (
             include_str!("fixtures/cli/components/traps/array_bounds.mb"),
             "array index out of bounds",
         ),
-        (include_str!("fixtures/cli/components/traps/stack_overflow.mb"), "stack overflow"),
+        (
+            include_str!("fixtures/cli/components/traps/stack_overflow.mb"),
+            "stack overflow",
+        ),
     ] {
         f.write("src/main.mb", source);
         for args in [
@@ -10366,7 +10372,10 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         "[package]\nname='library-outcomes'\n[export]\nwork='main::work'\n",
     );
     for (source, expected) in [
-        (include_str!("fixtures/cli/components/library/gates_nested_option.mb"), "nested"),
+        (
+            include_str!("fixtures/cli/components/library/gates_nested_option.mb"),
+            "nested",
+        ),
         (
             include_str!("fixtures/cli/components/library/gates_array_payload.mb"),
             "primitive payload",
@@ -10760,7 +10769,10 @@ fn component_nested_i32_options_match_source_core_and_component() {
         "[package]\nname='component-nested-option'\nentry='main::main'\n",
     );
     for (source, expected) in [
-        (include_str!("fixtures/cli/components/nested_option/none.mb"), "Result: None\n"),
+        (
+            include_str!("fixtures/cli/components/nested_option/none.mb"),
+            "Result: None\n",
+        ),
         (
             include_str!("fixtures/cli/components/nested_option/some_none.mb"),
             "Result: Some(None)\n",
@@ -11170,7 +11182,10 @@ fn component_root_outcome_checked_traps_match_core() {
         "[package]\nname='component-outcome-trap'\nentry='main::main'\n",
     );
     for (source, message) in [
-        (include_str!("fixtures/cli/components/traps/outcome_assertion.mb"), "assertion failed"),
+        (
+            include_str!("fixtures/cli/components/traps/outcome_assertion.mb"),
+            "assertion failed",
+        ),
         (
             include_str!("fixtures/cli/components/traps/outcome_division_by_zero.mb"),
             "division by zero",
@@ -11181,8 +11196,12 @@ fn component_root_outcome_checked_traps_match_core() {
         ),
     ] {
         f.write("src/main.mb", source);
-        for args in [&["build", "--output", "core.wasm"][..], &["build", "--component", "--output", "component.wasm"][..]] {
-            let out = f.run(args); assert!(out.status.success(), "{source}: {out:?}");
+        for args in [
+            &["build", "--output", "core.wasm"][..],
+            &["build", "--component", "--output", "component.wasm"][..],
+        ] {
+            let out = f.run(args);
+            assert!(out.status.success(), "{source}: {out:?}");
         }
         let core = f.run(&["run", "core.wasm"]);
         let component = f.run(&["exec", "component.wasm"]);
