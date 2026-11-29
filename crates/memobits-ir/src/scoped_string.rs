@@ -1165,7 +1165,7 @@ fn field_shape<M: OwnerTypeModel>(
             element,
             nonempty: true,
         } => match field_shape(model, element, visited) {
-            OwnerFieldShape::Owner => OwnerFieldShape::Owner,
+            OwnerFieldShape::String | OwnerFieldShape::Owner => OwnerFieldShape::Owner,
             _ => OwnerFieldShape::Other,
         },
         _ => OwnerFieldShape::Other,

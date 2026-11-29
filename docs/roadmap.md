@@ -47,8 +47,7 @@ metadata marker. With default features disabled, 806 CLI tests pass, 0 fail.
 - `share fn` parameters cannot be reassigned as a whole.
 - No explicit call-site type arguments (`f<i32>(x)`); no generic methods in
   interface declarations; nested associated projections.
-- A struct with an `array<string, N>` field built from a named array local
-  fails IR validation; owner fields cannot be moved out of `self`.
+- Owner fields cannot be moved out of `self`.
 - Consuming nested patterns through a `Box` payload; `var fn` values held in
   enum payloads cannot be called through a match binding.
 - `@` bindings, struct/float/range patterns; format specifiers in

@@ -76,7 +76,7 @@ search with byte offsets.
 | Package distribution and reproducibility | 10–25 days | Depends on local package dependencies. Define identity, versions, hashes, the lock and update flow, and transitive policy for separate or bundled dependencies. Remote fetching remains deferred. |
 | Language Server Protocol (LSP) — S5-4 | 10–20 days for a bounded initial version | Define transport, project behavior, and whether incremental analysis is in scope. Start with diagnostics, go-to-definition, and basic completion. |
 | Other WIT host capabilities — S5-2c | 3–8 days per capability | Choose capabilities from concrete applications, including file access if needed. Each needs a contract, host implementation, import validation, and tests for supported execution modes. |
-| Known language and ownership gaps | 1–8 days per slice | Prioritize user-visible failures such as whole `share fn` parameter reassignment, moving owner fields, certain nested `Box` patterns, and the `array<string, N>` field IR failure. Verify move, loan, and cleanup behavior for each fix. |
+| Known language and ownership gaps | 1–8 days per slice | Prioritize user-visible failures such as whole `share fn` parameter reassignment, moving owner fields, and certain nested `Box` patterns. Verify move, loan, and cleanup behavior for each fix. |
 | Language ergonomics and tooling | 2–10 days per slice | Consider explicit generic call arguments, more patterns and numeric helpers, interpolation formats, and formatter line breaking. Define behavior before implementation. |
 
 ## Decisions and verification that apply across slices

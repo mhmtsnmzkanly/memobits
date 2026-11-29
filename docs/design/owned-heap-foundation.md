@@ -75,9 +75,9 @@ The caller remains responsible for its eventual cleanup. Simply borrowing
 or sharing that slot leaves its descriptor intact. Installing heap text through
 a forwarded share or stored share alias remains gated. Owner cleanup and
 transport now support many nested combinations, including Lists, Boxes,
-tuples, arrays, and enums. One known unresolved placement is a struct with an
-`array<string, N>` field built from a named array local; see the
-[roadmap](../roadmap.md).
+tuples, arrays, and enums. A struct can take ownership of a named
+`array<string, N>` when initializing a field. Its cleanup then releases the
+array elements.
 
 A direct `share Record` parameter can also replace one of its String fields.
 The same RHS forms and sequencing rules apply as for a direct mutable local:

@@ -4441,7 +4441,7 @@ fn validate_operand_escapes(
                             && matches!(field.source, Source::Local(local)
                                 if function.locals.get(local.0 as usize)
                                     .is_some_and(|local| matches!(local.ty, Type::String | Type::List(_) | Type::Box(_))));
-                        let nested_tuple_move = field.mode == UseMode::Consume
+                        let nested_owner_move = field.mode == UseMode::Consume
                             && struct_fields
                                 .and_then(|fields| fields.get(index))
                                 .is_some_and(|definition| {
@@ -4450,18 +4450,30 @@ fn validate_operand_escapes(
                                         element = inner;
                                     }
                                     let is_array = element != &definition.ty;
-                                    matches!(element, Type::Struct(nested)
-                                        if ((!is_array
-                                            && scoped_string::tuple_owns_string(program, nested.0))
-                                            || (enclosing_owner
-                                                && !(is_array && program.types.get(nested.0 as usize).is_some_and(|d| d.path.module.as_slice() == ["\0tuple"]))
-                                                && scoped_string::is_string_owner_transport(
-                                                    &program.types,
-                                                    element,
-                                                )))
-                                            && matches!(field.source, Source::Local(local)
+                                    let admitted_element = match element {
+                                        Type::String => is_array && enclosing_owner,
+                                        Type::Struct(nested) => {
+                                            let nested_is_tuple =
+                                                program.types.get(nested.0 as usize).is_some_and(
+                                                    |d| d.path.module.as_slice() == ["\0tuple"],
+                                                );
+                                            (!is_array
+                                                && scoped_string::tuple_owns_string(
+                                                    program, nested.0,
+                                                ))
+                                                || (enclosing_owner
+                                                    && !(is_array && nested_is_tuple)
+                                                    && scoped_string::is_string_owner_transport(
+                                                        &program.types,
+                                                        element,
+                                                    ))
+                                        }
+                                        _ => false,
+                                    };
+                                    admitted_element
+                                        && matches!(field.source, Source::Local(local)
                                                 if function.locals.get(local.0 as usize)
-                                                    .is_some_and(|local| local.ty == definition.ty)))
+                                                    .is_some_and(|local| local.ty == definition.ty))
                                 });
                         let enum_owner_move = field.mode == UseMode::Consume
                             && struct_fields
@@ -4476,7 +4488,7 @@ fn validate_operand_escapes(
                                             if function.locals.get(local.0 as usize)
                                                 .is_some_and(|local| local.ty == definition.ty))
                                 });
-                        if !direct_string_move && !nested_tuple_move && !enum_owner_move {
+                        if !direct_string_move && !nested_owner_move && !enum_owner_move {
                             report(block_id, field, true, false);
                         }
                     }

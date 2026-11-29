@@ -59,6 +59,25 @@ test fn local_heap_string_fields() {
     }
 }
 
+type StringShelf {
+    cells: array<string, 2>,
+    number: u32,
+}
+
+// A named array of heap Strings moves into an owning struct field. The field
+// remains readable through checked element loans, and the final whole-struct
+// owner releases both Strings at scope exit.
+test fn named_string_array_struct_field() {
+    let first := "a".concat("b");
+    let second := "é".concat("!");
+    let cells: array<string, 2> = [first, second];
+    let shelf := StringShelf { number: 42, cells: cells };
+    let moved := shelf;
+    assert(moved.number == 42);
+    assert(moved.cells[0].len() == 2);
+    assert(moved.cells[1].len() == 3);
+}
+
 // A flat struct whose fields are Strings and primitives moves into an owned
 // internal parameter from a named local. The callee owns it and releases the
 // String at its exit, on an early return too. The caller cannot use the moved
