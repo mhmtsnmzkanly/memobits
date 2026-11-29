@@ -4158,6 +4158,17 @@ impl Checker {
         if method == "slice" {
             self.require_alloc(expression.span, "String slice()");
         }
+        if method == "view"
+            && !place_root(base).is_some_and(
+                |path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()),
+            )
+        {
+            self.error(
+                17,
+                base.span,
+                "String view() requires a stable named local or reference receiver",
+            );
+        }
         self.allow_array_value(base);
         let previous = self.concat_destination;
         if method != "concat" {
@@ -4192,7 +4203,7 @@ impl Checker {
         }
         let expected = match method {
             "len" => 0,
-            "slice" | "split_next" => 2,
+            "slice" | "split_next" | "view" => 2,
             _ => 1,
         };
         let mut diverges = receiver == Ty::Never;
@@ -4254,6 +4265,18 @@ impl Checker {
                 )
             }
             Ty::String if method == "concat" => Ty::String,
+            Ty::String if method == "view" => {
+                let reference = Ty::Reference {
+                    access: IrAccess::Borrow,
+                    inner: Box::new(Ty::String),
+                    origin: ReferenceOrigin::Temporary,
+                };
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(reference)],
+                    expression.span,
+                )
+            }
             Ty::String if method == "slice" => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::String)],
@@ -7763,7 +7786,7 @@ impl Checker {
                     }
                     if matches!(
                         name.as_str(),
-                        "starts_with" | "ends_with" | "find" | "split_next"
+                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
                     ) {
                         let local_type = match &base.kind {
                             ExprKind::Path(path) if path.len() == 1 => self

@@ -43,7 +43,8 @@ unestimated until their scope is defined. Independent tasks can overlap.
 The [text guide](../examples/guide/src/text.mb) already demonstrates string
 escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, owned
 substrings with `slice`, read-only matching and search with `starts_with`,
-`ends_with`, and `find`, and delimiter-based field ranges with `split_next`.
+`ends_with`, and `find`, delimiter-based field ranges with `split_next`, and
+local borrowed subranges with `view`.
 The [CSV example](../examples/apps/csv/README.md) scans embedded fixtures and
 returns field spans. The host-supplied input path depends on the Component text
 boundary.
@@ -71,7 +72,7 @@ search with byte offsets.
 
 | Work | Estimate | Dependencies and acceptance |
 | --- | --- | --- |
-| Borrowed substring views | Unestimated | Define a read-only, zero-copy view of a checked UTF-8 byte range. Verify that views cannot outlive their source, respect move and mutation rules, and leave existing owned `slice` behavior available. The initial text search and splitting APIs can use owned results or offsets. |
+| Returning borrowed substring views | Unestimated | Local read-only views and direct borrowed arguments are available. To return a view, define how the result is tied to a caller-owned input, then verify the relationship across calls and branches. |
 | Package distribution and reproducibility | 10–25 days | Depends on local package dependencies. Define identity, versions, hashes, the lock and update flow, and transitive policy for separate or bundled dependencies. Remote fetching remains deferred. |
 | Language Server Protocol (LSP) — S5-4 | 10–20 days for a bounded initial version | Define transport, project behavior, and whether incremental analysis is in scope. Start with diagnostics, go-to-definition, and basic completion. |
 | Other WIT host capabilities — S5-2c | 3–8 days per capability | Choose capabilities from concrete applications, including file access if needed. Each needs a contract, host implementation, import validation, and tests for supported execution modes. |

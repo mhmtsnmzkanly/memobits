@@ -1724,6 +1724,30 @@ impl<'a> Builder<'a> {
             let search = matches!(method, "contains" | "index_of");
             let string_search =
                 matches!(method, "starts_with" | "ends_with" | "find" | "split_next");
+            if method == "view" {
+                // Keep the source loan attached to the named receiver. The IR
+                // instruction records the root provenance and owns the clipped
+                // descriptor for the duration of the current frame.
+                let source = read(self.lower_read_receiver(base)?);
+                let start = self.lower_expr(&arguments[0])?;
+                let start = self.scalar(start)?;
+                let start = read(self.owned(start)?);
+                let end = self.lower_expr(&arguments[1])?;
+                let end = read(self.scalar(end)?);
+                let loan = LoanId(self.next_loan);
+                self.next_loan += 1;
+                return self.emit(
+                    expr.span,
+                    InstructionKind::StringView {
+                        loan,
+                        access: Access::Borrow,
+                        source,
+                        start,
+                        end,
+                    },
+                    self.ty(expr),
+                );
+            }
             let string_field =
                 (matches!(base.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
                     && matches!(self.ty(base), Some(Type::String | Type::List(_))))
@@ -3611,7 +3635,7 @@ impl<'a> Builder<'a> {
                     }
                     let mut string_receiver = if matches!(
                         name.as_str(),
-                        "starts_with" | "ends_with" | "find" | "split_next"
+                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
                     ) {
                         self.ty(base)
                     } else {
@@ -3626,7 +3650,7 @@ impl<'a> Builder<'a> {
                     if string_receiver
                         && matches!(
                             name.as_str(),
-                            "starts_with" | "ends_with" | "find" | "split_next"
+                            "starts_with" | "ends_with" | "find" | "split_next" | "view"
                         )
                     {
                         return self.lower_collection_read(expr, base, name, arguments);

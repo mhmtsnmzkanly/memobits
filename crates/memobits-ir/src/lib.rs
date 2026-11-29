@@ -474,6 +474,14 @@ pub enum InstructionKind {
         start: Operand,
         end: Operand,
     },
+    /// Borrow a checked UTF-8 subrange through a frame-resident descriptor.
+    StringView {
+        loan: LoanId,
+        access: Access,
+        source: Operand,
+        start: Operand,
+        end: Operand,
+    },
     /// Decode the scalar that starts at a byte offset known to be a boundary
     /// below the byte length (checked by the loop that emits it). `width: false`
     /// produces the `Char`; `width: true` produces its UTF-8 byte width as u32.
@@ -909,6 +917,7 @@ impl Program {
                     if let InstructionKind::Borrow { loan, .. }
                     | InstructionKind::ElementAddr { loan, .. }
                     | InstructionKind::FieldAddr { loan, .. }
+                    | InstructionKind::StringView { loan, .. }
                     | InstructionKind::VariantAddr { loan, .. } = &instruction.kind
                     {
                         if !loans.insert(*loan) {
@@ -1677,6 +1686,16 @@ fn validate_instruction(
         }
         InstructionKind::ListGet { source, index } => {
             let input = operand_type(program, function, source, errors, id, block);
+            if let InstructionKind::StringView { access, .. } = &instruction.kind {
+                if *access != Access::Borrow {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String view must create Borrow access",
+                    );
+                }
+            }
             let index_type = operand_type(program, function, index, errors, id, block);
             let element = input.as_ref().and_then(list_read_element);
             let valid_output = element.as_ref().is_some_and(Type::is_scalar)
@@ -2058,6 +2077,7 @@ fn validate_instruction(
         | InstructionKind::StringScalarAt { source, .. }
         | InstructionKind::StringNextScalar { source, .. }
         | InstructionKind::StringSlice { source, .. }
+        | InstructionKind::StringView { source, .. }
         | InstructionKind::StringScalarRead { source, .. } => {
             let input = operand_type(program, function, source, errors, id, block);
             if !input.as_ref().is_some_and(|ty| {
@@ -2127,7 +2147,9 @@ fn validate_instruction(
                     );
                 }
             }
-            if let InstructionKind::StringSlice { start, end, .. } = &instruction.kind {
+            if let InstructionKind::StringSlice { start, end, .. }
+            | InstructionKind::StringView { start, end, .. } = &instruction.kind
+            {
                 for bound in [start, end] {
                     if operand_type(program, function, bound, errors, id, block)
                         != Some(Type::Primitive(Primitive::U32))
@@ -2188,6 +2210,11 @@ fn validate_instruction(
                     };
                     matches!(out, Some(Type::Enum(type_id))
                         if program.types.get(type_id.0 as usize).is_some_and(string_option))
+                }
+                InstructionKind::StringView { .. } => {
+                    matches!(out, Some(Type::Enum(type_id))
+                        if program.types.get(type_id.0 as usize)
+                            .and_then(TypeDef::borrow_option_referent) == Some(&Type::String))
                 }
                 InstructionKind::StringIsCharBoundary { .. } => {
                     out == Some(&Type::Primitive(Primitive::Bool))
@@ -4553,6 +4580,14 @@ fn validate_operand_escapes(
                     report(block_id, source, false, false);
                     report(block_id, offset, false, false);
                 }
+                InstructionKind::StringSlice { source, start, end }
+                | InstructionKind::StringView {
+                    source, start, end, ..
+                } => {
+                    report(block_id, source, false, false);
+                    report(block_id, start, false, false);
+                    report(block_id, end, false, false);
+                }
                 InstructionKind::StringSearch {
                     source,
                     needle,
@@ -4564,11 +4599,6 @@ fn validate_operand_escapes(
                     if let Some(start) = start {
                         report(block_id, start, false, false);
                     }
-                }
-                InstructionKind::StringSlice { source, start, end } => {
-                    report(block_id, source, false, false);
-                    report(block_id, start, false, false);
-                    report(block_id, end, false, false);
                 }
                 InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
                 InstructionKind::ListPush { target, value } => {

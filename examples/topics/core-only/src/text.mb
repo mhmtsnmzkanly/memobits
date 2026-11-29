@@ -46,3 +46,15 @@ test fn search_without_allocation() {
         None => assert(false),
     }
 }
+
+test fn views_without_allocation() {
+    let line := "Aé😀Z";
+    match line.view(1, 7) {
+        Some(field) => {
+            assert(field.len() == 6);
+            assert(field.starts_with("é"));
+            assert(field.ends_with("😀"));
+        }
+        None => assert(false),
+    }
+}

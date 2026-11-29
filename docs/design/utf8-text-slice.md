@@ -166,8 +166,8 @@ UTF-8 bytes and each step takes the first matching delimiter at or after
 `start`. Overlapping separators are skipped by resuming after the whole
 matched delimiter.
 
-The method borrows both strings and needs no heap allocation. Use `slice`
-on a returned range when the caller needs a separate owned string.
+The method borrows both strings and needs no heap allocation. Use `view`
+to read a returned range as borrowed text or `slice` to keep an owned copy.
 
 ## Owned substring
 
@@ -180,23 +180,45 @@ A valid empty range gives `Some("")`. Invalid ranges return `None` before
 allocating. The method requires the alloc layer, and heap exhaustion follows
 the existing allocation trap behavior.
 
-## Later text views
+## Borrowed substring views
 
-Single-integer string indexing remains unsupported. A `borrow string` points to the owner's whole descriptor.
-A subrange needs its own base address and length while retaining the loan of
-the original owner. A borrow of a temporary descriptor would instead track
-the temporary's storage. The current local `(borrow T)?` can carry a
-reference to an existing place, but it cannot provide a branch or call result
-that ties a newly derived view to the input loan. Loan checking rejects
-reference-valued call results, and borrow Options cannot cross IR block edges
-or appear in signatures.
+`text.view(start, end)` returns `(borrow string)?` for a checked half-open
+UTF-8 byte range. Call it on a stable string binding, borrowed parameter,
+or supported field or indexed place rooted in a binding. The range rules
+are the same as for `slice`. A reversed range, out-of-bounds endpoint, or endpoint inside a scalar
+returns `None`. Empty ranges at scalar boundaries are valid.
 
-A bounded slice therefore needs a view representation, a checked projection
-that preserves source provenance, and rules for transporting the fallible
-result without letting it outlive its source. A conservative loan of the
-whole source is sufficient for a first read-only view. Return types and
-syntax remain open. [Rust str::get](https://doc.rust-lang.org/std/primitive.str.html#method.get) ·
-[Rust str::is_char_boundary](https://doc.rust-lang.org/std/primitive.str.html#method.is_char_boundary)
+```memobits
+fn is_city_header(field: borrow string) -> bool {
+    field.len() == 4 && field.starts_with("city")
+}
+
+test fn city_column() {
+    let row := "name,city";
+    match row.view(5, 9) {
+        Some(field) => assert(is_city_header(field)),
+        None => assert(false),
+    }
+}
+```
+
+The view descriptor holds a byte address into the source and the range
+length. The bytes stay where they are. Wasm puts the descriptor in the
+creating function's frame, so `view` can run with `[build] alloc = false`.
+Read-only string operations on the result use offsets relative to the
+view. Pass it to a direct internal `borrow string` parameter when a
+helper needs to read the field.
+
+The local optional and any reference extracted from it keep a read loan
+on the source. While the loan is live, the source cannot be moved or
+mutated. The loan can end at the last use, after which a mutable source
+can be changed again. A declaration can hold the optional in an
+immutable local and consume it in a match. Function signatures still
+exclude borrow optionals and reference results. Returning a view would
+require a contract relating the result to a caller-owned input.
+
+[Runnable text guide](../../examples/guide/src/text.mb) ·
+[Core-only example](../../examples/topics/core-only/README.md)
 
 ## Strict validation of fixed bytes
 

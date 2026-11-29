@@ -84,3 +84,46 @@ fn short_circuit_reference_reads_produce_owned_boolean_results() {
     accepted("fn f(x: share bool) -> bool { true && x }");
     accepted("fn f(x: borrow bool) -> bool { let result := false || x; result }");
 }
+
+#[test]
+fn string_views_keep_source_loans_through_optional_moves() {
+    accepted(
+        r#"
+        fn length(text: borrow string) -> u32 { text.len() }
+        fn f() -> u32 {
+            var text := "name,city";
+            let wrapped: (borrow string)? = text.view(5, 9);
+            let moved := wrapped;
+            let count := match moved { Some(field) => length(field), None => 0 };
+            text.push_str("!");
+            count
+        }
+        "#,
+    );
+    rejected(
+        r#"
+        fn f() -> u32 {
+            var text := "name,city";
+            let wrapped := text.view(5, 9);
+            let moved := wrapped;
+            text.push_str("!");
+            match moved { Some(field) => field.len(), None => 0 }
+        }
+        "#,
+    );
+    rejected(
+        r#"
+        fn f() -> u32 {
+            let text := "name,city";
+            let wrapped := text.view(5, 9);
+            match wrapped {
+                Some(field) => {
+                    let moved := text;
+                    field.len() + moved.len()
+                }
+                None => 0,
+            }
+        }
+        "#,
+    );
+}

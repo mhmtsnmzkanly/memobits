@@ -582,6 +582,8 @@ struct FrameLayout {
     /// Environment record of each closure value (by output value): one 32-bit
     /// capture address per capture.
     closures: BTreeMap<u32, u32>,
+    /// Clipped String descriptors owned by individual StringView sites.
+    views: BTreeMap<u32, u32>,
     size: u32,
 }
 
@@ -799,16 +801,46 @@ impl FrameLayout {
                     span: Some(function.span),
                 })?;
         }
-        let size = if slots.is_empty() && arrays.is_empty() && closures.is_empty() {
-            0
-        } else {
-            align_up(offset, 16)
-                .ok_or_else(|| FrameLayoutError {
-                    message: stack_exceeded("owner", "more than 4 GiB".into(), stack_size),
-                    span: Some(function.span),
-                })?
-                .max(16)
-        };
+        let mut views = BTreeMap::new();
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let (InstructionKind::StringView { .. }, Some(output)) =
+                (&instruction.kind, instruction.output)
+            else {
+                continue;
+            };
+            offset =
+                align_up(offset, string_descriptor::ALIGN).ok_or_else(|| FrameLayoutError {
+                    message: stack_exceeded(
+                        "String view descriptor",
+                        "more than 4 GiB".into(),
+                        stack_size,
+                    ),
+                    span: instruction.span,
+                })?;
+            views.insert(output.0, offset);
+            offset =
+                offset
+                    .checked_add(string_descriptor::SIZE)
+                    .ok_or_else(|| FrameLayoutError {
+                        message: stack_exceeded(
+                            "String view descriptor",
+                            "more than 4 GiB".into(),
+                            stack_size,
+                        ),
+                        span: instruction.span,
+                    })?;
+        }
+        let size =
+            if slots.is_empty() && arrays.is_empty() && closures.is_empty() && views.is_empty() {
+                0
+            } else {
+                align_up(offset, 16)
+                    .ok_or_else(|| FrameLayoutError {
+                        message: stack_exceeded("owner", "more than 4 GiB".into(), stack_size),
+                        span: Some(function.span),
+                    })?
+                    .max(16)
+            };
         if size > stack_size {
             return Err(FrameLayoutError {
                 message: stack_exceeded("activation", format!("{size} bytes"), stack_size),
@@ -820,6 +852,7 @@ impl FrameLayout {
             arrays,
             structs: structs.to_vec(),
             closures,
+            views,
             size,
         })
     }
@@ -903,7 +936,10 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
                         count(start);
                     }
                 }
-                InstructionKind::StringSlice { source, start, end } => {
+                InstructionKind::StringSlice { source, start, end }
+                | InstructionKind::StringView {
+                    source, start, end, ..
+                } => {
                     count(source);
                     count(start);
                     count(end);
@@ -1181,6 +1217,50 @@ fn emit_string_boundary_test(
     body.instruction(&WasmInstruction::Else);
     body.instruction(&WasmInstruction::I32Const(0));
     body.instruction(&WasmInstruction::End);
+    Ok(())
+}
+
+fn emit_string_range_test(
+    body: &mut WasmFunction,
+    function: &Function,
+    param_count: u32,
+    source: &Operand,
+    start: &Operand,
+    end: &Operand,
+    output: u32,
+    layout: &FrameLayout,
+    frame: FrameState,
+) -> Result<(), String> {
+    emit_operand(body, function, param_count, start, layout, Some(frame))?;
+    emit_operand(body, function, param_count, end, layout, Some(frame))?;
+    body.instruction(&WasmInstruction::I32LeU);
+    emit_operand(body, function, param_count, end, layout, Some(frame))?;
+    emit_operand(body, function, param_count, source, layout, Some(frame))?;
+    string_descriptor::load_length(body);
+    body.instruction(&WasmInstruction::I32LeU);
+    body.instruction(&WasmInstruction::I32And);
+    emit_string_boundary_test(
+        body,
+        function,
+        param_count,
+        source,
+        start,
+        output,
+        layout,
+        frame,
+    )?;
+    body.instruction(&WasmInstruction::I32And);
+    emit_string_boundary_test(
+        body,
+        function,
+        param_count,
+        source,
+        end,
+        output,
+        layout,
+        frame,
+    )?;
+    body.instruction(&WasmInstruction::I32And);
     Ok(())
 }
 
@@ -4991,6 +5071,59 @@ fn compile_instruction(
             emit_store(body, Primitive::U8);
             body.instruction(&WasmInstruction::End);
         }
+        InstructionKind::StringView {
+            source, start, end, ..
+        } => {
+            let output = output.ok_or("String view lacks output")?;
+            let value = instruction.output.ok_or("String view lacks result")?;
+            let (tag, payload) = scalar_option_offsets(layout, function, value)?;
+            let frame = frame.ok_or("String view requires frame")?;
+            let descriptor = *layout
+                .views
+                .get(&value.0)
+                .ok_or("String view lacks frame descriptor")?;
+            // Validate the range and both UTF-8 boundaries before constructing
+            // a descriptor. Invalid ranges select None without touching bytes.
+            emit_string_range_test(
+                body,
+                function,
+                param_count,
+                source,
+                start,
+                end,
+                output,
+                layout,
+                frame,
+            )?;
+            body.instruction(&WasmInstruction::LocalSet(output));
+            body.instruction(&WasmInstruction::LocalGet(output));
+            body.instruction(&WasmInstruction::If(BlockType::Empty));
+            emit_address(body, frame, descriptor);
+            emit_operand(body, function, param_count, source, layout, Some(frame))?;
+            string_descriptor::load_address(body);
+            emit_operand(body, function, param_count, start, layout, Some(frame))?;
+            body.instruction(&WasmInstruction::I32Add);
+            string_descriptor::store_address(body);
+            emit_address(body, frame, descriptor);
+            emit_operand(body, function, param_count, end, layout, Some(frame))?;
+            emit_operand(body, function, param_count, start, layout, Some(frame))?;
+            body.instruction(&WasmInstruction::I32Sub);
+            string_descriptor::store_length(body);
+            emit_address(body, frame, descriptor);
+            body.instruction(&WasmInstruction::I32Const(0));
+            string_descriptor::store_allocation(body);
+            emit_address(body, frame, payload);
+            emit_address(body, frame, descriptor);
+            emit_store(body, Primitive::U32);
+            emit_address(body, frame, tag);
+            body.instruction(&WasmInstruction::I32Const(0));
+            emit_store(body, Primitive::U8);
+            body.instruction(&WasmInstruction::Else);
+            emit_address(body, frame, tag);
+            body.instruction(&WasmInstruction::I32Const(1));
+            emit_store(body, Primitive::U8);
+            body.instruction(&WasmInstruction::End);
+        }
         InstructionKind::StringSlice { source, start, end } => {
             let output = output.ok_or("String slice lacks output")?;
             let value = instruction.output.ok_or("String slice lacks result")?;
@@ -4998,36 +5131,17 @@ fn compile_instruction(
             let frame = frame.ok_or("String slice requires frame")?;
             // Validate the full range and both UTF-8 boundaries before reading
             // bytes or allocating. This also handles start/end beyond length.
-            emit_operand(body, function, param_count, start, layout, Some(frame))?;
-            emit_operand(body, function, param_count, end, layout, Some(frame))?;
-            body.instruction(&WasmInstruction::I32LeU);
-            emit_operand(body, function, param_count, end, layout, Some(frame))?;
-            emit_operand(body, function, param_count, source, layout, Some(frame))?;
-            string_descriptor::load_length(body);
-            body.instruction(&WasmInstruction::I32LeU);
-            body.instruction(&WasmInstruction::I32And);
-            emit_string_boundary_test(
+            emit_string_range_test(
                 body,
                 function,
                 param_count,
                 source,
                 start,
-                output,
-                layout,
-                frame,
-            )?;
-            body.instruction(&WasmInstruction::I32And);
-            emit_string_boundary_test(
-                body,
-                function,
-                param_count,
-                source,
                 end,
                 output,
                 layout,
                 frame,
             )?;
-            body.instruction(&WasmInstruction::I32And);
             body.instruction(&WasmInstruction::LocalSet(output));
             body.instruction(&WasmInstruction::LocalGet(output));
             body.instruction(&WasmInstruction::If(BlockType::Empty));

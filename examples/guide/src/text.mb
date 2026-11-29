@@ -548,6 +548,34 @@ test fn string_scalar_steps_and_slices() {
     }
 }
 
+fn is_city_header(value: borrow string) -> bool {
+    value.len() == 4 && value.starts_with("city")
+}
+
+// view() returns a local optional borrow whose descriptor points into the
+// original UTF-8 buffer. Invalid ranges and non-boundary offsets return None.
+test fn string_views() {
+    let row := "name,city";
+    match row.view(5, 9) {
+        Some(field) => assert(is_city_header(field)),
+        None => assert(false),
+    }
+    match row.view(5, 10) { Some(_) => assert(false), None => assert(true) }
+    let unicode := "Aé😀Z";
+    match unicode.view(2, 3) { Some(_) => assert(false), None => assert(true) }
+    match unicode.view(1, 7) {
+        Some(part) => assert(part.len() == 6),
+        None => assert(false),
+    }
+    match row.view(2, 2) { Some(part) => assert(part.len() == 0), None => assert(false) }
+    match row.view(10, 10) { Some(_) => assert(false), None => assert(true) }
+    let borrowed_row := "prefix|city";
+    let view := borrowed_row.view(7, 11);
+    match view { Some(field) => assert(is_city_header(field)), None => assert(false) }
+    let moved_row := borrowed_row;
+    assert(moved_row.len() == 11);
+}
+
 // String prefix and search operations compare UTF-8 bytes without allocating.
 // find returns the first matching byte offset rather than a scalar index;
 // an empty needle matches at byte zero.
