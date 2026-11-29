@@ -263,6 +263,10 @@ fn transfer_instruction(
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             transfer_operand(offset, state, diagnostics, function);
         }
+        InstructionKind::StringSearch { source, needle, .. } => {
+            transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(needle, state, diagnostics, function);
+        }
         InstructionKind::StringSlice { source, start, end } => {
             let mut diagnostics = diagnostics;
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);

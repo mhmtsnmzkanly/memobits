@@ -433,6 +433,12 @@ pub enum InstructionKind {
     StringLen {
         source: Operand,
     },
+    /// Search a borrowed String for another borrowed String by UTF-8 bytes.
+    StringSearch {
+        source: Operand,
+        needle: Operand,
+        return_index: bool,
+    },
     /// Test whether a byte offset is an endpoint or starts a UTF-8 scalar.
     StringIsCharBoundary {
         source: Operand,
@@ -2037,6 +2043,7 @@ fn validate_instruction(
             }
         }
         InstructionKind::StringLen { source }
+        | InstructionKind::StringSearch { source, .. }
         | InstructionKind::StringIsCharBoundary { source, .. }
         | InstructionKind::StringByteAt { source, .. }
         | InstructionKind::StringScalarAt { source, .. }
@@ -2067,6 +2074,21 @@ fn validate_instruction(
                     || offset.mode != UseMode::Read
                 {
                     push(errors, id, Some(block), "String offset must be read as u32");
+                }
+            }
+            if let InstructionKind::StringSearch { needle, .. } = &instruction.kind {
+                let input = operand_type(program, function, needle, errors, id, block);
+                if !input.as_ref().is_some_and(|ty| {
+                    matches!(ty, Type::String)
+                        || matches!(ty, Type::Reference { inner, .. } if **inner == Type::String)
+                }) || needle.mode != UseMode::Read
+                {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String search needle must be read as a String or String reference",
+                    );
                 }
             }
             if let InstructionKind::StringSlice { start, end, .. } = &instruction.kind {
@@ -2133,6 +2155,15 @@ fn validate_instruction(
                 }
                 InstructionKind::StringIsCharBoundary { .. } => {
                     out == Some(&Type::Primitive(Primitive::Bool))
+                }
+                InstructionKind::StringSearch {
+                    return_index: false,
+                    ..
+                } => out == Some(&Type::Primitive(Primitive::Bool)),
+                InstructionKind::StringSearch {
+                    return_index: true, ..
+                } => {
+                    matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(|ty| ty.is_scalar_option("u32?", Primitive::U32)))
                 }
                 InstructionKind::StringScalarRead { width, .. } => {
                     out == Some(&Type::Primitive(if *width {
@@ -4458,6 +4489,10 @@ fn validate_operand_escapes(
                 | InstructionKind::StringScalarRead { source, offset, .. } => {
                     report(block_id, source, false, false);
                     report(block_id, offset, false, false);
+                }
+                InstructionKind::StringSearch { source, needle, .. } => {
+                    report(block_id, source, false, false);
+                    report(block_id, needle, false, false);
                 }
                 InstructionKind::StringSlice { source, start, end } => {
                     report(block_id, source, false, false);

@@ -498,6 +498,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::Capture(_)
         | InstructionKind::Copy { .. }
         | InstructionKind::StringLen { .. }
+        | InstructionKind::StringSearch { .. }
         | InstructionKind::ListGet { .. }
         | InstructionKind::ListRead { .. }
         | InstructionKind::CollectionSearch { .. }

@@ -47,14 +47,10 @@ example by saying that callers receive an unsigned 32-bit result.
 
 ### Where a new feature starts
 
-Suppose you want to write `text.find("mo")` and get the starting byte
-position. The compiler already understands the shape `value.method(argument)`,
-so begin with the rules for the new method. Decide which receiver and argument
-types it accepts, what an empty search means, and what it returns when there
-is no match. Then teach type checking those rules and lowering how to express
-the search. If existing IR operations can describe it, reuse them. If the
-search needs a new IR operation, teach the validator and Wasm backend what it
-means.
+Consider how `text.find("mo")` gets the starting byte position. The parser
+already understands `value.method(argument)`. Type checking recognizes the
+string method and checks its argument and result. Lowering records a string
+search in the IR, and the Wasm backend emits the byte comparison.
 
 The walkthrough below reproduces the example and inspects its Wasm output.
 Use [Where to implement a feature](#where-to-implement-a-feature) to look up
@@ -266,6 +262,10 @@ failing variants as well as malformed metadata.
 
 ## Guest memory, host capabilities, and Components
 
+The [host profile manifest design](design/host-profiles.md) groups these
+settings by named host in the next schema. The commands below use the current
+manifest layout.
+
 These boundaries apply independently. A Core Wasm module can contain an
 allocator, require a host import, or do both. A Component adds a typed external
 interface around its embedded modules.
@@ -319,13 +319,12 @@ where the feature is visible. Change the stages that own those decisions.
 
 ### Example of scoping text search and splitting
 
-A candidate `text.find(needle) -> u32?` fits existing receiver-call grammar.
-The design still needs to specify empty needles, the first match, UTF-8 byte
-offsets and behavior when matching fails. A read-only search can be designed
-without a guest heap allocation. Begin at string method type checking and
-lowering, reuse the existing option representation, then decide whether the
-existing IR can express the scan or needs an intrinsic. Keep any receiver or
-argument loan live over its required evaluation and search interval.
+`text.find(needle) -> u32?` uses existing receiver-call grammar. Its contract
+selects the first UTF-8 byte offset, returns `None` on a miss, and matches
+an empty needle at offset zero. Lowering keeps the receiver loan live while
+evaluating the needle and uses a read-only IR instruction for the search.
+Wasm emission compares bytes and reuses the option layout for the result.
+The search itself needs no guest heap allocation.
 
 Splitting adds a separate choice. Returning offsets allows callers to decide
 when to copy. Returning owned substrings introduces allocation and cleanup,

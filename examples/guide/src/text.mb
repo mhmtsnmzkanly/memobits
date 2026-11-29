@@ -502,3 +502,23 @@ test fn string_scalar_steps_and_slices() {
         None => assert(false),
     }
 }
+
+// String prefix and search operations compare UTF-8 bytes without allocating.
+// find returns the first matching byte offset rather than a scalar index;
+// an empty needle matches at byte zero.
+test fn string_prefix_and_find() {
+    let text := "Aé😀Z";
+    assert(text.starts_with(""));
+    assert("ab".concat("cd").starts_with("ab"));
+    assert(text.starts_with("Aé"));
+    assert(!text.starts_with("é"));
+    match text.find("😀") { Some(offset) => assert(offset == 3), None => assert(false) }
+    match text.find("é😀") { Some(offset) => assert(offset == 1), None => assert(false) }
+    match "ababa".find("ba") { Some(offset) => assert(offset == 1), None => assert(false) }
+    match "abcd".find("bc".concat("")) {
+        Some(offset) => assert(offset == 1),
+        None => assert(false),
+    }
+    match text.find("") { Some(offset) => assert(offset == 0), None => assert(false) }
+    match text.find("missing") { Some(_) => assert(false), None => assert(true) }
+}

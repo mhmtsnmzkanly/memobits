@@ -891,6 +891,10 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
                     count(source);
                     count(offset);
                 }
+                InstructionKind::StringSearch { source, needle, .. } => {
+                    count(source);
+                    count(needle);
+                }
                 InstructionKind::StringSlice { source, start, end } => {
                     count(source);
                     count(start);
@@ -2394,6 +2398,14 @@ fn compile_function(
         .unwrap_or(0);
     local_types.push(ValType::I32); // dispatcher program counter
     local_types.push(ValType::I64); // exact wide intermediate for <= 32-bit ints
+    let has_string_search = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction.kind, InstructionKind::StringSearch { .. }));
+    if has_string_search {
+        local_types.extend([ValType::I32, ValType::I32, ValType::I32]);
+    }
     if frame_size != 0 {
         local_types.push(ValType::I32);
     } // activation frame base
@@ -2405,11 +2417,13 @@ fn compile_function(
         .collect::<Vec<_>>();
     let pc = param_count + function.locals.len() as u32 + function.values.len() as u32;
     let scratch64 = pc + 1;
-    let cleanup_base = scratch64 + 1 + u32::from(frame_size != 0);
+    let search_scratch = scratch64 + 1;
+    let cleanup_base =
+        scratch64 + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
     let mut wasm = WasmFunction::new(locals);
     let body = &mut wasm;
     let frame = (frame_size != 0).then_some(FrameState {
-        base: scratch64 + 1,
+        base: scratch64 + 1 + if has_string_search { 3 } else { 0 },
         size: frame_size,
         limit: FRAME_START + stack_size,
     });
@@ -2497,6 +2511,7 @@ fn compile_function(
                 function,
                 param_count,
                 scratch64,
+                search_scratch,
                 cleanup_base,
                 indices,
                 values,
@@ -2570,6 +2585,30 @@ fn emit_string_byte(
     frame: Option<FrameState>,
 ) -> Result<(), String> {
     emit_string_byte_address(body, function, param_count, source, offset, layout, frame)?;
+    emit_load(body, Primitive::U8);
+    Ok(())
+}
+
+fn emit_string_byte_at_local(
+    body: &mut WasmFunction,
+    function: &Function,
+    param_count: u32,
+    source: &Operand,
+    base: u32,
+    offset: u32,
+    layout: &FrameLayout,
+    frame: Option<FrameState>,
+) -> Result<(), String> {
+    emit_operand(body, function, param_count, source, layout, frame)?;
+    string_descriptor::load_address(body);
+    if base == u32::MAX {
+        body.instruction(&WasmInstruction::I32Const(0));
+    } else {
+        body.instruction(&WasmInstruction::LocalGet(base));
+    }
+    body.instruction(&WasmInstruction::LocalGet(offset));
+    body.instruction(&WasmInstruction::I32Add);
+    body.instruction(&WasmInstruction::I32Add);
     emit_load(body, Primitive::U8);
     Ok(())
 }
@@ -3849,6 +3888,7 @@ fn compile_instruction(
     function: &Function,
     param_count: u32,
     scratch64: u32,
+    search_scratch: u32,
     cleanup_base: u32,
     indices: &BTreeMap<u32, u32>,
     values: &FunctionValues,
@@ -4571,6 +4611,121 @@ fn compile_instruction(
             body.instruction(&WasmInstruction::LocalSet(
                 output.ok_or("StringLen lacks an output")?,
             ));
+        }
+        InstructionKind::StringSearch {
+            source,
+            needle,
+            return_index,
+        } => {
+            let output = output.ok_or("StringSearch lacks an output")?;
+            let needle_len = search_scratch + 1;
+            let inner = search_scratch + 2;
+            // The result local is the candidate byte offset. The dedicated
+            // locals keep the candidate and needle length alive across the
+            // nested comparison loop.
+            emit_operand(body, function, param_count, needle, layout, frame)?;
+            string_descriptor::load_length(body);
+            body.instruction(&WasmInstruction::LocalSet(needle_len));
+            emit_operand(body, function, param_count, source, layout, frame)?;
+            string_descriptor::load_length(body);
+            body.instruction(&WasmInstruction::LocalSet(search_scratch));
+            body.instruction(&WasmInstruction::I32Const(0));
+            body.instruction(&WasmInstruction::LocalSet(output));
+            body.instruction(&WasmInstruction::Block(BlockType::Result(ValType::I32)));
+            body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+            body.instruction(&WasmInstruction::LocalGet(needle_len));
+            body.instruction(&WasmInstruction::LocalGet(search_scratch));
+            body.instruction(&WasmInstruction::I32GtU);
+            body.instruction(&WasmInstruction::If(BlockType::Empty));
+            body.instruction(&WasmInstruction::I32Const(-1));
+            body.instruction(&WasmInstruction::Br(2));
+            body.instruction(&WasmInstruction::End);
+            body.instruction(&WasmInstruction::LocalGet(output));
+            body.instruction(&WasmInstruction::LocalGet(search_scratch));
+            body.instruction(&WasmInstruction::LocalGet(needle_len));
+            body.instruction(&WasmInstruction::I32Sub);
+            body.instruction(&WasmInstruction::I32GtU);
+            body.instruction(&WasmInstruction::If(BlockType::Empty));
+            body.instruction(&WasmInstruction::I32Const(-1));
+            body.instruction(&WasmInstruction::Br(2));
+            body.instruction(&WasmInstruction::End);
+            body.instruction(&WasmInstruction::I32Const(0));
+            body.instruction(&WasmInstruction::LocalSet(inner));
+            body.instruction(&WasmInstruction::Block(BlockType::Empty));
+            body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+            body.instruction(&WasmInstruction::LocalGet(inner));
+            body.instruction(&WasmInstruction::LocalGet(needle_len));
+            body.instruction(&WasmInstruction::I32GeU);
+            body.instruction(&WasmInstruction::BrIf(1));
+            emit_string_byte_at_local(
+                body,
+                function,
+                param_count,
+                source,
+                output,
+                inner,
+                layout,
+                frame,
+            )?;
+            emit_string_byte_at_local(
+                body,
+                function,
+                param_count,
+                needle,
+                u32::MAX,
+                inner,
+                layout,
+                frame,
+            )?;
+            body.instruction(&WasmInstruction::I32Ne);
+            body.instruction(&WasmInstruction::BrIf(1));
+            body.instruction(&WasmInstruction::LocalGet(inner));
+            body.instruction(&WasmInstruction::I32Const(1));
+            body.instruction(&WasmInstruction::I32Add);
+            body.instruction(&WasmInstruction::LocalSet(inner));
+            body.instruction(&WasmInstruction::Br(0));
+            body.instruction(&WasmInstruction::End);
+            body.instruction(&WasmInstruction::End);
+            body.instruction(&WasmInstruction::LocalGet(inner));
+            body.instruction(&WasmInstruction::LocalGet(needle_len));
+            body.instruction(&WasmInstruction::I32Eq);
+            body.instruction(&WasmInstruction::If(BlockType::Empty));
+            body.instruction(&WasmInstruction::LocalGet(output));
+            body.instruction(&WasmInstruction::Br(2));
+            body.instruction(&WasmInstruction::End);
+            if !*return_index {
+                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::Br(1));
+            }
+            body.instruction(&WasmInstruction::LocalGet(output));
+            body.instruction(&WasmInstruction::I32Const(1));
+            body.instruction(&WasmInstruction::I32Add);
+            body.instruction(&WasmInstruction::LocalSet(output));
+            body.instruction(&WasmInstruction::Br(0));
+            body.instruction(&WasmInstruction::End);
+            // Every path exits the result block through a branch carrying an
+            // i32; the loop's syntactic fallthrough is unreachable.
+            body.instruction(&WasmInstruction::Unreachable);
+            body.instruction(&WasmInstruction::End);
+            body.instruction(&WasmInstruction::LocalSet(output));
+            if *return_index {
+                let frame = frame.ok_or("String find requires a frame")?;
+                let value = instruction.output.ok_or("String find lacks an output")?;
+                let (tag, payload) = scalar_option_offsets(layout, function, value)?;
+                emit_address(body, frame, payload);
+                body.instruction(&WasmInstruction::LocalGet(output));
+                emit_store(body, Primitive::U32);
+                emit_address(body, frame, tag);
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Eq);
+                emit_store(body, Primitive::U8);
+            } else {
+                body.instruction(&WasmInstruction::LocalGet(output));
+                body.instruction(&WasmInstruction::I32Const(-1));
+                body.instruction(&WasmInstruction::I32Ne);
+                body.instruction(&WasmInstruction::LocalSet(output));
+            }
         }
         InstructionKind::StringIsCharBoundary { source, offset } => {
             let output = output.ok_or("StringIsCharBoundary lacks an output")?;

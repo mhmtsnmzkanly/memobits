@@ -41,8 +41,9 @@ unestimated until their scope is defined. Independent tasks can overlap.
 ## P1: Text input, output, and validation
 
 The [text guide](../examples/guide/src/text.mb) already demonstrates string
-escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, and owned
-substrings with `slice`. The [CSV example](../examples/apps/csv/README.md) scans embedded fixtures and
+escapes, multiline raw literals, UTF-8 traversal with `next_scalar`, owned
+substrings with `slice`, and read-only search with `starts_with` and `find`.
+The [CSV example](../examples/apps/csv/README.md) scans embedded fixtures and
 returns field spans. The host-supplied input path depends on the Component text
 boundary.
 
@@ -56,7 +57,7 @@ boundary.
 
 | Work | Estimate | Dependencies and acceptance |
 | --- | --- | --- |
-| Text search and splitting | Unestimated | Start with `starts_with`, `find`, and delimiter-based splitting. Offset results use UTF-8 byte positions. Specify how missing matches, empty delimiters, and empty fields are handled. Exercise multibyte inputs and use the CSV example to identify routines worth sharing. |
+| Delimiter-based text splitting | Unestimated | Build on `starts_with` and `find`. Specify empty delimiters, empty fields, and whether results are byte ranges or owned text. Exercise multibyte inputs and use the CSV example to identify routines worth sharing. |
 | Regex example expansion | Unestimated | Extend the [ASCII Thompson NFA example](../examples/apps/regex/README.md) with multiple ranges in one class, pattern escapes, and substring search with start and end byte offsets. Define which match wins when several are possible. Preserve bounded execution and test nullable patterns, competing matches, and capacity errors. This work can proceed independently of the Component boundary. |
 | Text accumulation API | Unestimated | Support efficient construction from many pieces using a growable buffer. Specify ownership, valid UTF-8, and allocation failure behavior. Check that repeated appends avoid copying the complete prefix on every step and that storage is reclaimed. CSV output is a candidate consumer. |
 | WIT lists and other aggregates | 15–30 days | Build on the allocation and cleanup contract established for WIT strings. Ship mappings separately. Lists need allocation and cleanup, records and variants need visibility and type identity rules, and fixed arrays need to preserve length. |

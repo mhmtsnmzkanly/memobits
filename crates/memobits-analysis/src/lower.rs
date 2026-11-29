@@ -1722,17 +1722,25 @@ impl<'a> Builder<'a> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let search = matches!(method, "contains" | "index_of");
+            let string_search = matches!(method, "starts_with" | "find");
             let string_field =
                 (matches!(base.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
                     && matches!(self.ty(base), Some(Type::String | Type::List(_))))
                     || self.box_depth(base) > 0;
-            let receiver = if search || string_field {
+            let receiver = if search || string_search || string_field {
                 // Keep the receiver loan live across value evaluation.
                 self.lower_read_receiver(base)?
             } else {
                 self.lower_with_temporary_owner(base)?
             };
-            let instruction = if search {
+            let instruction = if string_search {
+                let needle = self.lower_read_receiver(&arguments[0])?;
+                InstructionKind::StringSearch {
+                    source: read(receiver),
+                    needle: read(needle),
+                    return_index: method == "find",
+                }
+            } else if search {
                 let value = self.lower_expr(&arguments[0])?;
                 InstructionKind::CollectionSearch {
                     return_index: method == "index_of",
@@ -3585,6 +3593,20 @@ impl<'a> Builder<'a> {
                             | "next_scalar"
                             | "slice"
                     ) {
+                        return self.lower_collection_read(expr, base, name, arguments);
+                    }
+                    let mut string_receiver = if matches!(name.as_str(), "starts_with" | "find") {
+                        self.ty(base)
+                    } else {
+                        None
+                    };
+                    while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
+                        string_receiver
+                    {
+                        string_receiver = Some(*inner);
+                    }
+                    let string_receiver = matches!(string_receiver, Some(Type::String));
+                    if string_receiver && matches!(name.as_str(), "starts_with" | "find") {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }
                     // Any other name is a call through a function-valued field.

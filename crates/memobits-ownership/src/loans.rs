@@ -691,6 +691,7 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         | InstructionKind::StringScalarAt { source, offset }
         | InstructionKind::StringNextScalar { source, offset }
         | InstructionKind::StringScalarRead { source, offset, .. } => vec![source, offset],
+        InstructionKind::StringSearch { source, needle, .. } => vec![source, needle],
         InstructionKind::StringSlice { source, start, end } => vec![source, start, end],
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => strings.iter().collect(),
@@ -1671,6 +1672,20 @@ fn check_instruction(
                 infos,
                 diagnostics,
             );
+        }
+        InstructionKind::StringSearch { source, needle, .. } => {
+            for reference in [source, needle] {
+                check_reference_read(
+                    program,
+                    function,
+                    state,
+                    reference,
+                    instruction.span,
+                    active_before,
+                    infos,
+                    diagnostics,
+                );
+            }
         }
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => {

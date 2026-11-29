@@ -136,6 +136,18 @@ The runnable guide already walks mixed text with an explicit loop. It reads
 each scalar with `scalar_at`, advances by that scalar's UTF-8 width, and
 checks the starting byte offsets and final length.
 
+## Prefix and substring search
+
+`text.starts_with(needle)` returns `bool`. It checks whether the bytes of
+`needle` form a prefix of `text`. `text.find(needle)` returns `u32?`, with
+the earliest matching byte offset or `None`. An empty needle is a prefix of
+every string and is found at offset zero, including in an empty string.
+
+Both operations compare exact UTF-8 bytes and borrow their inputs. They
+allocate no heap storage and work with `[build] alloc = false`. For example,
+`"😀éx".find("é")` returns `Some(4)`. Byte positions can be passed to
+`slice` where an owned substring is needed.
+
 ## Owned substring
 
 `text.slice(start, end)` takes two `u32` offsets and returns `string?`. It

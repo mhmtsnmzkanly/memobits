@@ -27,3 +27,12 @@ test fn digits_of_a_literal() {
     assert(digits(accents.borrow()) == 0);
     assert("é😀".len() == 6);
 }
+
+test fn search_without_allocation() {
+    let text := "éabcabc";
+    assert(text.starts_with("éa"));
+    match text.find("abc") {
+        Some(offset) => assert(offset == 2),
+        None => assert(false),
+    }
+}

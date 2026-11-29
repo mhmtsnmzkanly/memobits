@@ -8,7 +8,7 @@ initial size.
 | Module | Shows | Result | Tests |
 |---|---|---|---|
 | `src/checksum.mb` | a loop over a fixed `array<u8, 6>` with `u32` arithmetic | 57895 | 1 |
-| `src/text.mb` | read-only `string` operations on literals (`len`, `byte_at`) counting digits | 6 | 1 |
+| `src/text.mb` | read-only `string` operations on literals (`len`, `byte_at`, `starts_with`, `find`) | 6 | 2 |
 | `src/main.mb` | an enum and `match`, and `main` adding the three results | 57911 | 1 |
 
 With `alloc = false`, these are compile errors that name the setting: `use alloc::List;` (and any other
@@ -32,7 +32,7 @@ cargo run -p memobits-cli -- test --project examples/topics/core-only/project.to
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 3 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output
