@@ -24,7 +24,10 @@ pub(super) fn project_error(error: Error) -> String {
     diagnostic(code, error.to_string())
 }
 
-pub(super) fn render_in(diagnostic: &Diagnostic, resolution: &memobits_resolve::Resolution) -> String {
+pub(super) fn render_in(
+    diagnostic: &Diagnostic,
+    resolution: &memobits_resolve::Resolution,
+) -> String {
     render_with(diagnostic, &|id| {
         resolution
             .modules
