@@ -3,6 +3,7 @@ mod artifacts;
 mod compiler;
 mod component;
 mod diagnostics;
+mod errors;
 mod execution;
 mod formatting;
 mod project_commands;
@@ -10,7 +11,7 @@ mod standalone;
 mod testing;
 
 use args::{ensure_help_end, is_help};
-use diagnostics::diagnostic;
+use errors::{CliError, CliResult};
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
 use std::{ffi::OsString, process::ExitCode};
@@ -41,31 +42,29 @@ fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
-fn run(args: impl IntoIterator<Item = OsString>) -> Result<String, String> {
+fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
     let mut args = args.into_iter();
     let command = args
         .next()
-        .ok_or_else(|| diagnostic(4, "expected a command; use mb --help"))?;
+        .ok_or_else(|| CliError::usage("expected a command; use mb --help"))?;
     if is_help(&command) {
         ensure_help_end(args.next().is_some())?;
         return Ok(help());
     }
     if command == "run" {
-        return execution::run_command(args.collect(), false);
+        return execution::run_command(args.collect(), false).map_err(CliError::rendered);
     }
     if command == "exec" {
         #[cfg(feature = "wasmtime")]
-        return execution::run_command(args.collect(), true);
+        return execution::run_command(args.collect(), true).map_err(CliError::rendered);
         #[cfg(not(feature = "wasmtime"))]
-        return Err(diagnostic(
-            4,
-            "exec is unavailable: CLI was built without the wasmtime feature",
+        return Err(CliError::usage("exec is unavailable: CLI was built without the wasmtime feature",
         ));
     }
     if command == "syntax" || command == "analyze" || command == "ownership" {
-        return standalone::source_command(command, args);
+        return standalone::source_command(command, args).map_err(CliError::rendered);
     }
-    project_commands::project_command(command, args)
+    project_commands::project_command(command, args).map_err(CliError::rendered)
 }
 
 fn main() -> ExitCode {

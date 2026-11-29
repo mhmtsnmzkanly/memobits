@@ -1,4 +1,4 @@
-use super::diagnostics::diagnostic;
+use super::errors::{CliError, CliResult};
 use std::{
     ffi::{OsStr, OsString},
     path::PathBuf,
@@ -8,21 +8,21 @@ pub(super) fn is_help(arg: &OsStr) -> bool {
     arg == "--help" || arg == "-h"
 }
 
-pub(super) fn ensure_help_end(has_trailing_arguments: bool) -> Result<(), String> {
+pub(super) fn ensure_help_end(has_trailing_arguments: bool) -> CliResult<()> {
     if has_trailing_arguments {
-        return Err(diagnostic(4, "unexpected arguments after --help"));
+        return Err(CliError::usage("unexpected arguments after --help"));
     }
     Ok(())
 }
 
-pub(super) fn ensure_unique(already_set: bool, flag: &str) -> Result<(), String> {
+pub(super) fn ensure_unique(already_set: bool, flag: &str) -> CliResult<()> {
     if already_set {
-        return Err(diagnostic(4, format!("{flag} may only be specified once")));
+        return Err(CliError::usage(format!("{flag} may only be specified once")));
     }
     Ok(())
 }
 
-pub(super) fn set_flag(flag: &mut bool, name: &str) -> Result<(), String> {
+pub(super) fn set_flag(flag: &mut bool, name: &str) -> CliResult<()> {
     ensure_unique(*flag, name)?;
     *flag = true;
     Ok(())
@@ -32,17 +32,17 @@ pub(super) fn set_flag(flag: &mut bool, name: &str) -> Result<(), String> {
 pub(super) fn take_value(
     args: &mut impl Iterator<Item = OsString>,
     missing_message: &str,
-) -> Result<OsString, String> {
+) -> CliResult<OsString> {
     args.next()
         .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-'))
-        .ok_or_else(|| diagnostic(4, missing_message))
+        .ok_or_else(|| CliError::usage(missing_message))
 }
 
 /// Consume the value of an already recognized `--project` option.
 pub(super) fn take_project(
     selected: &mut Option<PathBuf>,
     args: &mut impl Iterator<Item = OsString>,
-) -> Result<(), String> {
+) -> CliResult<()> {
     ensure_unique(selected.is_some(), "--project")?;
     let value = take_value(args, "--project requires a manifest path")?;
     *selected = Some(PathBuf::from(value));
@@ -62,7 +62,7 @@ impl FuelArgs {
         &mut self,
         arg: &OsString,
         args: &mut impl Iterator<Item = OsString>,
-    ) -> Result<bool, String> {
+    ) -> CliResult<bool> {
         match arg.to_str() {
             Some("--no-fuel-limit") => {
                 set_flag(&mut self.unlimited, "--no-fuel-limit")?;
@@ -72,16 +72,14 @@ impl FuelArgs {
                 ensure_unique(self.limit.is_some(), "--fuel")?;
                 let value = args
                     .next()
-                    .ok_or_else(|| diagnostic(4, "--fuel requires a positive integer"))?;
+                    .ok_or_else(|| CliError::usage("--fuel requires a positive integer"))?;
                 let text = value.to_string_lossy();
                 let limit = text
                     .parse::<u64>()
                     .ok()
                     .filter(|limit| *limit > 0)
                     .ok_or_else(|| {
-                        diagnostic(
-                            4,
-                            format!("--fuel requires a positive integer, found '{text}'"),
+                        CliError::usage(format!("--fuel requires a positive integer, found '{text}'"),
                         )
                     })?;
                 self.limit = Some(limit);
@@ -91,11 +89,9 @@ impl FuelArgs {
         }
     }
 
-    pub(super) fn options(&self) -> Result<memobits_runtime::RunOptions, String> {
+    pub(super) fn options(&self) -> CliResult<memobits_runtime::RunOptions> {
         if self.unlimited && self.limit.is_some() {
-            return Err(diagnostic(
-                4,
-                "--fuel and --no-fuel-limit cannot be used together",
+            return Err(CliError::usage("--fuel and --no-fuel-limit cannot be used together",
             ));
         }
         Ok(memobits_runtime::RunOptions {
@@ -120,7 +116,7 @@ mod tests {
         assert_eq!(ensure_help_end(false), Ok(()));
         assert_eq!(
             ensure_help_end(true),
-            Err(diagnostic(4, "unexpected arguments after --help"))
+            Err(CliError::usage("unexpected arguments after --help"))
         );
     }
 
@@ -132,7 +128,7 @@ mod tests {
             assert!(flag);
             assert_eq!(
                 set_flag(&mut flag, name),
-                Err(diagnostic(4, format!("{name} may only be specified once")))
+                Err(CliError::usage(format!("{name} may only be specified once")))
             );
         }
     }
@@ -145,7 +141,7 @@ mod tests {
         ] {
             for value in [None, Some(""), Some("--help"), Some("-")] {
                 let mut args = value.map(OsString::from).into_iter();
-                assert_eq!(take_value(&mut args, message), Err(diagnostic(4, message)));
+                assert_eq!(take_value(&mut args, message), Err(CliError::usage(message)));
             }
             let mut args = [OsString::from("value with spaces")].into_iter();
             assert_eq!(
@@ -162,7 +158,7 @@ mod tests {
             let mut args = value.map(OsString::from).into_iter();
             assert_eq!(
                 take_project(&mut selected, &mut args),
-                Err(diagnostic(4, "--project requires a manifest path"))
+                Err(CliError::usage("--project requires a manifest path"))
             );
             assert!(selected.is_none());
         }
@@ -174,7 +170,7 @@ mod tests {
         let mut args = [OsString::from("second.toml")].into_iter();
         assert_eq!(
             take_project(&mut selected, &mut args),
-            Err(diagnostic(4, "--project may only be specified once"))
+            Err(CliError::usage("--project may only be specified once"))
         );
         assert_eq!(selected, Some(PathBuf::from("first.toml")));
         assert_eq!(args.next(), Some(OsString::from("second.toml")));
@@ -219,7 +215,7 @@ mod tests {
             };
             assert_eq!(
                 fuel.take(&OsString::from("--fuel"), &mut args),
-                Err(diagnostic(4, message))
+                Err(CliError::usage(message))
             );
         }
     }
@@ -232,19 +228,17 @@ mod tests {
         assert_eq!(fuel.options().unwrap().fuel, Some(42));
         assert_eq!(
             fuel.take(&OsString::from("--fuel"), &mut args),
-            Err(diagnostic(4, "--fuel may only be specified once"))
+            Err(CliError::usage("--fuel may only be specified once"))
         );
         let unlimited = OsString::from("--no-fuel-limit");
         assert!(fuel.take(&unlimited, &mut args).unwrap());
         assert_eq!(
             fuel.take(&unlimited, &mut args),
-            Err(diagnostic(4, "--no-fuel-limit may only be specified once"))
+            Err(CliError::usage("--no-fuel-limit may only be specified once"))
         );
         assert_eq!(
             fuel.options().err(),
-            Some(diagnostic(
-                4,
-                "--fuel and --no-fuel-limit cannot be used together"
+            Some(CliError::usage("--fuel and --no-fuel-limit cannot be used together"
             ))
         );
     }
