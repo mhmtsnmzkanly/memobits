@@ -1,0 +1,6 @@
+fn main() -> u32 ! Error {
+    var bytes: List<u8> = [];
+    bytes.push(7);
+    bytes.push(9);
+    Ok(bytes.len())
+}
