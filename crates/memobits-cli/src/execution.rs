@@ -1,9 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_value, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
-use super::diagnostics::{
-    print_warnings, project_error, render_source_diagnostics, runtime_error,
-};
+use super::diagnostics::{print_warnings, project_error, render_source_diagnostics, runtime_error};
 use super::errors::{CliError, CliResult};
 use super::{help, host_capabilities};
 use memobits_ir::{Primitive, Type};
@@ -135,12 +133,10 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
             continue;
         }
         if arg != "--project" {
-            return Err(CliError::usage(
-                format!(
-                    "source run accepts only --project, --fuel, and --no-fuel-limit, found '{}'",
-                    arg.to_string_lossy()
-                ),
-            ));
+            return Err(CliError::usage(format!(
+                "source run accepts only --project, --fuel, and --no-fuel-limit, found '{}'",
+                arg.to_string_lossy()
+            )));
         }
         take_project(&mut selected, &mut args)?;
     }
@@ -154,11 +150,12 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
             &resolution,
         )));
     }
-    let program = memobits_analysis::lower_resolved(&project, &resolution)
-        .map_err(|diagnostics| {
+    let program =
+        memobits_analysis::lower_resolved(&project, &resolution).map_err(|diagnostics| {
             CliError::rendered(render_source_diagnostics(&diagnostics, &resolution))
         })?;
-    let exports = build_exports(&project, &resolution, &program, false).map_err(CliError::rendered)?;
+    let exports =
+        build_exports(&project, &resolution, &program, false).map_err(CliError::rendered)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]
         .signature
