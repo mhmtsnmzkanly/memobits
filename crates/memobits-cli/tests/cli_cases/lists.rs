@@ -1,0 +1,821 @@
+use super::{err, Fixture};
+use std::fs;
+
+#[test]
+fn list_replacement_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='replace-list'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/replacement.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "replace.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "replace.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn list_replacement_rejects_live_loans_and_unavailable_sources() {
+    let f = Fixture::new();
+    for (body, code) in [
+        (
+            "let held := items.borrow(); items = []; held.len();",
+            "BE005",
+        ),
+        (
+            "let held := items.share(); items = []; held.len();",
+            "BE005",
+        ),
+        (
+            "let held := items.borrow(); items = items; held.len();",
+            "BE005",
+        ),
+        ("let moved := items; items = items;", "BE001"),
+        ("let fixed: List<u8> = []; fixed = [];", "TE004"),
+    ] {
+        f.write(
+            "list.mb",
+            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+        );
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}
+
+#[test]
+fn owned_list_returns_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-return'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/owned_returns.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "return-list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "return-list.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn discarded_list_returns_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-discard'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/discarded_returns.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "discard-list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "discard-list.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn collection_contains_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='contains'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/contains.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "contains.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "contains.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn collection_index_of_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='index-of'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/index_of.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "index-of.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "index-of.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn collection_search_checks_types_and_preserves_the_receiver_loan() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("let a: array<u8, 1> = [1]; a.contains(true);", "TE002"),
+        ("let a: array<u8, 1> = [1]; a.contains();", "TE010"),
+        ("let a: array<u8, 1> = [1]; a.contains(1, 2);", "TE010"),
+        ("let a := [[1]]; a.contains([1]);", "TE017"),
+        ("let a := \"text\"; a.contains(1);", "TE017"),
+        ("let a: List<u32> = []; a.contains(true);", "TE002"),
+        (
+            "var a: List<u8> = []; a.contains({ a.push(1); 1 });",
+            "BE005",
+        ),
+        (
+            "let a: List<u8> = []; a.contains({ let moved := a; 1 });",
+            "BE005",
+        ),
+        ("var a := [1]; a.contains({ a[0] = 2; 1 });", "BE005"),
+        ("let a := [1]; a.contains({ let moved := a; 1 });", "BE005"),
+    ] {
+        for method in ["contains", "index_of"] {
+            let body = body.replace(".contains(", &format!(".{method}("));
+            f.write("search.mb", &format!("fn main() {{ {body} }}"));
+            err(f.run(&["ownership", "search.mb"]), code);
+        }
+    }
+}
+
+#[test]
+fn temporary_list_reads_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-temporary-read'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/temporary_reads.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "list-read.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "list-read.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn temporary_list_borrows_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-temporary-borrow'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/temporary_borrows.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "list-borrow.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "list-borrow.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn temporary_list_borrows_require_an_explicit_direct_argument() {
+    let f = Fixture::new();
+    for (body, code, message) in [
+        (
+            "let view := make().borrow(); view.len();",
+            "TE017",
+            "named local owner",
+        ),
+        ("inspect(make());", "TE017", "explicit .borrow()"),
+        (
+            "inspect({ make().borrow() });",
+            "TE017",
+            "named local owner",
+        ),
+        (
+            "inspect(({ make() }).borrow());",
+            "TE017",
+            "named local owner",
+        ),
+        (
+            "let indirect := inspect; indirect(make().borrow());",
+            "TE017",
+            "named local owner",
+        ),
+        (
+            "let indirect := make; inspect(indirect().borrow());",
+            "TE017",
+            "named local owner",
+        ),
+        ("mutate(make().share());", "TE017", "named local owner"),
+        ("inspect(make().share());", "TE017", "named local owner"),
+        (
+            "inspect_words(make().borrow());",
+            "TE002",
+            "expected borrow List<u32>",
+        ),
+    ] {
+        f.write(
+            "list.mb",
+            &format!(
+                r#"use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }}
+                   fn inspect(items: borrow List<u8>) {{ items.len(); }}
+                   fn inspect_words(items: borrow List<u32>) {{ items.len(); }}
+                   fn mutate(items: share List<u8>) {{ items.clear(); }}
+                   fn main() {{ {body} }}"#,
+            ),
+        );
+        let diagnostic = err(f.run(&["ownership", "list.mb"]), code);
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+}
+
+#[test]
+fn list_returns_keep_temporary_and_abi_gates() {
+    let f = Fixture::new();
+    for (body, code, message) in [
+        (
+            "{ make() };",
+            "TE018",
+            "assigned directly to a whole List local",
+        ),
+        ("({ make() }).len();", "TE017", "direct internal List call"),
+        ("({ make() }).get(0);", "TE017", "direct internal List call"),
+        (
+            "let indirect := make; indirect().get(0);",
+            "TE017",
+            "direct internal List call",
+        ),
+        ("make().borrow();", "TE017", "named local owner"),
+    ] {
+        f.write(
+            "list.mb",
+            &format!(
+                "use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn main() {{ {body} }}"
+            ),
+        );
+        let diagnostic = err(f.run(&["ownership", "list.mb"]), code);
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+    // A List call result is an ordinary owner since F2: a tail call forwards it.
+    f.write(
+        "list.mb",
+        include_str!("../fixtures/cli/remaining/list_returns_keep_temporary_and_abi_gates/case_01.mb"),
+    );
+    assert!(f.run(&["ownership", "list.mb"]).status.success());
+
+    f.write(
+        "project.toml",
+        "[package]\nname='list-return-abi'\nentry='main::main'\n[export]\nmake='main::make'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn make() -> List<u8> { let items: List<u8> = []; items } fn main() {}",
+    );
+    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
+    assert!(
+        diagnostic.contains("external List ABI is not defined"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn owned_list_arguments_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='owned-list'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/owned_arguments.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "owned.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "owned.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn owned_list_arguments_keep_move_loan_and_abi_gates() {
+    let f = Fixture::new();
+    for (body, code) in [
+        (
+            "let view := items.borrow(); take(items, 0); view.len();",
+            "BE005",
+        ),
+        ("take(items, items.len());", "BE001"),
+        ("take([], 0);", "TE017"),
+        ("take({ items }, 0);", "TE017"),
+        ("take({ make() }, 0);", "TE017"),
+        ("let indirect := make; take(indirect(), 0);", "TE017"),
+        ("take(make_words(), 0);", "TE002"),
+    ] {
+        f.write(
+            "list.mb",
+            &format!("use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn make_words() -> List<u32> {{ let items: List<u32> = []; items }} fn take(items: List<u8>, later: u32) {{}} fn main() {{ let items: List<u8> = []; {body} }}"),
+        );
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+    f.write(
+        "project.toml",
+        "[package]\nname='owned-list-abi'\nentry='main::main'\n[export]\ntake='main::take'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn take(items: List<u8>) { items.len(); } fn main() {}",
+    );
+    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
+    assert!(
+        diagnostic.contains("external List ABI is not defined"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn shared_list_push_updates_caller_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-share'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/shared_push.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "shared.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "shared.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn shared_list_replacement_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='share-list-replacement'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/shared_replacement.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "replace-share.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "replace-share.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn list_clear_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-clear'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/clear.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "clear.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "clear.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn list_clear_rejects_read_only_and_conflicting_receivers() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("let frozen: List<u8> = []; frozen.clear();", "TE017"),
+        ("let handle := items.share(); handle.clear();", "TE017"),
+        ("var handle := items.borrow(); handle.clear();", "TE017"),
+        ("items.clear(1);", "TE010"),
+        ("let moved := items; items.clear();", "BE001"),
+        (
+            "let held := items.borrow(); items.clear(); held.len();",
+            "BE005",
+        ),
+        (
+            "var handle := items.share(); let held := handle.borrow(); handle.clear(); held.len();",
+            "BE005",
+        ),
+        (
+            "var handle := items.share(); let moved := items; handle.clear();",
+            "BE005",
+        ),
+    ] {
+        f.write(
+            "list.mb",
+            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+        );
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}
+
+#[test]
+fn list_pop_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-pop'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/pop.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "pop.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "pop.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn list_pop_rejects_read_only_and_borrowed_receivers() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("let frozen: List<u8> = []; frozen.pop();", "TE017"),
+        ("let handle := items.share(); handle.pop();", "TE017"),
+        ("var handle := items.borrow(); handle.pop();", "TE017"),
+        (
+            "let held := items.borrow(); items.pop(); held.len();",
+            "BE005",
+        ),
+        (
+            "var handle := items.share(); let held := handle.borrow(); handle.pop(); held.len();",
+            "BE005",
+        ),
+        ("let moved := items; items.pop();", "BE001"),
+        (
+            "var handle := items.share(); let moved := items; handle.pop();",
+            "BE005",
+        ),
+        (
+            "var handle := items.share(); let moved := items; handle.push(1);",
+            "BE005",
+        ),
+    ] {
+        f.write(
+            "list.mb",
+            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+        );
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}
+
+#[test]
+fn stored_list_share_updates_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-share-local'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/stored_share.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "stored-share.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "stored-share.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
+    let f = Fixture::new();
+    for (source, code) in [
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_01.mb"),
+            "BE005",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_02.mb"),
+            "BE005",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_03.mb"),
+            "BE005",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_04.mb"),
+            "BE005",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_05.mb"),
+            "BE005",
+        ),
+        (
+            r#"use alloc::List; fn reset(view: share List<u8>) { let alias := view; alias = []; } fn main() {}"#,
+            "TE004",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_06.mb"),
+            "BE005",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_07.mb"),
+            "TE017",
+        ),
+        (
+            r#"use alloc::List; fn main() { var items: List<u8> = []; let alias := items.share(); alias.push(1); }"#,
+            "TE017",
+        ),
+    ] {
+        f.write("list.mb", source);
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+
+    f.write(
+        "project.toml",
+        "[package]\nname='list-share-abi'\nentry='main::main'\n[export]\nadd='main::add'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn add(items: share List<u8>) { items.push(1); } fn main() {}",
+    );
+    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
+    assert!(
+        diagnostic.contains("external List ABI is not defined"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn borrowed_list_reads_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-borrows'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/borrowed_reads.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "borrow.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "borrow.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn list_borrow_conflicts_and_call_boundaries_are_checked() {
+    let f = Fixture::new();
+    for (body, code, message) in [
+        (
+            "let held := items.borrow(); items.push(1); held.len();",
+            "BE005",
+            "while it is borrowed",
+        ),
+        (
+            "let held := items.borrow(); held.get({ items.push(1); 0 });",
+            "BE005",
+            "while it is borrowed",
+        ),
+        (
+            "let held := items.borrow(); let moved := items; held.get(0);",
+            "BE005",
+            "while it is borrowed",
+        ),
+        ("inspect(items);", "TE017", "explicit .borrow()"),
+        (
+            "let fixed: List<u8> = []; fixed.share();",
+            "TE017",
+            "requires a mutable local owner",
+        ),
+        (
+            "let view: (borrow List<u8>)? = Some(items.borrow());",
+            "TE017",
+            "cannot be stored in Option",
+        ),
+        (
+            "let dangling := { var inner: List<u8> = []; inner.push(5); inner.borrow() }; dangling.len();",
+            "TE017",
+            "reference-valued block results",
+        ),
+    ] {
+        f.write("list.mb", &format!(
+            "use alloc::List; fn inspect(view: borrow List<u8>) {{ view.len(); }} fn main() {{ var items: List<u8> = []; {body} }}"
+        ));
+        let diagnostic = err(f.run(&["ownership", "list.mb"]), code);
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+
+    f.write(
+        "project.toml",
+        "[package]\nname='list-borrow-abi'\nentry='main::main'\n[export]\ninspect='main::inspect'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn inspect(view: borrow List<u8>) -> u32 { view.len() } fn main() {}",
+    );
+    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
+    assert!(
+        diagnostic.contains("external List ABI is not defined"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-get'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/get_after_growth.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "get.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "get.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn list_get_rejects_invalid_indices_and_moves_during_evaluation() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("let index: i32 = 0; items.get(index);", "TE002"),
+        ("items.get({ let moved := items; 0 });", "BE001"),
+    ] {
+        f.write(
+            "list.mb",
+            &format!("use alloc::List; fn main() {{ let items: List<u32> = []; {body} }}"),
+        );
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}
+
+#[test]
+fn list_push_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-push'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/push.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "lists.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "lists.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn list_push_rejects_invalid_destinations_and_elements() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("let items: List<u8> = []; items.push(1);", "TE017"),
+        ("var items: List<u8> = []; items.push(true);", "TE002"),
+        (
+            "var items: List<u32> = []; items.push({ let moved := items; 1 });",
+            "BE001",
+        ),
+    ] {
+        f.write("list.mb", &format!("fn main() {{ {body} }}"));
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}
+
+#[test]
+fn empty_lists_and_local_moves_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='empty-lists'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/collections/empty_and_moves.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "lists.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "lists.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+
+    let bytes = fs::read(f.0.join("lists.wasm")).unwrap();
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&bytes)
+        .find_map(|item| match item.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
+}
+
+#[test]
+fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
+    let f = Fixture::new();
+    for (source, code) in [
+        (
+            "use alloc::List; fn main() { let items: List<u8> = []; let moved := items; items.len(); }",
+            "BE001",
+        ),
+        (
+            "use alloc::List; fn main() { let items: List<borrow string> = []; }",
+            "TE017",
+        ),
+        ("use alloc::List; fn main() { let items: List<u8> = [true]; }", "TE002"),
+        (
+            "use alloc::List; fn main() { let items: List<u8> = []; items.share(); }",
+            "TE017",
+        ),
+        ("use alloc::List; fn main() -> List<u32> { [] }", "TE018"),
+    ] {
+        f.write("lists.mb", source);
+        err(f.run(&["ownership", "lists.mb"]), code);
+    }
+}
+
+#[test]
+fn list_iteration_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='list-iteration'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/ownership/list_iteration_and_temporary_owners.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "list-iteration.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "list-iteration.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
