@@ -135,7 +135,7 @@ fn enum_arrays_clean_active_tuple_and_nested_array_payloads() {
     let fixture = Fixture::new();
     assert_source_and_wasm_output(
         &fixture,
-        "type Text [ Rows(array<(string, u32), 2>), Single((string, u32)), Empty ] fn consume(values: array<Text, 2>, early: bool) -> u32 { if early { return 1; } 42 } fn main() -> u32 { let a := \"a\".concat(\"\"); let b := \"b\".concat(\"\"); let c := \"c\".concat(\"\"); let first: (string, u32) = (a, 20); let second: (string, u32) = (b, 22); let third: (string, u32) = (c, 7); let rows: array<(string, u32), 2> = [first, second]; let row_state: Text = Text::Rows(rows); let single_state: Text = Text::Single(third); let values: array<Text, 2> = [row_state, single_state]; consume(values, false) }",
+        include_str!("fixtures/tuple_nested_arrays/enum_array_owners.mb"),
         "enum-array-owning-tuples.wasm",
         b"Result: u32(42)\n",
         b"Result: i32(42)\n",

@@ -48,24 +48,9 @@ impl Drop for Fixture {
 #[test]
 fn temporary_owned_string_tuple_transfers_to_call_and_cleans_on_later_exit() {
     let fixture = Fixture::new();
-    fixture.source(
-        r#"
-        fn consume(pair: (string, string, u32)) -> i32 {
-            let (left, right, base) := pair;
-            if left.len() == 3 && right.len() == 3 { base as i32 + 6 } else { 0 }
-        }
-        fn postpone(pair: (string, u32), flag: bool) -> i32 { pair.1 as i32 }
-        fn main() -> i32 {
-            let left := "xy".concat("!");
-            let right := "ab".concat("?");
-            let result := consume((left, right, 36 as u32));
-            if result == 42 {
-                let text := "zz".concat("");
-                postpone((text, 1 as u32), { return result; false })
-            } else { 0 }
-        }
-        "#,
-    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/call_and_exit.mb"
+    ));
 
     let source = fixture.run(&["run"]);
     assert!(source.status.success(), "source failed: {source:?}");
@@ -98,21 +83,9 @@ fn nested_nominal_string_owning_tuple_temporaries_keep_the_existing_transport_ga
 #[test]
 fn nested_string_tuples_move_through_temporary_calls_and_destructure_in_source_and_wasm() {
     let fixture = Fixture::new();
-    fixture.source(
-        r#"
-        fn forward(pair: ((string, string), u32)) -> ((string, string), u32) { pair }
-        fn consume(pair: ((string, string), u32)) -> i32 {
-            let ((left, right), base) := pair;
-            if left.len() == 2 && right.len() == 2 { base as i32 + 4 } else { 0 }
-        }
-        fn main() -> i32 {
-            let left := "ab".concat("");
-            let right := "cd".concat("");
-            let inner := (left, right);
-            consume(forward((inner, 38 as u32)))
-        }
-        "#,
-    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/nested_forward.mb"
+    ));
 
     let source = fixture.run(&["run"]);
     assert!(source.status.success(), "source failed: {source:?}");
@@ -128,20 +101,9 @@ fn nested_string_tuples_move_through_temporary_calls_and_destructure_in_source_a
 #[test]
 fn string_owning_tuple_field_in_local_nominal_record_cleans_in_source_and_wasm() {
     let fixture = Fixture::new();
-    fixture.source(
-        r#"
-        type TextRecord { values: (string, string), count: u32 }
-        fn main() -> i32 {
-            let left := "ab".concat("");
-            let right := "cd".concat("");
-            let values := (left, right);
-            let record := TextRecord { values: values, count: 38 as u32 };
-            if record.values.0.len() == 2 && record.values.1.len() == 2 {
-                record.count as i32 + 4
-            } else { 0 }
-        }
-        "#,
-    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/record_cleanup.mb"
+    ));
 
     let source = fixture.run(&["run"]);
     assert!(source.status.success(), "source failed: {source:?}");
@@ -157,36 +119,9 @@ fn string_owning_tuple_field_in_local_nominal_record_cleans_in_source_and_wasm()
 #[test]
 fn string_owning_tuple_enum_payload_moves_and_cleans_on_normal_and_early_returns() {
     let fixture = Fixture::new();
-    fixture.source(
-        r#"
-        type TextState [ Texts((string, string), u32), Empty ]
-        fn package(pair: (string, string), count: u32) -> TextState {
-            TextState::Texts(pair, count)
-        }
-        fn consume(state: TextState) -> u32 {
-            match state {
-                TextState::Texts(pair, count) => {
-                    let (left, right) := pair;
-                    left.len() + right.len() + count
-                },
-                TextState::Empty => 0,
-            }
-        }
-        fn exit_early(state: TextState, flag: bool) -> u32 {
-            if flag { return 1; }
-            consume(state)
-        }
-        fn main() -> i32 {
-            let left := "ab".concat("");
-            let right := "cd".concat("");
-            let early := exit_early(package((left, right), 90 as u32), true);
-            let first := "ab".concat("");
-            let second := "cd".concat("");
-            let normal := package((first, second), 40 as u32);
-            early as i32 + consume(normal) as i32
-        }
-        "#,
-    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/enum_cleanup.mb"
+    ));
 
     let source = fixture.run(&["run"]);
     assert!(source.status.success(), "source failed: {source:?}");
