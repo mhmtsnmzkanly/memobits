@@ -1,3 +1,4 @@
+mod artifacts;
 mod compiler;
 mod component;
 mod diagnostics;
@@ -10,14 +11,7 @@ mod testing;
 use diagnostics::diagnostic;
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
-use std::{
-    ffi::OsString,
-    fs::{self, OpenOptions},
-    io::Write as IoWrite,
-    path::{Path, PathBuf},
-    process::ExitCode,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{ffi::OsString, process::ExitCode};
 
 const HELP: &str = "Memobits project tools\n\nUsage: mb project [--project PATH]\n       mb syntax FILE\n       mb analyze FILE\n       mb ownership FILE\n       mb resolve [--project PATH] [--lib]\n       mb analyze-project [--project PATH] [--lib]\n       mb ownership-project [--project PATH] [--lib]\n       mb build [--project PATH] [--lib] [--component] [--output PATH]\n       mb check [--project PATH] [--lib]\n       mb build --tests [--project PATH] [--output PATH]\n       mb check --tests [--project PATH]\n       mb run [--project PATH] [--fuel N | --no-fuel-limit]\n       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb fmt [--check] [--project PATH | FILE...]\n       mb --help\n\nCommands:\n  syntax FILE      Parse one source file (no semantic checking)\n  analyze FILE     Check standalone types and loop control (no ownership)\n  ownership FILE   Check supported typed IR moves and loans\n  analyze-project  Check types across reachable local modules (no ownership)\n  ownership-project Check supported typed IR moves and loans across modules\n  build            Compile the selected target to WebAssembly\n  check            Run every build stage without writing an artifact\n  run              Run the application entry or a Wasm artifact\n  test             Run the project's `test fn` items (or those in a test artifact)\n  fmt              Format source modules in place to the canonical style (see docs/design/formatting.md)\n  project          Display the manifest and sorted source-module inventory\n  resolve          Resolve reachable local modules and names from the target root\n\nOptions:\n  --project PATH   Select a manifest file (default: ./project.toml)\n  --check          fmt: list files that would change and exit 1 without writing\n  --lib            Resolve library exports instead of the application entry\n  --component      Build a supported application or library component\n  --tests          Build or check the test artifact (every `test fn`) instead of the app or library\n  FILTER           Run only tests whose qualified name (module::name) contains FILTER\n  --output PATH    Write the Wasm artifact at PATH\n  --entry NAME     Select an export in a Wasm artifact (default: main)\n  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)\n  --no-fuel-limit  Run without an execution fuel limit\n  -h, --help       Show this help\n\nBuild defaults to target/memobits/app.wasm or target/memobits/library.wasm beside the selected manifest. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, exactly `(i32?)?`, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support owned scalar parameters and scalar, Unit, primitive option, or exact root Error outcome results. The CLI host profile supports one typed source-declared Wasm import, memobits:console.write_i32(i32) -> unit; other external signatures are unsupported. Run compiles source and artifacts through the same WebAssembly runtime with a fuel budget and prints results without using them as the process exit code. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check runs the same stages as build (resolve, types, lowering, IR validation, Wasm layout gates) and reports the same diagnostics, but writes no artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/memobits/tests.wasm) and `mb test FILE.wasm` runs it with the same report.\n";
 
@@ -28,8 +22,6 @@ fn help() -> String {
         .replace("  test             Run", "  exec             Run a core Wasm artifact using Wasmtime\n  test             Run");
     help
 }
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 fn host_capabilities(project: Option<&Project>) -> Vec<HostCapability> {
     project
@@ -45,64 +37,6 @@ fn host_capabilities(project: Option<&Project>) -> Vec<HostCapability> {
 
 fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
-}
-
-fn default_build_output(project: &Project, library: bool) -> PathBuf {
-    project
-        .manifest_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("target")
-        .join("memobits")
-        .join(if library { "library.wasm" } else { "app.wasm" })
-}
-
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)
-        .map_err(|error| diagnostic(1, format!("{}: {error}", parent.display())))?;
-    let mut temp_path = None;
-    let mut temp_file = None;
-    for _ in 0..16 {
-        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(
-            ".memobits-build-{}-{sequence}.tmp",
-            std::process::id()
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                temp_path = Some(candidate);
-                temp_file = Some(file);
-                break;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(diagnostic(1, format!("{}: {error}", candidate.display()))),
-        }
-    }
-    let Some(temp_path) = temp_path else {
-        return Err(diagnostic(1, "could not allocate a temporary build output"));
-    };
-    let mut temp_file = temp_file.expect("temporary file path and handle are paired");
-    if let Err(error) = temp_file
-        .write_all(bytes)
-        .and_then(|()| temp_file.sync_all())
-    {
-        let _ = fs::remove_file(&temp_path);
-        return Err(diagnostic(1, format!("{}: {error}", temp_path.display())));
-    }
-    drop(temp_file);
-    if let Err(error) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(diagnostic(1, format!("{}: {error}", path.display())));
-    }
-    Ok(())
 }
 
 /// The `--fuel N` and `--no-fuel-limit` options shared by both run forms.

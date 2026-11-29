@@ -1,3 +1,4 @@
+use super::artifacts::read_text;
 use super::diagnostics::diagnostic;
 use super::help;
 use memobits_diagnostics::{render, SourceFile, SourceId};
@@ -23,8 +24,7 @@ pub(super) fn source_command(
         ));
     }
     let path = PathBuf::from(path);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| diagnostic(1, format!("{}: {e}", path.display())))?;
+    let text = read_text(&path, path.display())?;
     let mut parsed = memobits_syntax::parse(SourceId(0), &text);
     {
         let name = path.display().to_string();

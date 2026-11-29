@@ -1,10 +1,11 @@
+use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{diagnostic, project_error, runtime_error};
 use super::{help, host_capabilities, plural, FuelArgs};
 use memobits_diagnostics::write_location;
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
-use std::{ffi::OsString, fmt::Write, fs, path::PathBuf};
+use std::{ffi::OsString, fmt::Write, path::PathBuf};
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
 /// each in a fresh instance. Returns the report and whether all tests passed.
@@ -134,8 +135,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> Result<(String, bool), S
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
         let capabilities = host_capabilities(project.as_ref());
-        let bytes =
-            fs::read(&wasm_path).map_err(|error| diagnostic(1, format!("{wasm_path}: {error}")))?;
+        let bytes = read_bytes(&wasm_path)?;
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
     let project = Project::load(".", selected.as_deref()).map_err(project_error)?;

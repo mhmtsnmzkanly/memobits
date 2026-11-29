@@ -1,3 +1,4 @@
+use super::artifacts::{read_text, write_text};
 use super::diagnostics::{diagnostic, project_error};
 use super::help;
 use memobits_diagnostics::{render_with, SourceFile, SourceId};
@@ -5,7 +6,6 @@ use memobits_project::Project;
 use std::{
     ffi::OsString,
     fmt::Write,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -105,12 +105,10 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
     let (mut changed, mut unchanged) = (0usize, 0usize);
     for (index, path) in files.iter().enumerate() {
         let name = display_path(path);
-        let text = match fs::read_to_string(path) {
+        let text = match read_text(path, &name) {
             Ok(text) => text,
             Err(error) => {
-                outcome
-                    .stderr
-                    .push_str(&diagnostic(1, format!("{name}: {error}")));
+                outcome.stderr.push_str(&error);
                 outcome.ok = false;
                 continue;
             }
@@ -127,10 +125,8 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> Result<FmtOutcome, String
                         "would reformat {name} (-{removed} +{added} lines)"
                     );
                     outcome.ok = false;
-                } else if let Err(error) = fs::write(path, &formatted) {
-                    outcome
-                        .stderr
-                        .push_str(&diagnostic(1, format!("{name}: {error}")));
+                } else if let Err(error) = write_text(path, &name, &formatted) {
+                    outcome.stderr.push_str(&error);
                     outcome.ok = false;
                 } else {
                     let _ = writeln!(

@@ -1,10 +1,11 @@
+use super::artifacts::{default_build_output, default_test_output, write_atomically};
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
 };
 use super::diagnostics::{
     diagnostic, print_warnings, project_error, render_in, render_source_diagnostics,
 };
-use super::{component, default_build_output, help, plural, write_atomically};
+use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, Project};
 use memobits_resolve::{resolve, Target};
@@ -113,8 +114,7 @@ pub(super) fn project_command(
                 bytes.len()
             ));
         }
-        let output_path = output
-            .unwrap_or_else(|| default_build_output(&project, false).with_file_name("tests.wasm"));
+        let output_path = output.unwrap_or_else(|| default_test_output(&project));
         write_atomically(&output_path, &bytes)?;
         return Ok(format!(
             "Built {}: {}, {} bytes\n",
@@ -209,18 +209,9 @@ pub(super) fn project_command(
                     bytes.len()
                 ));
             }
-            let output_path = output.clone().unwrap_or_else(|| {
-                let path = default_build_output(&project, library);
-                if component_output {
-                    path.with_file_name(if library {
-                        "library-component.wasm"
-                    } else {
-                        "component.wasm"
-                    })
-                } else {
-                    path
-                }
-            });
+            let output_path = output
+                .clone()
+                .unwrap_or_else(|| default_build_output(&project, library, component_output));
             write_atomically(&output_path, &bytes)?;
             return Ok(format!(
                 "Built {}: {} export(s), {} bytes\n",

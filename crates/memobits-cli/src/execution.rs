@@ -1,3 +1,4 @@
+use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{
     diagnostic, print_warnings, project_error, render_source_diagnostics, runtime_error,
@@ -6,7 +7,7 @@ use super::{help, host_capabilities, FuelArgs};
 use memobits_ir::{Primitive, Type};
 use memobits_project::Project;
 use memobits_resolve::{resolve, Target};
-use std::{ffi::OsString, fs, path::PathBuf};
+use std::{ffi::OsString, path::PathBuf};
 
 fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> String {
     use memobits_runtime::RunValue;
@@ -125,8 +126,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> Result<String
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
         let capabilities = host_capabilities(project.as_ref());
-        let bytes = fs::read(&wasm_path)
-            .map_err(|error| diagnostic(1, format!("{}: {error}", wasm_path.display())))?;
+        let bytes = read_bytes(&wasm_path)?;
         #[cfg(feature = "wasmtime")]
         let result = if exec {
             memobits_runtime::exec_with_capabilities(&bytes, &entry, &run_options, &capabilities)
