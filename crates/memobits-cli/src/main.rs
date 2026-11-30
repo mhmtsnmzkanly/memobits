@@ -44,14 +44,20 @@ fn plural(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
-fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
+fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandOutcome> {
     let mut args = args.into_iter();
     let command = args
         .next()
         .ok_or_else(|| CliError::usage("expected a command; use mb --help"))?;
     if is_help(&command) {
         ensure_help_end(args.next().is_some())?;
-        return Ok(help());
+        return Ok(CommandOutcome::success(help()));
+    }
+    if command == "fmt" {
+        return formatting::fmt_command(args.collect());
+    }
+    if command == "test" {
+        return testing::test_command(args.collect());
     }
     if command == "run" {
         return execution::run_command(args.collect(), false);
@@ -70,19 +76,6 @@ fn run(args: impl IntoIterator<Item = OsString>) -> CliResult<String> {
     project_commands::project_command(command, args)
 }
 
-fn dispatch(arguments: impl IntoIterator<Item = OsString>) -> CliResult<CommandOutcome> {
-    let mut arguments = arguments.into_iter().peekable();
-    if arguments.peek().is_some_and(|command| command == "fmt") {
-        arguments.next();
-        return formatting::fmt_command(arguments.collect());
-    }
-    if arguments.peek().is_some_and(|command| command == "test") {
-        arguments.next();
-        return testing::test_command(arguments.collect());
-    }
-    run(arguments).map(CommandOutcome::success)
-}
-
 fn main() -> ExitCode {
     let outcome = CommandOutcome::from_result(dispatch(std::env::args_os().skip(1)));
     print!("{}", outcome.stdout);
@@ -90,4 +83,71 @@ fn main() -> ExitCode {
         eprint!("{error}");
     }
     outcome.exit_code()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(args: &[&str]) -> CommandOutcome {
+        CommandOutcome::from_result(dispatch(args.iter().copied().map(OsString::from)))
+    }
+
+    #[test]
+    fn command_help_uses_the_common_success_outcome() {
+        let commands = [
+            "fmt",
+            "test",
+            "run",
+            "syntax",
+            "analyze",
+            "ownership",
+            "project",
+            "resolve",
+            "analyze-project",
+            "ownership-project",
+            "build",
+            "check",
+        ];
+        let expected = CommandOutcome::success(help());
+        assert_eq!(command(&["--help"]), expected);
+        for name in commands {
+            assert_eq!(command(&[name, "--help"]), expected, "{name}");
+        }
+        #[cfg(feature = "wasmtime")]
+        assert_eq!(command(&["exec", "--help"]), expected);
+    }
+
+    #[test]
+    fn dispatch_errors_keep_empty_stdout_and_failure_status() {
+        for args in [
+            &[][..],
+            &["unknown"][..],
+            &["--help", "extra"][..],
+            &["syntax"][..],
+            &["build", "--tests", "--lib"][..],
+            &["fmt", "--project"][..],
+            &["test", "one", "two"][..],
+        ] {
+            let outcome = command(args);
+            assert!(outcome.stdout.is_empty(), "{args:?}");
+            assert_eq!(outcome.errors.len(), 1, "{args:?}");
+            assert!(matches!(&outcome.errors[0], CliError::Usage(_)));
+            assert_eq!(outcome.exit_code(), ExitCode::FAILURE, "{args:?}");
+        }
+    }
+
+    #[cfg(not(feature = "wasmtime"))]
+    #[test]
+    fn exec_without_feature_remains_a_usage_error() {
+        let outcome = command(&["exec", "--help"]);
+        assert_eq!(
+            outcome.errors,
+            vec![CliError::usage(
+                "exec is unavailable: CLI was built without the wasmtime feature"
+            )]
+        );
+        assert!(outcome.stdout.is_empty());
+        assert_eq!(outcome.exit_code(), ExitCode::FAILURE);
+    }
 }

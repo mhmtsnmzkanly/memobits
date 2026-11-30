@@ -3,6 +3,7 @@ use super::artifacts::read_bytes;
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{print_warnings, project_error, runtime_error, source_error};
 use super::errors::{CliError, CliResult};
+use super::outcome::CommandOutcome;
 use super::{help, host_capabilities};
 use memobits_ir::{Primitive, Type};
 use memobits_project::Project;
@@ -57,10 +58,10 @@ fn display_run_value(value: memobits_runtime::RunValue, ty: Option<&Type>) -> St
     }
 }
 
-pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<String> {
+pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<CommandOutcome> {
     if arguments.first().is_some_and(|arg| is_help(arg)) {
         ensure_help_end(arguments.len() != 1)?;
-        return Ok(help());
+        return Ok(CommandOutcome::success(help()));
     }
     if arguments
         .first()
@@ -75,7 +76,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
         while let Some(arg) = args.next() {
             if is_help(&arg) {
                 ensure_help_end(args.next().is_some())?;
-                return Ok(help());
+                return Ok(CommandOutcome::success(help()));
             }
             if fuel.take(&arg, &mut args)? {
                 continue;
@@ -115,7 +116,8 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
         let result =
             memobits_runtime::run_with_capabilities(&bytes, &entry, &run_options, &capabilities);
         let value = result.map_err(runtime_error)?;
-        return Ok(format!("Result: {}\n", display_run_value(value, None)));
+        let output = format!("Result: {}\n", display_run_value(value, None));
+        return Ok(CommandOutcome::success(output));
     }
 
     if exec {
@@ -127,7 +129,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok(help());
+            return Ok(CommandOutcome::success(help()));
         }
         if fuel.take(&arg, &mut args)? {
             continue;
@@ -161,8 +163,9 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Str
     let value =
         memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)
             .map_err(runtime_error)?;
-    Ok(format!(
+    let output = format!(
         "Result: {}\n",
-        display_run_value(value, Some(result_type))
+        display_run_value(value, Some(result_type);
+    Ok(CommandOutcome::success(output))
     ))
 }

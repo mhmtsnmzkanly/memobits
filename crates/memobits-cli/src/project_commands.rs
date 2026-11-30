@@ -5,6 +5,7 @@ use super::compiler::{
 };
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
+use super::outcome::CommandOutcome;
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
 use memobits_project::{DependencyKind, Project};
@@ -14,7 +15,7 @@ use std::{ffi::OsString, fmt::Write, path::PathBuf};
 pub(super) fn project_command(
     command: OsString,
     mut args: impl Iterator<Item = OsString>,
-) -> CliResult<String> {
+) -> CliResult<CommandOutcome> {
     if command != "project"
         && command != "resolve"
         && command != "analyze-project"
@@ -35,7 +36,7 @@ pub(super) fn project_command(
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok(help());
+            return Ok(CommandOutcome::success(help()));
         }
         if arg == "--lib"
             && (command == "resolve"
@@ -81,20 +82,22 @@ pub(super) fn project_command(
     if tests {
         let (bytes, count) = compile_tests(&project)?;
         if command == "check" {
-            return Ok(format!(
+            let output = format!(
                 "Check passed: {}, {} bytes of Wasm validated; no artifact written\n",
                 plural(count, "test"),
                 bytes.len()
-            ));
+            );
+            return Ok(CommandOutcome::success(output));
         }
         let output_path = output.unwrap_or_else(|| default_test_output(&project));
         write_atomically(&output_path, &bytes)?;
-        return Ok(format!(
+        let output = format!(
             "Built {}: {}, {} bytes\n",
             output_path.display(),
             plural(count, "test"),
             bytes.len()
-        ));
+        );
+        return Ok(CommandOutcome::success(output));
     }
     if command == "resolve"
         || command == "analyze-project"
@@ -170,22 +173,24 @@ pub(super) fn project_command(
                 compile_tests(&project)?;
             }
             if command == "check" {
-                return Ok(format!(
+                let output = format!(
                     "Check passed: {} export(s), {} bytes of Wasm validated; no artifact written\n",
                     exports.len(),
                     bytes.len()
-                ));
+                );
+                return Ok(CommandOutcome::success(output));
             }
             let output_path = output
                 .clone()
                 .unwrap_or_else(|| default_build_output(&project, library, component_output));
             write_atomically(&output_path, &bytes)?;
-            return Ok(format!(
+            let output = format!(
                 "Built {}: {} export(s), {} bytes\n",
                 output_path.display(),
                 export_count,
                 bytes.len()
-            ));
+            );
+            return Ok(CommandOutcome::success(output));
         }
         if !result.diagnostics.is_empty() {
             return Err(source_error(result.diagnostics.clone(), &result));
@@ -196,10 +201,12 @@ pub(super) fn project_command(
             "application entry"
         };
         if command == "analyze-project" {
-            return Ok(format!("Project analysis passed: {target_name} ({} reachable modules; ownership not checked)\n", result.modules.len()));
+            let output = format!("Project analysis passed: {target_name} ({} reachable modules; ownership not checked)\n", result.modules.len());
+            return Ok(CommandOutcome::success(output));
         }
         if command == "ownership-project" {
-            return Ok(format!("Ownership project check passed: {target_name} ({} reachable modules; supported moves, loans and aggregate access checked; complete language safety not established)\n", result.modules.len()));
+            let output = format!("Ownership project check passed: {target_name} ({} reachable modules; supported moves, loans and aggregate access checked; complete language safety not established)\n", result.modules.len());
+            return Ok(CommandOutcome::success(output));
         }
         let mut output = format!(
             "Resolved {target_name}: {} reachable module(s) (names checked; further semantics, types, and ownership not checked)\n",
@@ -212,7 +219,7 @@ pub(super) fn project_command(
                 .unwrap_or(&module.path);
             let _ = writeln!(output, "  {name} -> {}", relative.display());
         }
-        return Ok(output);
+        return Ok(CommandOutcome::success(output));
     }
     let manifest = &project.manifest;
     let mut output = format!(
@@ -275,7 +282,7 @@ pub(super) fn project_command(
             .unwrap_or(&module.path);
         let _ = writeln!(output, "  {} -> {}", module.name, relative.display());
     }
-    Ok(output)
+    Ok(CommandOutcome::success(output))
 }
 
 #[cfg(test)]

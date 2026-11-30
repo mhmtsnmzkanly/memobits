@@ -1,6 +1,7 @@
 use super::args::{ensure_help_end, is_help};
 use super::artifacts::read_text;
 use super::errors::{CliError, CliResult};
+use super::outcome::CommandOutcome;
 use super::help;
 use memobits_diagnostics::{render, Diagnostic, SourceFile, SourceId};
 use std::{ffi::OsString, path::PathBuf};
@@ -12,13 +13,13 @@ fn source_error(diagnostics: Vec<Diagnostic>, source: SourceFile<'_>) -> CliErro
 pub(super) fn source_command(
     command: OsString,
     mut args: impl Iterator<Item = OsString>,
-) -> CliResult<String> {
+) -> CliResult<CommandOutcome> {
     let path = args
         .next()
         .ok_or_else(|| CliError::usage("source command requires a source file"))?;
     if is_help(&path) {
         ensure_help_end(args.next().is_some())?;
-        return Ok(help());
+        return Ok(CommandOutcome::success(help()));
     }
     if args.next().is_some() {
         return Err(CliError::usage(
@@ -63,19 +64,22 @@ pub(super) fn source_command(
         if !diagnostics.is_empty() {
             return Err(source_error(diagnostics, source));
         }
-        return Ok(format!(
+        let output = format!(
             "Ownership check passed: {} (supported moves, loans and aggregate access checked)\n",
             path.display()
-        ));
+        );
+        return Ok(CommandOutcome::success(output));
     }
     if command == "analyze" {
-        return Ok(format!("Analysis passed: {} (standalone types and loop control checked; ownership not checked)\n", path.display()));
+        let output = format!("Analysis passed: {} (standalone types and loop control checked; ownership not checked)\n", path.display());
+        return Ok(CommandOutcome::success(output));
     }
-    Ok(format!(
+    let output = format!(
         "Syntax valid: {} ({} declarations; semantics not checked)\n",
         path.display(),
         parsed.module.items.len()
-    ))
+    );
+    Ok(CommandOutcome::success(output))
 }
 
 #[cfg(test)]
