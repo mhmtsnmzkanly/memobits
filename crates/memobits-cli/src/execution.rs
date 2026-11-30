@@ -165,7 +165,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
             .map_err(runtime_error)?;
     let output = format!(
         "Result: {}\n",
-        display_run_value(value, Some(result_type);
+        display_run_value(value, Some(result_type))
+    );
     Ok(CommandOutcome::success(output))
-    ))
 }

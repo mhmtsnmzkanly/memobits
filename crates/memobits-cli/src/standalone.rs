@@ -1,8 +1,8 @@
 use super::args::{ensure_help_end, is_help};
 use super::artifacts::read_text;
 use super::errors::{CliError, CliResult};
-use super::outcome::CommandOutcome;
 use super::help;
+use super::outcome::CommandOutcome;
 use memobits_diagnostics::{render, Diagnostic, SourceFile, SourceId};
 use std::{ffi::OsString, path::PathBuf};
 
