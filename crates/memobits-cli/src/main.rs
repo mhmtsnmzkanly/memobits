@@ -78,8 +78,7 @@ fn dispatch(arguments: impl IntoIterator<Item = OsString>) -> CliResult<CommandO
     }
     if arguments.peek().is_some_and(|command| command == "test") {
         arguments.next();
-        return testing::test_command(arguments.collect())
-            .map(|(report, passed)| CommandOutcome::report(report, passed));
+        return testing::test_command(arguments.collect());
     }
     run(arguments).map(CommandOutcome::success)
 }

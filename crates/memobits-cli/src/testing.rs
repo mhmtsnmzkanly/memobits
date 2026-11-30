@@ -3,6 +3,7 @@ use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
+use super::outcome::CommandOutcome;
 use super::{help, host_capabilities, plural};
 use memobits_diagnostics::write_location;
 use memobits_project::Project;
@@ -10,13 +11,13 @@ use memobits_runtime::HostCapability;
 use std::{ffi::OsString, fmt::Write};
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
-/// each in a fresh instance. Returns the report and whether all tests passed.
+/// each in a fresh instance. Returns the report and its success status.
 fn run_test_artifact(
     bytes: &[u8],
     filter: Option<&str>,
     options: &memobits_runtime::RunOptions,
     capabilities: &[HostCapability],
-) -> CliResult<(String, bool)> {
+) -> CliResult<CommandOutcome> {
     let mut tests: Vec<(String, String)> = memobits_runtime::exported_functions(bytes)
         .map_err(runtime_error)?
         .into_iter()
@@ -75,12 +76,12 @@ fn run_test_artifact(
         tests.len() - failed,
         total - tests.len()
     );
-    Ok((report, failed == 0))
+    Ok(CommandOutcome::report(report, failed == 0))
 }
 
-/// `mb test`: returns the stdout report and whether the command succeeded.
+/// `mb test`: returns the command outcome, including unsuccessful test reports.
 /// Compile and usage errors are returned as `Err` (stderr, exit status 1).
-pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<(String, bool)> {
+pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome> {
     let mut selected = None;
     let mut fuel = FuelArgs::default();
     let mut positional: Vec<String> = Vec::new();
@@ -88,7 +89,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<(String, bool)
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok((help(), true));
+            return Ok(CommandOutcome::success(help()));
         }
         if fuel.take(&arg, &mut args)? {
             continue;
