@@ -163,9 +163,6 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
     let value =
         memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)
             .map_err(runtime_error)?;
-    let output = format!(
-        "Result: {}\n",
-        display_run_value(value, Some(result_type))
-    );
+    let output = format!("Result: {}\n", display_run_value(value, Some(result_type)));
     Ok(CommandOutcome::success(output))
 }
