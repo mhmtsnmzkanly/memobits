@@ -197,3 +197,11 @@ This preparation branch depends on WP-05.3d. Static source comparison is complet
 F1 followups, F2 payloads and G7 patterns had identical source/artifact result and rejection helpers. The opt-in tests/common/app.rs module now owns these helpers and the small-stack app fixture setup. The original package names, temporary directory prefixes, manifest bytes, source paths, subprocess arguments, diagnostic assertions and source/Wasm output comparison remain unchanged. All 45 test declarations and their bodies remain, except for the fixture constructor calls. Memory-cap manipulation and stress programs remain local. No production code or dependencies changed.
 
 This preparation branch depends on WP-05.3e. Static source comparison is complete; Rust formatting, compilation and runtime tests require CI. Next: inspect remaining specialized and timeout-aware fixtures, preserving process termination and output semantics.
+
+## WP-05.3g — bounded subprocess helpers
+
+WP-05.3c integrated Full CI 46873513488 completed successfully. PR #6 (WP-05.3d) was merged into the preparation branch, not main, at 031e410; integrated Full CI for that checkpoint remains required.
+
+The D1 nested generics and D2 owned struct transport tests now share tests/common/timeout.rs. Both retain their 60-second wall-clock limit, original polling intervals (20 ms and 50 ms), command arguments, timeout messages and assertions. The helper captures stdout and stderr concurrently to avoid pipe-buffer backpressure causing false timeouts and kills and reaps the direct child on timeout. D1 retains strict UTF-8 conversion, while D2 retains byte output. All 12 existing test declarations remain. Added timeout_helpers.rs with two regression cases (large stdout/stderr and termination on deadline) and a subprocess-only harness entry. No production code or dependencies changed. The helper bounds the direct child, not arbitrary descendant processes.
+
+The branch depends on WP-05.3f; static review complete, formatting and runtime validation pending. Next: inspect remaining non-timeout integration fixture variants, including D2 tuple acceptance and allocator suites.
