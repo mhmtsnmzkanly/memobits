@@ -48,8 +48,10 @@ fn drains_large_stdout_and_stderr_without_blocking() {
         "large output child timed out",
     );
     assert!(output.status.success());
-    assert!(output.stdout.iter().filter(|&&byte| byte == b'x').count() >= OUTPUT_BYTES);
-    assert!(output.stderr.iter().filter(|&&byte| byte == b'y').count() >= OUTPUT_BYTES);
+    let stdout_count = output.stdout.iter().filter(|&&byte| byte == b'x').count();
+    let stderr_count = output.stderr.iter().filter(|&&byte| byte == b'y').count();
+    assert!(stdout_count >= OUTPUT_BYTES);
+    assert!(stderr_count >= OUTPUT_BYTES);
 }
 
 #[test]
