@@ -1,0 +1,19 @@
+type State [ Start, Running(i32), Done(i32) ]
+fn step(s: State) -> State {
+match s {
+State::Start => State::Running(1),
+State::Running(n) => if n >= 4 { State::Done(n * n) } else { State::Running(n + 1) },
+State::Done(n) => State::Done(n),
+}
+}
+fn result(s: State) -> i32 { match s { State::Done(n) => n, _ => -1 } }
+fn main() -> i32 {
+var s := State::Start;
+var steps := 0;
+loop {
+s = step(s);
+steps += 1;
+if steps == 5 { break; }
+}
+result(s) * 10 + steps
+}

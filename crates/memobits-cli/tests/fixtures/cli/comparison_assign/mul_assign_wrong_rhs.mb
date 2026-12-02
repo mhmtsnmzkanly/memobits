@@ -1,0 +1,1 @@
+use core::ops::MulAssign; type Counter { value: u32 } extend Counter of MulAssign { type Rhs = u32; fn mul_assign(share self, rhs: u32) { self.value *= rhs; } } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: MulAssign { var value := initial; value *= rhs; value } fn main() -> u32 { let result := scale(Counter { value: 7 }, true); result.value }

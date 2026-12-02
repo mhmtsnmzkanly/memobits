@@ -1,0 +1,1 @@
+use core::ops::BitAndAssign; type Bits { value: u32 } type Mask { value: u32 } fn main() -> u32 { var bits := Bits { value: 3 }; bits &= Mask { value: 1 }; bits.value }

@@ -1,0 +1,38 @@
+interface Score { fn score(borrow self) -> i32; }
+interface Weight { fn weight(borrow self) -> i32; }
+interface Tag { fn tag(borrow self) -> i32; }
+type Cat { n: i32 }
+type Dog { n: i32 }
+extend Cat of Score { fn score(borrow self) -> i32 { self.n } }
+extend Cat of Weight { fn weight(borrow self) -> i32 { self.n * 10 } }
+extend Dog of Score { fn score(borrow self) -> i32 { self.n + 100 } }
+extend Dog of Tag { fn tag(borrow self) -> i32 { 1000 } }
+extend Cat of Tag { fn tag(borrow self) -> i32 { 2000 } }
+
+// Two type parameters, one const parameter, three bounds on two parameters.
+fn mix<T, U, const N: u32>(a: T, items: borrow array<U, N>, k: i32) -> i32
+    where T: Score + Weight, U: Tag {
+    a.score() of Score + a.weight() of Weight + items[0].borrow().tag() of Tag + k
+}
+// Forwarding keeps each bound's evidence.
+fn relay<A, B, const N: u32>(a: A, items: borrow array<B, N>) -> i32
+    where A: Score + Weight, B: Tag {
+    mix(a, items, 1)
+}
+// The same concrete type under two parameters selects each bound separately.
+fn both<T, U>(x: T, y: U) -> i32 where T: Score, U: Score + Tag {
+    x.score() of Score + y.score() of Score + y.tag() of Tag
+}
+fn main() -> i32 {
+    let dogs: array<Dog, 2> = [Dog { n: 1 }, Dog { n: 2 }];
+    let cats: array<Cat, 1> = [Cat { n: 3 }];
+    let one := relay(Cat { n: 4 }, dogs.borrow());
+    let two := relay(Cat { n: 5 }, cats.borrow());
+    let three := both(Cat { n: 1 }, Dog { n: 2 });
+    one + two + three
+}
+test fn mix_selects_each_bound() {
+    let dogs: array<Dog, 2> = [Dog { n: 1 }, Dog { n: 2 }];
+    assert(mix(Cat { n: 4 }, dogs.borrow(), 0) == 4 + 40 + 1000);
+    assert(both(Cat { n: 1 }, Cat { n: 1 }) == 1 + 1 + 2000);
+}

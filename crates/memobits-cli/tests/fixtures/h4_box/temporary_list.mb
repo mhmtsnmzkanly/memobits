@@ -1,0 +1,6 @@
+use alloc::Box;
+use alloc::List;
+fn make() -> Box<List<i32>> { Box([1]) }
+fn main() {
+    let n := make().len();
+}

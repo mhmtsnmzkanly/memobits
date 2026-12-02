@@ -1,0 +1,1 @@
+use self::main::Key; pub fn marker() {} extend Key of core::ops::PartialOrd { type Rhs = Key; fn lt(borrow self, rhs: Key) -> bool { true } fn le(borrow self, rhs: Key) -> bool { true } fn gt(borrow self, rhs: Key) -> bool { true } fn ge(borrow self, rhs: Key) -> bool { true } }

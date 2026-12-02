@@ -1,0 +1,16 @@
+
+        fn main() -> i32 {
+            let () := ();
+            let first := "a".concat("");
+            let last := "bc".concat("");
+            let nested := ((40, true), first, last);
+            let ((number, enabled), _, final_text) := nested;
+
+            let discard_left := "left".concat("");
+            let discard_right := "right".concat("");
+            let discard := ((1, false), discard_left, discard_right);
+            let ((_, _), _, _) := discard;
+
+            if enabled { number + final_text.len() as i32 } else { 0 }
+        }
+        

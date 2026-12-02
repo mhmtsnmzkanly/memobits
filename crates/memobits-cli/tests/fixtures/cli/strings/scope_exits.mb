@@ -1,0 +1,16 @@
+
+        fn choose(outer: string, early: bool) -> string {
+            var step := 0;
+            loop {
+                let outer := "é";
+                if early { return outer; }
+                step += 1;
+                if step == 1 { continue; }
+                break;
+            }
+            { let moved := outer; moved }
+        }
+        fn main() -> u32 ! Error {
+            Ok(choose("outer", true).len() + choose("outer", false).len())
+        }
+    

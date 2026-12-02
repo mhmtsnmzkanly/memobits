@@ -1,0 +1,33 @@
+
+        use alloc::List; fn rebuild(old: borrow List<u32>) -> List<u32> {
+            var result: List<u32> = [];
+            result.push(0);
+            let previous := match old.get(0) { Some(value) => value, None => 0 };
+            result.push(previous + old.len());
+            result
+        }
+        fn consume(items: List<u32>) -> u32 { items.len() }
+        fn pass(items: List<u32>) -> List<u32> { items }
+        fn check(move_old: bool) -> bool {
+            var items: List<u32> = [];
+            items.push(40);
+            items = rebuild(items.borrow());
+            items = items;
+            items = pass(items);
+            let old_ok := match items.get(1) { Some(value) => value == 41, None => false };
+            var next: List<u32> = [];
+            next.push(99);
+            if move_old { consume(items); }
+            items = next;
+            let moved_ok := match items.get(0) { Some(value) => value == 99, None => false };
+            items = [];
+            old_ok && moved_ok && items.len() == 0
+        }
+        fn early() -> bool {
+            var items: List<u8> = [];
+            items.push(255);
+            items = { return items.len() == 1; [] };
+            false
+        }
+        fn main() -> bool ! Error { Ok(check(false) && check(true) && early()) }
+    

@@ -1,0 +1,5 @@
+fn main() {
+                let text := "a".concat("b");
+                let label := Label { text: text };
+                let Label { text: field } := label;
+            }

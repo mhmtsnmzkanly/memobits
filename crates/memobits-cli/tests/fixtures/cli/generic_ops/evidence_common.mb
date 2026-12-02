@@ -1,0 +1,1 @@
+use model; pub fn combine<T>(right: T::Rhs, left: T) -> T::Output where T: core::ops::Add { left + right }

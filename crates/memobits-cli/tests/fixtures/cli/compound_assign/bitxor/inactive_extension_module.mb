@@ -1,0 +1,1 @@
+use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } }

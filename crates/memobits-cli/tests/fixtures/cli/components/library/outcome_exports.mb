@@ -1,0 +1,13 @@
+
+        pub fn maybe(input_value: i64, present: bool) -> i64? {
+            if present { Some(input_value) } else { None }
+        }
+        pub fn checked(fail: bool) -> i32 ! Error {
+            if fail { Err(Error { code: 4294967295 }) } else { Ok(42) }
+        }
+        pub fn optional(state: i32, value: f64) -> f64 ?! Error {
+            if state == 0 { Ok(None) } else if state == 1 { Ok(Some(value)) }
+            else { Err(Error { code: 7 }) }
+        }
+        pub fn scalar() -> i32 { 19 }
+    

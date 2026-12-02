@@ -67,15 +67,7 @@ fn assert_source_and_wasm(source_text: &str, expected: u32) {
 #[test]
 fn struct_fields_hold_literal_ok_and_err_results() {
     assert_source_and_wasm(
-        r#"type Box { text: string ! Error, n: u32 }
-fn main() -> u32 {
-    let ok: string ! Error = Ok("é");
-    let first := Box { text: ok, n: 5 };
-    let failed: string ! Error = Err(Error { code: 7 });
-    let second := Box { text: failed, n: 2 };
-    let code := match second.text { Ok(_) => 0 as u32, Err(error) => error.code };
-    first.n + second.n + code
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/struct_literal_results.mb"),
         14,
     );
 }
@@ -83,18 +75,7 @@ fn main() -> u32 {
 #[test]
 fn fixed_arrays_of_results_read_back_through_match_and_move_into_calls() {
     assert_source_and_wasm(
-        r#"fn code_at(items: array<string ! Error, 2>) -> u32 {
-    match items[1] { Ok(_) => 0, Err(error) => error.code }
-}
-fn count(items: borrow array<string ! Error, 2>) -> u32 { 2 }
-fn main() -> u32 {
-    let first: string ! Error = Ok("é");
-    let second: string ! Error = Err(Error { code: 9 });
-    let items := [first, second];
-    let counted := count(items.borrow());
-    let direct := match items[1] { Ok(_) => 0 as u32, Err(error) => error.code };
-    counted + direct + code_at(items)
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/array_result_moves.mb"),
         20,
     );
 }
@@ -106,42 +87,19 @@ fn heap_owning_results_work_in_nested_storage() {
     // source and from the Wasm artifact (cleanup is covered by the capped
     // stress tests in `f2_payloads.rs`).
     assert_source_and_wasm(
-        r#"type Box { text: string ! Error, n: u32 }
-fn main() -> u32 {
-    let text := "a".concat("b");
-    let result: string ! Error = Ok(text);
-    let boxed := Box { text: result, n: 1 };
-    boxed.n
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/heap_result_struct_field.mb"),
         1,
     );
     assert_source_and_wasm(
-        r#"fn make(text: string) -> string ! Error { Ok(text) }
-fn main() -> u32 {
-    let result := make("a".concat("b"));
-    let items := [result];
-    match items[0] { Ok(text) => text.len(), Err(error) => error.code }
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/heap_result_array_element.mb"),
         2,
     );
     assert_source_and_wasm(
-        r#"fn main() -> u32 {
-    let first: string ! Error = Ok("a");
-    var items := [first];
-    let text := "abc".concat("d");
-    let heap: string ! Error = Ok(text);
-    items[0] = heap;
-    match items[0] { Ok(text) => text.len(), Err(error) => error.code }
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/heap_result_array_replacement.mb"),
         4,
     );
     assert_source_and_wasm(
-        r#"type Box { text: string ! Error, n: u32 }
-fn main() -> u32 {
-    let ok: string ! Error = Ok("a");
-    let boxed := Box { text: ok, n: 1 };
-    match boxed.text { Ok(value) => value.len(), Err(error) => error.code }
-}"#,
+        include_str!("fixtures/d2_nested_result_storage/heap_result_field_match.mb"),
         1,
     );
 }

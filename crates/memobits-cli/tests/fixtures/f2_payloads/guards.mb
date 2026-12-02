@@ -1,0 +1,30 @@
+type P [ Pair((string, i32)), Nope ]
+type Lb { s: string, n: i32 }
+type Q [ Box(Lb), Empty ]
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn mk2() -> P { P::Pair((g(), 3)) }
+fn main() -> i32 {
+    let a := match mk2() {
+        P::Pair((s, n)) if s.len() > 9 => n,
+        P::Pair((s, n)) if n > 5 => 7,
+        P::Pair(("abcd", n)) if n == 3 => 11,
+        P::Pair(_) => 0,
+        P::Nope => 9,
+    };
+    let b := match (mk2(), 4) {
+        (P::Pair((s, n)), m) if m > 5 => 1,
+        (P::Pair((s, n)), m) if s.len() == 4 && n == m - 1 => 2,
+        (_, _) => 3,
+    };
+    let q := Q::Box(Lb { s: g(), n: 5 });
+    let c := match q {
+        Q::Box(b) if b.n > 9 => 1,
+        Q::Box(b) if b.s.len() == 4 => b.n + 20,
+        Q::Box(_) => 3,
+        Q::Empty => 4,
+    };
+    let d := match mk2() { P::Pair(t) if t.1 > 2 => 50, P::Pair(_) => 0, P::Nope => 9 };
+    let e := match mk2() { P::Pair(("abcd", n)) => n + 10, P::Pair(_) => 0, P::Nope => 9 };
+    let f := match mk2() { P::Pair(("zzzz", n)) => 1, P::Pair((_, n)) => n + 9, P::Nope => 9 };
+    a * 1000 + b * 100 + c + d + e + f
+}

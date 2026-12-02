@@ -1,0 +1,145 @@
+
+            use core::ops::RemAssign;
+            use core::ops::BitAndAssign;
+            use core::ops::BitOrAssign;
+            use core::ops::BitXorAssign;
+            use core::ops::ShlAssign;
+
+            type RemCell { value: u32 }
+            type RemArg { value: u32 }
+            type RemHolder { items: array<RemCell, 1> }
+            extend RemCell of RemAssign {
+                type Rhs = RemArg;
+                fn rem_assign(share self, rhs: RemArg) { self.value %= rhs.value; }
+            }
+            type AndCell { value: u32 }
+            type AndArg { value: u32 }
+            extend AndCell of BitAndAssign {
+                type Rhs = AndArg;
+                fn bitand_assign(share self, rhs: AndArg) { self.value &= rhs.value; }
+            }
+            type OrCell { value: u32 }
+            type OrArg { value: u32 }
+            extend OrCell of BitOrAssign {
+                type Rhs = OrArg;
+                fn bitor_assign(share self, rhs: OrArg) { self.value |= rhs.value; }
+            }
+            type XorCell { value: u32 }
+            type XorArg { value: u32 }
+            extend XorCell of BitXorAssign {
+                type Rhs = XorArg;
+                fn bitxor_assign(share self, rhs: XorArg) { self.value ^= rhs.value; }
+            }
+            type ShlCell { value: u32 }
+            type ShlArg { value: u32 }
+            extend ShlCell of ShlAssign {
+                type Rhs = ShlArg;
+                fn shl_assign(share self, rhs: ShlArg) { self.value <<= rhs.value; }
+            }
+
+            fn rem_local<T>(target: T, rhs: T::Rhs) -> T where T: RemAssign {
+                var value := target;
+                value %= rhs;
+                value
+            }
+            fn rem_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: RemAssign {
+                values[index] %= rhs;
+                values
+            }
+            fn forward_rem<T>(target: T, rhs: T::Rhs) -> T where T: RemAssign {
+                rem_local(target, rhs)
+            }
+            fn forward_rem_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: RemAssign {
+                rem_array(values, index, rhs)
+            }
+            fn rem_projected<T>(var holder: RemHolder, witness: T, rhs: T::Rhs) -> RemHolder
+                where T: RemAssign {
+                holder.items[0] %= rhs;
+                holder
+            }
+            fn forward_rem_projected<T>(var holder: RemHolder, witness: T, rhs: T::Rhs) -> RemHolder
+                where T: RemAssign {
+                rem_projected(holder, witness, rhs)
+            }
+
+            fn and_local<T>(target: T, rhs: T::Rhs) -> T where T: BitAndAssign {
+                var value := target; value &= rhs; value
+            }
+            fn and_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitAndAssign {
+                values[index] &= rhs; values
+            }
+            fn forward_and<T>(target: T, rhs: T::Rhs) -> T where T: BitAndAssign {
+                and_local(target, rhs)
+            }
+            fn forward_and_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitAndAssign {
+                and_array(values, index, rhs)
+            }
+
+            fn or_local<T>(target: T, rhs: T::Rhs) -> T where T: BitOrAssign {
+                var value := target; value |= rhs; value
+            }
+            fn or_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitOrAssign {
+                values[index] |= rhs; values
+            }
+            fn forward_or<T>(target: T, rhs: T::Rhs) -> T where T: BitOrAssign {
+                or_local(target, rhs)
+            }
+            fn forward_or_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitOrAssign {
+                or_array(values, index, rhs)
+            }
+
+            fn xor_local<T>(target: T, rhs: T::Rhs) -> T where T: BitXorAssign {
+                var value := target; value ^= rhs; value
+            }
+            fn xor_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitXorAssign {
+                values[index] ^= rhs; values
+            }
+            fn forward_xor<T>(target: T, rhs: T::Rhs) -> T where T: BitXorAssign {
+                xor_local(target, rhs)
+            }
+            fn forward_xor_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: BitXorAssign {
+                xor_array(values, index, rhs)
+            }
+
+            fn shl_local<T>(target: T, rhs: T::Rhs) -> T where T: ShlAssign {
+                var value := target; value <<= rhs; value
+            }
+            fn shl_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: ShlAssign {
+                values[index] <<= rhs; values
+            }
+            fn forward_shl<T>(target: T, rhs: T::Rhs) -> T where T: ShlAssign {
+                shl_local(target, rhs)
+            }
+            fn forward_shl_array<T, const N: u32>(var values: array<T, N>, index: u32, rhs: T::Rhs) -> array<T, N>
+                where T: ShlAssign {
+                shl_array(values, index, rhs)
+            }
+
+            fn main() -> i32 {
+                let rem := forward_rem(RemCell { value: 29 }, RemArg { value: 5 });
+                let rem_items := forward_rem_array([RemCell { value: 29 }], 0, RemArg { value: 5 });
+                let rem_holder := forward_rem_projected(
+                    RemHolder { items: [RemCell { value: 29 }] }, RemCell { value: 0 }, RemArg { value: 5 }
+                );
+                let and := forward_and(AndCell { value: 7 }, AndArg { value: 3 });
+                let and_items := forward_and_array([AndCell { value: 7 }], 0, AndArg { value: 3 });
+                let or := forward_or(OrCell { value: 8 }, OrArg { value: 3 });
+                let or_items := forward_or_array([OrCell { value: 8 }], 0, OrArg { value: 3 });
+                let xor := forward_xor(XorCell { value: 12 }, XorArg { value: 5 });
+                let xor_items := forward_xor_array([XorCell { value: 12 }], 0, XorArg { value: 5 });
+                let shl := forward_shl(ShlCell { value: 3 }, ShlArg { value: 2 });
+                let shl_items := forward_shl_array([ShlCell { value: 3 }], 0, ShlArg { value: 2 });
+                (rem.value + rem_items[0].value + rem_holder.items[0].value + and.value + and_items[0].value
+                    + or.value + or_items[0].value + xor.value + xor_items[0].value
+                    + shl.value + shl_items[0].value) as i32
+            }
+            

@@ -1,0 +1,1 @@
+fn main() -> i32 { var index := 3; let values: array<i32, 2> = [1, 2]; values[index] }

@@ -1,0 +1,6 @@
+type Wrap<T> { n: i32 } extend {
+             fn grow(borrow self) -> i32 {
+                 if self.n == 0 { 0 } else { let w := Wrap<Wrap<T>> { n: self.n - 1 }; w.grow() }
+             }
+         }
+         fn main() -> i32 { let w := Wrap<i32> { n: 3 }; w.grow() }

@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::Shr { type Rhs = Right; type Output = Output; fn shr(self, rhs: Right) -> Output { Output { value: 42 } } }

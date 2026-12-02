@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::MaskResult; pub fn marker() {} pub extend Left of core::ops::BitAnd { type Rhs = Right; type Output = MaskResult; fn bitand(self, rhs: Right) -> MaskResult { MaskResult { value: 42 } } }

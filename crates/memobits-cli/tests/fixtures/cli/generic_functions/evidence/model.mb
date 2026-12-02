@@ -1,0 +1,1 @@
+pub type Point { pub value: i32 } pub interface Draw { fn draw(borrow self) -> i32; }

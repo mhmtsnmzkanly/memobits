@@ -1,0 +1,9 @@
+type Counter { total: i32, steps: u8 }
+fn add(c: share Counter, n: i32) { c.total += n; c.steps += 1; }
+fn show(c: borrow Counter) -> i32 { if c.steps == 2 { c.total * 10 + 2 } else { 0 } }
+fn main() -> i32 {
+var c := Counter { total: 0, steps: 0 };
+add(c.share(), 4);
+add(c.share(), 5);
+show(c.borrow())
+}

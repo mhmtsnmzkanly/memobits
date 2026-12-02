@@ -1,0 +1,1 @@
+use core::ops::Sub; type Left {} type Right {} fn main() -> i32 { let value := Left {} - Right {}; 0 }

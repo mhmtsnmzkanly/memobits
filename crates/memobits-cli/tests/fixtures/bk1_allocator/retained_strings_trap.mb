@@ -1,0 +1,12 @@
+use alloc::List;
+fn main() -> u32 {
+    var kept: List<string> = [];
+    var i: u32 = 0;
+    loop {
+        if i == 100000 { break; }
+        let s := "0123456789012345678901234567890123456789".concat("");
+        kept.push(s);
+        i += 1;
+    }
+    kept.len()
+}

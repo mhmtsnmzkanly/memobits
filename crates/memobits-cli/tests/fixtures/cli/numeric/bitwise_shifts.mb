@@ -1,0 +1,20 @@
+
+        fn shift_left(value: u32, count: u32) -> u32 { value << count }
+        fn shift_right(value: u32, count: u32) -> u32 { value >> count }
+        fn main() -> u32 ! Error {
+            let high: u32 = 2147483648;
+            let pattern: u32 = 2863311530;
+            let method_constant: u32 = 4294967295.bit_xor(0);
+            let parity := 1 | 2 ^ 3 & 7;
+            if method_constant != 4294967295 || parity != 1 || (12 ^ 10) != 6
+                || pattern.bit_xor(1431655765) != 4294967295
+                || pattern.bit_and(15) != 10 || pattern.bit_or(5) != 2863311535
+                || 1 << 31 != high || high >> 31 != 1 || 1 << 0 != 1
+                || shift_left(1, 0) != 1 || shift_left(1, 31) != high
+                || shift_right(high, 31) != 1
+                || 4294967295 << 1 != 4294967294 {
+                return Err(Error { code: 1 });
+            }
+            Ok(42)
+        }
+        

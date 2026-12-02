@@ -1,0 +1,4 @@
+use alloc::List; fn both(left: share List<u8>, right: share List<u8>) {
+                  left.push(1); right.push(2);
+             }
+             fn main() { var items: List<u8> = []; both(items.share(), items.share()); }

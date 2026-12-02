@@ -1,0 +1,13 @@
+use errors::Leaf;
+         use errors::Failure;
+         type Cell { leaf: Leaf }
+         fn main() -> Failure {
+             var cell := Cell { leaf: Leaf { code: 1, stage: 2, line: 500 } };
+             errors::replace(cell.leaf.share());
+             let Cell { leaf } := cell;
+             if leaf.line == 500 && leaf.stage == 3 {
+                 errors::report(leaf)
+             } else {
+                 Ok(0)
+             }
+         }

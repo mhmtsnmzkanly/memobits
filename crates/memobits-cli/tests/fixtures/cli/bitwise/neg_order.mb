@@ -1,0 +1,1 @@
+use core::ops::Neg; type Input { value: i32 } type Output { value: i32 } extend Input of Neg { type Output = Output; fn neg(self) -> Output { Output { value: -self.value } } } fn main() -> i32 { var count: i32 = 0; let result := -{ count = count + 1; Input { value: 5 } }; if count != 1 { return 0; } result.value + -2 }

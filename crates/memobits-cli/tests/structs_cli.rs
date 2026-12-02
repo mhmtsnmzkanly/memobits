@@ -76,17 +76,7 @@ impl Drop for Fixture {
 fn a_share_parameter_mutates_the_caller_and_a_borrow_parameter_reads_it() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            "type Counter { total: i32, steps: u8 }\n\
-             fn add(c: share Counter, n: i32) { c.total += n; c.steps += 1; }\n\
-             fn show(c: borrow Counter) -> i32 { if c.steps == 2 { c.total * 10 + 2 } else { 0 } }\n\
-             fn main() -> i32 {\n\
-                 var c := Counter { total: 0, steps: 0 };\n\
-                 add(c.share(), 4);\n\
-                 add(c.share(), 5);\n\
-                 show(c.borrow())\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/structs_cli/share_read.mb")),
         "Result: i32(92)"
     );
 }
@@ -115,15 +105,7 @@ fn owned_parameters_move_the_caller_value() {
 fn a_constructor_function_feeds_a_borrow_taking_function() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            "type Rect { w: u8, h: u8, filled: bool, scale: f32 }\n\
-             fn rect(w: u8, h: u8) -> Rect { Rect { w: w, h: h, filled: true, scale: 1.5 } }\n\
-             fn area(r: borrow Rect) -> i32 {\n\
-                 let a: i32 = if r.filled { 1 } else { 0 };\n\
-                 if r.w > r.h { a * 100 } else { a * 7 }\n\
-             }\n\
-             fn main() -> i32 { let r := rect(3, 4); let wide := rect(9, 1); area(r.borrow()) + area(wide.borrow()) }"
-        ),
+        f.result(include_str!("fixtures/structs_cli/rect_return.mb")),
         "Result: i32(107)"
     );
 }

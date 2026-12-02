@@ -1,0 +1,6 @@
+fn divide(n: i32) -> i32 { 1 / n }
+         fn consume(text: string, value: i32) -> i32 { value }
+         fn main() -> i32 ! Error {
+             let text := "a".concat("b");
+             Ok(consume(text, divide(0)))
+         }

@@ -1,0 +1,1 @@
+use core::ops::BitAnd; type Left {} type Right {} fn main() -> u32 { let result := Left {} & Right {}; 0 }

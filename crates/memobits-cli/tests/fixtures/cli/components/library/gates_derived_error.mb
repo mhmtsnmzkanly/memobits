@@ -1,0 +1,1 @@
+pub type Derived: Error {} pub fn work() -> i32 ! Derived { Err(Derived { code: 4 }) }

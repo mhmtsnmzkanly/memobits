@@ -1,0 +1,5 @@
+fn identity<T>(value: T) -> T { value }
+fn choose<T>(value: T, enabled: bool, fallback: T) -> T { if enabled { value } else { fallback } }
+fn forward<T>(value: T) -> T { identity(value) }
+fn recurse<T>(value: T, again: bool) -> T { if again { recurse(value, false) } else { value } }
+fn main() -> i32 { let enabled: bool = identity(true); let value: i32 = identity(40); let selected: i32 = choose(value, enabled, 0); let forwarded: i32 = forward(selected); if enabled { recurse(forwarded, true) + identity(2) } else { 0 } }

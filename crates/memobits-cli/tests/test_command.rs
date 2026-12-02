@@ -58,20 +58,7 @@ fn stderr(output: &Output) -> String {
 
 const MAIN: &str = "fn main() -> i32 { 42 }\n";
 
-const MIXED: &str = "\
-fn main() -> i32 { 42 }
-fn double(value: i32) -> i32 { value * 2 }
-test fn passes() {
-    assert(double(21) == 42);
-}
-test fn fails() {
-    let value := double(2);
-    assert(value == 5);
-}
-test fn also_passes() {
-    assert(true);
-}
-";
+const MIXED: &str = include_str!("fixtures/test_command/mixed_results.mb");
 
 #[test]
 fn source_and_standalone_artifact_print_identical_reports() {
@@ -135,13 +122,15 @@ fn all_passing_tests_exit_zero_and_a_filter_selects_by_qualified_name() {
     assert!(stdout(&by_module).starts_with("running 1 test\n"));
     let none = f.run(&["test", "nothing-matches"]);
     assert_eq!(none.status.code(), Some(0));
-    assert!(
-        stdout(&none).contains("running 0 tests"),
-        "{}",
-        stdout(&none)
+    assert_eq!(
+        stdout(&none),
+        "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 3 filtered out\n"
     );
+    assert!(none.stderr.is_empty());
     let two = f.run(&["test", "a", "b"]);
     assert_eq!(two.status.code(), Some(1));
+    assert!(two.stdout.is_empty());
+    assert!(stderr(&two).contains("PE004"));
     assert!(
         stderr(&two).contains("at most one FILTER"),
         "{}",
@@ -184,15 +173,10 @@ fn tests_in_every_module_run_including_modules_main_does_not_import() {
 
 #[test]
 fn a_test_may_use_private_items_of_its_own_module() {
-    let f = Fixture::new(&[
-        (
-            "main",
-            "type Point { x: i32, y: i32 }\n\
-             fn sum(point: borrow Point) -> i32 { point.x + point.y }\n\
-             fn main() -> i32 { 42 }\n\
-             test fn private_items() {\n    let point := Point { x: 1, y: 2 };\n    assert(sum(point.borrow()) == 3);\n}\n",
-        ),
-    ]);
+    let f = Fixture::new(&[(
+        "main",
+        include_str!("fixtures/test_command/private_items.mb"),
+    )]);
     let output = f.run(&["test"]);
     assert_eq!(
         output.status.code(),
@@ -461,9 +445,7 @@ fn the_documented_example_artifact_is_unchanged_by_an_added_test() {
 fn heap_using_tests_run_repeatedly_in_fresh_instances() {
     let f = Fixture::new(&[(
         "main",
-        "fn main() -> i32 { 42 }\n\
-         test fn concat_one() {\n    let joined := \"é\".concat(\"!\");\n    assert(joined.len() == 3);\n}\n\
-         test fn concat_many() {\n    var count := 0;\n    loop {\n        count += 1;\n        if count > 50 { break; }\n        let part := \"ab\".concat(\"cd\");\n        assert(part.len() == 4);\n    }\n}\n",
+        include_str!("fixtures/test_command/fresh_instances.mb"),
     )]);
     let first = f.run(&["test"]);
     assert_eq!(first.status.code(), Some(0), "{first:?}{}", stderr(&first));

@@ -1,0 +1,10 @@
+
+        fn identity<T>(value: T) -> T { value }
+        type Box<T> { value: T } extend {
+            fn take_value(self) -> T { identity(self.value) }
+        }
+        fn main() -> i32 {
+            let value := Box<i32> { value: 41 };
+            value.take_value() + 1
+        }
+        

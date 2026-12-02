@@ -1,0 +1,3 @@
+fn inspect(label: borrow Label) {}
+                fn forward(label: borrow Label) { inspect(label); }
+                fn main() {}

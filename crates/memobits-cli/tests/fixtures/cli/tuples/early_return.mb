@@ -1,0 +1,1 @@
+fn forward(pair: (string, u32), later: bool) -> (string, u32) { pair } fn main() -> i32 { let text := "xy".concat("!"); let pair := (text, 39 as u32); let forwarded := forward(pair, { return 42; false }); 0 }

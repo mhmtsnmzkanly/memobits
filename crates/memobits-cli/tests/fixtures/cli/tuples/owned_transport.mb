@@ -1,0 +1,24 @@
+
+        fn forward(pair: (string, u32), early: bool) -> (string, u32) {
+            if early { return pair; }
+            pair
+        }
+        fn exact(value: borrow string) -> bool {
+            value.len() == 3 && match value.byte_at(0) {
+                Some(a) => a == 120 && match value.byte_at(1) {
+                    Some(b) => b == 121 && match value.byte_at(2) {
+                        Some(c) => c == 33,
+                        None => false
+                    },
+                    None => false
+                },
+                None => false
+            }
+        }
+        fn main() -> i32 {
+            let text := "xy".concat("!");
+            let pair := (text, 39 as u32);
+            let forwarded := forward(pair, true);
+            if exact(forwarded.0.borrow()) && forwarded.1 == 39 { 42 } else { 0 }
+        }
+    

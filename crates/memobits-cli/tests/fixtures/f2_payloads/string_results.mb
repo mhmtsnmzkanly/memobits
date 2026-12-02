@@ -1,0 +1,41 @@
+use alloc::List;
+type H { r: string ! Error, n: i32 }
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn f(n: i32) -> string ! Error { if n > 0 { Ok(g()) } else { Err(Error { code: 3 }) } }
+fn eat(r: string ! Error) -> i32 { match r { Ok(s) => s.len() as i32, Err(e) => 100 + e.code as i32 } }
+fn pass(n: i32) -> string ! Error { f(n) }
+fn pass2(n: i32) -> string ! Error { let r := f(n); r }
+fn fwd(n: i32) -> string ! Error {
+    let s := try f(n) else e { return Err(e); };
+    let t := s.concat("!");
+    Ok(t)
+}
+fn lit(n: i32) -> i32 { match f(n) { Ok("abcd") => 1, Ok(_) => 2, Err(_) => 3 } }
+fn lit_or(n: i32) -> i32 { match f(n) { Ok("zz" | "abcd") => 4, Ok(_) => 5, Err(e) => e.code as i32 } }
+fn main() -> i32 {
+    var t := 0;
+    t += eat(f(1));
+    t += eat(f(0));
+    t += eat(pass(1));
+    t += eat(pass2(1));
+    t += eat(fwd(1));
+    t += eat(fwd(0));
+    let r := f(1);
+    t += eat(r);
+    let h := H { r: f(1), n: 2 };
+    t += match h.r { Ok(s) => s.len() as i32 + h.n, Err(_) => 100 };
+    let tup := (f(1), 5);
+    t += match tup { (Ok(s), n) => s.len() as i32 + n, (Err(_), _) => 100 };
+    var xs: List<string ! Error> = [];
+    xs.push(f(1));
+    xs.push(f(0));
+    t += match xs[0] { Ok(s) => s.len() as i32, Err(_) => 100 };
+    t += match xs[1] { Ok(_) => 100, Err(e) => e.code as i32 };
+    let arr := [f(1), f(0)];
+    t += match arr[0] { Ok(s) => s.len() as i32, Err(_) => 100 };
+    let o: (string ! Error)? = Some(f(1));
+    t += match o { Some(Ok(s)) => s.len() as i32, Some(Err(_)) => 100, None => 101 };
+    t += lit(1) + lit(0);
+    t += lit_or(1) + lit_or(0);
+    t
+}

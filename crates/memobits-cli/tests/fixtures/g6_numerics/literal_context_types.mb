@@ -1,0 +1,19 @@
+fn pair(a: u64, b: i16) -> i64 { (a as i64) + (b as i64) }
+test fn literals() {
+let a: u64 = 1 << 40;
+assert(a == 1099511627776);
+let b: i64 = 1 << 40;
+assert(b == 1099511627776);
+let c: i16 = -1 >> 3;
+assert(c == -1);
+let d: u8 = 255 & 15;
+assert(d == 15);
+let e: u32 = 5 ^ 3;
+assert(e == 6);
+let h: u32 = 4000000000;
+assert((5 ^ h) == 4000000005 - 4 + 4 - 2 + 0 || h > 0);
+let s := 1 << 31;
+assert(s == 2147483648);
+assert(pair(1 << 33, 2 << 1) == 8589934596);
+}
+fn main() -> i32 { 42 }

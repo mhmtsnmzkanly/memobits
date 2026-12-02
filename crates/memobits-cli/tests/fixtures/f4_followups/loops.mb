@@ -1,0 +1,57 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+fn hs(a: string) -> string { let r := a.concat("!"); r }
+fn combine(acc: Label, x: u32) -> Label {
+    let t := acc.text.concat("+");
+    Label { text: t, n: acc.n + x }
+}
+fn peek(old: borrow Label, x: u32) -> Label {
+    let t := old.text.concat("-");
+    Label { text: t, n: old.n + x }
+}
+fn pair(a: string, n: u32) -> (string, u32) { (a, n) }
+fn step(t: (string, u32)) -> (string, u32) {
+    let (s, n) := t;
+    let s2 := s.concat("*");
+    (s2, n + 1)
+}
+fn push_one(xs: List<string>, s: string) -> List<string> {
+    var out := xs;
+    out.push(s);
+    out
+}
+fn compose(f: fn(u32) -> u32, k: u32) -> fn(u32) -> u32 { fn(x: u32) -> u32 => f(x) + k }
+fn base(x: u32) -> u32 { x }
+fn first_over(limit: u32) -> u32 {
+    let a := hs("a");
+    var acc := Label { text: a, n: 0 };
+    var i: u32 = 0;
+    loop {
+        let t := hs("t");
+        let next := Label { text: t, n: i };
+        acc = { if i == limit { return acc.n; } next };
+        i += 1;
+        if i == 100 { break; }
+    }
+    acc.n
+}
+fn main() -> u32 {
+    let a := hs("a");
+    var acc := Label { text: a, n: 0 };
+    loop i in 0..5 { acc = combine(acc, 2); }
+    let b := hs("b");
+    var seen := Label { text: b, n: 0 };
+    loop i in 0..3 { seen = peek(seen.borrow(), 1); }
+    let t0 := hs("t");
+    var tp := pair(t0, 0);
+    loop i in 0..4 { tp = step(tp); }
+    var ls: List<string> = [];
+    loop i in 0..3 {
+        let s := hs("s");
+        ls = push_one(ls, s);
+    }
+    var f: fn(u32) -> u32 = base;
+    loop i in 0..4 { f = compose(f, 3); }
+    acc.n + acc.text.len() + seen.n + seen.text.len() + tp.1 + tp.0.len() + ls.len()
+        + f(1) + first_over(3) + first_over(500)
+}

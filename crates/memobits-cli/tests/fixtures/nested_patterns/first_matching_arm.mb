@@ -1,0 +1,29 @@
+fn pick(a: i32? ! Error, b: u32?) -> i32 {
+                 match (a, b) {
+                     (Ok(Some(x)), Some(y)) => x + (y as i32),
+                     (Ok(Some(_)), _) => 100,
+                     (Ok(None), Some(_)) => 200,
+                     (Err(_), Some(y)) => 300 + (y as i32),
+                     (_, None) => 400,
+                 }
+             }
+             fn deep(r: i32?? ! Error) -> i32 {
+                 match r {
+                     Ok(Some(Some(v))) => v,
+                     Ok(Some(_)) => 10,
+                     Ok(_) => 20,
+                     _ => 30,
+                 }
+             }
+             fn main() -> i32 {
+                 let e: i32? ! Error = Err(Error { code: 1 });
+                 let n: i32? ! Error = Ok(None);
+                 let s: i32? ! Error = Ok(Some(1));
+                 let s2: i32? ! Error = Ok(Some(1));
+                 let some_some: i32?? ! Error = Ok(Some(Some(4)));
+                 let some_none: i32?? ! Error = Ok(Some(None));
+                 let none: i32?? ! Error = Ok(None);
+                 let err: i32?? ! Error = Err(Error { code: 2 });
+                 pick(s, Some(2)) + pick(s2, None) + pick(n, Some(1)) + pick(e, Some(5))
+                   + deep(some_some) + deep(some_none) + deep(none) + deep(err)
+             }

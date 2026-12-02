@@ -1,0 +1,27 @@
+type Label { text: string, n: u32 }
+type Outer { inner: Label, k: u32 }
+fn mk(s: string) -> Label { Label { text: s, n: 3 } }
+fn mk2(s: string, t: string) -> Outer { Outer { inner: Label { text: s, n: 1 }, k: t.len() } }
+fn rec(s: string) -> { name: string, n: u32 } { return { name: s, n: 4 }; }
+fn early(s: string, c: bool) -> Label {
+    if c { return Label { text: s, n: 1 }; }
+    Label { text: s, n: 2 }
+}
+fn block_tail(s: string) -> Label { let t := s; { Label { text: t, n: 7 } } }
+fn main() -> u32 {
+    let a := "abc".concat("");
+    let b := "de".concat("");
+    let c := "f".concat("");
+    let d := "gg".concat("");
+    let e := "e".concat("");
+    let f := "ff".concat("");
+    let g := "g".concat("");
+    let l := mk(a);
+    let o := mk2(b, c);
+    let r := rec(d);
+    let x := early(e, true);
+    let y := early(f, false);
+    let z := block_tail(g);
+    l.n + l.text.len() + o.inner.text.len() + o.k + r.name.len() + r.n
+        + x.n + y.n + z.n + x.text.len() + y.text.len() + z.text.len()
+}

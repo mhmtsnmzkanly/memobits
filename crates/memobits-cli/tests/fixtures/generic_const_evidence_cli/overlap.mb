@@ -1,0 +1,15 @@
+
+        use core::ops::AddAssign;
+        type Cell { value: u32 }
+        extend Cell of AddAssign {
+            type Rhs = Cell;
+            fn add_assign(share self, rhs: Cell) { self.value += rhs.value; }
+        }
+        fn copy_cell(value: borrow Cell) -> Cell { Cell { value: value.value } }
+        fn update<T, const N: u32>(var values: array<T, N>) -> array<T, N>
+            where T: AddAssign {
+            values[0] += copy_cell(values[0].borrow());
+            values
+        }
+        fn main() -> i32 { let result := update([Cell { value: 10 }]); result[0].value as i32 }
+    

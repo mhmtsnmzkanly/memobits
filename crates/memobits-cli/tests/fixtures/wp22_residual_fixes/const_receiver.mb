@@ -1,0 +1,12 @@
+pub type Tag<const N: u32> { pub v: i32 } extend {
+pub fn value(borrow self) -> i32 { self.v }
+}
+pub fn keep<T, const N: u32>(items: array<T, N>) -> array<T, N> {
+let t: Tag<N> = Tag<N> { v: 7 };
+if t.value() == 7 { items } else { items }
+}
+fn main() -> i32 {
+let a := keep([1, 2]);
+let b := keep([1, 2, 3]);
+if a[1] + b[2] == 5 { 42 } else { 0 }
+}

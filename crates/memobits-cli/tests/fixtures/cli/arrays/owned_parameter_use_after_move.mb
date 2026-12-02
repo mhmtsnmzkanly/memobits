@@ -1,0 +1,1 @@
+fn own(a: array<i32, 2>) -> i32 { a[0] + 0 } fn main() -> i32 { let a := [1, 2]; let r := own(a); a[0] + r }

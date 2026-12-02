@@ -1,0 +1,1 @@
+type Holder { pair: (i32, bool) } type Data [Pair((i32, bool))] fn main() -> i32 { let holder := Holder { pair: (40, true) }; let data := Data::Pair((holder.pair.0, holder.pair.1)); match data { Data::Pair(pair) => if pair.1 { pair.0 + 2 } else { 0 } } }

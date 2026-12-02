@@ -1,0 +1,20 @@
+
+        fn extend(text: share string, early: bool) {
+            text = text.concat({ if early { return; } "😀" });
+        }
+        fn read_exclusive(text: share string) -> u32 { text.len() }
+        fn clear(text: share string) { text = "ok"; }
+        fn into_len(text: string) -> u32 { text.len() }
+        fn main() -> bool ! Error {
+            var text := "é";
+            extend(text.share(), false);
+            extend(text.share(), true);
+            if read_exclusive(text.share()) != 6 { return Ok(false); }
+            let last := match text.scalar_at(2) {
+                Some(value) => value == 128_512, None => false
+            };
+            var other := "".concat("!");
+            clear(other.share());
+            Ok(last && other.len() == 2 && into_len(text) == 6)
+        }
+    

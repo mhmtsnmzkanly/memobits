@@ -1,0 +1,1 @@
+use core::ops::DivAssign; type Counter { value: u32 } extend Counter of DivAssign { type Rhs = u32; fn div_assign(share self, rhs: u32) { self.value /= 10 / rhs; } } fn main() -> u32 { var counter := Counter { value: 4 }; counter /= { return 13; 0 }; 0 }

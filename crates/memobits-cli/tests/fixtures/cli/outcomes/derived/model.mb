@@ -1,0 +1,5 @@
+use origin::Parent as Ancestor;
+         pub type ParseError: Ancestor { pub line: u32 }
+         pub type Read = u32 ! ParseError;
+         pub type Work = Read ?! ParseError;
+         pub fn wrap(e: ParseError) -> Work { Ok(Some(Err(e))) }

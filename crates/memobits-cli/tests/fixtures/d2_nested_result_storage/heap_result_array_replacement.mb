@@ -1,0 +1,8 @@
+fn main() -> u32 {
+    let first: string ! Error = Ok("a");
+    var items := [first];
+    let text := "abc".concat("d");
+    let heap: string ! Error = Ok(text);
+    items[0] = heap;
+    match items[0] { Ok(text) => text.len(), Err(error) => error.code }
+}

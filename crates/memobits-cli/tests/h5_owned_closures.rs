@@ -111,7 +111,6 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
 }
 
 const ITERATIONS: u32 = 4_096;
-const TEXT_BYTES: usize = 1_024;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -190,28 +189,7 @@ fn adders_counters_and_captured_strings_work() {
     // button: label "okk" and callback "abcd".len() = 4; bound closure with a
     // string and a number: 3 + 4 = 7.
     // 3 + 15 + 10 + 3 + 7 + 4 = 42.
-    let source = r#"fn make_adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn make_counter() -> var fn() -> i32 {
-    var c := 0;
-    fn() -> i32 { c += 1; c }
-}
-fn greeter(name: string) -> fn() -> u32 { fn() -> u32 => name.len() }
-type Button { label: string, on_click: fn() -> u32 }
-fn main() -> i32 {
-    var c := make_counter();
-    c();
-    c();
-    let three := c();
-    let add := make_adder(10);
-    let a := add(5);
-    let g := greeter("hello".concat("!"));
-    let button := Button { label: "ok".concat("k"), on_click: greeter("abc".concat("d")) };
-    let n := (button.on_click)() + g();
-    let word := "xyz".concat("w");
-    let bound: fn(i32) -> i32 = fn(x) => x + word.len() as i32;
-    three + a + n as i32 + button.label.len() as i32 + bound(3) + 4
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/typical_uses.mb");
     single(source, 0, 42, "typical uses");
 }
 
@@ -220,48 +198,7 @@ fn owned_closures_work_in_every_owned_position() {
     // Annotated let, return value, struct field, List element, array element,
     // Option, owned parameter, tuple field, enum payload, composition,
     // generic helper, replacement.
-    let source = r#"use alloc::List;
-fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn compose(f: fn(i32) -> i32, g: fn(i32) -> i32) -> fn(i32) -> i32 { fn(x) => g(f(x)) }
-fn call_owned(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn constant<T>(value: T) -> fn() -> T { fn() -> T => value }
-type Holder { run: fn(i32) -> i32, tag: string }
-type Step [ Run(fn(i32) -> i32), Skip ]
-fn maybe(flag: bool) -> (fn(i32) -> i32)? {
-    let k := 4;
-    if flag { Some(fn(x) => x * k) } else { None }
-}
-fn pick(step: Step, x: i32) -> i32 {
-    match step { Run(f) => f(x), Skip => 0 }
-}
-fn main() -> i32 {
-    let k := 10;
-    let local: fn(i32) -> i32 = fn(x) => x + k;
-    let r1 := local(1);
-    let r2 := adder(10)(2);
-    let holder := Holder { run: adder(10), tag: "t".concat("g") };
-    let r3 := (holder.run)(3);
-    var list: List<fn(i32) -> i32> = [];
-    list.push(adder(10));
-    list.push(fn(x) => x + k + 1);
-    let r4 := list[0](4) + list[1](4);
-    let array := [adder(10), adder(11)];
-    let r5 := array[1](5);
-    let r6 := match maybe(true) { Some(f) => f(6) - 7, None => 0 };
-    let r7 := call_owned(adder(10), 7);
-    let pair := (adder(10), 1);
-    let r8 := (pair.0)(8);
-    let r9 := pick(Run(adder(10)), 9) + pick(Skip, 9);
-    let both := compose(adder(1), adder(2));
-    let r10 := both(0);
-    let seven := constant(7);
-    let r11 := seven();
-    var swap := adder(1);
-    let old := replace(swap, adder(2));
-    let r12 := old(0) + swap(0);
-    r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9 + r10 + r11 + r12 + holder.tag.len() as i32 - 125
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/owned_positions.mb");
     // 11 + 12 + 13 + 29 + 16 + 17 + 17 + 18 + 19 + 3 + 7 + 3 + 2 = 167.
     single(source, 0, 42, "owned positions");
 }
@@ -270,17 +207,7 @@ fn main() -> i32 {
 fn generic_helpers_return_closures_over_any_type() {
     // constant(String) returns a closure that owns the string; Option is a
     // closure result too.
-    let source = r#"fn constant<T>(value: T) -> fn() -> T { fn() -> T => value }
-fn twice<T>(f: fn(T) -> T) -> fn(T) -> T { fn(x) => f(f(x)) }
-fn plus(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn main() -> i32 {
-    let a := constant(40);
-    let b := constant(true);
-    let c := twice(plus(1));
-    let d := twice(twice(plus(1)));
-    if b() { a() + c(0) } else { 0 }
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/generic_helpers.mb");
     // 40 + 2 = 42.
     single(source, 0, 42, "generic helpers");
 }
@@ -290,17 +217,7 @@ fn captures_copy_primitives_and_move_owners() {
     // The closure sees the primitive as it was when it captured it; the
     // enclosing variable keeps its own value and stays usable. A moved String
     // is owned by the closure.
-    let source = r#"fn mk(text: string) -> fn() -> u32 { fn() -> u32 => text.len() }
-fn outer(n: i32) -> fn(i32) -> fn(i32) -> i32 { fn(a) => fn(b) => a + b + n }
-fn main() -> i32 {
-    var n := 1;
-    let f: fn() -> i32 = fn() -> i32 => n;
-    n = 5;
-    let nested := outer(10)(20);
-    let word := mk("abc".concat("d"));
-    f() + nested(10) + n + word() as i32 - 4 - 4 + 0
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/copy_and_move.mb");
     // 1 + 40 + 5 + 4 - 8 = 42.
     single(source, 0, 42, "copy and move");
 }
@@ -311,16 +228,7 @@ fn plain_function_values_are_lent_beside_owned_closures() {
     // literal is a fresh value at each mention, a `let` of one is lent to
     // `borrow fn` parameters (never copied), and an owned closure is lent the
     // same way.
-    let source = r#"fn inc(x: i32) -> i32 { x + 1 }
-fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn apply(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    let f := inc;
-    let g := inc;
-    let h := fn(x: i32) -> i32 => x * 2;
-    apply(f, 1) + apply(f, 2) + apply(g, 3) + f(4) + h(1) + h(2) + apply(adder(1), 20) - 19 + 20
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/plain_lending.mb");
     single(source, 0, 42, "plain lending");
 }
 
@@ -443,27 +351,7 @@ fn a_closure_mutates_its_own_environment_through_a_mutable_place() {
     // `var` locals and fields of `var` structs, `var` parameters and `share fn`
     // parameters may call a mutating closure; the enclosing variable is not
     // touched (the capture was a copy).
-    let source = r#"fn counter(start: i32) -> var fn() -> i32 {
-    var c := start;
-    fn() -> i32 { c += 1; c }
-}
-fn twice(var f: var fn() -> i32) -> i32 { f() + f() }
-fn shared(f: share fn() -> i32) -> i32 { f() + f() }
-type Slot { run: var fn() -> i32 }
-fn main() -> i32 {
-    var start := 0;
-    var a := counter(start);
-    a();
-    start += 100;
-    let after := a();
-    let t := twice(counter(10));
-    var b := counter(20);
-    let s := shared(b) + shared(b);
-    var slot := Slot { run: counter(30) };
-    let u := (slot.run)() + (slot.run)();
-    after + t + s + u + start - 236
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/mutable_places.mb");
     // after = 2; t = 11 + 12 = 23; s = (21 + 22) + (23 + 24) = 90;
     // u = 31 + 32 = 63; start = 100: 2 + 23 + 90 + 63 + 100 - 236 = 42.
     single(source, 0, 42, "mutation through mutable places");
@@ -474,16 +362,7 @@ fn closures_that_only_read_are_called_from_any_place() {
     // A plain `fn` value never changes its environment, so it can be called
     // through an immutable binding, an owned parameter, a `borrow fn`
     // parameter and lent to a `share fn` parameter.
-    let source = r#"fn adder(n: i32) -> fn() -> i32 { fn() -> i32 => n }
-fn once(f: fn() -> i32) -> i32 { f() }
-fn read(f: borrow fn() -> i32) -> i32 { f() }
-fn bump(f: share fn() -> i32) -> i32 { f() }
-fn main() -> i32 {
-    let a := adder(40);
-    let b := adder(1);
-    once(adder(0)) + read(a) + bump(b) + a() + b() - 41 - 0 + 0 + 0
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/readers.mb");
     // 0 + 40 + 1 + 40 + 1 - 41 = 41.
     single(source, 0, 41, "readers");
 }
@@ -493,25 +372,7 @@ fn main() -> i32 {
 
 #[test]
 fn owned_closures_lend_to_borrow_and_share_function_parameters() {
-    let source = r#"fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn probe(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn forward(f: borrow fn(i32) -> i32, x: i32) -> i32 { probe(f, x) + 1 }
-fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
-fn recorder() -> var fn(i32) -> i32 {
-    var seen := 0;
-    fn(x) { seen += x; seen }
-}
-fn main() -> i32 {
-    let f := adder(10);
-    let a := probe(f, 1);
-    let b := forward(f, 2);
-    let c := probe(adder(20), 3);
-    var r := recorder();
-    let d := r(5) + r(6);
-    let e := f(0);
-    a + b + c + d + e - 11 - 13 - 23 - 16 - 10 + 42
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/lending.mb");
     // 11 + 13 + 23 + (5 + 11) + 10 = 73; 73 - 73 + 42 = 42.
     single(source, 0, 42, "lending");
 }
@@ -652,18 +513,7 @@ fn a_deep_chain_of_closures_releases_without_recursion() {
     // 100,000 closures, each owning the previous one: dropping the last
     // releases the whole chain iteratively. (Calling a chain this deep would
     // exhaust the call stack, so the chain is only built and dropped.)
-    let source = r#"fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
-fn compose(f: fn(i32) -> i32, g: fn(i32) -> i32) -> fn(i32) -> i32 { fn(x) => g(f(x)) }
-fn main() -> i32 {
-    var acc := adder(0);
-    loop i in 0..100000 {
-        let previous := replace(acc, adder(0));
-        let next := compose(previous, adder(1));
-        let spare := replace(acc, next);
-    }
-    42
-}
-"#;
+    let source = include_str!("fixtures/h5_owned_closures/deep_chain.mb");
     single(source, 0, 42, "deep chain");
     // A shallow chain also computes.
     let shallow = source

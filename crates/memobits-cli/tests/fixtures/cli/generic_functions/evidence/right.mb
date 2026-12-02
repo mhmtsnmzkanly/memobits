@@ -1,0 +1,1 @@
+use model; use common; extend model::Point of model::Draw { fn draw(borrow self) -> i32 { 22 } } pub fn run() -> i32 { let point := model::Point { value: 1 }; common::relay(point) }

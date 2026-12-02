@@ -1,0 +1,1 @@
+use core::ops::ShrAssign; type Bits { value: u32 } type Count { value: u32 } extend Bits of ShrAssign { type Rhs = Count; fn shr_assign(share self, rhs: Count) { self.value += 1; } } fn main() -> u32 { var bits := Bits { value: 1 }; let count := Count { value: 32 }; bits >>= count; bits.value }

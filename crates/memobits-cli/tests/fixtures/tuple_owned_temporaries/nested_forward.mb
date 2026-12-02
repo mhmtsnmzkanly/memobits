@@ -1,0 +1,13 @@
+
+        fn forward(pair: ((string, string), u32)) -> ((string, string), u32) { pair }
+        fn consume(pair: ((string, string), u32)) -> i32 {
+            let ((left, right), base) := pair;
+            if left.len() == 2 && right.len() == 2 { base as i32 + 4 } else { 0 }
+        }
+        fn main() -> i32 {
+            let left := "ab".concat("");
+            let right := "cd".concat("");
+            let inner := (left, right);
+            consume(forward((inner, 38 as u32)))
+        }
+        

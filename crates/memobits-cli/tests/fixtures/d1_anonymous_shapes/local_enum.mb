@@ -1,0 +1,9 @@
+
+        fn main() -> i32 {
+            let phase: enum [Ready, Waiting] = Ready;
+            match phase {
+                Ready => 42,
+                Waiting => 0,
+            }
+        }
+        

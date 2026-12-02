@@ -1,0 +1,13 @@
+type Label { text: string, n: u32 }
+type Bag { name: string, items: array<Label, 2>, inner: Label, k: u32 }
+fn main() -> u32 {
+    let n := "bag".concat("1");
+    let t1 := "a".concat("b");
+    let t2 := "c".concat("dd");
+    let t3 := "e".concat("eee");
+    let l1 := Label { text: t1, n: 1 };
+    let l2 := Label { text: t2, n: 2 };
+    let l3 := Label { text: t3, n: 3 };
+    let b := Bag { name: n, items: [l1, l2], inner: l3, k: 7 };
+    b.k + b.name.len() + b.items[1].n + b.inner.text.len()
+}

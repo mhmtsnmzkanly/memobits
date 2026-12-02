@@ -1,0 +1,16 @@
+
+        fn consume(pair: (string, string, u32)) -> i32 {
+            let (left, right, base) := pair;
+            if left.len() == 3 && right.len() == 3 { base as i32 + 6 } else { 0 }
+        }
+        fn postpone(pair: (string, u32), flag: bool) -> i32 { pair.1 as i32 }
+        fn main() -> i32 {
+            let left := "xy".concat("!");
+            let right := "ab".concat("?");
+            let result := consume((left, right, 36 as u32));
+            if result == 42 {
+                let text := "zz".concat("");
+                postpone((text, 1 as u32), { return result; false })
+            } else { 0 }
+        }
+        

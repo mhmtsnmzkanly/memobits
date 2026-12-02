@@ -1,0 +1,24 @@
+
+        type TextError: Error { offset: i32 }
+        fn literal() -> string { "😀" }
+        fn make(use_literal: bool, fail: bool) -> string ! TextError {
+            if fail { return Err(TextError { code: 7, offset: 2 }); }
+            if use_literal { return Ok("é"); }
+            let text := literal();
+            Ok(text)
+        }
+        fn inspect(result: string ! TextError) -> u32 {
+            match result {
+                Ok(text) => match text.scalar_at(0) { Some(value) => value, None => 0 },
+                Err(error) => {
+                    let TextError { code, offset } := error;
+                    if offset == 2 { code } else { 0 }
+                }
+            }
+        }
+        fn main() -> bool ! Error {
+            let first := make(true, false);
+            Ok(inspect(first) == 233 && inspect(make(false, false)) == 128_512
+                && inspect(make(false, true)) == 7)
+        }
+    

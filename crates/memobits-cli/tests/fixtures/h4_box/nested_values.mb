@@ -1,0 +1,23 @@
+use alloc::Box;
+use alloc::List;
+type Shape [Dot, Line(i32), Rect(i32, i32)]
+type Labeled { text: string, n: i32 }
+fn id<T>(x: T) -> T { x }
+fn main() -> i32 {
+    let hello := "hello".concat(" world");
+    let s := Box(hello);
+    let text := unbox(s);
+    var inner: List<i32> = [];
+    inner.push(1);
+    inner.push(2);
+    inner.push(3);
+    let bl := Box(inner);
+    let list := unbox(bl);
+    let f := Box(fn(x: i32) -> i32 => x + 1);
+    let call := unbox(f);
+    let shapes := Box(Shape::Rect(3, 4));
+    let area := match shapes { Rect(w, h) => w * h, Line(n) => n, Dot => 0 };
+    let nested := Box(Box(Labeled { text: "t", n: 5 }));
+    let g := id(Box(7));
+    (text.len() + list.len()) as i32 + call(1) + area + nested.n + unbox(g)
+}

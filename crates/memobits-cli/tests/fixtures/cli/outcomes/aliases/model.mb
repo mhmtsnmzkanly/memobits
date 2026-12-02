@@ -1,0 +1,7 @@
+pub type Maybe = u32?;
+         pub type Failure = Error;
+         pub type Read = u32 ! Failure;
+         pub type Work = Read ?! Failure;
+         pub fn bump(n: share u32) -> u32 { n += 1; n }
+         pub fn fail(n: share u32) -> Failure { Error { code: bump(n) } }
+         pub fn zero() -> u32 { 0 }

@@ -1,0 +1,1 @@
+fn main() -> i64 ?! Error { Err(Error { code: 4294967295 }) }

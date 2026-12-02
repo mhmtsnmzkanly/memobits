@@ -1,0 +1,1288 @@
+use super::{err, Fixture};
+use std::fs;
+
+#[test]
+fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-aliases'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/concat_aliases.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "concat.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "concat.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn heap_strings_reject_unbound_results_and_conflicting_loans() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat'\nentry='main::main'\n",
+    );
+    for (body, message) in [
+        (
+            r#""a".concat("b").borrow();"#,
+            "explicit borrow String argument to a direct internal call",
+        ),
+        (
+            r#"var joined := "a".concat("b"); let view := joined.borrow(); joined = "c"; view.len();"#,
+            "while it is borrowed",
+        ),
+        (
+            r#"var joined := "a"; let view := joined.share(); joined = "b".concat("c"); view.len();"#,
+            "while it is shared",
+        ),
+        (
+            r#"let joined := "a".concat("b"); returns(joined).borrow();"#,
+            "borrow/share conversion requires a named local",
+        ),
+        (
+            r#"let joined := "a".concat("b"); earlier(joined, joined.len());"#,
+            "BE001",
+        ),
+        (
+            r#"let joined := "a".concat("b"); alias(joined.borrow(), joined);"#,
+            "while it is borrowed",
+        ),
+        (
+            r#"let joined := "a".concat("b"); alias(joined.borrow(), returns(joined));"#,
+            "while it is borrowed",
+        ),
+        (
+            r#"let joined := "a".concat("b"); let view := joined.borrow(); let moved := joined; view.len();"#,
+            "while it is borrowed",
+        ),
+        (
+            r#"var left := "a"; let joined := left.concat({ left = "x"; "b" });"#,
+            "while it is borrowed",
+        ),
+    ] {
+        f.write(
+            "src/main.mb",
+            &format!(
+                "fn returns(s: string) -> string {{ s }}
+                 fn earlier(s: string, size: u32) {{}}
+                 fn alias(view: borrow string, s: string) {{ view.len(); }}
+                 fn main() {{ {body} }}"
+            ),
+        );
+        let result = f.run(&["run"]);
+        assert!(!result.status.success(), "{body}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(stderr.contains(message), "{body}: {stderr}");
+    }
+}
+
+#[test]
+fn string_push_str_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='push-str'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/push_str.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "append.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "append.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn string_push_str_rejects_aliases_and_read_only_receivers() {
+    let f = Fixture::new();
+    for (body, code, message) in [
+        (
+            r#"let text := "a"; text.push_str("b");"#,
+            "TE017",
+            "requires a mutable whole String",
+        ),
+        (
+            r#"var text := "a"; let view := text.borrow(); view.push_str("b");"#,
+            "TE017",
+            "requires a mutable whole String",
+        ),
+        (
+            r#"var text := "a"; text.push_str(text.borrow());"#,
+            "BE005",
+            "shared",
+        ),
+        (
+            r#"var text := "a"; let view := text.borrow(); text.push_str("b"); view.len();"#,
+            "BE005",
+            "borrowed",
+        ),
+        (
+            r#"var text := "a"; let view := text.share(); view.push_str("b");"#,
+            "TE017",
+            "direct share String parameter",
+        ),
+    ] {
+        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        let diagnostic = err(f.run(&["ownership", "text.mb"]), code);
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+}
+
+#[test]
+fn share_string_replacement_preserves_caller_owned_storage() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='share-text'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/share_replacement.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "share.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "share.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn share_string_replacement_rejects_aliases_and_conflicting_loans() {
+    let f = Fixture::new();
+    for (body, message) in [
+        (
+            "let view := text.borrow(); replace(text.share()); view.len();",
+            "while it is borrowed",
+        ),
+        ("two(text.share(), text.share());", "already shares it"),
+        (
+            "let view := text.share(); replace(view);",
+            "requires a direct share of a whole mutable caller local",
+        ),
+        (
+            "forward(text.share());",
+            "requires a direct share of a whole mutable caller local",
+        ),
+    ] {
+        let forwarding = if body.starts_with("forward(") {
+            "fn forward(text: share string) { replace(text.share()); }"
+        } else {
+            ""
+        };
+        f.write(
+            "text.mb",
+            &format!(
+                r#"
+            fn replace(text: share string) {{ text = text.concat("!"); }}
+            {forwarding}
+            fn two(left: share string, right: share string) {{ left.len(); right.len(); }}
+            fn main() {{ var text := "a"; {body} }}
+        "#
+            ),
+        );
+        let result = f.run(&["ownership", "text.mb"]);
+        assert!(!result.status.success(), "{body}");
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+}
+
+#[test]
+fn heap_string_replacement_preserves_rhs_reads_and_handles_mixed_moves() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-replacement'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/rhs_replacement.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "replacement.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "replacement.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn multiple_heap_arguments_keep_order_and_can_return_an_owner() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-args'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/argument_order.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(u32(5))\n");
+    let build = f.run(&["build", "--output", "arguments.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "arguments.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn heap_returns_chain_through_immutable_locals_and_preserve_static_paths() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-returns'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/text.mb",
+        include_str!("../fixtures/cli/strings/return_helpers.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/return_chain.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "returns.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "returns.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn discarded_heap_results_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-discard'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/discarded_results.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "discard.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "discard.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn discarded_heap_call_preserves_trap_diagnostics() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-discard-trap'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/discarded_trap.mb"),
+    );
+    let source = err(f.run(&["run"]), "RE007");
+    assert!(source.contains("division by zero"), "{source}");
+    let build = f.run(&["build", "--output", "discard-trap.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    assert_eq!(err(f.run(&["run", "discard-trap.wasm"]), "RE007"), source);
+}
+
+#[test]
+fn immediate_heap_string_reads_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-read'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/immediate_reads.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "read.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "read.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn temporary_string_borrows_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-borrow'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/temporary_borrows.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "borrow.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "borrow.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn temporary_string_borrows_require_an_explicit_direct_argument() {
+    let f = Fixture::new();
+    for (body, message) in [
+        (
+            "let view := make().borrow(); view.len();",
+            "requires a named local",
+        ),
+        ("inspect(make());", "explicit .borrow()"),
+        ("inspect({ make().borrow() });", "requires a named local"),
+        (
+            "let indirect := inspect; indirect(make().borrow());",
+            "requires a named local",
+        ),
+        ("mutate(make().share());", "requires a named local"),
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"fn make() -> string {{ let result := "é".concat("!"); result }}
+                   fn inspect(value: borrow string) {{ value.len(); }}
+                   fn mutate(value: share string) {{ value.len(); }}
+                   fn main() {{ {body} }}"#,
+            ),
+        );
+        let diagnostic = err(f.run(&["ownership", "text.mb"]), "TE017");
+        assert!(diagnostic.contains(message), "{body}: {diagnostic}");
+    }
+}
+
+#[test]
+fn temporary_owned_string_arguments_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-owned-argument'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/temporary_owned_arguments.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "owned-argument.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "owned-argument.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn heap_returns_reject_nested_temporaries() {
+    let f = Fixture::new();
+    // A call through a function value (`let indirect := take;`) now follows the
+    // direct-call rules (H1), so only the nested temporary is rejected.
+    for body in ["take({ make() });"] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"fn make() -> string {{ let result := "é".concat("!"); result }}
+               fn take(value: string) {{ value.len(); }}
+               fn main() {{ {body} }}"#,
+            ),
+        );
+        let diagnostic = err(f.run(&["ownership", "text.mb"]), "TE018");
+        assert!(
+            diagnostic.contains("must be assigned directly to a whole String local"),
+            "{body}: {diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn owned_heap_arguments_forward_and_leave_literal_only_calls_available() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-calls'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/text.mb",
+        include_str!("../fixtures/cli/strings/argument_helpers.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/forward_arguments.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(u32(10))\n");
+    let build = f.run(&["build", "--output", "calls.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "calls.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn concat_moves_across_nested_scopes_release_once_on_either_branch() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='concat-moves'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/nested_scope_moves.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "moves.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "moves.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn concat_move_on_one_branch_invalidates_the_original_at_the_join() {
+    let f = Fixture::new();
+    f.write(
+        "text.mb",
+        include_str!("../fixtures/cli/strings/branch_join_move.mb"),
+    );
+    let diagnostic = err(f.run(&["ownership", "text.mb"]), "BE001");
+    assert!(diagnostic.contains("on some paths"), "{diagnostic}");
+}
+
+#[test]
+fn string_scope_exits_preserve_values_in_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='text'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/strings/scope_exits.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(u32(7))\n");
+    let build = f.run(&["build", "--output", "scope.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "scope.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn strings_execute_from_source_and_artifact_with_private_utf8_data() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='strings'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/text.mb",
+        include_str!("../fixtures/cli/string_results/private_utf8_helpers.mb"),
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_results/private_utf8_main.mb"),
+    );
+    let expected = b"Result: Ok(i32(42))\n";
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, expected);
+    let build = f.run(&["build", "--output", "strings.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let sections = wasmparser::Parser::new(0)
+        .parse_all(&bytes)
+        .map(Result::unwrap)
+        .find_map(|payload| match payload {
+            wasmparser::Payload::DataSection(data) => Some(data),
+            _ => None,
+        })
+        .expect("literal data section");
+    assert_eq!(sections.count(), 1);
+    let segment = sections.into_iter().next().unwrap().unwrap();
+    let wasmparser::DataKind::Active {
+        memory_index: 0,
+        offset_expr,
+    } = segment.kind
+    else {
+        panic!("expected literal data in memory zero");
+    };
+    let wasmparser::Operator::I32Const { value: start } =
+        offset_expr.get_operators_reader().read().unwrap()
+    else {
+        panic!("expected a static literal data address");
+    };
+    let mut data = segment.data;
+    let mut address = start as u32;
+    // The main function's empty literal precedes the reachable make function.
+    for expected in ["", "é😀"] {
+        let pointer = u32::from_le_bytes(data[..4].try_into().unwrap());
+        let length = u32::from_le_bytes(data[4..8].try_into().unwrap());
+        assert_eq!(pointer, address + 12);
+        assert_eq!(length as usize, expected.len());
+        assert_eq!(&data[8..12], &0u32.to_le_bytes());
+        assert_eq!(&data[12..12 + expected.len()], expected.as_bytes());
+        data = &data[12 + expected.len()..];
+        address = pointer + length;
+    }
+    assert!(data.is_empty(), "unused literals should stay out of Wasm");
+
+    let standalone = Fixture::new();
+    fs::write(standalone.0.join("strings.wasm"), bytes).unwrap();
+    let artifact = standalone.run(&["run", "strings.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, expected);
+}
+
+#[test]
+fn internal_static_string_results_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='string-result'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_results/static_results.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "result.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "result.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn immediately_matched_heap_string_results_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='heap-string-result'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_results/immediate_match.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "owned-result.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "owned-result.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn returned_heap_string_results_run_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='heap-string-return'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_results/returned_results.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "returned-result.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "returned-result.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn returned_heap_results_are_ordinary_owners() {
+    // F2: a heap `string ! E` call result needs no immediate consuming match;
+    // every use below passes the ownership check (binding, ignoring the
+    // success owner, an in-place match, passing, forwarding, discarding).
+    let f = Fixture::new();
+    for body in [
+        "make();",
+        "let result := make();",
+        "let result := make(); match result { Ok(_) => {}, Err(_) => {} };",
+        "let result := make(); match result { Err(_) => {}, _ => {} };",
+        "let result := make(); match result.borrow() { Ok(_) => {}, Err(_) => {} };",
+        "let result := make(); 1 + 1; match result { Ok(value) => { value.len(); }, Err(_) => {} };",
+        "take(make());",
+        "forward();",
+    ] {
+        let forward = if body == "forward();" {
+            "fn forward() -> string ! Error { make() }"
+        } else {
+            ""
+        };
+        f.write(
+            "text.mb",
+            &format!(
+                r#"
+            fn make() -> string ! Error {{
+                let text := "é".concat("!");
+                return Ok(text);
+            }}
+            fn take(result: string ! Error) {{}}
+            {forward}
+            fn main() {{ {body} }}
+        "#
+            ),
+        );
+        let output = f.run(&["ownership", "text.mb"]);
+        assert!(
+            output.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn heap_string_results_are_released_on_every_path() {
+    let f = Fixture::new();
+    for body in [
+        r#"let text := "é".concat("!"); let result: string ! Error = Ok(text); match result { Ok(_) => {}, Err(_) => {} };"#,
+        r#"let text := "é".concat("!"); let result: string ! Error = Ok(text); match result { Err(_) => {}, _ => {} };"#,
+        r#"let text := "é".concat("!"); let result: string ! Error = Ok(text); 1 + 1; match result { Ok(text) => { text.len(); }, Err(_) => {} };"#,
+        r#"let text := "é".concat("!"); let result: string ! Error = Ok(text);"#,
+        r#"let result := wrap("é".concat("!"));"#,
+        r#"let result: string ! Error = Ok(heap());"#,
+        r#"var text := "é"; append(text.share()); let result: string ! Error = Ok(text);"#,
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"
+            fn wrap(text: string) -> string ! Error {{ Ok(text) }}
+            fn heap() -> string {{ let text := "é".concat("!"); text }}
+            fn append(text: share string) {{ text.push_str("!"); }}
+            fn main() {{ {body} }}
+        "#
+            ),
+        );
+        let output = f.run(&["ownership", "text.mb"]);
+        assert!(
+            output.status.success(),
+            "{body}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn internal_string_results_match_in_place_through_a_borrow() {
+    let f = Fixture::new();
+    f.write(
+        "text.mb",
+        include_str!("../fixtures/cli/string_results/borrowed_match.mb"),
+    );
+    let output = f.run(&["ownership", "text.mb"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn wasm_gates_string_exports_and_nested_storage() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='strings'\nentry='main::main'\n[export]\ncheck='main::main'\n",
+    );
+    for (source, args, message) in [
+        (
+            r#"pub fn main() -> string { "é" }"#,
+            &["build"][..],
+            "exported signatures cannot use String",
+        ),
+        (
+            "pub fn main(s: borrow string) {}",
+            &["build", "--lib"][..],
+            "exported signatures cannot use String",
+        ),
+        (
+            r#"pub fn main() -> string ! Error { Ok("é") }"#,
+            &["build"][..],
+            "primitive success payload",
+        ),
+        (
+            r#"pub fn main() -> string ! Error { Ok("é") }"#,
+            &["build", "--lib"][..],
+            "primitive success payload",
+        ),
+        (
+            r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
+            &["build"][..],
+            "primitive success payload",
+        ),
+        (
+            r#"pub fn main() -> string ! Error { let text := "é".concat("!"); Ok(text) }"#,
+            &["build", "--lib"][..],
+            "primitive success payload",
+        ),
+        (
+            r#"pub fn main() -> string ! Utf8Error { let input: array<u8, 1> = [65]; input.to_utf8_string(1) }"#,
+            &["build"][..],
+            "primitive success payload",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let diagnostic = err(f.run(args), "LE900");
+        assert!(diagnostic.contains(message), "{diagnostic}");
+        assert!(!f.0.join("target/memobits/app.wasm").exists());
+    }
+}
+
+#[test]
+fn wasm_gates_unsupported_string_struct_uses() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='labels'\nentry='main::main'\n",
+    );
+    for (source, code, message) in [
+        (
+            include_str!(
+                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_01.mb"
+            ),
+            "TE018",
+            "heap String call result must be assigned directly",
+        ),
+        (
+            include_str!(
+                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_02.mb"
+            ),
+            "LE900",
+            "requires a direct String literal",
+        ),
+        (
+            r#"fn main() { let text := "a"; let label := Label { text: text }; }"#,
+            "LE900",
+            "requires a direct String literal",
+        ),
+        (
+            include_str!(
+                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_03.mb"
+            ),
+            "TE018",
+            "can only move directly into a new local",
+        ),
+        (
+            r#"fn replace(var label: Label) { label.text = label.text.concat("!"); } fn main() {}"#,
+            "TE017",
+            "concat requires",
+        ),
+        (
+            r#"fn main() { let label := Label { text: "a" }; let view := label.borrow(); }"#,
+            "LE900",
+            "cannot be stored in local bindings",
+        ),
+        (
+            include_str!(
+                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_04.mb"
+            ),
+            "LE900",
+            "requires a named owner",
+        ),
+    ] {
+        f.write(
+            "src/main.mb",
+            &format!("type Label {{ text: string }} {source}"),
+        );
+        let output = f.run(&["build"]);
+        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+        let diagnostic = String::from_utf8(output.stderr).unwrap();
+        assert!(diagnostic.contains(code), "{source}: {diagnostic}");
+        assert!(diagnostic.contains(message), "{source}: {diagnostic}");
+    }
+}
+
+#[test]
+fn string_struct_call_borrow_blocks_moves_and_field_replacement() {
+    let f = Fixture::new();
+    for later_argument in [r#"label.text = "changed"; 0"#, "let moved := label; 0"] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"type Label {{ text: string }}
+                fn inspect(label: borrow Label, extra: u32) -> u32 {{ label.text.len() + extra }}
+                fn main() {{
+                    var label := Label {{ text: "old".concat("!") }};
+                    inspect(label.borrow(), {{ {later_argument} }});
+                }}"#
+            ),
+        );
+        err(f.run(&["ownership", "text.mb"]), "BE005");
+    }
+}
+
+#[test]
+fn string_struct_share_reads_keep_caller_ownership_and_artifact_parity() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='string-struct-share'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_structs/shared_reads.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "share.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "share.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn string_struct_share_replaces_fields_with_caller_cleanup_and_parity() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='string-struct-share-write'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/string_structs/shared_replacement.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "share-write.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "share-write.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
+fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='string-struct-share-gates'\nentry='main::main'\n",
+    );
+    for (source, code, message) in [
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_01.mb"),
+            "TE017",
+            "share conversion requires a mutable local owner",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"),
+            "LE900",
+            "cannot be stored in local bindings",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_03.mb"),
+            "BE005",
+            "already shares it",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_04.mb"),
+            "BE005",
+            "while it is shared",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_05.mb"),
+            "BE005",
+            "while it is shared",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_06.mb"),
+            "BE005",
+            "while it is borrowed",
+        ),
+        (
+            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"),
+            "LE900",
+            "requires a named owner and direct use",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let output = f.run(&["build"]);
+        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+        let diagnostic = String::from_utf8(output.stderr).unwrap();
+        assert!(diagnostic.contains(code), "{source}: {diagnostic}");
+        assert!(diagnostic.contains(message), "{source}: {diagnostic}");
+    }
+}
+
+#[test]
+fn string_struct_reference_is_not_an_exported_parameter() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='labels'\nentry='main::main'\n[export]\ninspect='main::inspect'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Label { text: string } pub fn inspect(label: share Label) -> u32 { label.text.len() }",
+    );
+    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
+    assert!(
+        diagnostic.contains("Wasm exported signatures cannot take structs"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
+fn string_field_replacement_rejects_conflicting_loans_and_unavailable_owners() {
+    let f = Fixture::new();
+    for (body, code) in [
+        (
+            "let view := label.text.borrow(); label.text = replacement; inspect(view);",
+            "BE005",
+        ),
+        (
+            "let view := replacement.borrow(); label.text = replacement; inspect(view);",
+            "BE005",
+        ),
+        (
+            "label.text = replacement; inspect(replacement.borrow());",
+            "BE001",
+        ),
+        ("let moved := label; label.text = replacement;", "BE001"),
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"type Label {{ text: string }}
+                fn inspect(value: borrow string) {{}}
+                fn main() {{
+                    var label := Label {{ text: "old" }};
+                    let replacement := "new".concat("!");
+                    {body}
+                }}"#
+            ),
+        );
+        err(f.run(&["ownership", "text.mb"]), code);
+    }
+}
+
+#[test]
+fn temporary_string_field_replacement_checks_loans_during_rhs_and_write() {
+    let f = Fixture::new();
+    for body in [
+        r#"let view := label.text.borrow(); label.text = label.text.concat("!"); inspect(view);"#,
+        r#"label.text = label.text.concat({ label.text = "other"; "!" });"#,
+        r#"let view := label.text.borrow(); label.text = append(view); inspect(view);"#,
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"type Label {{ text: string }}
+                fn inspect(value: borrow string) {{}}
+                fn append(value: borrow string) -> string {{
+                    let text := value.concat("!");
+                    text
+                }}
+                fn main() {{
+                    var label := Label {{ text: "old" }};
+                    {body}
+                }}"#
+            ),
+        );
+        err(f.run(&["ownership", "text.mb"]), "BE005");
+    }
+}
+
+#[test]
+fn temporary_string_field_initializer_keeps_operand_loan_live() {
+    let f = Fixture::new();
+    f.write(
+        "text.mb",
+        include_str!("../fixtures/cli/string_structs/initializer_loan.mb"),
+    );
+    err(f.run(&["ownership", "text.mb"]), "BE005");
+}
+
+#[test]
+fn string_struct_moves_invalidate_the_source_and_respect_field_loans() {
+    let f = Fixture::new();
+    for (body, code) in [
+        (r#"let moved := label; label.text.len();"#, "BE001"),
+        (
+            r#"let view := label.text.borrow(); let moved := label; inspect(view);"#,
+            "BE005",
+        ),
+        (
+            r#"label.text.byte_at({ label = Label { text: "x" }; let offset: u32 = 0; offset });"#,
+            "BE005",
+        ),
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"type Label {{ text: string }}
+                fn inspect(text: borrow string) {{}}
+                fn main() {{ var label := Label {{ text: "é" }}; {body} }}"#
+            ),
+        );
+        err(f.run(&["ownership", "text.mb"]), code);
+    }
+}
+
+#[test]
+fn heap_string_struct_moves_respect_loans_and_invalidate_the_source() {
+    let f = Fixture::new();
+    for (body, code) in [
+        ("inspect(text.borrow());", "BE001"),
+        (
+            "let view := label.text.borrow(); let moved := label; inspect(view);",
+            "BE005",
+        ),
+    ] {
+        f.write(
+            "text.mb",
+            &format!(
+                r#"type Label {{ text: string }}
+                fn inspect(text: borrow string) {{}}
+                fn main() {{
+                    let text := "é".concat("!");
+                    let label := Label {{ text: text }};
+                    {body}
+                }}"#
+            ),
+        );
+        err(f.run(&["ownership", "text.mb"]), code);
+    }
+}
+
+#[test]
+fn string_ownership_uses_last_borrow_use_and_rejects_moves_and_reads() {
+    let f = Fixture::new();
+    let helpers = "fn inspect(s: borrow string) {} fn consume(s: string) {}";
+    for (body, expected) in [
+        (
+            r#"let s := "é"; consume(s); inspect(s.borrow());"#,
+            Some("BE001"),
+        ),
+        (
+            r#"let s := "é"; let view := s.borrow(); consume(s); inspect(view);"#,
+            Some("BE005"),
+        ),
+        (
+            r#"let s := "é"; let view := s.borrow(); inspect(view); consume(s);"#,
+            None,
+        ),
+    ] {
+        f.write("text.mb", &format!("{helpers} fn main() {{ {body} }}"));
+        let output = f.run(&["ownership", "text.mb"]);
+        if let Some(code) = expected {
+            err(output, code);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn string_byte_and_scalar_reads_respect_receiver_loans() {
+    let f = Fixture::new();
+    for (body, code) in [
+        (r#"let s := "é"; let moved := s; s.byte_at(0);"#, "BE001"),
+        (
+            r#"let s := "é"; let view := s.borrow(); let moved := s; view.byte_at(0);"#,
+            "BE005",
+        ),
+        (
+            r#"var s := "é"; s.byte_at({ s = "x"; let index: u32 = 0; index });"#,
+            "BE005",
+        ),
+    ] {
+        for method in ["byte_at", "scalar_at"] {
+            let body = body.replace("byte_at", method);
+            f.write("text.mb", &format!("fn main() {{ {body} }}"));
+            err(f.run(&["ownership", "text.mb"]), code);
+        }
+    }
+}
+
+#[test]
+fn string_boundary_keeps_receiver_loans_live_until_the_read() {
+    let f = Fixture::new();
+    for (body, expected) in [
+        (
+            r#"let s := "é"; let moved := s; s.is_char_boundary(0);"#,
+            Some("BE001"),
+        ),
+        (
+            r#"let s := "é"; let view := s.borrow(); let moved := s; view.is_char_boundary(0);"#,
+            Some("BE005"),
+        ),
+        (
+            r#"var s := "é"; let editor := s.share(); s.is_char_boundary(0); editor.len();"#,
+            Some("BE005"),
+        ),
+        (
+            r#"var s := "é"; s.is_char_boundary({ s = "x"; let offset: u32 = 0; offset });"#,
+            Some("BE005"),
+        ),
+        (
+            r#"let s := "é"; let view := s.borrow(); s.is_char_boundary(0); view.is_char_boundary(2); let moved := s; moved.is_char_boundary(2);"#,
+            None,
+        ),
+    ] {
+        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        let output = f.run(&["ownership", "text.mb"]);
+        if let Some(code) = expected {
+            err(output, code);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn string_length_observes_move_and_loan_rules() {
+    let f = Fixture::new();
+    for (body, expected) in [
+        (r#"let s := "é"; let moved := s; s.len();"#, Some("BE001")),
+        (
+            r#"let s := "é"; let view := s.borrow(); let moved := s; view.len();"#,
+            Some("BE005"),
+        ),
+        (
+            r#"var s := "é"; let editor := s.share(); s.len(); editor.len();"#,
+            Some("BE005"),
+        ),
+        (
+            r#"let s := "é"; let view := s.borrow(); let n := s.len(); view.len(); let moved := s; moved.len();"#,
+            None,
+        ),
+    ] {
+        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        let output = f.run(&["ownership", "text.mb"]);
+        if let Some(code) = expected {
+            err(output, code);
+        } else {
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+}
+
+#[test]
+fn strict_utf8_construction_runs_from_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='utf8-construction'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/utf8/strict_construction.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "utf8.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "utf8.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
+fn utf8_constructor_rejects_unclaimed_results() {
+    let f = Fixture::new();
+    for body in [
+        "input.to_utf8_string(1);",
+        "match input.to_utf8_string(1) { Ok(_) => {}, Err(_) => {} };",
+    ] {
+        f.write(
+            "utf8.mb",
+            &format!("fn main() {{ let input: array<u8, 1> = [65]; {body} }}"),
+        );
+        let diagnostic = err(f.run(&["ownership", "utf8.mb"]), "TE018");
+        assert!(
+            diagnostic.contains("must be returned directly or immediately matched"),
+            "{diagnostic}"
+        );
+    }
+}
+
+#[test]
+fn utf8_validation_checks_receiver_type_and_borrows_through_length_evaluation() {
+    let f = Fixture::new();
+    for (source, code, message) in [
+        (
+            "fn main() { let values := [1, 2]; values.validate_utf8(1); }",
+            "TE017",
+            "requires a fixed byte array",
+        ),
+        (
+            "fn main() { var bytes: array<u8, 2> = [1, 2]; bytes.validate_utf8({ bytes[0] = 0; 1 }); }",
+            "BE005",
+            "borrowed",
+        ),
+    ] {
+        f.write("utf8.mb", source);
+        let diagnostic = err(f.run(&["ownership", "utf8.mb"]), code);
+        assert!(diagnostic.contains(message), "{diagnostic}");
+    }
+}
+
+#[test]
+fn scalar_traversal_counts_scalars_separately_from_utf8_bytes_in_source_and_wasm() {
+    let f = Fixture::new();
+    f.write(
+        "project.toml",
+        "[package]\nname='scalar-traversal'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../fixtures/cli/utf8/scalar_traversal.mb"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: Ok(bool(true))\n");
+    let build = f.run(&["build", "--output", "scalar-traversal.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "scalar-traversal.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}

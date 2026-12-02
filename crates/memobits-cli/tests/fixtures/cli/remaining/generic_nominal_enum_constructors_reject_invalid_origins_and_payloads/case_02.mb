@@ -1,0 +1,1 @@
+type Packet<const N: u32> [Data(array<u8, N>)] fn main() { let packet: Packet<2> = Packet::Data([1]); }

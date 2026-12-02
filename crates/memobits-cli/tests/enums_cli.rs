@@ -134,19 +134,7 @@ fn enums_cross_module_boundaries() {
          pub fn weigh(s: borrow Shape) -> i32 { 9 }\n",
     );
     assert_eq!(
-        f.result(
-            "use shapes::Shape;\n\
-             use shapes::weigh;\n\
-             type Local [ One(Shape), None ]\n\
-             fn main() -> i32 {\n\
-                 let a := Shape::Circle(1.5);\n\
-                 let b := shapes::Shape::Rect(2, 3);\n\
-                 let c := shapes::square(4);\n\
-                 let d := Local::One(shapes::unit());\n\
-                 let e := Local::One(Shape::Empty);\n\
-                 weigh(a.borrow()) + weigh(c.borrow()) + weigh(b.borrow())\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/enums_cli/imported_shapes.mb")),
         "Result: i32(27)"
     );
 }

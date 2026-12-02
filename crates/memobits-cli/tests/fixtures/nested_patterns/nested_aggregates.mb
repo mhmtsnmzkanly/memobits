@@ -1,0 +1,28 @@
+type Msg [ Pair(u32, (u32, u32)), Nil ]
+             type Env [ Full(Msg, u32), Part(Msg), Gone ]
+             type Hold { e: Env }
+             fn look(e: borrow Env) -> u32 {
+                 match e {
+                     Env::Full(Msg::Pair(k, (a, _)), n) => k + a + n,
+                     Env::Full(Msg::Nil, n) => n + 200,
+                     Env::Part(Msg::Pair(_, p)) => 300,
+                     Env::Part(m) => 400,
+                     Env::Gone => 500,
+                 }
+             }
+             fn shared(e: share Env) -> u32 {
+                 match e {
+                     Env::Part(Msg::Nil) => 1,
+                     _ => 2,
+                 }
+             }
+             fn main() -> i32 {
+                 var e1 := Env::Full(Msg::Pair(1, (2, 3)), 4);
+                 let e2 := Env::Part(Msg::Nil);
+                 let h := Hold { e: Env::Part(Msg::Pair(5, (6, 7))) };
+                 let inner := match h.e {
+                     Env::Part(Msg::Pair(a, (b, c))) => a + b + c,
+                     _ => 0,
+                 };
+                 (look(e1.borrow()) + look(e2.borrow()) + shared(e1.share()) + inner) as i32
+             }

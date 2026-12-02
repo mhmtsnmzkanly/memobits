@@ -1,0 +1,23 @@
+type Label { text: string, n: u32 }
+fn take(label: Label) -> u32 { label.text.len() + label.n }
+fn early(label: Label, flag: bool) -> u32 { if flag { return 1; } label.text.len() }
+fn two(first: Label, second: Label) -> u32 { first.text.len() + second.text.len() }
+fn main() -> u32 {
+    let heap := "ab".concat("cd");
+    let first := Label { text: heap, n: 3 };
+    let a := take(first);
+    let literal := Label { text: "lit", n: 1 };
+    let b := take(literal);
+    let heap_two := "xx".concat("y");
+    let second := Label { text: heap_two, n: 0 };
+    let c := early(second, true);
+    let heap_three := "xx".concat("y");
+    let third := Label { text: heap_three, n: 0 };
+    let d := early(third, false);
+    let left_heap := "l".concat("l");
+    let left := Label { text: left_heap, n: 0 };
+    let right_heap := "rrr".concat("r");
+    let right := Label { text: right_heap, n: 0 };
+    let e := two(left, right);
+    a + b + c + d + e
+}

@@ -1,0 +1,14 @@
+fn main() -> i32 { 42 }
+test fn concat_one() {
+    let joined := "é".concat("!");
+    assert(joined.len() == 3);
+}
+test fn concat_many() {
+    var count := 0;
+    loop {
+        count += 1;
+        if count > 50 { break; }
+        let part := "ab".concat("cd");
+        assert(part.len() == 4);
+    }
+}

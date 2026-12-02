@@ -1,0 +1,6 @@
+type Point { value: i32 }
+interface Draw { fn draw(borrow self) -> i32; }
+extend Point of Draw { fn draw(borrow self) -> i32 { self.value } }
+fn render<T>(value: T) -> i32 where T: Draw { value.draw() of Draw }
+fn relay<T>(value: T) -> i32 where T: Draw { render(value) }
+fn main() -> i32 { let point := Point { value: 42 }; relay(point) }

@@ -1,0 +1,12 @@
+type P<A, B, const N: u32> { a: A, b: B, arr: array<A, N> } extend {
+    fn first(borrow self) -> A { self.a }
+    fn second(borrow self) -> B { self.b }
+    fn swapped(self) -> P<B, A, N> { P<B, A, N> { a: self.b, b: self.a, arr: [self.b, self.b] } }
+}
+fn second_of(q: P<bool, i32, 2>) -> i32 { q.second() }
+fn main() -> i32 {
+    let p := P<i32, bool, 2> { a: 5, b: true, arr: [1, 2] };
+    let q := p.swapped();
+    let flag := q.first();
+    second_of(q) + (if flag { 10 } else { 0 })
+}

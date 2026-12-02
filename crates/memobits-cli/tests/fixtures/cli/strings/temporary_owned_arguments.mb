@@ -1,0 +1,27 @@
+
+        fn make(ordered: bool) -> string {
+            let text := "a".concat("😀");
+            if ordered { return text; }
+            "wrong order"
+        }
+        fn select(first: string, view: borrow string, second: string, last: i32) -> string {
+            if first.len() == 3 && view.len() == 2 && last == 2 { return second; }
+            first
+        }
+        fn early() -> bool {
+            select(make(true), "v".concat("w").borrow(), "a".concat("b"), {
+                return true;
+                0
+            });
+            false
+        }
+        fn main() -> bool ! Error {
+            var order := 0;
+            let result := select("é".concat({ order = 1; "!" }),
+                "v".concat("w").borrow(), make(order == 1), {
+                    order += 1;
+                    order
+                });
+            Ok(result.len() == 5 && order == 2 && early())
+        }
+        

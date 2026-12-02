@@ -1,0 +1,1 @@
+fn left(pair: (left: i32, right: i32)) -> i32 { pair.left } fn right(pair: (right: i32, left: i32)) -> i32 { pair.left } fn main() -> i32 { left((left: 40, right: 0)) + right((right: 0, left: 2)) }

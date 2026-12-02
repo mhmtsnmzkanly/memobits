@@ -1,0 +1,25 @@
+type Q { a: u8, b: i64, f: f32, ok: bool }
+type R { tag: u8, q: Q, xs: array<Q, 2>, last: i16 }
+fn bump(r: share R) { r.xs[1].b += 5; r.xs[0].ok = true; r.last = -3; r.q.f = 2.5; }
+fn mk() -> R {
+R { tag: 1, q: Q { a: 1, b: 2, f: 0.5, ok: false },
+xs: [Q { a: 7, b: 8, f: 1.0, ok: true }, Q { a: 9, b: 10, f: 1.5, ok: false }],
+last: 11 }
+}
+fn score(r: borrow R) -> i32 {
+var s := 0;
+if r.tag == 1 { s += 1; }
+if r.q.a == 1 { s += 2; }
+if r.q.b == 2 { s += 4; }
+if r.q.f == 2.5 { s += 8; }
+if r.q.ok { s += 100000; }
+if r.xs[0].a == 7 { s += 16; }
+if r.xs[0].b == 8 { s += 32; }
+if r.xs[0].ok { s += 64; }
+if r.xs[1].a == 9 { s += 128; }
+if r.xs[1].b == 15 { s += 256; }
+if r.xs[1].ok { s += 200000; }
+if r.last == -3 { s += 512; }
+s
+}
+fn main() -> i32 { var r := mk(); bump(r.share()); score(r.borrow()) }

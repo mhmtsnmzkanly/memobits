@@ -1,0 +1,9 @@
+use alloc::Box;
+type Tree [Leaf, Node(Box<Tree>, i32)]
+fn depth(t: Tree) -> i32 {
+    match t {
+        Node(Node(_, x), _) => x,
+        _ => 0,
+    }
+}
+fn main() {}

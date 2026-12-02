@@ -1,0 +1,20 @@
+
+        fn first_is(value: borrow string, expected: u8) -> bool {
+            match value.byte_at(0) { Some(byte) => byte == expected, None => false }
+        }
+        fn check(move_inward: bool) -> bool {
+            let joined := "a".concat("b");
+            let size := if move_inward {
+                let inner := joined;
+                { let moved := inner; moved.len() }
+            } else {
+                joined.len()
+            };
+            let first := "x".concat("y");
+            let second := "m".concat("n");
+            size == 2 && first_is(first.borrow(), 120) && first_is(second.borrow(), 109)
+        }
+        fn main() -> bool ! Error {
+            Ok(check(true) && check(false) && check(true))
+        }
+    

@@ -1,0 +1,1 @@
+use alloc::List; fn make() -> List<u8> { let items: List<u8> = []; items } fn forward() -> List<u8> { make() }

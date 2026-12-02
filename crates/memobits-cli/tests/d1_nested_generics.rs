@@ -105,30 +105,7 @@ impl Drop for Fixture {
     }
 }
 
-const SHAPES: &str = "\
-pub type Pair<T> { pub first: T, pub second: T }
-pub type Packet<const N: u32> { pub values: array<u32, N> }
-pub type Duo<T> { pub a: i32, pub b: i32 }
-pub type Wrap<T> { pub value: T } extend {
-    pub fn read(borrow self) -> T { self.value }
-    pub fn twin(borrow self) -> Pair<Wrap<T>> {
-        Pair<Wrap<T>> { first: Wrap<T> { value: self.value }, second: Wrap<T> { value: self.value } }
-    }
-    pub fn pairup(borrow self) -> Wrap<Pair<T>> {
-        let inner: Pair<T> = Pair<T> { first: self.value, second: self.value };
-        Wrap<Pair<T>> { value: inner }
-    }
-    pub fn total(borrow self) -> T { let t := self.twin(); t.first.value }
-    pub fn deep(borrow self) -> T { let p := self.pairup(); p.value.first }
-}
-pub type Slot<T> { pub n: i32 } extend {
-    pub fn duo(borrow self) -> Duo<Slot<T>> { Duo<Slot<T>> { a: self.n, b: self.n + 1 } }
-    pub fn nested(borrow self) -> Slot<Duo<Slot<T>>> {
-        let inner: Duo<Slot<T>> = self.duo();
-        Slot<Duo<Slot<T>>> { n: inner.a }
-    }
-}
-";
+const SHAPES: &str = include_str!("fixtures/d1_nested_generics/public_shapes.mb");
 
 #[test]
 fn bounded_nested_type_arguments_run_for_several_receivers_in_one_module() {
@@ -162,22 +139,7 @@ fn bounded_nested_type_arguments_cross_a_public_direct_import() {
     f.write("src/shapes.mb", SHAPES);
     f.write(
         "src/main.mb",
-        "use shapes;
-         use shapes::{Wrap, Pair, Packet, Slot};
-         fn main() -> i32 {
-             let a := Wrap<i32> { value: 20 };
-             let b := Wrap<u32> { value: 2 };
-             let t := a.twin();
-             let q := b.pairup();
-             let s1 := Slot<Packet<1>> { n: 5 };
-             let s3 := Slot<Packet<3>> { n: 7 };
-             let d1 := s1.duo();
-             let d3 := s3.duo();
-             let n1 := s1.nested();
-             let n3 := s3.nested();
-             a.total() + t.second.value + q.value.second as i32 + b.deep() as i32
-                 + d1.a + d3.b + n1.n + n3.n - 27
-         }",
+        include_str!("fixtures/d1_nested_generics/direct_import.mb"),
     );
     f.both("Result: i32(42)\n");
 
@@ -198,12 +160,7 @@ fn unbounded_polymorphic_recursion_hits_the_specialization_limit() {
     // Phantom parameter: every level instantiates a deeper `Wrap<Wrap<..>>`.
     f.write(
         "src/main.mb",
-        "type Wrap<T> { n: i32 } extend {
-             fn grow(borrow self) -> i32 {
-                 if self.n == 0 { 0 } else { let w := Wrap<Wrap<T>> { n: self.n - 1 }; w.grow() }
-             }
-         }
-         fn main() -> i32 { let w := Wrap<i32> { n: 3 }; w.grow() }",
+        include_str!("fixtures/d1_nested_generics/phantom_recursion.mb"),
     );
     for args in [&["analyze-project"][..], &["run"][..], &["build"][..]] {
         let output = f.run(args);
@@ -225,12 +182,7 @@ fn unbounded_polymorphic_recursion_hits_the_specialization_limit() {
     // The same recursion through an owned field that really nests the value.
     f.write(
         "src/main.mb",
-        "type Wrap<T> { value: T } extend {
-             fn grow(self, n: i32) -> i32 {
-                 if n == 0 { 0 } else { let w := Wrap<Wrap<T>> { value: self }; w.grow(n - 1) }
-             }
-         }
-         fn main() -> i32 { let w := Wrap<i32> { value: 21 }; w.grow(3) }",
+        include_str!("fixtures/d1_nested_generics/owned_recursion.mb"),
     );
     let output = f.run(&["analyze-project"]);
     assert!(!output.success, "{}", output.stdout);

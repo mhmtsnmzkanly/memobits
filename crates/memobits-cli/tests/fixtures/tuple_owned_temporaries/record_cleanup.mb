@@ -1,0 +1,12 @@
+
+        type TextRecord { values: (string, string), count: u32 }
+        fn main() -> i32 {
+            let left := "ab".concat("");
+            let right := "cd".concat("");
+            let values := (left, right);
+            let record := TextRecord { values: values, count: 38 as u32 };
+            if record.values.0.len() == 2 && record.values.1.len() == 2 {
+                record.count as i32 + 4
+            } else { 0 }
+        }
+        

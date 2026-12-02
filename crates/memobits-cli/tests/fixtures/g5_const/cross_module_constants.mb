@@ -1,0 +1,18 @@
+use geometry::{PERIMETER, DERIVED as TWO};
+use geometry;
+use limits;
+
+const FIRST: u32 = SECOND + 1;
+const SECOND: u32 = PERIMETER - limits::SIDES * 15 + geometry::UNIT * 0 + 1;
+pub const LABEL: string = limits::NAME;
+
+fn main() -> i32 {
+    assert(PERIMETER == 60);
+    assert(TWO == 2);
+    assert(geometry::UNIT == 5);
+    assert(limits::SIDES == 4);
+    assert(SECOND == 1);
+    assert(FIRST == 2);
+    assert(LABEL.len() == 6);
+    42
+}

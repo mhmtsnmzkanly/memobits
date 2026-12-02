@@ -1,0 +1,1 @@
+fn main() -> f64 ! Error { Err(Error { code: 321 }) }

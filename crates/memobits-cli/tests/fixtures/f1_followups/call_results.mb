@@ -1,0 +1,53 @@
+use alloc::List;
+type Label { text: string }
+type Pair { a: string, n: i32 }
+type Kind [ Word(string), Num(i32) ]
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn h() -> string { g() }
+fn r(c: bool) -> string { if c { return g(); } h() }
+fn take(s: string) -> i32 { s.len() as i32 }
+fn gl() -> Label { Label { text: g() } }
+fn gl2() -> Label { gl() }
+fn gl3() -> Label { return gl2(); }
+fn gp() -> (string, i32) { (g(), 2) }
+fn gp2() -> (string, i32) { gp() }
+fn gk() -> Kind { Kind::Word(g()) }
+fn gk2() -> Kind { gk() }
+fn tl(l: Label) -> i32 { l.text.len() as i32 }
+extend Label { fn dup(borrow self) -> string { let s := self.text.concat(self.text); s } }
+fn main() -> i32 {
+    var xs: List<string> = [];
+    xs.push(g());
+    xs.push(h());
+    var x := g();
+    x = g();
+    x = r(true);
+    x.push_str(g());
+    let arr := [g(), h()];
+    let tup := (g(), 1);
+    let opt: string? = Some(g());
+    let lab := Label { text: g() };
+    let pair := Pair { a: h(), n: 7 };
+    let big := [gl(), gl2()];
+    var labels: List<Label> = [];
+    labels.push(gl3());
+    let some_label: Label? = Some(gl());
+    let word := lab.dup();
+    var n := 0;
+    n += xs[0].len() as i32 + xs[1].len() as i32 + xs.len() as i32;
+    n += x.len() as i32;
+    n += arr[0].len() as i32 + arr[1].len() as i32;
+    n += tup.0.len() as i32 + tup.1;
+    n += match opt { Some(s) => s.len() as i32, None => 0 };
+    n += lab.text.len() as i32 + pair.a.len() as i32 + pair.n;
+    n += big[1].text.len() as i32 + labels[0].text.len() as i32;
+    n += match some_label { Some(l) => l.text.len() as i32, None => 0 };
+    n += take(g()) + take(r(false)) + tl(gl2());
+    n += word.len() as i32;
+    let t2 := gp2();
+    let k := gk2();
+    n += t2.0.len() as i32 + t2.1;
+    n += match k { Kind::Word(w) => w.len() as i32, Kind::Num(m) => m };
+    let picked := if n > 0 { g() } else { h() };
+    n + picked.len() as i32
+}

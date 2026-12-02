@@ -1,0 +1,11 @@
+fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn compose(f: fn(i32) -> i32, g: fn(i32) -> i32) -> fn(i32) -> i32 { fn(x) => g(f(x)) }
+fn main() -> i32 {
+    var acc := adder(0);
+    loop i in 0..100000 {
+        let previous := replace(acc, adder(0));
+        let next := compose(previous, adder(1));
+        let spare := replace(acc, next);
+    }
+    42
+}

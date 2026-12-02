@@ -1,0 +1,1 @@
+use vec::total; fn main() -> i32 { let a := [1, 2]; total(a.borrow()) }

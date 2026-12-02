@@ -1,0 +1,47 @@
+
+        use alloc::List; fn finish(words: List<u32>) -> bool {
+            match words.get(1) { Some(word) => word == 100, None => false }
+        }
+        fn take(bytes: List<u8>, proceed: bool, var words: List<u32>) -> bool {
+            if !proceed { return false; }
+            words.push(100);
+            let valid := match bytes.get(0) { Some(byte) => byte == 255, None => false };
+            valid && finish(words)
+        }
+        fn make_bytes(log: share List<u8>) -> List<u8> {
+            log.push(1);
+            var bytes: List<u8> = [];
+            bytes.push(255);
+            bytes
+        }
+        fn make_words(log: borrow List<u8>) -> List<u32> {
+            var words: List<u32> = [];
+            if log.len() != 2 { return words; }
+            words.push(99);
+            words
+        }
+        fn run_temporary(skip: bool) -> bool {
+            var log: List<u8> = [];
+            let check := take(make_bytes(log.share()), {
+                if skip { return log.len() == 1; }
+                if log.len() != 1 { return false; }
+                log.push(2);
+                true
+            }, make_words(log.borrow()));
+            check && log.len() == 2
+        }
+        fn run(skip: bool) -> bool {
+            var bytes: List<u8> = [];
+            bytes.push(255);
+            var words: List<u32> = [];
+            words.push(99);
+            var evaluations := 0;
+            let check := take(bytes, {
+                if skip { return words.len() == 1; }
+                evaluations += 1;
+                true
+            }, words);
+            check && evaluations == 1
+        }
+        fn main() -> bool ! Error { Ok(run(false) && run(true) && run_temporary(false) && run_temporary(true)) }
+    

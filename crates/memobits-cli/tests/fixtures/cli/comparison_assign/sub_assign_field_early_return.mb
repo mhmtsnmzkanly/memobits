@@ -1,0 +1,1 @@
+use core::ops::SubAssign; type Counter { value: u32 } type Wrapper { item: Counter } extend Counter of SubAssign { type Rhs = u32; fn sub_assign(share self, rhs: u32) { self.value -= 10 / rhs; } } fn main() -> u32 { var wrapper := Wrapper { item: Counter { value: 4 } }; wrapper.item -= { return 14; 0 }; 0 }

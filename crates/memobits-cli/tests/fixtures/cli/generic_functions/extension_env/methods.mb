@@ -1,0 +1,1 @@
+use self::main::{Point, Measure}; pub extend Point { pub fn doubled(borrow self) -> i32 { self.value * 2 } } pub extend Point of Measure { fn measure(borrow self) -> i32 { self.value } }

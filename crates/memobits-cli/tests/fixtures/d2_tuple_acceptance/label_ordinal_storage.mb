@@ -1,0 +1,9 @@
+
+        fn main() -> i32 {
+            var pair := (left: 1, right: 2);
+            let before := pair.left + pair.1;
+            pair.0 = 30;
+            pair.right = 12;
+            before * 100 + pair.left + pair.1
+        }
+        

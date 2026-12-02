@@ -1,0 +1,19 @@
+type Kind [ Word(string), Num(i32) ]
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn gk() -> Kind { Kind::Word(g()) }
+fn ret() -> (Kind, i32) { (gk(), 7) }
+fn take(t: (Kind, i32)) -> i32 { match t { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), m) => n + m } }
+fn main() -> i32 {
+    var t := 0;
+    let a := (gk(), 1);
+    t += match a { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
+    t += match ret() { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
+    let k := gk();
+    let b := (k, 2);
+    t += take(b);
+    t += take((Kind::Num(3), 4));
+    let arr := [(gk(), 1), (Kind::Num(3), 2)];
+    t += match arr[0] { (Kind::Word(s), n) => s.len() as i32 + n, (Kind::Num(n), _) => n };
+    t += match arr[1] { (Kind::Word(_), _) => 100, (Kind::Num(n), m) => n * m };
+    t
+}

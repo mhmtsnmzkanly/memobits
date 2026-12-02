@@ -103,22 +103,9 @@ fn shape_areas_via_match_return_floats_and_integers() {
 fn nested_enums_and_aggregate_payloads_match() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            "type P { x: i32, y: i32 }\n\
-             type Inner [ Num(i32), Pt(P, array<i32, 2>) ]\n\
-             type Outer [ Nothing, Some(Inner), Two(Inner, Inner) ]\n\
-             fn weigh(i: Inner) -> i32 {\n\
-                 match i { Inner::Num(n) => n, Inner::Pt(p, a) => { let q := p; q.x * q.y + a[1] } }\n\
-             }\n\
-             fn main() -> i32 {\n\
-                 let o := Outer::Two(Inner::Num(5), Inner::Pt(P { x: 3, y: 4 }, [0, 100]));\n\
-                 match o {\n\
-                     Outer::Nothing => -1,\n\
-                     Outer::Some(i) => weigh(i),\n\
-                     Outer::Two(a, b) => weigh(a) + weigh(b),\n\
-                 }\n\
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/match_cli/nested_aggregate_payloads.mb"
+        )),
         "Result: i32(117)"
     );
 }
@@ -181,27 +168,7 @@ fn divergent_arms_and_statement_position_matches() {
 fn a_state_machine_enum_steps_to_completion() {
     let f = Fixture::new();
     assert_eq!(
-        f.result(
-            "type State [ Start, Running(i32), Done(i32) ]\n\
-             fn step(s: State) -> State {\n\
-                 match s {\n\
-                     State::Start => State::Running(1),\n\
-                     State::Running(n) => if n >= 4 { State::Done(n * n) } else { State::Running(n + 1) },\n\
-                     State::Done(n) => State::Done(n),\n\
-                 }\n\
-             }\n\
-             fn result(s: State) -> i32 { match s { State::Done(n) => n, _ => -1 } }\n\
-             fn main() -> i32 {\n\
-                 var s := State::Start;\n\
-                 var steps := 0;\n\
-                 loop {\n\
-                     s = step(s);\n\
-                     steps += 1;\n\
-                     if steps == 5 { break; }\n\
-                 }\n\
-                 result(s) * 10 + steps\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/match_cli/state_machine.mb")),
         "Result: i32(165)"
     );
 }
@@ -215,21 +182,7 @@ fn imported_and_aliased_enums_match_through_qualified_paths() {
          pub fn square(n: i32) -> Shape { Shape::Rect(n, n) }\n",
     );
     assert_eq!(
-        f.result(
-            "use shapes::Shape;\n\
-             type Alias = shapes::Shape;\n\
-             type Local = Shape;\n\
-             fn area(s: Alias) -> i32 {\n\
-                 match s {\n\
-                     Alias::Empty => 0,\n\
-                     shapes::Shape::Circle(_) => 1,\n\
-                     Local::Rect(w, h) => w * h,\n\
-                 }\n\
-             }\n\
-             fn main() -> i32 {\n\
-                 area(shapes::square(6)) + area(Alias::Circle(1.0)) + area(Local::Empty)\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/match_cli/imported_aliases.mb")),
         "Result: i32(37)"
     );
 }
@@ -383,13 +336,7 @@ fn the_enums_example_project_runs_from_source_and_artifact() {
 
 // ---- Package B3: borrowing matches over places and references ----
 
-const GEOM: &str = "type P { x: i32, y: i32 }\n\
-    type Shape [ Empty, Circle(i32), Rect(i32, i32), Poly(P, array<i32, 3>) ]\n\
-    type Holder { shape: Shape, tag: P }\n\
-    fn is_big(s: borrow Shape) -> bool {\n\
-        match s { Shape::Rect(w, h) => w * h > 10, _ => false }\n\
-    }\n\
-    fn sum_point(p: borrow P) -> i32 { p.x + p.y }\n";
+const GEOM: &str = include_str!("fixtures/match_cli/geometry_types.mb");
 
 #[test]
 fn matching_an_enum_array_in_a_loop_counts_variants_and_sums_payloads() {

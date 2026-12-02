@@ -1,0 +1,14 @@
+pub type Name { pub text: string } extend {
+pub fn size(borrow self) -> u32 { self.text.len() }
+}
+fn main() -> i32 {
+let names := [Name { text: "hello" }, Name { text: "wörld!" }];
+var round := 0;
+var total := 0;
+loop {
+if round == 256 { break; }
+total += names[0].size() as i32 + names[1].size() as i32;
+round += 1;
+}
+if total == 256 * 12 { 42 } else { 0 }
+}

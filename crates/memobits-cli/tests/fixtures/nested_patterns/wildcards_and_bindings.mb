@@ -1,0 +1,28 @@
+type Point [ Origin, At(i32, i32) ]
+             type Inner [ Leaf(i32), Pair(Point, Point), Empty ]
+             type Mid [ Wrap(Inner), Two(Inner, u32), Nothing ]
+             type Outer [ Top(Mid), Other(u32) ]
+             fn score(o: Outer) -> i32 {
+                 match o {
+                     Outer::Top(Mid::Wrap(Inner::Leaf(n))) => n,
+                     Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::At(x, y)))) => x + y + 1000,
+                     Outer::Top(Mid::Wrap(Inner::Pair(Point::At(x, _), other))) => x + 2000,
+                     Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::Origin))) => 3000,
+                     Outer::Top(Mid::Wrap(Inner::Empty)) => 4000,
+                     Outer::Top(Mid::Two(Inner::Leaf(a), b)) => a + (b as i32) + 5000,
+                     Outer::Top(Mid::Two(_, b)) => (b as i32) + 6000,
+                     Outer::Top(Mid::Nothing) => 7000,
+                     Outer::Other(n) => n as i32 + 8000,
+                 }
+             }
+             fn main() -> i32 {
+                 score(Outer::Top(Mid::Wrap(Inner::Leaf(1))))
+                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::At(2, 3)))))
+                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::At(4, 5), Point::Origin))))
+                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::Origin))))
+                   + score(Outer::Top(Mid::Wrap(Inner::Empty)))
+                   + score(Outer::Top(Mid::Two(Inner::Leaf(10), 20)))
+                   + score(Outer::Top(Mid::Two(Inner::Empty, 30)))
+                   + score(Outer::Top(Mid::Nothing))
+                   + score(Outer::Other(40))
+             }

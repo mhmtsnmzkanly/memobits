@@ -1,0 +1,34 @@
+use alloc::List;
+type S { l: List<i32>, n: i32 }
+fn ml(n: i32) -> List<i32> {
+    var l: List<i32> = [];
+    var i := 0;
+    loop { if i == n { break; } l.push(i); i += 1; }
+    l
+}
+fn t1() -> List<i32> { ml(3) }
+fn t2(c: bool) -> List<i32> { if c { return ml(4); } t1() }
+fn eat(l: List<i32>) -> i32 { l.len() as i32 }
+fn main() -> i32 {
+    var t := 0;
+    let a := t2(true);
+    let b := t2(false);
+    t += a.len() as i32 + b.len() as i32;
+    t += eat(t1());
+    t += ml(5).len() as i32;
+    var outer: List<List<i32>> = [];
+    outer.push(ml(2));
+    outer.push(t1());
+    t += outer[1].len() as i32 + outer.len() as i32;
+    var l := ml(1);
+    l = t2(true);
+    t += l.len() as i32;
+    let s := S { l: ml(6), n: 1 };
+    t += s.l.len() as i32 + s.n;
+    let tup := (ml(2), t1());
+    t += tup.0.len() as i32 + tup.1.len() as i32;
+    let arr: array<List<i32>, 2> = [ml(1), t1()];
+    t += arr[1].len() as i32;
+    ml(9);
+    t
+}

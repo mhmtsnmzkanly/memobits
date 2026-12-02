@@ -1,0 +1,23 @@
+type Tag { label: string, id: u32 }
+fn len_of(s: borrow string) -> u32 { s.len() }
+fn consume(s: string) -> u32 { s.len() }
+fn id_of(t: Tag) -> u32 { t.id }
+fn bump(n: share u32) { n = n + 1; }
+fn make_text(n: u32) -> string { let r := "ab".concat("cd"); r }
+fn make_tag(n: u32) -> Tag { Tag { label: "xy", id: n } }
+fn with_borrow(f: fn(borrow string) -> u32, s: borrow string) -> u32 { f(s) }
+fn with_owned(f: fn(string) -> u32) -> u32 { let s := "he".concat("llo"); f(s) }
+fn with_share(f: fn(share u32), n: share u32) { f(n.share()); f(n.share()); }
+fn producing(f: fn(u32) -> string) -> u32 { let s := f(3); s.len() }
+fn owners(f: fn(Tag) -> u32, g: fn(u32) -> Tag) -> u32 { let t := g(7); f(t) }
+test fn modes() {
+    let s := "hello".concat("!");
+    assert(with_borrow(len_of, s.borrow()) == 6);
+    assert(with_owned(consume) == 5);
+    var n: u32 = 0;
+    with_share(bump, n.share());
+    assert(n == 2);
+    assert(producing(make_text) == 4);
+    assert(owners(id_of, make_tag) == 7);
+}
+fn main() -> i32 { (with_owned(consume) + producing(make_text) + owners(id_of, make_tag)) as i32 }

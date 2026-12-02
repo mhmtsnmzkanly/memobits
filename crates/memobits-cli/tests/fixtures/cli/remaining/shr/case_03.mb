@@ -1,0 +1,1 @@
+use other::marker; use core::ops::Shr; pub type Left {} pub type Right {} pub type Output { pub value: u32 } fn main() -> u32 { let result := Left {} >> Right {}; result.value }

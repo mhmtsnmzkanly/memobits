@@ -1,0 +1,9 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn apply(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn main() -> i32 {
+    let f := inc;
+    let g := inc;
+    let h := fn(x: i32) -> i32 => x * 2;
+    apply(f, 1) + apply(f, 2) + apply(g, 3) + f(4) + h(1) + h(2) + apply(adder(1), 20) - 19 + 20
+}

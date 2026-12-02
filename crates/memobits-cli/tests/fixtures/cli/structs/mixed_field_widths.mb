@@ -1,0 +1,1 @@
+type M { a: u8, b: i64, c: bool, d: f32, e: i16 } fn main() -> i64 { let m := M { e: -7, a: 200, d: 1.5, c: true, b: 5000000000 }; let b := m.b.copy(); if m.c { b + 1 } else { 0 } }

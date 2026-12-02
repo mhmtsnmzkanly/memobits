@@ -1,0 +1,24 @@
+type Label { text: string, n: u32 }
+type Outer { inner: Label, k: u32 }
+fn take(l: Label) -> u32 { l.n + l.text.len() }
+fn take_outer(o: Outer) -> u32 { o.k + o.inner.text.len() }
+fn take_arr(a: array<Label, 2>) -> u32 { a[0].n + a[1].text.len() }
+fn take_str(s: string) -> u32 { s.len() }
+fn take_rec(r: { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
+fn make(s: string) -> Label { let l := Label { text: s, n: 3 }; l }
+fn main() -> u32 {
+    let rs := "ab".concat("c");
+    let rec := take_rec({ name: rs, n: 4 }) + take_rec({ name: "lit", n: 1 });
+    let s := "ab".concat("c");
+    let a := take(Label { text: s, n: 1 });
+    let t := "xy".concat("z");
+    let b := take(make(t));
+    let u := "uu".concat("u");
+    let c := take_outer(Outer { inner: Label { text: u, n: 2 }, k: 5 });
+    let v := "v".concat("vvv");
+    let w := "w".concat("w");
+    let d := take_arr([Label { text: v, n: 1 }, Label { text: w, n: 2 }]);
+    let e := take_str("a".concat("bcd"));
+    let lit := take(Label { text: "lit", n: 4 });
+    a + b + c + d + e + lit + rec
+}

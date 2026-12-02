@@ -1,0 +1,1 @@
+type Flags { on: bool, n: i32 } type F = Flags; fn main() -> i32 { let f: F = F { n: 9, on: true }; if f.on { f.n + 1 } else { 0 } }

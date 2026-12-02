@@ -1,0 +1,1 @@
+use self::main::Point; pub interface Add { fn add(self, rhs: Point) -> Point; } pub extend Point of Add { fn add(self, rhs: Point) -> Point { Point { value: 0 } } }

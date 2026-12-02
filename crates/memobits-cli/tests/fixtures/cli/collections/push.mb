@@ -1,0 +1,19 @@
+
+        use alloc::List; fn check(move_it: bool) -> bool {
+            var bytes: List<u8> = [];
+            var words: List<u32> = [];
+            var calls := 0;
+            loop {
+                bytes.push({ calls += 1; 195 });
+                words.push(words.len() + 1);
+                if calls == 20 { break; }
+            }
+            if move_it {
+                var moved := words;
+                moved.push(99);
+                return moved.len() == 21 && bytes.len() == 20 && calls == 20;
+            }
+            words.len() == 20 && bytes.len() == 20
+        }
+        fn main() -> bool ! Error { Ok(check(false) && check(true)) }
+    

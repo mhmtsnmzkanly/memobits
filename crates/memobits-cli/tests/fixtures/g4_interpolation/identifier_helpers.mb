@@ -1,0 +1,11 @@
+
+type Pair { name: string, n: u32 }
+fn read(s: borrow string) -> u32 { s.len() }
+fn param_text(s: borrow string, n: u32) -> bool {
+    let t := "{s}:{n}";
+    t.len() == s.len() + 2 && at(t.borrow(), 0, 104)
+}
+fn share_text(s: share string) -> u32 {
+    let t := "<{s}>";
+    t.len()
+}

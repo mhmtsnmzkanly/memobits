@@ -1,0 +1,1 @@
+type Point { value: i32 } interface Add { fn add(self, rhs: Point) -> Point; } extend Point of Add { fn add(self, rhs: Point) -> Point { self } } fn main() -> i32 { let left := Point { value: 1 }; let right := Point { value: 2 }; let result := left + right; result.value }

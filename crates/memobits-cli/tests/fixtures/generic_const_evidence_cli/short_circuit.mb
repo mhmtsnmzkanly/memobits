@@ -1,0 +1,10 @@
+
+            fn touch(calls: share u32) -> bool { calls += 1; true }
+            fn main() -> i32 {
+                var calls: u32 = 0;
+                if false && touch(calls.share()) { return 0; }
+                if true || touch(calls.share()) {
+                    if calls == 0 { 42 } else { 0 }
+                } else { 0 }
+            }
+            

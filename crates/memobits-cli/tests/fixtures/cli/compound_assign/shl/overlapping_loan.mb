@@ -1,0 +1,1 @@
+use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } extend Flags of ShlAssign { type Rhs = Mask; fn shl_assign(share self, rhs: Mask) { self.value <<= rhs.value; } } fn read(flags: borrow Flags) -> Mask { Mask { value: flags.value } } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= read(flags.borrow()); flags.value }

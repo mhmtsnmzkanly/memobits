@@ -86,12 +86,7 @@ fn grouped_selector_chain_runs_in_source_and_wasm() {
     let f = Fixture::new();
     f.write(
         "src/main.mb",
-        "type Point { x: i32 }\n\
-         interface Draw { fn draw(borrow self) -> Point; }\n\
-         interface Inspect { fn inspect(borrow self) -> i32; }\n\
-         extend Point of Draw { fn draw(borrow self) -> Point { Point { x: self.x } } }\n\
-         extend Point of Inspect { fn inspect(borrow self) -> i32 { self.x } }\n\
-         fn main() -> i32 { let p := Point { x: 42 }; (p.draw() of Draw).inspect() of Inspect }",
+        include_str!("fixtures/wp20_s_gaps/interface_return.mb"),
     );
     f.both("Result: i32(42)\n");
 }
@@ -317,15 +312,7 @@ fn all_five_primitive_u32_compound_operators_match_source_and_wasm() {
     // <<= 4 -> 43680; >>= 2 -> 10920; then +2 to land on 10922.
     f.write(
         "src/main.mb",
-        "fn main() -> u32 ! Error {\n\
-            var a: u32 = 4294967295;\n\
-            a &= 255; if a != 255 { return Err(Error { code: 1 }); }\n\
-            a |= 3840; if a != 4095 { return Err(Error { code: 2 }); }\n\
-            a ^= 1365; if a != 2730 { return Err(Error { code: 3 }); }\n\
-            a <<= 4; if a != 43680 { return Err(Error { code: 4 }); }\n\
-            a >>= 2; if a != 10920 { return Err(Error { code: 5 }); }\n\
-            Ok(a + 2)\n\
-         }",
+        include_str!("fixtures/wp20_s_gaps/bitwise_assign.mb"),
     );
     f.both("Result: Ok(u32(10922))\n");
 }

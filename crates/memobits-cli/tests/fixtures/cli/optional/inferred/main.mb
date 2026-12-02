@@ -1,0 +1,11 @@
+use helper::bump;
+        fn main() -> i32 {
+            var count := 0;
+            let value := Some(Some(bump(count.share())));
+            let empty: i32? = None;
+            let result := match value {
+                Some(inner) => match inner { Some(n) => n, None => 0 },
+                None => 0
+            };
+            result + count * 10 + match empty { Some(n) => n, None => 0 }
+        }

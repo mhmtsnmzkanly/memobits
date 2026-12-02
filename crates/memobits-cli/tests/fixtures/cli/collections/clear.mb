@@ -1,0 +1,23 @@
+
+        use alloc::List; fn reset(words: share List<u32>) { words.clear() }
+        fn main() -> bool ! Error {
+            var bytes: List<u8> = [];
+            bytes.clear();
+            bytes.push(255);
+            bytes.push(42);
+            var handle := bytes.share();
+            let preview := handle.borrow();
+            let before := preview.len();
+            handle.clear();
+            let empty := match bytes.get(0) { None => true, Some(_) => false };
+            bytes.push(7);
+            let new_byte := match bytes.pop() { Some(value) => value == 7, None => false };
+            var words: List<u32> = [];
+            words.push(4_294_967_295);
+            reset(words.share());
+            let word_empty := words.len() == 0;
+            words.push(17);
+            words.clear();
+            Ok(before == 2 && empty && new_byte && word_empty && words.len() == 0)
+        }
+    

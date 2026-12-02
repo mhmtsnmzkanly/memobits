@@ -1,0 +1,24 @@
+
+        fn byte_is(s: borrow string, offset: u32, expected: u8) -> bool {
+            match s.byte_at(offset) { Some(byte) => byte == expected, None => false }
+        }
+        fn doubled(input: borrow string, descend: bool) -> bool {
+            let joined := input.concat(input);
+            if descend && !doubled(joined.borrow(), false) { return false; }
+            // The callee's released region can be reused while joined is live.
+            let joined_again := joined.concat("");
+            joined.len() == input.len() * 2
+                && byte_is(joined.borrow(), input.len(), 195)
+                && byte_is(joined_again.borrow(), joined_again.len() - 1, 169)
+        }
+        fn main() -> bool ! Error {
+            let text := "".concat("é");
+            let pair := text.concat("😀");
+            Ok(doubled(text.borrow(), true)
+                && byte_is(text.borrow(), 1, 169)
+                && pair.len() == 6
+                && byte_is(pair.borrow(), 1, 169)
+                && byte_is(pair.borrow(), 2, 240)
+                && byte_is(pair.borrow(), 5, 128))
+        }
+    

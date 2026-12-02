@@ -1,0 +1,1 @@
+type Token; type Empty {} fn accept(token: Token) {} fn main() { let value := Empty {}; accept(value); }

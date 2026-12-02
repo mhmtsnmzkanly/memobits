@@ -1,0 +1,2 @@
+use vec::total; use vec::scale; use vec::first;
+fn main() -> i32 { var a := [1, 2, 3]; scale(a.share(), 10); let t := total(a.borrow()); t + first(a) }

@@ -1,0 +1,26 @@
+
+        use alloc::List; fn add(bytes: share List<u8>, words: share List<u32>) {
+            bytes.push(255);
+            let held := words.borrow();
+            let value := held.len() + 1000;
+            words.push(value);
+        }
+        fn last(words: share List<u32>) -> u32? {
+            words.get(words.len() - 1)
+        }
+        fn main() -> bool ! Error {
+            var bytes: List<u8> = [];
+            var words: List<u32> = [];
+            var index: u32 = 0;
+            loop {
+                add(bytes.share(), words.share());
+                index += 1;
+                if index == 150 { break; }
+            }
+            let word := match last(words.share()) { Some(value) => value == 1149, None => false };
+            let moved := words;
+            let first := match moved.get(0) { Some(value) => value == 1000, None => false };
+            let byte := match bytes.get(149) { Some(value) => value == 255, None => false };
+            Ok(word && first && byte && bytes.len() == 150 && moved.len() == 150)
+        }
+    

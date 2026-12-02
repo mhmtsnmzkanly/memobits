@@ -188,61 +188,26 @@ fn scalar_traversal_counts_scalars_not_bytes() {
 #[test]
 fn scalar_traversal_binds_exact_chars_in_order() {
     // Fold the scalar sequence into an order-sensitive number.
-    let source = "fn code(ch: char) -> u32 {\n\
-        if ch == 'a' { 1 } else if ch == '\u{e9}' { 2 } else if ch == '\u{20ac}' { 3 }\n\
-        else if ch == '\u{1F600}' { 4 } else { 9 }\n}\n\
-        fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\u{e9}\";\n\
-        var acc: u32 = 0;\n\
-        loop ch in text { acc = acc * 10 + code(ch); }\n\
-        acc\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/scalar_order.mb");
     expect_u32(source, 12342);
 }
 
 #[test]
 fn scalar_traversal_agrees_with_scalar_at_byte_offsets() {
-    let source = "fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\";\n\
-        var offset: u32 = 0; var same: u32 = 0;\n\
-        loop ch in text {\n\
-            let step := match text.scalar_at(offset) { Some(v) => v, None => 0 };\n\
-            if ch == '\u{1F600}' { if step == 128512 { same += 1; } }\n\
-            else if ch == 'a' { if step == 97 { same += 1; } }\n\
-            else if ch == '\u{e9}' { if step == 233 { same += 1; } }\n\
-            else if ch == '\u{20ac}' { if step == 8364 { same += 1; } }\n\
-            if ch == 'a' { offset += 1; } else if ch == '\u{e9}' { offset += 2; }\n\
-            else if ch == '\u{20ac}' { offset += 3; } else { offset += 4; }\n\
-        }\n\
-        same * 100 + offset\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/scalar_byte_offsets.mb");
     expect_u32(source, 410);
 }
 
 #[test]
 fn text_is_still_usable_after_the_loop_and_receiver_is_evaluated_once() {
-    let source = "fn main() -> u32 {\n\
-        var text := \"a\u{20ac}\".concat(\"b\");\n\
-        var n: u32 = 0;\n\
-        loop ch in text { n += 1; }\n\
-        text.push_str(\"\u{1F600}\");\n\
-        loop ch in text { n += 10; }\n\
-        n * 100 + text.len()\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/reuse_after_loop.mb");
     // 3 scalars, then 4 more scalars after pushing the emoji; byte length 1 + 3 + 1 + 4.
     expect_u32(source, (3 + 40) * 100 + 9);
 }
 
 #[test]
 fn nested_traversal_and_break_continue_with_borrowed_text() {
-    let source = "fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\";\n\
-        var pairs: u32 = 0;\n\
-        loop outer in text {\n\
-            loop inner in text {\n\
-                if inner == '\u{20ac}' { continue; }\n\
-                if inner == '\u{1F600}' { break; }\n\
-                pairs += 1;\n\
-            }\n\
-        }\n\
-        pairs\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/nested_traversal.mb");
     // Each of 4 outer scalars sees 'a' and 'e-acute', skips the euro, breaks at the emoji.
     expect_u32(source, 8);
 }

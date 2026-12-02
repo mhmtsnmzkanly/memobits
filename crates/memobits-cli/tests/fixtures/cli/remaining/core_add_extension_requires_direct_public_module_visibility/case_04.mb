@@ -1,0 +1,1 @@
+use self::main::Point; pub fn marker() {} extend Point of core::ops::Add { type Rhs = Point; type Output = Point; fn add(self, rhs: Point) -> Point { Point { value: 42 } } }

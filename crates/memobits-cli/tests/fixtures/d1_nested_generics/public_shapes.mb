@@ -1,0 +1,22 @@
+pub type Pair<T> { pub first: T, pub second: T }
+pub type Packet<const N: u32> { pub values: array<u32, N> }
+pub type Duo<T> { pub a: i32, pub b: i32 }
+pub type Wrap<T> { pub value: T } extend {
+    pub fn read(borrow self) -> T { self.value }
+    pub fn twin(borrow self) -> Pair<Wrap<T>> {
+        Pair<Wrap<T>> { first: Wrap<T> { value: self.value }, second: Wrap<T> { value: self.value } }
+    }
+    pub fn pairup(borrow self) -> Wrap<Pair<T>> {
+        let inner: Pair<T> = Pair<T> { first: self.value, second: self.value };
+        Wrap<Pair<T>> { value: inner }
+    }
+    pub fn total(borrow self) -> T { let t := self.twin(); t.first.value }
+    pub fn deep(borrow self) -> T { let p := self.pairup(); p.value.first }
+}
+pub type Slot<T> { pub n: i32 } extend {
+    pub fn duo(borrow self) -> Duo<Slot<T>> { Duo<Slot<T>> { a: self.n, b: self.n + 1 } }
+    pub fn nested(borrow self) -> Slot<Duo<Slot<T>>> {
+        let inner: Duo<Slot<T>> = self.duo();
+        Slot<Duo<Slot<T>>> { n: inner.a }
+    }
+}

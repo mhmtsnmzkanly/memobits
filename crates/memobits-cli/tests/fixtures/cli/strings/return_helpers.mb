@@ -1,0 +1,13 @@
+
+        pub fn choose(early: bool) -> string {
+            let joined := "é".concat("😀");
+            if early { return joined; }
+            "ok"
+        }
+        fn identity(owned: string) -> string { owned }
+        pub fn forward(early: bool) -> string {
+            let owned := choose(early);
+            let forwarded := identity(owned);
+            forwarded
+        }
+    

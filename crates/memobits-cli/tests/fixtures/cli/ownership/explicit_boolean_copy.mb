@@ -1,0 +1,1 @@
+fn pick(flags: borrow array<bool, 2>, i: i32) -> bool { flags[i].copy() } fn main() -> i32 { let flags := [false, true]; let on := pick(flags.borrow(), 1); if on { 7 } else { 0 } }

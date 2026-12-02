@@ -1,0 +1,1 @@
+use other::marker; use core::ops::BitOrAssign; pub type Flags { pub value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags |= 2; flags.value }

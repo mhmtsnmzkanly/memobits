@@ -1,0 +1,7 @@
+fn both(a: borrow string, b: share string) -> u32 { a.len() + b.len() }
+fn main() -> u32 {
+    let a := "ab".concat("c");
+    let b := "de".concat("");
+    var items: array<string, 2> = [a, b];
+    both(items[0].borrow(), items[1].share())
+}

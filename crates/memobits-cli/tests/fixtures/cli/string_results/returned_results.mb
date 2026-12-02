@@ -1,0 +1,24 @@
+
+        fn make(mode: i32, text: string) -> string ! Error {
+            if mode == 1 { return Ok("é"); }
+            if mode == 2 { return Err(Error { code: 7 }); }
+            Ok(text)
+        }
+        fn length(mode: i32) -> u32 {
+            let result := make(mode, "a".concat("😀"));
+            match result {
+                Ok(value) => {
+                    if value.len() == 5 { return value.len(); }
+                    value.len()
+                },
+                Err(error) => error.code
+            }
+        }
+        fn main() -> bool ! Error {
+            let empty := match make(0, "".concat("")) {
+                Ok(value) => value.len() == 0,
+                Err(_) => false
+            };
+            Ok(empty && length(0) == 5 && length(1) == 2 && length(2) == 7)
+        }
+    

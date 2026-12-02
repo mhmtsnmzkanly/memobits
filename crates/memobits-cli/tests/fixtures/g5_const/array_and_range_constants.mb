@@ -1,0 +1,45 @@
+
+const SIZE: u32 = 4;
+const WIDE: u32 = SIZE * 2;
+const LIMIT: u8 = 5;
+
+type Lane<const N: u32> { width: i32 }
+type Grid { cells: array<array<u8, SIZE>, 2> }
+
+fn sum(items: array<u32, SIZE>) -> u32 {
+    var total: u32 = 0;
+    loop i in 0..SIZE {
+        total += items[i];
+    }
+    total
+}
+fn echo<T, const N: u32>(value: array<T, N>) -> array<T, N> { value }
+fn make() -> array<u8, WIDE> { [7; WIDE] }
+
+fn main() -> i32 {
+    let summed: array<u32, SIZE> = [1, 2, 3, 4];
+    assert(sum(summed) == 10);
+    let sent: array<u32, SIZE> = [5, 6, 7, 8];
+    let echoed := echo(sent);
+    assert(echoed[0] == 5);
+    let items: array<u32, SIZE> = [1, 2, 3, 4];
+    let zeros: array<u32, SIZE> = [0; SIZE];
+    assert(zeros[3] == 0);
+    let both := make();
+    assert(both[7] == 7);
+    let lane: Lane<SIZE> = Lane<SIZE> { width: 9 };
+    assert(lane.width == 9);
+    let grid := Grid { cells: [[0; SIZE]; 2] };
+    assert(grid.cells[1][3] == 0);
+    // Inclusive and half-open ranges accept constants on either side.
+    var count: u32 = 0;
+    loop i in 0..=SIZE { count += 1; }
+    assert(count == 5);
+    var visited: u8 = 0;
+    loop j in LIMIT..LIMIT + 3 { visited += j; }
+    assert(visited == 5 + 6 + 7);
+    // A constant index is checked statically, like a literal index.
+    let last := items[SIZE - 1];
+    assert(last == 4);
+    42
+}

@@ -1,0 +1,4 @@
+pub type Base: Error { pub stage: u32 }
+         pub type Parent = Base;
+         pub fn bump(e: share Parent) { e.code += 4; }
+         pub fn code(e: borrow Error) -> u32 { e.code }

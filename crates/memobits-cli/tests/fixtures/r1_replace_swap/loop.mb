@@ -1,0 +1,14 @@
+type Label { text: string, n: u32 }
+fn main() -> u32 {
+    let a := "ab".concat("c");
+    let b := "d".concat("");
+    let words: array<string, 2> = [a, b];
+    var total: u32 = 0;
+    loop w in words { total += w.len(); }
+    let t1 := "xyz".concat("");
+    let l1 := Label { text: t1, n: 5 };
+    let l2 := Label { text: "q", n: 6 };
+    let ls := [l1, l2];
+    loop l in ls { total += l.n + l.text.len(); }
+    total
+}

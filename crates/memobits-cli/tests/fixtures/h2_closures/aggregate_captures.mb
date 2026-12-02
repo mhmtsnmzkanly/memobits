@@ -1,0 +1,20 @@
+use alloc::List;
+type Point { x: i32, y: i32 }
+type Bag { items: List<i32>, label: string }
+fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn peek_len(f: borrow fn() -> u32) -> u32 { f() }
+fn main() -> i32 {
+    var p := Point { x: 1, y: 2 };
+    var l: List<i32> = [];
+    var s := "ab";
+    let sep := "-";
+    var bag := Bag { items: [], label: "bag" };
+    var acc := 0;
+    visit(fn(i) { p.x += i; p.y = p.y * 2; }, 3);
+    visit(fn(i) { l.push(i * i); }, 4);
+    visit(fn(i) { s.push_str(sep); }, 3);
+    visit(fn(i) { bag.items.push(i); }, 2);
+    visit(fn(i) { loop v in l { acc += v; } }, 1);
+    let n := peek_len(fn() => s.len() + (l.len() as u32) + bag.label.len());
+    p.x + p.y + (n as i32) + acc + (bag.items.len() as i32)
+}

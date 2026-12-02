@@ -365,18 +365,7 @@ fn placeholders_adjacent_empty_repeated_and_many() {
 
 #[test]
 fn identifiers_are_read_without_moving_or_changing_them() {
-    let extra = r#"
-type Pair { name: string, n: u32 }
-fn read(s: borrow string) -> u32 { s.len() }
-fn param_text(s: borrow string, n: u32) -> bool {
-    let t := "{s}:{n}";
-    t.len() == s.len() + 2 && at(t.borrow(), 0, 104)
-}
-fn share_text(s: share string) -> u32 {
-    let t := "<{s}>";
-    t.len()
-}
-"#;
+    let extra = include_str!("fixtures/g4_interpolation/identifier_helpers.mb");
     let checks = [
         // The source String is still usable, and moves afterwards.
         "let s := \"hello\"; let t := \"{s}\"; let u := \"{s}!\"; let moved := s; \
@@ -403,24 +392,7 @@ fn share_text(s: share string) -> u32 {
 
 #[test]
 fn interpolation_is_a_string_expression_in_every_value_position() {
-    let extra = r#"use alloc::List;
-type Pair { name: string, n: u32 }
-fn take(s: string, n: u32) -> u32 { s.len() + n }
-fn measure(s: borrow string) -> u32 { s.len() }
-fn from_tail(n: u32) -> string { "tail {n}" }
-fn from_return(n: u32) -> string { return "return {n}"; }
-fn from_branch(flag: bool, n: u32) -> string { if flag { "yes {n}" } else { "no {n}" } }
-fn from_match(o: u32?) -> string { match o { Some(x) => "some {x}", None => "none" } }
-fn try_it(o: u32?) -> u32 {
-    let n := try o else { return 99; };
-    "got {n}".len()
-}
-fn argument_order(flag: bool) -> u32 {
-    let n: u32 = 5;
-    // The later argument can leave the function after the first is built.
-    take("first {n}", if flag { return 1; } else { n })
-}
-"#;
+    let extra = include_str!("fixtures/g4_interpolation/value_position_helpers.mb");
     let checks = [
         // let, tail, return, branch and match values.
         expect("let n: u32 = 7;", "item {n}", "item 7"),

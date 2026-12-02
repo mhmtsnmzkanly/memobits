@@ -1,0 +1,10 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn apply(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn main() -> i32 {
+    var total := 0;
+    let k := 10;
+    let mut_add := fn(x: i32) { total += x + k; };
+    mut_add(1);
+    mut_add(2);
+    apply(inc, 1) + apply(fn(x) => x * k, 2) + total
+}

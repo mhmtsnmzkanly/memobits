@@ -89,12 +89,7 @@ fn fails_with(output: &Output, code: &str) -> String {
     text
 }
 
-const LIST_BODY: &str = "fn main() -> u32 ! Error {
-    var bytes: List<u8> = [];
-    bytes.push(7);
-    bytes.push(9);
-    Ok(bytes.len())
-}";
+const LIST_BODY: &str = include_str!("fixtures/alloc_layer/list_body.mb");
 
 #[test]
 fn list_imports_work_in_every_form() {
@@ -126,9 +121,7 @@ fn list_without_an_import_is_an_unknown_type_with_a_note() {
         LIST_BODY.to_owned(),
         // `use alloc::List;` of another symbol or the module path alone is not enough.
         format!("use alloc;\n{LIST_BODY}"),
-        LIST_BODY
-            .replace("List<u8>", "alloc::List<u8>")
-            .replacen("fn main", "fn main", 1),
+        LIST_BODY.replace("List<u8>", "alloc::List<u8>"),
     ] {
         let project = Fixture::new("", &source);
         for command in ["check", "build", "run"] {
@@ -206,28 +199,7 @@ fn alloc_false_rejects_every_heap_producing_string_operation() {
     }
 }
 
-const CORE_ONLY: &str = "type Shape [ Dot, Square(u32), Rect(u32, u32) ]
-fn area(shape: Shape) -> u32 {
-    match shape { Shape::Dot => 1, Shape::Square(side) => side * side, Shape::Rect(w, h) => w * h }
-}
-fn digits(text: borrow string) -> u32 {
-    var count: u32 = 0;
-    var index: u32 = 0;
-    loop {
-        if index >= text.len() { break; }
-        match text.byte_at(index) { Some(byte) => { if byte >= 48 && byte <= 57 { count = count + 1; } }, None => {} }
-        index = index + 1;
-    }
-    count
-}
-test fn core_only_test() {
-    assert(area(Shape::Rect(2, 3)) == 6);
-}
-fn main() -> u32 ! Error {
-    let label := \"a1b22\";
-    let data: array<u8, 4> = [1, 2, 3, 4];
-    Ok(area(Shape::Square(4)) + digits(label.borrow()) + data[3] as u32)
-}";
+const CORE_ONLY: &str = include_str!("fixtures/alloc_layer/core_only.mb");
 
 struct Shape {
     functions: u32,
@@ -325,17 +297,7 @@ fn mb_test_works_in_both_modes() {
     );
     let on = Fixture::new(
         "alloc = true",
-        "use alloc::List;
-fn main() -> i32 { 0 }
-test fn list_len() {
-    var bytes: List<u8> = [];
-    bytes.push(1);
-    assert(bytes.len() == 1);
-}
-test fn concat_len() {
-    let joined := \"ab\".concat(\"cd\");
-    assert(joined.len() == 4);
-}",
+        include_str!("fixtures/alloc_layer/allocation_enabled_tests.mb"),
     );
     let report = on.run(&["test"]);
     succeeds(&report);

@@ -1,0 +1,21 @@
+type Point { x: i32, y: i32 }
+extend Point {
+    fn sum(borrow self) -> i32 => self.x + self.y
+    fn scaled(borrow self, k: i32) -> i32 => self.sum() * k
+    fn shift(share self, d: i32) { self.x = self.x + d; }
+}
+fn double(x: i32) -> i32 => x * 2
+fn pair_sum(a: i32, b: i32) -> i32 => double(a) + double(b);
+fn nothing() => assert(true)
+test fn named_bodies() {
+    assert(double(4) == 8);
+    assert(pair_sum(1, 2) == 6);
+    let p := Point { x: 3, y: 4 };
+    assert(p.sum() == 7);
+    assert(p.scaled(10) == 70);
+    var q := Point { x: 1, y: 1 };
+    q.shift(5);
+    assert(q.x == 6);
+}
+test fn expression_test() => assert(double(2) == 4)
+fn main() -> i32 => double(21)

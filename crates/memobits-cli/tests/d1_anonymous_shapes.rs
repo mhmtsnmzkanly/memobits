@@ -50,43 +50,7 @@ fn anonymous_records_and_contextual_inline_enum_variants_run_in_source_and_wasm(
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Phase = enum [Ready, Waiting];
-        type OtherPhase = enum [Ready, Waiting];
-        type PayloadState [Present(i32), Absent]
-
-        fn phase() -> Phase { Ready }
-        fn other_phase() -> OtherPhase { Ready }
-        fn record_sum(value: { right: u32, left: u32 }) -> u32 {
-            value.left + value.right
-        }
-
-        fn main() -> i32 {
-            var order: u32 = 0;
-            let first := {
-                right: { order += 1; order },
-                left: { order += 1; order },
-            };
-            let reordered := {
-                left: { order += 1; order },
-                right: { order += 1; order },
-            };
-            let selected := if true { first } else { reordered };
-            let phase_value: Phase = phase();
-            let other_value: OtherPhase = other_phase();
-            let payload: PayloadState = PayloadState::Present(7);
-            let payload_value := match payload {
-                PayloadState::Present(value) => value as u32,
-                PayloadState::Absent => 0 as u32,
-            };
-            let tags := match phase_value {
-                Ready => match other_value { Ready => 2 as u32, Waiting => 0 as u32 },
-                Waiting => 0 as u32,
-            };
-            let total := record_sum({ left: 40, right: 2 });
-            (selected.right * 10 + selected.left + order + total + tags + payload_value) as i32
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/anonymous_shapes.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -160,15 +124,7 @@ fn local_inline_enum_annotation_resolves_without_module_variant_declarations() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> i32 {
-            let phase: enum [Ready, Waiting] = Ready;
-            match phase {
-                Ready => 42,
-                Waiting => 0,
-            }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/local_enum.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -203,15 +159,7 @@ fn field_bearing_nominal_with_trailing_extension_runs_in_source_and_wasm() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Counter { value: i32 } extend {
-            fn doubled(borrow self) -> i32 { self.value * 2 }
-        }
-        fn main() -> i32 {
-            let counter := Counter { value: 21 };
-            counter.doubled()
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/field_extension.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -246,18 +194,7 @@ fn payload_anonymous_enums_construct_and_extract_multi_field_payloads_in_source_
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Choice = enum [Number(i32), Pair(i32, bool), Empty];
-        fn main() -> i32 {
-            let number: Choice = Choice::Number(20);
-            let pair: enum [Number(i32), Pair(i32, bool), Empty] = Pair(20, true);
-            let number_value := match number { Choice::Number(value) => value, _ => 0 };
-            match pair {
-                Pair(left, enabled) => left + number_value + (if enabled { 2 } else { 0 }),
-                _ => 0,
-            }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/anonymous_payloads.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -375,22 +312,7 @@ fn generic_nominal_trailing_methods_specialize_for_each_receiver_type() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Box<T> { value: T } extend {
-            fn read_value(borrow self) -> T { self.value }
-        }
-        type Packet<const N: u32> { values: array<u32, N> } extend {
-            fn first(borrow self) -> u32 { self.values[0] }
-        }
-        fn main() -> i32 {
-            let number := Box<i32> { value: 40 };
-            let flag := Box<bool> { value: true };
-            let packet := Packet<1> { values: [2] };
-            let other := Packet<2> { values: [0, 3] };
-            if number.read_value() + packet.first() as i32 == 42
-                && flag.read_value() && other.first() == 0 { 42 } else { 0 }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_inherent.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -425,20 +347,7 @@ fn generic_nominal_method_specialization_reaches_mutual_method_calls() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Box<T> { value: i32 } extend {
-            fn left(borrow self) -> i32 {
-                if self.value == 0 { 42 } else { self.right() }
-            }
-            fn right(borrow self) -> i32 {
-                if self.value == 0 { 42 } else { self.left() }
-            }
-        }
-        fn main() -> i32 {
-            let value := Box<bool> { value: 0 };
-            value.left()
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_mutual_methods.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -473,16 +382,7 @@ fn generic_nominal_method_can_instantiate_a_generic_free_function() {
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn identity<T>(value: T) -> T { value }
-        type Box<T> { value: T } extend {
-            fn take_value(self) -> T { identity(self.value) }
-        }
-        fn main() -> i32 {
-            let value := Box<i32> { value: 41 };
-            value.take_value() + 1
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_method_function.mb"),
     );
 
     let source = f.run(&["run"]);

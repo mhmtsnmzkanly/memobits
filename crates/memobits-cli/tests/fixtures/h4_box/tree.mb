@@ -1,0 +1,37 @@
+use alloc::Box;
+type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]
+fn insert(t: Tree, v: i32) -> Tree {
+    match t {
+        Leaf => Node(Box(Leaf), v, Box(Leaf)),
+        Node(l, x, r) => {
+            if v < x {
+                Node(Box(insert(unbox(l), v)), x, r)
+            } else {
+                Node(l, x, Box(insert(unbox(r), v)))
+            }
+        }
+    }
+}
+fn sum(t: borrow Tree) -> i32 {
+    match t {
+        Leaf => 0,
+        Node(l, x, r) => sum(l.borrow()) + x + sum(r.borrow()),
+    }
+}
+fn depth(t: borrow Tree) -> i32 {
+    match t {
+        Leaf => 0,
+        Node(l, _, r) => {
+            let a := depth(l.borrow());
+            let b := depth(r.borrow());
+            1 + if a > b { a } else { b }
+        }
+    }
+}
+fn leftmost(t: borrow Tree) -> i32 {
+    match t {
+        Node(Node(l, x, _), _, _) => x + leftmost(l.borrow()),
+        Node(Leaf, x, _) => x,
+        Leaf => 0,
+    }
+}

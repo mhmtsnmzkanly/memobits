@@ -1,0 +1,19 @@
+
+fn slice_from_owner() -> string? {
+    let text := "Aé😀Z".concat("!");
+    text.slice(1, 7)
+}
+
+fn main() -> u32 {
+    loop i in 0..10_000 {
+        let result := slice_from_owner();
+        let extra := "a".concat("b");
+        if extra.len() != 2 { return 3; }
+        match result {
+            Some(copy) => if copy.len() != 6 { return 1; },
+            None => { return 2; }
+        }
+        "Aé😀Z".slice(1, 7);
+    }
+    42
+}

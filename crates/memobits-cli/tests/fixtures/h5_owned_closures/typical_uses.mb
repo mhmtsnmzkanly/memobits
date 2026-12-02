@@ -1,0 +1,21 @@
+fn make_adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn make_counter() -> var fn() -> i32 {
+    var c := 0;
+    fn() -> i32 { c += 1; c }
+}
+fn greeter(name: string) -> fn() -> u32 { fn() -> u32 => name.len() }
+type Button { label: string, on_click: fn() -> u32 }
+fn main() -> i32 {
+    var c := make_counter();
+    c();
+    c();
+    let three := c();
+    let add := make_adder(10);
+    let a := add(5);
+    let g := greeter("hello".concat("!"));
+    let button := Button { label: "ok".concat("k"), on_click: greeter("abc".concat("d")) };
+    let n := (button.on_click)() + g();
+    let word := "xyz".concat("w");
+    let bound: fn(i32) -> i32 = fn(x) => x + word.len() as i32;
+    three + a + n as i32 + button.label.len() as i32 + bound(3) + 4
+}

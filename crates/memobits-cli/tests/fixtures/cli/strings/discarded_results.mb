@@ -1,0 +1,20 @@
+
+        fn make(text: string, early: bool) -> string {
+            if early { return text; }
+            let result := text.concat("!");
+            result
+        }
+        fn early_concat() -> bool {
+            let first := "é".concat("!");
+            first.concat({ return first.len() == 3; "unreachable" });
+            false
+        }
+        fn main() -> bool ! Error {
+            let first := "é".concat("!");
+            make(first, true);
+            "x".concat("😀");
+            let second := "a".concat("b");
+            make(second, { return Ok(early_concat()); false });
+            Ok(false)
+        }
+        
