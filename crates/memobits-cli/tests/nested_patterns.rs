@@ -3,47 +3,22 @@
 //! position. Covers source and standalone Wasm results, coverage diagnostics,
 //! in-place matches, and exactly-once release of owned heap Strings under a
 //! capped Wasm memory.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use std::fs;
+
+fn make_fixture() -> Fixture {
+    let fixture = Fixture::new("memobits-nested-patterns");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='nested-patterns'\nentry='app::main'\n[build]\nstack_size=4096\n",
+    );
+    fixture
+}
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nested-patterns-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='nested-patterns'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     /// Run from source and from the built artifact; both must agree and the
     /// artifact run must leave stderr empty. Returns the printed result.
     fn result(&self, source: &str) -> String {
@@ -79,15 +54,9 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn optional_fallible_values_match_nested_variants() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!("fixtures/nested_patterns/nested_variants.mb")),
         "Result: i32(121)"
@@ -96,7 +65,7 @@ fn optional_fallible_values_match_nested_variants() {
 
 #[test]
 fn user_enums_nest_three_levels_with_wildcards_and_bindings() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/nested_patterns/wildcards_and_bindings.mb"
@@ -107,7 +76,7 @@ fn user_enums_nest_three_levels_with_wildcards_and_bindings() {
 
 #[test]
 fn tuple_patterns_nest_in_payloads_and_match_tuple_scrutinees() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!("fixtures/nested_patterns/tuple_scrutinees.mb")),
         "Result: i32(5666)"
@@ -116,7 +85,7 @@ fn tuple_patterns_nest_in_payloads_and_match_tuple_scrutinees() {
 
 #[test]
 fn wildcard_heavy_arms_select_the_first_matching_arm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/nested_patterns/first_matching_arm.mb"
@@ -128,7 +97,7 @@ fn wildcard_heavy_arms_select_the_first_matching_arm() {
 
 #[test]
 fn in_place_matches_copy_primitives_and_lend_nested_aggregates() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/nested_patterns/nested_aggregates.mb"
@@ -139,7 +108,7 @@ fn in_place_matches_copy_primitives_and_lend_nested_aggregates() {
 
 #[test]
 fn nested_patterns_work_inside_optional_fallible_containers() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/nested_patterns/fallible_containers.mb"
@@ -150,7 +119,7 @@ fn nested_patterns_work_inside_optional_fallible_containers() {
 
 #[test]
 fn flat_matches_behave_as_before() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!("fixtures/nested_patterns/flat_matches.mb")),
         "Result: i32(25)"
@@ -161,7 +130,7 @@ const FALLIBLE: &str = "fn r(c: u32) -> u32? ! Error { Ok(Some(c)) }\n";
 
 #[test]
 fn missing_nested_cases_are_named_with_an_example_pattern() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!("{FALLIBLE}fn f(x: u32? ! Error) -> u32 {{ match x {{ Ok(Some(v)) => v, Err(e) => e.code }} }}\nfn main() -> i32 {{ 0 }}"),
         "TE031",
@@ -190,7 +159,7 @@ fn missing_nested_cases_are_named_with_an_example_pattern() {
 
 #[test]
 fn unreachable_nested_arms_are_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         "fn f(x: u32? ! Error) -> u32 { match x { Ok(Some(v)) => v, Ok(None) => 1, Ok(None) => 2, Err(_) => 3 } }\nfn main() -> i32 { 0 }",
         "TE032",
@@ -209,7 +178,7 @@ fn unreachable_nested_arms_are_rejected() {
 
 #[test]
 fn malformed_nested_patterns_keep_their_codes() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.error(
         "fn f(x: u32? ! Error) -> u32 { match x { Ok(Some(a, b)) => a, _ => 0 } }\nfn main() -> i32 { 0 }",
         "TE030",
@@ -303,7 +272,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Run `source` from source and from a memory-capped artifact.
 fn assert_capped_result(source: &str, expected: &str) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let from_source = f.run(&["run"]);
     assert!(

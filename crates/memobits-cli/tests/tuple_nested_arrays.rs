@@ -1,49 +1,25 @@
 //! D2 aggregate placement acceptance: tuples and fixed arrays must compose
 //! in both directions through source execution and the Wasm backend.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
 
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-tuple-arrays-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        fs::create_dir(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='tuple-array-placement'\nentry='main::main'\n",
-        )
-        .unwrap();
-        Self(path)
-    }
-
-    fn source(&self, text: &str) {
-        fs::write(self.0.join("src/main.mb"), text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture() -> Fixture {
+    project_fixture(
+        "memobits-tuple-arrays",
+        "[package]\nname='tuple-array-placement'\nentry='main::main'\n",
+        &[],
+    )
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+impl Fixture {
+    fn source(&self, text: &str) {
+        fs::write(self.0.join("src/main.mb"), text).unwrap();
     }
 }
 
@@ -78,7 +54,7 @@ fn assert_source_and_wasm_output(
 
 #[test]
 fn tuples_compose_with_fixed_arrays_in_both_aggregate_directions() {
-    let fixture = Fixture::new();
+    let fixture = make_fixture();
 
     assert_source_and_wasm(
         &fixture,
@@ -95,7 +71,7 @@ fn tuples_compose_with_fixed_arrays_in_both_aggregate_directions() {
 
 #[test]
 fn string_owning_tuple_arrays_transfer_through_owned_calls() {
-    let fixture = Fixture::new();
+    let fixture = make_fixture();
     assert_source_and_wasm_output(
         &fixture,
         "fn sum(values: array<(string, u32), 2>) -> u32 { values[0].1 + values[1].1 } fn main() -> u32 { let left := \"left\".concat(\"!\"); let right := \"right\".concat(\"!\"); let first: (string, u32) = (left, 20); let second: (string, u32) = (right, 22); let rows: array<(string, u32), 2> = [first, second]; sum(rows) }",
@@ -115,7 +91,7 @@ fn string_owning_tuple_arrays_transfer_through_owned_calls() {
 
 #[test]
 fn tuple_array_elements_keep_the_reference_gate() {
-    let fixture = Fixture::new();
+    let fixture = make_fixture();
     for (name, source, diagnostic) in [(
         "reference",
         "fn main() -> i32 { var value := 1; let rows := [(value.borrow(), 2)]; 0 }",
@@ -132,7 +108,7 @@ fn tuple_array_elements_keep_the_reference_gate() {
 
 #[test]
 fn enum_arrays_clean_active_tuple_and_nested_array_payloads() {
-    let fixture = Fixture::new();
+    let fixture = make_fixture();
     assert_source_and_wasm_output(
         &fixture,
         include_str!("fixtures/tuple_nested_arrays/enum_array_owners.mb"),

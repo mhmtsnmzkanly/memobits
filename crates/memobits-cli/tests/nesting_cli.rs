@@ -1,75 +1,15 @@
 //! End-to-end nested aggregate programs (package A3): source runs, built
 //! artifacts and the diagnostics users see for nesting.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nesting-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='nesting'\nentry='app::main'\n",
-        );
-        fixture
-    }
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-    /// Run a program from source and again from its built artifact; both must agree.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
-        String::from_utf8(from_source.stdout).unwrap().trim().into()
-    }
-    fn error(&self, source: &str, code: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["run"]);
-        assert_eq!(output.status.code(), Some(1), "{source}");
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(code), "{source}: {text}");
-        text
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[path = "common/basic_app.rs"]
+mod basic_app_support;
+mod common;
+
+use basic_app_support::basic_app_fixture;
+use common::Fixture;
+
+fn make_fixture() -> Fixture {
+    basic_app_fixture("memobits-nesting-cli", "nesting")
 }
 
 const TYPES: &str = "type P { x: i32, y: i32 }\n\
@@ -78,7 +18,7 @@ const TYPES: &str = "type P { x: i32, y: i32 }\n\
 
 #[test]
 fn a_particle_system_mutates_nested_arrays_and_sums_through_a_borrow() {
-    let f = Fixture::new();
+    let f = make_fixture();
     // Three polygons of four points each; a nested loop bumps every point by
     // its polygon index, then a borrow parameter sums all of them.
     assert_eq!(
@@ -90,7 +30,7 @@ fn a_particle_system_mutates_nested_arrays_and_sums_through_a_borrow() {
 
 #[test]
 fn nested_structs_and_array_fields_read_write_and_replace() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}\
@@ -117,7 +57,7 @@ fn nested_structs_and_array_fields_read_write_and_replace() {
 
 #[test]
 fn mixed_widths_nest_inside_structs_inside_arrays() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!("fixtures/nesting_cli/nested_layout.mb")),
         "Result: i32(1023)"
@@ -126,7 +66,7 @@ fn mixed_widths_nest_inside_structs_inside_arrays() {
 
 #[test]
 fn evaluation_order_is_indices_then_value_then_the_bounds_checked_store() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let log = "type P { pts: array<i32, 2> }\n\
         fn step(log: share i32, tag: i32, out: i32) -> i32 { log = log * 10 + tag; out }\n";
     // f, g, then h; the log records 1, 2, 3 and the value 42 lands at [1][1].
@@ -161,7 +101,7 @@ fn evaluation_order_is_indices_then_value_then_the_bounds_checked_store() {
 
 #[test]
 fn bounds_traps_fire_at_each_level() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for access in [
         "a[i].pts[0]",
         "a[0].pts[j]",
@@ -192,7 +132,7 @@ fn bounds_traps_fire_at_each_level() {
 
 #[test]
 fn zero_length_arrays_of_structs_and_per_element_repetition() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "type P { x: i32 }\n\
@@ -209,7 +149,7 @@ fn zero_length_arrays_of_structs_and_per_element_repetition() {
 
 #[test]
 fn sub_aggregates_can_be_lent_and_disjoint_fields_are_independent() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}\
@@ -263,7 +203,7 @@ fn sub_aggregates_can_be_lent_and_disjoint_fields_are_independent() {
 
 #[test]
 fn moving_a_sub_aggregate_out_is_te022() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (statement, what) in [
         ("let q := l.a;", "field"),
         ("let q := a[1];", "element"),
@@ -302,7 +242,7 @@ fn moving_a_sub_aggregate_out_is_te022() {
 
 #[test]
 fn recursive_containment_through_arrays_is_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for source in [
         "type A { xs: array<A, 2> }\nfn main() -> i32 { 0 }",
         "type A { b: array<B, 2> }\ntype B { a: A }\nfn main() -> i32 { 0 }",
@@ -314,7 +254,7 @@ fn recursive_containment_through_arrays_is_rejected() {
 
 #[test]
 fn field_level_primitive_references_stay_gated_like_array_elements() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for statement in [
         "let r := l.a.x.share();",
         "let r := l.a.x.borrow();",
@@ -339,7 +279,7 @@ fn field_level_primitive_references_stay_gated_like_array_elements() {
 
 #[test]
 fn nested_aggregates_in_exported_signatures_are_le900() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "project.toml",
         "[package]\nname='nesting'\nentry='app::main'\n[export]\nf='app::f'\ng='app::g'\n",
@@ -357,7 +297,7 @@ fn nested_aggregates_in_exported_signatures_are_le900() {
 
 #[test]
 fn oversized_nested_frames_use_the_configured_stack_diagnostic() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let message = f.error(
         "type P { x: i32 }\ntype Big { a: array<P, 400000> }\n\
          fn main() -> i32 { let b := Big { a: [P { x: 1 }; 400000] }; b.a[0].x }",

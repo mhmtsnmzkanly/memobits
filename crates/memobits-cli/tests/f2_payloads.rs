@@ -11,101 +11,17 @@
 //! capped to the initial size plus one page: a block that a composition or an
 //! early return leaves behind makes them trap, and the mutated programs that
 //! keep the values prove the cap bites.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[path = "common/app.rs"]
+mod app_support;
+mod common;
 
-struct Fixture(PathBuf);
+use app_support::app_fixture;
+use common::Fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-f2-payloads-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='f2'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Run from source and from the built artifact; both must print the same
-    /// result and the artifact run must leave stderr empty.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success() && from_source.stderr.is_empty(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert!(from_artifact.stderr.is_empty());
-        let source_text = String::from_utf8(from_source.stdout).unwrap();
-        let artifact_text = String::from_utf8(from_artifact.stdout).unwrap();
-        // The source run prints the declared result type (`u32(..)`); the raw
-        // Wasm entry prints `i32(..)`.
-        assert_eq!(
-            source_text.replace("u32(", "i32("),
-            artifact_text,
-            "{source}"
-        );
-        source_text.trim().into()
-    }
-
-    /// The stderr of a program that must fail to compile with `code`
-    /// mentioning `text`.
-    fn rejects(&self, source: &str, code: &str, text: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["check"]);
-        assert!(!output.status.success(), "expected {code} for:\n{source}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            stderr.contains(&format!("error[{code}]")),
-            "expected {code} for:\n{source}\ngot: {stderr}"
-        );
-        assert!(
-            stderr.contains(text),
-            "expected `{text}` for:\n{source}\ngot: {stderr}"
-        );
-        stderr
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn make_fixture() -> Fixture {
+    app_fixture("memobits-f2-payloads", "f2")
 }
 
 // ---- capped Wasm memory ----
@@ -178,7 +94,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Build `source`, cap its memory and run it; returns the process output.
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(
@@ -202,7 +118,7 @@ const PAYLOADS: &str = include_str!("fixtures/f2_payloads/payloads.mb");
 
 #[test]
 fn heap_payloads_compose_inside_results_options_and_variants() {
-    assert_eq!(Fixture::new().result(PAYLOADS), "Result: i32(53)");
+    assert_eq!(make_fixture().result(PAYLOADS), "Result: i32(53)");
 }
 
 /// `string ! E` call results beyond the immediate consuming match, plus
@@ -211,7 +127,7 @@ const STRING_RESULTS: &str = include_str!("fixtures/f2_payloads/string_results.m
 
 #[test]
 fn string_results_work_beyond_the_immediate_match_with_literal_patterns() {
-    assert_eq!(Fixture::new().result(STRING_RESULTS), "Result: i32(268)");
+    assert_eq!(make_fixture().result(STRING_RESULTS), "Result: i32(268)");
 }
 
 /// List call results in every value position. Hand-computed total 39.
@@ -219,7 +135,7 @@ const LIST_RESULTS: &str = include_str!("fixtures/f2_payloads/list_results.mb");
 
 #[test]
 fn list_call_results_work_in_every_value_position() {
-    assert_eq!(Fixture::new().result(LIST_RESULTS), "Result: i32(39)");
+    assert_eq!(make_fixture().result(LIST_RESULTS), "Result: i32(39)");
 }
 
 /// Lists in struct fields, tuples and arrays: construction, element and field
@@ -228,7 +144,7 @@ const LIST_STORAGE: &str = include_str!("fixtures/f2_payloads/list_storage.mb");
 
 #[test]
 fn lists_live_in_struct_fields_tuples_and_arrays() {
-    assert_eq!(Fixture::new().result(LIST_STORAGE), "Result: i32(104)");
+    assert_eq!(make_fixture().result(LIST_STORAGE), "Result: i32(104)");
 }
 
 /// Tuples that hold String-owning enums: built from a call, moved into a call,
@@ -237,7 +153,7 @@ const TUPLE_ENUMS: &str = include_str!("fixtures/f2_payloads/tuple_enums.mb");
 
 #[test]
 fn tuples_hold_string_owning_enums() {
-    assert_eq!(Fixture::new().result(TUPLE_ENUMS), "Result: i32(40)");
+    assert_eq!(make_fixture().result(TUPLE_ENUMS), "Result: i32(40)");
 }
 
 /// A variant that mixes String and other payloads, with the String unbound.
@@ -245,7 +161,7 @@ const MIXED_VARIANTS: &str = include_str!("fixtures/f2_payloads/mixed_variants.m
 
 #[test]
 fn unbound_string_payloads_in_mixed_variants_are_released() {
-    assert_eq!(Fixture::new().result(MIXED_VARIANTS), "Result: i32(44415)");
+    assert_eq!(make_fixture().result(MIXED_VARIANTS), "Result: i32(44415)");
 }
 
 // ---- capped-memory stress ----
@@ -483,7 +399,7 @@ const GUARDS: &str = include_str!("fixtures/f2_payloads/guards.mb");
 #[test]
 fn guards_and_literals_see_strings_inside_tuples_in_payloads() {
     // 11 * 1000 + 2 * 100 + 25 + 50 + 13 + 12.
-    assert_eq!(Fixture::new().result(GUARDS), "Result: i32(11300)");
+    assert_eq!(make_fixture().result(GUARDS), "Result: i32(11300)");
 }
 
 fn guard_stress() -> String {
@@ -543,7 +459,7 @@ fn guarded_arms_release_exactly_under_the_cap() {
 
 #[test]
 fn range_diagnostics_echo_the_literal_as_written() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let main = |body: &str| format!("fn main() -> i32 {{ {body} }}\n");
     f.rejects(
         &main("let a := [1, 2]; a[0x10]"),
@@ -582,7 +498,7 @@ fn range_diagnostics_echo_the_literal_as_written() {
         "integer pattern `300` does not fit u8",
     );
     assert_eq!(
-        Fixture::new().result(
+        make_fixture().result(
             "fn main() -> i32 { let x: u8 = 255; let a := [10, 20]; let i := match x { 0xFF => a[0x1], _ => 0 }; i }\n"
         ),
         "Result: i32(20)"
@@ -591,7 +507,7 @@ fn range_diagnostics_echo_the_literal_as_written() {
 
 #[test]
 fn moves_out_of_list_storage_stay_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let prelude = "use alloc::List;\ntype S { l: List<i32>, n: i32 }\nfn ml() -> List<i32> { var l: List<i32> = []; l.push(1); l }\n";
     f.rejects(
         &format!(
@@ -619,7 +535,7 @@ fn structs_mixing_a_string_with_an_owning_enum_field_move_into_calls() {
     // F3 widened the shared transport rule: a nominal struct with a String or
     // List field may also hold enum and tuple fields that own heap storage
     // (the F3 stress test covers cleanup in capped memory).
-    let f = Fixture::new();
+    let f = make_fixture();
     let prelude = "type Kind [ Word(string), Num(i32) ]\ntype M { name: string, k: Kind }\n\
         fn g() -> string { let s := \"ab\".concat(\"cd\"); s }\n";
     assert_eq!(

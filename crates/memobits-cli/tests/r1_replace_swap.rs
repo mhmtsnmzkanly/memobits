@@ -1,47 +1,10 @@
 //! R1: `replace`, `swap` and owning overwrite as RHS-first replacement, for
 //! locals, fields and array and list elements.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-r1-replace-swap-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -178,7 +141,7 @@ const POSITIVE: &str = include_str!("fixtures/r1_replace_swap/positive.mb");
 
 #[test]
 fn replace_swap_and_overwrite_work_for_every_place_kind() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-places", POSITIVE);
     // 48 (strings, structs, lists, enums) + o2 2 + nums[0] 3 + oc 7 + counter 9
     run_source_and_wasm(
@@ -191,7 +154,7 @@ fn replace_swap_and_overwrite_work_for_every_place_kind() {
 
 #[test]
 fn rhs_reads_the_old_value_and_early_return_keeps_the_place() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-rhs",
@@ -210,7 +173,7 @@ fn rhs_reads_the_old_value_and_early_return_keeps_the_place() {
 
 #[test]
 fn loop_over_arrays_of_owners_binds_read_only_borrows() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-loop",
@@ -232,7 +195,7 @@ fn loop_over_arrays_of_owners_binds_read_only_borrows() {
 
 #[test]
 fn replace_traps_on_out_of_bounds_after_the_value_is_evaluated() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-trap", "fn main() -> u32 { 0 }");
     f.write(
         "src/main.mb",
@@ -250,7 +213,7 @@ fn replace_swap_overwrite_release_every_value_under_capped_memory() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-stress",
@@ -397,7 +360,7 @@ fn main() -> u32 {{
 
 #[test]
 fn replace_and_swap_reject_bad_places_types_and_loans() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-negatives", "fn main() -> u32 { 0 }");
     let prelude = "fn main() -> u32 {\n    let a := \"x\".concat(\"y\");\n    let b := \"p\".concat(\"q\");\n";
     // Immutable owner.
