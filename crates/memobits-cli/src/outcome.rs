@@ -1,7 +1,16 @@
 use super::errors::{CliError, CliResult};
+use super::format_report::FormatReport;
+use super::test_report::TestReport;
 use std::process::ExitCode;
 
-/// Command output and status, independent of the process output boundary.
+/// Command result retained until the presentation layer selects a renderer.
+pub(super) enum CommandReport {
+    Plain(CommandOutcome),
+    Test(TestReport),
+    Format(FormatReport),
+}
+
+/// Rendered command output and status, independent of the process output boundary.
 /// An unsuccessful report (test failures or formatting differences) need not
 /// contain a CLI error.
 #[derive(Debug, PartialEq, Eq)]

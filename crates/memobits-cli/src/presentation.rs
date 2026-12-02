@@ -1,10 +1,21 @@
-use super::outcome::CommandOutcome;
+use super::errors::CliResult;
+use super::outcome::{CommandOutcome, CommandReport};
 use std::process::ExitCode;
 
 /// Emit the final plain report after command execution. Immediate compiler
 /// warnings and guest console output retain their existing execution points.
-pub(super) fn emit(outcome: &CommandOutcome) -> ExitCode {
-    emit_with(outcome, |text| print!("{text}"), |text| eprint!("{text}"))
+pub(super) fn emit(result: CliResult<CommandReport>) -> ExitCode {
+    let outcome = render(result);
+    emit_with(&outcome, |text| print!("{text}"), |text| eprint!("{text}"))
+}
+
+/// Select the existing plain renderer only after dispatch has completed.
+pub(super) fn render(result: CliResult<CommandReport>) -> CommandOutcome {
+    CommandOutcome::from_result(result.map(|report| match report {
+        CommandReport::Plain(outcome) => outcome,
+        CommandReport::Test(report) => report.into_outcome(),
+        CommandReport::Format(report) => report.into_outcome(),
+    }))
 }
 
 fn emit_with(
@@ -24,6 +35,38 @@ mod tests {
     use super::*;
     use crate::errors::CliError;
     use std::cell::RefCell;
+
+    #[test]
+    fn structured_test_report_is_rendered_at_the_boundary() {
+        let mut report = crate::test_report::TestReport::new(2);
+        report.record("main::works".into(), None);
+        let outcome = render(Ok(CommandReport::Test(report)));
+        assert_eq!(
+            outcome.stdout(),
+            "running 1 test\ntest main::works ... ok\n\ntest result: ok. 1 passed; 0 failed; 2 filtered out\n"
+        );
+        assert!(outcome.is_success());
+        assert!(outcome.errors().is_empty());
+    }
+
+    #[test]
+    fn structured_formatter_report_preserves_failures_at_the_boundary() {
+        use crate::format_report::{FileOutcome, FormatReport};
+        let mut report = FormatReport::new(true);
+        report.record(FileOutcome::Changed {
+            name: "main.mb".into(),
+            removed: 1,
+            added: 2,
+        });
+        report.record(FileOutcome::Failed(CliError::usage("missing")));
+        let outcome = render(Ok(CommandReport::Format(report)));
+        assert_eq!(
+            outcome.stdout(),
+            "would reformat main.mb (-1 +2 lines)\nfmt: 1 file(s) would be reformatted, 0 already formatted\n"
+        );
+        assert_eq!(outcome.errors(), &[CliError::usage("missing")]);
+        assert_eq!(outcome.exit_code(), ExitCode::FAILURE);
+    }
 
     #[test]
     fn emits_report_before_ordered_errors() {

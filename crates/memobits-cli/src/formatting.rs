@@ -4,7 +4,7 @@ use super::diagnostics::project_error;
 use super::errors::{CliError, CliResult};
 use super::format_report::{FileOutcome, FormatReport};
 use super::help;
-use super::outcome::CommandOutcome;
+use super::outcome::{CommandOutcome, CommandReport};
 use memobits_diagnostics::{SourceFile, SourceId};
 use memobits_project::Project;
 use std::{
@@ -38,7 +38,7 @@ fn display_path(path: &Path) -> String {
 }
 
 /// `mb fmt [--check] [--project PATH | FILE...]`.
-pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome> {
+pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandReport> {
     let mut check = false;
     let mut selected = None;
     let mut files: Vec<PathBuf> = Vec::new();
@@ -46,7 +46,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome>
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok(CommandOutcome::success(help()));
+            return Ok(CommandReport::Plain(CommandOutcome::success(help())));
         }
         if arg == "--check" {
             check = true;
@@ -120,7 +120,7 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome>
         };
         report.record(result);
     }
-    Ok(report.into_outcome())
+    Ok(CommandReport::Format(report))
 }
 
 #[cfg(test)]

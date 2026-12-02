@@ -3,7 +3,7 @@ use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
-use super::outcome::CommandOutcome;
+use super::outcome::{CommandOutcome, CommandReport};
 use super::test_report::TestReport;
 use super::{help, host_capabilities};
 use memobits_project::Project;
@@ -11,13 +11,13 @@ use memobits_runtime::HostCapability;
 use std::ffi::OsString;
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
-/// each in a fresh instance, then render the ordered results.
+/// each in a fresh instance, retaining the ordered results for presentation.
 fn run_test_artifact(
     bytes: &[u8],
     filter: Option<&str>,
     options: &memobits_runtime::RunOptions,
     capabilities: &[HostCapability],
-) -> CliResult<CommandOutcome> {
+) -> CliResult<CommandReport> {
     let mut tests: Vec<(String, String)> = memobits_runtime::exported_functions(bytes)
         .map_err(runtime_error)?
         .into_iter()
@@ -36,12 +36,12 @@ fn run_test_artifact(
             memobits_runtime::run_with_capabilities(bytes, &export, options, capabilities).err();
         report.record(name, failure);
     }
-    Ok(report.into_outcome())
+    Ok(CommandReport::Test(report))
 }
 
-/// `mb test`: returns the command outcome, including unsuccessful test reports.
+/// `mb test`: returns the structured report, including unsuccessful test results.
 /// Compile and usage errors are returned as `Err` (stderr, exit status 1).
-pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome> {
+pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport> {
     let mut selected = None;
     let mut fuel = FuelArgs::default();
     let mut positional: Vec<String> = Vec::new();
@@ -49,7 +49,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
-            return Ok(CommandOutcome::success(help()));
+            return Ok(CommandReport::Plain(CommandOutcome::success(help())));
         }
         if fuel.take(&arg, &mut args)? {
             continue;
