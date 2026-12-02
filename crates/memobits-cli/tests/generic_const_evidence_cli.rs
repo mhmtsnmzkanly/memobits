@@ -1,45 +1,19 @@
 //! Combined generic array type/const substitution and interface evidence forwarding.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+
+fn make_fixture() -> Fixture {
+    let fixture = Fixture::new("memobits-generic-const-evidence");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='generic-const-evidence'\nentry='app::main'\n",
+    );
+    fixture
+}
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-generic-const-evidence-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='generic-const-evidence'\nentry='app::main'\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     fn result(&self, source: &str) -> String {
         self.write("src/app.mb", source);
         let source_run = self.run(&["run"]);
@@ -69,15 +43,9 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn generic_array_type_const_and_evidence_forward_through_nested_specializations() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/common.mb",
         include_str!("fixtures/generic_const_evidence_cli/common.mb"),
@@ -104,7 +72,7 @@ fn generic_array_type_const_and_evidence_forward_through_nested_specializations(
 
 #[test]
 fn generic_compound_assign_evidence_forwards_to_owned_locals_and_array_places() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/generic_const_evidence_cli/compound_assign.mb"
@@ -115,7 +83,7 @@ fn generic_compound_assign_evidence_forwards_to_owned_locals_and_array_places() 
 
 #[test]
 fn generic_array_compounds_forward_add_sub_mul_div_and_shr_evidence() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let families = [
         ("add", "AddAssign", "add_assign", "+=", 10, 5),
         ("sub", "SubAssign", "sub_assign", "-=", 10, 3),
@@ -160,7 +128,7 @@ fn generic_array_compounds_forward_add_sub_mul_div_and_shr_evidence() {
 
 #[test]
 fn generic_array_add_assign_captures_index_once_mutates_rhs_and_checks_loans() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let source = include_str!("fixtures/generic_const_evidence_cli/index_once.mb");
     assert_eq!(f.result(source), "Result: i32(42)");
 
@@ -181,7 +149,7 @@ fn generic_array_add_assign_captures_index_once_mutates_rhs_and_checks_loans() {
 
 #[test]
 fn generic_array_compound_rhs_early_return_skips_bounds_check_and_method() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let source = include_str!("fixtures/generic_const_evidence_cli/early_return.mb");
     assert_eq!(f.result(source), "Result: i32(41)");
 }
@@ -201,7 +169,7 @@ const COMPOUND_FAMILIES: [(&str, &str, &str, &str, u32, u32, u32); 10] = [
 
 #[test]
 fn generic_compound_families_allow_disjoint_projected_index_loans() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let mut source = String::new();
     for (_, interface, _, _, _, _, _) in COMPOUND_FAMILIES {
         source.push_str(&format!("use core::ops::{interface};\n"));
@@ -241,7 +209,7 @@ fn generic_compound_families_allow_disjoint_projected_index_loans() {
 
 #[test]
 fn generic_compound_families_order_index_before_rhs_and_skip_bounds_and_method_on_return() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let mut source = String::new();
     for (_, interface, _, _, _, _, _) in COMPOUND_FAMILIES {
         source.push_str(&format!("use core::ops::{interface};\n"));
@@ -284,7 +252,7 @@ fn generic_compound_families_order_index_before_rhs_and_skip_bounds_and_method_o
 
 #[test]
 fn overloaded_sub_mul_div_rem_evaluate_operands_left_to_right_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let families = [
         ("Sub", "Sub", "sub", "-", 16),
         ("Mul", "Mul", "mul", "*", 80),
@@ -321,7 +289,7 @@ fn overloaded_sub_mul_div_rem_evaluate_operands_left_to_right_in_source_and_wasm
 
 #[test]
 fn overloaded_add_shift_and_bitand_equality_keep_operator_precedence() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/generic_const_evidence_cli/precedence.mb"
@@ -332,7 +300,7 @@ fn overloaded_add_shift_and_bitand_equality_keep_operator_precedence() {
 
 #[test]
 fn short_circuit_skips_rhs_effects_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/generic_const_evidence_cli/short_circuit.mb"
@@ -343,7 +311,7 @@ fn short_circuit_skips_rhs_effects_in_source_and_wasm() {
 
 #[test]
 fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for shift in ["<<", ">>"] {
         f.write(
             "src/app.mb",
@@ -372,7 +340,7 @@ fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
 
 #[test]
 fn assignment_and_short_circuit_operators_resist_user_overloads() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/generic_const_evidence_cli/overloads.mb"
