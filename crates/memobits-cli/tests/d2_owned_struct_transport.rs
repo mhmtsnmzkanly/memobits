@@ -3,7 +3,7 @@
 mod common;
 
 use common::Fixture;
-use std::{fs, path::PathBuf, process::{Command, Stdio}, time::{Duration, Instant}};
+use std::{fs, path::PathBuf, process::Command};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
