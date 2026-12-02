@@ -1,0 +1,72 @@
+name: Release CI
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full:
+    uses: ./.github/workflows/full-ci.yml
+  release:
+    needs: full
+    name: Release / ${{ matrix.os }} / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-release
+          cache-all-crates: true
+      - name: Release CLI build (default features)
+        run: cargo build --locked --release -p memobits-cli
+      - name: Release smoke tests (default features)
+        shell: bash
+        run: bash .github/scripts/cli-smoke.sh release default
+      - name: Preserve default binary
+        shell: bash
+        run: |
+          mkdir -p target/ci-release/default
+          if [[ "$RUNNER_OS" == Windows ]]; then BIN=mb.exe; else BIN=mb; fi
+          cp "target/release/$BIN" "target/ci-release/default/$BIN"
+      - name: Release CLI build (no default features)
+        run: cargo build --locked --release -p memobits-cli --no-default-features
+      - name: Release smoke tests (no default features)
+        shell: bash
+        run: bash .github/scripts/cli-smoke.sh release light
+      - name: Preserve lightweight binary
+        shell: bash
+        run: |
+          mkdir -p target/ci-release/light
+          if [[ "$RUNNER_OS" == Windows ]]; then BIN=mb.exe; else BIN=mb; fi
+          cp "target/release/$BIN" "target/ci-release/light/$BIN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mb-${{ matrix.target }}
+          path: target/ci-release/
+          if-no-files-found: error

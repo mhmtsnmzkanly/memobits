@@ -1,0 +1,46 @@
+name: Fast CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    # Same-repository PR commits already run on push; forks need a PR check.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fast-linux-x64
+          cache-all-crates: true
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Workspace check (lightweight)
+        run: cargo check --locked --workspace --no-default-features
+      - name: Clippy (libraries and binaries)
+        run: cargo clippy --locked --workspace --no-default-features --lib --bins
+      - name: Quick library tests
+        run: cargo test --locked -p memobits-project -p memobits-syntax --lib
+      - name: Quick CLI integration tests
+        run: cargo test --locked -p memobits-cli --no-default-features --test check_cli

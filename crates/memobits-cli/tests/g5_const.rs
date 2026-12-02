@@ -633,7 +633,10 @@ fn cycles_name_the_constants_involved() {
         "LE004",
         "constant cycle: A -> A",
     );
-    assert!(stderr.contains("src/main.mb:1:"), "{stderr}");
+    assert!(
+        stderr.replace('\\', "/").contains("src/main.mb:1:"),
+        "{stderr}"
+    );
     rejects(
         &f,
         "const A: u32 = B;\nconst B: u32 = C + 1;\nconst C: u32 = A * 2;\nfn main() {}\n",

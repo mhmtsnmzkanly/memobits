@@ -570,7 +570,11 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
     let out = f.run(&["check"]);
     let text = String::from_utf8_lossy(&out.stderr);
     let column = line.find("{n.len").unwrap() + 1;
-    assert!(text.contains(&format!("src/main.mb:1:{column}")), "{text}");
+    assert!(
+        text.replace('\\', "/")
+            .contains(&format!("src/main.mb:1:{column}")),
+        "{text}"
+    );
     assert!(
         text.contains("^^^^^^^\n") && !text.contains("^^^^^^^^"),
         "{text}"
