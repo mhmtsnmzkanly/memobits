@@ -10818,7 +10818,9 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
     let result = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("exact root Error"));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("src/main.mb:1:"));
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .replace('\\', "/")
+        .contains("src/main.mb:1:"));
     assert_eq!(
         fs::read(f.0.join("component.wasm")).unwrap(),
         b"preserve this artifact"
@@ -11322,7 +11324,8 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             let diagnostic = err(f.run(args), "LE900");
             assert!(diagnostic.contains(expected), "{source}: {diagnostic}");
             assert!(
-                diagnostic.contains("src/main.mb") || diagnostic.contains("main:"),
+                diagnostic.replace('\\', "/").contains("src/main.mb")
+                    || diagnostic.contains("main:"),
                 "{source}: {diagnostic}"
             );
             assert_eq!(
@@ -11486,7 +11489,10 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
             "{diagnostic}"
         );
         assert!(diagnostic.contains(expected_name), "{diagnostic}");
-        assert!(diagnostic.contains(expected_file), "{diagnostic}");
+        assert!(
+            diagnostic.replace('\\', "/").contains(expected_file),
+            "{diagnostic}"
+        );
         assert_eq!(
             fs::read(f.0.join("library.wasm")).unwrap(),
             b"previous artifact"
@@ -11515,7 +11521,10 @@ fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
         "{diagnostic}"
     );
     assert!(diagnostic.contains("value-one"), "{diagnostic}");
-    assert!(diagnostic.contains("src/math.mb:"), "{diagnostic}");
+    assert!(
+        diagnostic.replace('\\', "/").contains("src/math.mb:"),
+        "{diagnostic}"
+    );
     assert_eq!(
         fs::read(f.0.join("library.wasm")).unwrap(),
         b"previous artifact"
@@ -12183,7 +12192,10 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
         assert!(!result.status.success(), "{source}: {result:?}");
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(stderr.contains("LE900"), "{source}: {stderr}");
-        assert!(stderr.contains("src/main.mb:1:"), "{source}: {stderr}");
+        assert!(
+            stderr.replace('\\', "/").contains("src/main.mb:1:"),
+            "{source}: {stderr}"
+        );
         assert_eq!(
             fs::read(f.0.join("component.wasm")).unwrap(),
             b"preserve this artifact"
