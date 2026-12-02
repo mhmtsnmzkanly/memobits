@@ -205,3 +205,9 @@ WP-05.3c integrated Full CI 46873513488 completed successfully. PR #6 (WP-05.3d)
 The D1 nested generics and D2 owned struct transport tests now share tests/common/timeout.rs. Both retain their 60-second wall-clock limit, original polling intervals (20 ms and 50 ms), command arguments, timeout messages and assertions. The helper captures stdout and stderr concurrently to avoid pipe-buffer backpressure causing false timeouts and kills and reaps the direct child on timeout. D1 retains strict UTF-8 conversion, while D2 retains byte output. All 12 existing test declarations remain. Added timeout_helpers.rs with two regression cases (large stdout/stderr and termination on deadline) and a subprocess-only harness entry. No production code or dependencies changed. The helper bounds the direct child, not arbitrary descendant processes.
 
 The branch depends on WP-05.3f; static review complete, formatting and runtime validation pending. Next: inspect remaining non-timeout integration fixture variants, including D2 tuple acceptance and allocator suites.
+
+## WP-05.3h — tuple and allocator fixture variants
+
+Six integration targets (d2_tuple_acceptance, tuple_nested_arrays, tuple_owned_temporaries, r1_replace_swap, bk1_allocator and alloc_layer) now use common::Fixture and, where applicable, the existing opt-in project_fixture helper. All 37 test declarations are retained; test bodies differ only in fixture constructor calls. Original manifests, directory prefixes, source directory creation, artifact comparisons, allocator memory caps and performance assertions remain unchanged. Suite-specific methods remain local. No production code or dependencies changed.
+
+This preparation branch depends on WP-05.3g. Static source comparison is complete; integrated formatting, compilation and runtime verification remain pending. Next: inventory remaining integration fixture variants and migrate the next compatible group before closing WP-05.3.
