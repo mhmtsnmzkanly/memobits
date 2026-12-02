@@ -169,3 +169,11 @@ WP-04c.3 Full CI 46858185297 completed successfully. The WP-05.3a checkpoint 085
 Six more test targets now use tests/common/mod.rs: d2_nested_result_storage, d3_optional_spellings, e1_owned_elements, e1b_lists, f3_floats and f4_followups. All 39 existing test declarations, fixture include paths, manifest contents, command arguments and assertions are retained. Suite-specific project setup and Wasm memory manipulation remain local. The nested-result suite creates the source directory on its first source write through the common helper. No production code, dependencies or CLI behavior changed. The suites with explicit wall-clock guards and other specialized helpers remain for a later batch.
 
 Static review only; Full CI is required for both CLI feature configurations and all three platforms before integration. The modernization PR and its CI dependency must not be merged out of order.
+
+## WP-05.3c — shared fixtures for G1–G5 integration suites
+
+WP-05.3b Full CI 46864805362 failed formatting on all three platforms; CLI builds, smoke checks and no-default-features CLI tests passed on each platform. Workspace checks, Clippy and default-feature workspace tests were skipped. Commit affb00f applies the two rustfmt changes reported for d3_optional_spellings. Corrected Full CI is required before integration.
+
+Five further test targets (g1_limits, g2_try, g3_ranges, g4_interpolation and g5_const) use the shared Fixture. All 44 test declarations and their bodies are preserved except for the explicit original directory prefix passed to Fixture::new. Suite-specific project setup, memory caps and assertions remain local. No production code or dependencies changed. More specialized constructors, process timeout guards and other domain helpers remain for subsequent work.
+
+This is a preparation branch based on the corrected WP-05.3b checkpoint; do not advance the modernization branch until the preceding and integrated Full CI checks pass.
