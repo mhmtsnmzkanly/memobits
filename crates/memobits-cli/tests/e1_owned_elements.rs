@@ -1,48 +1,11 @@
 //! E1a: owned elements in `array<T, N>`. `array<string, N>`, arrays of owner
 //! structs, element places (`items[i]`) used in place, lifted element-borrow
 //! limits, loans and the rejected neighbours (move-out, repeat).
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-e1-owned-elements-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -177,7 +140,7 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
 
 #[test]
 fn owned_elements_work_in_arrays_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1-owned-elements");
     project(
         &f,
         "e1-owned-elements",
@@ -197,7 +160,7 @@ fn array_owner_elements_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1-owned-elements");
     project(
         &f,
         "e1-owned-elements-stress",
@@ -315,7 +278,7 @@ fn main() -> u32 {{
 
 #[test]
 fn element_places_reject_moves_repeats_and_overlapping_loans() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1-owned-elements");
     project(&f, "e1-negatives", "fn main() -> u32 { 0 }");
     // Moving an element out of a live owner is a partial move.
     for statement in ["let s := items[0];", "let n := eat(items[0]);"] {
@@ -381,7 +344,7 @@ fn element_places_reject_moves_repeats_and_overlapping_loans() {
 
 #[test]
 fn disjoint_constant_element_loans_are_allowed_and_bounds_trap() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1-owned-elements");
     project(
         &f,
         "e1-disjoint",
@@ -406,7 +369,7 @@ fn disjoint_constant_element_loans_are_allowed_and_bounds_trap() {
 
 #[test]
 fn in_place_match_of_a_borrowed_string_enum_runs_across_blocks() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1-owned-elements");
     project(
         &f,
         "e1-in-place-match",
