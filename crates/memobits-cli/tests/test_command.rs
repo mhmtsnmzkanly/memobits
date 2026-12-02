@@ -5,7 +5,7 @@ use common::Fixture;
 use std::{
     fs,
     path::PathBuf,
-    process::{Command, Output},
+    process::Output,
 };
 
 fn fixture(modules: &[(&str, &str)]) -> Fixture {
@@ -386,22 +386,15 @@ fn tests_are_excluded_from_normal_artifacts() {
 #[test]
 fn the_documented_example_artifact_is_unchanged_by_an_added_test() {
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/topics/basics");
-    let copy =
-        std::env::temp_dir().join(format!("memobits-test-cmd-basics-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&copy);
+    let fixture = Fixture::new("memobits-test-cmd-basics");
+    let copy = &fixture.0;
     fs::create_dir_all(copy.join("src")).unwrap();
     fs::copy(example.join("project.toml"), copy.join("project.toml")).unwrap();
     for entry in fs::read_dir(example.join("src")).unwrap() {
         let path = entry.unwrap().path();
         fs::copy(&path, copy.join("src").join(path.file_name().unwrap())).unwrap();
     }
-    let mb = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&copy)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let mb = |args: &[&str]| fixture.run(args);
     assert!(mb(&["build", "--output", "before.wasm"]).status.success());
     let main = copy.join("src/main.mb");
     let mut text = fs::read_to_string(&main).unwrap();
@@ -415,7 +408,6 @@ fn the_documented_example_artifact_is_unchanged_by_an_added_test() {
     let tested = mb(&["test"]);
     assert_eq!(tested.status.code(), Some(0), "{tested:?}");
     assert!(stdout(&tested).contains("added_by_the_test ... ok"));
-    let _ = fs::remove_dir_all(&copy);
 }
 
 #[test]
