@@ -100,3 +100,22 @@ Next: apply the same structured-report separation to formatter results, then rev
 WP-04b.5: FormatReport retains ordered per-file results before rendering. Read, syntax and internal failures do not increment the changed or unchanged counts; failed writes increment the changed count but produce no per-file stdout line, preserving the legacy summary. Check-mode differences remain unsuccessful without a CLI error. Error rendering, write behavior and the default plain output are unchanged. Five report tests cover empty reports, unchanged files, check-mode differences, successful writes and mixed failures. Validation is pending. The previous WP-04b.4 Fast CI 46844912767 passed; its Full CI 46844921911 is still running at the time of preparation.
 
 Next: validate both reports on the modernization PR, then audit the remaining output boundary before adding optional presentation modes.
+
+## WP-04b.6 — output boundary audit (2026-12-02)
+
+Static audit of the formatter preparation branch at c06177b24250fb3ea2b7fab9cded693ec39595ad. WP-04b.4 Full CI 46844921911 and corrected WP-04b.5 Fast CI 46845490270 are still running. The initial formatter Fast CI 46845171606 failed only at the formatting step; its reported rustfmt difference was corrected in c06177b. Do not treat this audit as completed cross-platform validation.
+
+Findings:
+- Every command entry point returns CliResult<CommandOutcome>. main.rs is the sole final report/error emitter. Help and ordinary command reports use the same success path; usage and compilation failures retain CliError.
+- TestReport and FormatReport separate execution from plain report rendering, but convert to a String-backed CommandOutcome inside the command. The structured data is no longer available to a downstream renderer. The formatter currently keeps names and line counts for successfully changed files only; unchanged entries have no names, and failed writes retain the error but not the line counts. Do not promise complete machine-readable per-file records yet.
+- CommandOutcome exposes stdout, errors and ok to sibling modules. The formatter can set ok directly. A future change should enforce the invariant that recorded CLI errors imply failure, while still permitting unsuccessful reports without CLI errors.
+- Immediate diagnostics bypass the final report: diagnostics.rs::print_warnings is called by compiler.rs, execution.rs and project_commands.rs; standalone.rs also emits parser warnings directly. Moving these to a late buffer would change warning timing and can change their ordering relative to guest output. Preserve their text and non-failing semantics.
+- Guest console output is not a CLI report. The Wasmi, Wasmtime core and Wasmtime component host implementations write directly to process stdout (memobits-runtime/src/lib.rs, wasmtime_engine.rs and component_engine.rs). Do not redirect, capture or reclassify guest output in this CLI-only work package. A JSON stream on the same stdout could therefore be invalid even if the CLI report itself is serialized correctly.
+- The help text and the project, build, check and execution summaries are still strings. This is not a defect in the current plain-output contract, but limits later presentation extensibility.
+
+Recommended next increments (proposed, not implemented):
+1. WP-04c.1: centralize final plain-output presentation behind a testable boundary and protect CommandOutcome invariants; keep existing print timing, PE/RE text, status codes and feature gates.
+2. WP-04c.2: add compatibility coverage for warning-before-error, warnings on success, guest-output-before-report, formatter mixed outcomes, and both test failure and fatal command error paths. Reuse existing integration coverage in check_cli.rs, host_capability_cli.rs, s5_fmt.rs and test_command.rs; identify missing cases before adding tests.
+3. Decide whether structured payloads must survive to the presentation boundary. Define complete field semantics before implementing any machine-readable format. Require an explicit guest-output stream policy and compatibility tests; defer changes to runtime crates and new public options until approved.
+
+No production code, public options, dependencies or runtime behavior are changed by this audit. Integrate WP-04b.5 only after its Fast CI and the preceding Full CI pass, then require Full CI for the integrated checkpoint. Release CI and coordinated PR #2 / PR #3 integration remain outstanding.
