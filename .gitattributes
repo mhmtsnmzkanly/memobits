@@ -1,0 +1,3 @@
+# Keep Memobits source bytes consistent across Git checkouts.
+# Raw strings preserve newlines, and formatter checks compare source bytes.
+*.mb text eol=lf
