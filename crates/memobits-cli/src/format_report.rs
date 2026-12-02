@@ -97,7 +97,10 @@ mod tests {
     fn empty_report_preserves_both_summary_modes() {
         for (check, expected) in [
             (false, "fmt: 0 file(s) reformatted, 0 unchanged\n"),
-            (true, "fmt: 0 file(s) would be reformatted, 0 already formatted\n"),
+            (
+                true,
+                "fmt: 0 file(s) would be reformatted, 0 already formatted\n",
+            ),
         ] {
             let outcome = FormatReport::new(check).into_outcome();
             assert_eq!(outcome.stdout, expected);
