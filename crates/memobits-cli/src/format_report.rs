@@ -47,15 +47,10 @@ impl FormatReport {
                 } => {
                     changed += 1;
                     if self.check {
-                        let _ = writeln!(
-                            stdout,
-                            "would reformat {name} (-{removed} +{added} lines)"
-                        );
+                        let _ =
+                            writeln!(stdout, "would reformat {name} (-{removed} +{added} lines)");
                     } else {
-                        let _ = writeln!(
-                            stdout,
-                            "formatted {name} (-{removed} +{added} lines)"
-                        );
+                        let _ = writeln!(stdout, "formatted {name} (-{removed} +{added} lines)");
                     }
                 }
                 FileOutcome::WriteFailed(error) => {
