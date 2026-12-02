@@ -170,3 +170,17 @@ fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
     assert!(mismatch.stdout.is_empty());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("RE002"));
 }
+
+#[test]
+fn guest_output_survives_a_later_runtime_trap_without_a_result_report() {
+    let fixture = Fixture::new();
+    fixture.write("project.toml", HOST_MANIFEST.as_bytes());
+    // Call the host, then trap with unreachable instead of returning a value.
+    let guest = guest_module(0, &[0x00, 0x41, 0x2a, 0x10, 0x00, 0x00, 0x0b]);
+    fixture.write("trap.wasm", &guest);
+
+    let output = fixture.run(&["run", "trap.wasm", "--project", "project.toml"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"Host i32: 42\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("RE007"));
+}

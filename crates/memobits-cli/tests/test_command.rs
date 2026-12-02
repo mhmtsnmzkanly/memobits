@@ -122,13 +122,15 @@ fn all_passing_tests_exit_zero_and_a_filter_selects_by_qualified_name() {
     assert!(stdout(&by_module).starts_with("running 1 test\n"));
     let none = f.run(&["test", "nothing-matches"]);
     assert_eq!(none.status.code(), Some(0));
-    assert!(
-        stdout(&none).contains("running 0 tests"),
-        "{}",
-        stdout(&none)
+    assert_eq!(
+        stdout(&none),
+        "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 3 filtered out\n"
     );
+    assert!(none.stderr.is_empty());
     let two = f.run(&["test", "a", "b"]);
     assert_eq!(two.status.code(), Some(1));
+    assert!(two.stdout.is_empty());
+    assert!(stderr(&two).contains("PE004"));
     assert!(
         stderr(&two).contains("at most one FILTER"),
         "{}",

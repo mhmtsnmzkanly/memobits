@@ -272,3 +272,47 @@ fn formatting_scrambled_examples_preserves_behavior() {
     let _ = fs::remove_dir_all(&temp);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn mixed_check_results_preserve_report_and_error_order() {
+    let dir = scratch("mixed-output");
+    fs::write(dir.join("second.mb"), MESSY).unwrap();
+    fs::write(dir.join("first.mb"), MESSY).unwrap();
+    fs::write(dir.join("clean.mb"), TIDY).unwrap();
+    let broken = "fn main( {  let x := ;\n";
+    fs::write(dir.join("broken.mb"), broken).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mb"))
+        .current_dir(&dir)
+        .args([
+            "fmt",
+            "--check",
+            "missing.mb",
+            "second.mb",
+            "broken.mb",
+            "clean.mb",
+            "first.mb",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout(&output);
+    let lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines.len(), 3, "{report}");
+    assert!(lines[0].starts_with("would reformat second.mb ("));
+    assert!(lines[1].starts_with("would reformat first.mb ("));
+    assert_eq!(
+        lines[2],
+        "fmt: 2 file(s) would be reformatted, 1 already formatted"
+    );
+    let errors = stderr(&output);
+    let missing = errors.find("missing.mb").expect("missing-file error");
+    let invalid = errors.find("broken.mb").expect("syntax error");
+    assert!(missing < invalid, "{errors}");
+    assert!(errors.contains("SE00"), "{errors}");
+    assert_eq!(fs::read_to_string(dir.join("second.mb")).unwrap(), MESSY);
+    assert_eq!(fs::read_to_string(dir.join("first.mb")).unwrap(), MESSY);
+    assert_eq!(fs::read_to_string(dir.join("clean.mb")).unwrap(), TIDY);
+    assert_eq!(fs::read_to_string(dir.join("broken.mb")).unwrap(), broken);
+    let _ = fs::remove_dir_all(&dir);
+}

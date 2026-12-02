@@ -125,3 +125,13 @@ No production code, public options, dependencies or runtime behavior are changed
 WP-04b.4 Full CI 46844921911 passed on all three platforms. The corrected formatter Fast CI 46845490270 and audit Fast CI 46845684950 passed. The modernization branch was advanced to eae6d06; its integrated Full CI is required before closing WP-04b.
 
 WP-04c.1 preparation: presentation.rs owns final stdout/stderr emission and exit-status propagation, with injectable output callbacks for tests. CommandOutcome fields are private; callers use read-only accessors and record_error, which always marks the outcome unsuccessful. FormatReport builds its plain text and ordered errors before constructing the outcome; test and formatter report semantics remain unchanged. Immediate warnings and guest console output intentionally retain their existing execution points. Three presentation tests cover report-before-error ordering, reports without CLI errors, and fatal errors. No new format, dependency, CLI option or runtime change is introduced. CI validation is pending.
+
+## WP-04c.2 — output compatibility coverage
+
+The first WP-04c.1 Fast CI 46847257033 failed rustfmt on two formatter report expressions; 7a05833 applies the exact reported formatting. Its validation is pending.
+
+The existing CLI integration tests already verify guest output before a successful result, source/artifact report equivalence, test failure on stdout, fatal compilation errors on stderr, and formatter check-mode file preservation. Added regressions for guest output surviving a subsequent runtime trap without a result line, mixed formatter results with ordered stdout and stderr and no writes, and stricter empty-filter and usage-error stream assertions. Tests reuse existing fixtures; no production behavior changed.
+
+Warning compatibility remains an explicit coverage gap: memobits-syntax/src/lib.rs::warn documents that the migration warning producers MW001–MW003 were removed, and the current warning channel has no producer. Do not reintroduce deprecated syntax merely to manufacture an integration test. Add synthetic warning-boundary coverage when that boundary is refactored or a real warning producer exists. Cross-stream temporal ordering cannot be inferred from separately captured stdout and stderr buffers.
+
+Validate WP-04c.1 and the WP-04b integrated checkpoint before integrating this preparation branch. Full CI must exercise the added integration coverage in both feature configurations.
