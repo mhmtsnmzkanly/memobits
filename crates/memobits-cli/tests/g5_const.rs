@@ -1,48 +1,11 @@
 //! G5: module-level constants `const NAME: T = expr;`.
 //!
 //! Runtime checks run from source and from the standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g5-const-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::fs;
 
 fn project(f: &Fixture, build: &str, source: &str) {
     let build = if build.is_empty() {
@@ -108,13 +71,13 @@ fn runs(f: &Fixture, source: &str) {
 
 #[test]
 fn every_const_type_works_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     runs(&f, include_str!("fixtures/g5_const/scalar_types.mb"));
 }
 
 #[test]
 fn const_expressions_use_checked_arithmetic_casts_and_operators() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     runs(
         &f,
         include_str!("fixtures/g5_const/constant_expressions.mb"),
@@ -123,7 +86,7 @@ fn const_expressions_use_checked_arithmetic_casts_and_operators() {
 
 #[test]
 fn constants_cross_modules_and_may_appear_in_any_order() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     f.write(
         "src/geometry.mb",
         "use limits::{SIDES, SCALE as FACTOR};\n\
@@ -172,7 +135,7 @@ fn constants_cross_modules_and_may_appear_in_any_order() {
 
 #[test]
 fn array_lengths_const_arguments_repeat_counts_and_range_bounds_use_constants() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     runs(
         &f,
         include_str!("fixtures/g5_const/array_and_range_constants.mb"),
@@ -205,7 +168,7 @@ fn array_lengths_const_arguments_repeat_counts_and_range_bounds_use_constants() 
 
 #[test]
 fn interpolation_reads_constants_as_identifiers() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     runs(
         &f,
         include_str!("fixtures/g5_const/interpolation_constants.mb"),
@@ -219,13 +182,13 @@ fn interpolation_reads_constants_as_identifiers() {
 
 #[test]
 fn local_names_shadow_constants() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     runs(&f, include_str!("fixtures/g5_const/shadowing.mb"));
 }
 
 #[test]
 fn string_constants_are_static_literals_without_the_alloc_layer() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(
         &f,
         "alloc = false",
@@ -246,7 +209,7 @@ fn string_constants_are_static_literals_without_the_alloc_layer() {
 
 #[test]
 fn const_errors_use_exact_codes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(&f, "", "fn main() {}\n");
     // Overflow, division by zero and shift counts keep the LE codes and the
     // wording of statically known expressions.
@@ -367,7 +330,7 @@ fn const_errors_use_exact_codes() {
 
 #[test]
 fn cycles_name_the_constants_involved() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(&f, "", "fn main() {}\n");
     let stderr = rejects(
         &f,
@@ -415,7 +378,7 @@ fn cycles_name_the_constants_involved() {
 
 #[test]
 fn non_constant_initializers_are_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(&f, "", "fn main() {}\n");
     for (source, text) in [
         (
@@ -472,7 +435,7 @@ fn non_constant_initializers_are_rejected() {
 
 #[test]
 fn constants_follow_the_value_namespace_and_are_read_only() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(&f, "", "fn main() {}\n");
     // A const and a function, type or second const share one namespace.
     for source in [
@@ -525,7 +488,7 @@ fn constants_follow_the_value_namespace_and_are_read_only() {
 
 #[test]
 fn constants_inline_their_values_in_tests_and_standalone_analysis() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(
         &f,
         "",
@@ -573,7 +536,7 @@ fn constants_inline_their_values_in_tests_and_standalone_analysis() {
 
 #[test]
 fn constants_participate_in_static_checks_like_literals() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g5-const");
     project(&f, "", "fn main() {}\n");
     // A constant operand of a statically known expression overflows at
     // compile time exactly as the literal would.
