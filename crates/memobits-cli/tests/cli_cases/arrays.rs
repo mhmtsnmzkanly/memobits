@@ -2,7 +2,7 @@ use super::{err, run_both, Fixture};
 
 #[test]
 fn a_user_type_named_bytes_is_an_ordinary_type_and_arrays_move() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bytes'\nentry='main::main'\n",
@@ -29,7 +29,7 @@ fn a_user_type_named_bytes_is_an_ordinary_type_and_arrays_move() {
 
 #[test]
 fn fixed_array_syntax_is_inspectable_and_read_only_arrays_are_executable() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "arrays.mb",
         "fn main() { let values: array<i32, 3> = [1, 2, 3]; values[0]; }",
@@ -77,7 +77,7 @@ fn fixed_array_syntax_is_inspectable_and_read_only_arrays_are_executable() {
 
 #[test]
 fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
@@ -130,7 +130,7 @@ fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
 
 #[test]
 fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
@@ -188,7 +188,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
 
 #[test]
 fn fixed_array_types_are_checked_without_enabling_execution() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "arrays.mb",
         include_str!("../fixtures/cli/arrays/fixed_types_and_nested_arrays.mb"),
@@ -217,7 +217,7 @@ fn fixed_array_types_are_checked_without_enabling_execution() {
 
 #[test]
 fn array_parameters_run_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
@@ -294,7 +294,7 @@ fn array_parameters_run_from_source_and_artifact() {
 
 #[test]
 fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='app::main'\n",
@@ -389,7 +389,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
 
 #[test]
 fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='main::main'\n",

@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn tuple_element_order_is_checked_by_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "tuple.mb",
         "fn need(pair: (i32, bool)) {} fn main() { need((true, 1)); }",
@@ -12,7 +12,7 @@ fn tuple_element_order_is_checked_by_type() {
 
 #[test]
 fn tuple_labels_are_occurrence_local_independently_of_function_order() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-label-scope'\nentry='main::main'\n",
@@ -44,7 +44,7 @@ fn tuple_labels_are_occurrence_local_independently_of_function_order() {
 
 #[test]
 fn user_type_named_tuple_marker_does_not_collide_with_synthetic_tuple_identity() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-name-collision'\nentry='main::main'\n",
@@ -57,7 +57,7 @@ fn user_type_named_tuple_marker_does_not_collide_with_synthetic_tuple_identity()
 
 #[test]
 fn tuple_reference_elements_are_gated_before_ir_validation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "references.mb",
         "fn main() -> i32 { var value := 1; let view := value.borrow(); let pair := (view,); 0 }",
@@ -71,7 +71,7 @@ fn tuple_reference_elements_are_gated_before_ir_validation() {
 
 #[test]
 fn tuple_nested_option_reference_is_gated_before_owner_can_escape() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "option-reference.mb",
         include_str!(
@@ -89,7 +89,7 @@ fn tuple_nested_option_reference_is_gated_before_owner_can_escape() {
 
 #[test]
 fn tuples_preserve_order_across_internal_arguments_results_and_projections() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuples'\nentry='main::main'\n",
@@ -112,7 +112,7 @@ fn tuples_preserve_order_across_internal_arguments_results_and_projections() {
 
 #[test]
 fn tuples_own_string_elements_locally_and_release_them() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-owners'\nentry='main::main'\n",
@@ -133,7 +133,7 @@ fn tuples_own_string_elements_locally_and_release_them() {
 
 #[test]
 fn tuple_destructuring_moves_owned_elements_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-destructure'\nentry='main::main'\n",
@@ -154,7 +154,7 @@ fn tuple_destructuring_moves_owned_elements_in_source_and_wasm() {
 
 #[test]
 fn scalar_tuple_destructuring_runs_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-destructure-scalars'\nentry='main::main'\n",
@@ -175,7 +175,7 @@ fn scalar_tuple_destructuring_runs_in_source_and_wasm() {
 
 #[test]
 fn nested_tuple_patterns_and_string_wildcards_transfer_cleanup_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-pattern-ownership'\nentry='main::main'\n",
@@ -196,7 +196,7 @@ fn nested_tuple_patterns_and_string_wildcards_transfer_cleanup_in_source_and_was
 
 #[test]
 fn nested_string_tuple_patterns_cover_final_binding_and_all_wildcards_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-pattern-final-and-discard'\nentry='main::main'\n",
@@ -217,7 +217,7 @@ fn nested_string_tuple_patterns_cover_final_binding_and_all_wildcards_in_source_
 
 #[test]
 fn owned_string_tuples_move_through_internal_calls_and_returns() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-owner-transport'\nentry='main::main'\n",
@@ -238,7 +238,7 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
 
 #[test]
 fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "move.mb",
         include_str!(
@@ -272,7 +272,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
 
 #[test]
 fn later_argument_early_return_cleans_staged_owned_tuple() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-owner-early-argument'\nentry='main::main'\n",
@@ -293,7 +293,7 @@ fn later_argument_early_return_cleans_staged_owned_tuple() {
 
 #[test]
 fn tuples_nest_in_struct_fields_and_enum_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='nested-tuples'\nentry='main::main'\n",
@@ -314,7 +314,7 @@ fn tuples_nest_in_struct_fields_and_enum_payloads() {
 
 #[test]
 fn labeled_tuple_initializer_reorders_written_values_to_local_alias_slots() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='tuple-labels'\nentry='main::main'\n",
@@ -337,7 +337,7 @@ fn labeled_tuple_initializer_reorders_written_values_to_local_alias_slots() {
 
 #[test]
 fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='nested-tuple-labels'\nentry='main::main'\n",
@@ -379,7 +379,7 @@ fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
 
 #[test]
 fn labeled_tuple_malformed_forms_are_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (source, expected) in [
         (
             "fn take(pair: (left: i32, right: i32)) {} fn main() { take((left: 1, 2)); }",

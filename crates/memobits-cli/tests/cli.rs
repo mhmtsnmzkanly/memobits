@@ -1,5 +1,7 @@
 use support::{assert_example_runs_in_both_modes, err, run_both, wasm_exports, Fixture};
 
+mod common;
+
 #[path = "cli_cases/analysis.rs"]
 mod analysis;
 

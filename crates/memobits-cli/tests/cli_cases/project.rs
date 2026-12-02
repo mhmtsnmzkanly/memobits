@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[test]
 fn inventory_is_sorted_and_does_not_compile_sources() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='demo'\nversion='1.2'\nentry='main::run'\n[export]\nZed='z::Zed'\nAlpha='a::Alpha'\n");
     f.write("src/z.mb", "not valid source syntax");
     f.write("src/a/b.mb", "");
@@ -23,7 +23,7 @@ fn inventory_is_sorted_and_does_not_compile_sources() {
 
 #[test]
 fn override_uses_manifest_parent_for_sources() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "nested/custom.toml",
         "[package]\nname='override'\nentry='main::run'\nsrc='code'\n",
@@ -43,7 +43,7 @@ fn override_uses_manifest_parent_for_sources() {
 
 #[test]
 fn typed_project_failures_have_stable_codes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     err(f.run(&["project"]), "PE001");
     f.write("project.toml", "this is not TOML");
     err(f.run(&["project"]), "PE002");
@@ -60,7 +60,7 @@ fn typed_project_failures_have_stable_codes() {
 
 #[test]
 fn cli_host_profile_is_validated_before_import_free_execution() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='host-profile'\nentry='main::main'\n\n[host]\nprofile = \"cli\"\n",
@@ -103,7 +103,7 @@ fn cli_host_profile_is_validated_before_import_free_execution() {
 
 #[test]
 fn project_inventory_labels_configured_host_imports() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='host-profile'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write("src/main.mb", "this is not valid Memobits source");
     let output = f.run(&["project"]);

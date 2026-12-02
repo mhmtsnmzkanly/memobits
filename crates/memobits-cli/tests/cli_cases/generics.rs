@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn generic_nominal_structs_specialize_types_and_const_lengths_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-structs'\nentry='main::main'\n",
@@ -23,7 +23,7 @@ fn generic_nominal_structs_specialize_types_and_const_lengths_in_source_and_wasm
 
 #[test]
 fn generic_nominal_structs_reject_mismatched_and_missing_arguments() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-errors'\nentry='main::main'\n",
@@ -48,7 +48,7 @@ fn generic_nominal_structs_reject_mismatched_and_missing_arguments() {
 
 #[test]
 fn generic_nominal_enums_construct_and_match_contextual_instances() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-enums'\nentry='main::main'\n",
@@ -69,7 +69,7 @@ fn generic_nominal_enums_construct_and_match_contextual_instances() {
 
 #[test]
 fn generic_nominal_enums_substitute_const_array_payloads_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-enum-arrays'\nentry='main::main'\n",
@@ -90,7 +90,7 @@ fn generic_nominal_enums_substitute_const_array_payloads_in_source_and_wasm() {
 
 #[test]
 fn generic_nominal_enum_constructors_reject_invalid_origins_and_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-enum-errors'\nentry='main::main'\n",
@@ -136,7 +136,7 @@ fn generic_nominal_enum_constructors_reject_invalid_origins_and_payloads() {
 
 #[test]
 fn generic_functions_specialize_semantic_types_nested_and_recursive_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-function'
@@ -172,7 +172,7 @@ entry='main::main'\n",
 
 #[test]
 fn generic_functions_forward_array_type_and_const_arguments_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-array-function'\nentry='main::main'\n",
@@ -209,7 +209,7 @@ fn generic_functions_forward_array_type_and_const_arguments_in_source_and_wasm()
 
 #[test]
 fn generic_functions_forward_caller_selected_interface_evidence() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-interface-evidence'\nentry='main::main'\n",
@@ -246,7 +246,7 @@ fn generic_functions_forward_caller_selected_interface_evidence() {
 
 #[test]
 fn generic_interface_evidence_specializations_keep_caller_selections_distinct() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-interface-specializations'\nentry='main::main'\n",
@@ -302,7 +302,7 @@ fn generic_interface_evidence_specializations_keep_caller_selections_distinct() 
 
 #[test]
 fn generic_interface_evidence_rejects_missing_and_ambiguous_candidates() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-interface-evidence-errors'\nentry='main::main'\n",
@@ -326,7 +326,7 @@ fn generic_interface_evidence_rejects_missing_and_ambiguous_candidates() {
 
 #[test]
 fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-array-order'\nentry='main::main'\n",
@@ -370,7 +370,7 @@ fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
 
 #[test]
 fn generic_inference_suppresses_followup_error_for_invalid_inference_argument() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-array-inference-error'\nentry='main::main'\n",
@@ -390,7 +390,7 @@ fn generic_inference_suppresses_followup_error_for_invalid_inference_argument() 
 
 #[test]
 fn generic_call_preserves_diverging_inference_argument_semantics() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-divergence'\nentry='main::main'\n",
@@ -433,7 +433,7 @@ fn generic_call_preserves_diverging_inference_argument_semantics() {
 
 #[test]
 fn generic_array_function_rejects_conflicting_const_arguments() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-array-function-errors'\nentry='main::main'\n",
@@ -461,7 +461,7 @@ fn generic_array_function_rejects_conflicting_const_arguments() {
 
 #[test]
 fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-function-errors'\nentry='main::main'\n",
@@ -534,7 +534,7 @@ fn generic_functions_reject_conflicting_types_and_preserve_owned_moves() {
 
 #[test]
 fn generic_specialization_keeps_declaring_module_imports_and_prelude_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-import-env'\nentry='main::main'\n[prelude]\nprelude_normalize='ops::normalize'\n",
@@ -563,7 +563,7 @@ fn generic_specialization_keeps_declaring_module_imports_and_prelude_in_source_a
 
 #[test]
 fn generic_specialization_uses_declaring_module_extensions_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-extension-env'\nentry='main::main'\n",

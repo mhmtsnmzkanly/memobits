@@ -3,7 +3,7 @@ use std::fs;
 
 #[test]
 fn list_replacement_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='replace-list'\nentry='main::main'\n",
@@ -24,7 +24,7 @@ fn list_replacement_runs_from_source_and_wasm() {
 
 #[test]
 fn list_replacement_rejects_live_loans_and_unavailable_sources() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         (
             "let held := items.borrow(); items = []; held.len();",
@@ -51,7 +51,7 @@ fn list_replacement_rejects_live_loans_and_unavailable_sources() {
 
 #[test]
 fn owned_list_returns_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-return'\nentry='main::main'\n",
@@ -72,7 +72,7 @@ fn owned_list_returns_run_from_source_and_wasm() {
 
 #[test]
 fn discarded_list_returns_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-discard'\nentry='main::main'\n",
@@ -93,7 +93,7 @@ fn discarded_list_returns_run_from_source_and_wasm() {
 
 #[test]
 fn collection_contains_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='contains'\nentry='main::main'\n",
@@ -114,7 +114,7 @@ fn collection_contains_runs_from_source_and_wasm() {
 
 #[test]
 fn collection_index_of_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='index-of'\nentry='main::main'\n",
@@ -135,7 +135,7 @@ fn collection_index_of_runs_from_source_and_wasm() {
 
 #[test]
 fn collection_search_checks_types_and_preserves_the_receiver_loan() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         ("let a: array<u8, 1> = [1]; a.contains(true);", "TE002"),
         ("let a: array<u8, 1> = [1]; a.contains();", "TE010"),
@@ -164,7 +164,7 @@ fn collection_search_checks_types_and_preserves_the_receiver_loan() {
 
 #[test]
 fn temporary_list_reads_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-temporary-read'\nentry='main::main'\n",
@@ -185,7 +185,7 @@ fn temporary_list_reads_run_from_source_and_wasm() {
 
 #[test]
 fn temporary_list_borrows_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-temporary-borrow'\nentry='main::main'\n",
@@ -206,7 +206,7 @@ fn temporary_list_borrows_run_from_source_and_wasm() {
 
 #[test]
 fn temporary_list_borrows_require_an_explicit_direct_argument() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code, message) in [
         (
             "let view := make().borrow(); view.len();",
@@ -259,7 +259,7 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
 
 #[test]
 fn list_returns_keep_temporary_and_abi_gates() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code, message) in [
         (
             "{ make() };",
@@ -310,7 +310,7 @@ fn list_returns_keep_temporary_and_abi_gates() {
 
 #[test]
 fn owned_list_arguments_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='owned-list'\nentry='main::main'\n",
@@ -331,7 +331,7 @@ fn owned_list_arguments_run_from_source_and_wasm() {
 
 #[test]
 fn owned_list_arguments_keep_move_loan_and_abi_gates() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         (
             "let view := items.borrow(); take(items, 0); view.len();",
@@ -367,7 +367,7 @@ fn owned_list_arguments_keep_move_loan_and_abi_gates() {
 
 #[test]
 fn shared_list_push_updates_caller_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-share'\nentry='main::main'\n",
@@ -388,7 +388,7 @@ fn shared_list_push_updates_caller_from_source_and_wasm() {
 
 #[test]
 fn shared_list_replacement_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='share-list-replacement'\nentry='main::main'\n",
@@ -409,7 +409,7 @@ fn shared_list_replacement_runs_from_source_and_wasm() {
 
 #[test]
 fn list_clear_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-clear'\nentry='main::main'\n",
@@ -430,7 +430,7 @@ fn list_clear_runs_from_source_and_wasm() {
 
 #[test]
 fn list_clear_rejects_read_only_and_conflicting_receivers() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         ("let frozen: List<u8> = []; frozen.clear();", "TE017"),
         ("let handle := items.share(); handle.clear();", "TE017"),
@@ -460,7 +460,7 @@ fn list_clear_rejects_read_only_and_conflicting_receivers() {
 
 #[test]
 fn list_pop_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-pop'\nentry='main::main'\n",
@@ -481,7 +481,7 @@ fn list_pop_runs_from_source_and_wasm() {
 
 #[test]
 fn list_pop_rejects_read_only_and_borrowed_receivers() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         ("let frozen: List<u8> = []; frozen.pop();", "TE017"),
         ("let handle := items.share(); handle.pop();", "TE017"),
@@ -514,7 +514,7 @@ fn list_pop_rejects_read_only_and_borrowed_receivers() {
 
 #[test]
 fn stored_list_share_updates_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-share-local'\nentry='main::main'\n",
@@ -535,7 +535,7 @@ fn stored_list_share_updates_run_from_source_and_wasm() {
 
 #[test]
 fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (source, code) in [
         (
             include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_01.mb"),
@@ -595,7 +595,7 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
 
 #[test]
 fn borrowed_list_reads_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-borrows'\nentry='main::main'\n",
@@ -616,7 +616,7 @@ fn borrowed_list_reads_run_from_source_and_wasm() {
 
 #[test]
 fn list_borrow_conflicts_and_call_boundaries_are_checked() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code, message) in [
         (
             "let held := items.borrow(); items.push(1); held.len();",
@@ -674,7 +674,7 @@ fn list_borrow_conflicts_and_call_boundaries_are_checked() {
 
 #[test]
 fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-get'\nentry='main::main'\n",
@@ -695,7 +695,7 @@ fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
 
 #[test]
 fn list_get_rejects_invalid_indices_and_moves_during_evaluation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         ("let index: i32 = 0; items.get(index);", "TE002"),
         ("items.get({ let moved := items; 0 });", "BE001"),
@@ -710,7 +710,7 @@ fn list_get_rejects_invalid_indices_and_moves_during_evaluation() {
 
 #[test]
 fn list_push_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-push'\nentry='main::main'\n",
@@ -731,7 +731,7 @@ fn list_push_runs_from_source_and_wasm() {
 
 #[test]
 fn list_push_rejects_invalid_destinations_and_elements() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (body, code) in [
         ("let items: List<u8> = []; items.push(1);", "TE017"),
         ("var items: List<u8> = []; items.push(true);", "TE002"),
@@ -747,7 +747,7 @@ fn list_push_rejects_invalid_destinations_and_elements() {
 
 #[test]
 fn empty_lists_and_local_moves_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='empty-lists'\nentry='main::main'\n",
@@ -779,7 +779,7 @@ fn empty_lists_and_local_moves_run_from_source_and_wasm() {
 
 #[test]
 fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for (source, code) in [
         (
             "use alloc::List; fn main() { let items: List<u8> = []; let moved := items; items.len(); }",
@@ -803,7 +803,7 @@ fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
 
 #[test]
 fn list_iteration_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='list-iteration'\nentry='main::main'\n",

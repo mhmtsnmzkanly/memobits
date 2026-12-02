@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn char_and_u32_are_distinct_scalar_types() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("char-mismatch.mb", "fn main() -> bool { 'A' == 65 }");
     let message = err(f.run(&["analyze", "char-mismatch.mb"]), "TE002");
     assert!(message.contains("expected char"), "{message}");
@@ -10,7 +10,7 @@ fn char_and_u32_are_distinct_scalar_types() {
 
 #[test]
 fn u8_to_u32_cast_and_method_run_from_source_and_standalone_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u8-widening'\nentry='main::main'\n",
@@ -31,7 +31,7 @@ fn u8_to_u32_cast_and_method_run_from_source_and_standalone_wasm() {
 
 #[test]
 fn numeric_casts_reject_nonnumeric_types_and_to_u32_stays_u8_only() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u8-widening-errors'\nentry='main::main'\n",
@@ -66,7 +66,7 @@ fn numeric_casts_reject_nonnumeric_types_and_to_u32_stays_u8_only() {
 
 #[test]
 fn numeric_casts_participate_in_constant_checks() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u8-widening-constants'\nentry='main::main'\n",
@@ -128,7 +128,7 @@ fn numeric_casts_participate_in_constant_checks() {
 
 #[test]
 fn numeric_cast_matrix_and_rust_boundaries_match_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='cast-matrix'\nentry='main::main'\n",
@@ -284,7 +284,7 @@ fn numeric_cast_matrix_and_rust_boundaries_match_source_and_wasm() {
 
 #[test]
 fn u32_wrapping_add_and_mul_match_source_and_standalone_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u32-wrapping'\nentry='main::main'\n",
@@ -322,7 +322,7 @@ fn u32_wrapping_add_and_mul_match_source_and_standalone_wasm() {
 
 #[test]
 fn u32_wrapping_methods_reject_wrong_types_and_arity() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u32-wrapping-errors'\nentry='main::main'\n",
@@ -345,7 +345,7 @@ fn u32_wrapping_methods_reject_wrong_types_and_arity() {
 
 #[test]
 fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='u32-bit-ops'\nentry='main::main'\n",
@@ -410,7 +410,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
 
 #[test]
 fn published_numeric_analysis_example_remains_valid() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "numeric.mb",
         include_str!("../../../../examples/analysis/numeric.mb"),

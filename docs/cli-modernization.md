@@ -149,3 +149,11 @@ WP-04c.1–.2 corrected Full CI 46852544026 passed all three platforms at efb567
 WP-05.1 introduces tests/common/mod.rs, a minimal reusable temporary directory, file-writing and subprocess helper. check_cli, host_capability_cli and test_command use it with their original directory prefixes and manifest/source setup. Existing test cases, assertions and fixtures remain unchanged. Directory cleanup uses Drop, including on unwind; file writes accept text or bytes and preserve the input. The helper is compiled separately into each integration test target. No new dependency or production code change is introduced. The CLI cases support module and other fixture families remain separate for incremental migration.
 
 Validation pending for WP-05.1. Next: migrate the cli_cases fixture to the common helper, then sample the remaining integration test targets for compatible helpers; avoid flattening distinct fixture semantics or weakening assertions. Final Full and Release CI and coordinated integration are still required.
+
+## WP-05.2 — share the CLI cases fixture
+
+WP-05.1 Fast CI 46858329838 passed at 54a4e66. WP-04c.3 final Full CI 46858185297 is still required before integrating the helper changes.
+
+The cli integration target now imports tests/common/mod.rs. cli_cases/support.rs re-exports the shared Fixture and retains its suite-specific assertions, Wasm export inspection and run-both helper. Every existing fixture constructor uses the original memobits-cli directory prefix explicitly. File content, subprocess arguments, cleanup semantics and test assertions are otherwise unchanged. No new dependency, wrapper fixture type or production source change is introduced. Validation pending.
+
+Next: inspect the other integration test fixture families and consolidate only those with compatible directory, file and subprocess semantics. Keep their domain-specific setup and assertions local.

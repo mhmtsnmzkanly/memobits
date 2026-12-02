@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn ownership_project_checks_resolved_roots_and_imported_moves() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nconsume='api::consume'\n",
@@ -32,7 +32,7 @@ fn ownership_project_checks_resolved_roots_and_imported_moves() {
 
 #[test]
 fn ownership_project_accepts_supported_imported_calls() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n[prelude]\nother_add='math::add'\n",
@@ -59,7 +59,7 @@ fn ownership_project_accepts_supported_imported_calls() {
 
 #[test]
 fn resolve_uses_target_roots_and_ignores_unreachable_sources() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "nested/project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n",
@@ -94,7 +94,7 @@ fn resolve_uses_target_roots_and_ignores_unreachable_sources() {
 
 #[test]
 fn resolve_renders_source_diagnostics_and_root_errors() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n",
@@ -118,7 +118,7 @@ fn resolve_renders_source_diagnostics_and_root_errors() {
 
 #[test]
 fn syntax_reports_source_diagnostics_without_claiming_semantic_validation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("valid.mb", "fn main() -> i32 { unknown_name }");
     let output = f.run(&["syntax", "valid.mb"]);
     assert!(output.status.success());
@@ -136,7 +136,7 @@ fn syntax_reports_source_diagnostics_without_claiming_semantic_validation() {
 
 #[test]
 fn standalone_analysis_checks_types_and_loop_control() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("valid.mb", "fn main() -> i32 { let value := 2; value + 3 }");
     let output = f.run(&["analyze", "valid.mb"]);
     assert!(output.status.success());
@@ -153,7 +153,7 @@ fn standalone_analysis_checks_types_and_loop_control() {
 
 #[test]
 fn standalone_ownership_checks_moves_and_renders_source_errors() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "moves.mb",
         "fn main() { let x := [1]; let y := x; let z := x; }",
@@ -200,7 +200,7 @@ fn standalone_ownership_checks_moves_and_renders_source_errors() {
 
 #[test]
 fn project_analysis_checks_imported_call_types() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='test'\nentry='main::main'\n[export]\nadd='math::add'\n",

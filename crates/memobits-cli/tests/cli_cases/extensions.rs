@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn inherent_extension_methods_run_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='inherent-extension'\nentry='main::main'\n",
@@ -23,7 +23,7 @@ fn inherent_extension_methods_run_from_source_and_wasm() {
 
 #[test]
 fn directly_imported_public_inherent_extension_runs_from_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='inherent-module'\nentry='main::main'\n",
@@ -48,7 +48,7 @@ fn directly_imported_public_inherent_extension_runs_from_source_and_wasm() {
 
 #[test]
 fn inherent_extension_selection_rejects_wrong_receivers_and_ambiguity() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='inherent-errors'\nentry='main::main'\n",
@@ -75,7 +75,7 @@ fn inherent_extension_selection_rejects_wrong_receivers_and_ambiguity() {
 
 #[test]
 fn inherent_extension_visibility_uses_direct_module_edges_and_public_declarations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='inherent-visibility'\nentry='main::main'\n",
@@ -127,7 +127,7 @@ fn inherent_extension_visibility_uses_direct_module_edges_and_public_declaration
 
 #[test]
 fn explicit_interface_selector_resolves_a_unique_candidate() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-selector-gate'\nentry='main::main'\n",
@@ -150,7 +150,7 @@ fn explicit_interface_selector_resolves_a_unique_candidate() {
 
 #[test]
 fn explicit_interface_selection_reports_all_ambiguous_candidates() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-ambiguity'\nentry='main::main'\n",
@@ -171,7 +171,7 @@ fn explicit_interface_selection_reports_all_ambiguous_candidates() {
 
 #[test]
 fn imported_extensions_from_two_modules_are_ambiguous() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-two-imports'\nentry='main::main'\n",
@@ -199,7 +199,7 @@ fn imported_extensions_from_two_modules_are_ambiguous() {
 
 #[test]
 fn explicit_interface_selection_reports_private_imported_extension() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-private'\nentry='main::main'\n",
@@ -221,7 +221,7 @@ fn explicit_interface_selection_reports_private_imported_extension() {
 
 #[test]
 fn explicit_interface_selection_reports_missing_implementation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-missing'\nentry='main::main'\n",
@@ -239,7 +239,7 @@ fn explicit_interface_selection_reports_missing_implementation() {
 
 #[test]
 fn symbol_import_loads_but_does_not_activate_an_extension() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-symbol-import'\nentry='main::main'\n",
@@ -261,7 +261,7 @@ fn symbol_import_loads_but_does_not_activate_an_extension() {
 
 #[test]
 fn interface_selection_requires_a_receiver_method_call() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-receiver-required'\nentry='main::main'\n",
@@ -281,7 +281,7 @@ fn interface_selection_requires_a_receiver_method_call() {
 
 #[test]
 fn extension_method_bodies_are_typechecked() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-body-check'\nentry='main::main'\n",
@@ -296,7 +296,7 @@ fn extension_method_bodies_are_typechecked() {
 
 #[test]
 fn selected_extension_calls_preserve_receiver_access_modes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-receivers'\nentry='main::main'\n",
@@ -317,7 +317,7 @@ fn selected_extension_calls_preserve_receiver_access_modes() {
 
 #[test]
 fn borrowed_extension_receiver_remains_live_through_later_arguments() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-receiver-loan'\nentry='main::main'\n",
@@ -335,7 +335,7 @@ fn borrowed_extension_receiver_remains_live_through_later_arguments() {
 
 #[test]
 fn extension_receiver_loans_reject_conflicting_later_argument_access() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-later-argument-loans'\nentry='main::main'\n",
@@ -361,7 +361,7 @@ fn extension_receiver_loans_reject_conflicting_later_argument_access() {
 
 #[test]
 fn directly_imported_public_extension_runs_from_another_module() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='interface-module-edge'\nentry='main::main'\n",
@@ -386,7 +386,7 @@ fn directly_imported_public_extension_runs_from_another_module() {
 
 #[test]
 fn cross_module_extension_accepts_lowercase_string_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='string-spellings'\nentry='main::main'\n",

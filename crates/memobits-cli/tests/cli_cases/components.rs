@@ -4,7 +4,7 @@ use std::fs;
 #[cfg(feature = "wasmtime")]
 #[test]
 fn scalar_application_components_validate_and_execute() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-scalar'\nentry='main::main'\n",
@@ -84,7 +84,7 @@ fn scalar_application_components_validate_and_execute() {
 
 #[test]
 fn component_build_rejects_unsupported_targets_without_replacing_output() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-gates'\nentry='main::main'\n",
@@ -111,7 +111,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
 
 #[test]
 fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='component-host'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write(
         "src/main.mb",
@@ -153,7 +153,7 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-metadata-mismatch'\nentry='main::main'\n",
@@ -185,7 +185,7 @@ fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-failures'\nentry='main::main'\n",
@@ -224,7 +224,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_checked_traps_and_stack_overflow_match_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-traps'\nentry='main::main'\n[build]\nstack_size=65536\n",
@@ -264,7 +264,7 @@ fn component_checked_traps_and_stack_overflow_match_core() {
 #[cfg(not(feature = "wasmtime"))]
 #[test]
 fn component_build_remains_available_without_wasmtime_execution() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-no-engine'\nentry='main::main'\n",
@@ -286,7 +286,7 @@ fn component_build_remains_available_without_wasmtime_execution() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn scalar_library_component_exports_selected_functions_with_wit_names() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='component-lib'\n[export]\naddNumbers='math::add'\nthe_answer='math::answer'\n");
     f.write(
         "src/math.mb",
@@ -346,7 +346,7 @@ fn scalar_library_component_exports_selected_functions_with_wit_names() {
 fn library_outcomes_preserve_export_names_arguments_and_values() {
     use wasmtime::component::Val;
 
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let manifest = "[package]\nname='library-outcomes'\nentry='main::main'\n";
     let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nthe_scalar='main::scalar'\n";
     let functions = include_str!("../fixtures/cli/components/library/outcome_exports.mb");
@@ -591,7 +591,7 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
 
 #[test]
 fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='library-outcomes'\n[export]\nwork='main::work'\n",
@@ -666,7 +666,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
 fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
     use wasmtime::component::Val;
 
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let suffixes = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve", "thirteen", "fourteen", "fifteen",
@@ -746,7 +746,7 @@ fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
 
 #[test]
 fn library_component_rejects_normalized_name_collisions_without_overwrite() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='component-collision'\n[export]\nvalueOne='math::first'\nvalue_one='math::second'\n");
     f.write(
         "src/math.mb",
@@ -767,7 +767,7 @@ fn library_component_rejects_normalized_name_collisions_without_overwrite() {
 
 #[test]
 fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "src/math.mb",
         include_str!("../fixtures/cli/components/library/nonletter_kebab_segment.mb"),
@@ -805,7 +805,7 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
 
 #[test]
 fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-parameter-collision'\n[export]\nsum='math::sum'\n",
@@ -836,7 +836,7 @@ fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
 
 #[test]
 fn outcome_types_export_collision_does_not_replace_component_output() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-types-collision'\n[export]\ntypes='math::scalar'\nchecked='math::checked'\n",
@@ -863,7 +863,7 @@ fn outcome_types_export_collision_does_not_replace_component_output() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_host_then_trap_preserves_core_output_and_diagnostic() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='component-host-trap'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write(
         "src/main.mb",
@@ -889,7 +889,7 @@ fn component_host_then_trap_preserves_core_output_and_diagnostic() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_standalone_options_match_source_and_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-option'\nentry='main::main'\n",
@@ -995,7 +995,7 @@ fn component_standalone_options_match_source_and_core() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_nested_i32_options_match_source_core_and_component() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-nested-option'\nentry='main::main'\n",
@@ -1064,7 +1064,7 @@ fn component_nested_i32_options_match_source_core_and_component() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_root_outcomes_match_source_and_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-outcome'\nentry='main::main'\n",
@@ -1215,7 +1215,7 @@ fn component_root_outcomes_match_source_and_core() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_optional_root_outcomes_match_source_and_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-optional-outcome'\nentry='main::main'\n",
@@ -1314,7 +1314,7 @@ fn component_optional_root_outcomes_match_source_and_core() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_char_outcomes_match_source_and_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-char-outcome'\nentry='main::main'\n",
@@ -1408,7 +1408,7 @@ fn component_char_outcomes_match_source_and_core() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn component_root_outcome_checked_traps_match_core() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-outcome-trap'\nentry='main::main'\n",
@@ -1447,7 +1447,7 @@ fn component_root_outcome_checked_traps_match_core() {
 #[test]
 fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
     use wasmtime::component::Val;
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-outcome-reuse'\nentry='main::main'\n",
@@ -1493,7 +1493,7 @@ fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
 
 #[test]
 fn component_standalone_option_rejects_unsupported_types_without_replacing_output() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-option-gates'\nentry='main::main'\n",
@@ -1526,7 +1526,7 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
 #[test]
 fn component_standalone_option_reuses_result_cell_on_one_instance() {
     use wasmtime::component::Val;
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='component-option-reuse'\nentry='main::main'\n",

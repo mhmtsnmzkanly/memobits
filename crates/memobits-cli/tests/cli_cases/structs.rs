@@ -2,7 +2,7 @@ use super::{err, run_both, Fixture};
 
 #[test]
 fn bodyless_nominal_types_remain_distinct_and_unconstructable() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bodyless-types'\nentry='main::main'\n",
@@ -39,7 +39,7 @@ fn bodyless_nominal_types_remain_distinct_and_unconstructable() {
 
 #[test]
 fn structs_run_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='structs'\nentry='app::main'\n",
@@ -71,7 +71,7 @@ fn structs_run_from_source_and_artifact() {
 
 #[test]
 fn struct_diagnostics_are_rendered_with_stable_codes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='structs'\nentry='app::main'\n",
@@ -165,7 +165,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
 
 #[test]
 fn structs_cross_module_boundaries_by_visibility() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='structs'\nentry='main::main'\n",
