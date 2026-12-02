@@ -88,11 +88,11 @@ mod tests {
     fn empty_report_preserves_success_and_filtered_count() {
         let outcome = TestReport::new(3).into_outcome();
         assert_eq!(
-            outcome.stdout,
+            outcome.stdout(),
             "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 3 filtered out\n"
         );
-        assert!(outcome.ok);
-        assert!(outcome.errors.is_empty());
+        assert!(outcome.is_success());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -101,11 +101,11 @@ mod tests {
         report.record("app::one".into(), None);
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            outcome.stdout(),
             "running 1 test\ntest app::one ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n"
         );
-        assert!(outcome.ok);
-        assert!(outcome.errors.is_empty());
+        assert!(outcome.is_success());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -122,11 +122,11 @@ mod tests {
         report.record("app::c".into(), None);
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            outcome.stdout(),
             "running 3 tests\ntest app::a ... ok\ntest app::b ... FAILED\n    integer overflow in addition\ntest app::c ... ok\n\ntest result: FAILED. 2 passed; 1 failed; 2 filtered out\n"
         );
-        assert!(!outcome.ok);
-        assert!(outcome.errors.is_empty());
+        assert!(!outcome.is_success());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -153,9 +153,9 @@ mod tests {
             let _ = writeln!(expected, "    {line}");
         }
         expected.push_str("\ntest result: FAILED. 0 passed; 1 failed; 0 filtered out\n");
-        assert_eq!(outcome.stdout, expected);
-        assert!(!outcome.ok);
-        assert!(outcome.errors.is_empty());
+        assert_eq!(outcome.stdout(), expected);
+        assert!(!outcome.is_success());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -166,12 +166,12 @@ mod tests {
         report.record("app::fuel".into(), Some(error));
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            outcome.stdout(),
             format!(
                 "running 1 test\ntest app::fuel ... FAILED\n    {detail}\n\ntest result: FAILED. 0 passed; 1 failed; 0 filtered out\n"
             )
         );
-        assert!(!outcome.ok);
-        assert!(outcome.errors.is_empty());
+        assert!(!outcome.is_success());
+        assert!(outcome.errors().is_empty());
     }
 }

@@ -8,6 +8,7 @@ mod execution;
 mod format_report;
 mod formatting;
 mod outcome;
+mod presentation;
 mod project_commands;
 mod standalone;
 mod test_report;
@@ -80,11 +81,7 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandOutcom
 
 fn main() -> ExitCode {
     let outcome = CommandOutcome::from_result(dispatch(std::env::args_os().skip(1)));
-    print!("{}", outcome.stdout);
-    for error in &outcome.errors {
-        eprint!("{error}");
-    }
-    outcome.exit_code()
+    presentation::emit(&outcome)
 }
 
 #[cfg(test)]
@@ -132,9 +129,9 @@ mod tests {
             &["test", "one", "two"][..],
         ] {
             let outcome = command(args);
-            assert!(outcome.stdout.is_empty(), "{args:?}");
-            assert_eq!(outcome.errors.len(), 1, "{args:?}");
-            assert!(matches!(&outcome.errors[0], CliError::Usage(_)));
+            assert!(outcome.stdout().is_empty(), "{args:?}");
+            assert_eq!(outcome.errors().len(), 1, "{args:?}");
+            assert!(matches!(&outcome.errors()[0], CliError::Usage(_)));
             assert_eq!(outcome.exit_code(), ExitCode::FAILURE, "{args:?}");
         }
     }
@@ -144,12 +141,12 @@ mod tests {
     fn exec_without_feature_remains_a_usage_error() {
         let outcome = command(&["exec", "--help"]);
         assert_eq!(
-            outcome.errors,
-            vec![CliError::usage(
+            outcome.errors(),
+            &[CliError::usage(
                 "exec is unavailable: CLI was built without the wasmtime feature"
             )]
         );
-        assert!(outcome.stdout.is_empty());
+        assert!(outcome.stdout().is_empty());
         assert_eq!(outcome.exit_code(), ExitCode::FAILURE);
     }
 }

@@ -34,7 +34,8 @@ impl FormatReport {
     }
 
     pub(super) fn into_outcome(self) -> CommandOutcome {
-        let mut outcome = CommandOutcome::success(String::new());
+        let mut stdout = String::new();
+        let mut errors = Vec::new();
         let (mut changed, mut unchanged) = (0usize, 0usize);
         for file in self.files {
             match file {
@@ -47,35 +48,38 @@ impl FormatReport {
                     changed += 1;
                     if self.check {
                         let _ = writeln!(
-                            outcome.stdout,
+                            stdout,
                             "would reformat {name} (-{removed} +{added} lines)"
                         );
-                        outcome.ok = false;
                     } else {
                         let _ = writeln!(
-                            outcome.stdout,
+                            stdout,
                             "formatted {name} (-{removed} +{added} lines)"
                         );
                     }
                 }
                 FileOutcome::WriteFailed(error) => {
                     changed += 1;
-                    outcome.record_error(error);
+                    errors.push(error);
                 }
-                FileOutcome::Failed(error) => outcome.record_error(error),
+                FileOutcome::Failed(error) => errors.push(error),
             }
         }
         let _ = if self.check {
             writeln!(
-                outcome.stdout,
+                stdout,
                 "fmt: {changed} file(s) would be reformatted, {unchanged} already formatted"
             )
         } else {
             writeln!(
-                outcome.stdout,
+                stdout,
                 "fmt: {changed} file(s) reformatted, {unchanged} unchanged"
             )
         };
+        let mut outcome = CommandOutcome::report(stdout, !self.check || changed == 0);
+        for error in errors {
+            outcome.record_error(error);
+        }
         outcome
     }
 }
@@ -103,9 +107,9 @@ mod tests {
             ),
         ] {
             let outcome = FormatReport::new(check).into_outcome();
-            assert_eq!(outcome.stdout, expected);
+            assert_eq!(stdout, expected);
             assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
-            assert!(outcome.errors.is_empty());
+            assert!(outcome.errors().is_empty());
         }
     }
 
@@ -115,11 +119,11 @@ mod tests {
         report.record(FileOutcome::Unchanged);
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            stdout,
             "fmt: 0 file(s) would be reformatted, 1 already formatted\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
-        assert!(outcome.errors.is_empty());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -129,11 +133,11 @@ mod tests {
         report.record(FileOutcome::Unchanged);
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            stdout,
             "would reformat src/app.mb (-1 +2 lines)\nfmt: 1 file(s) would be reformatted, 1 already formatted\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::FAILURE);
-        assert!(outcome.errors.is_empty());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -144,11 +148,11 @@ mod tests {
         report.record(changed("first.mb"));
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            stdout,
             "formatted second.mb (-1 +2 lines)\nformatted first.mb (-1 +2 lines)\nfmt: 2 file(s) reformatted, 1 unchanged\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
-        assert!(outcome.errors.is_empty());
+        assert!(outcome.errors().is_empty());
     }
 
     #[test]
@@ -161,12 +165,12 @@ mod tests {
         report.record(FileOutcome::Failed(CliError::usage("syntax error")));
         let outcome = report.into_outcome();
         assert_eq!(
-            outcome.stdout,
+            stdout,
             "formatted good.mb (-1 +2 lines)\nfmt: 2 file(s) reformatted, 1 unchanged\n"
         );
         assert_eq!(
-            outcome.errors,
-            vec![
+            outcome.errors(),
+            &[
                 CliError::usage("read error"),
                 CliError::usage("write error"),
                 CliError::usage("syntax error"),

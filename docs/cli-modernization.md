@@ -119,3 +119,9 @@ Recommended next increments (proposed, not implemented):
 3. Decide whether structured payloads must survive to the presentation boundary. Define complete field semantics before implementing any machine-readable format. Require an explicit guest-output stream policy and compatibility tests; defer changes to runtime crates and new public options until approved.
 
 No production code, public options, dependencies or runtime behavior are changed by this audit. Integrate WP-04b.5 only after its Fast CI and the preceding Full CI pass, then require Full CI for the integrated checkpoint. Release CI and coordinated PR #2 / PR #3 integration remain outstanding.
+
+## WP-04c.1 — final plain presentation boundary
+
+WP-04b.4 Full CI 46844921911 passed on all three platforms. The corrected formatter Fast CI 46845490270 and audit Fast CI 46845684950 passed. The modernization branch was advanced to eae6d06; its integrated Full CI is required before closing WP-04b.
+
+WP-04c.1 preparation: presentation.rs owns final stdout/stderr emission and exit-status propagation, with injectable output callbacks for tests. CommandOutcome fields are private; callers use read-only accessors and record_error, which always marks the outcome unsuccessful. FormatReport builds its plain text and ordered errors before constructing the outcome; test and formatter report semantics remain unchanged. Immediate warnings and guest console output intentionally retain their existing execution points. Three presentation tests cover report-before-error ordering, reports without CLI errors, and fatal errors. No new format, dependency, CLI option or runtime change is introduced. CI validation is pending.

@@ -6,9 +6,9 @@ use std::process::ExitCode;
 /// contain a CLI error.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct CommandOutcome {
-    pub(super) stdout: String,
-    pub(super) errors: Vec<CliError>,
-    pub(super) ok: bool,
+    stdout: String,
+    errors: Vec<CliError>,
+    ok: bool,
 }
 
 impl CommandOutcome {
@@ -40,8 +40,20 @@ impl CommandOutcome {
         }
     }
 
+    pub(super) fn stdout(&self) -> &str {
+        &self.stdout
+    }
+
+    pub(super) fn errors(&self) -> &[CliError] {
+        &self.errors
+    }
+
+    pub(super) fn is_success(&self) -> bool {
+        self.ok
+    }
+
     pub(super) fn exit_code(&self) -> ExitCode {
-        if self.ok {
+        if self.is_success() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
