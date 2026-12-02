@@ -5,6 +5,7 @@ mod component;
 mod diagnostics;
 mod errors;
 mod execution;
+mod format_report;
 mod formatting;
 mod outcome;
 mod project_commands;

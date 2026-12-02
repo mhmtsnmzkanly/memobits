@@ -2,13 +2,13 @@ use super::args::{ensure_help_end, is_help, take_project};
 use super::artifacts::{read_text, write_text};
 use super::diagnostics::project_error;
 use super::errors::{CliError, CliResult};
+use super::format_report::{FileOutcome, FormatReport};
 use super::help;
 use super::outcome::CommandOutcome;
 use memobits_diagnostics::{SourceFile, SourceId};
 use memobits_project::Project;
 use std::{
     ffi::OsString,
-    fmt::Write,
     path::{Path, PathBuf},
 };
 
@@ -74,36 +74,34 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome>
             .map(|module| module.path.clone())
             .collect();
     }
-    let mut outcome = CommandOutcome::success(String::new());
-    let (mut changed, mut unchanged) = (0usize, 0usize);
+    let mut report = FormatReport::new(check);
     for (index, path) in files.iter().enumerate() {
         let name = display_path(path);
         let text = match read_text(path, &name) {
             Ok(text) => text,
             Err(error) => {
-                outcome.record_error(error);
+                report.record(FileOutcome::Failed(error));
                 continue;
             }
         };
         let id = SourceId(index as u32);
-        match memobits_syntax::format::format_source(id, &text) {
-            Ok(formatted) if formatted == text => unchanged += 1,
+        let result = match memobits_syntax::format::format_source(id, &text) {
+            Ok(formatted) if formatted == text => FileOutcome::Unchanged,
             Ok(formatted) => {
-                changed += 1;
                 let (removed, added) = changed_lines(&text, &formatted);
-                if check {
-                    let _ = writeln!(
-                        outcome.stdout,
-                        "would reformat {name} (-{removed} +{added} lines)"
-                    );
-                    outcome.ok = false;
-                } else if let Err(error) = write_text(path, &name, &formatted) {
-                    outcome.record_error(error);
+                let write = if check {
+                    Ok(())
                 } else {
-                    let _ = writeln!(
-                        outcome.stdout,
-                        "formatted {name} (-{removed} +{added} lines)"
-                    );
+                    write_text(path, &name, &formatted)
+                };
+                if let Err(error) = write {
+                    report.record(FileOutcome::WriteFailed(error));
+                    continue;
+                }
+                FileOutcome::Changed {
+                    name,
+                    removed,
+                    added,
                 }
             }
             Err(memobits_syntax::format::FormatError::Syntax(diagnostics)) => {
@@ -112,27 +110,17 @@ pub(super) fn fmt_command(arguments: Vec<OsString>) -> CliResult<CommandOutcome>
                     name: &name,
                     text: &text,
                 };
-                outcome.record_error(CliError::source_diagnostics(diagnostics, |wanted| {
+                FileOutcome::Failed(CliError::source_diagnostics(diagnostics, |wanted| {
                     (wanted == id).then_some(source)
-                }));
+                }))
             }
             Err(memobits_syntax::format::FormatError::Internal(message)) => {
-                outcome.record_error(CliError::Formatter { name, message });
+                FileOutcome::Failed(CliError::Formatter { name, message })
             }
-        }
+        };
+        report.record(result);
     }
-    let _ = if check {
-        writeln!(
-            outcome.stdout,
-            "fmt: {changed} file(s) would be reformatted, {unchanged} already formatted"
-        )
-    } else {
-        writeln!(
-            outcome.stdout,
-            "fmt: {changed} file(s) reformatted, {unchanged} unchanged"
-        )
-    };
-    Ok(outcome)
+    Ok(report.into_outcome())
 }
 
 #[cfg(test)]
@@ -149,19 +137,6 @@ mod tests {
         assert_eq!(
             error,
             CliError::usage("fmt takes either --project or source files, not both")
-        );
-    }
-
-    #[test]
-    fn fmt_keeps_errors_in_order_and_marks_failure() {
-        let mut outcome = CommandOutcome::success("report\n".to_owned());
-        outcome.record_error(CliError::usage("first"));
-        outcome.record_error(CliError::usage("second"));
-        assert_eq!(outcome.stdout, "report\n");
-        assert!(!outcome.ok);
-        assert_eq!(
-            outcome.errors,
-            vec![CliError::usage("first"), CliError::usage("second")]
         );
     }
 }
