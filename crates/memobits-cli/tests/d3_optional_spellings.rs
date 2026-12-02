@@ -91,7 +91,10 @@ fn postfix_optional_spelling_produces_no_warning() {
 #[test]
 fn option_spelling_with_borrow_payloads_and_nesting_is_silent() {
     let f = Fixture::new("memobits-d3-optional");
-    project(&f, include_str!("fixtures/d3_optional_spellings/payloads.mb"));
+    project(
+        &f,
+        include_str!("fixtures/d3_optional_spellings/payloads.mb"),
+    );
     let output = f.run(&["run"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Result: i32(42)\n");
@@ -122,7 +125,10 @@ fn option_spelling_in_an_imported_module_is_silent() {
 #[test]
 fn contextual_none_and_matching_work_through_calls_and_returns_in_source_and_wasm() {
     let f = Fixture::new("memobits-d3-optional");
-    project(&f, include_str!("fixtures/d3_optional_spellings/returns.mb"));
+    project(
+        &f,
+        include_str!("fixtures/d3_optional_spellings/returns.mb"),
+    );
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(0), "{}", stderr(&source));
     assert_eq!(stdout(&source), "Result: i32(42)\n");
