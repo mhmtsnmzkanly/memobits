@@ -2,43 +2,28 @@
 //! regression (many small frees before larger allocations scanned one list),
 //! size-class boundaries, reuse across classes, the large-block list and
 //! failure under a memory cap.
+
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
+
+use common::Fixture;
+use project_support::project_fixture;
 use std::{
     fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
+    process::Output,
     time::{Duration, Instant},
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
+fn make_fixture(source: &str) -> Fixture {
+    project_fixture(
+        "memobits-bk1",
+        "[package]\nname='bk1'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        &[("main", source)],
+    )
+}
 
 impl Fixture {
-    fn new(source: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-bk1-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='bk1'\nentry='main::main'\n[build]\nstack_size=4096\n",
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     /// Build the Wasm artifact, optionally lowering its memory maximum to the
     /// initial size plus one page, and run it.
     fn run_wasm(&self, cap: bool) -> Output {
@@ -50,12 +35,6 @@ impl Fixture {
             fs::write(&path, cap_memory(&bytes)).unwrap();
         }
         self.run(&["run", "bk1.wasm"])
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -136,7 +115,7 @@ fn expect(output: &Output, source_style: &str, wasm: bool) {
 /// Both runs of one program: source, then the Wasm artifact (optionally
 /// capped). The Wasm entry renders `u32` results as `i32`.
 fn check_both(source: &str, result: u64, cap: bool) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     expect(&f.run(&["run"]), &format!("u32({result})"), false);
     expect(&f.run_wasm(cap), &format!("u32({result})"), true);
 }
@@ -265,7 +244,7 @@ fn main() -> u32 {{
 fn allocation_failure_under_a_cap_still_traps() {
     // Kept strings must exhaust the capped memory with the unchanged trap.
     let source = include_str!("fixtures/bk1_allocator/retained_strings_trap.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run_wasm(true);
     assert!(!output.status.success(), "{output:?}");
     assert!(
