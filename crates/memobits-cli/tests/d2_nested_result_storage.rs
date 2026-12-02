@@ -1,56 +1,18 @@
 //! D2 nested `Result<String, E>` storage: a Result held in a struct field or a
 //! fixed-array element, including a heap-owning one (lifted by F2: nested
 //! storage releases a Result's String type-directed like any other enum).
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nested-result-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        fs::create_dir(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='nested-result'\nentry='main::main'\n",
-        )
-        .unwrap();
-        Self(path)
-    }
-
-    fn source(&self, text: &str) {
-        fs::write(self.0.join("src/main.mb"), text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
 
 fn assert_source_and_wasm(source_text: &str, expected: u32) {
-    let fixture = Fixture::new();
-    fixture.source(source_text);
+    let fixture = Fixture::new("memobits-nested-result");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='nested-result'\nentry='main::main'\n",
+    );
+    fixture.write("src/main.mb", source_text);
     let source = fixture.run(&["run"]);
     assert!(source.status.success(), "source failed: {source:?}");
     assert_eq!(
