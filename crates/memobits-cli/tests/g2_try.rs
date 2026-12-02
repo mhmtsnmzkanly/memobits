@@ -1,46 +1,9 @@
 //! G2: divergence in branch values and `try ... else`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g2-try-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -297,7 +260,7 @@ fn main() -> u32 {
 
 #[test]
 fn diverging_branches_join_with_any_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-diverge", DIVERGE);
     run_source_and_wasm(
         &f,
@@ -309,7 +272,7 @@ fn diverging_branches_join_with_any_type() {
 
 #[test]
 fn try_else_on_results_and_options() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-results", RESULTS);
     run_source_and_wasm(
         &f,
@@ -321,7 +284,7 @@ fn try_else_on_results_and_options() {
 
 #[test]
 fn try_else_moves_heap_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-heap", HEAP);
     run_source_and_wasm(
         &f,
@@ -333,7 +296,7 @@ fn try_else_moves_heap_payloads() {
 
 #[test]
 fn try_else_nested_and_in_loops() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-mix", MIX);
     run_source_and_wasm(
         &f,
@@ -345,7 +308,7 @@ fn try_else_nested_and_in_loops() {
 
 #[test]
 fn try_release_heap_payloads_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -367,7 +330,7 @@ fn try_release_heap_payloads_exactly_under_capped_memory() {
 
 #[test]
 fn try_and_divergence_misuse_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-negatives", "fn main() -> u32 { 0 }");
     let wrap = |body: &str| {
         format!(

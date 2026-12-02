@@ -2,55 +2,17 @@
 //! plus the `T?` clauses that needed dedicated evidence (contextual None,
 //! matching, type errors).
 
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+use common::Fixture;
+use std::process::Output;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-d3-optional-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn project(&self, source: &str) {
-        self.write(
-            "project.toml",
-            "[package]\nname='d3-optional'\nentry='main::main'\n",
-        );
-        self.write("src/main.mb", source);
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn project(f: &Fixture, source: &str) {
+    f.write(
+        "project.toml",
+        "[package]\nname='d3-optional'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", source);
 }
 
 fn stderr(output: &Output) -> String {
@@ -63,7 +25,7 @@ fn stdout(output: &Output) -> String {
 
 #[test]
 fn removed_spellings_fail_with_te001_replacement_guidance() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d3-optional");
     for (source, guidance) in [
         ("fn f(a: Option<i32>) {} fn main() {}", "write 'T?' instead"),
         (
@@ -81,7 +43,7 @@ fn removed_spellings_fail_with_te001_replacement_guidance() {
             "write 'array<T, N>' instead",
         ),
     ] {
-        f.project(source);
+        project(&f, source);
         for args in [&["check"][..], &["build"][..], &["run"][..]] {
             let output = f.run(args);
             assert_eq!(output.status.code(), Some(1), "{source} {args:?}");
@@ -98,8 +60,9 @@ fn removed_spellings_fail_with_te001_replacement_guidance() {
 
 #[test]
 fn postfix_optional_spelling_produces_no_warning() {
-    let f = Fixture::new();
-    f.project(
+    let f = Fixture::new("memobits-d3-optional");
+    project(
+        &f,
         "fn pick(value: i32?) -> i32? { value }\nfn main() -> i32 { let n: i32? = pick(Some(40)); let nested: i32?? = None; match n { Some(v) => v + 2, None => 0 } }\n",
     );
     for args in [&["check"][..], &["run"][..]] {
@@ -115,7 +78,7 @@ fn postfix_optional_spelling_produces_no_warning() {
     assert_eq!(stdout(&f.run(&["run"])), "Result: i32(42)\n");
     // Grouped reference spelling is not a legacy spelling either: it keeps its
     // transport gate error and reports no warning.
-    f.project("fn take(value: (borrow i32)?) {}\nfn main() {}\n");
+    project(&f, "fn take(value: (borrow i32)?) {}\nfn main() {}\n");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
     let text = stderr(&output);
@@ -127,8 +90,11 @@ fn postfix_optional_spelling_produces_no_warning() {
 
 #[test]
 fn option_spelling_with_borrow_payloads_and_nesting_is_silent() {
-    let f = Fixture::new();
-    f.project(include_str!("fixtures/d3_optional_spellings/payloads.mb"));
+    let f = Fixture::new("memobits-d3-optional");
+    project(
+        &f,
+        include_str!("fixtures/d3_optional_spellings/payloads.mb"),
+    );
     let output = f.run(&["run"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Result: i32(42)\n");
@@ -137,7 +103,7 @@ fn option_spelling_with_borrow_payloads_and_nesting_is_silent() {
 
 #[test]
 fn option_spelling_in_an_imported_module_is_silent() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d3-optional");
     f.write(
         "project.toml",
         "[package]\nname='d3-optional'\nentry='main::main'\n",
@@ -158,8 +124,11 @@ fn option_spelling_in_an_imported_module_is_silent() {
 
 #[test]
 fn contextual_none_and_matching_work_through_calls_and_returns_in_source_and_wasm() {
-    let f = Fixture::new();
-    f.project(include_str!("fixtures/d3_optional_spellings/returns.mb"));
+    let f = Fixture::new("memobits-d3-optional");
+    project(
+        &f,
+        include_str!("fixtures/d3_optional_spellings/returns.mb"),
+    );
     let source = f.run(&["run"]);
     assert_eq!(source.status.code(), Some(0), "{}", stderr(&source));
     assert_eq!(stdout(&source), "Result: i32(42)\n");
@@ -172,7 +141,7 @@ fn contextual_none_and_matching_work_through_calls_and_returns_in_source_and_was
 
 #[test]
 fn postfix_optional_type_errors_are_reported() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d3-optional");
     for (source, message) in [
         (
             "fn main() { let flag: bool? = Some(1); }",
@@ -184,7 +153,7 @@ fn postfix_optional_type_errors_are_reported() {
         ),
         ("fn take(value: i32?) {} fn main() { take(true); }", "TE002"),
     ] {
-        f.project(source);
+        project(&f, source);
         let output = f.run(&["check"]);
         assert_eq!(output.status.code(), Some(1), "{source}");
         let text = stderr(&output);
@@ -197,8 +166,9 @@ fn postfix_optional_type_errors_are_reported() {
 
 #[test]
 fn optional_and_fallible_operators_compose_in_source_and_wasm() {
-    let f = Fixture::new();
-    f.project(
+    let f = Fixture::new("memobits-d3-optional");
+    project(
+        &f,
         "fn lookup(value: u32?) -> u32 ?! Error { match value { Some(n) => if n > 100 { Err(Error { code: n }) } else { Ok(Some(n)) }, None => Ok(None) } }\nfn main() -> i32 { let a: u32? = Some(42); match lookup(a) { Ok(Some(n)) => n as i32, Ok(None) => 0, Err(e) => 0 - e.code as i32 } }\n",
     );
     let output = f.run(&["run"]);

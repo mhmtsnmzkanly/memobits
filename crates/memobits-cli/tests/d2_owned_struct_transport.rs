@@ -1,47 +1,12 @@
 //! D2 phase 2b: flat String-owning nominal structs travel by value as internal
 //! owned arguments (slice 1). Ownership, release and rejected neighbours.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
+#[path = "common/timeout.rs"]
+mod timeout_support;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-owned-struct-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf, process::Command, time::Duration};
+use timeout_support::run_with_timeout;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -149,7 +114,7 @@ fn project(f: &Fixture, name: &str, source: &str) {
 
 #[test]
 fn owned_flat_string_struct_arguments_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     project(
         &f,
         "owned-struct-args",
@@ -178,7 +143,7 @@ fn repeated_owned_string_struct_arguments_release_on_normal_and_early_returns() 
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     project(
         &f,
         "owned-struct-memory-stress",
@@ -234,7 +199,7 @@ fn main() -> u32 {{
 
 #[test]
 fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
         "[package]\nname='owned-struct-negatives'\nentry='main::main'\n",
@@ -269,7 +234,7 @@ fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
 
 #[test]
 fn owned_string_struct_exported_signatures_and_plain_structs_are_unchanged() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
         "[package]\nname='owned-struct-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",
@@ -311,32 +276,21 @@ fn owned_string_struct_exported_signatures_and_plain_structs_are_unchanged() {
 /// would hang or corrupt the heap.
 #[test]
 fn moved_string_struct_locals_are_not_released_twice() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     project(
         &f,
         "owned-struct-double-free",
         include_str!("fixtures/d2_owned_struct_transport/owned_struct_double_free.mb"),
     );
     build_wasm(&f, "owned-struct-double-free.wasm");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mb"))
-        .current_dir(&f.0)
-        .args(["run", "owned-struct-double-free.wasm"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("run did not finish: the moved struct was likely released twice");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = run_with_timeout(
+        Command::new(env!("CARGO_BIN_EXE_mb"))
+            .current_dir(&f.0)
+            .args(["run", "owned-struct-double-free.wasm"]),
+        Duration::from_secs(60),
+        Duration::from_millis(50),
+        "run did not finish: the moved struct was likely released twice",
+    );
     assert!(
         output.status.success(),
         "{}",
@@ -352,7 +306,7 @@ fn moved_string_struct_locals_are_not_released_twice() {
 /// check (TE018).
 #[test]
 fn borrowed_heap_payload_enum_across_blocks_is_rejected_before_extraction() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
         "[package]\nname='cross-block-probe'\nentry='main::main'\n",
@@ -384,7 +338,7 @@ const RESULT_HEADER: &str = "type Label { text: string, n: u32 }\nfn take(l: Lab
 
 #[test]
 fn owned_flat_string_struct_results_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     project(
         &f,
         "owned-struct-results",
@@ -412,7 +366,7 @@ fn repeated_owned_string_struct_results_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     project(
         &f,
         "owned-struct-result-stress",
@@ -472,7 +426,7 @@ fn main() -> u32 {{
 
 #[test]
 fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
         "[package]\nname='owned-struct-result-negatives'\nentry='main::main'\n",

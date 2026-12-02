@@ -5,57 +5,29 @@
 //! mutates a captured variable is accepted only where the type is `var fn`, and
 //! a `var fn` value is called through a mutable place. Every positive program
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::modules(&[("main", source)], "")
-    }
-
-    fn with(source: &str, extra_manifest: &str) -> Self {
-        Self::modules(&[("main", source)], extra_manifest)
-    }
-
-    fn modules(files: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h5b-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h5b'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in files {
-            fs::write(path.join("src").join(format!("{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_modules(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
+    fixture_modules(&[("main", source)], extra_manifest)
+}
+
+fn fixture_modules(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h5b",
+        &format!("[package]\nname='h5b'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -72,7 +44,7 @@ fn failure(f: &Fixture, source: &str) -> String {
 
 /// `check --tests` must fail with `code` and a message containing `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let stderr = failure(&Fixture::new(source), source);
+    let stderr = failure(&make_fixture(source), source);
     assert!(
         stderr.contains(code) && stderr.contains(needle),
         "expected {code} `{needle}` for:\n{source}\n{stderr}"
@@ -118,7 +90,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 const ITERATIONS: u32 = 4_096;
@@ -221,11 +193,11 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
         ),
     ];
     for (probe, code) in negatives {
-        let alone = Fixture::modules(&[("main", &main_with(probe))], "");
+        let alone = fixture_modules(&[("main", &main_with(probe))], "");
         let alone_err = failure(&alone, probe);
         assert!(alone_err.contains(code), "{alone_err}");
         let probe_module = format!("use a;\n{probe}");
-        let with_owner = Fixture::modules(&[("a", owner), ("main", &main_with(&probe_module))], "");
+        let with_owner = fixture_modules(&[("a", owner), ("main", &main_with(&probe_module))], "");
         let with_err = failure(&with_owner, probe);
         assert!(with_err.contains(code), "{with_err}");
         // Same diagnostics (codes and messages) in both projects.
@@ -240,10 +212,10 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
     // A program that lends a plain function and calls a stored one in place is
     // accepted and gives the same result with and without the other module.
     let positive = "use alloc::List;\nfn inc(x: i32) -> i32 { x + 1 }\nfn probe(f: borrow fn(i32) -> i32) -> i32 { f(1) + f(2) }\nfn main() -> i32 {\n    let f := inc;\n    var fs: List<fn(i32) -> i32> = [];\n    fs.push(inc);\n    probe(f) + probe(f) + fs[0](1) + probe(inc) + 25\n}\n";
-    verify(&Fixture::new(positive), 0, 42, "alone");
+    verify(&make_fixture(positive), 0, 42, "alone");
     let with_use = format!("use a;\n{positive}");
     verify(
-        &Fixture::modules(&[("a", owner), ("main", &with_use)], ""),
+        &fixture_modules(&[("a", owner), ("main", &with_use)], ""),
         0,
         42,
         "with another module's closure",
@@ -251,7 +223,7 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
     // The capturing module itself still works when used.
     let user = "use a;\nfn main() -> i32 { a::adder(40)(2) }\n";
     verify(
-        &Fixture::modules(&[("a", owner), ("main", user)], ""),
+        &fixture_modules(&[("a", owner), ("main", user)], ""),
         0,
         42,
         "owner module in use",
@@ -289,7 +261,7 @@ fn plain_values_are_move_only_with_fresh_values_per_mention() {
         // (A whole function value is assignable since F4; see `f4_followups.rs`.)
     ] {
         let source = format!("{prelude}fn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(stderr.contains(code), "{body}: expected {code}\n{stderr}");
     }
     // The permitted ways out and around.
@@ -372,7 +344,7 @@ fn a_mutating_closure_needs_a_var_fn_position() {
         ),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE017")
                 && stderr.contains("changes its captured state")
@@ -422,7 +394,7 @@ fn calling_a_var_fn_needs_a_mutable_place_at_compile_time() {
         ("", "let c := counter(); bump(c)", "needs a mutable place"),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE004") && stderr.contains(needle),
             "{source}\n{stderr}"
@@ -447,7 +419,7 @@ fn var_fn_coercions_and_lending_rules() {
         ),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE002") && stderr.contains("found var fn() -> i32"),
             "{source}\n{stderr}"
@@ -550,7 +522,7 @@ fn main() -> u32 {{
 }
 
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::with(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "[build]\nstack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
@@ -571,7 +543,7 @@ fn heap_environments_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_program("", "");
-    let f = Fixture::with(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source run: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));

@@ -5,101 +5,17 @@
 //! Wasm memory capped to the initial size plus one page, so any block that a
 //! failed guard, an or-pattern leaf or an early return leaves behind makes it
 //! trap; a mutated program that keeps the bound payload proves the cap bites.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[path = "common/app.rs"]
+mod app_support;
+mod common;
 
-struct Fixture(PathBuf);
+use app_support::app_fixture;
+use common::Fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g7-patterns-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='g7'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Run from source and from the built artifact; both must print the same
-    /// result and the artifact run must leave stderr empty.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success() && from_source.stderr.is_empty(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert!(from_artifact.stderr.is_empty());
-        let source_text = String::from_utf8(from_source.stdout).unwrap();
-        let artifact_text = String::from_utf8(from_artifact.stdout).unwrap();
-        // The source run prints the declared result type (`u32(..)`); the raw
-        // Wasm entry prints `i32(..)`.
-        assert_eq!(
-            source_text.replace("u32(", "i32("),
-            artifact_text,
-            "{source}"
-        );
-        source_text.trim().into()
-    }
-
-    /// The stderr of a program that must fail to compile with `code`
-    /// mentioning `text`.
-    fn rejects(&self, source: &str, code: &str, text: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["check"]);
-        assert!(!output.status.success(), "expected {code} for:\n{source}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            stderr.contains(&format!("error[{code}]")),
-            "expected {code} for:\n{source}\ngot: {stderr}"
-        );
-        assert!(
-            stderr.contains(text),
-            "expected `{text}` for:\n{source}\ngot: {stderr}"
-        );
-        stderr
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn make_fixture() -> Fixture {
+    app_fixture("memobits-g7-patterns", "g7")
 }
 
 const LITERAL_KINDS: &str = include_str!("fixtures/g7_patterns/literal_kinds.mb");
@@ -201,19 +117,19 @@ fn main() -> u32 {
 fn literal_patterns_of_every_kind_run_from_source_and_wasm() {
     // Integer widths (including both extremes of each signed type), bool,
     // char and string literals; 16,379 + 1,106.
-    assert_eq!(Fixture::new().result(LITERAL_KINDS), "Result: i32(17485)");
+    assert_eq!(make_fixture().result(LITERAL_KINDS), "Result: i32(17485)");
 }
 
 #[test]
 fn literals_nest_in_variants_tuples_and_static_or_heap_strings() {
-    assert_eq!(Fixture::new().result(NESTED_LITERALS), "Result: i32(55515)");
+    assert_eq!(make_fixture().result(NESTED_LITERALS), "Result: i32(55515)");
 }
 
 #[test]
 fn string_scrutinees_are_compared_in_place_and_not_moved() {
     // `heap` keeps its storage after matching; the match compares bytes.
     assert_eq!(
-        Fixture::new().result(include_str!(
+        make_fixture().result(include_str!(
             "fixtures/g7_patterns/string_match_preserves_owner.mb"
         )),
         // heap: 1 + 3; other: (4 + 4) * 10; empty: (3 + 0) * 100
@@ -223,26 +139,26 @@ fn string_scrutinees_are_compared_in_place_and_not_moved() {
 
 #[test]
 fn or_patterns_bind_the_same_names_at_any_depth() {
-    assert_eq!(Fixture::new().result(OR_PATTERNS), "Result: i32(141302426)");
+    assert_eq!(make_fixture().result(OR_PATTERNS), "Result: i32(141302426)");
 }
 
 #[test]
 fn guards_fall_through_and_see_the_bindings() {
     // Includes a guard that would trap (division by zero) if it ran for an
     // arm whose pattern did not match.
-    assert_eq!(Fixture::new().result(GUARDS), "Result: i32(711841)");
+    assert_eq!(make_fixture().result(GUARDS), "Result: i32(711841)");
 }
 
 #[test]
 fn constants_are_patterns_and_repeat_counts_take_any_const_name() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/limits.mb", CONST_LIMITS);
     assert_eq!(f.result(CONST_MAIN), "Result: i32(5446)");
 }
 
 #[test]
 fn a_variant_of_the_matched_enum_wins_over_a_constant_of_the_same_name() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(include_str!(
             "fixtures/g7_patterns/variant_constant_name.mb"
@@ -253,7 +169,7 @@ fn a_variant_of_the_matched_enum_wins_over_a_constant_of_the_same_name() {
 
 #[test]
 fn guarded_arms_do_not_count_for_exhaustiveness() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.rejects(
         "fn main() -> i32 { match true { true => 1, false if 1 > 2 => 2 } }",
         "TE031",
@@ -275,7 +191,7 @@ fn guarded_arms_do_not_count_for_exhaustiveness() {
 
 #[test]
 fn literal_domains_are_infinite_except_bool() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { 1 => 1, 2 => 2 } }",
         "TE031",
@@ -319,7 +235,7 @@ fn literal_domains_are_infinite_except_bool() {
 
 #[test]
 fn unreachable_arms_are_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { 1 => 1, 1 => 3, _ => 2 } }",
         "TE032",
@@ -360,7 +276,7 @@ fn unreachable_arms_are_rejected() {
 
 #[test]
 fn literal_and_constant_patterns_must_have_the_scrutinee_type() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { \"a\" => 1, _ => 2 } }",
         "TE030",
@@ -415,7 +331,7 @@ fn literal_and_constant_patterns_must_have_the_scrutinee_type() {
 
 #[test]
 fn or_pattern_alternatives_must_agree_on_names_and_types() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "type E [ A(i32), B(i32) ]\nfn main() -> i32 { let e := E::A(1); match e { E::A(x) | E::B(_) => 1 } }",
         "TE030",
@@ -440,7 +356,7 @@ fn or_pattern_alternatives_must_agree_on_names_and_types() {
 
 #[test]
 fn guards_must_be_bool_and_see_only_their_arms_bindings() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { x if x + 1 => 1, _ => 2 } }",
         "TE002",
@@ -460,7 +376,7 @@ fn guards_must_be_bool_and_see_only_their_arms_bindings() {
 
 #[test]
 fn unsupported_shapes_are_reported_not_miscompiled() {
-    let f = Fixture::new();
+    let f = make_fixture();
     // F2 lifted the guard and literal limits for String-owning tuples inside an
     // enum payload (see f2_payloads.rs): both programs now build and run.
     assert_eq!(
@@ -481,7 +397,7 @@ fn unsupported_shapes_are_reported_not_miscompiled() {
 
 #[test]
 fn repeat_counts_name_constants_of_any_spelling() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "const size: u32 = 4;\nconst Wide: u32 = 2;\nfn main() -> i32 { let a := [3; size]; let b := [1; Wide]; a[3] + b[1] }"
@@ -570,7 +486,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Build `source`, cap its memory and run it; returns the process output.
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(
@@ -778,7 +694,7 @@ fn guards_work_with_control_flow_value_sinks_and_borrowed_enums() {
     // values, a `var` scrutinee read again afterwards, and in-place guards
     // over a borrowed enum with String payloads.
     assert_eq!(
-        Fixture::new().result(include_str!("fixtures/g7_patterns/borrowed_enum_guards.mb")),
+        make_fixture().result(include_str!("fixtures/g7_patterns/borrowed_enum_guards.mb")),
         "Result: i32(402197)"
     );
 }

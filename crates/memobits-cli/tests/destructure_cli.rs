@@ -1,75 +1,15 @@
 //! End-to-end destructuring and field-disjoint loans (package A4): source runs,
 //! built artifacts and the diagnostics users see.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-destructure-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='structs'\nentry='app::main'\n",
-        );
-        fixture
-    }
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-    /// Run a program from source and again from its built artifact; both must agree.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
-        String::from_utf8(from_source.stdout).unwrap().trim().into()
-    }
-    fn error(&self, source: &str, code: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["run"]);
-        assert_eq!(output.status.code(), Some(1), "{source}");
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(code), "{source}: {text}");
-        text
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[path = "common/basic_app.rs"]
+mod basic_app_support;
+mod common;
+
+use basic_app_support::basic_app_fixture;
+use common::Fixture;
+
+fn make_fixture() -> Fixture {
+    basic_app_fixture("memobits-destructure-cli", "structs")
 }
 
 const TYPES: &str = "type P { x: i32, y: i32 }\n\
@@ -78,7 +18,7 @@ const TYPES: &str = "type P { x: i32, y: i32 }\n\
 
 #[test]
 fn destructuring_binds_primitives_and_aggregates() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}fn main() -> i32 {{\n\
@@ -96,7 +36,7 @@ fn destructuring_binds_primitives_and_aggregates() {
 
 #[test]
 fn destructuring_a_call_result_and_var_bindings() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}fn make() -> Line {{ Line {{ a: P {{ x: 1, y: 2 }}, b: P {{ x: 3, y: 4 }}, n: 5 }} }}\n\
@@ -114,7 +54,7 @@ fn destructuring_a_call_result_and_var_bindings() {
 
 #[test]
 fn using_a_destructured_value_is_a_move_error() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for body in [
         "let p := P { x: 1, y: 2 }; let P { x, y } := p; p.x + x",
         "let l := Line { a: P { x: 1, y: 2 }, b: P { x: 3, y: 4 }, n: 5 }; let Line { a, b, n } := l; let m := l; n",
@@ -126,7 +66,7 @@ fn using_a_destructured_value_is_a_move_error() {
 
 #[test]
 fn pattern_diagnostics_are_rendered_with_codes() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (body, code, text) in [
         ("let P { x } := P { x: 1, y: 2 }; x", "TE023", "missing: y"),
         ("let P { x, y, z } := P { x: 1, y: 2 }; x", "TE023", "no field 'z'"),
@@ -148,7 +88,7 @@ fn pattern_diagnostics_are_rendered_with_codes() {
 
 #[test]
 fn destructuring_respects_field_privacy_across_modules() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "project.toml",
         "[package]\nname='structs'\nentry='main::main'\n",
@@ -189,7 +129,7 @@ fn destructuring_respects_field_privacy_across_modules() {
 
 #[test]
 fn disjoint_fields_and_constant_rows_can_be_lent_together() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}fn read(p: borrow P) -> i32 {{ p.x * 10 + p.y }}\n\
@@ -215,7 +155,7 @@ fn disjoint_fields_and_constant_rows_can_be_lent_together() {
 
 #[test]
 fn overlapping_loans_are_rejected_with_be005() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (body, line) in [
         // The same field, or the whole root, while a field loan is live.
         ("let r := l.a.borrow(); l.a.x = 5; r.x", "l.a.x = 5;"),
@@ -253,7 +193,7 @@ fn overlapping_loans_are_rejected_with_be005() {
 
 #[test]
 fn loans_live_across_loop_back_edges_keep_their_paths() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{TYPES}fn main() -> i32 {{\n\

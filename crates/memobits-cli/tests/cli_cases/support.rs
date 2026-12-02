@@ -1,11 +1,5 @@
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-static NEXT: AtomicU64 = AtomicU64::new(0);
+pub(super) use crate::common::Fixture;
+use std::{path::PathBuf, process::Output};
 
 pub(super) fn assert_example_runs_in_both_modes(project: &str, expected: &[u8]) {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -14,7 +8,7 @@ pub(super) fn assert_example_runs_in_both_modes(project: &str, expected: &[u8]) 
         .join("project.toml");
     let manifest = manifest.to_str().unwrap();
     // Build into an isolated directory so the standalone run uses only Wasm.
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let source = f.run(&["run", "--project", manifest]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected);
@@ -26,35 +20,6 @@ pub(super) fn assert_example_runs_in_both_modes(project: &str, expected: &[u8]) 
     assert_eq!(artifact.stdout, source.stdout);
 }
 
-pub(super) struct Fixture(pub(super) PathBuf);
-impl Fixture {
-    pub(super) fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-    pub(super) fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    pub(super) fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 pub(super) fn err(output: Output, code: &str) -> String {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());

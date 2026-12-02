@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn explicit_drop_releases_owners_and_allows_reinitialization() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='explicit-drop'\nentry='main::main'\n",
@@ -23,7 +23,7 @@ fn explicit_drop_releases_owners_and_allows_reinitialization() {
 
 #[test]
 fn explicit_drop_checks_availability_loans_and_operand_shape() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='explicit-drop'\nentry='main::main'\n",
@@ -77,7 +77,7 @@ fn explicit_drop_checks_availability_loans_and_operand_shape() {
 
 #[test]
 fn user_drop_function_takes_precedence() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='user-drop'\nentry='main::main'\n",

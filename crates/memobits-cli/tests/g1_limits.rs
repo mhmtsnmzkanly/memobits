@@ -1,47 +1,10 @@
 //! G1 limits: `if`/`match` owner values outside `replace`, struct literals as
 //! function tail expressions, and nested `List<List<T>>`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g1-limits-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -205,7 +168,7 @@ const NESTED: &str = include_str!("fixtures/g1_limits/nested.mb");
 
 #[test]
 fn if_and_match_owner_values_work_in_every_position() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-forms", FORMS);
     run_source_and_wasm(
         &f,
@@ -217,7 +180,7 @@ fn if_and_match_owner_values_work_in_every_position() {
 
 #[test]
 fn struct_literal_tail_expressions_work() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-tail", TAIL);
     run_source_and_wasm(
         &f,
@@ -229,7 +192,7 @@ fn struct_literal_tail_expressions_work() {
 
 #[test]
 fn nested_lists_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-nested", NESTED);
     run_source_and_wasm(
         &f,
@@ -241,7 +204,7 @@ fn nested_lists_work_in_source_and_wasm() {
 
 #[test]
 fn if_and_match_owner_values_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -346,7 +309,7 @@ fn main() -> u32 {
 
 #[test]
 fn nested_lists_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -430,7 +393,7 @@ fn main() -> u32 {
 
 #[test]
 fn nested_list_misuse_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-nested-negatives", "fn main() -> u32 { 0 }");
     let wrap = |body: &str| format!("use alloc::List;\nfn main() -> u32 {{ {body} }}\n");
     rejects(

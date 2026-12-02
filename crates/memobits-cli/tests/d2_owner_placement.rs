@@ -1,47 +1,9 @@
 //! D2 phase 2c slice 3: flat String-owning nominal structs as tuple elements
 //! and fixed-array elements. Ownership, release and rejected neighbours.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-owner-placement-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,7 +129,7 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn flat_string_structs_work_as_tuple_and_array_elements() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     project(
         &f,
         "owner-placement",
@@ -187,7 +149,7 @@ fn repeated_string_owner_elements_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     project(
         &f,
         "owner-placement-stress",
@@ -283,7 +245,7 @@ fn main() -> u32 {{
 
 #[test]
 fn string_owner_placements_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     f.write(
         "project.toml",
         "[package]\nname='owner-placement-negatives'\nentry='main::main'\n",

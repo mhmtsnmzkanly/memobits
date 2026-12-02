@@ -2,48 +2,11 @@
 //! enums, tuples and arrays as elements; non-empty list literals; `items[i]`
 //! element places; `pop`/`clear`/growth cleanup; `loop` lending; capped-memory
 //! stress and the rejected neighbours.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-e1b-lists-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -178,7 +141,7 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
 
 #[test]
 fn primitive_lists_of_every_width_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-primitives",
@@ -196,7 +159,7 @@ fn primitive_lists_of_every_width_work_in_source_and_wasm() {
 
 #[test]
 fn owner_element_lists_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-owners",
@@ -218,7 +181,7 @@ fn string_lists_release_on_normal_and_early_returns_under_a_memory_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 512;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-lists-stress",
@@ -379,7 +342,7 @@ fn main() -> u32 {{
 
 #[test]
 fn element_places_and_lists_reject_unsafe_forms() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(&f, "e1b-negatives", "fn main() -> u32 { 0 }");
     let items = "use alloc::List;\n";
     // Moving an element out of a live list is a partial move.
@@ -467,7 +430,7 @@ fn element_places_and_lists_reject_unsafe_forms() {
 
 #[test]
 fn list_index_out_of_bounds_traps_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-trap",
@@ -489,7 +452,7 @@ fn list_index_out_of_bounds_traps_in_source_and_wasm() {
 
 #[test]
 fn string_lists_need_the_alloc_layer() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     f.write(
         "project.toml",
         "[package]\nname='e1b-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n",

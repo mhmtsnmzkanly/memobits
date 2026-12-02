@@ -1,47 +1,9 @@
 //! D2 phase 2c slice 4: String-owning nominal structs nested in structs, as
 //! enum payloads, and arrays of owners inside struct and enum payloads.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nested-owner-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,7 +129,7 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn nested_string_owners_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     project(
         &f,
         "nested-owner",
@@ -187,7 +149,7 @@ fn repeated_nested_string_owners_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     project(
         &f,
         "nested-owner-stress",
@@ -300,7 +262,7 @@ fn main() -> u32 {{
 
 #[test]
 fn nested_string_owners_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     f.write(
         "project.toml",
         "[package]\nname='nested-owner-negatives'\nentry='main::main'\n",
@@ -379,7 +341,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
 
 #[test]
 fn nested_string_owner_exported_signatures_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     f.write(
         "project.toml",
         "[package]\nname='nested-owner-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",

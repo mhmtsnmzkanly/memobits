@@ -2,7 +2,7 @@ use super::{err, Fixture};
 
 #[test]
 fn user_defined_add_selects_core_ops_interface_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-interface-identity'\nentry='main::main'\n",
@@ -27,7 +27,7 @@ fn user_defined_add_selects_core_ops_interface_in_source_and_wasm() {
 
 #[test]
 fn user_defined_sub_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-interface'\nentry='main::main'\n",
@@ -48,7 +48,7 @@ fn user_defined_sub_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_mul_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='mul-interface'\nentry='main::main'\n",
@@ -69,7 +69,7 @@ fn user_defined_mul_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_mul_rejects_wrong_rhs_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='mul-rhs'\nentry='main::main'\n",
@@ -87,7 +87,7 @@ fn user_defined_mul_rejects_wrong_rhs_type() {
 
 #[test]
 fn user_defined_mul_rejects_missing_inactive_and_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='mul-selection'\nentry='main::main'\n",
@@ -129,7 +129,7 @@ fn user_defined_mul_rejects_missing_inactive_and_ambiguous_implementations() {
 
 #[test]
 fn user_defined_sub_rejects_wrong_rhs_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-rhs'\nentry='main::main'\n",
@@ -147,7 +147,7 @@ fn user_defined_sub_rejects_wrong_rhs_type() {
 
 #[test]
 fn user_defined_sub_rejects_missing_inactive_and_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-selection'\nentry='main::main'\n",
@@ -189,7 +189,7 @@ fn user_defined_sub_rejects_missing_inactive_and_ambiguous_implementations() {
 
 #[test]
 fn user_defined_sub_consumes_both_owned_operands() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-move'\nentry='main::main'\n",
@@ -204,7 +204,7 @@ fn user_defined_sub_consumes_both_owned_operands() {
 
 #[test]
 fn user_defined_sub_rhs_early_return_unwinds_staged_owned_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-early-return'\nentry='main::main'\n",
@@ -225,7 +225,7 @@ fn user_defined_sub_rhs_early_return_unwinds_staged_owned_operand() {
 
 #[test]
 fn user_defined_mul_consumes_both_owned_operands() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='mul-move'\nentry='main::main'\n",
@@ -246,7 +246,7 @@ fn user_defined_mul_consumes_both_owned_operands() {
 
 #[test]
 fn user_defined_mul_rhs_early_return_unwinds_staged_owned_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='mul-early-return'\nentry='main::main'\n",
@@ -267,7 +267,7 @@ fn user_defined_mul_rhs_early_return_unwinds_staged_owned_operand() {
 
 #[test]
 fn user_defined_div_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-interface'\nentry='main::main'\n",
@@ -288,7 +288,7 @@ fn user_defined_div_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_div_rejects_wrong_rhs_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-rhs'\nentry='main::main'\n",
@@ -306,7 +306,7 @@ fn user_defined_div_rejects_wrong_rhs_type() {
 
 #[test]
 fn user_defined_div_rejects_missing_inactive_and_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-selection'\nentry='main::main'\n",
@@ -348,7 +348,7 @@ fn user_defined_div_rejects_missing_inactive_and_ambiguous_implementations() {
 
 #[test]
 fn user_defined_div_consumes_both_owned_operands() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-move'\nentry='main::main'\n",
@@ -369,7 +369,7 @@ fn user_defined_div_consumes_both_owned_operands() {
 
 #[test]
 fn user_defined_div_rhs_early_return_unwinds_staged_owned_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-early-return'\nentry='main::main'\n",
@@ -390,7 +390,7 @@ fn user_defined_div_rhs_early_return_unwinds_staged_owned_operand() {
 
 #[test]
 fn user_defined_rem_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-interface'\nentry='main::main'\n",
@@ -411,7 +411,7 @@ fn user_defined_rem_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_rem_rejects_wrong_rhs_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-rhs'\nentry='main::main'\n",
@@ -429,7 +429,7 @@ fn user_defined_rem_rejects_wrong_rhs_type() {
 
 #[test]
 fn user_defined_rem_rejects_missing_inactive_and_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-selection'\nentry='main::main'\n",
@@ -471,7 +471,7 @@ fn user_defined_rem_rejects_missing_inactive_and_ambiguous_implementations() {
 
 #[test]
 fn user_defined_rem_consumes_both_owned_operands() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-move'\nentry='main::main'\n",
@@ -492,7 +492,7 @@ fn user_defined_rem_consumes_both_owned_operands() {
 
 #[test]
 fn user_defined_rem_rhs_early_return_unwinds_staged_owned_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-early-return'\nentry='main::main'\n",
@@ -513,7 +513,7 @@ fn user_defined_rem_rhs_early_return_unwinds_staged_owned_operand() {
 
 #[test]
 fn user_defined_bitand_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitand-interface'\nentry='main::main'\n",
@@ -534,7 +534,7 @@ fn user_defined_bitand_supports_heterogeneous_generic_operands_in_source_and_was
 
 #[test]
 fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitand-selection'\nentry='main::main'\n",
@@ -586,7 +586,7 @@ fn user_defined_bitand_rejects_wrong_rhs_and_missing_ambiguous_implementations()
 
 #[test]
 fn user_defined_bitand_consumes_owned_operands_and_unwinds_rhs_early_return() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitand-move'\nentry='main::main'\n",
@@ -619,7 +619,7 @@ fn user_defined_bitand_consumes_owned_operands_and_unwinds_rhs_early_return() {
 
 #[test]
 fn user_defined_bitand_evaluates_operands_left_to_right() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitand-order'\nentry='main::main'\n",
@@ -640,7 +640,7 @@ fn user_defined_bitand_evaluates_operands_left_to_right() {
 
 #[test]
 fn user_defined_bitor_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitor-interface'\nentry='main::main'\n",
@@ -661,7 +661,7 @@ fn user_defined_bitor_supports_heterogeneous_generic_operands_in_source_and_wasm
 
 #[test]
 fn user_defined_bitor_rejects_wrong_rhs_and_missing_implementation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitor-selection'\nentry='main::main'\n",
@@ -712,7 +712,7 @@ fn user_defined_bitor_rejects_wrong_rhs_and_missing_implementation() {
 
 #[test]
 fn user_defined_bitor_consumes_owned_operands_and_unwinds_rhs_early_return() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitor-move'\nentry='main::main'\n",
@@ -745,7 +745,7 @@ fn user_defined_bitor_consumes_owned_operands_and_unwinds_rhs_early_return() {
 
 #[test]
 fn user_defined_bitor_evaluates_operands_left_to_right() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitor-order'\nentry='main::main'\n",
@@ -766,7 +766,7 @@ fn user_defined_bitor_evaluates_operands_left_to_right() {
 
 #[test]
 fn user_defined_bitxor_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-interface'\nentry='main::main'\n",
@@ -787,7 +787,7 @@ fn user_defined_bitxor_supports_heterogeneous_generic_operands_in_source_and_was
 
 #[test]
 fn user_defined_bitxor_rejects_wrong_rhs_and_missing_implementation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-selection'\nentry='main::main'\n",
@@ -838,7 +838,7 @@ fn user_defined_bitxor_rejects_wrong_rhs_and_missing_implementation() {
 
 #[test]
 fn user_defined_bitxor_consumes_owned_operands_and_unwinds_rhs_early_return() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-move'\nentry='main::main'\n",
@@ -871,7 +871,7 @@ fn user_defined_bitxor_consumes_owned_operands_and_unwinds_rhs_early_return() {
 
 #[test]
 fn user_defined_bitxor_consumes_rhs_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-rhs-move'\nentry='main::main'\n",
@@ -886,7 +886,7 @@ fn user_defined_bitxor_consumes_rhs_operand() {
 
 #[test]
 fn user_defined_bitxor_evaluates_operands_left_to_right() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-order'\nentry='main::main'\n",
@@ -907,7 +907,7 @@ fn user_defined_bitxor_evaluates_operands_left_to_right() {
 
 #[test]
 fn user_defined_shl_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-interface'\nentry='main::main'\n",
@@ -928,7 +928,7 @@ fn user_defined_shl_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_shl_rejects_wrong_rhs_and_missing_implementation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-selection'\nentry='main::main'\n",
@@ -976,7 +976,7 @@ fn user_defined_shl_rejects_wrong_rhs_and_missing_implementation() {
 
 #[test]
 fn user_defined_shl_consumes_owned_operands_and_unwinds_rhs_early_return() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-move'\nentry='main::main'\n",
@@ -1009,7 +1009,7 @@ fn user_defined_shl_consumes_owned_operands_and_unwinds_rhs_early_return() {
 
 #[test]
 fn user_defined_shl_consumes_rhs_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-rhs-move'\nentry='main::main'\n",
@@ -1024,7 +1024,7 @@ fn user_defined_shl_consumes_rhs_operand() {
 
 #[test]
 fn user_defined_shl_evaluates_operands_left_to_right() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-order'\nentry='main::main'\n",
@@ -1045,7 +1045,7 @@ fn user_defined_shl_evaluates_operands_left_to_right() {
 
 #[test]
 fn user_defined_neg_supports_nominal_owned_receiver_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='neg-interface'\nentry='main::main'\n",
@@ -1066,7 +1066,7 @@ fn user_defined_neg_supports_nominal_owned_receiver_in_source_and_wasm() {
 
 #[test]
 fn user_defined_neg_rejects_missing_implementation_and_consumes_receiver() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='neg-selection'\nentry='main::main'\n",
@@ -1092,7 +1092,7 @@ fn user_defined_neg_rejects_missing_implementation_and_consumes_receiver() {
 
 #[test]
 fn user_defined_neg_rejects_inactive_private_and_ambiguous_implementations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='neg-visibility'\nentry='main::main'\n",
@@ -1138,7 +1138,7 @@ fn user_defined_neg_rejects_inactive_private_and_ambiguous_implementations() {
 
 #[test]
 fn user_defined_neg_evaluates_operand_once_and_primitive_negation_stays_builtin() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='neg-order'\nentry='main::main'\n",
@@ -1159,7 +1159,7 @@ fn user_defined_neg_evaluates_operand_once_and_primitive_negation_stays_builtin(
 
 #[test]
 fn user_defined_shr_supports_heterogeneous_generic_operands_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-interface'\nentry='main::main'\n",
@@ -1180,7 +1180,7 @@ fn user_defined_shr_supports_heterogeneous_generic_operands_in_source_and_wasm()
 
 #[test]
 fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-selection'\nentry='main::main'\n",
@@ -1233,7 +1233,7 @@ fn user_defined_shr_rejects_wrong_rhs_and_missing_implementation() {
 
 #[test]
 fn user_defined_shr_consumes_owned_operands_and_unwinds_rhs_early_return() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-move'\nentry='main::main'\n",
@@ -1266,7 +1266,7 @@ fn user_defined_shr_consumes_owned_operands_and_unwinds_rhs_early_return() {
 
 #[test]
 fn user_defined_shr_consumes_rhs_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-rhs-move'\nentry='main::main'\n",
@@ -1281,7 +1281,7 @@ fn user_defined_shr_consumes_rhs_operand() {
 
 #[test]
 fn user_defined_shr_evaluates_operands_left_to_right() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-order'\nentry='main::main'\n",
@@ -1302,7 +1302,7 @@ fn user_defined_shr_evaluates_operands_left_to_right() {
 
 #[test]
 fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='partial-ord'\nentry='main::main'\n",
@@ -1383,7 +1383,7 @@ fn user_defined_ordering_borrows_receiver_and_runs_in_source_and_wasm() {
 
 #[test]
 fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-assign'\nentry='main::main'\n",
@@ -1571,7 +1571,7 @@ fn user_defined_add_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-assign'\nentry='main::main'\n",
@@ -1757,7 +1757,7 @@ fn user_defined_sub_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='sub-assign'\nentry='main::main'\n",
@@ -1962,7 +1962,7 @@ fn user_defined_mul_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='div-assign'\nentry='main::main'\n",
@@ -2158,7 +2158,7 @@ fn user_defined_div_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='rem-assign'\nentry='main::main'\n",
@@ -2359,7 +2359,7 @@ fn user_defined_rem_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='partial-eq'\nentry='main::main'\n",
@@ -2461,7 +2461,7 @@ fn user_defined_equality_borrows_receiver_and_runs_in_source_and_wasm() {
 
 #[test]
 fn user_defined_add_ignores_local_interface_named_add() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "add-gate.mb",
         include_str!("../fixtures/cli/generic_ops/local_add_gate.mb"),
@@ -2475,7 +2475,7 @@ fn user_defined_add_ignores_local_interface_named_add() {
 
 #[test]
 fn core_add_extension_requires_direct_public_module_visibility() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-visibility'\nentry='main::main'\n",
@@ -2508,7 +2508,7 @@ fn core_add_extension_requires_direct_public_module_visibility() {
 
 #[test]
 fn generic_add_bound_dispatches_through_core_evidence() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-add-bound'\nentry='main::main'\n",
@@ -2529,7 +2529,7 @@ fn generic_add_bound_dispatches_through_core_evidence() {
 
 #[test]
 fn heterogeneous_add_rejects_wrong_rhs_missing_bindings_and_unresolved_projection() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-associated-rejections'\nentry='main::main'\n",
@@ -2577,7 +2577,7 @@ fn heterogeneous_add_rejects_wrong_rhs_missing_bindings_and_unresolved_projectio
 
 #[test]
 fn generic_heterogeneous_add_forwards_each_callers_selected_evidence() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='generic-associated-add-evidence'\nentry='main::main'\n",
@@ -2630,7 +2630,7 @@ fn generic_heterogeneous_add_forwards_each_callers_selected_evidence() {
 
 #[test]
 fn user_defined_add_consumes_both_owned_operands() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-move'\nentry='main::main'\n",
@@ -2645,7 +2645,7 @@ fn user_defined_add_consumes_both_owned_operands() {
 
 #[test]
 fn user_defined_add_rhs_early_return_unwinds_staged_owned_operand() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-early-return'\nentry='main::main'\n",
@@ -2666,7 +2666,7 @@ fn user_defined_add_rhs_early_return_unwinds_staged_owned_operand() {
 
 #[test]
 fn user_defined_add_rejects_wrong_signature_and_ambiguous_evidence() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='add-signature'\nentry='main::main'\n",
@@ -2694,7 +2694,7 @@ fn user_defined_add_rejects_wrong_signature_and_ambiguous_evidence() {
 
 #[test]
 fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitand-assign'\nentry='main::main'\n",
@@ -2867,7 +2867,7 @@ fn user_defined_bitand_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitor-assign'\nentry='main::main'\n",
@@ -3032,7 +3032,7 @@ fn user_defined_bitor_assign_mutates_nominal_target_in_source_and_wasm() {
 }
 #[test]
 fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='bitxor-assign'\nentry='main::main'\n",
@@ -3198,7 +3198,7 @@ fn user_defined_bitxor_assign_mutates_nominal_target_in_source_and_wasm() {
 }
 #[test]
 fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shl-assign'\nentry='main::main'\n",
@@ -3426,7 +3426,7 @@ fn user_defined_shl_assign_mutates_nominal_target_in_source_and_wasm() {
 
 #[test]
 fn user_defined_shr_assign_mutates_nominal_target_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='shr-assign'\nentry='main::main'\n",

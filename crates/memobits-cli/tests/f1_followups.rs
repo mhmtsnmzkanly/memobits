@@ -7,101 +7,17 @@
 //! memory capped to the initial size plus one page, so a block that a staged
 //! call result, a method argument or an early return leaves behind makes them
 //! trap; mutated programs that keep the value prove the cap bites.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[path = "common/app.rs"]
+mod app_support;
+mod common;
 
-struct Fixture(PathBuf);
+use app_support::app_fixture;
+use common::Fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-f1-followups-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='f1'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Run from source and from the built artifact; both must print the same
-    /// result and the artifact run must leave stderr empty.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success() && from_source.stderr.is_empty(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert!(from_artifact.stderr.is_empty());
-        let source_text = String::from_utf8(from_source.stdout).unwrap();
-        let artifact_text = String::from_utf8(from_artifact.stdout).unwrap();
-        // The source run prints the declared result type (`u32(..)`); the raw
-        // Wasm entry prints `i32(..)`.
-        assert_eq!(
-            source_text.replace("u32(", "i32("),
-            artifact_text,
-            "{source}"
-        );
-        source_text.trim().into()
-    }
-
-    /// The stderr of a program that must fail to compile with `code`
-    /// mentioning `text`.
-    fn rejects(&self, source: &str, code: &str, text: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["check"]);
-        assert!(!output.status.success(), "expected {code} for:\n{source}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            stderr.contains(&format!("error[{code}]")),
-            "expected {code} for:\n{source}\ngot: {stderr}"
-        );
-        assert!(
-            stderr.contains(text),
-            "expected `{text}` for:\n{source}\ngot: {stderr}"
-        );
-        stderr
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn make_fixture() -> Fixture {
+    app_fixture("memobits-f1-followups", "f1")
 }
 
 // ---- capped Wasm memory ----
@@ -174,7 +90,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Build `source`, cap its memory and run it; returns the process output.
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(
@@ -197,12 +113,12 @@ const METHOD_ARGS: &str = include_str!("fixtures/f1_followups/method_args.mb");
 fn method_calls_take_aggregate_arguments_like_function_calls() {
     // Hand-computed per call: 5 + 1 + 6 + 9 + 5 + 8 + 5 + 7 + 11 + 9 + 6 + 13
     // + 4 + 2 + 12 + 10 (the running total is 113).
-    assert_eq!(Fixture::new().result(METHOD_ARGS), "Result: i32(113)");
+    assert_eq!(make_fixture().result(METHOD_ARGS), "Result: i32(113)");
 }
 
 #[test]
 fn method_argument_diagnostics_match_function_calls() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let prelude = "type Pair { a: i32, b: i32 }\ntype Q { v: i32 }\nextend Q {\n    \
         fn eat(borrow self, r: Pair) -> i32 { r.a }\n    \
         fn look(borrow self, r: borrow Pair) -> i32 { r.a }\n    fn bump(share self, r: share Pair) { r.a = self.v; }\n}\n";
@@ -246,13 +162,13 @@ fn heap_string_call_results_work_in_every_value_position() {
     // xs: 4 + 4 + 2 = 10; x = 4 + 4 = 8; arr 8; tup 4 + 1; opt 4; lab 4;
     // pair 4 + 7; big 4; labels 4; some_label 4; calls 4 + 4 + 4; dup 8;
     // t2 4 + 2; k 4; picked 4.
-    assert_eq!(Fixture::new().result(CALL_RESULTS), "Result: i32(96)");
+    assert_eq!(make_fixture().result(CALL_RESULTS), "Result: i32(96)");
 }
 
 #[test]
 fn call_result_forms_in_a_function_tail_and_return() {
     let source = include_str!("fixtures/f1_followups/tail_and_return.mb");
-    assert_eq!(Fixture::new().result(source), "Result: i32(16)");
+    assert_eq!(make_fixture().result(source), "Result: i32(16)");
 }
 
 const STRESS_ITERATIONS: u32 = 4_096;
@@ -397,7 +313,7 @@ fn radix_literals_and_separators_at_every_width() {
         ));
     }
     let source = format!("fn main() -> i32 {{\n{body}    0\n}}\n");
-    assert_eq!(Fixture::new().result(&source), "Result: i32(0)");
+    assert_eq!(make_fixture().result(&source), "Result: i32(0)");
 }
 
 #[test]
@@ -407,14 +323,14 @@ fn literals_in_floats_consts_patterns_and_untyped_contexts() {
     // rows, 3 float flags, `widened` and 16 + 2 + 8 + 10.
     let expected = 5 + 1 + 2 + (1 + 20 + 300 + 4000 + 50000) + (1 + 20 + 300) + 3 + 1 + 36;
     assert_eq!(
-        Fixture::new().result(source),
+        make_fixture().result(source),
         format!("Result: i32({expected})")
     );
 }
 
 #[test]
 fn malformed_numeric_literals_are_lexer_errors() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (literal, text) in [
         ("0x", "expected hexadecimal digits after `0x`"),
         ("0b", "expected binary digits after `0b`"),
@@ -446,7 +362,7 @@ fn malformed_numeric_literals_are_lexer_errors() {
 
 #[test]
 fn radix_literals_keep_the_contextual_range_checks() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (ty, literal) in [
         ("u8", "0x100"),
         ("u8", "0b1_0000_0000"),
@@ -471,7 +387,7 @@ fn radix_literals_keep_the_contextual_range_checks() {
 
 #[test]
 fn a_misplaced_self_reports_only_se002() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for source in [
         "type Cell { next: Self }\nfn main() -> i32 { 0 }\n",
         "const C: Self = 1;\nfn main() -> i32 { 0 }\n",

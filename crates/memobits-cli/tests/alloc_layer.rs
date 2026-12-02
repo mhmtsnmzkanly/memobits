@@ -1,46 +1,28 @@
 //! The alloc layer: `use alloc::List;` and `[build] alloc = true|false`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
+
+/// A project whose manifest has the given `[build]` body (may be empty).
+fn make_fixture(build: &str, main: &str) -> Fixture {
+    let build = if build.is_empty() {
+        String::new()
+    } else {
+        format!("[build]\n{build}\n")
+    };
+    project_fixture(
+        "memobits-alloc-layer",
+        &format!("[package]\nname='layers'\nentry='main::main'\n{build}"),
+        &[("main", main)],
+    )
+}
 
 impl Fixture {
-    /// A project whose manifest has the given `[build]` body (may be empty).
-    fn new(build: &str, main: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-alloc-layer-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        let build = if build.is_empty() {
-            String::new()
-        } else {
-            format!("[build]\n{build}\n")
-        };
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='layers'\nentry='main::main'\n{build}"),
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), main).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     /// Rewrite the manifest with another `[build]` body, keeping the sources
     /// (so artifacts compare byte for byte, trap metadata paths included).
     fn set_build(&self, build: &str) {
@@ -60,12 +42,6 @@ impl Fixture {
         let built = self.run(&["build", "--output", name]);
         assert!(built.status.success(), "{built:?}");
         fs::read(self.0.join(name)).unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -106,7 +82,7 @@ fn list_imports_work_in_every_form() {
         ),
     ] {
         for build in ["", "alloc = true"] {
-            let project = Fixture::new(build, &source);
+            let project = make_fixture(build, &source);
             let run = project.run(&["run"]);
             succeeds(&run);
             assert_eq!(stdout(&run), "Result: Ok(u32(2))\n", "{label} / {build}");
@@ -123,7 +99,7 @@ fn list_without_an_import_is_an_unknown_type_with_a_note() {
         format!("use alloc;\n{LIST_BODY}"),
         LIST_BODY.replace("List<u8>", "alloc::List<u8>"),
     ] {
-        let project = Fixture::new("", &source);
+        let project = make_fixture("", &source);
         for command in ["check", "build", "run"] {
             let text = fails_with(&project.run(&[command]), "NE003");
             assert!(text.contains("unknown type 'List'"), "{text}");
@@ -139,7 +115,7 @@ fn list_without_an_import_is_an_unknown_type_with_a_note() {
 fn alloc_false_rejects_alloc_imports_naming_the_setting() {
     for import in ["use alloc::List;", "use alloc::{List};", "use alloc;"] {
         let source = format!("{import}\nfn main() -> i32 {{ 1 }}");
-        let project = Fixture::new("alloc = false", &source);
+        let project = make_fixture("alloc = false", &source);
         for command in ["check", "build", "run", "test"] {
             let text = fails_with(&project.run(&[command]), "ME012");
             assert!(text.contains("`[build] alloc = false`"), "{import}: {text}");
@@ -149,7 +125,7 @@ fn alloc_false_rejects_alloc_imports_naming_the_setting() {
 
 #[test]
 fn alloc_false_list_without_an_import_names_the_setting_in_the_note() {
-    let project = Fixture::new("alloc = false", LIST_BODY);
+    let project = make_fixture("alloc = false", LIST_BODY);
     let text = fails_with(&project.run(&["check"]), "NE003");
     assert!(text.contains("`[build] alloc = false`"), "{text}");
     assert!(!text.contains("add `use alloc::List;`"), "{text}");
@@ -176,9 +152,9 @@ fn alloc_false_rejects_every_heap_producing_string_operation() {
     ];
     for (operation, source) in cases {
         // The same source compiles with the default alloc layer.
-        let with_alloc = Fixture::new("", source);
+        let with_alloc = make_fixture("", source);
         succeeds(&with_alloc.run(&["check"]));
-        let project = Fixture::new("alloc = false", source);
+        let project = make_fixture("alloc = false", source);
         for command in ["check", "build", "run"] {
             let text = fails_with(&project.run(&[command]), "TE033");
             assert!(text.contains(operation), "{operation}: {text}");
@@ -188,7 +164,7 @@ fn alloc_false_rejects_every_heap_producing_string_operation() {
             );
         }
         // Test functions are checked in the same way.
-        let tested = Fixture::new(
+        let tested = make_fixture(
             "alloc = false",
             &format!(
                 "fn main() -> i32 {{ 1 }}\n{}",
@@ -234,7 +210,7 @@ fn shape(bytes: &[u8]) -> Shape {
 
 #[test]
 fn alloc_false_runs_a_core_only_program_without_an_allocator() {
-    let project = Fixture::new("alloc = false", CORE_ONLY);
+    let project = make_fixture("alloc = false", CORE_ONLY);
     succeeds(&project.run(&["check"]));
     let source = project.run(&["run"]);
     succeeds(&source);
@@ -262,12 +238,12 @@ fn alloc_false_runs_a_core_only_program_without_an_allocator() {
 fn allocator_functions_exist_only_when_the_program_allocates() {
     // Positive control: a concat program has the allocator, growth and a
     // growable memory, so the absence above is meaningful.
-    let heap = Fixture::new(
+    let heap = make_fixture(
         "",
         "fn main() -> u32 ! Error { let joined := \"ab\".concat(\"cd\"); Ok(joined.len()) }",
     );
     let allocating = shape(&heap.artifact("heap.wasm"));
-    let core = shape(&Fixture::new("alloc = false", CORE_ONLY).artifact("core.wasm"));
+    let core = shape(&make_fixture("alloc = false", CORE_ONLY).artifact("core.wasm"));
     assert!(allocating.grows);
     let (initial, maximum) = allocating.memory.unwrap();
     assert!(maximum.is_none_or(|maximum| maximum > initial));
@@ -279,7 +255,7 @@ fn allocator_functions_exist_only_when_the_program_allocates() {
 #[test]
 fn alloc_true_artifacts_do_not_depend_on_the_setting() {
     let source = format!("use alloc::List;\n{LIST_BODY}");
-    let project = Fixture::new("", &source);
+    let project = make_fixture("", &source);
     let default = project.artifact("a.wasm");
     project.set_build("alloc = true");
     assert!(project.artifact("a.wasm") == default);
@@ -287,7 +263,7 @@ fn alloc_true_artifacts_do_not_depend_on_the_setting() {
 
 #[test]
 fn mb_test_works_in_both_modes() {
-    let off = Fixture::new("alloc = false", CORE_ONLY);
+    let off = make_fixture("alloc = false", CORE_ONLY);
     let report = off.run(&["test"]);
     succeeds(&report);
     assert!(
@@ -295,7 +271,7 @@ fn mb_test_works_in_both_modes() {
         "{}",
         stdout(&report)
     );
-    let on = Fixture::new(
+    let on = make_fixture(
         "alloc = true",
         include_str!("fixtures/alloc_layer/allocation_enabled_tests.mb"),
     );
@@ -307,7 +283,7 @@ fn mb_test_works_in_both_modes() {
         stdout(&report)
     );
     // The same tests fail to compile when the alloc layer is off.
-    let off_again = Fixture::new(
+    let off_again = make_fixture(
         "alloc = false",
         "fn main() -> i32 { 0 }
 test fn concat_len() {
@@ -320,7 +296,7 @@ test fn concat_len() {
 
 #[test]
 fn a_bare_user_type_named_list_needs_no_import() {
-    let project = Fixture::new(
+    let project = make_fixture(
         "alloc = false",
         "type List { count: u32 }
 fn main() -> u32 ! Error { let items: List = List { count: 3 }; Ok(items.count) }",
@@ -332,7 +308,7 @@ fn main() -> u32 ! Error { let items: List = List { count: 3 }; Ok(items.count) 
 
 #[test]
 fn a_project_module_named_alloc_is_reserved() {
-    let project = Fixture::new("", "fn main() -> i32 { 1 }");
+    let project = make_fixture("", "fn main() -> i32 { 1 }");
     fs::write(project.0.join("src/alloc.mb"), "pub fn x() -> i32 { 1 }").unwrap();
     fails_with(&project.run(&["check"]), "ME011");
 }

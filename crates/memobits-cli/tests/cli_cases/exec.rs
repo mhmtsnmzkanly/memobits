@@ -5,7 +5,7 @@ use std::fs;
 #[cfg(feature = "wasmtime")]
 #[test]
 fn exec_matches_run_for_unused_externref_table() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     // (module (table 1 externref) (func (export "main") (result i32) i32.const 42))
     let bytes: &[u8] = &[
         0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic and version
@@ -29,7 +29,7 @@ fn exec_matches_run_for_unused_externref_table() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn exec_matches_run_for_the_same_outcome_artifact() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='exec-parity'\nentry='main::main'\n",
@@ -48,7 +48,7 @@ fn exec_matches_run_for_the_same_outcome_artifact() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn exec_parity_for_outcomes_traps_and_fuel() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='exec-cases'\nentry='main::main'\n",
@@ -106,7 +106,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='exec-stack'\nentry='main::main'\n[build]\nstack_size=65536\n",
@@ -144,7 +144,7 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
 #[cfg(feature = "wasmtime")]
 #[test]
 fn exec_parity_for_typed_host_import() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write("project.toml", "[package]\nname='exec-host'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
     f.write(
         "src/main.mb",
@@ -166,7 +166,7 @@ fn exec_parity_for_typed_host_import() {
 #[cfg(not(feature = "wasmtime"))]
 #[test]
 fn exec_is_not_advertised_when_wasmtime_is_disabled() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let help = f.run(&["--help"]);
     assert!(help.status.success());
     assert!(!String::from_utf8_lossy(&help.stdout).contains("mb exec"));

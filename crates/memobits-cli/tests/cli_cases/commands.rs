@@ -3,7 +3,7 @@ use std::fs;
 
 #[test]
 fn help_usage_and_unsupported_commands_are_truthful() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for args in [&["--help"][..], &["-h"], &["project", "--help"]] {
         let output = f.run(args);
         assert!(output.status.success());
@@ -45,7 +45,7 @@ fn help_usage_and_unsupported_commands_are_truthful() {
 
 #[test]
 fn build_writes_valid_application_and_library_wasm_exports() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='app::main'\n",
@@ -94,7 +94,7 @@ fn build_writes_valid_application_and_library_wasm_exports() {
 
 #[test]
 fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='app::main'\n",
@@ -136,7 +136,7 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
 
 #[test]
 fn source_and_artifact_run_use_the_same_wasm_runtime() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='app::main'\n",
@@ -169,7 +169,7 @@ fn source_and_artifact_run_use_the_same_wasm_runtime() {
         String::from_utf8(artifact.stdout).unwrap(),
         "Result: i32(42)\n"
     );
-    let bare = Fixture::new();
+    let bare = Fixture::new("memobits-cli");
     fs::copy(f.0.join("app.wasm"), bare.0.join("app.wasm")).unwrap();
     let without_project = bare.run(&["run", "app.wasm"]);
     assert!(
@@ -201,7 +201,7 @@ fn source_and_artifact_run_use_the_same_wasm_runtime() {
 
 #[test]
 fn run_reports_runtime_and_compile_failures_with_nonzero_status() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='app::main'\n",
@@ -246,7 +246,7 @@ fn run_reports_runtime_and_compile_failures_with_nonzero_status() {
 
 #[test]
 fn library_build_excludes_same_module_entry_and_unrelated_bodies() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
         "[package]\nname='demo'\nentry='main::main'\n[export]\nanswer='main::answer'\n",

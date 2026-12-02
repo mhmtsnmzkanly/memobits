@@ -8,7 +8,7 @@ fn usage_error(f: &Fixture, args: &[&str], message: &str) {
 
 #[test]
 fn help_aliases_match_the_root_help_for_every_command() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let root = f.run(&["--help"]);
     assert_eq!(root.status.code(), Some(0));
     assert!(root.stderr.is_empty());
@@ -51,7 +51,7 @@ fn help_aliases_match_the_root_help_for_every_command() {
 
 #[test]
 fn project_option_errors_are_consistent_across_command_families() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let commands: &[&[&str]] = &[
         &["project"],
         &["resolve"],
@@ -80,7 +80,7 @@ fn project_option_errors_are_consistent_across_command_families() {
 
 #[test]
 fn fuel_errors_are_consistent_across_source_and_artifact_modes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let commands: &[&[&str]] = &[
         &["run"],
         &["run", "app.wasm"],
@@ -125,7 +125,7 @@ fn fuel_errors_are_consistent_across_source_and_artifact_modes() {
 
 #[test]
 fn build_flags_and_command_specific_options_keep_their_rules() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     for flag in ["--lib", "--tests", "--component"] {
         let message = format!("{flag} may only be specified once");
         usage_error(&f, &["build", flag, flag], &message);
@@ -178,7 +178,7 @@ fn build_flags_and_command_specific_options_keep_their_rules() {
 
 #[test]
 fn help_short_circuits_before_loading_files_but_not_before_prior_errors() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let root = f.run(&["--help"]);
     for args in [
         &["build", "--project", "missing.toml", "--help"][..],
@@ -205,7 +205,7 @@ fn help_short_circuits_before_loading_files_but_not_before_prior_errors() {
 
 #[test]
 fn exec_help_and_argument_errors_respect_the_feature_gate() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     let root = f.run(&["--help"]);
     #[cfg(feature = "wasmtime")]
     {
@@ -232,7 +232,7 @@ fn exec_help_and_argument_errors_respect_the_feature_gate() {
 
 #[test]
 fn build_and_run_accept_native_output_paths_without_lossy_conversion() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-cli");
     f.write(
         "project with spaces/project.toml",
         "[package]\nname='demo'\nentry='app::main'\n",

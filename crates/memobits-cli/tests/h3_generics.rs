@@ -8,53 +8,25 @@
 //! and the diagnostics. Every positive program runs from source and as a
 //! standalone Wasm artifact.
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)], "")
-    }
-
-    fn with(modules: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h3-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h3'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h3",
+        &format!("[package]\nname='h3'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -64,7 +36,7 @@ fn text(bytes: &[u8]) -> String {
 /// Compile `source` and return stderr; `check` must fail with `code` and the
 /// message must contain `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -113,7 +85,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,7 +177,7 @@ fn several_type_and_const_parameters_with_several_bounds() {
 
 #[test]
 fn specialization_keys_include_types_consts_and_evidence() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "common",
@@ -393,7 +365,7 @@ fn main() -> u32 {
 "#
     .replace("TEXT", &text_value)
     .replace("ITERATIONS", &ITERATIONS.to_string());
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     fs::write(
         f.0.join("project.toml"),
         "[package]\nname='h3'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -451,7 +423,7 @@ fn main() -> u32 {
 
 #[test]
 fn evidence_forwards_across_modules_per_bound() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "common",
