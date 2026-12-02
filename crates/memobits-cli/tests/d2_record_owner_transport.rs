@@ -1,47 +1,9 @@
 //! D2 phase 2c anonymous records that own Strings travel through the shared transport
 //! predicate: locals, owned arguments/results, element and field placement.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-record-owner-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,7 +129,7 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn string_owning_records_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-owner",
@@ -184,7 +146,7 @@ fn string_owning_records_run_in_source_and_wasm() {
 
 #[test]
 fn string_owning_records_compose_as_fields_elements_and_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-placement",
@@ -204,7 +166,7 @@ fn repeated_string_owning_records_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-owner-stress",
@@ -307,7 +269,7 @@ fn main() -> u32 {{
 
 #[test]
 fn string_owning_records_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     f.write(
         "project.toml",
         "[package]\nname='record-owner-negatives'\nentry='main::main'\n",
@@ -348,7 +310,7 @@ fn make() { let t := "a".concat("b"); let r: { name: string, n: u32 } = { name: 
 
 #[test]
 fn string_owning_record_exported_signatures_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     f.write(
         "project.toml",
         "[package]\nname='record-owner-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",

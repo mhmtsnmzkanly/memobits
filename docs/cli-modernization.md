@@ -157,3 +157,7 @@ WP-05.1 Fast CI 46858329838 passed at 54a4e66. WP-04c.3 final Full CI 4685818529
 The cli integration target now imports tests/common/mod.rs. cli_cases/support.rs re-exports the shared Fixture and retains its suite-specific assertions, Wasm export inspection and run-both helper. Every existing fixture constructor uses the original memobits-cli directory prefix explicitly. File content, subprocess arguments, cleanup semantics and test assertions are otherwise unchanged. No new dependency, wrapper fixture type or production source change is introduced. Validation pending.
 
 Next: inspect the other integration test fixture families and consolidate only those with compatible directory, file and subprocess semantics. Keep their domain-specific setup and assertions local.
+
+## WP-05.3a — shared fixtures for owner and memory transport suites
+
+The first batch of other integration targets migrates six compatible fixture implementations: d1_anonymous_shapes, d1_cleanup, d2_nested_owner_transport, d2_owned_struct_transport, d2_owner_placement and d2_record_owner_transport. Their original prefixes, sources, assertions and subprocess arguments remain unchanged. The shared Fixture replaces only directory creation, file writing, command execution and cleanup. Specialized Wasm memory manipulation and explicit timeout/process handling remain local. Other fixture families, including suites with custom process timeout semantics, are deferred to subsequent small batches. Validation pending; do not cancel the previous integrated Full CI.
