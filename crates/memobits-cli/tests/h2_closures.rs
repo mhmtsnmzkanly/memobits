@@ -7,51 +7,25 @@
 //! and results in function types, and exact cleanup of heap captures under a
 //! capped memory. Every positive program runs from source and as a standalone
 //! Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(source, "")
-    }
-
-    fn with(source: &str, extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h2-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h2'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(source, "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h2",
+        &format!("[package]\nname='h2'\nentry='main::main'\n{extra_manifest}"),
+        &[("main", source)],
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -60,7 +34,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// `check --tests` must fail with `code` and a message containing `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -109,7 +83,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +140,7 @@ fn closures_work_in_test_functions_and_with_the_alloc_layer_off() {
     let source = include_str!("fixtures/h2_closures/test_functions_no_alloc.mb");
     // 2 * (0+1+2+3+4) = 20; no heap is involved.
     verify(
-        &Fixture::with(source, "[build]\nalloc = false\n"),
+        &fixture_using(source, "[build]\nalloc = false\n"),
         1,
         20,
         "alloc = false",
@@ -190,7 +164,7 @@ fn lists_in_function_types_follow_direct_call_rules() {
 
 #[test]
 fn indirect_calls_take_a_trailing_environment_pointer() {
-    let f = Fixture::new(include_str!("fixtures/h2_closures/environment_pointer.mb"));
+    let f = make_fixture(include_str!("fixtures/h2_closures/environment_pointer.mb"));
     // 2 + 20 + (11 + 12) = 45.
     verify(&f, 0, 45, "environment convention");
     let bytes = fs::read(f.0.join("h2.wasm")).unwrap();
@@ -363,7 +337,7 @@ fn main() -> u32 {{
 }
 
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::with(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "[build]\nstack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
@@ -383,7 +357,7 @@ fn heap_captures_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_program("", "");
-    let f = Fixture::with(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success(),
@@ -668,7 +642,7 @@ fn temporary_list_owners_through_function_values_release_exactly_under_capped_me
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = list_owner_program("");
-    let f = Fixture::with(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success(),
@@ -744,7 +718,7 @@ fn deeply_nested_closures_check_in_linear_time() {
     // Every level is analysed once: 12 levels used to take over a minute
     // (the cost doubled per level). The bound is generous for a debug build.
     for (levels, expected) in [(6, 192), (12, 24_576)] {
-        let f = Fixture::new(&nested_closures(levels));
+        let f = make_fixture(&nested_closures(levels));
         let start = std::time::Instant::now();
         let checked = f.run(&["check"]);
         let elapsed = start.elapsed();
