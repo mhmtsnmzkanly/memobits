@@ -191,3 +191,9 @@ Static review only; the WP-05.3d preparation branch must pass integrated Full CI
 H3 generics, H4 Box, H5 owned closures and H5b function ownership now use the opt-in common/project.rs constructor introduced in WP-05.3d. All 64 test declarations are retained; the test bodies differ only in their fixture constructor calls. Original package names, source modules, build settings, subprocess arguments and assertions are preserved. No production code or dependencies changed. The next batch should inspect F1/F2/G7 and custom timeout fixtures without weakening subprocess termination guarantees.
 
 This preparation branch depends on WP-05.3d. Static source comparison is complete; runtime and cross-platform validation remain pending. Do not merge to main independently.
+
+## WP-05.3f — shared app fixtures and assertions (F1, F2, G7)
+
+F1 followups, F2 payloads and G7 patterns had identical source/artifact result and rejection helpers. The opt-in tests/common/app.rs module now owns these helpers and the small-stack app fixture setup. The original package names, temporary directory prefixes, manifest bytes, source paths, subprocess arguments, diagnostic assertions and source/Wasm output comparison remain unchanged. All 45 test declarations and their bodies remain, except for the fixture constructor calls. Memory-cap manipulation and stress programs remain local. No production code or dependencies changed.
+
+This preparation branch depends on WP-05.3e. Static source comparison is complete; Rust formatting, compilation and runtime tests require CI. Next: inspect remaining specialized and timeout-aware fixtures, preserving process termination and output semantics.
