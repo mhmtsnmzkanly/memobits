@@ -1,51 +1,28 @@
 //! Source-level tests: `test fn`, `assert`, `mb test`, and `mb build --tests`.
+mod common;
+
+use common::Fixture;
 use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new(modules: &[(&str, &str)]) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-test-cmd-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='tested'\nentry='main::main'\n",
-        )
-        .unwrap();
-        for (name, text) in modules {
-            fs::write(path.join("src").join(format!("{name}.mb")), text).unwrap();
-        }
-        Self(path)
+fn fixture(modules: &[(&str, &str)]) -> Fixture {
+    let f = Fixture::new("memobits-test-cmd");
+    fs::create_dir_all(f.0.join("src")).unwrap();
+    f.write(
+        "project.toml",
+        "[package]\nname='tested'\nentry='main::main'\n",
+    );
+    for (name, text) in modules {
+        f.write(format!("src/{name}.mb"), text);
     }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    fn path(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_owned()
-    }
+    f
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn artifact_path(f: &Fixture, name: &str) -> String {
+    f.0.join(name).to_str().unwrap().to_owned()
 }
 
 fn stdout(output: &Output) -> String {
@@ -62,7 +39,7 @@ const MIXED: &str = include_str!("fixtures/test_command/mixed_results.mb");
 
 #[test]
 fn source_and_standalone_artifact_print_identical_reports() {
-    let f = Fixture::new(&[("main", MIXED)]);
+    let f = fixture(&[("main", MIXED)]);
     let source = f.run(&["test"]);
     assert_eq!(source.status.code(), Some(1), "{source:?}");
     assert!(stderr(&source).is_empty(), "{}", stderr(&source));
@@ -85,7 +62,7 @@ fn source_and_standalone_artifact_print_identical_reports() {
         "{report}"
     );
 
-    let artifact = f.path("tests.wasm");
+    let artifact = artifact_path(&f, "tests.wasm");
     let build = f.run(&["build", "--tests", "--output", &artifact]);
     assert!(build.status.success(), "{build:?}");
     assert!(stdout(&build).contains("3 tests"), "{}", stdout(&build));
@@ -109,7 +86,7 @@ fn source_and_standalone_artifact_print_identical_reports() {
 
 #[test]
 fn all_passing_tests_exit_zero_and_a_filter_selects_by_qualified_name() {
-    let f = Fixture::new(&[("main", MIXED)]);
+    let f = fixture(&[("main", MIXED)]);
     let ok = f.run(&["test", "passes"]);
     assert_eq!(ok.status.code(), Some(0), "{ok:?}");
     assert_eq!(
@@ -140,7 +117,7 @@ fn all_passing_tests_exit_zero_and_a_filter_selects_by_qualified_name() {
 
 #[test]
 fn a_project_without_tests_reports_zero_tests_and_succeeds() {
-    let f = Fixture::new(&[("main", MAIN)]);
+    let f = fixture(&[("main", MAIN)]);
     let output = f.run(&["test"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(
@@ -152,7 +129,7 @@ fn a_project_without_tests_reports_zero_tests_and_succeeds() {
 
 #[test]
 fn tests_in_every_module_run_including_modules_main_does_not_import() {
-    let f = Fixture::new(&[
+    let f = fixture(&[
         ("main", MAIN),
         (
             "extra",
@@ -173,7 +150,7 @@ fn tests_in_every_module_run_including_modules_main_does_not_import() {
 
 #[test]
 fn a_test_may_use_private_items_of_its_own_module() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         include_str!("fixtures/test_command/private_items.mb"),
     )]);
@@ -188,7 +165,7 @@ fn a_test_may_use_private_items_of_its_own_module() {
 
 #[test]
 fn a_test_cannot_reach_private_items_of_another_module() {
-    let f = Fixture::new(&[
+    let f = fixture(&[
         (
             "main",
             "use helper;\nfn main() -> i32 { 42 }\ntest fn t() { assert(helper::secret()); }\n",
@@ -202,7 +179,7 @@ fn a_test_cannot_reach_private_items_of_another_module() {
 
 #[test]
 fn assert_in_ordinary_code_traps_with_its_location_in_source_and_wasm() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         "fn main() -> i32 {\n    let value := 1;\n    assert(value == 2);\n    42\n}\n",
     )]);
@@ -215,25 +192,25 @@ fn assert_in_ordinary_code_traps_with_its_location_in_source_and_wasm() {
         "{text}"
     );
     assert!(text.contains("assert(value == 2);"), "{text}");
-    let artifact = f.path("app.wasm");
+    let artifact = artifact_path(&f, "app.wasm");
     assert!(f.run(&["build", "--output", &artifact]).status.success());
     let wasm = f.run(&["run", &artifact]);
     assert_eq!(stderr(&wasm), text);
 
-    let passing = Fixture::new(&[("main", "fn main() -> i32 { assert(1 < 2); 42 }\n")]);
+    let passing = fixture(&[("main", "fn main() -> i32 { assert(1 < 2); 42 }\n")]);
     let ok = passing.run(&["run"]);
     assert_eq!(stdout(&ok), "Result: i32(42)\n");
 }
 
 #[test]
 fn a_user_function_or_import_named_assert_takes_precedence() {
-    let local = Fixture::new(&[(
+    let local = fixture(&[(
         "main",
         "fn assert(ok: bool) -> i32 { 7 }\nfn main() -> i32 { assert(1 == 2) }\n",
     )]);
     assert_eq!(stdout(&local.run(&["run"])), "Result: i32(7)\n");
 
-    let imported = Fixture::new(&[
+    let imported = fixture(&[
         (
             "main",
             "use check::assert;\nfn main() -> i32 { assert(false) }\n",
@@ -244,7 +221,7 @@ fn a_user_function_or_import_named_assert_takes_precedence() {
     assert_eq!(stdout(&output), "Result: i32(9)\n", "{output:?}");
 
     // Inside a test the user's `assert` also wins, so this test does not trap.
-    let in_test = Fixture::new(&[(
+    let in_test = fixture(&[(
         "main",
         "fn assert(ok: bool) {}\nfn main() -> i32 { 42 }\ntest fn t() { assert(false); }\n",
     )]);
@@ -253,7 +230,7 @@ fn a_user_function_or_import_named_assert_takes_precedence() {
 
 #[test]
 fn assert_argument_diagnostics() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         "fn main() -> i32 { assert(1); assert(true, true); assert(); 42 }\n",
     )]);
@@ -285,7 +262,7 @@ fn test_function_declaration_diagnostics() {
         ("test fn t() {}\nfn t() {}", "duplicate module binding 't'"),
     ];
     for (extra, message) in cases {
-        let f = Fixture::new(&[("main", &format!("{MAIN}{extra}\n"))]);
+        let f = fixture(&[("main", &format!("{MAIN}{extra}\n"))]);
         for args in [&["test"][..], &["check", "--tests"]] {
             let output = f.run(args);
             assert_eq!(output.status.code(), Some(1), "{extra}: {output:?}");
@@ -298,13 +275,13 @@ fn test_function_declaration_diagnostics() {
         }
     }
     // Declaration errors are syntax errors, so a normal run reports them too.
-    let f = Fixture::new(&[("main", &format!("{MAIN}test fn t(x: i32) {{}}\n"))]);
+    let f = fixture(&[("main", &format!("{MAIN}test fn t(x: i32) {{}}\n"))]);
     assert_eq!(f.run(&["run"]).status.code(), Some(1));
 }
 
 #[test]
 fn check_and_test_fail_on_a_broken_test_but_build_and_run_ignore_tests() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         &format!("{MAIN}test fn broken() {{\n    let x: bool = 1;\n}}\n"),
     )]);
@@ -325,7 +302,7 @@ fn check_and_test_fail_on_a_broken_test_but_build_and_run_ignore_tests() {
 
 #[test]
 fn check_covers_unreachable_modules_but_build_and_run_do_not() {
-    let f = Fixture::new(&[("main", MAIN), ("orphan", "fn broken() -> bool { 1 }\n")]);
+    let f = fixture(&[("main", MAIN), ("orphan", "fn broken() -> bool { 1 }\n")]);
     let check = f.run(&["check"]);
     assert_eq!(check.status.code(), Some(1), "{check:?}");
     assert!(
@@ -337,14 +314,14 @@ fn check_covers_unreachable_modules_but_build_and_run_do_not() {
     assert_eq!(build.status.code(), Some(0), "{build:?}");
     let run = f.run(&["run"]);
     assert_eq!(stdout(&run), "Result: i32(42)\n", "{run:?}");
-    let clean = Fixture::new(&[("main", MAIN), ("orphan", "fn fine() -> bool { true }\n")]);
+    let clean = fixture(&[("main", MAIN), ("orphan", "fn fine() -> bool { true }\n")]);
     assert_eq!(clean.run(&["check"]).status.code(), Some(0));
 }
 
 #[test]
 fn tests_are_excluded_from_normal_artifacts() {
-    let plain = Fixture::new(&[("main", MAIN)]);
-    let with_tests = Fixture::new(&[(
+    let plain = fixture(&[("main", MAIN)]);
+    let with_tests = fixture(&[(
         "main",
         &format!("{MAIN}fn unused() -> i32 {{ 1 }}\ntest fn t() {{ assert(true); }}\n"),
     )]);
@@ -356,7 +333,7 @@ fn tests_are_excluded_from_normal_artifacts() {
     };
     let with = app(&with_tests);
     let without_unused = {
-        let f = Fixture::new(&[("main", &format!("{MAIN}fn unused() -> i32 {{ 1 }}\n"))]);
+        let f = fixture(&[("main", &format!("{MAIN}fn unused() -> i32 {{ 1 }}\n"))]);
         app(&f)
     };
     assert_eq!(
@@ -371,7 +348,7 @@ fn tests_are_excluded_from_normal_artifacts() {
     );
 
     // A library build exports only the manifest exports.
-    let library = Fixture::new(&[(
+    let library = fixture(&[(
         "lib",
         "pub fn one() -> i32 { 1 }\ntest fn t() { assert(one() == 1); }\n",
     )]);
@@ -390,7 +367,7 @@ fn tests_are_excluded_from_normal_artifacts() {
     );
 
     // The test artifact exports exactly the tests, by qualified name.
-    let artifact = with_tests.path("tests.wasm");
+    let artifact = artifact_path(&with_tests, "tests.wasm");
     assert!(with_tests
         .run(&["build", "--tests", "--output", &artifact])
         .status
@@ -443,7 +420,7 @@ fn the_documented_example_artifact_is_unchanged_by_an_added_test() {
 
 #[test]
 fn heap_using_tests_run_repeatedly_in_fresh_instances() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         include_str!("fixtures/test_command/fresh_instances.mb"),
     )]);
@@ -452,7 +429,7 @@ fn heap_using_tests_run_repeatedly_in_fresh_instances() {
     for _ in 0..3 {
         assert_eq!(stdout(&f.run(&["test"])), stdout(&first));
     }
-    let artifact = f.path("heap.wasm");
+    let artifact = artifact_path(&f, "heap.wasm");
     assert!(f
         .run(&["build", "--tests", "--output", &artifact])
         .status
@@ -469,7 +446,7 @@ fn heap_using_tests_run_repeatedly_in_fresh_instances() {
 
 #[test]
 fn a_test_that_exhausts_fuel_fails_without_stopping_the_others() {
-    let f = Fixture::new(&[(
+    let f = fixture(&[(
         "main",
         "fn main() -> i32 { 42 }\ntest fn spins() {\n    loop {}\n}\ntest fn fine() { assert(true); }\n",
     )]);
@@ -483,7 +460,7 @@ fn a_test_that_exhausts_fuel_fails_without_stopping_the_others() {
 
 #[test]
 fn help_and_usage_errors() {
-    let f = Fixture::new(&[("main", MAIN)]);
+    let f = fixture(&[("main", MAIN)]);
     let help = f.run(&["test", "--help"]);
     assert!(help.status.success());
     assert!(stdout(&help).contains("mb test"));
