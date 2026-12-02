@@ -1,9 +1,12 @@
 //! D2 phase 2b: flat String-owning nominal structs travel by value as internal
 //! owned arguments (slice 1). Ownership, release and rejected neighbours.
 mod common;
+#[path = "common/timeout.rs"]
+mod timeout_support;
 
 use common::Fixture;
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command, time::Duration};
+use timeout_support::run_with_timeout;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -280,25 +283,14 @@ fn moved_string_struct_locals_are_not_released_twice() {
         include_str!("fixtures/d2_owned_struct_transport/owned_struct_double_free.mb"),
     );
     build_wasm(&f, "owned-struct-double-free.wasm");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mb"))
-        .current_dir(&f.0)
-        .args(["run", "owned-struct-double-free.wasm"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("run did not finish: the moved struct was likely released twice");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = run_with_timeout(
+        Command::new(env!("CARGO_BIN_EXE_mb"))
+            .current_dir(&f.0)
+            .args(["run", "owned-struct-double-free.wasm"]),
+        Duration::from_secs(60),
+        Duration::from_millis(50),
+        "run did not finish: the moved struct was likely released twice",
+    );
     assert!(
         output.status.success(),
         "{}",

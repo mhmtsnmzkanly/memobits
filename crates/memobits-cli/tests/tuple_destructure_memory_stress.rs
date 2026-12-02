@@ -1,47 +1,10 @@
 //! Repeated multi-String tuple destructuring must release each iteration's
 //! heap blocks so a Wasm run remains bounded by its declared memory maximum.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-tuple-memory-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::fs;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -121,7 +84,7 @@ fn repeated_multi_string_tuple_destructuring_runs_within_wasm_memory_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='tuple-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -177,7 +140,7 @@ fn repeated_owned_string_tuple_temporaries_transfer_and_release_within_wasm_cap(
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='tuple-temporary-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -232,7 +195,7 @@ fn repeated_string_owning_tuple_enum_payloads_release_on_normal_and_early_exit()
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='tuple-enum-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -285,7 +248,7 @@ fn ignored_string_owning_enum_tuple_payloads_are_released_under_wasm_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='ignored-enum-tuples-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -338,7 +301,7 @@ fn unused_string_result_payloads_are_released_under_wasm_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='unused-result-string-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -392,7 +355,7 @@ fn enum_arrays_with_nested_string_tuple_arrays_release_on_normal_and_early_retur
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='enum-nested-string-tuple-array-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -445,7 +408,7 @@ fn unused_heap_string_parameters_release_on_normal_and_early_returns_under_wasm_
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='unused-string-parameter-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -498,7 +461,7 @@ fn repeated_later_argument_returns_release_staged_tuple_temporaries_under_wasm_c
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='tuple-temporary-early-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -553,7 +516,7 @@ fn repeated_nested_string_tuple_calls_release_all_owners_under_wasm_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='nested-tuple-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -608,7 +571,7 @@ fn unused_nested_string_tuple_parameters_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='unused-tuple-parameter-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -663,7 +626,7 @@ fn nested_string_tuple_fields_in_local_records_release_under_wasm_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='tuple-record-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -718,7 +681,7 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
         "[package]\nname='nested-result-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",

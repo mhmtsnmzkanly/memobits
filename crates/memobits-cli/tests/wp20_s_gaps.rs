@@ -1,74 +1,20 @@
 //! WP20 reconciliation closures: small source + standalone Wasm tests and exact
 //! diagnostics for I1, G1, G2, OP1 and D1 acceptance clauses.
 
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
+#[path = "common/reconciliation.rs"]
+mod reconciliation_support;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+use common::Fixture;
+use reconciliation_support::reconciliation_fixture;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-wp20-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='wp20'\nentry='main::main'\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Runs the project from source and as a standalone Wasm artifact and
-    /// returns the (identical) stdout.
-    fn both(&self, expected: &str) {
-        let source = self.run(&["run"]);
-        assert!(source.status.success(), "source: {source:?}");
-        assert_eq!(String::from_utf8_lossy(&source.stdout), expected);
-        let build = self.run(&["build", "--output", "out.wasm"]);
-        assert!(build.status.success(), "build: {build:?}");
-        let wasm = self.run(&["run", "out.wasm"]);
-        assert!(wasm.status.success(), "wasm: {wasm:?}");
-        assert!(wasm.stderr.is_empty(), "wasm stderr: {wasm:?}");
-        assert_eq!(wasm.stdout, source.stdout);
-    }
-
-    /// Asserts that analysis fails with the diagnostic `code` and returns stderr.
-    fn rejects(&self, code: &str) -> String {
-        let output = self.run(&["analyze-project"]);
-        assert!(!output.status.success(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(stderr.contains(code), "expected {code}: {stderr}");
-        stderr
-    }
+fn make_fixture() -> Fixture {
+    reconciliation_fixture("memobits-wp20", "wp20")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+impl Fixture {
+    fn rejects(&self, code: &str) -> String {
+        self.rejects_with("analyze-project", code)
     }
 }
 
@@ -83,7 +29,7 @@ const NO_EXTENSION: &str = "no visible extension implements 'main::Draw::draw' f
 
 #[test]
 fn grouped_selector_chain_runs_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         include_str!("fixtures/wp20_s_gaps/interface_return.mb"),
@@ -93,7 +39,7 @@ fn grouped_selector_chain_runs_in_source_and_wasm() {
 
 #[test]
 fn grouped_symbol_import_does_not_activate_an_extension() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -108,7 +54,7 @@ fn grouped_symbol_import_does_not_activate_an_extension() {
 
 #[test]
 fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/graphics.mb", DRAW_EXTENSION);
     f.write("src/bridge.mb", "use graphics; pub fn marker() {}");
     let main = format!(
@@ -141,7 +87,7 @@ fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
 
 #[test]
 fn generic_function_specialization_limit_is_reported() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let mut source = String::new();
     for index in 0..257 {
         source.push_str(&format!("type Marker{index} {{}}\n"));
@@ -163,7 +109,7 @@ fn generic_function_specialization_limit_is_reported() {
 
 #[test]
 fn wrong_annotated_output_type_is_rejected_directly_and_through_generics() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let prelude = "use core::ops::Add; \
         type Left { value: i32 } type Right { value: i32 } \
         type Sum { value: i32 } type Other { value: i32 } \
@@ -203,7 +149,7 @@ fn wrong_annotated_output_type_is_rejected_directly_and_through_generics() {
 
 #[test]
 fn mixed_type_primitive_arithmetic_is_not_coerced() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for operator in ["+", "-", "*", "/", "%"] {
         f.write(
             "src/main.mb",
@@ -221,7 +167,7 @@ fn mixed_type_primitive_arithmetic_is_not_coerced() {
 
 #[test]
 fn signed_shifts_and_compound_bit_operations_accept_every_width_but_need_u32_counts() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for ty in ["i8", "i16", "i64", "u8", "u16", "u64"] {
         for shift in ["<<", ">>"] {
             f.write(
@@ -262,7 +208,7 @@ fn signed_shifts_and_compound_bit_operations_accept_every_width_but_need_u32_cou
 
 #[test]
 fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let prelude = "use core::ops::Neg; type Cell { value: i32 } \
         interface Pos { fn pos(self) -> Cell; } interface Not { fn not(self) -> Cell; } \
         extend Cell of Pos { fn pos(self) -> Cell { self } } \
@@ -307,7 +253,7 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
 
 #[test]
 fn all_five_primitive_u32_compound_operators_match_source_and_wasm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     // 4294967295 &= 255 -> 255; |= 3840 -> 4095; ^= 1365 -> 2730;
     // <<= 4 -> 43680; >>= 2 -> 10920; then +2 to land on 10922.
     f.write(
@@ -321,7 +267,7 @@ fn all_five_primitive_u32_compound_operators_match_source_and_wasm() {
 
 #[test]
 fn bodyless_and_empty_nominal_types_run_trailing_methods_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         "type Token; extend { fn kind(borrow self) -> i32 { 1 } }\n\
@@ -334,7 +280,7 @@ fn bodyless_and_empty_nominal_types_run_trailing_methods_in_source_and_wasm() {
 
 #[test]
 fn named_enum_and_struct_reference_payloads_stay_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for source in [
         "type Named [ Held((borrow i32)?), Free ] fn main() {}",
         "type Named { r: (borrow i32)? } fn main() {}",
