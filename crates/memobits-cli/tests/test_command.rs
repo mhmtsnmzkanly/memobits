@@ -2,11 +2,7 @@
 mod common;
 
 use common::Fixture;
-use std::{
-    fs,
-    path::PathBuf,
-    process::Output,
-};
+use std::{fs, path::PathBuf, process::Output};
 
 fn fixture(modules: &[(&str, &str)]) -> Fixture {
     let f = Fixture::new("memobits-test-cmd");
