@@ -102,7 +102,7 @@ mod tests {
             ),
         ] {
             let outcome = FormatReport::new(check).into_outcome();
-            assert_eq!(stdout, expected);
+            assert_eq!(outcome.stdout(), expected);
             assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
             assert!(outcome.errors().is_empty());
         }
@@ -114,7 +114,7 @@ mod tests {
         report.record(FileOutcome::Unchanged);
         let outcome = report.into_outcome();
         assert_eq!(
-            stdout,
+            outcome.stdout(),
             "fmt: 0 file(s) would be reformatted, 1 already formatted\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
@@ -128,7 +128,7 @@ mod tests {
         report.record(FileOutcome::Unchanged);
         let outcome = report.into_outcome();
         assert_eq!(
-            stdout,
+            outcome.stdout(),
             "would reformat src/app.mb (-1 +2 lines)\nfmt: 1 file(s) would be reformatted, 1 already formatted\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::FAILURE);
@@ -143,7 +143,7 @@ mod tests {
         report.record(changed("first.mb"));
         let outcome = report.into_outcome();
         assert_eq!(
-            stdout,
+            outcome.stdout(),
             "formatted second.mb (-1 +2 lines)\nformatted first.mb (-1 +2 lines)\nfmt: 2 file(s) reformatted, 1 unchanged\n"
         );
         assert_eq!(outcome.exit_code(), ExitCode::SUCCESS);
@@ -160,7 +160,7 @@ mod tests {
         report.record(FileOutcome::Failed(CliError::usage("syntax error")));
         let outcome = report.into_outcome();
         assert_eq!(
-            stdout,
+            outcome.stdout(),
             "formatted good.mb (-1 +2 lines)\nfmt: 2 file(s) reformatted, 1 unchanged\n"
         );
         assert_eq!(
