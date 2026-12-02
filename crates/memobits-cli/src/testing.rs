@@ -4,14 +4,14 @@ use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
 use super::outcome::CommandOutcome;
-use super::{help, host_capabilities, plural};
-use memobits_diagnostics::write_location;
+use super::test_report::TestReport;
+use super::{help, host_capabilities};
 use memobits_project::Project;
 use memobits_runtime::HostCapability;
-use std::{ffi::OsString, fmt::Write};
+use std::ffi::OsString;
 
 /// Run every test export of `bytes` whose qualified name contains `filter`,
-/// each in a fresh instance. Returns the report and its success status.
+/// each in a fresh instance, then render the ordered results.
 fn run_test_artifact(
     bytes: &[u8],
     filter: Option<&str>,
@@ -30,53 +30,13 @@ fn run_test_artifact(
     tests.sort();
     let total = tests.len();
     tests.retain(|(name, _)| filter.is_none_or(|filter| name.contains(filter)));
-    let mut report = format!("running {}\n", plural(tests.len(), "test"));
-    let mut failed = 0;
-    for (name, export) in &tests {
-        match memobits_runtime::run_with_capabilities(bytes, export, options, capabilities) {
-            Ok(_) => {
-                let _ = writeln!(report, "test {name} ... ok");
-            }
-            Err(error) => {
-                failed += 1;
-                let _ = writeln!(report, "test {name} ... FAILED");
-                let mut detail = String::new();
-                match &error {
-                    memobits_runtime::RunError::Checked {
-                        reason,
-                        location: Some(location),
-                    } => {
-                        let _ = writeln!(detail, "{}", reason.message());
-                        write_location(
-                            &mut detail,
-                            &location.file,
-                            location.line as usize,
-                            location.column as usize,
-                            location.width as usize,
-                            &location.text,
-                        );
-                    }
-                    memobits_runtime::RunError::Checked { reason, .. } => {
-                        let _ = writeln!(detail, "{}", reason.message());
-                    }
-                    other => {
-                        let _ = writeln!(detail, "{other}");
-                    }
-                }
-                for line in detail.lines() {
-                    let _ = writeln!(report, "    {line}");
-                }
-            }
-        }
+    let mut report = TestReport::new(total - tests.len());
+    for (name, export) in tests {
+        let failure =
+            memobits_runtime::run_with_capabilities(bytes, &export, options, capabilities).err();
+        report.record(name, failure);
     }
-    let _ = writeln!(
-        report,
-        "\ntest result: {}. {} passed; {failed} failed; {} filtered out",
-        if failed == 0 { "ok" } else { "FAILED" },
-        tests.len() - failed,
-        total - tests.len()
-    );
-    Ok(CommandOutcome::report(report, failed == 0))
+    Ok(report.into_outcome())
 }
 
 /// `mb test`: returns the command outcome, including unsuccessful test reports.

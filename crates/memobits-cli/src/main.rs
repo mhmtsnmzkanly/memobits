@@ -9,6 +9,7 @@ mod formatting;
 mod outcome;
 mod project_commands;
 mod standalone;
+mod test_report;
 mod testing;
 
 use args::{ensure_help_end, is_help};

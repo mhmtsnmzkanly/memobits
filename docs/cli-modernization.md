@@ -88,3 +88,11 @@ Static review at 01402d851223cddb8b2f7ac90d5f26cd50a81eaa:
 - Compared with the WP-03 checkpoint, the changes touch only 11 CLI source files (including new errors.rs). No Cargo manifest, lockfile, runtime crate or compiler crate edits. This checkpoint adds only documentation.
 
 Validation: advance the existing PR #3 branch by fast-forward from the validated WP-03 commit to the WP-04a checkpoint so its ready-for-review PR triggers Full CI on Linux, Windows and macOS, with and without default features. Do not merge into main. The independent PR #2 remains open. Full and Release CI have not yet been verified for this checkpoint. Next: resolve any Full CI failure; after WP-04a validation, proceed to WP-04b structured command reports without changing default output or introducing an unsolicited new format.
+
+## WP-04b — structured command outcomes
+
+WP-04b.1–.3: all command entry points now return CliResult<CommandOutcome>. The shared process boundary emits the stdout report, then the ordered typed errors, and maps the outcome to the exit status. Warnings and guest output still stream at their original execution points. Fast CI 46464223478 and Full CI 46464244356 passed at a6545f3814cb4410229f5294ec567412625ab7b5 on Linux, Windows and macOS, with both CLI feature configurations covered by Full CI.
+
+WP-04b.4: separate test execution from report rendering. TestReport retains the ordered test names, original runtime failures, and filtered count until conversion to CommandOutcome. The existing plain report and failure status remain the compatibility contract; guest failures stay on stdout, while compilation, usage and artifact errors remain typed CLI errors. This step intentionally does not introduce a public output format, change warning timing, or modify the runtime crate. The new report tests cover zero and one test, mixed outcomes, source locations and non-checked runtime failures. Validation is pending for this step.
+
+Next: apply the same structured-report separation to formatter results, then review the remaining output boundary before introducing any optional presentation modes.
