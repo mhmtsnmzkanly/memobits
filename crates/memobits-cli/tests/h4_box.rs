@@ -4,53 +4,25 @@
 //! methods, indexing and `match`, recursive types through a box, boxes inside
 //! every container, exact release under capped memory and the diagnostics.
 //! Every positive program runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)], "")
-    }
-
-    fn with(modules: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h4-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h4'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h4",
+        &format!("[package]\nname='h4'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -70,7 +42,7 @@ fn rejects_with(f: &Fixture, code: &str, needle: &str) {
 /// Compile `source` and return stderr; `check` must fail with `code` and the
 /// message must contain `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    rejects_with(&Fixture::new(source), code, needle);
+    rejects_with(&make_fixture(source), code, needle);
 }
 
 /// `check`, `test` (expected count when nonzero), source `run` and standalone
@@ -112,7 +84,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -361,7 +333,7 @@ fn stress_expected() -> i64 {
 }
 
 fn run_capped(source: &str) -> (Fixture, Output, Option<(u32, u32)>) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let build = f.run(&["build", "--output", "stress.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("stress.wasm");
@@ -374,7 +346,7 @@ fn run_capped(source: &str) -> (Fixture, Output, Option<(u32, u32)>) {
 #[test]
 fn building_and_dropping_trees_releases_exactly_under_the_cap() {
     let source = stress_program("", "");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let expected = stress_expected();
     let source_run = f.run(&["run"]);
     assert!(
@@ -468,7 +440,7 @@ fn main() -> i32 {{
     );
     // peek 3, take(w) 512 + 2 + 3, take(w2) 512 + 2 + 3, spare 9, nested 1
     let per_round = 3 + 517 + 517 + 9 + 1;
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success() && source_run.stderr.is_empty(),
@@ -513,7 +485,7 @@ fn box_needs_its_import() {
 
 #[test]
 fn box_is_unavailable_without_the_alloc_layer() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[("main", "use alloc::Box;\nfn main() -> i32 { 1 }\n")],
         "[build]\nalloc = false\n",
     );
@@ -645,7 +617,7 @@ fn main() -> i32 {{
         text = "x".repeat(512)
     );
     let expected = i64::from(ITERATIONS) * 15;
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success() && source_run.stderr.is_empty(),

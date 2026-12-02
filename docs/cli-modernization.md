@@ -185,3 +185,9 @@ Corrected WP-05.3b Full CI 46870468203 passed on Linux, Windows and macOS. PR #5
 The opt-in tests/common/project.rs helper creates an explicit manifest and named source modules using common::Fixture, preserving source directory creation and cleanup. G6 numerics, G8 complement/Self, H1 function values and H2 closures now use it through small suite-local constructors; original prefixes, manifests, module names, optional build settings, test assertions and command arguments are retained. All 76 test declarations remain. The helper is imported only by suites using it, avoiding unused methods in other integration targets. No production code or dependencies changed. H3–H5b and custom timeout suites remain for later batches.
 
 Static review only; the WP-05.3d preparation branch must pass integrated Full CI before any main integration.
+
+## WP-05.3e — shared project constructors (H3–H5b)
+
+H3 generics, H4 Box, H5 owned closures and H5b function ownership now use the opt-in common/project.rs constructor introduced in WP-05.3d. All 64 test declarations are retained; the test bodies differ only in their fixture constructor calls. Original package names, source modules, build settings, subprocess arguments and assertions are preserved. No production code or dependencies changed. The next batch should inspect F1/F2/G7 and custom timeout fixtures without weakening subprocess termination guarantees.
+
+This preparation branch depends on WP-05.3d. Static source comparison is complete; runtime and cross-platform validation remain pending. Do not merge to main independently.

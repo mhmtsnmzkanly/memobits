@@ -5,51 +5,25 @@
 //! owned by the function value; moving, storing, returning, replacing and
 //! dropping the value releases the environment exactly once. Every positive
 //! program runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(source, "")
-    }
-
-    fn with(source: &str, extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h5-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h5'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(source, "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h5",
+        &format!("[package]\nname='h5'\nentry='main::main'\n{extra_manifest}"),
+        &[("main", source)],
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -58,7 +32,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// `check --tests` must fail with `code` and a message containing `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -107,7 +81,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 const ITERATIONS: u32 = 4_096;
@@ -277,7 +251,7 @@ fn copying_a_closure_with_an_environment_is_rejected() {
     ] {
         let source =
             format!("{adder}type H {{ run: fn(i32) -> i32 }}\nfn main() -> i32 {{ {body} }}\n");
-        let f = Fixture::new(&source);
+        let f = make_fixture(&source);
         let output = f.run(&["check", "--tests"]);
         assert!(!output.status.success(), "accepted:\n{source}");
         let stderr = text(&output.stderr);
@@ -325,7 +299,7 @@ fn owned_closures_cannot_capture_borrowed_things() {
 fn alloc_false_rejects_owned_closures_with_captures_only() {
     let owned =
         "fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }\nfn main() -> i32 { adder(1)(2) }\n";
-    let f = Fixture::with(owned, "[build]\nalloc = false\n");
+    let f = fixture_using(owned, "[build]\nalloc = false\n");
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
@@ -336,7 +310,7 @@ fn alloc_false_rejects_owned_closures_with_captures_only() {
     // A closure without captures and plain functions need no heap.
     let plain = "fn inc(x: i32) -> i32 { x + 1 }\nfn pick() -> fn(i32) -> i32 { fn(x) => x * 2 }\nfn main() -> i32 { pick()(inc(20)) }\n";
     verify(
-        &Fixture::with(plain, "[build]\nalloc = false\n"),
+        &fixture_using(plain, "[build]\nalloc = false\n"),
         0,
         42,
         "plain",
@@ -440,7 +414,7 @@ fn main() -> u32 {{
 }
 
 fn run_capped_program(source: &str) -> (Fixture, Output) {
-    let f = Fixture::with(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "[build]\nstack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
@@ -462,7 +436,7 @@ fn closure_environments_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_closure_program("", "");
-    let f = Fixture::with(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source run: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));
