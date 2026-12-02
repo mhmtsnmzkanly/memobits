@@ -177,3 +177,11 @@ WP-05.3b Full CI 46864805362 failed formatting on all three platforms; CLI build
 Five further test targets (g1_limits, g2_try, g3_ranges, g4_interpolation and g5_const) use the shared Fixture. All 44 test declarations and their bodies are preserved except for the explicit original directory prefix passed to Fixture::new. Suite-specific project setup, memory caps and assertions remain local. No production code or dependencies changed. More specialized constructors, process timeout guards and other domain helpers remain for subsequent work.
 
 This is a preparation branch based on the corrected WP-05.3b checkpoint; do not advance the modernization branch until the preceding and integrated Full CI checks pass.
+
+## WP-05.3d — shared project constructors (G6, G8, H1, H2)
+
+Corrected WP-05.3b Full CI 46870468203 passed on Linux, Windows and macOS. PR #5 was merged into the preparation branch at 3688b73, not main. The integrated WP-05.3c Full CI is required before advancing that checkpoint.
+
+The opt-in tests/common/project.rs helper creates an explicit manifest and named source modules using common::Fixture, preserving source directory creation and cleanup. G6 numerics, G8 complement/Self, H1 function values and H2 closures now use it through small suite-local constructors; original prefixes, manifests, module names, optional build settings, test assertions and command arguments are retained. All 76 test declarations remain. The helper is imported only by suites using it, avoiding unused methods in other integration targets. No production code or dependencies changed. H3–H5b and custom timeout suites remain for later batches.
+
+Static review only; the WP-05.3d preparation branch must pass integrated Full CI before any main integration.
