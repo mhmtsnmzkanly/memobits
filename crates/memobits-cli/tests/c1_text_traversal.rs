@@ -1,27 +1,12 @@
 //! C1 acceptance tests: `loop ch in text` scalar traversal over `string`
 //! receivers (source and standalone Wasm), loan and binding negatives,.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use std::{fs, path::PathBuf, process::Command};
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-c1-text-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
     fn project(&self, source: &str) {
         self.project_with("", source);
     }
@@ -33,26 +18,6 @@ impl Fixture {
         );
         self.write("src/main.mb", source);
     }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -62,7 +27,7 @@ fn text(bytes: &[u8]) -> String {
 /// Run `main() -> u32` from source and from a standalone Wasm artifact and
 /// require the same value and empty stderr in both.
 fn expect_u32(source: &str, expected: u32) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(source);
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source failed: {}", text(&run.stderr));
@@ -81,7 +46,7 @@ fn expect_u32(source: &str, expected: u32) {
 }
 
 fn expect_check_error(body: &str, needle: &str) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(&format!("fn main() -> u32 {{ {body} 0 }}\n"));
     let check = f.run(&["check"]);
     assert_eq!(check.status.code(), Some(1), "{body}");
@@ -217,7 +182,7 @@ fn early_exits_with_heap_text_release_it_under_a_capped_wasm_memory() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let filler = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project_with(
         "[build]\nstack_size=4096\n",
         &format!(
@@ -318,7 +283,7 @@ fn traversal_loan_and_binding_negatives() {
 
 #[test]
 fn bytes_is_an_ordinary_unknown_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project("fn main() -> u32 { let bytes: Bytes<2> = [1, 2]; 0 }\n");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
@@ -330,7 +295,7 @@ fn bytes_is_an_ordinary_unknown_type() {
 
 #[test]
 fn current_spellings_produce_no_warnings() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(
         "fn length(text: borrow string) -> u32 { text.len() }\n\
          fn main() -> u32 { let bytes: array<u8, 2> = [1, 2]; let text := \"ab\"; if bytes[1] == 2 { length(text.borrow()) + 2 } else { 0 } }\n",
@@ -344,7 +309,7 @@ fn current_spellings_produce_no_warnings() {
 
 #[test]
 fn uppercase_string_is_rejected_with_te001_on_check() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project("fn main() -> u32 { let text: String = \"a\"; text.len() }\n");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
@@ -384,7 +349,7 @@ fn language_guide_uses_current_spellings_and_runs_with_empty_stderr() {
             number + 1
         );
     }
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     let run = Command::new(env!("CARGO_BIN_EXE_mb"))
         .current_dir(&guide)
         .arg("run")
