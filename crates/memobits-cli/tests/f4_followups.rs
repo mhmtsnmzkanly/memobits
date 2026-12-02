@@ -2,48 +2,11 @@
 //! as values, method-level type parameters and `where` bounds on type
 //! declarations. Every positive program runs from source and as a standalone
 //! Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-f4-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -312,7 +275,7 @@ fn expect(f: &Fixture, artifact: &str, value: u32) {
 
 #[test]
 fn whole_owner_reassignment_works_for_every_owner_kind() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-kinds", OWNER_KINDS);
     // struct 5, record 4, tuple 8, enum 4 + 2, tree 5, array 7, List<string> 4,
     // Box 6, List<u32> 3, plain closure 11, var fn 201, share Label 43, share List 3.
@@ -321,7 +284,7 @@ fn whole_owner_reassignment_works_for_every_owner_kind() {
 
 #[test]
 fn reassignment_in_loops_and_early_exits_finishes_the_rhs_first() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-loops", LOOPS);
     // acc 17, borrowed-old 8, tuple 10, List 3, composed closures 13,
     // early exit keeps the old value 2, full run 99.
@@ -330,7 +293,7 @@ fn reassignment_in_loops_and_early_exits_finishes_the_rhs_first() {
 
 #[test]
 fn reassignment_edge_cases_reinitialize_after_moves_and_self_assignment() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-edges", EDGES);
     // moved-out then reassigned 1 + 5, `s = s` 7 + 2, literal text struct
     // replaced by a heap one 10 + 4, `xs = xs` 0.
@@ -342,7 +305,7 @@ fn reassignment_loops_release_every_value_under_capped_memory() {
     const ITERATIONS: u32 = 4_096;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-stress", &STRESS.replace("@TEXT@", &text));
     let t = TEXT_BYTES as u32;
     // labels 1 + (9 + T), tuples 2 + (7 + T), tokens 3 + 5, lists 4 + (1 + T),
@@ -376,7 +339,7 @@ fn reassignment_loops_release_every_value_under_capped_memory() {
 
 #[test]
 fn reassignment_rejects_loans_types_immutable_targets_and_lent_functions() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-negatives", "fn main() -> u32 { 0 }");
     let prelude = "use alloc::List;\ntype Label { text: string, n: u32 }\nfn mk(n: u32) -> Label { let t := \"t\".concat(\"!\"); Label { text: t, n: n } }\nfn eat(l: Label) -> u32 { l.n }\n";
     for (body, code, text) in [
@@ -435,7 +398,7 @@ fn reassignment_rejects_loans_types_immutable_targets_and_lent_functions() {
 
 #[test]
 fn const_generic_parameters_are_u32_values_per_specialization() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-const-values", CONST_VALUES);
     // sum<3> 10, sum<5> 11, shape<3> 128, shape<5> 154, Grid<_, 2, 3>: 6 + 102 + 3, fill 9.
     expect(&f, "f4-const-values.wasm", 10_123_074);
@@ -487,7 +450,7 @@ fn const_generic_parameters_are_u32_values_per_specialization() {
 
 #[test]
 fn methods_take_their_own_type_and_const_parameters() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-methods", METHOD_PARAMETERS);
     expect(&f, "f4-methods.wasm", 216);
     let prelude = "interface Weigh { fn weigh(borrow self) -> u32; }\ntype Crate { n: u32 }\nextend Crate of Weigh { fn weigh(borrow self) -> u32 { self.n } }\ntype Plain { k: u32 }\n";
@@ -534,7 +497,7 @@ fn methods_take_their_own_type_and_const_parameters() {
 
 #[test]
 fn type_declarations_check_where_bounds_at_each_instantiation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-bounds", TYPE_BOUNDS);
     // plus 30 + heavy of `build` 300 + heavy 11 + twice 2 + Scale<Gram> 30
     // + Scale<Money> 4 + `with` 31 + Crate<Gram> 20.
