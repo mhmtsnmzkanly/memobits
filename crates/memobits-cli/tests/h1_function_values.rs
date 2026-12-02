@@ -6,53 +6,25 @@
 //! table-based Wasm representation, exact owner cleanup through function
 //! values under capped memory, and the negative cases. Every positive program
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)], "")
-    }
-
-    fn with(modules: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h1-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h1'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h1",
+        &format!("[package]\nname='h1'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -62,7 +34,7 @@ fn text(bytes: &[u8]) -> String {
 /// Compile `source` and return stderr; `check` must fail with `code` and the
 /// message must contain `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -111,7 +83,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +131,7 @@ fn function_values_are_lent_and_each_mention_is_fresh() {
 
 #[test]
 fn named_and_imported_values_respect_visibility() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "main",
@@ -183,7 +155,7 @@ pub fn exposed(x: i32) -> i32 => secret(x)
         "",
     );
     verify(&f, 0, 6 + 3 + 4 + 1001, "imports");
-    let private = Fixture::with(
+    let private = fixture_using(
         &[
             ("main", "fn main() -> i32 { let f := math::secret; f(1) }\n"),
             ("math", "fn secret(x: i32) -> i32 => x\n"),
@@ -233,7 +205,7 @@ fn test_functions_are_never_values_and_externs_are() {
     );
     // An `extern` host function is a plain function in the backend, so it is a
     // valid value (source run only: the host import needs the CLI profile).
-    let f = Fixture::with(
+    let f = fixture_using(
         &[(
             "main",
             r#"extern fn write_i32(value: i32);
@@ -307,7 +279,7 @@ fn argument_passing_follows_the_target_modes() {
 
 #[test]
 fn wasm_uses_a_function_table_and_call_indirect() {
-    let f = Fixture::new(include_str!(
+    let f = make_fixture(include_str!(
         "fixtures/h1_function_values/wasm_indirect_calls.mb"
     ));
     verify(&f, 0, 2 + 4 - 3 + 4 + 1, "table");
@@ -369,7 +341,7 @@ fn wasm_uses_a_function_table_and_call_indirect() {
     assert_eq!(types.len(), 2);
 
     // A program without function values has neither table nor elements.
-    let plain = Fixture::new("fn main() -> i32 { 1 }\n");
+    let plain = make_fixture("fn main() -> i32 { 1 }\n");
     assert!(plain.run(&["build", "--output", "p.wasm"]).status.success());
     for payload in wasmparser::Parser::new(0).parse_all(&fs::read(plain.0.join("p.wasm")).unwrap())
     {
@@ -382,7 +354,7 @@ fn wasm_uses_a_function_table_and_call_indirect() {
 
 #[test]
 fn function_values_work_without_the_alloc_layer() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "main",
@@ -405,7 +377,7 @@ fn main() -> i32 { apply(triple, 2) + apply(quad, 1) + apply(fn(x) => x + 1, 1) 
 fn an_invalid_function_value_traps_with_a_report() {
     // A zero value (slot 0 is never filled) cannot be written in source, so
     // the artifact is patched: the constant `inc` slot (1) becomes 0.
-    let f = Fixture::new(
+    let f = make_fixture(
         "fn inc(x: i32) -> i32 { x + 1 }\nfn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { apply(inc, 1) }\n",
     );
     assert!(f.run(&["build", "--output", "t.wasm"]).status.success());
@@ -578,7 +550,7 @@ fn main() -> u32 {
 "#
     .replace("TEXT", &text_value)
     .replace("ITERATIONS", &ITERATIONS.to_string());
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     // 4096-byte stack keeps the frame small so the heap dominates memory.
     fs::write(
         f.0.join("project.toml"),
@@ -721,7 +693,7 @@ fn mismatches_and_misuse_are_diagnosed() {
 #[test]
 fn function_values_cannot_cross_the_exported_boundary() {
     for source in ["fn inc(x: i32) -> i32 { x + 1 }\nfn main() -> fn(i32) -> i32 { inc }\n"] {
-        let f = Fixture::new(source);
+        let f = make_fixture(source);
         let build = f.run(&["build", "--output", "x.wasm"]);
         assert!(!build.status.success());
         let stderr = text(&build.stderr);
@@ -730,7 +702,7 @@ fn function_values_cannot_cross_the_exported_boundary() {
             "{stderr}"
         );
     }
-    let f = Fixture::with(
+    let f = fixture_using(
         &[(
             "main",
             "pub fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { 0 }\n",

@@ -7,53 +7,24 @@
 //! const-generic and enum receivers; cross-module public extensions) from
 //! source (`mb test`, `mb run`) and as a standalone Wasm artifact, plus the
 //! negative cases.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)])
-    }
-
-    fn with(modules: &[(&str, &str)]) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g8-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='g8'\nentry='main::main'\n",
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)])
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)]) -> Fixture {
+    project_fixture(
+        "memobits-g8",
+        "[package]\nname='g8'\nentry='main::main'\n",
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -62,7 +33,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// Compile `source` and return stderr; the build must fail with `code`.
 fn rejects(source: &str, code: &str) -> String {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -259,7 +230,7 @@ fn dynamic_program<T: Int>() -> (String, u64) {
 
 fn check_dynamic<T: Int>() {
     let (source, _) = dynamic_program::<T>();
-    verify(&Fixture::new(&source), 1, T::NAME);
+    verify(&make_fixture(&source), 1, T::NAME);
 }
 
 #[test]
@@ -282,7 +253,7 @@ fn complement_matches_rust_for_unsigned_widths() {
 #[test]
 fn complement_boundary_values_are_exact() {
     let source = include_str!("fixtures/g8_complement_self/complement_boundaries.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -326,7 +297,7 @@ fn check_const_items<T: Int>() {
     }
     source.push_str(&format!("test fn consts() {{\n{asserts}}}\n"));
     source.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -384,7 +355,7 @@ fn check_fold<T: Int>() {
         }
     }
     let wrap = |lines: &str| format!("fn chunk() {{\n{lines}}}\nfn main() -> i32 {{ 42 }}\n");
-    let silent = Fixture::new(&wrap(&different));
+    let silent = make_fixture(&wrap(&different));
     let output = silent.run(&["check"]);
     assert!(
         output.status.success(),
@@ -395,7 +366,7 @@ fn check_fold<T: Int>() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let folded = Fixture::new(&wrap(&equal));
+    let folded = make_fixture(&wrap(&equal));
     let output = folded.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{ty}: nothing folded");
@@ -423,7 +394,7 @@ fn static_folds_match_rust_for_every_width() {
 #[test]
 fn untyped_literal_complement_defaults_to_u32_like_bitwise_operators() {
     let source = include_str!("fixtures/g8_complement_self/literal_complement.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     assert!(
         report.status.success() && text(&report.stdout).contains(" 0 failed"),
@@ -505,7 +476,7 @@ const SHAPES: &str = include_str!("fixtures/g8_complement_self/shapes.mb");
 
 #[test]
 fn self_names_the_extended_type_in_every_position() {
-    let f = Fixture::with(&[("main", SELF_SOURCE), ("shapes", SHAPES)]);
+    let f = fixture_using(&[("main", SELF_SOURCE), ("shapes", SHAPES)]);
     verify(&f, 8, "self");
 }
 
@@ -525,7 +496,7 @@ fn self_in_generic_and_enum_receivers_matches_the_written_type() {
         )
         .replace("fn widen(self) -> Self {", "fn widen(self) -> Lane<N> {")
         .replace("let wide: Self = Self {", "let wide: Lane<N> = Lane<N> {");
-    let f = Fixture::with(&[("main", &explicit), ("shapes", SHAPES)]);
+    let f = fixture_using(&[("main", &explicit), ("shapes", SHAPES)]);
     verify(&f, 8, "explicit");
 }
 
@@ -615,7 +586,7 @@ fn self_misuse_inside_extend_blocks_is_rejected() {
     // A variant that does not exist is still reported by name resolution.
     let source =
         "type Tag [A, B] extend { fn k(self) -> Self { Self::Missing } }\nfn main() -> i32 { 0 }\n";
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     assert!(!output.status.success(), "accepted:\n{source}");
 }

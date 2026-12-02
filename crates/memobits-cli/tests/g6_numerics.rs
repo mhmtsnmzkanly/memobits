@@ -8,47 +8,20 @@
 //! run from source (`mb test`, `mb run`) and as a standalone Wasm artifact.
 //! Constant evaluation (static checks and `const` items) is compared with the
 //! same Rust results, and constant shift counts and type errors are rejected.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g6-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='g6'\nentry='main::main'\n",
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn make_fixture(source: &str) -> Fixture {
+    project_fixture(
+        "memobits-g6",
+        "[package]\nname='g6'\nentry='main::main'\n",
+        &[("main", source)],
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -57,7 +30,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// Compile `source` and return stderr; the build must fail with `code`.
 fn rejects(source: &str, code: &str) -> String {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -69,7 +42,7 @@ fn rejects(source: &str, code: &str) -> String {
 }
 
 fn accepts(source: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     assert!(
         output.status.success(),
@@ -459,7 +432,7 @@ fn build_table<T: Int>() -> (String, usize) {
 
 fn check_type<T: Int>() {
     let (source, tests) = build_table::<T>();
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let name = T::NAME;
 
     let checked = f.run(&["check"]);
@@ -645,7 +618,7 @@ fn check_fold<T: Int>() {
         out.push_str("fn main() -> i32 { 42 }\n");
         out
     };
-    let silent = Fixture::new(&wrap(&different));
+    let silent = make_fixture(&wrap(&different));
     let output = silent.run(&["check"]);
     assert!(
         output.status.success(),
@@ -656,7 +629,7 @@ fn check_fold<T: Int>() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let folded = Fixture::new(&wrap(&equal));
+    let folded = make_fixture(&wrap(&equal));
     let output = folded.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{name}: nothing folded");
@@ -723,7 +696,7 @@ fn check_const_items<T: Int>() {
         ));
     }
     source.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -740,7 +713,7 @@ fn check_const_items<T: Int>() {
         ));
     }
     bad.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&bad);
+    let f = make_fixture(&bad);
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success());
@@ -851,7 +824,7 @@ fn dynamic_shift_counts_at_or_above_the_width_trap() {
         }
     }
     source.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     // The `ok` tests pass (1 shifted by width-1 never equals 2 for width > 2);
@@ -874,7 +847,7 @@ fn operations_that_still_trap_keep_their_controlled_traps() {
     // The strict operators are unchanged for every width: overflow and
     // division failures trap, while checked_* never trap.
     let source = include_str!("fixtures/g6_numerics/arithmetic_traps.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(stdout.contains("1 passed; 2 failed"), "{stdout}");
@@ -995,7 +968,7 @@ fn checked_results_are_optionals_of_the_receiver_type() {
 #[test]
 fn untyped_literal_operands_take_their_context_type() {
     let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -1009,7 +982,7 @@ fn untyped_literal_operands_take_their_context_type() {
 fn nominal_operator_dispatch_is_unchanged() {
     // User-defined `&`, `<<` and `&=` still select the extension methods.
     let source = include_str!("fixtures/g6_numerics/user_defined_bit_ops.mb");
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
