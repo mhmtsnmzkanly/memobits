@@ -161,3 +161,11 @@ Next: inspect the other integration test fixture families and consolidate only t
 ## WP-05.3a — shared fixtures for owner and memory transport suites
 
 The first batch of other integration targets migrates six compatible fixture implementations: d1_anonymous_shapes, d1_cleanup, d2_nested_owner_transport, d2_owned_struct_transport, d2_owner_placement and d2_record_owner_transport. Their original prefixes, sources, assertions and subprocess arguments remain unchanged. The shared Fixture replaces only directory creation, file writing, command execution and cleanup. Specialized Wasm memory manipulation and explicit timeout/process handling remain local. Other fixture families, including suites with custom process timeout semantics, are deferred to subsequent small batches. Validation pending; do not cancel the previous integrated Full CI.
+
+## WP-05.3b — shared fixtures for additional language integration suites
+
+WP-04c.3 Full CI 46858185297 completed successfully. The WP-05.3a checkpoint 08517c0 is the base of this preparation branch; its push CI has not been independently verified here.
+
+Six more test targets now use tests/common/mod.rs: d2_nested_result_storage, d3_optional_spellings, e1_owned_elements, e1b_lists, f3_floats and f4_followups. All 39 existing test declarations, fixture include paths, manifest contents, command arguments and assertions are retained. Suite-specific project setup and Wasm memory manipulation remain local. The nested-result suite creates the source directory on its first source write through the common helper. No production code, dependencies or CLI behavior changed. The suites with explicit wall-clock guards and other specialized helpers remain for a later batch.
+
+Static review only; Full CI is required for both CLI feature configurations and all three platforms before integration. The modernization PR and its CI dependency must not be merged out of order.
