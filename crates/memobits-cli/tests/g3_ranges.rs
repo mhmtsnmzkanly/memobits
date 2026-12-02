@@ -1,46 +1,9 @@
 //! G3: range loops `a..b` and `a..=b`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g3-ranges-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -279,14 +242,14 @@ fn run_main(f: &Fixture, artifact: &str, expected: u64) {
 
 #[test]
 fn every_width_terminates_at_its_extremes() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     project(&f, "g3-bounds", &boundary_program());
     run_main(&f, "g3-bounds.wasm", 7 * 8);
 }
 
 #[test]
 fn full_ranges_negatives_empty_and_literal_typing() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     project(&f, "g3-full", FULL);
     // 256 (u8 count) + 256 (i8 count)
     run_main(&f, "g3-full.wasm", 512);
@@ -294,7 +257,7 @@ fn full_ranges_negatives_empty_and_literal_typing() {
 
 #[test]
 fn bounds_are_evaluated_once_in_written_order() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     project(&f, "g3-order", ORDER);
     // trace: bound digits 1 then 2 -> 12, then four iterations append 9 each.
     run_main(&f, "g3-order.wasm", 129_999);
@@ -302,7 +265,7 @@ fn bounds_are_evaluated_once_in_written_order() {
 
 #[test]
 fn break_continue_return_and_nesting() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     project(&f, "g3-control", CONTROL);
     // 10 + 30 + 53 + 14 + 84 + 10 + 27 + 103
     run_main(&f, "g3-control.wasm", 331);
@@ -310,7 +273,7 @@ fn break_continue_return_and_nesting() {
 
 #[test]
 fn range_loop_owners_are_released_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -328,7 +291,7 @@ fn range_loop_owners_are_released_under_capped_memory() {
 
 #[test]
 fn range_loop_misuse_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g3-ranges");
     project(&f, "g3-negatives", "fn main() -> u32 { 0 }");
     let wrap = |body: &str| format!("fn main() -> u32 {{\n{body}\n    0\n}}\n");
     rejects(
