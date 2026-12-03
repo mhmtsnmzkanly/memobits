@@ -233,3 +233,29 @@ The full top-level integration target inventory contains 55 Rust files, includin
 The explicit-path CLI runner is shared in opt-in common/command.rs. Example and formatting tests retain inherited working-directory semantics for explicit paths, and use the common directory guard for scratch directories; the mixed-output formatting test retains its explicit current directory. The test_command example-copy case uses Fixture::run in its copied project. All 51 existing test declarations in the five changed targets remain. Temporary paths now include a uniqueness counter and are cleaned on unwind. No production code or dependencies changed.
 
 WP-05.3 code closeout candidate only: the remaining stacked PRs and integrated Full CI must be verified before marking the work package complete. Specialized assertion and Wasm memory-cap helpers are intentionally not forced into a single generic implementation; review their remaining duplication separately if useful. Local Rust runtime verification was not performed.
+
+## WP-05.4 — final Full CI validation (2026-12-03)
+
+Integrated main checkpoint: `ce0686196021faa28648f7fb6ad6d3c2bfdee36a`. [Full CI 46897865122](https://github.com/mhmtsnmzkanly/memobits/actions/runs/46897865122) completed successfully on Linux x64, Windows x64 and macOS ARM64 (3/3 jobs). This closes the integrated WP-05.3 validation requirement.
+
+## WP-05.5 — final Release CI validation
+
+[Release CI 46904811854](https://github.com/mhmtsnmzkanly/memobits/actions/runs/46904811854) completed successfully (6/6 jobs: Full and Release jobs on each of the three platforms). This is workflow validation, not publication of a release or creation of a version tag.
+
+## WP-05.6 — final architectural audit
+
+The final static review of the integrated CLI checkpoint found no blocking architectural defect. Command dispatch, shared argument parsing, artifact handling, compiler coordination, typed errors, command outcomes and final presentation have distinct responsibilities. Test and formatter reports retain structured payloads until presentation; ordinary command reports remain plain text. Immediate warnings and guest output intentionally retain their original timing. Shared integration fixtures preserve specialized suite behavior rather than forcing incompatible helpers into one abstraction.
+
+The WP-05.3k inventory records 840 test declarations across 76 inspected Rust files; this is not an executed-test count. The final integration diff exposed no removed test attributes, but a complete baseline-to-final test identity comparison was not performed. No fresh local Rust execution or exhaustive automated duplication analysis was performed during this final audit; validation relies on the recorded successful CI runs and static review.
+
+### Deferred improvements and known limitations
+
+- Retain the handwritten parser per WP-03c.6; Clap and shell completions remain deferred.
+- JSON, color and progress modes remain deferred pending explicit output-stream and payload contracts.
+- The large HELP constant, small repeated project-loading and diagnostic lookup sequences, and reciprocal errors/diagnostics module references are non-blocking maintenance candidates.
+- Warning ordering integration coverage remains limited by the absence of a current warning producer. The timeout helper bounds the direct child, not arbitrary descendants.
+- Full machine-readable formatter records are not yet available; unchanged entries lack names and failed writes lack complete line-count details.
+
+## Modernization closeout
+
+WP-01 through WP-05 are closed for the implemented and explicitly deferred scope. The final source checkpoint is the main commit identified above; the closeout update is documentation-only. No new public output format, dependency, source change, release publication or version tag is introduced by this closeout. Historical pending-validation notes above describe their original checkpoints and are superseded by the final integrated validation recorded here.
