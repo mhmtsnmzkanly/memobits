@@ -691,9 +691,23 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         | InstructionKind::StringScalarAt { source, offset }
         | InstructionKind::StringNextScalar { source, offset }
         | InstructionKind::StringScalarRead { source, offset, .. } => vec![source, offset],
-        InstructionKind::StringSlice { source, start, end } => vec![source, start, end],
+        InstructionKind::StringSearch {
+            source,
+            needle,
+            start,
+            ..
+        } => start
+            .iter()
+            .map(|value| value)
+            .chain([source, needle])
+            .collect(),
+        InstructionKind::StringSlice { source, start, end }
+        | InstructionKind::StringView {
+            source, start, end, ..
+        } => vec![source, start, end],
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => strings.iter().collect(),
+        InstructionKind::AppendString { owner, suffix } => vec![owner, suffix],
         InstructionKind::InitInterpolatedString { parts, .. } => parts
             .iter()
             .filter_map(|part| match part {
@@ -958,6 +972,13 @@ fn address_provenance(
             owner,
             access,
         } => (loan, owner, access, None),
+        InstructionKind::StringView { loan, source, .. } => {
+            return Some((
+                roots_for_owner(function, state, source),
+                Access::Borrow,
+                *loan,
+            ));
+        }
         InstructionKind::FieldAddr {
             loan,
             base,
@@ -1118,6 +1139,7 @@ fn transfer_provenance(
     let output_index = function.locals.len() + output.0 as usize;
     let new = match &instruction.kind {
         InstructionKind::Borrow { .. }
+        | InstructionKind::StringView { .. }
         | InstructionKind::ElementAddr { .. }
         | InstructionKind::FieldAddr { .. }
         | InstructionKind::VariantAddr { .. } => {
@@ -1141,6 +1163,9 @@ fn transfer_provenance(
             let held = match &instruction.kind {
                 InstructionKind::Borrow { owner, .. } => {
                     Some(operand_provenance(function, state, owner))
+                }
+                InstructionKind::StringView { source, .. } => {
+                    Some(operand_provenance(function, state, source))
                 }
                 _ => None,
             };
@@ -1561,6 +1586,12 @@ fn check_instruction(
             owner,
             access,
         }
+        | InstructionKind::StringView {
+            loan,
+            access,
+            source: owner,
+            ..
+        }
         | InstructionKind::ElementAddr {
             loan,
             base: owner,
@@ -1600,13 +1631,18 @@ fn check_instruction(
                     "cannot create Share access to an immutable owner",
                 ));
             }
-            let repeated_site =
-                *access == Access::Share && active_before.contains_key(&LoanKey::Site(loan.0));
+            let repeated_site = (*access == Access::Share
+                || matches!(instruction.kind, InstructionKind::StringView { .. }))
+                && active_before.contains_key(&LoanKey::Site(loan.0));
             if repeated_site {
                 diagnostics.push(diagnostic(
                     5,
                     instruction.span,
-                    "Share loan site is re-entered while an earlier instance remains live",
+                    if matches!(instruction.kind, InstructionKind::StringView { .. }) {
+                        "String view loan site is re-entered while an earlier view remains live"
+                    } else {
+                        "Share loan site is re-entered while an earlier instance remains live"
+                    },
                 ));
             }
             let transient = instruction
@@ -1672,6 +1708,29 @@ fn check_instruction(
                 diagnostics,
             );
         }
+        InstructionKind::StringSearch {
+            source,
+            needle,
+            start,
+            ..
+        } => {
+            for reference in [Some(source), Some(needle)]
+                .into_iter()
+                .flatten()
+                .chain(start.iter())
+            {
+                check_reference_read(
+                    program,
+                    function,
+                    state,
+                    reference,
+                    instruction.span,
+                    active_before,
+                    infos,
+                    diagnostics,
+                );
+            }
+        }
         InstructionKind::InitConcatString { strings, .. }
         | InstructionKind::StringEquals { strings } => {
             for reference in strings {
@@ -1686,6 +1745,37 @@ fn check_instruction(
                     diagnostics,
                 );
             }
+        }
+        InstructionKind::AppendString { owner, suffix } => {
+            let provenance = operand_provenance(function, state, owner);
+            if immutable_root(function, &provenance.roots) {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    "cannot write through Share access to an immutable owner",
+                ));
+            }
+            let own = parent_closure(&provenance.loans, infos);
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, Access::Share, active_before, &own)
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "write",
+                    (function, program),
+                    conflict,
+                ));
+            }
+            check_reference_read(
+                program,
+                function,
+                state,
+                suffix,
+                instruction.span,
+                active_before,
+                infos,
+                diagnostics,
+            );
         }
         InstructionKind::InitInterpolatedString { parts, .. } => {
             for part in parts {

@@ -15,11 +15,25 @@ const OPTIONAL: i32 = 7;
 
 type Machine {
     states: array<State, 128>,
+    class_lows: array<i32, 128>,
+    class_highs: array<i32, 128>,
     count: i32,
 }
 
 fn byte(text: borrow string, offset: u32) -> i32 {
     match text.byte_at(offset) { Some(value) => value as i32, None => -1 }
+}
+
+fn escaped(pattern: borrow string, index: share u32) -> i32 ! RegexError {
+    let value := byte(pattern, index.copy());
+    if value != 92 { return Ok(value); }
+    index += 1;
+    let escape := byte(pattern, index.copy());
+    if escape < 0 { return Err(syntax((index.copy() - 1) as i32)); }
+    if escape == 110 { return Ok(10); }
+    if escape == 114 { return Ok(13); }
+    if escape == 116 { return Ok(9); }
+    Ok(escape)
 }
 
 fn syntax(offset: i32) -> RegexError { RegexError { code: 1, offset: Some(offset) } }
@@ -63,12 +77,20 @@ fn push_operator(
     true
 }
 
-fn postfix(pattern: borrow string) -> (array<Token, 128>, i32) ! RegexError {
+fn postfix(pattern: borrow string) -> (
+    array<Token, 128>,
+    i32,
+    array<i32, 128>,
+    array<i32, 128>,
+) ! RegexError {
     let mut_tokens: array<Token, 128> = [Token { kind: EPSILON, low: 0, high: 0 }; 128];
     var tokens := mut_tokens;
     var token_count := 0;
     var operators: array<i32, 128> = [0; 128];
     var op_count := 0;
+    var class_lows: array<i32, 128> = [0; 128];
+    var class_highs: array<i32, 128> = [0; 128];
+    var range_count := 0;
     var expect_atom := true;
     var quantified := false;
     var index: u32 = 0;
@@ -133,27 +155,68 @@ fn postfix(pattern: borrow string) -> (array<Token, 128>, i32) ! RegexError {
             expect_atom = false;
             quantified = true;
         } else {
-            var low := current;
-            var high := current;
+            var value_index := index;
+            let value := try escaped(pattern.borrow(), value_index.share()) else error {
+                return Err(error);
+            };
+            var low := value;
+            var high := value;
             var kind := LITERAL;
-            if current == 91 { // [a-z], exactly one ascending ASCII range
-                if index + 4 >= length
-                    || byte(pattern, index + 2) != 45
-                    || byte(pattern, index + 4) != 93 {
+            if current == 91 { // one or more ASCII literals or ascending ranges
+                if range_count >= 128 { return Err(capacity()); }
+                let class_id := range_count;
+                var class_ranges := 0;
+                var cursor := index + 1;
+                if cursor < length && byte(pattern, cursor) == 94 {
                     return Err(syntax(index as i32));
                 }
-                low = byte(pattern, index + 1);
-                high = byte(pattern, index + 3);
-                if low < 0 || high > 127 || low > high { return Err(syntax(index as i32)); }
-                index += 4;
+                loop {
+                    if cursor >= length || byte(pattern, cursor) == 93 { break; }
+                    var endpoint_index := cursor;
+                    let first := try escaped(pattern.borrow(), endpoint_index.share()) else error {
+                        return Err(error);
+                    };
+                    if first < 0 || first > 127 { return Err(syntax(cursor as i32)); }
+                    cursor = endpoint_index + 1;
+                    var last := first;
+                    if cursor < length
+                        && byte(pattern, cursor) == 45
+                        && cursor + 1 < length
+                        && byte(pattern, cursor + 1) != 93 {
+                        cursor += 1;
+                        endpoint_index = cursor;
+                        last = try escaped(pattern.borrow(), endpoint_index.share()) else error {
+                            return Err(error);
+                        };
+                        if last < first || last > 127 { return Err(syntax(index as i32)); }
+                        cursor = endpoint_index + 1;
+                    }
+                    if range_count >= 128 { return Err(capacity()); }
+                    class_lows[range_count] = first;
+                    class_highs[range_count] = last;
+                    range_count += 1;
+                    class_ranges += 1;
+                }
+                if cursor >= length || byte(pattern, cursor) != 93 || class_ranges == 0 {
+                    return Err(syntax(index as i32));
+                }
+                index = cursor;
+                low = class_id;
+                high = class_ranges;
                 kind = CLASS;
             } else if current == 46 { // .
-                low = 0;
-                high = 127;
+                if range_count >= 128 { return Err(capacity()); }
+                low = range_count;
+                class_lows[range_count] = 0;
+                class_highs[range_count] = 127;
+                range_count += 1;
+                high = 1;
                 kind = CLASS;
             } else if current > 127 || current == 93 || current == 123 || current == 125 || current == 94 || current == 36 {
                 return Err(syntax(index as i32));
             }
+            if current != 91 { index = value_index; }
+            if current != 91 && (value < 0 || value > 127) { return Err(syntax(index as i32)); }
             if !expect_atom {
                 if !push_operator(
                     operators.share(),
@@ -187,7 +250,7 @@ fn postfix(pattern: borrow string) -> (array<Token, 128>, i32) ! RegexError {
             return Err(capacity());
         }
     }
-    Ok((tokens, token_count))
+    Ok((tokens, token_count, class_lows, class_highs))
 }
 
 fn connect(machine: share Machine, from: i32, to: i32) {
@@ -195,10 +258,52 @@ fn connect(machine: share Machine, from: i32, to: i32) {
     machine.states[from].out1 = to;
 }
 
+fn class_contains(machine: borrow Machine, start: i32, count: i32, value: i32) -> bool {
+    var index := start;
+    let end := start + count;
+    loop {
+        if index >= end { break; }
+        if machine.class_lows[index] <= value && value <= machine.class_highs[index] {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn advance(
+    machine: borrow Machine,
+    active: borrow array<bool, 128>,
+    value: i32,
+) -> array<bool, 128> {
+    var next: array<bool, 128> = [false; 128];
+    var state := 0;
+    loop {
+        if state >= machine.count { break; }
+        if active[state] {
+            let kind := machine.states[state].kind;
+            let low := machine.states[state].low;
+            let high := machine.states[state].high;
+            let out := machine.states[state].out1;
+            if (kind == LITERAL && low == value)
+                || (kind == CLASS && class_contains(machine.borrow(), low, high, value)) {
+                if out >= 0 { next[out] = true; }
+            }
+        }
+        state += 1;
+    }
+    closure(machine.borrow(), next.share());
+    next
+}
+
 fn compile(pattern: borrow string) -> (Machine, i32, i32) ! RegexError {
-    let (tokens, token_count) := try postfix(pattern) else error { return Err(error); };
+    let (tokens, token_count, class_lows, class_highs) := try postfix(pattern) else error {
+        return Err(error);
+    };
     let mut_machine := Machine {
         states: [State { kind: EPSILON, low: 0, high: 0, out1: -1, out2: -1 }; 128],
+        class_lows: class_lows,
+        class_highs: class_highs,
         count: 0,
     };
     var machine := mut_machine;
@@ -311,7 +416,6 @@ fn matches(pattern: borrow string, input: borrow string) -> bool ! RegexError {
     if input.len() > 128 { return Err(capacity()); }
     let (machine, start, accept) := try compile(pattern) else error { return Err(error); };
     var active: array<bool, 128> = [false; 128];
-    var next: array<bool, 128> = [false; 128];
     active[start] = true;
     closure(machine.borrow(), active.share());
     var position: u32 = 0;
@@ -319,27 +423,52 @@ fn matches(pattern: borrow string, input: borrow string) -> bool ! RegexError {
         if position >= input.len() { break; }
         let value := byte(input, position);
         if value < 0 || value > 127 { return Err(syntax(position as i32)); }
-        next = [false; 128];
-        var state := 0;
-        loop {
-            if state >= machine.count { break; }
-            if active[state] {
-                if (machine.states[state].kind == LITERAL && machine.states[state].low == value)
-                    || (
-                    machine.states[state].kind == CLASS
-                        && machine.states[state].low <= value
-                        && value <= machine.states[state].high
-                ) {
-                    if machine.states[state].out1 >= 0 { next[machine.states[state].out1] = true; }
-                }
-            }
-            state += 1;
-        }
-        closure(machine.borrow(), next.share());
+        let next := advance(machine.borrow(), active.borrow(), value);
         active = next;
         position += 1;
     }
     Ok(active[accept])
+}
+
+// Returns the leftmost match, choosing the longest end for that start.
+fn search(pattern: borrow string, input: borrow string) -> (bool, i32, i32) ! RegexError {
+    if input.len() > 128 { return Err(capacity()); }
+    var position: u32 = 0;
+    loop {
+        if position >= input.len() { break; }
+        let value := byte(input, position);
+        if value < 0 || value > 127 { return Err(syntax(position as i32)); }
+        position += 1;
+    }
+    let (machine, start, accept) := try compile(pattern) else error { return Err(error); };
+    var begin: u32 = 0;
+    loop {
+        if begin > input.len() { break; }
+        var active: array<bool, 128> = [false; 128];
+        active[start] = true;
+        closure(machine.borrow(), active.share());
+        var end := begin;
+        var best_end := if active[accept] { begin as i32 } else { -1 };
+        loop {
+            if end >= input.len() { break; }
+            let value := byte(input, end);
+            let next := advance(machine.borrow(), active.borrow(), value);
+            active = next;
+            end += 1;
+            if active[accept] { best_end = end as i32; }
+            var any := false;
+            var state := 0;
+            loop {
+                if state >= machine.count { break; }
+                if active[state] { any = true; break; }
+                state += 1;
+            }
+            if !any { break; }
+        }
+        if best_end >= 0 { return Ok((true, begin as i32, best_end)); }
+        begin += 1;
+    }
+    Ok((false, -1, -1))
 }
 
 fn match_is(pattern: string, input: string, wanted: bool) -> bool {
@@ -369,6 +498,30 @@ fn error_code_is(pattern: string, input: string, wanted_code: u32) -> bool {
     }
 }
 
+fn search_is(pattern: string, input: string, found: bool, start: i32, end: i32) -> bool {
+    match search(pattern.borrow(), input.borrow()) {
+        Ok(result) => result.0 == found && result.1 == start && result.2 == end,
+        Err(_) => false,
+    }
+}
+
+fn search_error_code(pattern: string, input: string, wanted_code: u32) -> bool {
+    match search(pattern.borrow(), input.borrow()) {
+        Err(error) => error.code == wanted_code,
+        Ok(_) => false,
+    }
+}
+
+fn search_error_is(pattern: string, input: string, wanted_code: u32, wanted_offset: i32) -> bool {
+    match search(pattern.borrow(), input.borrow()) {
+        Err(error) => {
+            if error.code != wanted_code { return false; }
+            match error.offset { Some(offset) => offset == wanted_offset, None => false }
+        }
+        Ok(_) => false,
+    }
+}
+
 fn main() -> i32 ! Error {
     let pattern := "(ab|c)+d?";
     let positive_input := "abcabd";
@@ -379,7 +532,15 @@ fn main() -> i32 ! Error {
     let negative := try matches(pattern.borrow(), negative_input.borrow()) else error {
         return Err(Error { code: error.code });
     };
-    if !positive || negative { return Err(Error { code: 3 }); }
+    let search_pattern := "ab|a";
+    let search_input := "zabx";
+    let (found, start, end) := try search(
+        search_pattern.borrow(),
+        search_input.borrow(),
+    ) else error {
+        return Err(Error { code: error.code });
+    };
+    if !positive || negative || !found || start != 1 || end != 3 { return Err(Error { code: 3 }); }
     Ok(0)
 }
 
@@ -394,6 +555,26 @@ test fn classes_groups_and_alternation() {
     assert(match_is("([a-z]x|Q)", "mx", true));
     assert(match_is("([a-z]x|Q)", "Q", true));
     assert(match_is("([a-z]x|Q)", "9x", false));
+}
+
+test fn multiple_class_ranges_and_pattern_escapes() {
+    assert(match_is("[a-cx-z]+", "abxyz", true));
+    assert(match_is("[a-cx-z]+", "m", false));
+    assert(match_is("a\\+b", "a+b", true));
+    assert(match_is("\\.", ".", true));
+    assert(match_is("\\n", "\n", true));
+    assert(match_is("[\\r\\n]+", "\r\n", true));
+    assert(match_is("[\\]-]+", "]---", true));
+}
+
+test fn substring_search_is_leftmost_then_longest() {
+    assert(search_is("ab|a", "zabx", true, 1, 3));
+    assert(search_is("a|ab", "ab", true, 0, 2));
+    assert(search_is("b|bc", "abc", true, 1, 3));
+    assert(search_is("z+", "abc", false, -1, -1));
+    assert(search_is("(a?)*", "bbb", true, 0, 0));
+    assert(search_is("a?", "ba", true, 0, 0));
+    assert(search_error_is("a", "aé", 1, 1));
 }
 
 test fn repetition_and_precedence() {
@@ -416,6 +597,8 @@ test fn syntax_errors_are_reported() {
     assert(error_is("(ab", "ab", 1, 3));
     assert(error_is("a**", "a", 1, 2));
     assert(error_is("[z-a]", "z", 1, 0));
+    assert(error_is("[^a]", "z", 1, 0));
+    assert(error_is("a\\", "a", 1, 1));
     assert(error_is("a)", "a", 1, 1));
     assert(error_is("é", "e", 1, 0));
     assert(error_is(".", "é", 1, 0));
@@ -432,6 +615,20 @@ test fn input_capacity_boundary_is_inclusive() {
 }
 
 test fn capacity_errors_are_reported() {
+    assert(
+        match_is(
+            "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
+            "a",
+            true,
+        ),
+    );
+    assert(
+        error_code_is(
+            "[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
+            "a",
+            2,
+        ),
+    );
     assert(
         error_code_is(
             "a",
@@ -450,6 +647,13 @@ test fn capacity_errors_are_reported() {
         error_code_is(
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            2,
+        ),
+    );
+    assert(
+        search_error_code(
+            "a",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             2,
         ),
     );

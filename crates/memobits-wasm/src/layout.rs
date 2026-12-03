@@ -110,9 +110,6 @@ pub(super) fn member_layout(
             let (size, align) = storage_layout(*kind)?;
             Some((size, align, FieldStorage::Primitive(*kind)))
         }
-        Type::Reference { inner, .. } if **inner == Type::String => {
-            return Err("Wasm does not yet support String fields or enum payloads".into());
-        }
         // Validated local borrow Option payloads store a Wasm address.
         Type::Reference { .. } => Some((4, 4, FieldStorage::Primitive(Primitive::U32))),
         Type::String => {

@@ -1,0 +1,266 @@
+// A zero-copy CSV field scanner. Field bounds are byte offsets into the input.
+// Quoted field spans omit their surrounding quotes and retain doubled quotes.
+// decode_field materializes the text when the caller needs an owned value.
+type Field {
+    start: i32,
+    end: i32,
+    delimiter: u32,
+    quoted: bool,
+}
+
+type CsvError: Error {
+    offset: i32?,
+}
+
+type FieldScan = Field ! CsvError;
+
+// delimiter: 0 = end of input, 1 = comma, 2 = LF or CRLF record ending.
+// Newlines inside quoted fields are retained in the span.
+fn next_field(input: borrow string, cursor: share i32) -> FieldScan {
+    let length := input.len() as i32;
+    let start_cursor := cursor.copy();
+    if start_cursor > length || start_cursor < 0 {
+        return Err(CsvError { code: 1, offset: Some(start_cursor) });
+    }
+
+    let quoted := start_cursor < length && byte_is(input.byte_at(start_cursor as u32), 34);
+    var field_start := start_cursor;
+    var field_end := start_cursor;
+    if quoted { field_start += 1; field_end = field_start; cursor += 1; }
+    var inside_quotes := quoted;
+
+    loop {
+        let position := cursor.copy();
+        if position == length {
+            if inside_quotes { return Err(CsvError { code: 2, offset: Some(length) }); }
+            if !quoted { field_end = position; }
+            return Ok(Field { start: field_start, end: field_end, delimiter: 0, quoted: quoted });
+        }
+        let byte := input.byte_at(position as u32);
+        match byte {
+            None => { return Err(CsvError { code: 1, offset: Some(position) }); }
+            Some(value) => {
+                if inside_quotes {
+                    if value == 34 {
+                        if position + 1 < length
+                            && byte_is(input.byte_at((position + 1) as u32), 34) {
+                            cursor += 2;
+                            field_end = cursor.copy();
+                        } else {
+                            inside_quotes = false;
+                            cursor += 1;
+                            field_end = position;
+                        }
+                    } else {
+                        cursor += 1;
+                        field_end = cursor.copy();
+                    }
+                } else {
+                    if value == 44 {
+                        cursor += 1;
+                        if !quoted { field_end = position; }
+                        return Ok(
+                            Field {
+                                start: field_start,
+                                end: field_end,
+                                delimiter: 1,
+                                quoted: quoted,
+                            },
+                        );
+                    }
+                    if value == 10 {
+                        cursor += 1;
+                        if !quoted { field_end = position; }
+                        return Ok(
+                            Field {
+                                start: field_start,
+                                end: field_end,
+                                delimiter: 2,
+                                quoted: quoted,
+                            },
+                        );
+                    }
+                    if value == 13 {
+                        if position + 1 < length
+                            && byte_is(input.byte_at((position + 1) as u32), 10) {
+                            cursor += 2;
+                            if !quoted { field_end = position; }
+                            return Ok(
+                                Field {
+                                    start: field_start,
+                                    end: field_end,
+                                    delimiter: 2,
+                                    quoted: quoted,
+                                },
+                            );
+                        }
+                        return Err(CsvError { code: 3, offset: Some(position) });
+                    }
+                    if quoted {
+                        // After the closing quote, only delimiter or line ending is valid.
+                        return Err(CsvError { code: 4, offset: Some(position) });
+                    }
+                    cursor += 1;
+                    field_end = cursor.copy();
+                }
+            }
+        }
+    }
+}
+
+fn field(input: borrow string, cursor: share i32) -> Field {
+    match next_field(input, cursor) {
+        Ok(value) => value,
+        Err(_) => { assert(false); Field { start: 0, end: 0, delimiter: 0, quoted: false } }
+    }
+}
+
+fn byte_is(value: u8?, expected: u8) -> bool {
+    match value { Some(found) => found == expected, None => false }
+}
+
+// Append the original bytes without creating an owned substring.
+fn append_span(input: borrow string, start: u32, end: u32, output: share string) {
+    match input.view(start, end) {
+        Some(piece) => output.push_str(piece),
+        None => assert(false),
+    }
+}
+
+// next_field has checked the span and any quoted escapes.
+fn decode_field(input: borrow string, span: Field) -> string {
+    var output := "";
+    var start := span.start as u32;
+    let end := span.end as u32;
+    if span.quoted {
+        var offset := start;
+        loop {
+            if offset >= end { break; }
+            if byte_is(input.byte_at(offset), 34) {
+                // Include the first quote and skip the second quote of the pair.
+                append_span(input, start, offset + 1, output.share());
+                offset += 2;
+                start = offset;
+            } else {
+                offset += 1;
+            }
+        }
+    }
+    append_span(input, start, end, output.share());
+    output
+}
+
+fn field_is(field: Field, start: i32, end: i32, delimiter: u32) -> bool {
+    field.start == start && field.end == end && field.delimiter == delimiter
+}
+
+fn matches(input: borrow string, cursor: share i32, start: i32, end: i32, delimiter: u32) -> bool {
+    let found := field(input, cursor);
+    field_is(found, start, end, delimiter)
+}
+
+fn count_fields(input: borrow string) -> i32 ! CsvError {
+    let length := input.len() as i32;
+    var cursor := 0;
+    var count := 0;
+    loop {
+        let field := try next_field(input, cursor.share()) else error {
+            return Err(error);
+        };
+        count += 1;
+        // A terminal record ending adds no field. A terminal comma does.
+        if field.delimiter == 0 || (field.delimiter == 2 && cursor == length) {
+            break;
+        }
+    }
+    Ok(count)
+}
+
+fn main() -> i32 ! Error {
+    let sample := "name,city\r\nAda,\"York, NY\"\r\n";
+    let count := try count_fields(sample.borrow()) else error {
+        return Err(Error { code: error.code });
+    };
+    Ok(count)
+}
+
+test fn terminal_record_end_and_terminal_comma_differ() {
+    let records := "a,b\r\nc,d\r\n";
+    match count_fields(records.borrow()) {
+        Ok(count) => assert(count == 4),
+        Err(_) => assert(false),
+    }
+    let trailing_comma := "a,";
+    match count_fields(trailing_comma.borrow()) {
+        Ok(count) => assert(count == 2),
+        Err(_) => assert(false),
+    }
+}
+
+test fn quoted_comma_and_crlf_are_scanned() {
+    let input := "name,city\r\nAda,\"York, NY\"";
+    var cursor := 0;
+    assert(matches(input.borrow(), cursor.share(), 0, 4, 1));
+    assert(matches(input.borrow(), cursor.share(), 5, 9, 2));
+    assert(matches(input.borrow(), cursor.share(), 11, 14, 1));
+    assert(matches(input.borrow(), cursor.share(), 16, 24, 0));
+}
+
+test fn doubled_quote_is_preserved_in_the_zero_copy_span() {
+    let input := "\"a\"\"b\",x";
+    var cursor := 0;
+    let field := field(input.borrow(), cursor.share());
+    let start := field.start;
+    let end := field.end;
+    assert(field_is(field, 1, 5, 1));
+    assert(byte_is(input.byte_at(start as u32), 97));
+    assert(byte_is(input.byte_at((end - 1) as u32), 98));
+}
+
+test fn decodes_doubled_quotes_and_keeps_unquoted_quotes() {
+    let input := `"é""😀""",plain""quote,""`;
+    var cursor := 0;
+    let quoted := decode_field(input.borrow(), field(input.borrow(), cursor.share()));
+    let literal := decode_field(input.borrow(), field(input.borrow(), cursor.share()));
+    let empty := decode_field(input.borrow(), field(input.borrow(), cursor.share()));
+    assert(quoted.len() == 8);
+    assert(quoted.starts_with(`é"😀"`));
+    assert(literal.len() == 12);
+    assert(literal.starts_with(`plain""quote`));
+    assert(empty.len() == 0);
+}
+
+test fn empty_and_trailing_empty_fields_are_kept() {
+    let input := ",x,";
+    var cursor := 0;
+    assert(matches(input.borrow(), cursor.share(), 0, 0, 1));
+    assert(matches(input.borrow(), cursor.share(), 1, 2, 1));
+    assert(matches(input.borrow(), cursor.share(), 3, 3, 0));
+}
+
+test fn quoted_newlines_and_utf8_keep_byte_offsets() {
+    let input := "\"é\nq\",z";
+    var cursor := 0;
+    assert(matches(input.borrow(), cursor.share(), 1, 5, 1));
+    assert(matches(input.borrow(), cursor.share(), 7, 8, 0));
+}
+
+test fn unterminated_quote_reports_end_offset() {
+    let input := "x,\"unfinished";
+    var cursor := 0;
+    let _first := field(input.borrow(), cursor.share());
+    match next_field(input.borrow(), cursor.share()) {
+        Err(error) => {
+            let CsvError { code: code, offset: offset } := error;
+            assert(code == 2);
+            match offset { Some(position) => assert(position == 13), None => assert(false) }
+        }
+        Ok(_) => assert(false),
+    }
+}
+
+test fn quote_inside_unquoted_field_is_literal() {
+    let input := "ab\"cd";
+    var cursor := 0;
+    assert(matches(input.borrow(), cursor.share(), 0, 5, 0));
+}

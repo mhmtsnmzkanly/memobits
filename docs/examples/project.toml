@@ -1,0 +1,42 @@
+# Proposed manifest layout. The current Memobits CLI expects the existing
+# project.toml schema. This file illustrates the proposed host profiles.
+# See ../design/host-profiles.md for selection rules and field definitions.
+
+[package]
+name = "host-profiles-example"
+version = "0.1.0"
+src = "./src"
+
+[host.cli]
+entry = "main::main"
+allocator = true
+# Guest stack reservation in bytes, within the linear-memory limit.
+stack_size = 1048576
+# Total limit for the Wasm module's linear memory, in bytes.
+max_memory_bytes = 16777216
+
+[[host.cli.imports]]
+module = "memobits:console"
+name = "write_i32"
+params = ["i32"]
+result = "unit"
+
+[host.cli.exports]
+answer = "main::answer"
+
+[host.cli.component]
+# Package this host profile as a WebAssembly Component with a typed external
+# interface. With enabled = false, build a core Wasm module for the same host.
+enabled = true
+
+# Optional project-wide prelude. Targets refer to definitions in the project.
+# [prelude]
+# Point = "geometry::Point"
+
+# Optional local dependency declaration. The current manifest parser accepts
+# these fields. Cross-package linking is still pending.
+# [dependencies.geometry]
+# type = "binary"
+# src = "./geometry.wasm"
+# import = []
+# external = false

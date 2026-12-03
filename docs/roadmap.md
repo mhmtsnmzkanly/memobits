@@ -20,15 +20,21 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Stage 5 step 2a | `mb exec` for core Wasm via Wasmtime, with tested engine parity for supported artifacts; Wasmi remains the `run`/`test` engine |
 | Stage 5 step 2b, first slices | Scalar application and library components, primitive application `T?`, exactly `(i32?)?` as WIT `option<option<s32>>`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; outcome forms require exact root `Error`. Core Wasm and Component library exports additionally support primitive `T?`, `T ! Error` and `T ?! Error` with owned scalar parameters; outcomes require exact root `Error`. Components accept up to 16 scalar parameters. Other nested options, aggregate payloads, derived errors, Unit outcome payloads and other aggregate mappings remain gated |
 | Stage 5 step 2c, first slice | CLI console capability through a WIT import |
+| Text workflow | UTF-8 search and splitting, local borrowed substring views, capacity-reusing `push_str`, CSV scanning and decoding, and bounded ASCII regex search |
+| Ownership | Named `array<string, N>` values can move into struct fields and be read through those fields |
 
-Verification on 2026-11-29: 1,666 workspace tests pass, 0 fail. The guide
-passes 162 tests; its source, standalone core Wasm and Component runs each
-return `Result: Ok(i32(42))`. Parameterized library option/outcome exports are
+The workspace suite passed after the text accumulation change. The guide
+passes 170 tests. Its source, standalone core Wasm and Component runs each
+return `Result: Ok(i32(42))`.
+
+The earlier 2026-11-29 Component verification recorded 1,666 passing
+workspace tests and 806 passing CLI tests with default features disabled.
+Parameterized library option/outcome exports are
 covered by Component API tests. The Component API test accepts 16 scalar
 parameters; the adjacent negative test rejects 17 and preserves existing output.
 Library Component tests also cover normalized-name and `types` collisions,
 byte-identical repeated builds, and runtime rejection of a mismatched outcome
-metadata marker. With default features disabled, 806 CLI tests pass, 0 fail.
+metadata marker.
 
 ## Next: Stage 5 (outside world)
 
@@ -47,8 +53,7 @@ metadata marker. With default features disabled, 806 CLI tests pass, 0 fail.
 - `share fn` parameters cannot be reassigned as a whole.
 - No explicit call-site type arguments (`f<i32>(x)`); no generic methods in
   interface declarations; nested associated projections.
-- A struct with an `array<string, N>` field built from a named array local
-  fails IR validation; owner fields cannot be moved out of `self`.
+- Owner fields cannot be moved out of `self`.
 - Consuming nested patterns through a `Box` payload; `var fn` values held in
   enum payloads cannot be called through a match binding.
 - `@` bindings, struct/float/range patterns; format specifiers in

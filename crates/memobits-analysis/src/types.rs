@@ -4150,6 +4150,7 @@ impl Checker {
         base: &Expr,
         method: &str,
         arguments: &[Expr],
+        receiver_hint: Option<Ty>,
     ) -> Ty {
         if method == "concat" {
             self.require_alloc(expression.span, "String concat()");
@@ -4157,12 +4158,23 @@ impl Checker {
         if method == "slice" {
             self.require_alloc(expression.span, "String slice()");
         }
+        if method == "view"
+            && !place_root(base).is_some_and(
+                |path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()),
+            )
+        {
+            self.error(
+                17,
+                base.span,
+                "String view() requires a stable named local or reference receiver",
+            );
+        }
         self.allow_array_value(base);
         let previous = self.concat_destination;
         if method != "concat" {
             self.concat_destination = Some(base as *const Expr as usize);
         }
-        let receiver = self.builtin_receiver(base);
+        let receiver = receiver_hint.unwrap_or_else(|| self.builtin_receiver(base));
         self.concat_destination = previous;
         if matches!(receiver, Ty::List(_)) && method == "len" {
             if !self.list_read_receiver(base) {
@@ -4191,19 +4203,28 @@ impl Checker {
         }
         let expected = match method {
             "len" => 0,
-            "slice" => 2,
+            "slice" | "split_next" | "view" => 2,
             _ => 1,
         };
         let mut diverges = receiver == Ty::Never;
         for (index, argument) in arguments.iter().enumerate() {
-            let argument_type = if method == "concat" {
+            let argument_type = if matches!(
+                method,
+                "concat" | "starts_with" | "ends_with" | "find" | "split_next"
+            ) && index == 0
+            {
                 self.allow_array_value(argument);
                 &Ty::String
             } else {
                 &offset_type
             };
             let want = (index < expected).then_some(argument_type);
+            let previous_concat = self.concat_destination;
+            if matches!(method, "starts_with" | "ends_with" | "find" | "split_next") && index == 0 {
+                self.concat_destination = Some(argument as *const Expr as usize);
+            }
             let actual = read_type(self.expr(argument, want));
+            self.concat_destination = previous_concat;
             diverges |= actual == Ty::Never;
             if let Some(want) = want {
                 self.ensure(&actual, want, argument.span);
@@ -4220,7 +4241,42 @@ impl Checker {
         match receiver {
             Ty::String if diverges => Ty::Never,
             Ty::String if method == "is_char_boundary" => BOOL,
+            Ty::String if matches!(method, "starts_with" | "ends_with") => BOOL,
+            Ty::String if method == "find" => self.table.instantiate_enum(
+                registry::by_id(registry::TemplateId::Option),
+                vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
+                expression.span,
+            ),
+            Ty::String if method == "split_next" => {
+                let tuple = match self.table.instantiate_tuple(
+                    vec![(None, U32), (None, U32), (None, BOOL)],
+                    expression.span,
+                ) {
+                    Ok(tuple) => tuple,
+                    Err(failure) => {
+                        self.error(failure.code, failure.span, failure.message);
+                        return Ty::Error;
+                    }
+                };
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(tuple)],
+                    expression.span,
+                )
+            }
             Ty::String if method == "concat" => Ty::String,
+            Ty::String if method == "view" => {
+                let reference = Ty::Reference {
+                    access: IrAccess::Borrow,
+                    inner: Box::new(Ty::String),
+                    origin: ReferenceOrigin::Temporary,
+                };
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(reference)],
+                    expression.span,
+                )
+            }
             Ty::String if method == "slice" => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::String)],
@@ -7730,6 +7786,41 @@ impl Checker {
                     }
                     if matches!(
                         name.as_str(),
+                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
+                    ) {
+                        let local_type = match &base.kind {
+                            ExprKind::Path(path) if path.len() == 1 => self
+                                .lookup(&path[0])
+                                .map(|binding| peel_boxes(read_type(binding.ty.clone())).0),
+                            _ => None,
+                        };
+                        let has_string_extension =
+                            self.extension_candidates.iter().any(|candidate| {
+                                candidate.interface.is_none()
+                                    && candidate.target == Ty::String
+                                    && candidate.methods.contains_key(name)
+                            });
+                        if !has_string_extension
+                            && local_type.as_ref().is_none_or(|ty| *ty == Ty::String)
+                        {
+                            let previous = self.concat_destination;
+                            self.concat_destination = Some(base.as_ref() as *const Expr as usize);
+                            self.allow_array_value(base);
+                            let receiver = self.builtin_receiver(base);
+                            self.concat_destination = previous;
+                            if receiver == Ty::String {
+                                return self.string_read(
+                                    expr,
+                                    base,
+                                    name,
+                                    arguments,
+                                    Some(receiver),
+                                );
+                            }
+                        }
+                    }
+                    if matches!(
+                        name.as_str(),
                         "len"
                             | "is_char_boundary"
                             | "byte_at"
@@ -7738,7 +7829,7 @@ impl Checker {
                             | "slice"
                             | "concat"
                     ) {
-                        return self.string_read(expr, base, name, arguments);
+                        return self.string_read(expr, base, name, arguments, None);
                     }
                     if self.extension_candidates.iter().any(|candidate| {
                         candidate.interface.is_none() && candidate.methods.contains_key(name)

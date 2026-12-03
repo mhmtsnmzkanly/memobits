@@ -5,8 +5,8 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span}
 use memobits_ir::{
     Access, ArrayInit, BinaryOp, Block as IrBlock, BlockId, CanonicalFunction, CanonicalType,
     Constant, Edge, FieldDef, Function, Instruction, InstructionKind, LoanId, Local, LocalId,
-    LocalKind, Operand, Primitive, Program, Source, Terminator, TerminatorKind, Type, TypeDef,
-    TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
+    LocalKind, Operand, Primitive, Program, Source, StringSearchMode, Terminator, TerminatorKind,
+    Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
 };
 use memobits_project::Project;
 use memobits_resolve::Resolution;
@@ -1541,12 +1541,12 @@ impl<'a> Builder<'a> {
         base: &Expr,
         suffix: &Expr,
     ) -> Option<Operand> {
-        let PathTarget::Local(target) = self.path(base) else {
+        let PathTarget::Local(_) = self.path(base) else {
             unreachable!("checked push_str receiver")
         };
         let receiver = self.lower_expr(base)?;
-        // Keep the exclusive loan live across suffix evaluation. Reborrow
-        // read-only for concat, then end both loans before replacing the slot.
+        // Keep the exclusive loan live across suffix evaluation. The append
+        // instruction mutates through it after the suffix has been evaluated.
         let exclusive = self.borrow(receiver, Access::Share)?;
         let scope_start = self.owned_locals.len();
         let suffix_span = suffix.span;
@@ -1554,14 +1554,13 @@ impl<'a> Builder<'a> {
         // A heap String call result is staged so the suffix is released here.
         let suffix = self.stage_fresh_call(suffix, &Type::String, suffix_span);
         let right = self.borrow(suffix, Access::Borrow)?;
-        let left = self.borrow(exclusive, Access::Borrow)?;
-        let staged = self.hidden_local("String append result", Type::String, expr.span);
-        self.initialize_concat(staged, left, right, expr.span);
-        self.replace_local(
-            target,
-            consume(op(Source::Local(staged), expr.span)),
-            base.span,
+        self.emit(
             expr.span,
+            InstructionKind::AppendString {
+                owner: exclusive,
+                suffix: right,
+            },
+            None,
         );
         self.end_owned_locals(scope_start, expr.span);
         self.owned_locals.truncate(scope_start);
@@ -1722,17 +1721,63 @@ impl<'a> Builder<'a> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let search = matches!(method, "contains" | "index_of");
+            let string_search =
+                matches!(method, "starts_with" | "ends_with" | "find" | "split_next");
+            if method == "view" {
+                // Keep the source loan attached to the named receiver. The IR
+                // instruction records the root provenance and owns the clipped
+                // descriptor for the duration of the current frame.
+                let source = read(self.lower_read_receiver(base)?);
+                let start = self.lower_expr(&arguments[0])?;
+                let start = self.scalar(start)?;
+                let start = read(self.owned(start)?);
+                let end = self.lower_expr(&arguments[1])?;
+                let end = read(self.scalar(end)?);
+                let loan = LoanId(self.next_loan);
+                self.next_loan += 1;
+                return self.emit(
+                    expr.span,
+                    InstructionKind::StringView {
+                        loan,
+                        access: Access::Borrow,
+                        source,
+                        start,
+                        end,
+                    },
+                    self.ty(expr),
+                );
+            }
             let string_field =
                 (matches!(base.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
                     && matches!(self.ty(base), Some(Type::String | Type::List(_))))
                     || self.box_depth(base) > 0;
-            let receiver = if search || string_field {
+            let receiver = if search || string_search || string_field {
                 // Keep the receiver loan live across value evaluation.
                 self.lower_read_receiver(base)?
             } else {
                 self.lower_with_temporary_owner(base)?
             };
-            let instruction = if search {
+            let instruction = if string_search {
+                let needle = self.lower_read_receiver(&arguments[0])?;
+                let start = if method == "split_next" {
+                    let value = self.lower_expr(&arguments[1])?;
+                    let value = self.scalar(value)?;
+                    Some(read(self.owned(value)?))
+                } else {
+                    None
+                };
+                InstructionKind::StringSearch {
+                    source: read(receiver),
+                    needle: read(needle),
+                    start,
+                    mode: match method {
+                        "starts_with" => StringSearchMode::Prefix,
+                        "ends_with" => StringSearchMode::Suffix,
+                        "split_next" => StringSearchMode::SplitNext,
+                        _ => StringSearchMode::Find,
+                    },
+                }
+            } else if search {
                 let value = self.lower_expr(&arguments[0])?;
                 InstructionKind::CollectionSearch {
                     return_index: method == "index_of",
@@ -3585,6 +3630,28 @@ impl<'a> Builder<'a> {
                             | "next_scalar"
                             | "slice"
                     ) {
+                        return self.lower_collection_read(expr, base, name, arguments);
+                    }
+                    let mut string_receiver = if matches!(
+                        name.as_str(),
+                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
+                    ) {
+                        self.ty(base)
+                    } else {
+                        None
+                    };
+                    while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
+                        string_receiver
+                    {
+                        string_receiver = Some(*inner);
+                    }
+                    let string_receiver = matches!(string_receiver, Some(Type::String));
+                    if string_receiver
+                        && matches!(
+                            name.as_str(),
+                            "starts_with" | "ends_with" | "find" | "split_next" | "view"
+                        )
+                    {
                         return self.lower_collection_read(expr, base, name, arguments);
                     }
                     // Any other name is a call through a function-valued field.

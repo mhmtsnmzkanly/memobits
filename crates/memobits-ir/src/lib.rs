@@ -354,6 +354,14 @@ pub enum ArrayInit {
     Zeroed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringSearchMode {
+    Prefix,
+    Suffix,
+    Find,
+    SplitNext,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstructionKind {
     Constant(Constant),
@@ -361,6 +369,12 @@ pub enum InstructionKind {
     InitConcatString {
         target: LocalId,
         strings: [Operand; 2],
+    },
+    /// Append a borrowed String to a String reached through an exclusive loan.
+    /// Returns no value; allocation failure is handled at the instruction span.
+    AppendString {
+        owner: Operand,
+        suffix: Operand,
     },
     /// Compare two Strings byte for byte, producing a `bool`. Both operands
     /// are read-only String borrows; nothing is moved or allocated.
@@ -433,6 +447,13 @@ pub enum InstructionKind {
     StringLen {
         source: Operand,
     },
+    /// Search a borrowed String for another borrowed String by UTF-8 bytes.
+    StringSearch {
+        source: Operand,
+        needle: Operand,
+        start: Option<Operand>,
+        mode: StringSearchMode,
+    },
     /// Test whether a byte offset is an endpoint or starts a UTF-8 scalar.
     StringIsCharBoundary {
         source: Operand,
@@ -455,6 +476,14 @@ pub enum InstructionKind {
     },
     /// Copy a checked UTF-8 subrange into an optional owned String.
     StringSlice {
+        source: Operand,
+        start: Operand,
+        end: Operand,
+    },
+    /// Borrow a checked UTF-8 subrange through a frame-resident descriptor.
+    StringView {
+        loan: LoanId,
+        access: Access,
         source: Operand,
         start: Operand,
         end: Operand,
@@ -894,6 +923,7 @@ impl Program {
                     if let InstructionKind::Borrow { loan, .. }
                     | InstructionKind::ElementAddr { loan, .. }
                     | InstructionKind::FieldAddr { loan, .. }
+                    | InstructionKind::StringView { loan, .. }
                     | InstructionKind::VariantAddr { loan, .. } = &instruction.kind
                     {
                         if !loans.insert(*loan) {
@@ -1660,8 +1690,35 @@ fn validate_instruction(
                 );
             }
         }
+        InstructionKind::AppendString { owner, suffix } => {
+            let owner_ty = operand_type(program, function, owner, errors, id, block);
+            let suffix_ty = operand_type(program, function, suffix, errors, id, block);
+            if !matches!(owner_ty, Some(Type::Reference { access: Access::Share, inner }) if *inner == Type::String)
+                || !matches!(suffix_ty, Some(Type::Reference { access: Access::Borrow, inner }) if *inner == Type::String)
+                || owner.mode != UseMode::Read
+                || suffix.mode != UseMode::Read
+                || instruction.output.is_some()
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "String append requires an exclusive String owner and a borrowed String suffix",
+                );
+            }
+        }
         InstructionKind::ListGet { source, index } => {
             let input = operand_type(program, function, source, errors, id, block);
+            if let InstructionKind::StringView { access, .. } = &instruction.kind {
+                if *access != Access::Borrow {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String view must create Borrow access",
+                    );
+                }
+            }
             let index_type = operand_type(program, function, index, errors, id, block);
             let element = input.as_ref().and_then(list_read_element);
             let valid_output = element.as_ref().is_some_and(Type::is_scalar)
@@ -2037,11 +2094,13 @@ fn validate_instruction(
             }
         }
         InstructionKind::StringLen { source }
+        | InstructionKind::StringSearch { source, .. }
         | InstructionKind::StringIsCharBoundary { source, .. }
         | InstructionKind::StringByteAt { source, .. }
         | InstructionKind::StringScalarAt { source, .. }
         | InstructionKind::StringNextScalar { source, .. }
         | InstructionKind::StringSlice { source, .. }
+        | InstructionKind::StringView { source, .. }
         | InstructionKind::StringScalarRead { source, .. } => {
             let input = operand_type(program, function, source, errors, id, block);
             if !input.as_ref().is_some_and(|ty| {
@@ -2069,7 +2128,51 @@ fn validate_instruction(
                     push(errors, id, Some(block), "String offset must be read as u32");
                 }
             }
-            if let InstructionKind::StringSlice { start, end, .. } = &instruction.kind {
+            if let InstructionKind::StringSearch {
+                needle,
+                start,
+                mode,
+                ..
+            } = &instruction.kind
+            {
+                let input = operand_type(program, function, needle, errors, id, block);
+                if !input.as_ref().is_some_and(|ty| {
+                    matches!(ty, Type::String)
+                        || matches!(ty, Type::Reference { inner, .. } if **inner == Type::String)
+                }) || needle.mode != UseMode::Read
+                {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String search needle must be read as a String or String reference",
+                    );
+                }
+                if let Some(start) = start {
+                    if *mode != StringSearchMode::SplitNext
+                        || operand_type(program, function, start, errors, id, block)
+                            != Some(Type::Primitive(Primitive::U32))
+                        || start.mode != UseMode::Read
+                    {
+                        push(
+                            errors,
+                            id,
+                            Some(block),
+                            "String split start must be read as u32",
+                        );
+                    }
+                } else if *mode == StringSearchMode::SplitNext {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "String split requires a start offset",
+                    );
+                }
+            }
+            if let InstructionKind::StringSlice { start, end, .. }
+            | InstructionKind::StringView { start, end, .. } = &instruction.kind
+            {
                 for bound in [start, end] {
                     if operand_type(program, function, bound, errors, id, block)
                         != Some(Type::Primitive(Primitive::U32))
@@ -2131,8 +2234,49 @@ fn validate_instruction(
                     matches!(out, Some(Type::Enum(type_id))
                         if program.types.get(type_id.0 as usize).is_some_and(string_option))
                 }
+                InstructionKind::StringView { .. } => {
+                    matches!(out, Some(Type::Enum(type_id))
+                        if program.types.get(type_id.0 as usize)
+                            .and_then(TypeDef::borrow_option_referent) == Some(&Type::String))
+                }
                 InstructionKind::StringIsCharBoundary { .. } => {
                     out == Some(&Type::Primitive(Primitive::Bool))
+                }
+                InstructionKind::StringSearch {
+                    mode: StringSearchMode::Prefix | StringSearchMode::Suffix,
+                    ..
+                } => out == Some(&Type::Primitive(Primitive::Bool)),
+                InstructionKind::StringSearch {
+                    mode: StringSearchMode::Find,
+                    ..
+                } => {
+                    matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(|ty| ty.is_scalar_option("u32?", Primitive::U32)))
+                }
+                InstructionKind::StringSearch {
+                    mode: StringSearchMode::SplitNext,
+                    ..
+                } => {
+                    let tuple_option = |ty: &TypeDef| {
+                        let TypeDefKind::Enum { variants } = &ty.kind else {
+                            return false;
+                        };
+                        let [some, none] = variants.as_slice() else {
+                            return false;
+                        };
+                        let [Type::Struct(tuple_id)] = some.payload.as_slice() else {
+                            return false;
+                        };
+                        matches!(ty.entry_outcome, None | Some(EntryOutcome::Option))
+                            && none.payload.is_empty()
+                            && program.types.get(tuple_id.0 as usize).is_some_and(|tuple| {
+                                matches!(&tuple.kind, TypeDefKind::Struct { fields }
+                                    if matches!(fields.as_slice(), [a, b, c]
+                                        if a.ty == Type::Primitive(Primitive::U32)
+                                            && b.ty == Type::Primitive(Primitive::U32)
+                                            && c.ty == Type::Primitive(Primitive::Bool)))
+                            })
+                    };
+                    matches!(out, Some(Type::Enum(id)) if program.types.get(id.0 as usize).is_some_and(tuple_option))
                 }
                 InstructionKind::StringScalarRead { width, .. } => {
                     out == Some(&Type::Primitive(if *width {
@@ -4320,7 +4464,7 @@ fn validate_operand_escapes(
                             && matches!(field.source, Source::Local(local)
                                 if function.locals.get(local.0 as usize)
                                     .is_some_and(|local| matches!(local.ty, Type::String | Type::List(_) | Type::Box(_))));
-                        let nested_tuple_move = field.mode == UseMode::Consume
+                        let nested_owner_move = field.mode == UseMode::Consume
                             && struct_fields
                                 .and_then(|fields| fields.get(index))
                                 .is_some_and(|definition| {
@@ -4329,18 +4473,30 @@ fn validate_operand_escapes(
                                         element = inner;
                                     }
                                     let is_array = element != &definition.ty;
-                                    matches!(element, Type::Struct(nested)
-                                        if ((!is_array
-                                            && scoped_string::tuple_owns_string(program, nested.0))
-                                            || (enclosing_owner
-                                                && !(is_array && program.types.get(nested.0 as usize).is_some_and(|d| d.path.module.as_slice() == ["\0tuple"]))
-                                                && scoped_string::is_string_owner_transport(
-                                                    &program.types,
-                                                    element,
-                                                )))
-                                            && matches!(field.source, Source::Local(local)
+                                    let admitted_element = match element {
+                                        Type::String => is_array && enclosing_owner,
+                                        Type::Struct(nested) => {
+                                            let nested_is_tuple =
+                                                program.types.get(nested.0 as usize).is_some_and(
+                                                    |d| d.path.module.as_slice() == ["\0tuple"],
+                                                );
+                                            (!is_array
+                                                && scoped_string::tuple_owns_string(
+                                                    program, nested.0,
+                                                ))
+                                                || (enclosing_owner
+                                                    && !(is_array && nested_is_tuple)
+                                                    && scoped_string::is_string_owner_transport(
+                                                        &program.types,
+                                                        element,
+                                                    ))
+                                        }
+                                        _ => false,
+                                    };
+                                    admitted_element
+                                        && matches!(field.source, Source::Local(local)
                                                 if function.locals.get(local.0 as usize)
-                                                    .is_some_and(|local| local.ty == definition.ty)))
+                                                    .is_some_and(|local| local.ty == definition.ty))
                                 });
                         let enum_owner_move = field.mode == UseMode::Consume
                             && struct_fields
@@ -4355,7 +4511,7 @@ fn validate_operand_escapes(
                                             if function.locals.get(local.0 as usize)
                                                 .is_some_and(|local| local.ty == definition.ty))
                                 });
-                        if !direct_string_move && !nested_tuple_move && !enum_owner_move {
+                        if !direct_string_move && !nested_owner_move && !enum_owner_move {
                             report(block_id, field, true, false);
                         }
                     }
@@ -4459,10 +4615,25 @@ fn validate_operand_escapes(
                     report(block_id, source, false, false);
                     report(block_id, offset, false, false);
                 }
-                InstructionKind::StringSlice { source, start, end } => {
+                InstructionKind::StringSlice { source, start, end }
+                | InstructionKind::StringView {
+                    source, start, end, ..
+                } => {
                     report(block_id, source, false, false);
                     report(block_id, start, false, false);
                     report(block_id, end, false, false);
+                }
+                InstructionKind::StringSearch {
+                    source,
+                    needle,
+                    start,
+                    ..
+                } => {
+                    report(block_id, source, false, false);
+                    report(block_id, needle, false, false);
+                    if let Some(start) = start {
+                        report(block_id, start, false, false);
+                    }
                 }
                 InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
                 InstructionKind::ListPush { target, value } => {
@@ -4516,6 +4687,10 @@ fn validate_operand_escapes(
                     for source in strings {
                         report(block_id, source, false, false);
                     }
+                }
+                InstructionKind::AppendString { owner, suffix } => {
+                    report(block_id, owner, false, false);
+                    report(block_id, suffix, false, false);
                 }
                 InstructionKind::InitInterpolatedString { parts, .. } => {
                     for part in parts {

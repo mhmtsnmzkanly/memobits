@@ -205,6 +205,10 @@ fn transfer_instruction(
                 transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             }
         }
+        InstructionKind::AppendString { owner, suffix } => {
+            transfer_operand(owner, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(suffix, state, diagnostics.as_deref_mut(), function);
+        }
         InstructionKind::InitInterpolatedString { target, parts } => {
             for part in parts {
                 if let memobits_ir::InterpolationPart::Value(source) = part {
@@ -263,7 +267,22 @@ fn transfer_instruction(
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             transfer_operand(offset, state, diagnostics, function);
         }
-        InstructionKind::StringSlice { source, start, end } => {
+        InstructionKind::StringSearch {
+            source,
+            needle,
+            start,
+            ..
+        } => {
+            transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+            transfer_operand(needle, state, diagnostics.as_deref_mut(), function);
+            if let Some(start) = start {
+                transfer_operand(start, state, diagnostics, function);
+            }
+        }
+        InstructionKind::StringSlice { source, start, end }
+        | InstructionKind::StringView {
+            source, start, end, ..
+        } => {
             let mut diagnostics = diagnostics;
             transfer_operand(source, state, diagnostics.as_deref_mut(), function);
             transfer_operand(start, state, diagnostics.as_deref_mut(), function);

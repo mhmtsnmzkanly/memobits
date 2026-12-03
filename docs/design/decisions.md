@@ -10,6 +10,10 @@ remain proposals.
 
 ## Project and build
 
+The [host profile manifest design](host-profiles.md) records the next schema
+for per-host entry points, interfaces, and artifact settings. The rules below
+describe the existing schema where their field locations differ.
+
 - The project is a Rust workspace with crates under `crates/`; implementation
   begins with project discovery/configuration and diagnostics.
 - The default manifest is `project.toml`. `--project PATH` selects another
@@ -1835,7 +1839,8 @@ R1 owning overwrite and the H3 generics step).
   value and cannot be reassigned as a whole yet". Pre-existing limits found while testing,
   unchanged: a struct with an `array<string, N>` field built from a named array local, and
   a struct with an array-of-String field read through `shelf.items[i]`, fail IR validation
-  (TE018) with or without reassignment.
+  (TE018) with or without reassignment. The later string-array ownership fix
+  covers named array moves into struct fields and indexed reads in that case.
 - **Const generic parameters as values.** Inside a generic function, type or method with
   `const N: u32`, a name `N` that no local shadows is a `u32` value of the specialization
   being checked: arithmetic, comparisons, casts, `loop i in 0..N` and `0..=N`, interpolation

@@ -59,6 +59,7 @@ Code, diagnostics, and documentation are written in English.
 
 ## Design and status
 
+- [Architecture and developer guide](docs/architecture.md) — source-to-Wasm walkthrough and where to implement a feature.
 - [Roadmap and status](docs/roadmap.md) — what is done, what is next, known open items.
 - [Accepted decisions](docs/design/decisions.md) — the target language.
 - [Implementation plan](docs/design/implementation-plan.md) — milestones and
@@ -96,9 +97,10 @@ project from source and as standalone Wasm and compares the output to it. See
 | [numeric](examples/topics/numeric/README.md) | Minimal project with a library `[export]` | `cargo run -p memobits-cli -- run --project examples/topics/numeric/project.toml` | `Result: Ok(i32(42))` |
 | [structs](examples/topics/structs/README.md) | Constructors, `share`/`borrow` parameters, nesting, disjoint loans | `cargo run -p memobits-cli -- run --project examples/topics/structs/project.toml` | `Result: Ok(i32(63))` |
 | [astar](examples/apps/astar/README.md) | Fixed-grid A* search with an unreachable-goal case | `cargo run -p memobits-cli -- run --project examples/apps/astar/project.toml` | `Result: Ok(i32(12))` |
+| [csv](examples/apps/csv/README.md) | CSV field scanning with UTF-8 byte spans | `cargo run -p memobits-cli -- run --project examples/apps/csv/project.toml` | `Result: Ok(i32(4))` |
 | [enf-lexer](examples/apps/enf-lexer/README.md) | Bounded ENF byte lexer fixture | `cargo run -p memobits-cli -- run --project examples/apps/enf-lexer/project.toml` | `Result: Ok(i32(0))` |
 | [hashing](examples/apps/hashing/README.md) | FNV-1a, DJB2 and Adler-32 over `array<u8, N>` | `cargo run -p memobits-cli -- run --project examples/apps/hashing/project.toml` | `Result: Ok(u32(1774777415))` |
-| [regex](examples/apps/regex/README.md) | Bounded ASCII regular expression compiler and full matcher | `cargo run -p memobits-cli -- run --project examples/apps/regex/project.toml` | `Result: Ok(i32(0))` |
+| [regex](examples/apps/regex/README.md) | Bounded ASCII regex compiler with whole-input matching and substring search | `cargo run -p memobits-cli -- run --project examples/apps/regex/project.toml` | `Result: Ok(i32(0))` |
 | [tree](examples/apps/tree/README.md) | Binary search tree through `Box<T>` | `cargo run -p memobits-cli -- run --project examples/apps/tree/project.toml` | `Result: i32(3235)` |
 | [utf8-validator](examples/apps/utf8-validator/README.md) | Unicode scalar validation with byte offsets | `cargo run -p memobits-cli -- run --project examples/apps/utf8-validator/project.toml` | `Result: Ok(i32(0))` |
 

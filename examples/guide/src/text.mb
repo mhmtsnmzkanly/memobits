@@ -75,6 +75,51 @@ test fn text_bytes() {
     assert(no_byte("".byte_at(0)));
 }
 
+// split_next returns Some((field_end, next_start, has_next)) for a valid byte
+// boundary. slice() copies a selected field; callers can otherwise keep only
+// byte offsets while stepping through the source.
+fn split_has(
+    value: borrow string,
+    delimiter: borrow string,
+    start: u32,
+    end: u32,
+    next: u32,
+    more: bool,
+) -> bool {
+    match value.split_next(delimiter, start) {
+        Some((field_end, next_start, has_next)) => field_end == end
+            && next_start == next
+            && has_next == more,
+        None => false,
+    }
+}
+
+test fn delimiter_splitting() {
+    let fields := "a,,b,";
+    let comma := ",";
+    let unicode := "aé|😀";
+    let bar := "|";
+    let tail := "tail";
+    let empty := "";
+    let accented := "aé";
+    let leading := ",a";
+    let accent := "é";
+    let unicode_fields := "xéy";
+    assert(split_has(fields.borrow(), comma.borrow(), 0, 1, 2, true));
+    assert(split_has(fields.borrow(), comma.borrow(), 2, 2, 3, true));
+    assert(split_has(fields.borrow(), comma.borrow(), 3, 4, 5, true));
+    assert(split_has(fields.borrow(), comma.borrow(), 5, 5, 5, false));
+    assert(split_has(leading.borrow(), comma.borrow(), 0, 0, 1, true));
+    assert(split_has(unicode.borrow(), bar.borrow(), 0, 3, 4, true));
+    assert(split_has(unicode.borrow(), bar.borrow(), 4, 8, 8, false));
+    assert(split_has(tail.borrow(), empty.borrow(), 0, 4, 4, false));
+    assert(split_has(unicode_fields.borrow(), accent.borrow(), 0, 1, 3, true));
+    assert(split_has(unicode_fields.borrow(), accent.borrow(), 3, 4, 4, false));
+    assert(split_has(tail.borrow(), comma.borrow(), 4, 4, 4, false));
+    assert(split_has(tail.borrow(), empty.borrow(), 4, 4, 4, false));
+    assert(match accented.split_next(comma, 2) { Some(_) => false, None => true });
+}
+
 fn scalar_is(scalar: u32?, expected: u32) -> bool {
     match scalar { Some(value) => value == expected, None => false }
 }
@@ -294,6 +339,16 @@ test fn text_concat() {
     assert(count == 21);
 }
 
+test fn text_repeated_push_str() {
+    var text := "";
+    loop _ in 0..128 {
+        text.push_str("x");
+    }
+    assert(text.len() == 128);
+    assert(byte_is(text.byte_at(0), 120));
+    assert(byte_is(text.byte_at(127), 120));
+}
+
 // Internal Results can return static text. The match moves the String out
 // of Ok. Exported String results remain gated.
 fn static_label(found: bool) -> string ! Error {
@@ -501,4 +556,63 @@ test fn string_scalar_steps_and_slices() {
         Some(part) => assert(part.len() == 2),
         None => assert(false),
     }
+}
+
+fn is_city_header(value: borrow string) -> bool {
+    value.len() == 4 && value.starts_with("city")
+}
+
+// view() returns a local optional borrow whose descriptor points into the
+// original UTF-8 buffer. Invalid ranges and non-boundary offsets return None.
+test fn string_views() {
+    let row := "name,city";
+    match row.view(5, 9) {
+        Some(field) => assert(is_city_header(field)),
+        None => assert(false),
+    }
+    match row.view(5, 10) { Some(_) => assert(false), None => assert(true) }
+    let unicode := "Aé😀Z";
+    match unicode.view(2, 3) { Some(_) => assert(false), None => assert(true) }
+    match unicode.view(1, 7) {
+        Some(part) => assert(part.len() == 6),
+        None => assert(false),
+    }
+    match row.view(2, 2) { Some(part) => assert(part.len() == 0), None => assert(false) }
+    match row.view(10, 10) { Some(_) => assert(false), None => assert(true) }
+    let borrowed_row := "prefix|city";
+    let view := borrowed_row.view(7, 11);
+    match view { Some(field) => assert(is_city_header(field)), None => assert(false) }
+    let moved_row := borrowed_row;
+    assert(moved_row.len() == 11);
+}
+
+// String prefix and search operations compare UTF-8 bytes without allocating.
+// find returns the first matching byte offset rather than a scalar index;
+// an empty needle matches at byte zero.
+test fn string_prefix_and_find() {
+    let text := "Aé😀Z";
+    assert(text.starts_with(""));
+    assert("ab".concat("cd").starts_with("ab"));
+    assert(text.starts_with("Aé"));
+    assert(!text.starts_with("é"));
+    match text.find("😀") { Some(offset) => assert(offset == 3), None => assert(false) }
+    match text.find("é😀") { Some(offset) => assert(offset == 1), None => assert(false) }
+    match "ababa".find("ba") { Some(offset) => assert(offset == 1), None => assert(false) }
+    match "abcd".find("bc".concat("")) {
+        Some(offset) => assert(offset == 1),
+        None => assert(false),
+    }
+    match text.find("") { Some(offset) => assert(offset == 0), None => assert(false) }
+    match text.find("missing") { Some(_) => assert(false), None => assert(true) }
+}
+
+// ends_with compares exact UTF-8 bytes and does not allocate.
+test fn string_ends_with() {
+    let text := "Aé😀Z";
+    assert(text.ends_with(""));
+    assert(text.ends_with("😀Z"));
+    assert(!text.ends_with("é"));
+    assert("ab".concat("cd").ends_with("cd"));
+    assert("".ends_with(""));
+    assert(!"".ends_with("x"));
 }

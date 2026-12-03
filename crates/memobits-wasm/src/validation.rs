@@ -498,6 +498,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::Capture(_)
         | InstructionKind::Copy { .. }
         | InstructionKind::StringLen { .. }
+        | InstructionKind::StringSearch { .. }
         | InstructionKind::ListGet { .. }
         | InstructionKind::ListRead { .. }
         | InstructionKind::CollectionSearch { .. }
@@ -508,6 +509,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::EndListLocal { .. }
         | InstructionKind::EmptyList
         | InstructionKind::InitConcatString { .. }
+        | InstructionKind::AppendString { .. }
         | InstructionKind::StringEquals { .. }
         | InstructionKind::InitInterpolatedString { .. }
         | InstructionKind::StringIsCharBoundary { .. }
@@ -515,6 +517,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::StringScalarAt { .. }
         | InstructionKind::StringNextScalar { .. }
         | InstructionKind::StringSlice { .. }
+        | InstructionKind::StringView { .. }
         | InstructionKind::StringScalarRead { .. }
         | InstructionKind::ValidateUtf8 { .. }
         | InstructionKind::Assign { .. } => None,
