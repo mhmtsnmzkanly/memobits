@@ -1,0 +1,11 @@
+use model::Leaf;
+         pub type Base: Error { secret: u32 }
+         pub fn make() -> Leaf {
+             var value := Leaf { code: 2, secret: 3, line: 5 };
+             value.secret += 1;
+             value
+         }
+         pub fn read(value: Leaf) -> u32 {
+             let Leaf { code, secret, line } := value;
+             code + secret + line
+         }

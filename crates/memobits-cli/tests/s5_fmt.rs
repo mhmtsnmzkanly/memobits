@@ -1,17 +1,18 @@
 //! S5-1: `mb fmt`. Exit codes, `--check`, parse errors, project and file
 //! modes, and the guarantee that formatting never changes behavior.
+#[path = "common/command.rs"]
+mod command_support;
+// These suites use absolute paths, so only the directory guard is needed.
+#[allow(dead_code)]
+mod common;
+
+use command_support::mb;
+use common::Fixture;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
-
-fn mb(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mb"))
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
@@ -21,11 +22,8 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("memobits-s5fmt-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> Fixture {
+    Fixture::new(&format!("memobits-s5fmt-{name}"))
 }
 
 const MESSY: &str = "fn  main( )->i32{let a:=1+2*3;  // keep me\n    Ok( a )}\n";
@@ -33,7 +31,8 @@ const TIDY: &str = "fn main() -> i32 {\n    let a := 1 + 2 * 3; // keep me\n    
 
 #[test]
 fn formats_files_in_place_and_is_then_stable() {
-    let dir = scratch("inplace");
+    let fixture = scratch("inplace");
+    let dir = &fixture.0;
     let file = dir.join("a.mb");
     fs::write(&file, MESSY).unwrap();
     let path = file.to_str().unwrap();
@@ -49,12 +48,12 @@ fn formats_files_in_place_and_is_then_stable() {
     assert!(stdout(&second).contains("0 file(s) reformatted, 1 unchanged"));
     assert!(!stdout(&second).contains("formatted a.mb"));
     assert_eq!(fs::read_to_string(&file).unwrap(), TIDY);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn check_lists_files_exits_one_and_writes_nothing() {
-    let dir = scratch("check");
+    let fixture = scratch("check");
+    let dir = &fixture.0;
     let messy = dir.join("messy.mb");
     let tidy = dir.join("tidy.mb");
     fs::write(&messy, MESSY).unwrap();
@@ -82,12 +81,12 @@ fn check_lists_files_exits_one_and_writes_nothing() {
     let clean = mb(&["fmt", "--check", tidy.to_str().unwrap()]);
     assert_eq!(clean.status.code(), Some(0));
     assert!(!stdout(&clean).contains("would reformat"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn parse_errors_are_reported_and_the_file_is_left_untouched() {
-    let dir = scratch("errors");
+    let fixture = scratch("errors");
+    let dir = &fixture.0;
     let broken = dir.join("broken.mb");
     let source = "fn main( {  let x := ;\n";
     fs::write(&broken, source).unwrap();
@@ -106,12 +105,12 @@ fn parse_errors_are_reported_and_the_file_is_left_untouched() {
     let check = mb(&["fmt", "--check", broken.to_str().unwrap()]);
     assert_eq!(check.status.code(), Some(1));
     assert!(stderr(&check).contains("SE00"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn project_mode_formats_every_source_module() {
-    let dir = scratch("project");
+    let fixture = scratch("project");
+    let dir = &fixture.0;
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("project.toml"),
@@ -152,7 +151,6 @@ fn project_mode_formats_every_source_module() {
         .contains("pub fn add(a: i32, b: i32) -> i32 { a + b }"));
     let again = mb(&["fmt", "--check", "--project", manifest]);
     assert_eq!(again.status.code(), Some(0));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -227,7 +225,8 @@ fn formatting_scrambled_examples_preserves_behavior() {
     }
     projects.sort();
     assert!(projects.len() >= 13);
-    let temp = scratch("scrambled");
+    let fixture = scratch("scrambled");
+    let temp = &fixture.0;
     let mut failures = Vec::new();
     for project in &projects {
         let name = project.file_name().unwrap().to_str().unwrap();
@@ -269,6 +268,49 @@ fn formatting_scrambled_examples_preserves_behavior() {
             }
         }
     }
-    let _ = fs::remove_dir_all(&temp);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn mixed_check_results_preserve_report_and_error_order() {
+    let fixture = scratch("mixed-output");
+    let dir = &fixture.0;
+    fs::write(dir.join("second.mb"), MESSY).unwrap();
+    fs::write(dir.join("first.mb"), MESSY).unwrap();
+    fs::write(dir.join("clean.mb"), TIDY).unwrap();
+    let broken = "fn main( {  let x := ;\n";
+    fs::write(dir.join("broken.mb"), broken).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_mb"))
+        .current_dir(dir)
+        .args([
+            "fmt",
+            "--check",
+            "missing.mb",
+            "second.mb",
+            "broken.mb",
+            "clean.mb",
+            "first.mb",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report = stdout(&output);
+    let lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines.len(), 3, "{report}");
+    assert!(lines[0].starts_with("would reformat second.mb ("));
+    assert!(lines[1].starts_with("would reformat first.mb ("));
+    assert_eq!(
+        lines[2],
+        "fmt: 2 file(s) would be reformatted, 1 already formatted"
+    );
+    let errors = stderr(&output);
+    let missing = errors.find("missing.mb").expect("missing-file error");
+    let invalid = errors.find("broken.mb").expect("syntax error");
+    assert!(missing < invalid, "{errors}");
+    assert!(errors.contains("SE00"), "{errors}");
+    assert_eq!(fs::read_to_string(dir.join("second.mb")).unwrap(), MESSY);
+    assert_eq!(fs::read_to_string(dir.join("first.mb")).unwrap(), MESSY);
+    assert_eq!(fs::read_to_string(dir.join("clean.mb")).unwrap(), TIDY);
+    assert_eq!(fs::read_to_string(dir.join("broken.mb")).unwrap(), broken);
 }

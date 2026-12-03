@@ -1,0 +1,1 @@
+use core::ops::BitXorAssign; type Flags { value: u32 } extend Flags of BitXorAssign { type Rhs = u32; fn bitxor_assign(share self, rhs: u32) { self.value ^= rhs; } } fn change(other: share Flags) -> u32 { other.value = 4; 2 } fn main() -> u32 { var items := [Flags { value: 1 }, Flags { value: 8 }]; items[0] ^= change(items[1].share()); items[0].value + items[1].value }

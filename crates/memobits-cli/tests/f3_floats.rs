@@ -1,48 +1,11 @@
 //! F3: floating-point values in string interpolation print Rust's `Display`
 //! text (shortest round-trip digits, no exponent). Expected texts come from
 //! Rust's own `format!("{}", v)`; every run is from source and standalone Wasm.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-f3-floats-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -187,18 +150,7 @@ const OK: &str = "Result: i32(42)\n";
 /// The guest hashes a string with two independent polynomial hashes and the
 /// length; Rust computes the same from `format!("{}", v)`, so a large table
 /// is checked without spelling out every byte.
-const MIX: &str = r#"fn mix(s: borrow string) -> u64 {
-    var a: u64 = 7;
-    var b: u64 = 11;
-    loop i in 0..s.len() {
-        let c: u64 = match s.byte_at(i) { Some(x) => x as u64, None => 0 };
-        a = (a * 131 + c) % 1000000007;
-        b = (b * 257 + c) % 998244353;
-    }
-    a * 1000000000 + b
-}
-fn chk(s: borrow string, n: u32, h: u64) -> bool { s.len() == n && mix(s) == h }
-"#;
+const MIX: &str = include_str!("fixtures/f3_floats/mix.mb");
 
 fn mix(text: &str) -> u64 {
     let (mut a, mut b) = (7u64, 11u64);
@@ -287,7 +239,7 @@ fn table_program(ty: &str, cases: &[Case]) -> String {
 }
 
 fn run_program(source: &str) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     project(&f, "", source);
     let source_run = f.run(&["run", "--no-fuel-limit"]);
     assert!(
@@ -516,7 +468,7 @@ fn has_operator(wasm: &[u8], wanted: fn(&wasmparser::Operator) -> bool) -> bool 
 }
 
 fn builds_with_float_formatter(source: &str) -> bool {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     project(&f, "", source);
     let path = build_wasm(&f, "probe.wasm");
     // `f64.ceil` appears only in the float formatter's scale estimate.
@@ -633,7 +585,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
         }
         expected += format!("{s}|{x}").len() as u64;
     }
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     f.write(
         "project.toml",
         "[package]\nname='f3-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -666,19 +618,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
 
     // Mutation: keep every formatted string alive in a list that is never
     // emptied. The same cap must now be exhausted and trap in the allocator.
-    let leaking = r#"use alloc::List;
-fn main() -> u32 {
-    var kept: List<string> = [];
-    var i: u32 = 0;
-    loop {
-        if i == 4096 { break; }
-        let x: f64 = (i as f64) * 1.1 / 7.0;
-        kept.push("x={x} i={i}");
-        i += 1;
-    }
-    kept.len()
-}
-"#;
+    let leaking = include_str!("fixtures/f3_floats/leaking.mb");
     f.write("src/main.mb", leaking);
     let leak_path = build_wasm(&f, "f3-leak.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&leak_path).unwrap());
@@ -691,7 +631,7 @@ fn main() -> u32 {
 
 #[test]
 fn float_placeholders_need_the_alloc_layer_and_other_types_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     project(&f, "alloc = false", "fn main() {}\n");
     rejects(
         &f,
@@ -701,7 +641,7 @@ fn float_placeholders_need_the_alloc_layer_and_other_types_stay_rejected() {
     );
     // Types other than the supported scalars keep the generic diagnostic,
     // which now names floats among the supported ones.
-    let g = Fixture::new();
+    let g = Fixture::new("memobits-f3-floats");
     project(&g, "", "fn main() {}\n");
     rejects(
         &g,
@@ -802,7 +742,7 @@ fn transport_expected() -> u64 {
 #[test]
 fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_memory() {
     let expected = transport_expected();
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     f.write(
         "project.toml",
         "[package]\nname='f3-transport'\nentry='main::main'\n[build]\nstack_size=8192\n",
@@ -847,7 +787,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
 
 #[test]
 fn plain_enum_and_tuple_fields_do_not_block_transport_and_enum_only_structs_stay_out() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f3-floats");
     project(
         &f,
         "",

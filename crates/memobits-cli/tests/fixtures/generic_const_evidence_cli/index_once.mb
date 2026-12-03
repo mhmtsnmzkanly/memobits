@@ -1,0 +1,19 @@
+
+        use core::ops::AddAssign;
+        type Cell { value: u32 }
+        extend Cell of AddAssign {
+            type Rhs = Cell;
+            fn add_assign(share self, rhs: Cell) { self.value += rhs.value; }
+        }
+        fn update<T, const N: u32>(var values: array<T, N>, var index: u32, var rhs: T::Rhs) -> array<T, N>
+            where T: AddAssign {
+            values[{ index += 1; index }] += { rhs.value += 1; rhs };
+            values
+        }
+        fn main() -> i32 {
+            let result := update(
+                [Cell { value: 11 }, Cell { value: 20 }], 0, Cell { value: 2 }
+            );
+            (result[0].value + result[1].value + 8) as i32
+        }
+    

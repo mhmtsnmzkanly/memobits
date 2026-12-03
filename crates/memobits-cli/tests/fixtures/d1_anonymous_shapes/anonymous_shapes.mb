@@ -1,0 +1,37 @@
+
+        type Phase = enum [Ready, Waiting];
+        type OtherPhase = enum [Ready, Waiting];
+        type PayloadState [Present(i32), Absent]
+
+        fn phase() -> Phase { Ready }
+        fn other_phase() -> OtherPhase { Ready }
+        fn record_sum(value: { right: u32, left: u32 }) -> u32 {
+            value.left + value.right
+        }
+
+        fn main() -> i32 {
+            var order: u32 = 0;
+            let first := {
+                right: { order += 1; order },
+                left: { order += 1; order },
+            };
+            let reordered := {
+                left: { order += 1; order },
+                right: { order += 1; order },
+            };
+            let selected := if true { first } else { reordered };
+            let phase_value: Phase = phase();
+            let other_value: OtherPhase = other_phase();
+            let payload: PayloadState = PayloadState::Present(7);
+            let payload_value := match payload {
+                PayloadState::Present(value) => value as u32,
+                PayloadState::Absent => 0 as u32,
+            };
+            let tags := match phase_value {
+                Ready => match other_value { Ready => 2 as u32, Waiting => 0 as u32 },
+                Waiting => 0 as u32,
+            };
+            let total := record_sum({ left: 40, right: 2 });
+            (selected.right * 10 + selected.left + order + total + tags + payload_value) as i32
+        }
+        

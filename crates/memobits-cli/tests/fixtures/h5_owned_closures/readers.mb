@@ -1,0 +1,9 @@
+fn adder(n: i32) -> fn() -> i32 { fn() -> i32 => n }
+fn once(f: fn() -> i32) -> i32 { f() }
+fn read(f: borrow fn() -> i32) -> i32 { f() }
+fn bump(f: share fn() -> i32) -> i32 { f() }
+fn main() -> i32 {
+    let a := adder(40);
+    let b := adder(1);
+    once(adder(0)) + read(a) + bump(b) + a() + b() - 41 - 0 + 0 + 0
+}

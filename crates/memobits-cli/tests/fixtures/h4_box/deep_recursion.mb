@@ -1,0 +1,15 @@
+use alloc::Box;
+type Cell [Nil, Cons(i32, Box<Cell>)]
+fn build(n: i32) -> Cell {
+    if n == 0 { Cell::Nil } else { Cell::Cons(n, Box(build(n - 1))) }
+}
+fn len(c: borrow Cell) -> i32 {
+    match c {
+        Nil => 0,
+        Cons(_, rest) => 1 + len(rest.borrow()),
+    }
+}
+fn main() -> i32 {
+    let c := build(400);
+    len(c.borrow())
+}

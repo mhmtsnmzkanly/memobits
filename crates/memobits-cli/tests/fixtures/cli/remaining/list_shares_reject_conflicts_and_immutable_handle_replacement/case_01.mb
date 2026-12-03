@@ -1,0 +1,3 @@
+use alloc::List; fn add(view: share List<u8>) { view.push(1); }
+             fn main() { var items: List<u8> = []; let view := items.borrow();
+                         add(items.share()); view.len(); }

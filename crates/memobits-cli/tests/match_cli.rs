@@ -1,82 +1,23 @@
 //! End-to-end `match` programs (package B2): source runs and built artifacts,
 //! cross-module and aliased enums, and the diagnostics users see.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-match-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='matching'\nentry='app::main'\n",
-        );
-        fixture
-    }
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-    /// Run from source and from the built artifact; both must agree.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
-        String::from_utf8(from_source.stdout).unwrap().trim().into()
-    }
-    fn error(&self, source: &str, code: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["run"]);
-        assert_eq!(output.status.code(), Some(1), "{source}");
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(code), "{source}: {text}");
-        text
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[path = "common/basic_app.rs"]
+mod basic_app_support;
+mod common;
+
+use basic_app_support::basic_app_fixture;
+use common::Fixture;
+use std::{fs, path::PathBuf};
+
+fn make_fixture() -> Fixture {
+    basic_app_fixture("memobits-match-cli", "matching")
 }
 
 const SHAPE: &str = "type Shape [ Empty, Circle(f64), Rect(f64, f64) ]\n";
 
 #[test]
 fn shape_areas_via_match_return_floats_and_integers() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}\
@@ -101,31 +42,18 @@ fn shape_areas_via_match_return_floats_and_integers() {
 
 #[test]
 fn nested_enums_and_aggregate_payloads_match() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type P { x: i32, y: i32 }\n\
-             type Inner [ Num(i32), Pt(P, array<i32, 2>) ]\n\
-             type Outer [ Nothing, Some(Inner), Two(Inner, Inner) ]\n\
-             fn weigh(i: Inner) -> i32 {\n\
-                 match i { Inner::Num(n) => n, Inner::Pt(p, a) => { let q := p; q.x * q.y + a[1] } }\n\
-             }\n\
-             fn main() -> i32 {\n\
-                 let o := Outer::Two(Inner::Num(5), Inner::Pt(P { x: 3, y: 4 }, [0, 100]));\n\
-                 match o {\n\
-                     Outer::Nothing => -1,\n\
-                     Outer::Some(i) => weigh(i),\n\
-                     Outer::Two(a, b) => weigh(a) + weigh(b),\n\
-                 }\n\
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/match_cli/nested_aggregate_payloads.mb"
+        )),
         "Result: i32(117)"
     );
 }
 
 #[test]
 fn match_over_values_built_in_a_loop() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}\
@@ -154,7 +82,7 @@ fn match_over_values_built_in_a_loop() {
 
 #[test]
 fn divergent_arms_and_statement_position_matches() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}\
@@ -179,64 +107,30 @@ fn divergent_arms_and_statement_position_matches() {
 
 #[test]
 fn a_state_machine_enum_steps_to_completion() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type State [ Start, Running(i32), Done(i32) ]\n\
-             fn step(s: State) -> State {\n\
-                 match s {\n\
-                     State::Start => State::Running(1),\n\
-                     State::Running(n) => if n >= 4 { State::Done(n * n) } else { State::Running(n + 1) },\n\
-                     State::Done(n) => State::Done(n),\n\
-                 }\n\
-             }\n\
-             fn result(s: State) -> i32 { match s { State::Done(n) => n, _ => -1 } }\n\
-             fn main() -> i32 {\n\
-                 var s := State::Start;\n\
-                 var steps := 0;\n\
-                 loop {\n\
-                     s = step(s);\n\
-                     steps += 1;\n\
-                     if steps == 5 { break; }\n\
-                 }\n\
-                 result(s) * 10 + steps\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/match_cli/state_machine.mb")),
         "Result: i32(165)"
     );
 }
 
 #[test]
 fn imported_and_aliased_enums_match_through_qualified_paths() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/shapes.mb",
         "pub type Shape [ Empty, Circle(f64), Rect(i32, i32) ]\n\
          pub fn square(n: i32) -> Shape { Shape::Rect(n, n) }\n",
     );
     assert_eq!(
-        f.result(
-            "use shapes::Shape;\n\
-             type Alias = shapes::Shape;\n\
-             type Local = Shape;\n\
-             fn area(s: Alias) -> i32 {\n\
-                 match s {\n\
-                     Alias::Empty => 0,\n\
-                     shapes::Shape::Circle(_) => 1,\n\
-                     Local::Rect(w, h) => w * h,\n\
-                 }\n\
-             }\n\
-             fn main() -> i32 {\n\
-                 area(shapes::square(6)) + area(Alias::Circle(1.0)) + area(Local::Empty)\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/match_cli/imported_aliases.mb")),
         "Result: i32(37)"
     );
 }
 
 #[test]
 fn aliases_of_enum_types_resolve_variant_paths() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}type S = Shape;\ntype T = S;\n\
@@ -259,7 +153,7 @@ fn aliases_of_enum_types_resolve_variant_paths() {
 
 #[test]
 fn match_diagnostics_name_the_problem() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!("{SHAPE}fn main() -> i32 {{ match Shape::Empty {{ Shape::Empty => 1 }} }}"),
         "TE031",
@@ -302,7 +196,7 @@ fn match_diagnostics_name_the_problem() {
 
 #[test]
 fn the_scrutinee_is_consumed_and_payloads_are_owned() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!(
             "{SHAPE}fn main() -> i32 {{\n    let s := Shape::Circle(1.0);\n    let n := match s {{ Shape::Circle(_) => 1, _ => 2 }};\n    match s {{ _ => n }}\n}}"
@@ -318,7 +212,7 @@ fn the_scrutinee_is_consumed_and_payloads_are_owned() {
 
 #[test]
 fn borrowed_and_place_scrutinees_match_in_place() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}type H {{ s: Shape }}\n\
@@ -336,7 +230,7 @@ fn borrowed_and_place_scrutinees_match_in_place() {
 
 #[test]
 fn unsupported_pattern_forms_are_syntax_errors_with_hints() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (pattern, hint) in [
         ("1.5 => 0,", "floating-point literals"),
         ("Shape::Circle(1.0) => 0,", "floating-point literals"),
@@ -353,7 +247,7 @@ fn unsupported_pattern_forms_are_syntax_errors_with_hints() {
 #[test]
 fn the_enums_example_project_runs_from_source_and_artifact() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/topics/enums");
-    let copy = Fixture::new();
+    let copy = make_fixture();
     fs::remove_file(copy.0.join("project.toml")).unwrap();
     copy.write(
         "project.toml",
@@ -383,17 +277,11 @@ fn the_enums_example_project_runs_from_source_and_artifact() {
 
 // ---- Package B3: borrowing matches over places and references ----
 
-const GEOM: &str = "type P { x: i32, y: i32 }\n\
-    type Shape [ Empty, Circle(i32), Rect(i32, i32), Poly(P, array<i32, 3>) ]\n\
-    type Holder { shape: Shape, tag: P }\n\
-    fn is_big(s: borrow Shape) -> bool {\n\
-        match s { Shape::Rect(w, h) => w * h > 10, _ => false }\n\
-    }\n\
-    fn sum_point(p: borrow P) -> i32 { p.x + p.y }\n";
+const GEOM: &str = include_str!("fixtures/match_cli/geometry_types.mb");
 
 #[test]
 fn matching_an_enum_array_in_a_loop_counts_variants_and_sums_payloads() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{GEOM}\
@@ -424,7 +312,7 @@ fn matching_an_enum_array_in_a_loop_counts_variants_and_sums_payloads() {
 
 #[test]
 fn matching_a_struct_field_and_borrowing_params_agree_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{GEOM}\
@@ -443,7 +331,7 @@ fn matching_a_struct_field_and_borrowing_params_agree_from_source_and_artifact()
 
 #[test]
 fn nested_enum_payloads_and_aggregate_payload_bindings_read_through_references() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{GEOM}\
@@ -465,7 +353,7 @@ fn nested_enum_payloads_and_aggregate_payload_bindings_read_through_references()
 
 #[test]
 fn a_disjoint_write_during_a_payload_borrow_runs_and_an_overlapping_one_is_be005() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{GEOM}\
@@ -505,7 +393,7 @@ fn a_disjoint_write_during_a_payload_borrow_runs_and_an_overlapping_one_is_be005
 
 #[test]
 fn a_dynamic_index_write_during_a_payload_borrow_is_be005() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!(
             "{GEOM}\
@@ -526,7 +414,7 @@ fn a_dynamic_index_write_during_a_payload_borrow_is_be005() {
 
 #[test]
 fn payload_bindings_cannot_be_moved_out_or_written_and_owned_matches_still_consume() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!(
             "{GEOM}\

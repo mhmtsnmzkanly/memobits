@@ -1,0 +1,10 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn dbl(x: i32) -> i32 { x * 2 }
+fn neg(x: i32) -> i32 { 0 - x }
+fn flag(b: bool) -> bool { b }
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn test_flag(f: fn(bool) -> bool) -> bool { f(true) }
+fn main() -> i32 {
+    let ok := if test_flag(flag) { 1 } else { 0 };
+    apply(inc, 1) + apply(dbl, 2) + apply(neg, 3) + apply(fn(x) => x, 4) + ok
+}

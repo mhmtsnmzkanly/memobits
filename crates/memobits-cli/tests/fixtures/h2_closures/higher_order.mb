@@ -1,0 +1,8 @@
+fn higher(h: borrow fn(borrow fn(i32) -> i32) -> i32) -> i32 {
+    h(fn(x) => x * 2)
+}
+fn plain(g: borrow fn(i32) -> i32) -> i32 => g(5)
+fn main() -> i32 {
+    let base := 7;
+    higher(fn(g) => g(1) + base) + higher(plain)
+}

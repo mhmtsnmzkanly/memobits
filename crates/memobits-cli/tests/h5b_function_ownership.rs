@@ -5,57 +5,29 @@
 //! mutates a captured variable is accepted only where the type is `var fn`, and
 //! a `var fn` value is called through a mutable place. Every positive program
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::modules(&[("main", source)], "")
-    }
-
-    fn with(source: &str, extra_manifest: &str) -> Self {
-        Self::modules(&[("main", source)], extra_manifest)
-    }
-
-    fn modules(files: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h5b-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h5b'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in files {
-            fs::write(path.join("src").join(format!("{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_modules(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
+    fixture_modules(&[("main", source)], extra_manifest)
+}
+
+fn fixture_modules(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h5b",
+        &format!("[package]\nname='h5b'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -72,7 +44,7 @@ fn failure(f: &Fixture, source: &str) -> String {
 
 /// `check --tests` must fail with `code` and a message containing `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let stderr = failure(&Fixture::new(source), source);
+    let stderr = failure(&make_fixture(source), source);
     assert!(
         stderr.contains(code) && stderr.contains(needle),
         "expected {code} `{needle}` for:\n{source}\n{stderr}"
@@ -118,7 +90,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 const ITERATIONS: u32 = 4_096;
@@ -221,11 +193,11 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
         ),
     ];
     for (probe, code) in negatives {
-        let alone = Fixture::modules(&[("main", &main_with(probe))], "");
+        let alone = fixture_modules(&[("main", &main_with(probe))], "");
         let alone_err = failure(&alone, probe);
         assert!(alone_err.contains(code), "{alone_err}");
         let probe_module = format!("use a;\n{probe}");
-        let with_owner = Fixture::modules(&[("a", owner), ("main", &main_with(&probe_module))], "");
+        let with_owner = fixture_modules(&[("a", owner), ("main", &main_with(&probe_module))], "");
         let with_err = failure(&with_owner, probe);
         assert!(with_err.contains(code), "{with_err}");
         // Same diagnostics (codes and messages) in both projects.
@@ -240,10 +212,10 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
     // A program that lends a plain function and calls a stored one in place is
     // accepted and gives the same result with and without the other module.
     let positive = "use alloc::List;\nfn inc(x: i32) -> i32 { x + 1 }\nfn probe(f: borrow fn(i32) -> i32) -> i32 { f(1) + f(2) }\nfn main() -> i32 {\n    let f := inc;\n    var fs: List<fn(i32) -> i32> = [];\n    fs.push(inc);\n    probe(f) + probe(f) + fs[0](1) + probe(inc) + 25\n}\n";
-    verify(&Fixture::new(positive), 0, 42, "alone");
+    verify(&make_fixture(positive), 0, 42, "alone");
     let with_use = format!("use a;\n{positive}");
     verify(
-        &Fixture::modules(&[("a", owner), ("main", &with_use)], ""),
+        &fixture_modules(&[("a", owner), ("main", &with_use)], ""),
         0,
         42,
         "with another module's closure",
@@ -251,7 +223,7 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
     // The capturing module itself still works when used.
     let user = "use a;\nfn main() -> i32 { a::adder(40)(2) }\n";
     verify(
-        &Fixture::modules(&[("a", owner), ("main", user)], ""),
+        &fixture_modules(&[("a", owner), ("main", user)], ""),
         0,
         42,
         "owner module in use",
@@ -262,15 +234,7 @@ fn a_capturing_closure_in_another_module_changes_nothing() {
 fn plain_values_are_move_only_with_fresh_values_per_mention() {
     // A name or non-capturing literal is a fresh value at each mention.
     single(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    let a := inc;
-    let b := inc;
-    let lit1 := fn(x: i32) -> i32 => x + 2;
-    apply(inc, 1) + apply(inc, 2) + a(3) + b(4) + apply(fn(x) => x * 2, 5) + lit1(1) + apply(a, 1) + 13
-}
-"#,
+        include_str!("fixtures/h5b_function_ownership/fresh_values.mb"),
         0,
         // 2 + 3 + 4 + 5 + 10 + 3 + 2 + 13 = 42.
         42,
@@ -297,7 +261,7 @@ fn main() -> i32 {
         // (A whole function value is assignable since F4; see `f4_followups.rs`.)
     ] {
         let source = format!("{prelude}fn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(stderr.contains(code), "{body}: expected {code}\n{stderr}");
     }
     // The permitted ways out and around.
@@ -334,94 +298,7 @@ fn var_fn_types_in_every_position_and_calls_through_mutable_places() {
     // `var` local, a `share fn` parameter, a field or element of a `var`
     // owner, and a temporary; `fn` converts to `var fn` and both lend to
     // `share fn` (a `fn` also to `borrow fn`).
-    let source = r#"use alloc::List;
-fn inc(x: i32) -> i32 { x + 1 }
-fn counter(start: i32) -> var fn() -> i32 {
-    var c := start;
-    fn() -> i32 { c += 1; c }
-}
-fn reader(n: i32) -> fn() -> i32 { fn() -> i32 => n }
-fn run_twice(var f: var fn() -> i32) -> i32 { f() + f() }
-fn through_share(f: share fn() -> i32) -> i32 { f() + f() }
-fn through_borrow(f: borrow fn() -> i32) -> i32 { f() + f() }
-type Slot { run: var fn() -> i32 }
-type Step [ Run(var fn() -> i32), Skip ]
-type Plain [ Run(fn() -> i32), Skip ]
-fn is_run(step: Step) -> bool { match step { Run(f) => true, Skip => false } }
-fn has_value(m: (var fn() -> i32)?) -> bool { match m { Some(f) => true, None => false } }
-fn call_plain(p: Plain) -> i32 { match p { Run(f) => f(), Skip => 0 } }
-fn maybe(flag: bool) -> (var fn() -> i32)? {
-    if flag { Some(counter(100)) } else { None }
-}
-fn hold<T>(value: T) -> var fn() -> T { fn() -> T => value }
-fn pass<T>(f: var fn() -> T) -> var fn() -> T { f }
-fn adder(n: i32) -> var fn(i32) -> i32 { fn(x) => x + n }
-test fn let_return_and_parameter_positions() {
-    var c := counter(0);
-    assert(c() == 1);
-    assert(c() == 2);
-    assert(run_twice(counter(10)) == 23);
-    // A temporary is a mutable place.
-    assert(counter(5)() == 6);
-    let annotated: var fn() -> i32 = counter(20);
-    var moved := annotated;
-    assert(moved() == 21);
-}
-test fn share_parameters_and_lending() {
-    var c := counter(0);
-    assert(through_share(c) == 3);
-    assert(through_share(c) == 7);
-    assert(c() == 5);
-    // A `fn` value is lent to `borrow fn` and `share fn` parameters.
-    let r := reader(4);
-    assert(through_borrow(r) == 8);
-    assert(through_share(r) == 8);
-    assert(r() == 4);
-    // A `var fn` is lent to a `share fn`, a closure literal that reads goes to either.
-    let k := 3;
-    assert(through_borrow(fn() -> i32 => k) == 6);
-}
-test fn fn_coerces_to_var_fn() {
-    let r := reader(7);
-    let widened: var fn() -> i32 = r;
-    var w := widened;
-    assert(w() == 7);
-    assert(run_twice(reader(2)) == 4);
-    let h := hold(9);
-    var hv := h;
-    assert(hv() == 9);
-    var passed := pass(counter(40));
-    assert(passed() == 41);
-    var add := adder(3);
-    assert(add(4) == 7);
-}
-test fn var_fn_in_fields_elements_and_options() {
-    var slot := Slot { run: counter(30) };
-    assert((slot.run)() == 31);
-    assert(slot.run() == 32);
-    var list: List<var fn() -> i32> = [];
-    list.push(counter(50));
-    list.push(counter(60));
-    assert(list[0]() == 51);
-    assert(list[0]() == 52);
-    assert(list[1]() == 61);
-    var array := [counter(70), counter(80)];
-    assert(array[1]() == 81);
-    // Payload bindings are read-only places: a `var fn` payload is moved
-    // around and dropped, and a plain `fn` payload is called.
-    let step := Step::Run(counter(90));
-    assert(is_run(step));
-    let m := maybe(true);
-    assert(has_value(m));
-    assert(!has_value(maybe(false)));
-    let plain := Plain::Run(reader(5));
-    assert(call_plain(plain) == 5);
-}
-fn main() -> i32 {
-    var c := counter(39);
-    c() + c() - 39
-}
-"#;
+    let source = include_str!("fixtures/h5b_function_ownership/var_fn_matrix.mb");
     single(source, 4, 42, "var fn matrix");
 }
 
@@ -467,7 +344,7 @@ fn a_mutating_closure_needs_a_var_fn_position() {
         ),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE017")
                 && stderr.contains("changes its captured state")
@@ -517,7 +394,7 @@ fn calling_a_var_fn_needs_a_mutable_place_at_compile_time() {
         ("", "let c := counter(); bump(c)", "needs a mutable place"),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE004") && stderr.contains(needle),
             "{source}\n{stderr}"
@@ -542,7 +419,7 @@ fn var_fn_coercions_and_lending_rules() {
         ),
     ] {
         let source = format!("{PRELUDE}{items}\nfn main() -> i32 {{ {body} }}\n");
-        let stderr = failure(&Fixture::new(&source), &source);
+        let stderr = failure(&make_fixture(&source), &source);
         assert!(
             stderr.contains("TE002") && stderr.contains("found var fn() -> i32"),
             "{source}\n{stderr}"
@@ -645,7 +522,7 @@ fn main() -> u32 {{
 }
 
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::with(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "[build]\nstack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
@@ -666,7 +543,7 @@ fn heap_environments_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_program("", "");
-    let f = Fixture::with(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source run: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));

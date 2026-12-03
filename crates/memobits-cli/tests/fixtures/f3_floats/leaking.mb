@@ -1,0 +1,12 @@
+use alloc::List;
+fn main() -> u32 {
+    var kept: List<string> = [];
+    var i: u32 = 0;
+    loop {
+        if i == 4096 { break; }
+        let x: f64 = (i as f64) * 1.1 / 7.0;
+        kept.push("x={x} i={i}");
+        i += 1;
+    }
+    kept.len()
+}

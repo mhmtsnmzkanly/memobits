@@ -1,0 +1,5 @@
+type Point { x: i32 }
+interface Check { fn check(borrow self, value: i32) -> i32; }
+extend Point of Check { fn check(borrow self, value: i32) -> i32 { self.x + value } }
+fn consume(point: Point) -> i32 { point.x }
+fn main() -> i32 { var point := Point { x: 42 }; point.check(consume(point)) of Check }

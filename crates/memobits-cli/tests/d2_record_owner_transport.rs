@@ -1,47 +1,9 @@
 //! D2 phase 2c anonymous records that own Strings travel through the shared transport
 //! predicate: locals, owned arguments/results, element and field placement.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-record-owner-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,33 +129,11 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn string_owning_records_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-owner",
-        r#"fn name_len(r: borrow { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
-fn take(r: { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
-fn early(r: { name: string, n: u32 }, flag: bool) -> u32 {
-    if flag { return 1; }
-    take(r)
-}
-fn make() -> { name: string, n: u32 } {
-    let h := "ab".concat("c");
-    let r: { name: string, n: u32 } = { name: h, n: 1 };
-    r
-}
-fn main() -> u32 {
-    let h := "ab".concat("cd");
-    let r: { name: string, n: u32 } = { name: h, n: 1 };
-    let a := name_len(r.borrow());
-    let m := make();
-    let e_heap := "e".concat("e");
-    let e: { name: string, n: u32 } = { name: e_heap, n: 1 };
-    let f_heap := "ff".concat("f");
-    let f: { name: string, n: u32 } = { name: f_heap, n: 1 };
-    a + take(r) + take(m) + early(e, true) + early(f, false)
-}
-"#,
+        include_str!("fixtures/d2_record_owner_transport/record_owner.mb"),
     );
     // 5 + 5 + 4 + 1 + 4
     run_source_and_wasm(
@@ -206,39 +146,11 @@ fn main() -> u32 {
 
 #[test]
 fn string_owning_records_compose_as_fields_elements_and_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-placement",
-        r#"type Holder { r: { name: string, n: u32 }, k: u32 }
-type Slot [Empty, Rec({ name: string, n: u32 })]
-fn rec_len(r: borrow { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
-fn holder_len(h: Holder) -> u32 { h.r.name.len() + h.k }
-fn arr_len(a: array<{ name: string, n: u32 }, 2>) -> u32 { rec_len(a[0].borrow()) + rec_len(a[1].borrow()) }
-fn row_len(row: borrow ({ name: string, n: u32 }, u32)) -> u32 { row.0.name.len() + row.1 }
-fn slot_len(s: Slot) -> u32 { match s { Slot::Empty => 0, Slot::Rec(r) => r.name.len() + r.n } }
-fn nested(o: { l: { name: string, n: u32 }, k: u32 }) -> u32 { o.l.name.len() + o.k }
-fn main() -> u32 {
-    let h1 := "ab".concat("cd");
-    let r1: { name: string, n: u32 } = { name: h1, n: 1 };
-    let holder := Holder { r: r1, k: 2 };
-    let h2 := "x".concat("y");
-    let r2: { name: string, n: u32 } = { name: h2, n: 1 };
-    let h3 := "x".concat("yy");
-    let r3: { name: string, n: u32 } = { name: h3, n: 1 };
-    let arr := [r2, r3];
-    let h4 := "x".concat("yyy");
-    let r4: { name: string, n: u32 } = { name: h4, n: 1 };
-    let row: ({ name: string, n: u32 }, u32) = (r4, 7);
-    let h5 := "x".concat("yyyy");
-    let r5: { name: string, n: u32 } = { name: h5, n: 1 };
-    let slot := Slot::Rec(r5);
-    let h6 := "q".concat("");
-    let r6: { name: string, n: u32 } = { name: h6, n: 1 };
-    let o: { l: { name: string, n: u32 }, k: u32 } = { l: r6, k: 4 };
-    holder_len(holder) + arr_len(arr) + row_len(row.borrow()) + slot_len(slot) + nested(o)
-}
-"#,
+        include_str!("fixtures/d2_record_owner_transport/record_placement.mb"),
     );
     // 6 + 7 + 11 + 6 + 5
     run_source_and_wasm(
@@ -254,7 +166,7 @@ fn repeated_string_owning_records_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     project(
         &f,
         "record-owner-stress",
@@ -357,7 +269,7 @@ fn main() -> u32 {{
 
 #[test]
 fn string_owning_records_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     f.write(
         "project.toml",
         "[package]\nname='record-owner-negatives'\nentry='main::main'\n",
@@ -398,7 +310,7 @@ fn make() { let t := "a".concat("b"); let r: { name: string, n: u32 } = { name: 
 
 #[test]
 fn string_owning_record_exported_signatures_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-record-owner");
     f.write(
         "project.toml",
         "[package]\nname='record-owner-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",

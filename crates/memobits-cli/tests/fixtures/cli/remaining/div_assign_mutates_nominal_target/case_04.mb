@@ -1,0 +1,1 @@
+use core::ops::DivAssign; type Plain { value: u32 } fn scale<T>(initial: T, rhs: T::Rhs) -> T where T: DivAssign { var value := initial; value /= rhs; value } fn main() -> u32 { let result := scale(Plain { value: 81 }, 3); result.value }

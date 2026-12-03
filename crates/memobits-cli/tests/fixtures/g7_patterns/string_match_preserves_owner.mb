@@ -1,0 +1,11 @@
+
+fn len_after(s: string) -> u32 {
+    let tag: u32 = match s { "abc" => 1, "abd" => 2, "" => 3, _ => 4 };
+    tag + s.len()
+}
+fn main() -> u32 {
+    let heap := "ab".concat("c");
+    let other := "abcd".concat("");
+    let empty := "".concat("");
+    len_after(heap) + len_after(other) * 10 + len_after(empty) * 100
+}

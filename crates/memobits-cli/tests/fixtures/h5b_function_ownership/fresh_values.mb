@@ -1,0 +1,8 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn main() -> i32 {
+    let a := inc;
+    let b := inc;
+    let lit1 := fn(x: i32) -> i32 => x + 2;
+    apply(inc, 1) + apply(inc, 2) + a(3) + b(4) + apply(fn(x) => x * 2, 5) + lit1(1) + apply(a, 1) + 13
+}

@@ -1,0 +1,1 @@
+use other::marker; use core::ops::AddAssign; pub type Counter { value: u32 } fn main() -> u32 { var counter := Counter { value: 4 }; counter += 1; counter.value }

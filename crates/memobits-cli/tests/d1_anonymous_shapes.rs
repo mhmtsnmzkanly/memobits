@@ -1,92 +1,17 @@
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-d1-shapes-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
 
 #[test]
 fn anonymous_records_and_contextual_inline_enum_variants_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-shapes'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Phase = enum [Ready, Waiting];
-        type OtherPhase = enum [Ready, Waiting];
-        type PayloadState [Present(i32), Absent]
-
-        fn phase() -> Phase { Ready }
-        fn other_phase() -> OtherPhase { Ready }
-        fn record_sum(value: { right: u32, left: u32 }) -> u32 {
-            value.left + value.right
-        }
-
-        fn main() -> i32 {
-            var order: u32 = 0;
-            let first := {
-                right: { order += 1; order },
-                left: { order += 1; order },
-            };
-            let reordered := {
-                left: { order += 1; order },
-                right: { order += 1; order },
-            };
-            let selected := if true { first } else { reordered };
-            let phase_value: Phase = phase();
-            let other_value: OtherPhase = other_phase();
-            let payload: PayloadState = PayloadState::Present(7);
-            let payload_value := match payload {
-                PayloadState::Present(value) => value as u32,
-                PayloadState::Absent => 0 as u32,
-            };
-            let tags := match phase_value {
-                Ready => match other_value { Ready => 2 as u32, Waiting => 0 as u32 },
-                Waiting => 0 as u32,
-            };
-            let total := record_sum({ left: 40, right: 2 });
-            (selected.right * 10 + selected.left + order + total + tags + payload_value) as i32
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/anonymous_shapes.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -114,7 +39,7 @@ fn anonymous_records_and_contextual_inline_enum_variants_run_in_source_and_wasm(
 
 #[test]
 fn anonymous_record_types_require_the_exact_shape() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-shape-rejection'\nentry='main::main'\n",
@@ -135,7 +60,7 @@ fn anonymous_record_types_require_the_exact_shape() {
 
 #[test]
 fn inline_anonymous_enum_declarations_keep_distinct_identity_in_projects() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-enum-identity'\nentry='main::main'\n",
@@ -153,22 +78,14 @@ fn inline_anonymous_enum_declarations_keep_distinct_identity_in_projects() {
 
 #[test]
 fn local_inline_enum_annotation_resolves_without_module_variant_declarations() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-local-enum'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn main() -> i32 {
-            let phase: enum [Ready, Waiting] = Ready;
-            match phase {
-                Ready => 42,
-                Waiting => 0,
-            }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/local_enum.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -196,22 +113,14 @@ fn local_inline_enum_annotation_resolves_without_module_variant_declarations() {
 
 #[test]
 fn field_bearing_nominal_with_trailing_extension_runs_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-field-extension'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Counter { value: i32 } extend {
-            fn doubled(borrow self) -> i32 { self.value * 2 }
-        }
-        fn main() -> i32 {
-            let counter := Counter { value: 21 };
-            counter.doubled()
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/field_extension.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -239,25 +148,14 @@ fn field_bearing_nominal_with_trailing_extension_runs_in_source_and_wasm() {
 
 #[test]
 fn payload_anonymous_enums_construct_and_extract_multi_field_payloads_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-anonymous-payloads'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Choice = enum [Number(i32), Pair(i32, bool), Empty];
-        fn main() -> i32 {
-            let number: Choice = Choice::Number(20);
-            let pair: enum [Number(i32), Pair(i32, bool), Empty] = Pair(20, true);
-            let number_value := match number { Choice::Number(value) => value, _ => 0 };
-            match pair {
-                Pair(left, enabled) => left + number_value + (if enabled { 2 } else { 0 }),
-                _ => 0,
-            }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/anonymous_payloads.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -285,7 +183,7 @@ fn payload_anonymous_enums_construct_and_extract_multi_field_payloads_in_source_
 
 #[test]
 fn anonymous_payload_enum_identity_and_payload_types_are_checked() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-anonymous-payload-rejections'\nentry='main::main'\n",
@@ -368,29 +266,14 @@ fn anonymous_payload_enum_identity_and_payload_types_are_checked() {
 
 #[test]
 fn generic_nominal_trailing_methods_specialize_for_each_receiver_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-inherent'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Box<T> { value: T } extend {
-            fn read_value(borrow self) -> T { self.value }
-        }
-        type Packet<const N: u32> { values: array<u32, N> } extend {
-            fn first(borrow self) -> u32 { self.values[0] }
-        }
-        fn main() -> i32 {
-            let number := Box<i32> { value: 40 };
-            let flag := Box<bool> { value: true };
-            let packet := Packet<1> { values: [2] };
-            let other := Packet<2> { values: [0, 3] };
-            if number.read_value() + packet.first() as i32 == 42
-                && flag.read_value() && other.first() == 0 { 42 } else { 0 }
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_inherent.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -418,27 +301,14 @@ fn generic_nominal_trailing_methods_specialize_for_each_receiver_type() {
 
 #[test]
 fn generic_nominal_method_specialization_reaches_mutual_method_calls() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-mutual-methods'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        type Box<T> { value: i32 } extend {
-            fn left(borrow self) -> i32 {
-                if self.value == 0 { 42 } else { self.right() }
-            }
-            fn right(borrow self) -> i32 {
-                if self.value == 0 { 42 } else { self.left() }
-            }
-        }
-        fn main() -> i32 {
-            let value := Box<bool> { value: 0 };
-            value.left()
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_mutual_methods.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -466,23 +336,14 @@ fn generic_nominal_method_specialization_reaches_mutual_method_calls() {
 
 #[test]
 fn generic_nominal_method_can_instantiate_a_generic_free_function() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-method-function'\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
-        r#"
-        fn identity<T>(value: T) -> T { value }
-        type Box<T> { value: T } extend {
-            fn take_value(self) -> T { identity(self.value) }
-        }
-        fn main() -> i32 {
-            let value := Box<i32> { value: 41 };
-            value.take_value() + 1
-        }
-        "#,
+        include_str!("fixtures/d1_anonymous_shapes/generic_method_function.mb"),
     );
 
     let source = f.run(&["run"]);
@@ -510,7 +371,7 @@ fn generic_nominal_method_can_instantiate_a_generic_free_function() {
 
 #[test]
 fn generic_nominal_method_visibility_crosses_only_public_direct_imports() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-method-visibility'\nentry='main::main'\n",
@@ -565,7 +426,7 @@ fn generic_nominal_method_visibility_crosses_only_public_direct_imports() {
 
 #[test]
 fn generic_nominal_method_specialization_limit_is_reported() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-method-limit'\nentry='main::main'\n",
@@ -598,7 +459,7 @@ fn generic_nominal_method_specialization_limit_is_reported() {
 
 #[test]
 fn generic_nominal_method_visibility_rejects_symbol_transitive_and_private_extensions() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
         "[package]\nname='d1-generic-method-visibility-edges'\nentry='main::main'\n",

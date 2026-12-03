@@ -1,0 +1,11 @@
+fn mix(s: borrow string) -> u64 {
+    var a: u64 = 7;
+    var b: u64 = 11;
+    loop i in 0..s.len() {
+        let c: u64 = match s.byte_at(i) { Some(x) => x as u64, None => 0 };
+        a = (a * 131 + c) % 1000000007;
+        b = (b * 257 + c) % 998244353;
+    }
+    a * 1000000000 + b
+}
+fn chk(s: borrow string, n: u32, h: u64) -> bool { s.len() == n && mix(s) == h }

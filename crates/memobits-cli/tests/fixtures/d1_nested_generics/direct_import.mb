@@ -1,0 +1,16 @@
+use shapes;
+         use shapes::{Wrap, Pair, Packet, Slot};
+         fn main() -> i32 {
+             let a := Wrap<i32> { value: 20 };
+             let b := Wrap<u32> { value: 2 };
+             let t := a.twin();
+             let q := b.pairup();
+             let s1 := Slot<Packet<1>> { n: 5 };
+             let s3 := Slot<Packet<3>> { n: 7 };
+             let d1 := s1.duo();
+             let d3 := s3.duo();
+             let n1 := s1.nested();
+             let n3 := s3.nested();
+             a.total() + t.second.value + q.value.second as i32 + b.deep() as i32
+                 + d1.a + d3.b + n1.n + n3.n - 27
+         }

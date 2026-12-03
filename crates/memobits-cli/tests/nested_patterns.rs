@@ -3,47 +3,22 @@
 //! position. Covers source and standalone Wasm results, coverage diagnostics,
 //! in-place matches, and exactly-once release of owned heap Strings under a
 //! capped Wasm memory.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use std::fs;
+
+fn make_fixture() -> Fixture {
+    let fixture = Fixture::new("memobits-nested-patterns");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='nested-patterns'\nentry='app::main'\n[build]\nstack_size=4096\n",
+    );
+    fixture
+}
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nested-patterns-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='nested-patterns'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     /// Run from source and from the built artifact; both must agree and the
     /// artifact run must leave stderr empty. Returns the printed result.
     fn result(&self, source: &str) -> String {
@@ -79,146 +54,42 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn optional_fallible_values_match_nested_variants() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "fn classify(r: u32? ! Error) -> u32 {
-                 match r {
-                     Ok(Some(v)) => v + 100,
-                     Ok(None) => 7,
-                     Err(e) => e.code,
-                 }
-             }
-             fn main() -> i32 {
-                 let a: u32? ! Error = Ok(Some(5));
-                 let b: u32? ! Error = Ok(None);
-                 let c: u32? ! Error = Err(Error { code: 9 });
-                 (classify(a) + classify(b) + classify(c)) as i32
-             }"
-        ),
+        f.result(include_str!("fixtures/nested_patterns/nested_variants.mb")),
         "Result: i32(121)"
     );
 }
 
 #[test]
 fn user_enums_nest_three_levels_with_wildcards_and_bindings() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Point [ Origin, At(i32, i32) ]
-             type Inner [ Leaf(i32), Pair(Point, Point), Empty ]
-             type Mid [ Wrap(Inner), Two(Inner, u32), Nothing ]
-             type Outer [ Top(Mid), Other(u32) ]
-             fn score(o: Outer) -> i32 {
-                 match o {
-                     Outer::Top(Mid::Wrap(Inner::Leaf(n))) => n,
-                     Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::At(x, y)))) => x + y + 1000,
-                     Outer::Top(Mid::Wrap(Inner::Pair(Point::At(x, _), other))) => x + 2000,
-                     Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::Origin))) => 3000,
-                     Outer::Top(Mid::Wrap(Inner::Empty)) => 4000,
-                     Outer::Top(Mid::Two(Inner::Leaf(a), b)) => a + (b as i32) + 5000,
-                     Outer::Top(Mid::Two(_, b)) => (b as i32) + 6000,
-                     Outer::Top(Mid::Nothing) => 7000,
-                     Outer::Other(n) => n as i32 + 8000,
-                 }
-             }
-             fn main() -> i32 {
-                 score(Outer::Top(Mid::Wrap(Inner::Leaf(1))))
-                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::At(2, 3)))))
-                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::At(4, 5), Point::Origin))))
-                   + score(Outer::Top(Mid::Wrap(Inner::Pair(Point::Origin, Point::Origin))))
-                   + score(Outer::Top(Mid::Wrap(Inner::Empty)))
-                   + score(Outer::Top(Mid::Two(Inner::Leaf(10), 20)))
-                   + score(Outer::Top(Mid::Two(Inner::Empty, 30)))
-                   + score(Outer::Top(Mid::Nothing))
-                   + score(Outer::Other(40))
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/nested_patterns/wildcards_and_bindings.mb"
+        )),
         "Result: i32(36110)"
     );
 }
 
 #[test]
 fn tuple_patterns_nest_in_payloads_and_match_tuple_scrutinees() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Cell [ Pair((i32, i32)), Triple((i32, (u32, bool))), Nope ]
-             type Holder { c: Cell, k: u32 }
-             fn owned(c: Cell) -> i32 {
-                 match c {
-                     Cell::Pair((a, b)) => a * 10 + b,
-                     Cell::Triple((a, (b, flag))) => if flag { a + (b as i32) + 100 } else { a + 200 },
-                     Cell::Nope => 300,
-                 }
-             }
-             fn tuples(a: i32?, b: i32?) -> i32 {
-                 match (a, b) {
-                     (Some(x), Some(y)) => x + y,
-                     (Some(x), None) => x,
-                     (None, Some(y)) => y * 2,
-                     (None, None) => 0,
-                 }
-             }
-             fn main() -> i32 {
-                 let h := Holder { c: Cell::Triple((5, (6, false))), k: 1 };
-                 let r := match h.c {
-                     Cell::Triple((a, (b, _))) => a * 1000 + (b as i32),
-                     _ => 0,
-                 };
-                 owned(Cell::Pair((3, 4))) + owned(Cell::Triple((1, (2, true))))
-                   + owned(Cell::Triple((1, (2, false)))) + owned(Cell::Nope) + r
-                   + tuples(Some(1), Some(2)) + tuples(Some(5), None)
-                   + tuples(None, Some(7)) + tuples(None, None)
-             }"
-        ),
+        f.result(include_str!("fixtures/nested_patterns/tuple_scrutinees.mb")),
         "Result: i32(5666)"
     );
 }
 
 #[test]
 fn wildcard_heavy_arms_select_the_first_matching_arm() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "fn pick(a: i32? ! Error, b: u32?) -> i32 {
-                 match (a, b) {
-                     (Ok(Some(x)), Some(y)) => x + (y as i32),
-                     (Ok(Some(_)), _) => 100,
-                     (Ok(None), Some(_)) => 200,
-                     (Err(_), Some(y)) => 300 + (y as i32),
-                     (_, None) => 400,
-                 }
-             }
-             fn deep(r: i32?? ! Error) -> i32 {
-                 match r {
-                     Ok(Some(Some(v))) => v,
-                     Ok(Some(_)) => 10,
-                     Ok(_) => 20,
-                     _ => 30,
-                 }
-             }
-             fn main() -> i32 {
-                 let e: i32? ! Error = Err(Error { code: 1 });
-                 let n: i32? ! Error = Ok(None);
-                 let s: i32? ! Error = Ok(Some(1));
-                 let s2: i32? ! Error = Ok(Some(1));
-                 let some_some: i32?? ! Error = Ok(Some(Some(4)));
-                 let some_none: i32?? ! Error = Ok(Some(None));
-                 let none: i32?? ! Error = Ok(None);
-                 let err: i32?? ! Error = Err(Error { code: 2 });
-                 pick(s, Some(2)) + pick(s2, None) + pick(n, Some(1)) + pick(e, Some(5))
-                   + deep(some_some) + deep(some_none) + deep(none) + deep(err)
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/nested_patterns/first_matching_arm.mb"
+        )),
         // pick: 3 + 100 + 200 + 305; deep: 4 + 10 + 20 + 30
         "Result: i32(672)"
     );
@@ -226,78 +97,31 @@ fn wildcard_heavy_arms_select_the_first_matching_arm() {
 
 #[test]
 fn in_place_matches_copy_primitives_and_lend_nested_aggregates() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Msg [ Pair(u32, (u32, u32)), Nil ]
-             type Env [ Full(Msg, u32), Part(Msg), Gone ]
-             type Hold { e: Env }
-             fn look(e: borrow Env) -> u32 {
-                 match e {
-                     Env::Full(Msg::Pair(k, (a, _)), n) => k + a + n,
-                     Env::Full(Msg::Nil, n) => n + 200,
-                     Env::Part(Msg::Pair(_, p)) => 300,
-                     Env::Part(m) => 400,
-                     Env::Gone => 500,
-                 }
-             }
-             fn shared(e: share Env) -> u32 {
-                 match e {
-                     Env::Part(Msg::Nil) => 1,
-                     _ => 2,
-                 }
-             }
-             fn main() -> i32 {
-                 var e1 := Env::Full(Msg::Pair(1, (2, 3)), 4);
-                 let e2 := Env::Part(Msg::Nil);
-                 let h := Hold { e: Env::Part(Msg::Pair(5, (6, 7))) };
-                 let inner := match h.e {
-                     Env::Part(Msg::Pair(a, (b, c))) => a + b + c,
-                     _ => 0,
-                 };
-                 (look(e1.borrow()) + look(e2.borrow()) + shared(e1.share()) + inner) as i32
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/nested_patterns/nested_aggregates.mb"
+        )),
         "Result: i32(427)"
     );
 }
 
 #[test]
 fn nested_patterns_work_inside_optional_fallible_containers() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "fn att(a: (u32 ?! Error)?) -> u32 {
-                 match a {
-                     Some(Ok(Some(v))) => v,
-                     Some(Ok(None)) => 1000,
-                     Some(Err(e)) => e.code + 2000,
-                     None => 3000,
-                 }
-             }
-             fn main() -> i32 {
-                 (att(Some(Ok(Some(5)))) + att(Some(Ok(None))) + att(None)) as i32
-             }"
-        ),
+        f.result(include_str!(
+            "fixtures/nested_patterns/fallible_containers.mb"
+        )),
         "Result: i32(4005)"
     );
 }
 
 #[test]
 fn flat_matches_behave_as_before() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Shape [ Empty, Circle(i32), Rect(i32, i32) ]
-             fn area(s: Shape) -> i32 {
-                 match s { Shape::Empty => 0, Shape::Circle(r) => r * 3, Shape::Rect(w, h) => w * h }
-             }
-             fn main() -> i32 {
-                 let o: i32? = Some(4);
-                 area(Shape::Empty) + area(Shape::Circle(2)) + area(Shape::Rect(3, 5))
-                   + match o { Some(v) => v, None => 0 }
-             }"
-        ),
+        f.result(include_str!("fixtures/nested_patterns/flat_matches.mb")),
         "Result: i32(25)"
     );
 }
@@ -306,7 +130,7 @@ const FALLIBLE: &str = "fn r(c: u32) -> u32? ! Error { Ok(Some(c)) }\n";
 
 #[test]
 fn missing_nested_cases_are_named_with_an_example_pattern() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         &format!("{FALLIBLE}fn f(x: u32? ! Error) -> u32 {{ match x {{ Ok(Some(v)) => v, Err(e) => e.code }} }}\nfn main() -> i32 {{ 0 }}"),
         "TE031",
@@ -335,7 +159,7 @@ fn missing_nested_cases_are_named_with_an_example_pattern() {
 
 #[test]
 fn unreachable_nested_arms_are_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.error(
         "fn f(x: u32? ! Error) -> u32 { match x { Ok(Some(v)) => v, Ok(None) => 1, Ok(None) => 2, Err(_) => 3 } }\nfn main() -> i32 { 0 }",
         "TE032",
@@ -354,7 +178,7 @@ fn unreachable_nested_arms_are_rejected() {
 
 #[test]
 fn malformed_nested_patterns_keep_their_codes() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.error(
         "fn f(x: u32? ! Error) -> u32 { match x { Ok(Some(a, b)) => a, _ => 0 } }\nfn main() -> i32 { 0 }",
         "TE030",
@@ -448,7 +272,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Run `source` from source and from a memory-capped artifact.
 fn assert_capped_result(source: &str, expected: &str) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let from_source = f.run(&["run"]);
     assert!(

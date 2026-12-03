@@ -1,0 +1,7 @@
+type P { x: i32, y: i32 }
+type Shape [ Empty, Circle(i32), Rect(i32, i32), Poly(P, array<i32, 3>) ]
+type Holder { shape: Shape, tag: P }
+fn is_big(s: borrow Shape) -> bool {
+match s { Shape::Rect(w, h) => w * h > 10, _ => false }
+}
+fn sum_point(p: borrow P) -> i32 { p.x + p.y }

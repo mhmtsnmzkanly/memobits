@@ -1,0 +1,36 @@
+
+            use core::ops::Add;
+            use core::ops::Shl;
+            use core::ops::BitAnd;
+            use core::ops::PartialEq;
+            type X { value: u32 }
+            type Y { value: u32 }
+            type Sum { value: u32 }
+            type Count { value: u32 }
+            type Shifted { value: u32 }
+            extend X of Add {
+                type Rhs = Y; type Output = Sum;
+                fn add(self, rhs: Y) -> Sum { Sum { value: self.value + rhs.value } }
+            }
+            extend Sum of Shl {
+                type Rhs = Count; type Output = Shifted;
+                fn shl(self, rhs: Count) -> Shifted { Shifted { value: self.value << rhs.value } }
+            }
+            type A { value: u32 }
+            type B { value: u32 }
+            type Masked { value: u32 }
+            type Expected { value: u32 }
+            extend A of BitAnd {
+                type Rhs = B; type Output = Masked;
+                fn bitand(self, rhs: B) -> Masked { Masked { value: self.value & rhs.value } }
+            }
+            extend Masked of PartialEq {
+                type Rhs = Expected;
+                fn eq(borrow self, rhs: Expected) -> bool { self.value == rhs.value }
+            }
+            fn main() -> i32 {
+                let shifted := X { value: 3 } + Y { value: 2 } << Count { value: 2 };
+                let masked_equal := A { value: 6 } & B { value: 3 } == Expected { value: 2 };
+                if shifted.value == 20 && masked_equal { 42 } else { 0 }
+            }
+            

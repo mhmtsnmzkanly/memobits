@@ -1,0 +1,19 @@
+
+        use alloc::List; fn take(items: share List<u32>) -> u32? { items.pop() }
+        fn main() -> bool ! Error {
+            var bytes: List<u8> = [];
+            let empty := match bytes.pop() { None => true, Some(_) => false };
+            bytes.push(255);
+            bytes.push(42);
+            var handle := bytes.share();
+            let last := match handle.pop() { Some(v) => v == 42, None => false };
+            let first := match bytes.pop() { Some(v) => v == 255, None => false };
+            var words: List<u32> = [];
+            words.push(9);
+            words.push(4_294_967_295);
+            let high := match take(words.share()) { Some(v) => v == 4_294_967_295, None => false };
+            let remaining := match words.get(0) { Some(v) => v == 9, None => false };
+            let removed := match words.get(1) { None => true, Some(_) => false };
+            Ok(empty && last && first && bytes.len() == 0 && high && remaining && removed)
+        }
+    

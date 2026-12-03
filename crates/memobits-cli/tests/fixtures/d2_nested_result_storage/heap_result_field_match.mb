@@ -1,0 +1,6 @@
+type Box { text: string ! Error, n: u32 }
+fn main() -> u32 {
+    let ok: string ! Error = Ok("a");
+    let boxed := Box { text: ok, n: 1 };
+    match boxed.text { Ok(value) => value.len(), Err(error) => error.code }
+}

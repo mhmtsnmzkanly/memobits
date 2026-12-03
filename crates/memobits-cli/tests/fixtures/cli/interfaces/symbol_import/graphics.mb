@@ -1,0 +1,1 @@
+use self::main::{Point, Draw}; pub fn ping() -> i32 { 0 } pub extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }

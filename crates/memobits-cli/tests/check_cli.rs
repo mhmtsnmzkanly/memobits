@@ -1,46 +1,17 @@
 //! `mb check` runs every build stage without writing an artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+use common::Fixture;
+use std::process::Output;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new(source: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-check-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='checked'\nentry='main::main'\n",
-        )
-        .unwrap();
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture(source: &str) -> Fixture {
+    let f = Fixture::new("memobits-check");
+    f.write(
+        "project.toml",
+        "[package]\nname='checked'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", source);
+    f
 }
 
 fn failure(output: Output, code: &str, message: &str) {
@@ -53,7 +24,7 @@ fn failure(output: Output, code: &str, message: &str) {
 
 #[test]
 fn check_succeeds_without_writing_an_artifact() {
-    let f = Fixture::new("fn main() -> i32 ! Error { Ok(1 + 2) }");
+    let f = fixture("fn main() -> i32 ! Error { Ok(1 + 2) }");
     let output = f.run(&["check"]);
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8(output.stdout)
@@ -67,7 +38,7 @@ fn check_succeeds_without_writing_an_artifact() {
 
 #[test]
 fn check_reports_type_errors_like_build() {
-    let f = Fixture::new("fn main() -> i32 ! Error { let x: i32 = true; Ok(x) }");
+    let f = fixture("fn main() -> i32 ! Error { let x: i32 = true; Ok(x) }");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let checked = String::from_utf8(output.stderr).unwrap();
@@ -79,7 +50,7 @@ fn check_reports_type_errors_like_build() {
 
 #[test]
 fn check_reports_wasm_layout_gates_without_an_artifact() {
-    let f = Fixture::new(r#"pub fn main() -> string { "é" }"#);
+    let f = fixture(r#"pub fn main() -> string { "é" }"#);
     failure(
         f.run(&["check"]),
         "LE900",
@@ -90,7 +61,7 @@ fn check_reports_wasm_layout_gates_without_an_artifact() {
 
 #[test]
 fn check_rejects_build_only_options() {
-    let f = Fixture::new("fn main() -> i32 ! Error { Ok(1) }");
+    let f = fixture("fn main() -> i32 ! Error { Ok(1) }");
     failure(
         f.run(&["check", "--output", "x.wasm"]),
         "PE004",
@@ -100,7 +71,7 @@ fn check_rejects_build_only_options() {
 
 #[test]
 fn bang_result_entry_runs_in_source_and_wasm() {
-    let f = Fixture::new(
+    let f = fixture(
         "fn half(n: i32) -> i32? ! Error { if n > 0 { Ok(Some(n / 2)) } else { Ok(None) } }
          fn main() -> i32 ! Error {
              let ok: bool = true;

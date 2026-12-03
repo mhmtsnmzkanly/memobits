@@ -1,0 +1,21 @@
+
+        fn append(text: share string, suffix: borrow string) {
+            text.push_str(suffix)
+        }
+        fn early(text: share string, stop: bool) {
+            text.push_str({ if stop { return; } "wrong" });
+        }
+        fn main() -> bool ! Error {
+            let suffix := "😀".concat("!");
+            let view := suffix.borrow();
+            var text := "";
+            text.push_str("é");
+            text.push_str("");
+            append(text.share(), view);
+            early(text.share(), true);
+            let scalar := match text.scalar_at(2) {
+                Some(value) => value == 128_512, None => false
+            };
+            Ok(text.len() == 7 && scalar && view.len() == 5)
+        }
+    

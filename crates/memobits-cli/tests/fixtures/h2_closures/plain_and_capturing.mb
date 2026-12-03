@@ -1,0 +1,20 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn probe(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
+fn main() -> i32 {
+    var total := 0;
+    var flag := false;
+    var wide: u64 = 0;
+    var ratio := 0.5;
+    let scale := 3;
+    let offset: u8 = 7;
+    visit(fn(i) { total += i * scale; }, 4);
+    visit(fn(i) { if i == 2 { flag = true; } }, 4);
+    visit(fn(i) { wide += (i as u64) * 1000; }, 4);
+    visit(fn(i) { ratio = ratio * 2.0; }, 3);
+    let shifted := probe(fn(x) => x + total + (offset as i32), 1);
+    let plain := probe(inc, 41);
+    var out := shifted;
+    if flag { out += 1; }
+    out + (wide / 1000) as i32 + (ratio as i32) + plain
+}

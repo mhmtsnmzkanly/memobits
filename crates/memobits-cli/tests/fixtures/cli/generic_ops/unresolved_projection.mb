@@ -1,0 +1,1 @@
+use core::ops::Add; type Left { value: i32 } type Right { value: i32 } type Output { value: i32 } extend Left of Add { type Rhs = Right; type Output = Output; fn add(self, rhs: Right) -> Output { Output { value: self.value + rhs.value } } } fn project<T>(left: T) -> T::Output { left } fn main() { let value := project(Left { value: 1 }); value.value }

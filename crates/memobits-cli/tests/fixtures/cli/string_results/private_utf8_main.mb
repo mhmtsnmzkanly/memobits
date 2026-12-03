@@ -1,0 +1,12 @@
+use self::text::Text;
+           use self::text::make;
+           use self::text::inspect;
+           fn consume(s: Text) {}
+           fn main() -> i32 ! Error {
+               let s := make();
+               let view := s.borrow();
+               let checked := inspect(view);
+               consume(s);
+               consume("");
+               Ok(checked)
+           }

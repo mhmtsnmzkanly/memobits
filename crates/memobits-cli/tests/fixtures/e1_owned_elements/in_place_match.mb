@@ -1,0 +1,16 @@
+type E [ S(string), N ]
+fn f(e: borrow E, c: bool) -> u32 {
+    var r: u32 = 0;
+    if c { match e { E::S(s) => { r = s.len(); }, E::N => {} } }
+    r
+}
+fn g(e: borrow E, c: bool) -> u32 {
+    let x := e;
+    if c { match x { E::S(s) => s.len(), E::N => 0 } } else { 1 }
+}
+fn main() -> u32 {
+    let t := "hello".concat("");
+    let e := E::S(t);
+    let n := E::N;
+    f(e.borrow(), true) + f(e.borrow(), false) + g(e.borrow(), true) + g(n.borrow(), true) + g(e.borrow(), false)
+}

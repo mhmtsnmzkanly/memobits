@@ -1,0 +1,4 @@
+pub type Point { pub x: i32, pub y: i32 }
+pub type Account { pub id: i32, balance: i32 }
+pub type Meters = Point;
+pub fn opening() -> i32 { let a := Account { id: 1, balance: 40 }; a.balance + a.id }

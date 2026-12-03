@@ -1,0 +1,3 @@
+interface Draw { fn draw(borrow self) -> i32; }
+fn draw() -> i32 { 42 }
+fn main() -> i32 { draw() of Draw }

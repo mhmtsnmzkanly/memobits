@@ -1,0 +1,1 @@
+fn sum(pair: (left: i32, right: i32)) -> i32 { pair.left + pair.right } fn main() -> i32 { let pair := (right: 2, left: 40); sum(pair) }

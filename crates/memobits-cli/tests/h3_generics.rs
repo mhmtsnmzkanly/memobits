@@ -8,53 +8,25 @@
 //! and the diagnostics. Every positive program runs from source and as a
 //! standalone Wasm artifact.
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)], "")
-    }
-
-    fn with(modules: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h3-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h3'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h3",
+        &format!("[package]\nname='h3'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -64,7 +36,7 @@ fn text(bytes: &[u8]) -> String {
 /// Compile `source` and return stderr; `check` must fail with `code` and the
 /// message must contain `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -113,7 +85,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,45 +166,7 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 #[test]
 fn several_type_and_const_parameters_with_several_bounds() {
     single(
-        r#"interface Score { fn score(borrow self) -> i32; }
-interface Weight { fn weight(borrow self) -> i32; }
-interface Tag { fn tag(borrow self) -> i32; }
-type Cat { n: i32 }
-type Dog { n: i32 }
-extend Cat of Score { fn score(borrow self) -> i32 { self.n } }
-extend Cat of Weight { fn weight(borrow self) -> i32 { self.n * 10 } }
-extend Dog of Score { fn score(borrow self) -> i32 { self.n + 100 } }
-extend Dog of Tag { fn tag(borrow self) -> i32 { 1000 } }
-extend Cat of Tag { fn tag(borrow self) -> i32 { 2000 } }
-
-// Two type parameters, one const parameter, three bounds on two parameters.
-fn mix<T, U, const N: u32>(a: T, items: borrow array<U, N>, k: i32) -> i32
-    where T: Score + Weight, U: Tag {
-    a.score() of Score + a.weight() of Weight + items[0].borrow().tag() of Tag + k
-}
-// Forwarding keeps each bound's evidence.
-fn relay<A, B, const N: u32>(a: A, items: borrow array<B, N>) -> i32
-    where A: Score + Weight, B: Tag {
-    mix(a, items, 1)
-}
-// The same concrete type under two parameters selects each bound separately.
-fn both<T, U>(x: T, y: U) -> i32 where T: Score, U: Score + Tag {
-    x.score() of Score + y.score() of Score + y.tag() of Tag
-}
-fn main() -> i32 {
-    let dogs: array<Dog, 2> = [Dog { n: 1 }, Dog { n: 2 }];
-    let cats: array<Cat, 1> = [Cat { n: 3 }];
-    let one := relay(Cat { n: 4 }, dogs.borrow());
-    let two := relay(Cat { n: 5 }, cats.borrow());
-    let three := both(Cat { n: 1 }, Dog { n: 2 });
-    one + two + three
-}
-test fn mix_selects_each_bound() {
-    let dogs: array<Dog, 2> = [Dog { n: 1 }, Dog { n: 2 }];
-    assert(mix(Cat { n: 4 }, dogs.borrow(), 0) == 4 + 40 + 1000);
-    assert(both(Cat { n: 1 }, Cat { n: 1 }) == 1 + 1 + 2000);
-}
-"#,
+        include_str!("fixtures/h3_generics/multiple_bounds.mb"),
         1,
         // one = (4 + 40 + 1000 + 1) = 1045; two = (5 + 50 + 2000 + 1) = 2056;
         // three = 1 + 102 + 1000 = 1103
@@ -243,7 +177,7 @@ test fn mix_selects_each_bound() {
 
 #[test]
 fn specialization_keys_include_types_consts_and_evidence() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "common",
@@ -305,20 +239,7 @@ fn main() -> u32 { left::go() * 100 + right::go() }
 #[test]
 fn const_arguments_distinguish_specializations() {
     single(
-        r#"fn first<T, const N: u32>(items: array<T, N>) -> T { items[0] }
-fn pair<T, U, const N: u32>(items: array<T, N>, other: array<U, N>) -> (T, U) {
-    (items[0], other[0])
-}
-fn main() -> i32 {
-    let a: array<i32, 1> = [1];
-    let b: array<i32, 2> = [10, 11];
-    let c: array<bool, 2> = [true, false];
-    let b2: array<i32, 2> = [10, 11];
-    let p := pair(b, c);
-    let (p0, p1) := p;
-    first(a) + first(b2) + p0 + (if p1 { 100 } else { 0 })
-}
-"#,
+        include_str!("fixtures/h3_generics/const_specializations.mb"),
         0,
         1 + 10 + 10 + 100,
         "const keys",
@@ -328,19 +249,7 @@ fn main() -> i32 {
 #[test]
 fn several_parameters_on_types_and_their_methods() {
     single(
-        r#"type P<A, B, const N: u32> { a: A, b: B, arr: array<A, N> } extend {
-    fn first(borrow self) -> A { self.a }
-    fn second(borrow self) -> B { self.b }
-    fn swapped(self) -> P<B, A, N> { P<B, A, N> { a: self.b, b: self.a, arr: [self.b, self.b] } }
-}
-fn second_of(q: P<bool, i32, 2>) -> i32 { q.second() }
-fn main() -> i32 {
-    let p := P<i32, bool, 2> { a: 5, b: true, arr: [1, 2] };
-    let q := p.swapped();
-    let flag := q.first();
-    second_of(q) + (if flag { 10 } else { 0 })
-}
-"#,
+        include_str!("fixtures/h3_generics/type_methods.mb"),
         0,
         15,
         "type methods",
@@ -353,48 +262,7 @@ fn main() -> i32 {
 #[test]
 fn borrowed_shared_and_compound_generic_parameters() {
     single(
-        r#"use alloc::List;
-type Item { text: string }
-fn size_of<T>(x: borrow T) -> i32 { 1 }
-fn store<T>(x: share array<T, 2>, v: T) { x[0] = v; }
-fn pair_of<A, B>(a: A, b: B) -> (A, B) { (a, b) }
-fn first_of<A, B>(p: (A, B)) -> A { let (a, _) := p; a }
-fn wrap<T>(x: T) -> T? { Some(x) }
-fn okay<T, E>(x: T) -> T ! E { Ok(x) }
-fn unwrap_or<T>(o: T?, fallback: T) -> T { match o { Some(v) => v, None => fallback } }
-fn pick<T, E>(r: T ! E, fallback: T) -> T { match r { Ok(v) => v, Err(_) => fallback } }
-fn keep<T>(xs: List<T>) -> List<T> { xs }
-fn passthru<T>(t: T) -> T { t }
-fn twice<T>(x: T, f: fn(T) -> T) -> T { f(f(x)) }
-fn compose<A, B, C>(f: fn(A) -> B, g: fn(B) -> C, x: A) -> C { g(f(x)) }
-fn inc(x: i32) -> i32 { x + 1 }
-fn to_bool(x: i32) -> bool { x > 3 }
-fn text_len(s: borrow string) -> u32 { s.len() }
-fn main() -> i32 {
-    let base := "hi".concat("yo");
-    let s := passthru(base);
-    let label := "abc".concat("d");
-    let item0 := Item { text: label };
-    let item := passthru(item0);
-    let view := item.text.borrow();
-    var arr: array<i32, 2> = [1, 2];
-    store(arr.share(), 9);
-    let p := pair_of(3, true);
-    let w: i32? = wrap(4);
-    let o: i32 ! Error = okay(5);
-    var l: List<u32> = [];
-    l.push(7);
-    let l2 := keep(l);
-    let bumped: fn(i32) -> i32 = passthru;
-    let joined: fn(i32, i32) -> (i32, i32) = pair_of;
-    let made := joined(2, 3);
-    let (joined_first, _) := made;
-    let checked := compose(inc, to_bool, 3);
-    size_of(s.borrow()) + arr[0] + first_of(p) + unwrap_or(w, 0) + pick(o, 0)
-        + twice(1, inc) + bumped(1) + (text_len(view) as i32)
-        + (if checked { 100 } else { 0 }) + (joined_first) + (l2.len() as i32)
-}
-"#,
+        include_str!("fixtures/h3_generics/compound_parameters.mb"),
         0,
         // 1 + 9 + 3 + 4 + 5 + 3 + 1 + 4 + 100 + 2 + 1
         133,
@@ -405,58 +273,7 @@ fn main() -> i32 {
 #[test]
 fn generic_higher_order_helpers_over_arrays_and_lists() {
     single(
-        r#"use alloc::List;
-fn apply<T, U>(x: T, f: borrow fn(T) -> U) -> U { f(x) }
-fn fold_list<A>(xs: borrow List<u32>, init: A, f: borrow fn(A, u32) -> A) -> A {
-    var acc := init;
-    var i: u32 = 0;
-    loop {
-        match xs.get(i) {
-            Some(x) => { acc = f(acc, x); },
-            None => { break; },
-        }
-        i += 1;
-    }
-    acc
-}
-fn map_into<T, U, const N: u32>(src: array<T, N>, dst: share array<U, N>, f: borrow fn(T) -> U) {
-    var i: u32 = 0;
-    loop x in src { dst[i] = f(x); i += 1; }
-}
-fn each(xs: borrow List<u32>, f: share fn(u32)) {
-    var i: u32 = 0;
-    loop {
-        match xs.get(i) {
-            Some(x) => { f(x); },
-            None => { break; },
-        }
-        i += 1;
-    }
-}
-fn fold_array<T, A>(xs: array<T, 3>, init: A, f: borrow fn(A, T) -> A) -> A {
-    var acc := init;
-    loop x in xs { acc = f(acc, x); }
-    acc
-}
-fn square(x: i32) -> i32 { x * x }
-fn main() -> i32 {
-    var l: List<u32> = [];
-    l.push(1); l.push(2); l.push(3);
-    let offset: u32 = 10;
-    let sum: u32 = fold_list(l.borrow(), 0, fn(a, x) => a + x + offset);
-    var seen: u32 = 0;
-    each(l.borrow(), fn(x) { seen += x; });
-    let doubled := apply(21, fn(x) => x * 2);
-    let squared := apply(6, square);
-    let flag := apply(7, fn(x) => x > 3);
-    var mapped: array<i32, 3> = [0, 0, 0];
-    map_into([1, 2, 3], mapped.share(), fn(x) => x + offset as i32);
-    let total := fold_array([1, 2, 3], 0, fn(a, x) => a + x) + mapped[2];
-    let as_text := fold_array([1, 2, 3], false, fn(a, x) => a || x == 2);
-    (sum as i32) + (seen as i32) + doubled + squared + (if flag { 1000 } else { 0 })
-        + total + (if as_text { 10000 } else { 0 })
-}
-"#,
+        include_str!("fixtures/h3_generics/higher_order.mb"),
         0,
         // sum = 36, seen = 6, doubled = 42, squared = 36, flag 1000, total 6, 10000
         36 + 6 + 42 + 36 + 1000 + 6 + 13 + 10000,
@@ -470,30 +287,7 @@ fn main() -> i32 {
 #[test]
 fn projections_through_several_bounds() {
     single(
-        r#"use core::ops::Add;
-use core::ops::Sub;
-type V { x: i32 }
-extend V of Add { type Rhs = V; type Output = V; fn add(self, rhs: V) -> V { V { x: self.x + rhs.x } } }
-extend V of Sub { type Rhs = i32; type Output = i32; fn sub(self, rhs: i32) -> i32 { self.x - rhs } }
-interface Make { type Output; fn make(borrow self) -> i32; }
-extend V of Make { type Output = bool; fn make(borrow self) -> i32 { self.x } }
-
-// `Output` is defined by Add, Sub and Make: the written type names the bound.
-fn sum<T>(left: T, right: T::Add::Rhs) -> T::Add::Output where T: Add + Sub + Make {
-    left + right
-}
-fn diff<T>(left: T, right: T::Sub::Rhs) -> T::Sub::Output where T: Add + Sub {
-    left - right
-}
-// Only one bound defines `Rhs` that is not shared: the short form works.
-fn only_make<T>(x: T) -> T::Make::Output where T: Make { true }
-fn main() -> i32 {
-    let s := sum(V { x: 1 }, V { x: 2 });
-    let d := diff(V { x: 10 }, 4);
-    let m := only_make(V { x: 0 });
-    s.x + d + (if m { 100 } else { 0 })
-}
-"#,
+        include_str!("fixtures/h3_generics/associated_projections.mb"),
         0,
         3 + 6 + 100,
         "projections",
@@ -506,24 +300,7 @@ fn main() -> i32 {
 #[test]
 fn generic_functions_as_values_with_several_parameters() {
     single(
-        r#"interface Score { fn score(borrow self) -> i32; }
-type Cat { n: i32 }
-extend Cat of Score { fn score(borrow self) -> i32 { self.n } }
-fn pair_of<A, B>(a: A, b: B) -> (A, B) { (a, b) }
-fn first_of<A, B>(a: A, b: B) -> A { a }
-fn scored<T, U>(a: T, b: U) -> i32 where T: Score, U: Score { a.score() of Score + b.score() of Score }
-fn apply2<A, B, R>(f: fn(A, B) -> R, a: A, b: B) -> R { f(a, b) }
-fn main() -> i32 {
-    let f: fn(i32, bool) -> (i32, bool) = pair_of;
-    let g: fn(i32, bool) -> i32 = first_of;
-    let h: fn(Cat, Cat) -> i32 = scored;
-    let r := apply2(first_of, 5, true);
-    let s := apply2(scored, Cat { n: 1 }, Cat { n: 2 });
-    let made := f(1, true);
-    let (made0, _) := made;
-    made0 + g(10, false) + h(Cat { n: 3 }, Cat { n: 4 }) + r + s
-}
-"#,
+        include_str!("fixtures/h3_generics/function_values.mb"),
         0,
         1 + 10 + 7 + 5 + 3,
         "generic values",
@@ -588,7 +365,7 @@ fn main() -> u32 {
 "#
     .replace("TEXT", &text_value)
     .replace("ITERATIONS", &ITERATIONS.to_string());
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     fs::write(
         f.0.join("project.toml"),
         "[package]\nname='h3'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -646,7 +423,7 @@ fn main() -> u32 {
 
 #[test]
 fn evidence_forwards_across_modules_per_bound() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "common",

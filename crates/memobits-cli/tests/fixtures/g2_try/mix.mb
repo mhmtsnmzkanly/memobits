@@ -1,0 +1,44 @@
+fn pm(n: u32) -> u32? ! Error {
+    if n == 0 { return Err(Error { code: 9 }); }
+    if n == 1 { return Ok(None); }
+    Ok(Some(n))
+}
+fn so(n: u32) -> string? {
+    if n == 0 { return None; }
+    let s := "hi".concat("!");
+    Some(s)
+}
+fn first(n: u32) -> u32? { if n > 5 { None } else { Some(n) } }
+fn t1(n: u32) -> u32 {
+    let o := try pm(n) else e { return e.code; };
+    match o { Some(v) => v, None => 50 }
+}
+fn t3(n: u32) -> u32 {
+    let s := try so(n) else { return 1; };
+    s.len()
+}
+fn t5(n: u32) -> u32 {
+    let a := try so(n) else { return 0; };
+    let b := try so(n + 1) else { return 1; };
+    a.len() + b.len()
+}
+fn t6() -> u32 {
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop {
+        i += 1;
+        if i > 12 { break; }
+        let s := try so(i % 3) else { continue; };
+        let m := try pm(i % 4) else e { if e.code == 9 { continue; } else { break; } };
+        total += s.len();
+        match m { Some(x) => { total += x; } None => { total += 1; } }
+    }
+    total
+}
+fn t7(n: u32) -> u32 {
+    let o := try pm(try first(n) else { return 5; }) else e { return e.code; };
+    match o { Some(v) => v + 10, None => 20 }
+}
+fn main() -> u32 {
+    t1(0) + t1(1) + t1(5) + t3(0) + t3(1) + t5(0) + t5(1) + t6() + t7(9) + t7(0) + t7(1) + t7(3)
+}

@@ -1,0 +1,13 @@
+pub type Tag<const N: u32> { pub v: i32 } extend {
+    pub fn value(borrow self) -> i32 { self.v }
+}
+pub type Slot<T, const N: u32> { pub item: T }
+pub type Holder<const N: u32> { pub a: i32 } extend {
+    pub fn tag(borrow self) -> Tag<N> { Tag<N> { v: self.a } }
+    pub fn local(borrow self) -> i32 { let t: Tag<N> = Tag<N> { v: self.a + 1 }; t.value() }
+}
+pub type Lane<T, const N: u32> { pub a: T, pub items: array<T, N> } extend {
+    pub fn slot(borrow self) -> Slot<T, N> { Slot<T, N> { item: self.a } }
+}
+fn take3(t: Tag<3>) -> i32 { t.value() }
+fn take2(t: Tag<2>) -> i32 { t.value() }

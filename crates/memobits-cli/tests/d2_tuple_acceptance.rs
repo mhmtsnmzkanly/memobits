@@ -2,48 +2,17 @@
 //! label/ordinal storage identity, written-order labeled initialization,
 //! missing-label rejection and tuple exported-signature rejection.
 
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
+use common::Fixture;
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-d2-tuple-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
     fn project(&self, source: &str, extra: &str) {
         self.write(
             "project.toml",
             &format!("[package]\nname='d2-tuple'\nentry='main::main'\n{extra}"),
         );
         self.write("src/main.mb", source);
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
     }
 
     /// Run from source and from a standalone artifact; both must agree.
@@ -71,25 +40,11 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn tuple_label_and_ordinal_address_the_same_storage_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d2-tuple");
     f.project(
-        r#"
-        fn main() -> i32 {
-            var pair := (left: 1, right: 2);
-            let before := pair.left + pair.1;
-            pair.0 = 30;
-            pair.right = 12;
-            before * 100 + pair.left + pair.1
-        }
-        "#,
+        include_str!("fixtures/d2_tuple_acceptance/label_ordinal_storage.mb"),
         "",
     );
     // before = 1 + 2 = 3; after writes through ordinal 0 and label `right`,
@@ -99,18 +54,9 @@ fn tuple_label_and_ordinal_address_the_same_storage_in_source_and_wasm() {
 
 #[test]
 fn labeled_tuple_initializers_evaluate_in_written_order_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d2-tuple");
     f.project(
-        r#"
-        fn take(pair: (left: i32, right: i32)) -> i32 {
-            pair.left * 10 + pair.right
-        }
-        fn main() -> i32 {
-            var order: i32 = 0;
-            let result := take((right: { order += 1; order }, left: { order += 1; order }));
-            result + order * 100
-        }
-        "#,
+        include_str!("fixtures/d2_tuple_acceptance/initializer_order.mb"),
         "",
     );
     // `right` is written first and evaluates to 1, `left` second and gets 2,
@@ -120,7 +66,7 @@ fn labeled_tuple_initializers_evaluate_in_written_order_in_source_and_wasm() {
 
 #[test]
 fn labeled_tuple_missing_label_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d2-tuple");
     for source in [
         "fn take(pair: (left: i32, right: i32)) {} fn main() { take((left: 1,)); }",
         "fn take(pair: (left: i32, right: i32)) {} fn main() { let p := (left: 1, right: 2); take((left: p.left,)); }",
@@ -139,7 +85,7 @@ fn labeled_tuple_missing_label_is_rejected() {
 
 #[test]
 fn tuple_exported_signatures_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d2-tuple");
     for (source, export, expected) in [
         (
             "fn main() {}\npub fn check(p: (i32, i32)) -> i32 { p.0 }\n",

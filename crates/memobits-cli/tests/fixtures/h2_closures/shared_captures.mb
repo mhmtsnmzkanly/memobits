@@ -1,0 +1,14 @@
+fn call_twice(f: share fn(i32), x: i32) { f(x); f(x); }
+fn read_twice(f: borrow fn() -> i32) -> i32 { f() + f() }
+fn main() -> i32 {
+    var total := 0;
+    let bump := fn(x: i32) { total += x; };
+    bump(1);
+    call_twice(bump, 5);
+    total += 100;
+    let peek := fn() -> i32 => total;
+    let a := read_twice(peek);
+    let b := peek();
+    total = 0;
+    a + b + total
+}

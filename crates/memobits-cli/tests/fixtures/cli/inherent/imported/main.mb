@@ -1,0 +1,1 @@
+use geometry; fn main() -> i32 { let point := geometry::Point { x: 21 }; point.doubled() }

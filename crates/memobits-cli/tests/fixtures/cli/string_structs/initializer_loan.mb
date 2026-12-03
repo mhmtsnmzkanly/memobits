@@ -1,0 +1,9 @@
+
+        type Label { text: string }
+        fn main() {
+            var original := Label { text: "old" };
+            let label := Label {
+                text: original.text.concat({ original.text = "new"; "!" }),
+            };
+        }
+        

@@ -1,0 +1,11 @@
+use shapes::Shape;
+use shapes::weigh;
+type Local [ One(Shape), None ]
+fn main() -> i32 {
+let a := Shape::Circle(1.5);
+let b := shapes::Shape::Rect(2, 3);
+let c := shapes::square(4);
+let d := Local::One(shapes::unit());
+let e := Local::One(Shape::Empty);
+weigh(a.borrow()) + weigh(c.borrow()) + weigh(b.borrow())
+}

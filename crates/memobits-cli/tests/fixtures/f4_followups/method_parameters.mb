@@ -1,0 +1,53 @@
+use alloc::List;
+interface Weigh { fn weigh(borrow self) -> u32; }
+type Crate { n: u32 }
+extend Crate of Weigh { fn weigh(borrow self) -> u32 { self.n } }
+type Wrap<T> { v: T } extend {
+    fn pair<U>(self, other: U) -> (T, U) { (self.v, other) }
+    fn map<U>(self, f: fn(T) -> U) -> Wrap<U> { Wrap<U> { v: f(self.v) } }
+    fn total<U>(borrow self, other: borrow U) -> u32 where U: Weigh { other.weigh() of Weigh + 1 }
+    fn pick<U>(self, a: U, b: U, first: bool) -> U { if first { a } else { b } }
+    fn spread<const K: u32>(borrow self, a: borrow array<u32, K>) -> u32 { K * 2 + a[0] }
+}
+type Plain { k: u32 } extend {
+    fn echo<T>(self, x: T) -> T { x }
+    fn both<A, B>(borrow self, a: A, b: B) -> (A, B) { (a, b) }
+}
+type Named { name: string } extend {
+    fn tag<T>(borrow self, x: T) -> (u32, T) { (self.name.len(), x) }
+    fn shout<T>(share self, x: T) -> T { self.name = self.name.concat("!"); x }
+}
+fn main() -> u32 {
+    let w := Wrap<u32> { v: 4 };
+    let p := w.pair(true);
+    let w2 := Wrap<u32> { v: 5 };
+    let m := w2.map(fn(x: u32) -> u32 => x * 2);
+    let c := Crate { n: 7 };
+    let w3 := Wrap<u32> { v: 1 };
+    let t := w3.total(c.borrow());
+    let w4 := Wrap<u32> { v: 1 };
+    let q: u32 = w4.pick(10, 20, false);
+    let pl := Plain { k: 1 };
+    let e: u32 = pl.echo(30);
+    let pl2 := Plain { k: 1 };
+    let f := pl2.echo(true);
+    let pl3 := Plain { k: 1 };
+    let bt := pl3.both(3, true);
+    let w5 := Wrap<u32> { v: 1 };
+    let arr: array<u32, 4> = [3, 0, 0, 0];
+    let k := w5.spread(arr.borrow());
+    let n := Named { name: "abc" };
+    let five: u32 = 5;
+    let tg := n.tag(five);
+    var n2 := Named { name: "xy" };
+    let sh: u32 = n2.shout(11);
+    let w6 := Wrap<u32> { v: 3 };
+    let mapped := w6.map(fn(x: u32) -> bool => x > 2);
+    let wb := Wrap<bool> { v: true };
+    let eight: u32 = 8;
+    let pb := wb.pair(eight);
+    let wc := Wrap<bool> { v: false };
+    let pc := wc.pair(true);
+    let both := (if pb.0 { pb.1 } else { 0 }) + (if pc.1 { 1 } else { 0 });
+    p.0 + both + m.v + t + q + e + (if f { 1 } else { 0 }) + (if bt.1 { 1 } else { 0 }) + tg.0 + tg.1 + k + sh + n2.name.len() + (if mapped.v { 100 } else { 0 })
+}

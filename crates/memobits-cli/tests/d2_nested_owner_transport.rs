@@ -1,47 +1,9 @@
 //! D2 phase 2c slice 4: String-owning nominal structs nested in structs, as
 //! enum payloads, and arrays of owners inside struct and enum payloads.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-nested-owner-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,76 +129,11 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn nested_string_owners_run_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     project(
         &f,
         "nested-owner",
-        r#"type Label { text: string, n: u32 }
-type Outer { inner: Label, k: u32 }
-type Both { first: Label, second: Label }
-type Bag { items: array<Label, 2>, k: u32 }
-type Slot [Empty, Full(Outer), One(Label), Many(array<Label, 2>)]
-fn label_len(l: borrow Label) -> u32 { l.text.len() + l.n }
-fn outer_len(o: borrow Outer) -> u32 { o.inner.text.len() + o.inner.n + o.k }
-fn take(o: Outer) -> u32 { o.inner.text.len() + o.k }
-fn early(o: Outer, flag: bool) -> u32 {
-    if flag { return 1; }
-    take(o)
-}
-fn make() -> Outer {
-    let h := "ab".concat("c");
-    let l := Label { text: h, n: 1 };
-    let o := Outer { inner: l, k: 2 };
-    o
-}
-fn lens(b: borrow Both) -> u32 { b.first.text.len() + b.second.text.len() }
-fn array_len(a: array<Label, 2>) -> u32 { label_len(a[0].borrow()) + label_len(a[1].borrow()) }
-fn bag_k(b: Bag) -> u32 { b.k }
-fn slot_len(s: Slot) -> u32 {
-    match s {
-        Slot::Empty => 0,
-        Slot::Full(x) => x.inner.text.len() + x.k,
-        Slot::One(l) => l.text.len() + l.n,
-        Slot::Many(arr) => array_len(arr),
-    }
-}
-fn main() -> u32 {
-    let h := "ab".concat("cd");
-    let l := Label { text: h, n: 1 };
-    let o := Outer { inner: l, k: 2 };
-    let a := outer_len(o.borrow());
-    let m := make();
-    let c_heap := "x".concat("y");
-    let c := Label { text: c_heap, n: 0 };
-    let d_heap := "x".concat("yy");
-    let d := Label { text: d_heap, n: 0 };
-    let both := Both { first: c, second: d };
-    let q_heap := "q".concat("r");
-    let q := Label { text: q_heap, n: 0 };
-    let qo := Outer { inner: q, k: 4 };
-    let z_heap := "zz".concat("z");
-    let z := Label { text: z_heap, n: 1 };
-    let r_heap := "ab".concat("");
-    let r := Label { text: r_heap, n: 1 };
-    let s_heap := "x".concat("y");
-    let s := Label { text: s_heap, n: 2 };
-    let items := [r, s];
-    let bag_heap := "a".concat("b");
-    let bl := Label { text: bag_heap, n: 0 };
-    let bl2 := Label { text: "c", n: 0 };
-    let bag := Bag { items: [bl, bl2], k: 3 };
-    let k_heap := "k".concat("k");
-    let k := Label { text: k_heap, n: 0 };
-    let ko := Outer { inner: k, k: 1 };
-    let e_heap := "e".concat("e");
-    let e := Label { text: e_heap, n: 0 };
-    let eo := Outer { inner: e, k: 1 };
-    var v := Outer { inner: Label { text: "lit", n: 0 }, k: 1 };
-    v.k = 5;
-    a + take(m) + take(o) + lens(both.borrow()) + slot_len(Slot::Full(qo)) + slot_len(Slot::One(z))
-        + slot_len(Slot::Many(items)) + bag_k(bag) + early(ko, true) + early(eo, false) + v.k
-}
-"#,
+        include_str!("fixtures/d2_nested_owner_transport/nested_string_owners.mb"),
     );
     // 7 + 5 + 6 + 5 + 6 + 4 + 7 + 3 + 1 + 3 + 5
     run_source_and_wasm(
@@ -252,7 +149,7 @@ fn repeated_nested_string_owners_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     project(
         &f,
         "nested-owner-stress",
@@ -365,7 +262,7 @@ fn main() -> u32 {{
 
 #[test]
 fn nested_string_owners_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     f.write(
         "project.toml",
         "[package]\nname='nested-owner-negatives'\nentry='main::main'\n",
@@ -444,7 +341,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
 
 #[test]
 fn nested_string_owner_exported_signatures_stay_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-nested-owner");
     f.write(
         "project.toml",
         "[package]\nname='nested-owner-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",

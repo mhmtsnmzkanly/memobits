@@ -1,0 +1,31 @@
+
+        use alloc::List; fn fresh(previous: borrow List<u32>) -> List<u32> {
+            var result: List<u32> = [];
+            result.push(0);
+            let old := match previous.get(0) { Some(value) => value, None => 0 };
+            result.push(old + 1);
+            result
+        }
+        fn rebuild(items: share List<u32>, early: bool) {
+            items = { if early { return; } fresh(items.borrow()) };
+        }
+        fn install(items: share List<u8>, replacement: List<u8>) { items = replacement; }
+        fn clear(items: share List<u8>) { items = []; }
+        fn main() -> bool ! Error {
+            var words: List<u32> = [];
+            words.push(40);
+            rebuild(words.share(), true);
+            let untouched := words.len() == 1;
+            rebuild(words.share(), false);
+            let moved := words;
+            let last := match moved.get(1) { Some(value) => value == 41, None => false };
+            var bytes: List<u8> = [];
+            bytes.push(7);
+            var next: List<u8> = [];
+            next.push(255);
+            install(bytes.share(), next);
+            let byte := match bytes.get(0) { Some(value) => value == 255, None => false };
+            clear(bytes.share());
+            Ok(untouched && last && byte && bytes.len() == 0)
+        }
+    

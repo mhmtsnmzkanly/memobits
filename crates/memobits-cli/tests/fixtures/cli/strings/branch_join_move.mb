@@ -1,0 +1,5 @@
+fn main(flag: bool) -> u32 {
+        let joined := "é".concat("😀");
+        if flag { let moved := joined; moved.len(); }
+        joined.len()
+    }

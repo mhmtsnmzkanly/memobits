@@ -1,0 +1,17 @@
+
+        fn select(first: string, order: i32, second: string, last: i32) -> string {
+            if first.len() == 3 && order == 1 && last == 2 { return second; }
+            first
+        }
+        fn main() -> u32 ! Error {
+            let first := "é".concat("!");
+            let second := "a".concat("😀");
+            var order := 0;
+            let selected := select(first, { order = 1; order }, second, {
+                let scratch := "x".concat("y");
+                if scratch.len() == 2 { order += 1; }
+                order
+            });
+            Ok(selected.len())
+        }
+        

@@ -1,0 +1,2 @@
+use geom::Account;
+fn main() -> i32 { let a := Account { id: 1, balance: 2 }; a.balance + 0 }

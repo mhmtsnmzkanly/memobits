@@ -5,18 +5,19 @@
 //! is followed by a ```text block holding the exact `mb test` summary line,
 //! which must appear in the report; every project except those listed in
 //! `WITHOUT_TESTS` must also run at least one test.
+#[path = "common/command.rs"]
+mod command_support;
+// These suites use absolute paths, so only the directory guard is needed.
+#[allow(dead_code)]
+mod common;
+
+use command_support::mb;
+use common::Fixture;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
 };
-
-fn mb(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mb"))
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 /// Projects with no `test fn` items: the host import needs a host profile.
 const WITHOUT_TESTS: &[&str] = &["host-capability"];
@@ -93,8 +94,8 @@ fn every_example_project_documents_and_matches_its_output() {
     manifests.sort();
     assert!(manifests.len() >= 13, "found {manifests:?}");
 
-    let temp = std::env::temp_dir().join(format!("memobits-examples-{}", std::process::id()));
-    fs::create_dir_all(&temp).unwrap();
+    let fixture = Fixture::new("memobits-examples");
+    let temp = &fixture.0;
     let mut failures = Vec::new();
     for manifest in &manifests {
         let dir = manifest.parent().unwrap();
@@ -155,7 +156,6 @@ fn every_example_project_documents_and_matches_its_output() {
             failures.push(format!("{name}: {message}"));
         }
     }
-    let _ = fs::remove_dir_all(&temp);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

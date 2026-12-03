@@ -1,0 +1,109 @@
+fn full_u8() -> u32 {
+    let hi: u8 = 255;
+    var count: u32 = 0;
+    var sum: u32 = 0;
+    loop i in 0..=hi { count += 1; sum += i as u32; }
+    assert(count == 256);
+    assert(sum == 32640);
+    count
+}
+fn full_i8() -> i32 {
+    let lo: i8 = -128;
+    let hi: i8 = 127;
+    var count: i32 = 0;
+    var sum: i32 = 0;
+    var first: i8 = 0;
+    var last: i8 = 0;
+    loop i in lo..=hi {
+        if count == 0 { first = i; }
+        count += 1;
+        sum += i as i32;
+        last = i;
+    }
+    assert(count == 256);
+    assert(sum == -128);
+    assert(first == -128);
+    assert(last == 127);
+    count
+}
+fn exclusive_u8() -> u32 {
+    let hi: u8 = 255;
+    var count: u32 = 0;
+    loop i in 0..hi { count += 1; }
+    assert(count == 255);
+    count
+}
+fn full_u16() -> u32 {
+    let hi: u16 = 65535;
+    var count: u32 = 0;
+    loop i in 0..=hi { count += 1; }
+    assert(count == 65536);
+    count
+}
+fn near_max_u64() -> u32 {
+    let hi: u64 = 18446744073709551615;
+    var count: u32 = 0;
+    var last: u64 = 0;
+    loop i in hi - 1_000..=hi { count += 1; last = i; }
+    assert(count == 1001);
+    assert(last == hi);
+    count
+}
+fn near_min_i64() -> u32 {
+    let lo: i64 = -9223372036854775808;
+    var count: u32 = 0;
+    var first: i64 = 0;
+    loop i in lo..lo + 500 { if count == 0 { first = i; } count += 1; }
+    assert(count == 500);
+    assert(first == lo);
+    count
+}
+fn negatives() -> i32 {
+    var sum: i32 = 0;
+    var count: i32 = 0;
+    loop i in -5..-1 { sum += i; count += 1; }
+    assert(sum == -14);
+    assert(count == 4);
+    loop i in -3..=3 { sum += i; count += 1; }
+    assert(sum == -14);
+    assert(count == 11);
+    loop i in -2..=-2 { count += 1; }
+    assert(count == 12);
+    sum
+}
+fn empty_ranges() -> u32 {
+    let n: u32 = 5;
+    var runs: u32 = 0;
+    loop i in n..n { runs += 1; }
+    loop i in 5..0 { runs += 1; }
+    loop i in n..=3 { runs += 1; }
+    loop i in 10..=0 { runs += 1; }
+    loop i in 0..0 { runs += 1; }
+    loop i in 3..=2 { runs += 1; }
+    loop i in 0..=n - 5 { runs += 100; }
+    runs
+}
+fn literal_typing() -> u32 {
+    let n: u8 = 4;
+    var sum: u32 = 0;
+    loop i in 0..n { sum += i as u32; }
+    loop i in 1..=n { sum += i as u32; }
+    let m: u64 = 3;
+    loop i in 0..=m { sum += i as u32; }
+    var k := 0;
+    loop i in 0..3 { k += i; }
+    assert(k == 3);
+    sum
+}
+fn main() -> u32 {
+    let a := full_u8();
+    let b := full_i8();
+    exclusive_u8();
+    full_u16();
+    near_max_u64();
+    near_min_i64();
+    assert(negatives() == -14);
+    assert(empty_ranges() == 100);
+    assert(literal_typing() == 6 + 10 + 6);
+    a + b as u32
+}

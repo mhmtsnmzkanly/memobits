@@ -1,0 +1,1 @@
+use self::main::Input; use self::main::Output; pub fn marker() {} pub extend Input of core::ops::Neg { type Output = Output; fn neg(self) -> Output { Output { value: 42 } } }

@@ -1,0 +1,1 @@
+use core::ops::Rem; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Remainder { value: i32 } extend Left of Rem { type Rhs = Right; type Output = Remainder; fn rem(self, rhs: Right) -> Remainder { Remainder { value: self.value % rhs.value } } } fn main() -> i32 { let result := Left { value: 84 } % Other { value: 2 }; result.value }

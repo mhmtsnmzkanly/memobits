@@ -1,0 +1,1 @@
+use self::math::add as math_add; fn main() -> i32 { math_add(1, 2) + other_add(3, 4) + self::math::add(5, 6) }

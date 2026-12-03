@@ -1,0 +1,1 @@
+use core::ops::ShlAssign; type Flags { value: u32 } type Mask { value: u32 } fn main() -> u32 { var flags := Flags { value: 1 }; flags <<= Mask { value: 2 }; flags.value }

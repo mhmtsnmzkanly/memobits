@@ -1,27 +1,12 @@
 //! C1 acceptance tests: `loop ch in text` scalar traversal over `string`
 //! receivers (source and standalone Wasm), loan and binding negatives,.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use std::{fs, path::PathBuf, process::Command};
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-c1-text-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
     fn project(&self, source: &str) {
         self.project_with("", source);
     }
@@ -33,26 +18,6 @@ impl Fixture {
         );
         self.write("src/main.mb", source);
     }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -62,7 +27,7 @@ fn text(bytes: &[u8]) -> String {
 /// Run `main() -> u32` from source and from a standalone Wasm artifact and
 /// require the same value and empty stderr in both.
 fn expect_u32(source: &str, expected: u32) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(source);
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source failed: {}", text(&run.stderr));
@@ -81,7 +46,7 @@ fn expect_u32(source: &str, expected: u32) {
 }
 
 fn expect_check_error(body: &str, needle: &str) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(&format!("fn main() -> u32 {{ {body} 0 }}\n"));
     let check = f.run(&["check"]);
     assert_eq!(check.status.code(), Some(1), "{body}");
@@ -188,61 +153,26 @@ fn scalar_traversal_counts_scalars_not_bytes() {
 #[test]
 fn scalar_traversal_binds_exact_chars_in_order() {
     // Fold the scalar sequence into an order-sensitive number.
-    let source = "fn code(ch: char) -> u32 {\n\
-        if ch == 'a' { 1 } else if ch == '\u{e9}' { 2 } else if ch == '\u{20ac}' { 3 }\n\
-        else if ch == '\u{1F600}' { 4 } else { 9 }\n}\n\
-        fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\u{e9}\";\n\
-        var acc: u32 = 0;\n\
-        loop ch in text { acc = acc * 10 + code(ch); }\n\
-        acc\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/scalar_order.mb");
     expect_u32(source, 12342);
 }
 
 #[test]
 fn scalar_traversal_agrees_with_scalar_at_byte_offsets() {
-    let source = "fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\";\n\
-        var offset: u32 = 0; var same: u32 = 0;\n\
-        loop ch in text {\n\
-            let step := match text.scalar_at(offset) { Some(v) => v, None => 0 };\n\
-            if ch == '\u{1F600}' { if step == 128512 { same += 1; } }\n\
-            else if ch == 'a' { if step == 97 { same += 1; } }\n\
-            else if ch == '\u{e9}' { if step == 233 { same += 1; } }\n\
-            else if ch == '\u{20ac}' { if step == 8364 { same += 1; } }\n\
-            if ch == 'a' { offset += 1; } else if ch == '\u{e9}' { offset += 2; }\n\
-            else if ch == '\u{20ac}' { offset += 3; } else { offset += 4; }\n\
-        }\n\
-        same * 100 + offset\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/scalar_byte_offsets.mb");
     expect_u32(source, 410);
 }
 
 #[test]
 fn text_is_still_usable_after_the_loop_and_receiver_is_evaluated_once() {
-    let source = "fn main() -> u32 {\n\
-        var text := \"a\u{20ac}\".concat(\"b\");\n\
-        var n: u32 = 0;\n\
-        loop ch in text { n += 1; }\n\
-        text.push_str(\"\u{1F600}\");\n\
-        loop ch in text { n += 10; }\n\
-        n * 100 + text.len()\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/reuse_after_loop.mb");
     // 3 scalars, then 4 more scalars after pushing the emoji; byte length 1 + 3 + 1 + 4.
     expect_u32(source, (3 + 40) * 100 + 9);
 }
 
 #[test]
 fn nested_traversal_and_break_continue_with_borrowed_text() {
-    let source = "fn main() -> u32 {\n\
-        let text := \"a\u{e9}\u{20ac}\u{1F600}\";\n\
-        var pairs: u32 = 0;\n\
-        loop outer in text {\n\
-            loop inner in text {\n\
-                if inner == '\u{20ac}' { continue; }\n\
-                if inner == '\u{1F600}' { break; }\n\
-                pairs += 1;\n\
-            }\n\
-        }\n\
-        pairs\n}\n";
+    let source = include_str!("fixtures/c1_text_traversal/nested_traversal.mb");
     // Each of 4 outer scalars sees 'a' and 'e-acute', skips the euro, breaks at the emoji.
     expect_u32(source, 8);
 }
@@ -252,7 +182,7 @@ fn early_exits_with_heap_text_release_it_under_a_capped_wasm_memory() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let filler = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project_with(
         "[build]\nstack_size=4096\n",
         &format!(
@@ -353,7 +283,7 @@ fn traversal_loan_and_binding_negatives() {
 
 #[test]
 fn bytes_is_an_ordinary_unknown_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project("fn main() -> u32 { let bytes: Bytes<2> = [1, 2]; 0 }\n");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
@@ -365,7 +295,7 @@ fn bytes_is_an_ordinary_unknown_type() {
 
 #[test]
 fn current_spellings_produce_no_warnings() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project(
         "fn length(text: borrow string) -> u32 { text.len() }\n\
          fn main() -> u32 { let bytes: array<u8, 2> = [1, 2]; let text := \"ab\"; if bytes[1] == 2 { length(text.borrow()) + 2 } else { 0 } }\n",
@@ -379,7 +309,7 @@ fn current_spellings_produce_no_warnings() {
 
 #[test]
 fn uppercase_string_is_rejected_with_te001_on_check() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     f.project("fn main() -> u32 { let text: String = \"a\"; text.len() }\n");
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
@@ -419,7 +349,7 @@ fn language_guide_uses_current_spellings_and_runs_with_empty_stderr() {
             number + 1
         );
     }
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-c1-text");
     let run = Command::new(env!("CARGO_BIN_EXE_mb"))
         .current_dir(&guide)
         .arg("run")

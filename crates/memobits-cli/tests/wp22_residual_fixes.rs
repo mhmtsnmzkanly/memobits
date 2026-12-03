@@ -1,106 +1,32 @@
 //! WP22 residual fixes: const parameters forwarded into nested nominal type
 //! arguments, and method calls on field-projection receivers.
 
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
+#[path = "common/reconciliation.rs"]
+mod reconciliation_support;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+use common::Fixture;
+use reconciliation_support::reconciliation_fixture;
 
-struct Fixture(PathBuf);
+fn make_fixture() -> Fixture {
+    reconciliation_fixture("memobits-wp22", "wp22")
+}
 
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-wp22-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='wp22'\nentry='main::main'\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Runs the project from source and as a standalone Wasm artifact and
-    /// returns the (identical) stdout.
-    fn both(&self, expected: &str) {
-        let source = self.run(&["run"]);
-        assert!(source.status.success(), "source: {source:?}");
-        assert_eq!(String::from_utf8_lossy(&source.stdout), expected);
-        let build = self.run(&["build", "--output", "out.wasm"]);
-        assert!(build.status.success(), "build: {build:?}");
-        let wasm = self.run(&["run", "out.wasm"]);
-        assert!(wasm.status.success(), "wasm: {wasm:?}");
-        assert!(wasm.stderr.is_empty(), "wasm stderr: {wasm:?}");
-        assert_eq!(wasm.stdout, source.stdout);
-    }
-
-    /// Asserts that `run` (analysis, ownership, lowering) fails with the diagnostic `code` and returns stderr.
     fn rejects(&self, code: &str) -> String {
-        let output = self.run(&["run"]);
-        assert!(!output.status.success(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(stderr.contains(code), "expected {code}: {stderr}");
-        stderr
+        self.rejects_with("run", code)
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-const BOX: &str = "\
-pub type Box2 { pub v: i32 } extend {
-    pub fn read(borrow self) -> i32 { self.v }
-    pub fn bump(share self) { self.v += 1; }
-    pub fn eat(self) -> i32 { self.v }
-}
-";
+const BOX: &str = include_str!("fixtures/wp22_residual_fixes/box.mb");
 
 // ---- const parameter forwarding ----
 
-const FORWARD: &str = "\
-pub type Tag<const N: u32> { pub v: i32 } extend {
-    pub fn value(borrow self) -> i32 { self.v }
-}
-pub type Slot<T, const N: u32> { pub item: T }
-pub type Holder<const N: u32> { pub a: i32 } extend {
-    pub fn tag(borrow self) -> Tag<N> { Tag<N> { v: self.a } }
-    pub fn local(borrow self) -> i32 { let t: Tag<N> = Tag<N> { v: self.a + 1 }; t.value() }
-}
-pub type Lane<T, const N: u32> { pub a: T, pub items: array<T, N> } extend {
-    pub fn slot(borrow self) -> Slot<T, N> { Slot<T, N> { item: self.a } }
-}
-fn take3(t: Tag<3>) -> i32 { t.value() }
-fn take2(t: Tag<2>) -> i32 { t.value() }
-";
+const FORWARD: &str = include_str!("fixtures/wp22_residual_fixes/forward.mb");
 
 #[test]
 fn const_parameter_forwards_into_nested_types_for_two_instances() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -122,7 +48,7 @@ fn const_parameter_forwards_into_nested_types_for_two_instances() {
 
 #[test]
 fn forwarded_const_mismatch_is_te002() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -140,7 +66,7 @@ fn forwarded_const_mismatch_is_te002() {
 
 #[test]
 fn unknown_const_name_stays_ne003() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         "pub type Tag<const N: u32> { pub v: i32 }\n\
@@ -164,7 +90,7 @@ fn unknown_const_name_stays_ne003() {
 
 #[test]
 fn const_parameter_is_not_in_scope_outside_its_item() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         "pub type Tag<const N: u32> { pub v: i32 }\n\
@@ -178,21 +104,10 @@ fn const_parameter_is_not_in_scope_outside_its_item() {
 
 #[test]
 fn generic_function_body_forwards_const_into_nested_type() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
-        "pub type Tag<const N: u32> { pub v: i32 } extend {\n\
-             pub fn value(borrow self) -> i32 { self.v }\n\
-         }\n\
-         pub fn keep<T, const N: u32>(items: array<T, N>) -> array<T, N> {\n\
-             let t: Tag<N> = Tag<N> { v: 7 };\n\
-             if t.value() == 7 { items } else { items }\n\
-         }\n\
-         fn main() -> i32 {\n\
-             let a := keep([1, 2]);\n\
-             let b := keep([1, 2, 3]);\n\
-             if a[1] + b[2] == 5 { 42 } else { 0 }\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/const_receiver.mb"),
     );
     f.both("Result: i32(42)\n");
 }
@@ -201,7 +116,7 @@ fn generic_function_body_forwards_const_into_nested_type() {
 
 #[test]
 fn borrow_self_reads_field_nested_field_and_element_places() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -228,7 +143,7 @@ fn borrow_self_reads_field_nested_field_and_element_places() {
 
 #[test]
 fn share_self_on_field_needs_mutable_owner_and_runs_on_places() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -266,7 +181,7 @@ fn share_self_on_field_needs_mutable_owner_and_runs_on_places() {
 
 #[test]
 fn field_loans_allow_disjoint_siblings_and_reject_overlap() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let program = |statement: &str| {
         format!(
             "{BOX}
@@ -319,7 +234,7 @@ fn field_loans_allow_disjoint_siblings_and_reject_overlap() {
 
 #[test]
 fn owned_self_on_field_or_element_stays_a_rejected_partial_move() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -355,7 +270,7 @@ fn owned_self_on_field_or_element_stays_a_rejected_partial_move() {
 
 #[test]
 fn whole_local_receivers_keep_their_behavior() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
         &format!(
@@ -391,40 +306,20 @@ fn whole_local_receivers_keep_their_behavior() {
 
 #[test]
 fn string_owning_element_receiver_reads_through_borrow_self_repeatedly() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
-        "pub type Name { pub text: string } extend {\n\
-             pub fn size(borrow self) -> u32 { self.text.len() }\n\
-         }\n\
-         fn main() -> i32 {\n\
-             let names := [Name { text: \"hello\" }, Name { text: \"w\u{f6}rld!\" }];\n\
-             var round := 0;\n\
-             var total := 0;\n\
-             loop {\n\
-                 if round == 256 { break; }\n\
-                 total += names[0].size() as i32 + names[1].size() as i32;\n\
-                 round += 1;\n\
-             }\n\
-             if total == 256 * 12 { 42 } else { 0 }\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/repeated_moves.mb"),
     );
     f.both("Result: i32(42)\n");
 }
 
 #[test]
 fn interface_selected_borrow_self_reads_a_field_place() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/main.mb",
-        "pub type Point { pub x: i32 }\n\
-         pub type Shape { pub origin: Point, pub n: i32 }\n\
-         pub interface Draw { fn draw(borrow self) -> i32; }\n\
-         extend Point of Draw { fn draw(borrow self) -> i32 { self.x } }\n\
-         fn main() -> i32 {\n\
-             let s := Shape { origin: Point { x: 42 }, n: 0 };\n\
-             s.origin.draw() of Draw\n\
-         }",
+        include_str!("fixtures/wp22_residual_fixes/field_place.mb"),
     );
     f.both("Result: i32(42)\n");
 }

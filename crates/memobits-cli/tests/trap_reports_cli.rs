@@ -1,46 +1,28 @@
 //! Checked runtime failures are reported with their reason and source
 //! location, from a source run and from a built artifact alike.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
+
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
+
+fn make_fixture() -> Fixture {
+    project_fixture(
+        "memobits-trap-cli",
+        "[package]\nname='traps'\nentry='app::main'\n",
+        &[],
+    )
+}
+
 impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-trap-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='traps'\nentry='app::main'\n",
-        )
-        .unwrap();
-        Self(path)
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
     fn failure(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty());
         String::from_utf8(output.stderr).unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -79,7 +61,7 @@ fn strip_custom_section(module: &[u8], name: &str) -> Vec<u8> {
 /// `reason` at `line:column` of `src/app.mb`. A stripped artifact falls back to
 /// the generic trap message.
 fn reports(source: &str, reason: &str, line: usize, column: usize) {
-    let f = Fixture::new();
+    let f = make_fixture();
     fs::write(f.0.join("src/app.mb"), source).unwrap();
     let source_run = f.failure(&["run"]);
     assert!(build_ok(&f), "{source}");
@@ -247,7 +229,7 @@ fn array_bounds_report_reads_and_writes_at_every_level() {
 
 #[test]
 fn stack_overflow_keeps_its_own_code() {
-    let f = Fixture::new();
+    let f = make_fixture();
     fs::write(
         f.0.join("project.toml"),
         "[package]\nname='traps'\nentry='app::main'\n[build]\nstack_size = 65536\n",
@@ -255,9 +237,7 @@ fn stack_overflow_keeps_its_own_code() {
     .unwrap();
     fs::write(
         f.0.join("src/app.mb"),
-        "fn rec(n: i32) -> i32 { let a: array<i32, 1024> = [n; 1024]; \
-         if n == 0 { 0 } else { rec(n - 1) + a[1023] } } \
-         pub fn main() -> i32 { rec(100000) }",
+        include_str!("fixtures/trap_reports_cli/stack_overflow.mb"),
     )
     .unwrap();
     let text = f.failure(&["run"]);
@@ -268,7 +248,7 @@ fn stack_overflow_keeps_its_own_code() {
 fn the_trap_reasons_agree_between_backend_and_runtime() {
     use memobits_wasm::TrapReason as Wasm;
     // Explicit codes decode to a reason; the native division codes do not.
-    let f = Fixture::new();
+    let f = make_fixture();
     fs::write(
         f.0.join("src/app.mb"),
         "fn main() -> i32 {\n    var a := 2147483647;\n    a + 1\n}",

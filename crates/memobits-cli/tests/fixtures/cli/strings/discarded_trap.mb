@@ -1,0 +1,11 @@
+
+        fn make(text: string, divisor: i32) -> string {
+            let quotient := 1 / divisor;
+            if quotient == 0 { return "zero"; }
+            text
+        }
+        fn main() {
+            let text := "é".concat("!");
+            make(text, 0);
+        }
+        

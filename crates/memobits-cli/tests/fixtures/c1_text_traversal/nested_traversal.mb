@@ -1,0 +1,12 @@
+fn main() -> u32 {
+let text := "aé€😀";
+var pairs: u32 = 0;
+loop outer in text {
+loop inner in text {
+if inner == '€' { continue; }
+if inner == '😀' { break; }
+pairs += 1;
+}
+}
+pairs
+}

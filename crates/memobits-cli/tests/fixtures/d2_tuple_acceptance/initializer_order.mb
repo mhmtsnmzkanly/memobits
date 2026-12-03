@@ -1,0 +1,10 @@
+
+        fn take(pair: (left: i32, right: i32)) -> i32 {
+            pair.left * 10 + pair.right
+        }
+        fn main() -> i32 {
+            var order: i32 = 0;
+            let result := take((right: { order += 1; order }, left: { order += 1; order }));
+            result + order * 100
+        }
+        

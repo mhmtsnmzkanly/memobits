@@ -1,0 +1,1 @@
+fn r(n: i32) -> i32 { let a := [n; 1000]; if n == 0 { 0 } else { r(n - 1) + a[0] } } fn main() -> i32 { r(100000) }

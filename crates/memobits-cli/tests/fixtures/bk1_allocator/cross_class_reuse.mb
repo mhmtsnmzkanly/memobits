@@ -1,0 +1,25 @@
+use alloc::List;
+fn fill(count: u32, which: u32) -> u32 {
+    var items: List<string> = [];
+    var i: u32 = 0;
+    loop {
+        if i == count { break; }
+        if which == 0 { let s := "0123456789012345678901234567890123456789".concat(""); items.push(s); }
+        else if which == 1 { let s := "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789".concat(""); items.push(s); }
+        else { let s := "ab".concat(""); items.push(s); }
+        i += 1;
+    }
+    items.len()
+}
+fn main() -> u32 {
+    var total: u32 = 0;
+    var round: u32 = 0;
+    loop {
+        if round == 3000 { break; }
+        total += fill(100, round % 3);
+        total += fill(100, (round + 1) % 3);
+        total += fill(60, (round + 2) % 3);
+        round += 1;
+    }
+    total
+}

@@ -1,0 +1,51 @@
+use alloc::Box;
+use alloc::List;
+type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]
+type Holder { t: Tree }
+type Kid { name: string, kids: List<Kid> }
+type KidHolder { k: Kid }
+type A [AEnd, AMore(string, Box<B>)]
+type B [BEnd, BMore(i32, Box<A>, string)]
+type AHolder { a: A }
+fn left(n: i32) -> i32 {
+    var h := Holder { t: Tree::Leaf };
+    var i: i32 = 0;
+    loop {
+        if i == n { break; }
+        h.t = Tree::Node(Box(replace(h.t, Tree::Leaf)), i, Box(Tree::Leaf));
+        i += 1;
+    }
+    i
+}
+fn right(n: i32) -> i32 {
+    var h := Holder { t: Tree::Leaf };
+    var i: i32 = 0;
+    loop {
+        if i == n { break; }
+        h.t = Tree::Node(Box(Tree::Leaf), i, Box(replace(h.t, Tree::Leaf)));
+        i += 1;
+    }
+    i
+}
+fn kids(n: i32) -> i32 {
+    var k := KidHolder { k: Kid { name: "root", kids: [] } };
+    var i: i32 = 0;
+    loop {
+        if i == n { break; }
+        let old := replace(k.k, Kid { name: "kid", kids: [] });
+        k.k.kids.push(old);
+        i += 1;
+    }
+    i
+}
+fn mutual(n: i32) -> i32 {
+    var h := AHolder { a: A::AEnd };
+    var i: i32 = 0;
+    loop {
+        if i == n { break; }
+        let b := B::BMore(i, Box(replace(h.a, A::AEnd)), "q");
+        h.a = A::AMore("z", Box(b));
+        i += 1;
+    }
+    i
+}

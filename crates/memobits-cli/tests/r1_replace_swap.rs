@@ -1,47 +1,10 @@
 //! R1: `replace`, `swap` and owning overwrite as RHS-first replacement, for
 //! locals, fields and array and list elements.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-r1-replace-swap-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -174,85 +137,11 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
     assert!(stderr.contains(text), "expected `{text}`, got: {stderr}");
 }
 
-const POSITIVE: &str = r#"use alloc::List;
-type Label { text: string, n: u32 }
-type Bag { items: array<Label, 2>, k: u32 }
-type Tok [ Word(string), Num(u32) ]
-fn bump(l: share Label, extra: string) -> u32 {
-    let old := replace(l.text, extra);
-    l.n = l.n + 1;
-    old.len()
-}
-fn set_item(items: share array<string, 2>, v: string) -> u32 {
-    items[1] = v;
-    let o := replace(items[0], "zzz");
-    o.len()
-}
-fn early(flag: bool) -> u32 {
-    let wa := "a".concat("b");
-    let wb := "c".concat("d");
-    var words: array<string, 2> = [wa, wb];
-    let wx := "x".concat("y");
-    words[0] = { if flag { return 5; } wx };
-    words[1].len()
-}
-fn main() -> u32 {
-    let t1 := "hello".concat("");
-    let l1 := Label { text: t1, n: 1 };
-    var lab := l1;
-    let e := "ee".concat("");
-    let r1 := bump(lab.share(), e);
-    let t2 := "ab".concat("");
-    let t3 := "cde".concat("");
-    let la := Label { text: t2, n: 2 };
-    let lb := Label { text: t3, n: 3 };
-    var ls: array<Label, 2> = [la, lb];
-    let t4 := "wxyz".concat("");
-    let lc := Label { text: t4, n: 4 };
-    let old := replace(ls[1], lc);
-    swap(ls[0], ls[1]);
-    let t5 := "q".concat("");
-    let ld := Label { text: t5, n: 5 };
-    ls[0] = ld;
-    let n1 := "nn".concat("");
-    let n2 := "mmm".concat("");
-    let ba := Label { text: n1, n: 6 };
-    let bb := Label { text: n2, n: 7 };
-    let pair: array<Label, 2> = [ba, bb];
-    let bag0 := Bag { items: pair, k: 3 };
-    var bag := bag0;
-    let t6 := "r6".concat("");
-    let ld2 := Label { text: t6, n: 8 };
-    bag.items[1] = ld2;
-    swap(bag.items[0], bag.items[1]);
-    var bname := "newname".concat("");
-    let nm := replace(bname, "k");
-    var s1 := "s1".concat("");
-    let s0 := replace(s1, "t".concat("tt"));
-    let w := "word".concat("");
-    var toks: List<Tok> = [Tok::Word(w), Tok::Num(5)];
-    let w2 := "other".concat("");
-    toks[1] = Tok::Word(w2);
-    let ot := replace(toks[0], Tok::Num(1));
-    let tl := match ot { Tok::Word(x) => x.len(), Tok::Num(n) => n };
-    let am := "m".concat("m");
-    let an := "n".concat("");
-    var arr: array<string, 2> = [am, an];
-    let sv := set_item(arr.share(), "new".concat(""));
-    var nums: array<u32, 3> = [1, 2, 3];
-    let o2 := replace(nums[1], 20);
-    swap(nums[0], nums[2]);
-    var counter: u32 = 7;
-    let oc := replace(counter, 9);
-    r1 + old.text.len() + ls[0].text.len() + ls[1].n + bag.items[0].n + bname.len() + nm.len()
-        + s1.len() + s0.len() + tl + early(true) + early(false) + sv + arr[1].len()
-        + o2 + nums[0] + oc + counter
-}
-"#;
+const POSITIVE: &str = include_str!("fixtures/r1_replace_swap/positive.mb");
 
 #[test]
 fn replace_swap_and_overwrite_work_for_every_place_kind() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-places", POSITIVE);
     // 48 (strings, structs, lists, enums) + o2 2 + nums[0] 3 + oc 7 + counter 9
     run_source_and_wasm(
@@ -265,29 +154,11 @@ fn replace_swap_and_overwrite_work_for_every_place_kind() {
 
 #[test]
 fn rhs_reads_the_old_value_and_early_return_keeps_the_place() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-rhs",
-        r#"fn grow(flag: bool) -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    var words: array<string, 2> = [a, b];
-    words[0] = words[0].concat("!!");
-    let old := replace(words[1], words[0].concat("?"));
-    if flag { return 100; }
-    words[0].len() * 100 + words[1].len() * 10 + old.len()
-}
-fn kept(flag: bool) -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    var words: array<string, 2> = [a, b];
-    let x := "wxyz".concat("");
-    let o := replace(words[0], { if flag { return words[0].len(); } x });
-    o.len() + words[0].len() * 10
-}
-fn main() -> u32 { grow(false) + grow(true) + kept(true) * 1000 + kept(false) * 100000 }
-"#,
+        include_str!("fixtures/r1_replace_swap/rhs.mb"),
     );
     // grow(false): words[0]="abc!!"(5), words[1]="abc!!?"(6), old=1 -> 561; grow(true) 100
     // kept(true): early return with the original 3 -> 3000
@@ -302,25 +173,11 @@ fn main() -> u32 { grow(false) + grow(true) + kept(true) * 1000 + kept(false) * 
 
 #[test]
 fn loop_over_arrays_of_owners_binds_read_only_borrows() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-loop",
-        r#"type Label { text: string, n: u32 }
-fn main() -> u32 {
-    let a := "ab".concat("c");
-    let b := "d".concat("");
-    let words: array<string, 2> = [a, b];
-    var total: u32 = 0;
-    loop w in words { total += w.len(); }
-    let t1 := "xyz".concat("");
-    let l1 := Label { text: t1, n: 5 };
-    let l2 := Label { text: "q", n: 6 };
-    let ls := [l1, l2];
-    loop l in ls { total += l.n + l.text.len(); }
-    total
-}
-"#,
+        include_str!("fixtures/r1_replace_swap/loop.mb"),
     );
     run_source_and_wasm(
         &f,
@@ -338,7 +195,7 @@ fn main() -> u32 {
 
 #[test]
 fn replace_traps_on_out_of_bounds_after_the_value_is_evaluated() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-trap", "fn main() -> u32 { 0 }");
     f.write(
         "src/main.mb",
@@ -356,7 +213,7 @@ fn replace_swap_overwrite_release_every_value_under_capped_memory() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(
         &f,
         "r1-stress",
@@ -503,7 +360,7 @@ fn main() -> u32 {{
 
 #[test]
 fn replace_and_swap_reject_bad_places_types_and_loans() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-r1-replace-swap");
     project(&f, "r1-negatives", "fn main() -> u32 { 0 }");
     let prelude = "fn main() -> u32 {\n    let a := \"x\".concat(\"y\");\n    let b := \"p\".concat(\"q\");\n";
     // Immutable owner.

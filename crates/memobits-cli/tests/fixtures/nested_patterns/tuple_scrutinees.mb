@@ -1,0 +1,28 @@
+type Cell [ Pair((i32, i32)), Triple((i32, (u32, bool))), Nope ]
+             type Holder { c: Cell, k: u32 }
+             fn owned(c: Cell) -> i32 {
+                 match c {
+                     Cell::Pair((a, b)) => a * 10 + b,
+                     Cell::Triple((a, (b, flag))) => if flag { a + (b as i32) + 100 } else { a + 200 },
+                     Cell::Nope => 300,
+                 }
+             }
+             fn tuples(a: i32?, b: i32?) -> i32 {
+                 match (a, b) {
+                     (Some(x), Some(y)) => x + y,
+                     (Some(x), None) => x,
+                     (None, Some(y)) => y * 2,
+                     (None, None) => 0,
+                 }
+             }
+             fn main() -> i32 {
+                 let h := Holder { c: Cell::Triple((5, (6, false))), k: 1 };
+                 let r := match h.c {
+                     Cell::Triple((a, (b, _))) => a * 1000 + (b as i32),
+                     _ => 0,
+                 };
+                 owned(Cell::Pair((3, 4))) + owned(Cell::Triple((1, (2, true))))
+                   + owned(Cell::Triple((1, (2, false)))) + owned(Cell::Nope) + r
+                   + tuples(Some(1), Some(2)) + tuples(Some(5), None)
+                   + tuples(None, Some(7)) + tuples(None, None)
+             }

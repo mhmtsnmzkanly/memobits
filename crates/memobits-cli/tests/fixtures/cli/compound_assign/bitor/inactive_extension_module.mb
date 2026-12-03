@@ -1,0 +1,1 @@
+use self::main::Flags; pub fn marker() {} pub extend Flags of core::ops::BitOrAssign { type Rhs = u32; fn bitor_assign(share self, rhs: u32) { self.value |= rhs; } }

@@ -1,47 +1,10 @@
 //! G1 limits: `if`/`match` owner values outside `replace`, struct literals as
 //! function tail expressions, and nested `List<List<T>>`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g1-limits-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -199,210 +162,13 @@ fn assert_source_wasm_and_capped(f: &Fixture, artifact: &str, expected: u64) {
 const ITERATIONS: u32 = 4_096;
 const TEXT_BYTES: usize = 1_024;
 
-const FORMS: &str = r#"use alloc::List;
-type Label { text: string, n: u32 }
-type Tok [ Word(string), Num(u32) ]
-fn take(s: string) -> u32 { s.len() }
-fn lit(c: bool) -> u32 {
-    let s := if c { "a" } else { "bcd" };
-    s.len()
-}
-fn chain(n: u32) -> u32 {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    let c := "c".concat("");
-    let o := if n == 0 { a } else if n == 1 { b } else { c };
-    o.len()
-}
-fn nested(x: bool, y: bool) -> u32 {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    let c := "c".concat("");
-    let o := if x { if y { a } else { b } } else { c };
-    o.len()
-}
-fn early(x: bool) -> u32 {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    let o := if x { return 100; } else { a };
-    let zz := "z".concat("");
-    let p := if x { b } else { if !x { return 200; } zz };
-    o.len() + p.len()
-}
-fn early2(x: bool) -> u32 {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    let o := if x { a } else { b };
-    if x { return 5; }
-    o.len()
-}
-fn word(t: Tok) -> string {
-    let z := "num".concat("!");
-    match t { Word(w) => w, Num(n) => z }
-}
-fn tail(c: bool) -> string {
-    let a := "abcd".concat("");
-    let b := "xyz".concat("");
-    if c { a } else { b }
-}
-fn ent(x: bool) -> Tok {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    if x { Word(a) } else { Word(b) }
-}
-fn tl(x: bool) -> Label {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    if x { Label { text: a, n: 1 } } else { Label { text: b, n: 2 } }
-}
-fn tl2(t: Tok) -> Label {
-    let z := "zz".concat("");
-    match t { Word(w) => Label { text: w, n: 1 }, Num(n) => Label { text: z, n: n } }
-}
-fn tup(x: bool) -> (string, u32) {
-    let a := "aa".concat("");
-    let b := "bbb".concat("");
-    if x { (a, 1) } else { (b, 2) }
-}
-fn lst(c: bool) -> List<u32> {
-    var a: List<u32> = [];
-    a.push(1);
-    var b: List<u32> = [];
-    b.push(2);
-    b.push(3);
-    if c { a } else { b }
-}
-fn arg(l: Label, k: u32) -> u32 { l.text.len() + k }
-fn tok_len(t: Tok) -> u32 { match t { Word(w) => w.len(), Num(n) => n } }
-fn main() -> u32 {
-    var r: u32 = lit(true) + lit(false) + chain(0) + chain(1) + chain(2);
-    r += nested(true, true) + nested(true, false) + nested(false, true);
-    r += early(true) + early(false) + early2(true) + early2(false);
-    let w := "hello".concat("");
-    r += take(word(Word(w))) + take(word(Num(1)));
-    r += take(tail(true)) + take(tail(false));
-    r += tok_len(ent(true)) + tok_len(ent(false));
-    let l1 := tl(true);
-    let l2 := tl2(Num(3));
-    r += l1.text.len() + l2.n;
-    let t := tup(false);
-    r += t.0.len() + t.1;
-    let a := "q".concat("qq");
-    let b := "r".concat("");
-    let c := r > 3;
-    r += arg(if c { Label { text: a, n: 1 } } else { Label { text: b, n: 2 } }, 1);
-    let x := "p".concat("q");
-    let y := "r".concat("st");
-    r += take(if c { x } else { y });
-    var s := "s".concat("");
-    let k := "k".concat("kkk");
-    let z := "z".concat("");
-    s = if c { k } else { z };
-    r += s.len();
-    let q := lst(false);
-    r += q.len();
-    r
-}
-"#;
-const TAIL: &str = r#"type Label { text: string, n: u32 }
-type Outer { inner: Label, k: u32 }
-fn mk(s: string) -> Label { Label { text: s, n: 3 } }
-fn mk2(s: string, t: string) -> Outer { Outer { inner: Label { text: s, n: 1 }, k: t.len() } }
-fn rec(s: string) -> { name: string, n: u32 } { return { name: s, n: 4 }; }
-fn early(s: string, c: bool) -> Label {
-    if c { return Label { text: s, n: 1 }; }
-    Label { text: s, n: 2 }
-}
-fn block_tail(s: string) -> Label { let t := s; { Label { text: t, n: 7 } } }
-fn main() -> u32 {
-    let a := "abc".concat("");
-    let b := "de".concat("");
-    let c := "f".concat("");
-    let d := "gg".concat("");
-    let e := "e".concat("");
-    let f := "ff".concat("");
-    let g := "g".concat("");
-    let l := mk(a);
-    let o := mk2(b, c);
-    let r := rec(d);
-    let x := early(e, true);
-    let y := early(f, false);
-    let z := block_tail(g);
-    l.n + l.text.len() + o.inner.text.len() + o.k + r.name.len() + r.n
-        + x.n + y.n + z.n + x.text.len() + y.text.len() + z.text.len()
-}
-"#;
-const NESTED: &str = r#"use alloc::List;
-fn fill(outer: share List<List<u32>>, n: u32) {
-    var i: u32 = 0;
-    loop {
-        if i == n { break; }
-        var inner: List<u32> = [];
-        inner.push(i);
-        inner.push(i + 1);
-        outer.push(inner);
-        i += 1;
-    }
-}
-fn total(outer: borrow List<List<u32>>) -> u32 {
-    var t: u32 = 0;
-    loop row in outer {
-        t += row.len();
-        t += row[0];
-    }
-    t
-}
-fn row_sum(row: borrow List<u32>) -> u32 { row.len() + row[0] }
-fn grow(row: share List<u32>) { row.push(8); }
-fn make(n: u32) -> List<List<u32>> {
-    var outer: List<List<u32>> = [];
-    fill(outer.share(), n);
-    outer
-}
-fn words() -> u32 {
-    var w: List<List<string>> = [];
-    var a: List<string> = [];
-    let xyz := "x".concat("yz");
-    a.push(xyz);
-    w.push(a);
-    w[0].push("q");
-    var b: List<string> = [];
-    b.push("hello");
-    w.push(b);
-    w[0].len() + w[1][0].len() + w[0][0].len()
-}
-fn main() -> u32 {
-    var outer := make(10);
-    var r: u32 = total(outer.borrow());
-    outer[3].push(100);
-    r += outer[3][2];
-    match outer.pop() {
-        Some(last) => { r += last.len(); }
-        None => {}
-    }
-    r += outer.len();
-    outer[0] = [5, 6, 7];
-    r += outer[0].len();
-    var extra: List<u32> = [1];
-    let old := replace(outer[1], extra);
-    r += old.len();
-    outer[2].clear();
-    r += outer[2].len();
-    r += words();
-    grow(outer[4].share());
-    r += row_sum(outer[4].borrow()) + outer[4][2];
-    match outer[4].get(2) { Some(v) => { r += v; } None => {} }
-    if outer[4].contains(5) { r += 1; }
-    outer[5][1] = 50;
-    r += outer[5][1];
-    outer.clear();
-    r + outer.len()
-}
-"#;
+const FORMS: &str = include_str!("fixtures/g1_limits/forms.mb");
+const TAIL: &str = include_str!("fixtures/g1_limits/tail.mb");
+const NESTED: &str = include_str!("fixtures/g1_limits/nested.mb");
 
 #[test]
 fn if_and_match_owner_values_work_in_every_position() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-forms", FORMS);
     run_source_and_wasm(
         &f,
@@ -414,7 +180,7 @@ fn if_and_match_owner_values_work_in_every_position() {
 
 #[test]
 fn struct_literal_tail_expressions_work() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-tail", TAIL);
     run_source_and_wasm(
         &f,
@@ -426,7 +192,7 @@ fn struct_literal_tail_expressions_work() {
 
 #[test]
 fn nested_lists_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-nested", NESTED);
     run_source_and_wasm(
         &f,
@@ -438,7 +204,7 @@ fn nested_lists_work_in_source_and_wasm() {
 
 #[test]
 fn if_and_match_owner_values_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -543,7 +309,7 @@ fn main() -> u32 {
 
 #[test]
 fn nested_lists_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -627,7 +393,7 @@ fn main() -> u32 {
 
 #[test]
 fn nested_list_misuse_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g1-limits");
     project(&f, "g1-nested-negatives", "fn main() -> u32 { 0 }");
     let wrap = |body: &str| format!("use alloc::List;\nfn main() -> u32 {{ {body} }}\n");
     rejects(

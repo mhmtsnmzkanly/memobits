@@ -1,0 +1,16 @@
+use core::ops::{BitAnd, Shl, BitAndAssign};
+type Mask { bits: u8 }
+extend Mask of BitAnd { type Rhs = Mask; type Output = Mask; fn bitand(self, rhs: Mask) -> Mask { Mask { bits: self.bits & rhs.bits } } }
+extend Mask of Shl { type Rhs = u32; type Output = Mask; fn shl(self, rhs: u32) -> Mask { Mask { bits: self.bits << rhs } } }
+extend Mask of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.bits = self.bits & rhs.bits; } }
+test fn dispatch() {
+let m := Mask { bits: 12 } & Mask { bits: 10 };
+assert(m.bits == 8);
+let two: u32 = 2;
+let n := Mask { bits: 3 } << two;
+assert(n.bits == 12);
+var k := Mask { bits: 15 };
+k &= Mask { bits: 6 };
+assert(k.bits == 6);
+}
+fn main() -> i32 { 42 }

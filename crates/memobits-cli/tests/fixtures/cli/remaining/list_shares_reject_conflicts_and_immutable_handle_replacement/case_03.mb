@@ -1,0 +1,4 @@
+use alloc::List; fn add(view: share List<u8>) {
+                  let held := view.borrow(); view.push(1); held.len();
+             }
+             fn main() {}

@@ -1,0 +1,14 @@
+type P { x: i32, y: i32 }
+type Inner [ Num(i32), Pt(P, array<i32, 2>) ]
+type Outer [ Nothing, Some(Inner), Two(Inner, Inner) ]
+fn weigh(i: Inner) -> i32 {
+match i { Inner::Num(n) => n, Inner::Pt(p, a) => { let q := p; q.x * q.y + a[1] } }
+}
+fn main() -> i32 {
+let o := Outer::Two(Inner::Num(5), Inner::Pt(P { x: 3, y: 4 }, [0, 100]));
+match o {
+Outer::Nothing => -1,
+Outer::Some(i) => weigh(i),
+Outer::Two(a, b) => weigh(a) + weigh(b),
+}
+}

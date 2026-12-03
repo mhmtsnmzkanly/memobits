@@ -1,0 +1,11 @@
+use alloc::List;
+fn main() -> i32 { 0 }
+test fn list_len() {
+    var bytes: List<u8> = [];
+    bytes.push(1);
+    assert(bytes.len() == 1);
+}
+test fn concat_len() {
+    let joined := "ab".concat("cd");
+    assert(joined.len() == 4);
+}

@@ -1,0 +1,35 @@
+type Pt { x: i32, y: i32 }
+type Poly { id: u8, pts: array<Pt, 4> }
+fn make() -> Poly { Poly { id: 0, pts: [Pt { x: 1, y: 2 }; 4] } }
+fn total(polys: borrow array<Poly, 3>) -> i32 {
+var sum := 0;
+var i := 0;
+loop {
+if i == 3 { break; }
+var j := 0;
+loop {
+if j == 4 { break; }
+sum += polys[i].pts[j].x + polys[i].pts[j].y;
+j += 1;
+}
+i += 1;
+}
+sum
+}
+fn main() -> i32 {
+var polys := [make(), make(), make()];
+var i := 0;
+loop {
+if i == 3 { break; }
+polys[i].id = 7;
+var j := 0;
+loop {
+if j == 4 { break; }
+polys[i].pts[j].x += i;
+polys[i].pts[j].y = polys[i].pts[j].y * 2;
+j += 1;
+}
+i += 1;
+}
+total(polys.borrow())
+}

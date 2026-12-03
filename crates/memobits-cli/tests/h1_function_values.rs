@@ -6,53 +6,25 @@
 //! table-based Wasm representation, exact owner cleanup through function
 //! values under capped memory, and the negative cases. Every positive program
 //! runs from source and as a standalone Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
+use std::fs;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        Self::with(&[("main", source)], "")
-    }
-
-    fn with(modules: &[(&str, &str)], extra_manifest: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-h1-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            format!("[package]\nname='h1'\nentry='main::main'\n{extra_manifest}"),
-        )
-        .unwrap();
-        for (name, source) in modules {
-            fs::write(path.join(format!("src/{name}.mb")), source).unwrap();
-        }
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
+fn make_fixture(source: &str) -> Fixture {
+    fixture_using(&[("main", source)], "")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
+    project_fixture(
+        "memobits-h1",
+        &format!("[package]\nname='h1'\nentry='main::main'\n{extra_manifest}"),
+        modules,
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -62,7 +34,7 @@ fn text(bytes: &[u8]) -> String {
 /// Compile `source` and return stderr; `check` must fail with `code` and the
 /// message must contain `needle`.
 fn rejects(source: &str, code: &str, needle: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check", "--tests"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -111,7 +83,7 @@ fn verify(f: &Fixture, tests: usize, expected: i64, label: &str) {
 }
 
 fn single(source: &str, tests: usize, expected: i64, label: &str) {
-    verify(&Fixture::new(source), tests, expected, label);
+    verify(&make_fixture(source), tests, expected, label);
 }
 
 // ---------------------------------------------------------------------------
@@ -120,50 +92,7 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
 #[test]
 fn higher_order_helpers_and_passing() {
     single(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn dbl(x: i32) -> i32 => x * 2
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn twice(f: fn(i32) -> i32, x: i32) -> i32 { f(f(x)) }
-fn then(f: fn(i32) -> i32, g: fn(i32) -> i32, x: i32) -> i32 { g(f(x)) }
-fn map_sum(f: fn(i32) -> i32, xs: array<i32, 4>) -> i32 {
-    var total := 0;
-    loop x in xs { total += f(x); }
-    total
-}
-fn fold(f: fn(i32, i32) -> i32, start: i32, xs: array<i32, 4>) -> i32 {
-    var accumulator := start;
-    var i: u32 = 0;
-    loop {
-        if i == 4 { break; }
-        accumulator = f(accumulator, xs[i]);
-        i += 1;
-    }
-    accumulator
-}
-fn add(a: i32, b: i32) -> i32 { a + b }
-fn unit_step(f: fn(share i32), v: share i32) { f(v.share()); }
-fn pick(flag: bool) -> fn(i32) -> i32 { if flag { inc } else { dbl } }
-test fn passing() {
-    assert(apply(inc, 1) == 2);
-    assert(apply(dbl, 4) == 8);
-    assert(twice(inc, 1) == 3);
-    assert(twice(dbl, 3) == 12);
-    assert(then(inc, dbl, 2) == 6);
-    assert(then(dbl, inc, 2) == 5);
-    assert(map_sum(inc, [1, 2, 3, 4]) == 14);
-    assert(map_sum(dbl, [1, 2, 3, 4]) == 20);
-    assert(fold(add, 0, [1, 2, 3, 4]) == 10);
-    assert(pick(true)(5) == 6);
-    assert(pick(false)(5) == 10);
-}
-fn bump(n: share i32) { n = n + 1; }
-test fn modes() {
-    var k := 1;
-    unit_step(bump, k.share());
-    assert(k == 2);
-}
-fn main() -> i32 { then(inc, dbl, 3) + fold(add, 1, [1, 1, 1, 1]) + twice(dbl, 1) }
-"#,
+        include_str!("fixtures/h1_function_values/higher_order.mb"),
         2,
         8 + 5 + 4,
         "higher_order",
@@ -173,20 +102,7 @@ fn main() -> i32 { then(inc, dbl, 3) + fold(add, 1, [1, 1, 1, 1]) + twice(dbl, 1
 #[test]
 fn recursion_through_values() {
     single(
-        r#"fn fact(self_call: fn(i32) -> i32, n: i32) -> i32 {
-    if n <= 1 { 1 } else { n * self_call(n - 1) }
-}
-fn fact_entry(n: i32) -> i32 { fact(fact_entry, n) }
-fn fib(self_call: fn(i32) -> i32, n: i32) -> i32 {
-    if n < 2 { n } else { self_call(n - 1) + self_call(n - 2) }
-}
-fn fib_entry(n: i32) -> i32 => fib(fib_entry, n)
-test fn recursion() {
-    assert(fact_entry(5) == 120);
-    assert(fib_entry(10) == 55);
-}
-fn main() -> i32 { fact_entry(4) + fib_entry(7) }
-"#,
+        include_str!("fixtures/h1_function_values/recursion.mb"),
         1,
         24 + 13,
         "recursion",
@@ -196,61 +112,7 @@ fn main() -> i32 { fact_entry(4) + fib_entry(7) }
 #[test]
 fn function_values_in_aggregates() {
     single(
-        r#"use alloc::List;
-type Handler { name: u32, run: fn(i32) -> i32 }
-type Op [ Unary(fn(i32) -> i32), Binary(fn(i32, i32) -> i32), Nothing ]
-type Pair = (fn(i32) -> i32, i32);
-fn inc(x: i32) -> i32 { x + 1 }
-fn dbl(x: i32) -> i32 { x * 2 }
-fn add(a: i32, b: i32) -> i32 { a + b }
-fn run_op(op: Op, x: i32) -> i32 {
-    match op {
-        Unary(f) => f(x),
-        Binary(g) => g(x, x),
-        Nothing => 0,
-    }
-}
-fn maybe(f: (fn(i32) -> i32)?, x: i32) -> i32 {
-    match f { Some(g) => g(x), None => -1 }
-}
-fn run_pair(p: Pair) -> i32 { p.0(p.1) }
-test fn fields_and_tuples() {
-    let h := Handler { name: 7, run: dbl };
-    assert(h.run(21) == 42);
-    assert(h.name == 7);
-    let record := { op: inc, base: 10 };
-    assert(record.op(record.base) == 11);
-    assert(run_pair((dbl, 4)) == 8);
-}
-test fn arrays_and_lists() {
-    let table := [inc, dbl, inc];
-    assert(table[0](1) == 2);
-    assert(table[1](5) == 10);
-    var total := 0;
-    loop f in table { total += f(10); }
-    assert(total == 11 + 20 + 11);
-    var fs: List<fn(i32) -> i32> = [];
-    fs.push(inc);
-    fs.push(fn(x: i32) -> i32 => x * 100);
-    assert(fs.len() == 2);
-    // A stored function value is called in place; `get` would copy it.
-    assert(fs[1](2) == 200);
-    match fs.pop() { Some(f) => assert(f(3) == 300), None => assert(false) }
-    assert(fs.len() == 1);
-}
-test fn enums_and_options() {
-    assert(run_op(Op::Unary(inc), 5) == 6);
-    assert(run_op(Op::Binary(add), 5) == 10);
-    assert(run_op(Op::Nothing, 5) == 0);
-    assert(maybe(Some(inc), 1) == 2);
-    assert(maybe(None, 1) == -1);
-}
-fn main() -> i32 {
-    var h := Handler { name: 1, run: inc };
-    h.run = dbl;
-    h.run(8) + run_op(Op::Unary(inc), 1) + maybe(Some(dbl), 2)
-}
-"#,
+        include_str!("fixtures/h1_function_values/aggregates.mb"),
         3,
         16 + 2 + 4,
         "aggregates",
@@ -260,14 +122,7 @@ fn main() -> i32 {
 #[test]
 fn function_values_are_lent_and_each_mention_is_fresh() {
     single(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn use_twice(f: borrow fn(i32) -> i32) -> i32 { f(1) + f(2) + f(3) }
-fn main() -> i32 {
-    let f := inc;
-    let g := inc;
-    use_twice(f) + use_twice(g) + f(0) + use_twice(inc) + use_twice(inc)
-}
-"#,
+        include_str!("fixtures/h1_function_values/lending.mb"),
         0,
         (2 + 3 + 4) * 4 + 1,
         "lent",
@@ -276,7 +131,7 @@ fn main() -> i32 {
 
 #[test]
 fn named_and_imported_values_respect_visibility() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "main",
@@ -300,7 +155,7 @@ pub fn exposed(x: i32) -> i32 => secret(x)
         "",
     );
     verify(&f, 0, 6 + 3 + 4 + 1001, "imports");
-    let private = Fixture::with(
+    let private = fixture_using(
         &[
             ("main", "fn main() -> i32 { let f := math::secret; f(1) }\n"),
             ("math", "fn secret(x: i32) -> i32 => x\n"),
@@ -319,15 +174,7 @@ pub fn exposed(x: i32) -> i32 => secret(x)
 #[test]
 fn generic_functions_need_an_expected_type() {
     single(
-        r#"fn id<T>(x: T) -> T { x }
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn main() -> i32 {
-    let f: fn(i32) -> i32 = id;
-    let g: fn(bool) -> bool = id;
-    let flag := if g(true) { 1 } else { 0 };
-    apply(id, 10) + f(5) + flag
-}
-"#,
+        include_str!("fixtures/h1_function_values/generic_expected_type.mb"),
         0,
         16,
         "generic values",
@@ -358,7 +205,7 @@ fn test_functions_are_never_values_and_externs_are() {
     );
     // An `extern` host function is a plain function in the backend, so it is a
     // valid value (source run only: the host import needs the CLI profile).
-    let f = Fixture::with(
+    let f = fixture_using(
         &[(
             "main",
             r#"extern fn write_i32(value: i32);
@@ -387,71 +234,7 @@ fn main() -> i32 {
 #[test]
 fn anonymous_functions_in_every_position() {
     single(
-        r#"use alloc::List;
-const FACTOR: i32 = 3;
-type Box1 { f: fn(i32) -> i32 }
-fn scale(x: i32) -> i32 => x * FACTOR
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn make() -> fn(i32) -> i32 { fn(x: i32) -> i32 => x + 100 }
-fn make_inferred() -> fn(i32) -> i32 { fn(x) => x + 200 }
-test fn positions() {
-    // Argument, with and without annotations.
-    assert(apply(fn(x: i32) -> i32 => x + 1, 1) == 2);
-    assert(apply(fn(x) => x + 2, 1) == 3);
-    assert(apply(fn(x) { x + 3 }, 1) == 4);
-    assert(apply(fn(x: i32) -> i32 { let y := x * 2; y + 1 }, 4) == 9);
-    // Local binding, annotated or inferred from the expected type.
-    let a := fn(x: i32) -> i32 => x - 1;
-    let b: fn(i32) -> i32 = fn(x) => x - 2;
-    assert(a(10) == 9);
-    assert(b(10) == 8);
-    // Result of a function.
-    assert(make()(1) == 101);
-    assert(make_inferred()(1) == 201);
-    // Struct field, array element, List element, Option payload, tuple.
-    let holder := Box1 { f: fn(x) => x * 5 };
-    assert(holder.f(3) == 15);
-    let table := [fn(x: i32) -> i32 => x, fn(x: i32) -> i32 => x * 2];
-    assert(table[1](4) == 8);
-    var fs: List<fn(i32) -> i32> = [];
-    fs.push(fn(x) => x + 7);
-    assert(fs[0](1) == 8);
-    let maybe: (fn(i32) -> i32)? = Some(fn(x) => x * 9);
-    match maybe { Some(f) => assert(f(2) == 18), None => assert(false) }
-    let pair: (fn(i32) -> i32, i32) = (fn(x) => x + 1, 1);
-    assert(pair.0(pair.1) == 2);
-    // Constants and top-level functions are not captures.
-    assert(apply(fn(x) => scale(x) + FACTOR, 2) == 9);
-    // Immediately called.
-    assert((fn(x: i32) -> i32 => x + 1)(5) == 6);
-    // Nested.
-    let nested := fn(x: i32) -> i32 { apply(fn(y) => y * 2, x) + 1 };
-    assert(nested(4) == 9);
-    // Reassigned.
-    var current: fn(i32) -> i32 = fn(x) => x;
-    assert(current(1) == 1);
-    // A whole function value is replaced, not assigned.
-    let previous := replace(current, fn(x) => x + 10);
-    assert(previous(1) == 1);
-    assert(current(1) == 11);
-}
-test fn shapes() {
-    let no_parameters := fn() -> i32 => 42;
-    assert(no_parameters() == 42);
-    let two := fn(a: i32, b: i32) -> i32 => a - b;
-    assert(two(9, 4) == 5);
-    let unit_result := fn(x: i32) { assert(x == 3); };
-    unit_result(3);
-    let early := fn(x: i32) -> i32 { if x > 5 { return 5; } x };
-    assert(early(9) == 5);
-    assert(early(2) == 2);
-    var total := 0;
-    let adder := fn(var n: i32) -> i32 { n += 1; n };
-    total += adder(1);
-    assert(total == 2);
-}
-fn main() -> i32 { apply(fn(x) => x + 40, 2) }
-"#,
+        include_str!("fixtures/h1_function_values/anonymous.mb"),
         2,
         42,
         "anonymous",
@@ -461,28 +244,7 @@ fn main() -> i32 { apply(fn(x) => x + 40, 2) }
 #[test]
 fn named_expression_bodies() {
     single(
-        r#"type Point { x: i32, y: i32 }
-extend Point {
-    fn sum(borrow self) -> i32 => self.x + self.y
-    fn scaled(borrow self, k: i32) -> i32 => self.sum() * k
-    fn shift(share self, d: i32) { self.x = self.x + d; }
-}
-fn double(x: i32) -> i32 => x * 2
-fn pair_sum(a: i32, b: i32) -> i32 => double(a) + double(b);
-fn nothing() => assert(true)
-test fn named_bodies() {
-    assert(double(4) == 8);
-    assert(pair_sum(1, 2) == 6);
-    let p := Point { x: 3, y: 4 };
-    assert(p.sum() == 7);
-    assert(p.scaled(10) == 70);
-    var q := Point { x: 1, y: 1 };
-    q.shift(5);
-    assert(q.x == 6);
-}
-test fn expression_test() => assert(double(2) == 4)
-fn main() -> i32 => double(21)
-"#,
+        include_str!("fixtures/h1_function_values/named_expression_bodies.mb"),
         2,
         42,
         "named bodies",
@@ -495,49 +257,7 @@ fn main() -> i32 => double(21)
 #[test]
 fn calls_through_fields_methods_and_groups() {
     single(
-        r#"type Holder { callback: fn(i32) -> i32, n: i32 }
-type Both { run: fn(i32) -> i32 }
-extend Both {
-    // A method of the same name wins over the field.
-    fn run(borrow self, x: i32) -> i32 => x + 1000
-}
-fn inc(x: i32) -> i32 { x + 1 }
-fn dbl(x: i32) -> i32 { x * 2 }
-fn make() -> fn(i32) -> i32 { dbl }
-fn choose(flag: bool) -> fn(i32) -> i32 { if flag { inc } else { dbl } }
-test fn field_calls() {
-    let h := Holder { callback: inc, n: 4 };
-    assert(h.callback(h.n) == 5);
-    var m := Holder { callback: dbl, n: 4 };
-    assert(m.callback(m.n) == 8);
-    m.callback = inc;
-    assert(m.callback(m.n) == 5);
-}
-test fn method_wins() {
-    let b := Both { run: dbl };
-    assert(b.run(1) == 1001);
-    // A stored value leaves its field only through `replace`.
-    var c := Both { run: dbl };
-    let field_value := replace(c.run, inc);
-    assert(field_value(4) == 8);
-    assert(c.run(1) == 1001);
-}
-test fn element_group_and_result_calls() {
-    let table := [inc, dbl];
-    assert(table[0](1) == 2);
-    assert(table[1](4) == 8);
-    assert((make())(3) == 6);
-    assert(make()(3) == 6);
-    assert(choose(true)(1) + choose(false)(1) == 4);
-    assert((table[1])(5) == 10);
-}
-test fn shadowing() {
-    // A local of function type shadows a top-level function of that name.
-    let inc := dbl;
-    assert(inc(5) == 10);
-}
-fn main() -> i32 { choose(false)(21) }
-"#,
+        include_str!("fixtures/h1_function_values/calls_through_fields.mb"),
         4,
         42,
         "calls",
@@ -547,30 +267,7 @@ fn main() -> i32 { choose(false)(21) }
 #[test]
 fn argument_passing_follows_the_target_modes() {
     single(
-        r#"type Tag { label: string, id: u32 }
-fn len_of(s: borrow string) -> u32 { s.len() }
-fn consume(s: string) -> u32 { s.len() }
-fn id_of(t: Tag) -> u32 { t.id }
-fn bump(n: share u32) { n = n + 1; }
-fn make_text(n: u32) -> string { let r := "ab".concat("cd"); r }
-fn make_tag(n: u32) -> Tag { Tag { label: "xy", id: n } }
-fn with_borrow(f: fn(borrow string) -> u32, s: borrow string) -> u32 { f(s) }
-fn with_owned(f: fn(string) -> u32) -> u32 { let s := "he".concat("llo"); f(s) }
-fn with_share(f: fn(share u32), n: share u32) { f(n.share()); f(n.share()); }
-fn producing(f: fn(u32) -> string) -> u32 { let s := f(3); s.len() }
-fn owners(f: fn(Tag) -> u32, g: fn(u32) -> Tag) -> u32 { let t := g(7); f(t) }
-test fn modes() {
-    let s := "hello".concat("!");
-    assert(with_borrow(len_of, s.borrow()) == 6);
-    assert(with_owned(consume) == 5);
-    var n: u32 = 0;
-    with_share(bump, n.share());
-    assert(n == 2);
-    assert(producing(make_text) == 4);
-    assert(owners(id_of, make_tag) == 7);
-}
-fn main() -> i32 { (with_owned(consume) + producing(make_text) + owners(id_of, make_tag)) as i32 }
-"#,
+        include_str!("fixtures/h1_function_values/argument_modes.mb"),
         1,
         5 + 4 + 7,
         "modes",
@@ -582,19 +279,9 @@ fn main() -> i32 { (with_owned(consume) + producing(make_text) + owners(id_of, m
 
 #[test]
 fn wasm_uses_a_function_table_and_call_indirect() {
-    let f = Fixture::new(
-        r#"fn inc(x: i32) -> i32 { x + 1 }
-fn dbl(x: i32) -> i32 { x * 2 }
-fn neg(x: i32) -> i32 { 0 - x }
-fn flag(b: bool) -> bool { b }
-fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
-fn test_flag(f: fn(bool) -> bool) -> bool { f(true) }
-fn main() -> i32 {
-    let ok := if test_flag(flag) { 1 } else { 0 };
-    apply(inc, 1) + apply(dbl, 2) + apply(neg, 3) + apply(fn(x) => x, 4) + ok
-}
-"#,
-    );
+    let f = make_fixture(include_str!(
+        "fixtures/h1_function_values/wasm_indirect_calls.mb"
+    ));
     verify(&f, 0, 2 + 4 - 3 + 4 + 1, "table");
     let bytes = fs::read(f.0.join("h1.wasm")).unwrap();
     let mut tables = 0;
@@ -654,7 +341,7 @@ fn main() -> i32 {
     assert_eq!(types.len(), 2);
 
     // A program without function values has neither table nor elements.
-    let plain = Fixture::new("fn main() -> i32 { 1 }\n");
+    let plain = make_fixture("fn main() -> i32 { 1 }\n");
     assert!(plain.run(&["build", "--output", "p.wasm"]).status.success());
     for payload in wasmparser::Parser::new(0).parse_all(&fs::read(plain.0.join("p.wasm")).unwrap())
     {
@@ -667,7 +354,7 @@ fn main() -> i32 {
 
 #[test]
 fn function_values_work_without_the_alloc_layer() {
-    let f = Fixture::with(
+    let f = fixture_using(
         &[
             (
                 "main",
@@ -690,7 +377,7 @@ fn main() -> i32 { apply(triple, 2) + apply(quad, 1) + apply(fn(x) => x + 1, 1) 
 fn an_invalid_function_value_traps_with_a_report() {
     // A zero value (slot 0 is never filled) cannot be written in source, so
     // the artifact is patched: the constant `inc` slot (1) becomes 0.
-    let f = Fixture::new(
+    let f = make_fixture(
         "fn inc(x: i32) -> i32 { x + 1 }\nfn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { apply(inc, 1) }\n",
     );
     assert!(f.run(&["build", "--output", "t.wasm"]).status.success());
@@ -863,7 +550,7 @@ fn main() -> u32 {
 "#
     .replace("TEXT", &text_value)
     .replace("ITERATIONS", &ITERATIONS.to_string());
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     // 4096-byte stack keeps the frame small so the heap dominates memory.
     fs::write(
         f.0.join("project.toml"),
@@ -1006,7 +693,7 @@ fn mismatches_and_misuse_are_diagnosed() {
 #[test]
 fn function_values_cannot_cross_the_exported_boundary() {
     for source in ["fn inc(x: i32) -> i32 { x + 1 }\nfn main() -> fn(i32) -> i32 { inc }\n"] {
-        let f = Fixture::new(source);
+        let f = make_fixture(source);
         let build = f.run(&["build", "--output", "x.wasm"]);
         assert!(!build.status.success());
         let stderr = text(&build.stderr);
@@ -1015,7 +702,7 @@ fn function_values_cannot_cross_the_exported_boundary() {
             "{stderr}"
         );
     }
-    let f = Fixture::with(
+    let f = fixture_using(
         &[(
             "main",
             "pub fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { 0 }\n",

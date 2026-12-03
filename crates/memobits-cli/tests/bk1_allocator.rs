@@ -2,43 +2,28 @@
 //! regression (many small frees before larger allocations scanned one list),
 //! size-class boundaries, reuse across classes, the large-block list and
 //! failure under a memory cap.
+
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
+
+use common::Fixture;
+use project_support::project_fixture;
 use std::{
     fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
+    process::Output,
     time::{Duration, Instant},
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
+fn make_fixture(source: &str) -> Fixture {
+    project_fixture(
+        "memobits-bk1",
+        "[package]\nname='bk1'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        &[("main", source)],
+    )
+}
 
 impl Fixture {
-    fn new(source: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-bk1-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='bk1'\nentry='main::main'\n[build]\nstack_size=4096\n",
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     /// Build the Wasm artifact, optionally lowering its memory maximum to the
     /// initial size plus one page, and run it.
     fn run_wasm(&self, cap: bool) -> Output {
@@ -50,12 +35,6 @@ impl Fixture {
             fs::write(&path, cap_memory(&bytes)).unwrap();
         }
         self.run(&["run", "bk1.wasm"])
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -136,7 +115,7 @@ fn expect(output: &Output, source_style: &str, wasm: bool) {
 /// Both runs of one program: source, then the Wasm artifact (optionally
 /// capped). The Wasm entry renders `u32` results as `i32`.
 fn check_both(source: &str, result: u64, cap: bool) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     expect(&f.run(&["run"]), &format!("u32({result})"), false);
     expect(&f.run_wasm(cap), &format!("u32({result})"), true);
 }
@@ -144,26 +123,7 @@ fn check_both(source: &str, result: u64, cap: bool) {
 #[test]
 fn owned_string_slices_release_returned_and_discarded_copies() {
     check_both(
-        r#"
-fn slice_from_owner() -> string? {
-    let text := "Aé😀Z".concat("!");
-    text.slice(1, 7)
-}
-
-fn main() -> u32 {
-    loop i in 0..10_000 {
-        let result := slice_from_owner();
-        let extra := "a".concat("b");
-        if extra.len() != 2 { return 3; }
-        match result {
-            Some(copy) => if copy.len() != 6 { return 1; },
-            None => { return 2; }
-        }
-        "Aé😀Z".slice(1, 7);
-    }
-    42
-}
-"#,
+        include_str!("fixtures/bk1_allocator/owned_string_slices.mb"),
         42,
         true,
     );
@@ -249,32 +209,7 @@ fn blocks_are_reused_across_size_classes_under_a_cap() {
     // Every round releases blocks of one class and then allocates larger and
     // smaller ones; initial + 1 page only holds if released blocks of other
     // classes are reused.
-    let source = r#"use alloc::List;
-fn fill(count: u32, which: u32) -> u32 {
-    var items: List<string> = [];
-    var i: u32 = 0;
-    loop {
-        if i == count { break; }
-        if which == 0 { let s := "0123456789012345678901234567890123456789".concat(""); items.push(s); }
-        else if which == 1 { let s := "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789".concat(""); items.push(s); }
-        else { let s := "ab".concat(""); items.push(s); }
-        i += 1;
-    }
-    items.len()
-}
-fn main() -> u32 {
-    var total: u32 = 0;
-    var round: u32 = 0;
-    loop {
-        if round == 3000 { break; }
-        total += fill(100, round % 3);
-        total += fill(100, (round + 1) % 3);
-        total += fill(60, (round + 2) % 3);
-        round += 1;
-    }
-    total
-}
-"#;
+    let source = include_str!("fixtures/bk1_allocator/cross_class_reuse.mb");
     check_both(source, 3000 * 260, true);
 }
 
@@ -308,20 +243,8 @@ fn main() -> u32 {{
 #[test]
 fn allocation_failure_under_a_cap_still_traps() {
     // Kept strings must exhaust the capped memory with the unchanged trap.
-    let source = r#"use alloc::List;
-fn main() -> u32 {
-    var kept: List<string> = [];
-    var i: u32 = 0;
-    loop {
-        if i == 100000 { break; }
-        let s := "0123456789012345678901234567890123456789".concat("");
-        kept.push(s);
-        i += 1;
-    }
-    kept.len()
-}
-"#;
-    let f = Fixture::new(source);
+    let source = include_str!("fixtures/bk1_allocator/retained_strings_trap.mb");
+    let f = make_fixture(source);
     let output = f.run_wasm(true);
     assert!(!output.status.success(), "{output:?}");
     assert!(

@@ -1,0 +1,14 @@
+
+        type Packet<const N: u32> [Data(array<u8, N>)]
+        fn main() -> i32 {
+            let one: Packet<1> = Packet::Data([40]);
+            let three: Packet<3> = Packet::Data([1, 1, 1]);
+            let first := match one {
+                Packet::Data(bytes) => bytes[0] as i32,
+            };
+            let count := match three {
+                Packet::Data(bytes) => bytes[0] as i32 + bytes[1] as i32 + bytes[2] as i32,
+            };
+            first + count
+        }
+    

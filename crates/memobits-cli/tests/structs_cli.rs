@@ -1,99 +1,29 @@
 //! End-to-end struct programs (package A2): source runs, built artifacts and
 //! the diagnostics users see for ownership, loans, mutability and exports.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-structs-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='structs'\nentry='app::main'\n",
-        );
-        fixture
-    }
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-    /// Run a program from source and again from its built artifact; both must agree.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
-        String::from_utf8(from_source.stdout).unwrap().trim().into()
-    }
-    fn error(&self, source: &str, code: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["run"]);
-        assert_eq!(output.status.code(), Some(1), "{source}");
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(code), "{source}: {text}");
-        text
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[path = "common/basic_app.rs"]
+mod basic_app_support;
+mod common;
+
+use basic_app_support::basic_app_fixture;
+use common::Fixture;
+
+fn make_fixture() -> Fixture {
+    basic_app_fixture("memobits-structs-cli", "structs")
 }
 
 #[test]
 fn a_share_parameter_mutates_the_caller_and_a_borrow_parameter_reads_it() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Counter { total: i32, steps: u8 }\n\
-             fn add(c: share Counter, n: i32) { c.total += n; c.steps += 1; }\n\
-             fn show(c: borrow Counter) -> i32 { if c.steps == 2 { c.total * 10 + 2 } else { 0 } }\n\
-             fn main() -> i32 {\n\
-                 var c := Counter { total: 0, steps: 0 };\n\
-                 add(c.share(), 4);\n\
-                 add(c.share(), 5);\n\
-                 show(c.borrow())\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/structs_cli/share_read.mb")),
         "Result: i32(92)"
     );
 }
 
 #[test]
 fn owned_parameters_move_the_caller_value() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "type P { x: i32, y: i32 }\n\
@@ -113,24 +43,16 @@ fn owned_parameters_move_the_caller_value() {
 
 #[test]
 fn a_constructor_function_feeds_a_borrow_taking_function() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            "type Rect { w: u8, h: u8, filled: bool, scale: f32 }\n\
-             fn rect(w: u8, h: u8) -> Rect { Rect { w: w, h: h, filled: true, scale: 1.5 } }\n\
-             fn area(r: borrow Rect) -> i32 {\n\
-                 let a: i32 = if r.filled { 1 } else { 0 };\n\
-                 if r.w > r.h { a * 100 } else { a * 7 }\n\
-             }\n\
-             fn main() -> i32 { let r := rect(3, 4); let wide := rect(9, 1); area(r.borrow()) + area(wide.borrow()) }"
-        ),
+        f.result(include_str!("fixtures/structs_cli/rect_return.mb")),
         "Result: i32(107)"
     );
 }
 
 #[test]
 fn struct_valued_if_and_recursion_accumulating_in_a_struct() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "type P { x: i32, y: i32 }\n\
@@ -153,7 +75,7 @@ fn struct_valued_if_and_recursion_accumulating_in_a_struct() {
 
 #[test]
 fn mixed_width_fields_through_parameters_and_results() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "type M { a: u8, b: i64, c: f32, d: bool }\n\
@@ -168,7 +90,7 @@ fn mixed_width_fields_through_parameters_and_results() {
 
 #[test]
 fn field_write_while_borrowed_is_be005_and_let_field_write_is_te004() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.error(
         "type P { x: i32 }\n\
          fn main() -> i32 { var p := P { x: 1 }; let r := p.borrow(); p.x = 2; r.x + 0 }",
@@ -196,7 +118,7 @@ fn field_write_while_borrowed_is_be005_and_let_field_write_is_te004() {
 
 #[test]
 fn a_right_hand_side_that_mutates_the_struct_runs_before_the_write() {
-    let f = Fixture::new();
+    let f = make_fixture();
     // `p.x = bump(p.share())`: the share ends with the call, then the store lands.
     assert_eq!(
         f.result(
@@ -210,7 +132,7 @@ fn a_right_hand_side_that_mutates_the_struct_runs_before_the_write() {
 
 #[test]
 fn private_field_writes_are_rejected_across_modules() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/geom.mb",
         "pub type Cell { pub open: i32, secret: i32 }\n\
@@ -233,7 +155,7 @@ fn private_field_writes_are_rejected_across_modules() {
 
 #[test]
 fn structs_in_exported_signatures_are_rejected_with_le900() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for source in [
         "type P { x: i32 } fn main(p: P) -> i32 { 0 }",
         "type P { x: i32 } fn main(p: borrow P) -> i32 { 0 }",
@@ -259,7 +181,7 @@ fn structs_in_exported_signatures_are_rejected_with_le900() {
 
 #[test]
 fn still_gated_struct_forms_have_clear_diagnostics() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (source, code, text) in [
         (
             "type P { x: i32 } fn make() -> P { P { x: 1 } } fn main() -> i32 { make().x }",

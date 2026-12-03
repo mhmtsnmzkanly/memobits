@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::Difference; pub fn marker() {} pub extend Left of core::ops::Mul { type Rhs = Right; type Output = Difference; fn mul(self, rhs: Right) -> Difference { Difference { value: 42 } } }

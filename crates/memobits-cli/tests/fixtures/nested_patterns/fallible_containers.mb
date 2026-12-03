@@ -1,0 +1,11 @@
+fn att(a: (u32 ?! Error)?) -> u32 {
+                 match a {
+                     Some(Ok(Some(v))) => v,
+                     Some(Ok(None)) => 1000,
+                     Some(Err(e)) => e.code + 2000,
+                     None => 3000,
+                 }
+             }
+             fn main() -> i32 {
+                 (att(Some(Ok(Some(5)))) + att(Some(Ok(None))) + att(None)) as i32
+             }

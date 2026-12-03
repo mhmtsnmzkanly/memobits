@@ -1,0 +1,1 @@
+fn nested<T>(value: T?) -> T? { value } fn main() -> i32 { let o: i32? = Some(3); let r := nested(o); match r { Some(v) => v, None => 0 } }

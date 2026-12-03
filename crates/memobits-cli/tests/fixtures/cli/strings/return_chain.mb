@@ -1,0 +1,14 @@
+
+        use self::text::forward;
+        fn byte_is(s: borrow string, index: u32, expected: u8) -> bool {
+            match s.byte_at(index) { Some(byte) => byte == expected, None => false }
+        }
+        fn main() -> bool ! Error {
+            let first := forward(true);
+            let literal := forward(false);
+            let another := "a".concat("b");
+            Ok(first.len() == 6 && byte_is(first.borrow(), 5, 128)
+                && literal.len() == 2 && byte_is(literal.borrow(), 0, 111)
+                && byte_is(another.borrow(), 0, 97))
+        }
+    

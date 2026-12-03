@@ -1,0 +1,1 @@
+use other; use core::ops::PartialOrd; pub type Key { value: u32 } fn main() -> bool { Key { value: 1 } < Key { value: 2 } }

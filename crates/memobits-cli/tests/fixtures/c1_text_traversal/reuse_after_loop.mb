@@ -1,0 +1,8 @@
+fn main() -> u32 {
+var text := "a€".concat("b");
+var n: u32 = 0;
+loop ch in text { n += 1; }
+text.push_str("😀");
+loop ch in text { n += 10; }
+n * 100 + text.len()
+}

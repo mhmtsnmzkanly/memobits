@@ -1,48 +1,10 @@
 //! D1 cleanup: Error-ancestry diagnostic, direct owner temporaries as call
 //! arguments, `replace` with `if`/`match` values, the swap overlap note and
 //! mixed String/owner-array struct literals.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-d1-cleanup-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -202,7 +164,7 @@ const TEXT_BYTES: usize = 1_024;
 
 #[test]
 fn error_derived_types_report_a_dedicated_string_ownership_message() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     project(&f, "d1-error-ancestry", "fn main() -> u32 { 0 }");
     for (source, name) in [
         (
@@ -229,35 +191,11 @@ fn error_derived_types_report_a_dedicated_string_ownership_message() {
 
 #[test]
 fn owner_temporaries_move_into_owned_call_arguments() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     project(
         &f,
         "d1-direct-temporaries",
-        r#"type Label { text: string, n: u32 }
-type Outer { inner: Label, k: u32 }
-fn take(l: Label) -> u32 { l.n + l.text.len() }
-fn take_outer(o: Outer) -> u32 { o.k + o.inner.text.len() }
-fn take_arr(a: array<Label, 2>) -> u32 { a[0].n + a[1].text.len() }
-fn take_str(s: string) -> u32 { s.len() }
-fn take_rec(r: { name: string, n: u32 }) -> u32 { r.name.len() + r.n }
-fn make(s: string) -> Label { let l := Label { text: s, n: 3 }; l }
-fn main() -> u32 {
-    let rs := "ab".concat("c");
-    let rec := take_rec({ name: rs, n: 4 }) + take_rec({ name: "lit", n: 1 });
-    let s := "ab".concat("c");
-    let a := take(Label { text: s, n: 1 });
-    let t := "xy".concat("z");
-    let b := take(make(t));
-    let u := "uu".concat("u");
-    let c := take_outer(Outer { inner: Label { text: u, n: 2 }, k: 5 });
-    let v := "v".concat("vvv");
-    let w := "w".concat("w");
-    let d := take_arr([Label { text: v, n: 1 }, Label { text: w, n: 2 }]);
-    let e := take_str("a".concat("bcd"));
-    let lit := take(Label { text: "lit", n: 4 });
-    a + b + c + d + e + lit + rec
-}
-"#,
+        include_str!("fixtures/d1_cleanup/direct_temporaries.mb"),
     );
     // a 1+3, b 3+3, c 5+3, d 1+2, e 4, lit 4+3, rec (3+4)+(3+1)
     run_source_and_wasm(
@@ -270,7 +208,7 @@ fn main() -> u32 {
 
 #[test]
 fn direct_owner_temporaries_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -336,58 +274,11 @@ fn main() -> u32 {
 
 #[test]
 fn replace_accepts_if_and_match_values_for_owners() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     project(
         &f,
         "d1-replace-branches",
-        r#"type Label { text: string, n: u32 }
-type Tok [ Word(string), Num(u32) ]
-fn pick(c: bool, d: bool) -> u32 {
-    var s := "a".concat("b");
-    let a := "x".concat("y");
-    let b := "p".concat("qq");
-    let e := "k".concat("kkk");
-    let o := replace(s, if c { a } else if d { b } else { e });
-    s.len() * 10 + o.len()
-}
-fn tok(t: Tok) -> u32 {
-    var s := "a".concat("b");
-    let o := replace(s, match t { Word(w) => w, Num(n) => { let z := "n".concat("nn"); z } });
-    s.len() * 10 + o.len()
-}
-fn block_tail(c: bool) -> u32 {
-    var s := "a".concat("b");
-    let b := "w".concat("wwww");
-    let o := replace(s, if c { let z := "n".concat("nn"); z } else { b });
-    s.len() * 10 + o.len()
-}
-fn label(c: bool) -> u32 {
-    var l := Label { text: "q".concat("q"), n: 1 };
-    let t := "z".concat("zz");
-    let u := Label { text: t, n: 2 };
-    let t2 := "m".concat("mmmm");
-    let v := Label { text: t2, n: 3 };
-    let old := replace(l, if c { u } else { v });
-    l.n * 100 + old.n
-}
-fn element(c: bool) -> u32 {
-    let a := "a".concat("a");
-    let b := "b".concat("bb");
-    var items: array<string, 2> = [a, b];
-    let x := "x".concat("xxx");
-    let y := "y".concat("yyyyy");
-    let old := replace(items[1], if c { x } else { y });
-    items[0].len() * 100 + items[1].len() * 10 + old.len()
-}
-fn main() -> u32 {
-    let hx := "hello".concat("x");
-    pick(true, false) + pick(false, true) + pick(false, false)
-        + tok(Word(hx)) + tok(Num(1))
-        + block_tail(true) + block_tail(false)
-        + label(true) + label(false)
-        + element(true) + element(false)
-}
-"#,
+        include_str!("fixtures/d1_cleanup/replace_branches.mb"),
     );
     // pick 22+32+42, tok 62+32, block_tail 32+52, label 201+301,
     // element 243+263 (items[0] is 2 bytes, the old element 3 bytes, the new
@@ -403,7 +294,7 @@ fn main() -> u32 {
 
 #[test]
 fn replace_with_branch_values_releases_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -487,7 +378,7 @@ fn main() -> u32 {
 
 #[test]
 fn swap_overlap_diagnostic_explains_disjoint_places() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     project(&f, "d1-swap-note", "fn main() -> u32 { 0 }");
     let prelude = "fn main() -> u32 {\n    let a := \"x\".concat(\"y\");\n    let b := \"p\".concat(\"q\");\n    var items: array<string, 2> = [a, b];\n    let i: u32 = 0;\n    let j: u32 = 1;\n";
     for call in ["swap(items[i], items[j])", "swap(items[0], items[0])"] {
@@ -509,24 +400,11 @@ fn swap_overlap_diagnostic_explains_disjoint_places() {
 
 #[test]
 fn struct_literals_mix_string_and_owner_fields() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     project(
         &f,
         "d1-mixed-literal",
-        r#"type Label { text: string, n: u32 }
-type Bag { name: string, items: array<Label, 2>, inner: Label, k: u32 }
-fn main() -> u32 {
-    let n := "bag".concat("1");
-    let t1 := "a".concat("b");
-    let t2 := "c".concat("dd");
-    let t3 := "e".concat("eee");
-    let l1 := Label { text: t1, n: 1 };
-    let l2 := Label { text: t2, n: 2 };
-    let l3 := Label { text: t3, n: 3 };
-    let b := Bag { name: n, items: [l1, l2], inner: l3, k: 7 };
-    b.k + b.name.len() + b.items[1].n + b.inner.text.len()
-}
-"#,
+        include_str!("fixtures/d1_cleanup/mixed_literal.mb"),
     );
     run_source_and_wasm(
         &f,
@@ -538,7 +416,7 @@ fn main() -> u32 {
 
 #[test]
 fn mixed_struct_literals_release_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-d1-cleanup");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,

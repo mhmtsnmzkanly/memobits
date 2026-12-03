@@ -1,0 +1,12 @@
+
+        type Choice = enum [Number(i32), Pair(i32, bool), Empty];
+        fn main() -> i32 {
+            let number: Choice = Choice::Number(20);
+            let pair: enum [Number(i32), Pair(i32, bool), Empty] = Pair(20, true);
+            let number_value := match number { Choice::Number(value) => value, _ => 0 };
+            match pair {
+                Pair(left, enabled) => left + number_value + (if enabled { 2 } else { 0 }),
+                _ => 0,
+            }
+        }
+        

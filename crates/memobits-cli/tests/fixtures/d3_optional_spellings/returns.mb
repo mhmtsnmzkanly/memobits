@@ -1,0 +1,9 @@
+
+        fn choose(flag: bool) -> i32? { if flag { Some(40) } else { None } }
+        fn value_or(item: i32?, fallback: i32) -> i32 {
+            match item { Some(n) => n, None => fallback }
+        }
+        fn main() -> i32 {
+            value_or(choose(true), 0) + value_or(None, 2) + value_or(choose(false), 0)
+        }
+        

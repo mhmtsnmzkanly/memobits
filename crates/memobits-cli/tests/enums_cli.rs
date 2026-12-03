@@ -2,76 +2,16 @@
 //! cross-module construction, and the diagnostics users see. These programs
 //! never inspect an enum, so they return primitives computed next to the enum
 //! traffic; `match` programs live in `match_cli.rs`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-enums-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='enums'\nentry='app::main'\n",
-        );
-        fixture
-    }
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-    /// Run a program from source and again from its built artifact; both must agree.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
-        String::from_utf8(from_source.stdout).unwrap().trim().into()
-    }
-    fn error(&self, source: &str, code: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["run"]);
-        assert_eq!(output.status.code(), Some(1), "{source}");
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(code), "{source}: {text}");
-        text
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+#[path = "common/basic_app.rs"]
+mod basic_app_support;
+mod common;
+
+use basic_app_support::basic_app_fixture;
+use common::Fixture;
+
+fn make_fixture() -> Fixture {
+    basic_app_fixture("memobits-enums-cli", "enums")
 }
 
 const SHAPE: &str = "type P { x: i32, y: i64 }\n\
@@ -79,7 +19,7 @@ const SHAPE: &str = "type P { x: i32, y: i64 }\n\
 
 #[test]
 fn programs_that_build_move_and_pass_enums_run_from_source_and_artifact() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}\
@@ -104,7 +44,7 @@ fn programs_that_build_move_and_pass_enums_run_from_source_and_artifact() {
 
 #[test]
 fn enum_fields_arrays_repetition_and_joins_run() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(&format!(
             "{SHAPE}\
@@ -125,7 +65,7 @@ fn enum_fields_arrays_repetition_and_joins_run() {
 
 #[test]
 fn enums_cross_module_boundaries() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/shapes.mb",
         "pub type Shape [ Empty, Circle(f64), Rect(i32, i32) ]\n\
@@ -134,26 +74,14 @@ fn enums_cross_module_boundaries() {
          pub fn weigh(s: borrow Shape) -> i32 { 9 }\n",
     );
     assert_eq!(
-        f.result(
-            "use shapes::Shape;\n\
-             use shapes::weigh;\n\
-             type Local [ One(Shape), None ]\n\
-             fn main() -> i32 {\n\
-                 let a := Shape::Circle(1.5);\n\
-                 let b := shapes::Shape::Rect(2, 3);\n\
-                 let c := shapes::square(4);\n\
-                 let d := Local::One(shapes::unit());\n\
-                 let e := Local::One(Shape::Empty);\n\
-                 weigh(a.borrow()) + weigh(c.borrow()) + weigh(b.borrow())\n\
-             }"
-        ),
+        f.result(include_str!("fixtures/enums_cli/imported_shapes.mb")),
         "Result: i32(27)"
     );
 }
 
 #[test]
 fn cross_module_construction_diagnostics() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "src/shapes.mb",
         "pub type Shape [ Empty, Circle(f64) ]\ntype Hidden [ A, B ]\n",
@@ -181,7 +109,7 @@ fn cross_module_construction_diagnostics() {
 
 #[test]
 fn construction_diagnostics_point_at_the_source() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (body, code, text) in [
         ("let e := Shape::Triangle;", "NE004", "unknown variant"),
         (
@@ -208,7 +136,7 @@ fn construction_diagnostics_point_at_the_source() {
 
 #[test]
 fn declaration_diagnostics() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (source, code, text) in [
         (
             "type E [] fn main() -> i32 { 0 }",
@@ -248,7 +176,7 @@ fn declaration_diagnostics() {
 
 #[test]
 fn use_after_move_of_an_enum_is_be001() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for body in [
         "let a := Shape::Empty; let b := a; let c := a;",
         "let a := Shape::Empty; eat(a); eat(a);",
@@ -268,7 +196,7 @@ fn use_after_move_of_an_enum_is_be001() {
 
 #[test]
 fn whole_enum_loans_conflict_with_any_access() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let decls = format!(
         "{SHAPE}fn peek(s: borrow Shape) {{}}\nfn poke(s: share Shape) {{}}\nfn eat(s: Shape) {{}}\n\
          fn two(a: share Shape, b: share Shape) {{}}\n"
@@ -306,7 +234,7 @@ fn whole_enum_loans_conflict_with_any_access() {
 
 #[test]
 fn enums_in_exported_signatures_are_rejected_with_le900() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for source in [
         "type E [ A, B ] fn main(e: E) -> i32 { 0 }",
         "type E [ A, B ] fn main(e: borrow E) -> i32 { 0 }",
@@ -332,7 +260,7 @@ fn enums_in_exported_signatures_are_rejected_with_le900() {
 
 #[test]
 fn a_300_variant_enum_runs() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let variants = (0..300)
         .map(|i| format!("V{i}"))
         .collect::<Vec<_>>()
@@ -347,7 +275,7 @@ fn a_300_variant_enum_runs() {
 
 #[test]
 fn an_enum_frame_over_the_configured_stack_is_le900() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write(
         "project.toml",
         "[package]\nname='enums'\nentry='app::main'\n[build]\nstack_size=4096\n",
@@ -361,7 +289,7 @@ fn an_enum_frame_over_the_configured_stack_is_le900() {
 
 #[test]
 fn an_enum_value_cannot_be_read_by_field_index_or_operator() {
-    let f = Fixture::new();
+    let f = make_fixture();
     for (body, code) in [
         ("let a := Shape::Empty; let n := a.x;", "TE024"),
         ("let a := Shape::Empty; let n := a[0];", "TE007"),

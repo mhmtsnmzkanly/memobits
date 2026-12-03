@@ -1,0 +1,23 @@
+use core::ops::Add;
+use core::ops::Sub;
+type V { x: i32 }
+extend V of Add { type Rhs = V; type Output = V; fn add(self, rhs: V) -> V { V { x: self.x + rhs.x } } }
+extend V of Sub { type Rhs = i32; type Output = i32; fn sub(self, rhs: i32) -> i32 { self.x - rhs } }
+interface Make { type Output; fn make(borrow self) -> i32; }
+extend V of Make { type Output = bool; fn make(borrow self) -> i32 { self.x } }
+
+// `Output` is defined by Add, Sub and Make: the written type names the bound.
+fn sum<T>(left: T, right: T::Add::Rhs) -> T::Add::Output where T: Add + Sub + Make {
+    left + right
+}
+fn diff<T>(left: T, right: T::Sub::Rhs) -> T::Sub::Output where T: Add + Sub {
+    left - right
+}
+// Only one bound defines `Rhs` that is not shared: the short form works.
+fn only_make<T>(x: T) -> T::Make::Output where T: Make { true }
+fn main() -> i32 {
+    let s := sum(V { x: 1 }, V { x: 2 });
+    let d := diff(V { x: 10 }, 4);
+    let m := only_make(V { x: 0 });
+    s.x + d + (if m { 100 } else { 0 })
+}

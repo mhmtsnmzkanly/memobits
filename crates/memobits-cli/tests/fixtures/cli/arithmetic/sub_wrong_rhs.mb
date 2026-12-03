@@ -1,0 +1,1 @@
+use core::ops::Sub; type Left { value: i32 } type Right { value: i32 } type Other { value: i32 } type Difference { value: i32 } extend Left of Sub { type Rhs = Right; type Output = Difference; fn sub(self, rhs: Right) -> Difference { Difference { value: self.value - rhs.value } } } fn main() -> i32 { let result := Left { value: 50 } - Other { value: 8 }; result.value }

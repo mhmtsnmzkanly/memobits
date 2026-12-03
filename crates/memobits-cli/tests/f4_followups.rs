@@ -2,48 +2,11 @@
 //! as values, method-level type parameters and `where` bounds on type
 //! declarations. Every positive program runs from source and as a standalone
 //! Wasm artifact.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-f4-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -176,295 +139,17 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
     assert!(stderr.contains(text), "expected `{text}`, got: {stderr}");
 }
 
-const OWNER_KINDS: &str = r####"use alloc::Box;
-use alloc::List;
-type Label { text: string, n: u32 }
-type Tok [ Word(string), Num(u32) ]
-type Tree [ Leaf(u32), Node(Box<Tree>, Box<Tree>) ]
-fn hs(a: string) -> string { let r := a.concat("!"); r }
-fn add_const(k: u32) -> fn(u32) -> u32 { fn(x: u32) -> u32 => x + k }
-fn counter(start: u32) -> var fn() -> u32 {
-    var c := start;
-    fn() -> u32 { c += 1; c }
-}
-fn weight(t: borrow Tree) -> u32 {
-    match t {
-        Tree::Leaf(n) => n,
-        Tree::Node(l, r) => weight(l.borrow()) + weight(r.borrow()),
-    }
-}
-fn pair(a: string, n: u32) -> (string, u32) { (a, n) }
-fn set_label(l: share Label, v: Label) -> u32 { l = v; l.n + l.text.len() }
-fn set_list(l: share List<string>, v: List<string>) -> u32 { l = v; l.len() }
-fn main() -> u32 {
-    // struct with a String: "bb!" (3) + n 2
-    let a := hs("a");
-    var l := Label { text: a, n: 1 };
-    let b := hs("bb");
-    l = Label { text: b, n: 2 };
-    // anonymous record
-    let r1 := hs("r");
-    var rec := { name: r1, id: 7 };
-    let r2 := hs("rrr");
-    rec = { name: r2, id: 9 };
-    // tuple "zzzz!" (5) + 3
-    let t1 := hs("x");
-    var tp := pair(t1, 1);
-    let t2 := hs("zzzz");
-    tp = pair(t2, 3);
-    // enum payload: Word -> Num(4), then back to Word("w!")
-    let e1 := hs("word");
-    var tok := Tok::Word(e1);
-    tok = Tok::Num(4);
-    let n1 := match tok { Tok::Word(s) => s.len(), Tok::Num(n) => n };
-    let e2 := hs("w");
-    tok = Tok::Word(e2);
-    let n2 := match tok { Tok::Word(s) => s.len(), Tok::Num(n) => n };
-    // boxed recursive enum
-    var tree: Tree = Tree::Leaf(1);
-    tree = Tree::Node(Box(Tree::Leaf(2)), Box(Tree::Leaf(3)));
-    // array of strings
-    let s1 := hs("a");
-    let s2 := hs("b");
-    var arr: array<string, 2> = [s1, s2];
-    let s3 := hs("cc");
-    let s4 := hs("ddd");
-    arr = [s3, s4];
-    // list of strings
-    let q1 := hs("q");
-    var ls: List<string> = [q1];
-    let q2 := hs("x");
-    let q3 := hs("y");
-    ls = [q2, q3];
-    // Box<u32> and List<u32>
-    var bx: Box<u32> = Box(5);
-    bx = Box(6);
-    var nums: List<u32> = [1, 2];
-    nums = [3, 4, 5];
-    // function values: plain, capturing, var fn
-    var f: fn(u32) -> u32 = add_const(1);
-    f = add_const(10);
-    var c := counter(100);
-    c = counter(200);
-    // share parameters
-    let m0 := hs("m");
-    var m := Label { text: m0, n: 1 };
-    let m1 := hs("zz");
-    let via_label := set_label(m.share(), Label { text: m1, n: 40 });
-    let w0 := hs("w");
-    var words: List<string> = [w0];
-    let w1 := hs("u");
-    let w2 := hs("v");
-    let w3 := hs("t");
-    let repl: List<string> = [w1, w2, w3];
-    let via_list := set_list(words.share(), repl);
-    l.text.len() + l.n + rec.name.len() + tp.0.len() + tp.1 + n1 + n2
-        + weight(tree.borrow()) + arr[0].len() + arr[1].len() + ls.len() + ls[1].len()
-        + unbox(bx) + nums.len() + f(1) + c() + via_label
-        + via_list
-}
-"####;
+const OWNER_KINDS: &str = include_str!("fixtures/f4_followups/owner_kinds.mb");
 
-const LOOPS: &str = r####"use alloc::List;
-type Label { text: string, n: u32 }
-fn hs(a: string) -> string { let r := a.concat("!"); r }
-fn combine(acc: Label, x: u32) -> Label {
-    let t := acc.text.concat("+");
-    Label { text: t, n: acc.n + x }
-}
-fn peek(old: borrow Label, x: u32) -> Label {
-    let t := old.text.concat("-");
-    Label { text: t, n: old.n + x }
-}
-fn pair(a: string, n: u32) -> (string, u32) { (a, n) }
-fn step(t: (string, u32)) -> (string, u32) {
-    let (s, n) := t;
-    let s2 := s.concat("*");
-    (s2, n + 1)
-}
-fn push_one(xs: List<string>, s: string) -> List<string> {
-    var out := xs;
-    out.push(s);
-    out
-}
-fn compose(f: fn(u32) -> u32, k: u32) -> fn(u32) -> u32 { fn(x: u32) -> u32 => f(x) + k }
-fn base(x: u32) -> u32 { x }
-fn first_over(limit: u32) -> u32 {
-    let a := hs("a");
-    var acc := Label { text: a, n: 0 };
-    var i: u32 = 0;
-    loop {
-        let t := hs("t");
-        let next := Label { text: t, n: i };
-        acc = { if i == limit { return acc.n; } next };
-        i += 1;
-        if i == 100 { break; }
-    }
-    acc.n
-}
-fn main() -> u32 {
-    let a := hs("a");
-    var acc := Label { text: a, n: 0 };
-    loop i in 0..5 { acc = combine(acc, 2); }
-    let b := hs("b");
-    var seen := Label { text: b, n: 0 };
-    loop i in 0..3 { seen = peek(seen.borrow(), 1); }
-    let t0 := hs("t");
-    var tp := pair(t0, 0);
-    loop i in 0..4 { tp = step(tp); }
-    var ls: List<string> = [];
-    loop i in 0..3 {
-        let s := hs("s");
-        ls = push_one(ls, s);
-    }
-    var f: fn(u32) -> u32 = base;
-    loop i in 0..4 { f = compose(f, 3); }
-    acc.n + acc.text.len() + seen.n + seen.text.len() + tp.1 + tp.0.len() + ls.len()
-        + f(1) + first_over(3) + first_over(500)
-}
-"####;
+const LOOPS: &str = include_str!("fixtures/f4_followups/loops.mb");
 
-const EDGES: &str = r####"use alloc::List;
-type Label { text: string, n: u32 }
-fn hs(a: string) -> string { let r := a.concat("!"); r }
-fn mk(n: u32) -> Label { let t := hs("t"); Label { text: t, n: n } }
-fn eat(l: Label) -> u32 { l.n }
-fn main() -> u32 {
-    var l := mk(1);
-    let n := eat(l);
-    l = mk(5);
-    var s := mk(7);
-    s = s;
-    var k := Label { text: "z", n: 1 };
-    let t := hs("abc");
-    let src := Label { text: t, n: 10 };
-    k = src;
-    var xs: List<string> = [];
-    xs = xs;
-    n + l.n + s.n + s.text.len() + k.n + k.text.len() + xs.len()
-}
-"####;
+const EDGES: &str = include_str!("fixtures/f4_followups/edges.mb");
 
-const CONST_VALUES: &str = r####"type Grid<T, const W: u32, const H: u32> { cells: array<T, 4> } extend {
-    fn area(borrow self) -> u32 { W * H }
-    fn wide(borrow self) -> u64 { W as u64 + 100 }
-    fn label(borrow self) -> u32 { let s := "{W}x{H}"; s.len() }
-}
-fn take(x: u32) -> u32 { x + 1 }
-fn sum<const N: u32>(a: borrow array<u32, N>) -> u32 {
-    var s: u32 = 0;
-    loop i in 0..N { s += a[i]; }
-    loop i in 0..=N { s += 1; }
-    s
-}
-fn fill<const N: u32>(x: u32) -> array<u32, N> { [x; N] }
-fn shape<const N: u32>(a: borrow array<u32, N>) -> u32 {
-    let narrow: u8 = N as u8;
-    let signed: i64 = N as i64;
-    let real: f64 = N as f64;
-    let big: bool = N > 2 && N != 7 && N >= 3 && N <= 9;
-    let sq := N * N - 1;
-    let f := fn(x: u32) -> u32 => x + N;
-    let text := "N={N}";
-    take(N) + sq + (if big { 100 } else { 0 }) + narrow as u32 + signed as u32 + real as u32 + f(1) + text.len()
-}
-fn main() -> u32 {
-    let a: array<u32, 3> = [1, 2, 3];
-    let b: array<u32, 5> = [1, 1, 1, 1, 1];
-    let c: array<u32, 3> = [0, 0, 0];
-    let d: array<u32, 5> = [0, 0, 0, 0, 0];
-    let g := Grid<u32, 2, 3> { cells: [1, 2, 3, 4] };
-    let e: array<u32, 4> = fill(9);
-    sum(a.borrow()) * 1000000 + sum(b.borrow()) * 10000 + shape(c.borrow()) * 100 + shape(d.borrow())
-        + g.area() + g.wide() as u32 + g.label() + e[3]
-}
-"####;
+const CONST_VALUES: &str = include_str!("fixtures/f4_followups/const_values.mb");
 
-const METHOD_PARAMETERS: &str = r####"use alloc::List;
-interface Weigh { fn weigh(borrow self) -> u32; }
-type Crate { n: u32 }
-extend Crate of Weigh { fn weigh(borrow self) -> u32 { self.n } }
-type Wrap<T> { v: T } extend {
-    fn pair<U>(self, other: U) -> (T, U) { (self.v, other) }
-    fn map<U>(self, f: fn(T) -> U) -> Wrap<U> { Wrap<U> { v: f(self.v) } }
-    fn total<U>(borrow self, other: borrow U) -> u32 where U: Weigh { other.weigh() of Weigh + 1 }
-    fn pick<U>(self, a: U, b: U, first: bool) -> U { if first { a } else { b } }
-    fn spread<const K: u32>(borrow self, a: borrow array<u32, K>) -> u32 { K * 2 + a[0] }
-}
-type Plain { k: u32 } extend {
-    fn echo<T>(self, x: T) -> T { x }
-    fn both<A, B>(borrow self, a: A, b: B) -> (A, B) { (a, b) }
-}
-type Named { name: string } extend {
-    fn tag<T>(borrow self, x: T) -> (u32, T) { (self.name.len(), x) }
-    fn shout<T>(share self, x: T) -> T { self.name = self.name.concat("!"); x }
-}
-fn main() -> u32 {
-    let w := Wrap<u32> { v: 4 };
-    let p := w.pair(true);
-    let w2 := Wrap<u32> { v: 5 };
-    let m := w2.map(fn(x: u32) -> u32 => x * 2);
-    let c := Crate { n: 7 };
-    let w3 := Wrap<u32> { v: 1 };
-    let t := w3.total(c.borrow());
-    let w4 := Wrap<u32> { v: 1 };
-    let q: u32 = w4.pick(10, 20, false);
-    let pl := Plain { k: 1 };
-    let e: u32 = pl.echo(30);
-    let pl2 := Plain { k: 1 };
-    let f := pl2.echo(true);
-    let pl3 := Plain { k: 1 };
-    let bt := pl3.both(3, true);
-    let w5 := Wrap<u32> { v: 1 };
-    let arr: array<u32, 4> = [3, 0, 0, 0];
-    let k := w5.spread(arr.borrow());
-    let n := Named { name: "abc" };
-    let five: u32 = 5;
-    let tg := n.tag(five);
-    var n2 := Named { name: "xy" };
-    let sh: u32 = n2.shout(11);
-    let w6 := Wrap<u32> { v: 3 };
-    let mapped := w6.map(fn(x: u32) -> bool => x > 2);
-    let wb := Wrap<bool> { v: true };
-    let eight: u32 = 8;
-    let pb := wb.pair(eight);
-    let wc := Wrap<bool> { v: false };
-    let pc := wc.pair(true);
-    let both := (if pb.0 { pb.1 } else { 0 }) + (if pc.1 { 1 } else { 0 });
-    p.0 + both + m.v + t + q + e + (if f { 1 } else { 0 }) + (if bt.1 { 1 } else { 0 }) + tg.0 + tg.1 + k + sh + n2.name.len() + (if mapped.v { 100 } else { 0 })
-}
-"####;
+const METHOD_PARAMETERS: &str = include_str!("fixtures/f4_followups/method_parameters.mb");
 
-const TYPE_BOUNDS: &str = r####"use core::ops::Add;
-interface Weigh { fn weigh(borrow self) -> u32; }
-type Money { cents: u32 }
-extend Money of Add { type Rhs = Money; type Output = Money; fn add(self, rhs: Money) -> Money { Money { cents: self.cents + rhs.cents } } }
-extend Money of Weigh { fn weigh(borrow self) -> u32 { self.cents } }
-type Gram { g: u32 }
-extend Gram of Weigh { fn weigh(borrow self) -> u32 { self.g * 10 } }
-type Pair<T> where T: Add + Weigh { a: T, b: T } extend {
-    fn plus(borrow self, x: T, y: T::Rhs) -> T::Output { x + y }
-    fn heavy(borrow self) -> u32 { self.a.weigh() of Weigh + self.b.weigh() of Weigh }
-    fn twice<U>(borrow self, u: U) -> (U, u32) { (u, 2) }
-}
-type Scale<T> where T: Weigh { item: T } extend {
-    fn grams(borrow self) -> u32 { self.item.weigh() of Weigh }
-    fn with<U>(borrow self, other: borrow U) -> u32 where U: Weigh { self.item.weigh() of Weigh + other.weigh() of Weigh }
-}
-type Crate<T> where T: Weigh { inner: Scale<T> }
-fn build<U>(a: U, b: U) -> Pair<U> where U: Add + Weigh { Pair<U> { a: a, b: b } }
-fn main() -> u32 {
-    let q := Pair<Money> { a: Money { cents: 5 }, b: Money { cents: 6 } };
-    let m := q.plus(Money { cents: 10 }, Money { cents: 20 });
-    let w := q.twice(true);
-    let s1 := Scale<Gram> { item: Gram { g: 3 } };
-    let s2 := Scale<Money> { item: Money { cents: 4 } };
-    let money := Money { cents: 1 };
-    let c := Crate<Gram> { inner: Scale<Gram> { item: Gram { g: 2 } } };
-    let built := build(Money { cents: 100 }, Money { cents: 200 });
-    m.cents + built.heavy() + q.heavy() + w.1 + s1.grams() + s2.grams() + s1.with(money.borrow()) + c.inner.grams()
-}
-"####;
+const TYPE_BOUNDS: &str = include_str!("fixtures/f4_followups/type_bounds.mb");
 
 const STRESS: &str = r####"use alloc::List;
 type Label { text: string, n: u32 }
@@ -590,7 +275,7 @@ fn expect(f: &Fixture, artifact: &str, value: u32) {
 
 #[test]
 fn whole_owner_reassignment_works_for_every_owner_kind() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-kinds", OWNER_KINDS);
     // struct 5, record 4, tuple 8, enum 4 + 2, tree 5, array 7, List<string> 4,
     // Box 6, List<u32> 3, plain closure 11, var fn 201, share Label 43, share List 3.
@@ -599,7 +284,7 @@ fn whole_owner_reassignment_works_for_every_owner_kind() {
 
 #[test]
 fn reassignment_in_loops_and_early_exits_finishes_the_rhs_first() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-loops", LOOPS);
     // acc 17, borrowed-old 8, tuple 10, List 3, composed closures 13,
     // early exit keeps the old value 2, full run 99.
@@ -608,7 +293,7 @@ fn reassignment_in_loops_and_early_exits_finishes_the_rhs_first() {
 
 #[test]
 fn reassignment_edge_cases_reinitialize_after_moves_and_self_assignment() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-edges", EDGES);
     // moved-out then reassigned 1 + 5, `s = s` 7 + 2, literal text struct
     // replaced by a heap one 10 + 4, `xs = xs` 0.
@@ -620,7 +305,7 @@ fn reassignment_loops_release_every_value_under_capped_memory() {
     const ITERATIONS: u32 = 4_096;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-stress", &STRESS.replace("@TEXT@", &text));
     let t = TEXT_BYTES as u32;
     // labels 1 + (9 + T), tuples 2 + (7 + T), tokens 3 + 5, lists 4 + (1 + T),
@@ -654,7 +339,7 @@ fn reassignment_loops_release_every_value_under_capped_memory() {
 
 #[test]
 fn reassignment_rejects_loans_types_immutable_targets_and_lent_functions() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-negatives", "fn main() -> u32 { 0 }");
     let prelude = "use alloc::List;\ntype Label { text: string, n: u32 }\nfn mk(n: u32) -> Label { let t := \"t\".concat(\"!\"); Label { text: t, n: n } }\nfn eat(l: Label) -> u32 { l.n }\n";
     for (body, code, text) in [
@@ -713,7 +398,7 @@ fn reassignment_rejects_loans_types_immutable_targets_and_lent_functions() {
 
 #[test]
 fn const_generic_parameters_are_u32_values_per_specialization() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-const-values", CONST_VALUES);
     // sum<3> 10, sum<5> 11, shape<3> 128, shape<5> 154, Grid<_, 2, 3>: 6 + 102 + 3, fill 9.
     expect(&f, "f4-const-values.wasm", 10_123_074);
@@ -765,7 +450,7 @@ fn const_generic_parameters_are_u32_values_per_specialization() {
 
 #[test]
 fn methods_take_their_own_type_and_const_parameters() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-methods", METHOD_PARAMETERS);
     expect(&f, "f4-methods.wasm", 216);
     let prelude = "interface Weigh { fn weigh(borrow self) -> u32; }\ntype Crate { n: u32 }\nextend Crate of Weigh { fn weigh(borrow self) -> u32 { self.n } }\ntype Plain { k: u32 }\n";
@@ -812,7 +497,7 @@ fn methods_take_their_own_type_and_const_parameters() {
 
 #[test]
 fn type_declarations_check_where_bounds_at_each_instantiation() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-f4");
     project(&f, "f4-bounds", TYPE_BOUNDS);
     // plus 30 + heavy of `build` 300 + heavy 11 + twice 2 + Scale<Gram> 30
     // + Scale<Money> 4 + `with` 31 + Crate<Gram> 20.

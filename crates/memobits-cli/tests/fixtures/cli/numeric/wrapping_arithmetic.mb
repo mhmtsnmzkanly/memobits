@@ -1,0 +1,8 @@
+
+        fn main() -> u32 ! Error {
+            let constant: u32 = 4294967295.wrapping_add(1);
+            if constant != 0 { return Err(Error { code: 1 }); }
+            let max: u32 = 4294967295;
+            Ok(max.wrapping_add(1).wrapping_add(max.wrapping_mul(2)).wrapping_add(2))
+        }
+        

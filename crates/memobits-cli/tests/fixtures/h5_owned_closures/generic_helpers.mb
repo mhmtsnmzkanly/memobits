@@ -1,0 +1,10 @@
+fn constant<T>(value: T) -> fn() -> T { fn() -> T => value }
+fn twice<T>(f: fn(T) -> T) -> fn(T) -> T { fn(x) => f(f(x)) }
+fn plus(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }
+fn main() -> i32 {
+    let a := constant(40);
+    let b := constant(true);
+    let c := twice(plus(1));
+    let d := twice(twice(plus(1)));
+    if b() { a() + c(0) } else { 0 }
+}

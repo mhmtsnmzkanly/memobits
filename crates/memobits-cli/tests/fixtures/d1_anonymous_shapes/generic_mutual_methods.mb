@@ -1,0 +1,14 @@
+
+        type Box<T> { value: i32 } extend {
+            fn left(borrow self) -> i32 {
+                if self.value == 0 { 42 } else { self.right() }
+            }
+            fn right(borrow self) -> i32 {
+                if self.value == 0 { 42 } else { self.left() }
+            }
+        }
+        fn main() -> i32 {
+            let value := Box<bool> { value: 0 };
+            value.left()
+        }
+        

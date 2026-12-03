@@ -1,0 +1,1 @@
+fn identity(pair: (i32, bool)) -> (i32, bool) { (pair.0, pair.1) } fn main() -> i32 { let value := identity((40, true)); if value.1 { value.0 + 2 } else { 0 } }

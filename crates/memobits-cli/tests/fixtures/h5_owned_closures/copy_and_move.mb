@@ -1,0 +1,10 @@
+fn mk(text: string) -> fn() -> u32 { fn() -> u32 => text.len() }
+fn outer(n: i32) -> fn(i32) -> fn(i32) -> i32 { fn(a) => fn(b) => a + b + n }
+fn main() -> i32 {
+    var n := 1;
+    let f: fn() -> i32 = fn() -> i32 => n;
+    n = 5;
+    let nested := outer(10)(20);
+    let word := mk("abc".concat("d"));
+    f() + nested(10) + n + word() as i32 - 4 - 4 + 0
+}

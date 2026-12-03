@@ -1,0 +1,1 @@
+pub fn add(left_value: i32, right_value: i32) -> i32 { left_value + right_value } pub fn answer() -> i32 { 42 } pub fn private_to_component() -> i32 { 99 }

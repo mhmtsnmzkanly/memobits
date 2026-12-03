@@ -1,0 +1,1 @@
+use self::wrappers::exercise; use methods; pub type Point { pub value: i32 } pub interface Measure { fn measure(borrow self) -> i32; } fn main() -> i32 { let point := Point { value: 21 }; let result := exercise(point); result.value * 2 }

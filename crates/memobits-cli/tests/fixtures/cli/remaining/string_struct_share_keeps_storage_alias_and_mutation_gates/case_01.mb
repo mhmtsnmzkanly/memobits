@@ -1,0 +1,1 @@
+type Label { text: string } fn inspect(label: share Label) {} fn main() { let label := Label { text: "x" }; inspect(label.share()); }

@@ -5,355 +5,30 @@
 //! Wasm memory capped to the initial size plus one page, so any block that a
 //! failed guard, an or-pattern leaf or an early return leaves behind makes it
 //! trap; a mutated program that keeps the bound payload proves the cap bites.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[path = "common/app.rs"]
+mod app_support;
+mod common;
 
-struct Fixture(PathBuf);
+use app_support::app_fixture;
+use common::Fixture;
+use std::{fs, process::Output};
 
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g7-patterns-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
-        fixture.write(
-            "project.toml",
-            "[package]\nname='g7'\nentry='app::main'\n[build]\nstack_size=4096\n",
-        );
-        fixture
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
-    /// Run from source and from the built artifact; both must print the same
-    /// result and the artifact run must leave stderr empty.
-    fn result(&self, source: &str) -> String {
-        self.write("src/app.mb", source);
-        let from_source = self.run(&["run"]);
-        assert!(
-            from_source.status.success() && from_source.stderr.is_empty(),
-            "{source}: {}",
-            String::from_utf8_lossy(&from_source.stderr)
-        );
-        let built = self.run(&["build"]);
-        assert!(
-            built.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
-        assert!(from_artifact.status.success());
-        assert!(from_artifact.stderr.is_empty());
-        let source_text = String::from_utf8(from_source.stdout).unwrap();
-        let artifact_text = String::from_utf8(from_artifact.stdout).unwrap();
-        // The source run prints the declared result type (`u32(..)`); the raw
-        // Wasm entry prints `i32(..)`.
-        assert_eq!(
-            source_text.replace("u32(", "i32("),
-            artifact_text,
-            "{source}"
-        );
-        source_text.trim().into()
-    }
-
-    /// The stderr of a program that must fail to compile with `code`
-    /// mentioning `text`.
-    fn rejects(&self, source: &str, code: &str, text: &str) -> String {
-        self.write("src/app.mb", source);
-        let output = self.run(&["check"]);
-        assert!(!output.status.success(), "expected {code} for:\n{source}");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            stderr.contains(&format!("error[{code}]")),
-            "expected {code} for:\n{source}\ngot: {stderr}"
-        );
-        assert!(
-            stderr.contains(text),
-            "expected `{text}` for:\n{source}\ngot: {stderr}"
-        );
-        stderr
-    }
+fn make_fixture() -> Fixture {
+    app_fixture("memobits-g7-patterns", "g7")
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+const LITERAL_KINDS: &str = include_str!("fixtures/g7_patterns/literal_kinds.mb");
 
-const LITERAL_KINDS: &str = r#"
-fn int_kinds(a: i8, b: u8, c: i16, d: u16, e: i32, f: u32, g: i64, h: u64) -> u32 {
-    var n: u32 = 0;
-    n += match a { -128 => 1, 127 => 2, -1 => 4, _ => 0 };
-    n += match b { 0 => 8, 255 => 16, _ => 0 };
-    n += match c { -32768 => 32, 32767 => 64, _ => 0 };
-    n += match d { 65535 => 128, _ => 0 };
-    n += match e { -2147483648 => 256, 2147483647 => 512, _ => 0 };
-    n += match f { 4294967295 => 1024, _ => 0 };
-    n += match g { -9223372036854775808 => 2048, 9223372036854775807 => 4096, _ => 0 };
-    n += match h { 18446744073709551615 => 8192, _ => 0 };
-    n
-}
-fn kinds(flag: bool, ch: char, word: string) -> i32 {
-    let a := match flag { true => 1, false => 2 };
-    let b := match ch { 'a' => 10, '\n' => 20, '😀' => 30, _ => 40 };
-    let c := match word { "" => 100, "é" => 200, "hello" => 300, _ => 400 };
-    a + b + c
-}
-fn main() -> i32 {
-    let ints := int_kinds(-128, 255, 32767, 65535, -2147483648, 4294967295, 9223372036854775807, 18446744073709551615)
-        + int_kinds(127, 0, -32768, 1, 2147483647, 0, -9223372036854775808, 5);
-    let text := kinds(true, 'a', "") + kinds(false, '😀', "é") + kinds(true, '\n', "hello") + kinds(false, 'z', "nope");
-    ints as i32 + text
-}
-"#;
+const NESTED_LITERALS: &str = include_str!("fixtures/g7_patterns/nested_literals.mb");
 
-const NESTED_LITERALS: &str = r#"
-type Wrap [ Num(i32), Word(string), Both(i32, bool), Neither ]
-fn outcome(r: i32? ! Error) -> i32 {
-    match r {
-        Ok(Some(7)) => 1,
-        Ok(Some(-1)) => 2,
-        Ok(Some(_)) => 3,
-        Ok(None) => 4,
-        Err(_) => 5,
-    }
-}
-fn pair(t: (i32, bool)) -> i32 {
-    match t {
-        (0, true) => 10,
-        (0, false) => 20,
-        (1, _) => 30,
-        (_, true) => 40,
-        (_, false) => 50,
-    }
-}
-fn words(s: string?) -> i32 {
-    match s {
-        Some("x") => 100,
-        Some("") => 200,
-        Some(_) => 300,
-        None => 400,
-    }
-}
-fn wrapped(w: Wrap) -> i32 {
-    match w {
-        Wrap::Num(5) => 1,
-        Wrap::Num(n) => n,
-        Wrap::Word("static") => 2,
-        Wrap::Word("heap") => 3,
-        Wrap::Word(s) => s.len() as i32,
-        Wrap::Both(0, true) => 4,
-        Wrap::Both(_, _) => 5,
-        Wrap::Neither => 6,
-    }
-}
-fn nested_tuple(t: ((i32, char), u8?)) -> i32 {
-    match t {
-        ((1, 'a'), Some(3)) => 1,
-        ((1, 'a'), _) => 2,
-        ((_, 'b'), None) => 3,
-        _ => 4,
-    }
-}
-fn main() -> i32 {
-    let a: i32? ! Error = Ok(Some(7));
-    let b: i32? ! Error = Ok(Some(-1));
-    let c: i32? ! Error = Ok(Some(8));
-    let d: i32? ! Error = Ok(None);
-    let e: i32? ! Error = Err(Error { code: 1 });
-    let mut_out := outcome(a) + outcome(b) * 10 + outcome(c) * 100 + outcome(d) * 1000 + outcome(e) * 10000;
-    let tuples := pair((0, true)) + pair((0, false)) + pair((1, true)) + pair((9, true)) + pair((9, false));
-    let w1: string? = Some("x");
-    let heap := "ab".concat("");
-    let w2: string? = Some(heap);
-    let w3: string? = None;
-    let w4: string? = Some("");
-    let opts := words(w1) + words(w2) + words(w3) + words(w4);
-    let h := "he".concat("ap");
-    let wraps := wrapped(Wrap::Num(5)) + wrapped(Wrap::Num(9)) + wrapped(Wrap::Word("static")) + wrapped(Wrap::Word(h))
-        + wrapped(Wrap::Word("abcd")) + wrapped(Wrap::Both(0, true)) + wrapped(Wrap::Both(1, true)) + wrapped(Wrap::Neither);
-    let n1: ((i32, char), u8?) = ((1, 'a'), Some(3));
-    let n2: ((i32, char), u8?) = ((1, 'a'), None);
-    let n3: ((i32, char), u8?) = ((2, 'b'), None);
-    let n4: ((i32, char), u8?) = ((2, 'c'), None);
-    let deep := nested_tuple(n1) + nested_tuple(n2) + nested_tuple(n3) + nested_tuple(n4);
-    mut_out + tuples + opts + wraps + deep
-}
-"#;
+const OR_PATTERNS: &str = include_str!("fixtures/g7_patterns/or_patterns.mb");
 
-const OR_PATTERNS: &str = r#"
-type Shape [ Circle(i32), Square(i32), Tri(i32, i32), Dot ]
-type Msg [ A(string), B(string), C ]
-fn size(s: Shape) -> i32 {
-    match s {
-        Shape::Circle(n) | Shape::Square(n) => n,
-        Shape::Tri(a, 0) | Shape::Tri(0, a) => a,
-        Shape::Tri(a, b) => a + b,
-        Shape::Dot => 0,
-    }
-}
-fn pairs(t: (i32?, i32?)) -> i32 {
-    match t {
-        (Some(x), None) | (None, Some(x)) => x,
-        (Some(a), Some(b)) => a * b,
-        (None, None) => -1,
-    }
-}
-fn inner(o: i32?) -> i32 {
-    match o {
-        Some(1 | 2 | 3) => 1,
-        Some(4 | 5) => 2,
-        Some(_) => 3,
-        None => 4,
-    }
-}
-fn grouped(t: (i32, char)) -> i32 {
-    match t {
-        (1 | 2, 'a' | 'b') => 1,
-        ((3 | 4), _) => 2,
-        (_, _) => 3,
-    }
-}
-fn both(b: bool, c: bool) -> i32 {
-    match (b, c) {
-        (true, true) | (false, false) => 1,
-        (true | false, _) => 2,
-    }
-}
-fn text(m: Msg) -> u32 {
-    match m {
-        Msg::A(s) | Msg::B(s) => s.len(),
-        Msg::C => 0,
-    }
-}
-fn main() -> i32 {
-    let shapes := size(Shape::Circle(3)) + size(Shape::Square(4)) + size(Shape::Tri(5, 0)) + size(Shape::Tri(0, 6))
-        + size(Shape::Tri(1, 2)) + size(Shape::Dot);
-    let pair_sum := pairs((Some(2), None)) + pairs((None, Some(3))) + pairs((Some(4), Some(5))) + pairs((None, None));
-    let inners := inner(Some(2)) + inner(Some(5)) + inner(Some(9)) + inner(None);
-    let h := "abc".concat("");
-    let h2 := "de".concat("");
-    let texts := text(Msg::A(h)) + text(Msg::B(h2)) + text(Msg::C);
-    shapes + pair_sum * 100 + inners * 10000 + both(true, true) * 1000000 + both(false, true) * 100000 + texts as i32 + grouped((1, 'b')) * 10000000 + grouped((4, 'z')) * 20000000 + grouped((9, 'a')) * 30000000
-}
-"#;
+const GUARDS: &str = include_str!("fixtures/g7_patterns/guards.mb");
 
-const GUARDS: &str = r#"
-type Shape [ Circle(i32), Named(string), Empty ]
-fn order(n: i32, m: i32) -> i32 {
-    match (n, m) {
-        (a, b) if a > b => 1,
-        (a, _) if a < 0 => 2,
-        (0, _) => 3,
-        (a, b) if 10 / a == b => 4,
-        (_, b) if b == 7 => 5,
-        _ => 6,
-    }
-}
-fn shape(s: Shape, limit: i32) -> i32 {
-    match s {
-        Shape::Circle(r) if r > limit => r,
-        Shape::Circle(1 | 2) => 100,
-        Shape::Circle(r) if r < 0 => -r,
-        Shape::Circle(_) => 101,
-        Shape::Named("abc") => 200,
-        Shape::Named(n) if n.len() > 3 => n.len() as i32 + 300,
-        Shape::Named(_) => 202,
-        Shape::Empty => 0,
-    }
-}
-fn borrowed(s: borrow string, flag: bool) -> i32 {
-    match s {
-        "yes" if flag => 1,
-        "yes" => 2,
-        t if t.len() > 3 && flag => 3,
-        t if t.len() > 3 => 4,
-        _ => 5,
-    }
-}
-fn short_circuit(n: i32) -> i32 {
-    match n {
-        x if x > 0 && 100 / x > 10 => 1,
-        x if x < 0 || x == 0 => 2,
-        _ => 3,
-    }
-}
-fn main() -> i32 {
-    let o := order(5, 3) + order(-1, 3) * 10 + order(0, 3) * 100 + order(2, 5) * 1000 + order(3, 7) * 10000 + order(3, 9) * 100000;
-    let h := "abcdef".concat("");
-    let s := shape(Shape::Circle(50), 10) + shape(Shape::Circle(2), 10) + shape(Shape::Circle(-4), 10) + shape(Shape::Circle(7), 10)
-        + shape(Shape::Named("abc"), 0) + shape(Shape::Named(h), 0) + shape(Shape::Named("xy"), 0) + shape(Shape::Empty, 0);
-    let yes := "yes";
-    let hello := "hel".concat("lo");
-    let a1 := "a";
-    let b := borrowed(yes.borrow(), true) + borrowed(yes.borrow(), false) * 10 + borrowed(hello.borrow(), true) * 100
-        + borrowed(hello.borrow(), false) * 1000 + borrowed(a1.borrow(), true) * 10000 + hello.len() as i32;
-    let c := short_circuit(5) + short_circuit(50) * 10 + short_circuit(-3) * 100 + short_circuit(0) * 1000;
-    o + s + b + c
-}
-"#;
+const CONST_MAIN: &str = include_str!("fixtures/g7_patterns/const_main.mb");
 
-const CONST_MAIN: &str = r#"
-use limits::{LIMIT as CAP, NAME};
-const LOCAL: u8 = 7;
-const FLAG: bool = true;
-const GREETING: string = "hi";
-const star: char = '*';
-const count: u32 = 3;
-type Pick [ Known(i32), Other ]
-fn scalar(n: i32, s: string, b: u8) -> i32 {
-    let a := match n { CAP => 1, limits::LOW => 5, _ => 2 };
-    let w := match s { NAME => 10, GREETING => 30, _ => 20 };
-    let c := match FLAG { FLAG => 100, _ => 200 };
-    let d := match b { LOCAL => 1000, _ => 2000 };
-    a + w + c + d
-}
-fn nested(o: i32?, t: (char, string)) -> i32 {
-    let a := match o { Some(CAP) => 1, Some(limits::LOW) | None => 2, Some(_) => 3 };
-    let b := match t { (star, GREETING) => 10, (star, _) => 20, _ => 30 };
-    a + b
-}
-fn shadow(CAP: i32) -> i32 {
-    match CAP { 5 => 1, _ => 2 }
-}
-fn picked(p: Pick) -> i32 {
-    match p { Pick::Known(CAP) => 1, Pick::Known(_) => 2, Pick::Other => 3 }
-}
-fn main() -> i32 {
-    let arr := [7; count];
-    let total := scalar(5, "bob", 7) + scalar(0, "hi", 1) + scalar(-3, "x", 1);
-    let n := nested(Some(5), ('*', "hi")) + nested(None, ('*', "zz")) + nested(Some(1), ('q', "hi"));
-    total + n + shadow(5) + picked(Pick::Known(5)) + picked(Pick::Other) + arr[2] as i32
-}
-"#;
-
-const CONST_LIMITS: &str = r#"
-pub const LIMIT: i32 = 5;
-pub const LOW: i32 = -3;
-pub const NAME: string = "bob";
-"#;
+const CONST_LIMITS: &str = include_str!("fixtures/g7_patterns/const_limits.mb");
 
 const STRESS_TEMPLATE: &str = r#"
 type Msg [ Text(string), Nil ]
@@ -442,32 +117,21 @@ fn main() -> u32 {
 fn literal_patterns_of_every_kind_run_from_source_and_wasm() {
     // Integer widths (including both extremes of each signed type), bool,
     // char and string literals; 16,379 + 1,106.
-    assert_eq!(Fixture::new().result(LITERAL_KINDS), "Result: i32(17485)");
+    assert_eq!(make_fixture().result(LITERAL_KINDS), "Result: i32(17485)");
 }
 
 #[test]
 fn literals_nest_in_variants_tuples_and_static_or_heap_strings() {
-    assert_eq!(Fixture::new().result(NESTED_LITERALS), "Result: i32(55515)");
+    assert_eq!(make_fixture().result(NESTED_LITERALS), "Result: i32(55515)");
 }
 
 #[test]
 fn string_scrutinees_are_compared_in_place_and_not_moved() {
     // `heap` keeps its storage after matching; the match compares bytes.
     assert_eq!(
-        Fixture::new().result(
-            r#"
-fn len_after(s: string) -> u32 {
-    let tag: u32 = match s { "abc" => 1, "abd" => 2, "" => 3, _ => 4 };
-    tag + s.len()
-}
-fn main() -> u32 {
-    let heap := "ab".concat("c");
-    let other := "abcd".concat("");
-    let empty := "".concat("");
-    len_after(heap) + len_after(other) * 10 + len_after(empty) * 100
-}
-"#
-        ),
+        make_fixture().result(include_str!(
+            "fixtures/g7_patterns/string_match_preserves_owner.mb"
+        )),
         // heap: 1 + 3; other: (4 + 4) * 10; empty: (3 + 0) * 100
         "Result: u32(384)"
     );
@@ -475,43 +139,37 @@ fn main() -> u32 {
 
 #[test]
 fn or_patterns_bind_the_same_names_at_any_depth() {
-    assert_eq!(Fixture::new().result(OR_PATTERNS), "Result: i32(141302426)");
+    assert_eq!(make_fixture().result(OR_PATTERNS), "Result: i32(141302426)");
 }
 
 #[test]
 fn guards_fall_through_and_see_the_bindings() {
     // Includes a guard that would trap (division by zero) if it ran for an
     // arm whose pattern did not match.
-    assert_eq!(Fixture::new().result(GUARDS), "Result: i32(711841)");
+    assert_eq!(make_fixture().result(GUARDS), "Result: i32(711841)");
 }
 
 #[test]
 fn constants_are_patterns_and_repeat_counts_take_any_const_name() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/limits.mb", CONST_LIMITS);
     assert_eq!(f.result(CONST_MAIN), "Result: i32(5446)");
 }
 
 #[test]
 fn a_variant_of_the_matched_enum_wins_over_a_constant_of_the_same_name() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
-        f.result(
-            r#"
-type Pick [ Low, High ]
-const High: i32 = 1;
-fn f(p: Pick) -> i32 { match p { Low => 10, High => 20 } }
-fn g(n: i32) -> i32 { match n { High => 1, _ => 2 } }
-fn main() -> i32 { f(Pick::Low) + f(Pick::High) + g(1) * 100 + g(5) * 1000 }
-"#
-        ),
+        f.result(include_str!(
+            "fixtures/g7_patterns/variant_constant_name.mb"
+        )),
         "Result: i32(2130)"
     );
 }
 
 #[test]
 fn guarded_arms_do_not_count_for_exhaustiveness() {
-    let f = Fixture::new();
+    let f = make_fixture();
     let text = f.rejects(
         "fn main() -> i32 { match true { true => 1, false if 1 > 2 => 2 } }",
         "TE031",
@@ -533,7 +191,7 @@ fn guarded_arms_do_not_count_for_exhaustiveness() {
 
 #[test]
 fn literal_domains_are_infinite_except_bool() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { 1 => 1, 2 => 2 } }",
         "TE031",
@@ -577,7 +235,7 @@ fn literal_domains_are_infinite_except_bool() {
 
 #[test]
 fn unreachable_arms_are_rejected() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { 1 => 1, 1 => 3, _ => 2 } }",
         "TE032",
@@ -618,7 +276,7 @@ fn unreachable_arms_are_rejected() {
 
 #[test]
 fn literal_and_constant_patterns_must_have_the_scrutinee_type() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { \"a\" => 1, _ => 2 } }",
         "TE030",
@@ -673,7 +331,7 @@ fn literal_and_constant_patterns_must_have_the_scrutinee_type() {
 
 #[test]
 fn or_pattern_alternatives_must_agree_on_names_and_types() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "type E [ A(i32), B(i32) ]\nfn main() -> i32 { let e := E::A(1); match e { E::A(x) | E::B(_) => 1 } }",
         "TE030",
@@ -698,7 +356,7 @@ fn or_pattern_alternatives_must_agree_on_names_and_types() {
 
 #[test]
 fn guards_must_be_bool_and_see_only_their_arms_bindings() {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.rejects(
         "fn main() -> i32 { match 3 { x if x + 1 => 1, _ => 2 } }",
         "TE002",
@@ -718,7 +376,7 @@ fn guards_must_be_bool_and_see_only_their_arms_bindings() {
 
 #[test]
 fn unsupported_shapes_are_reported_not_miscompiled() {
-    let f = Fixture::new();
+    let f = make_fixture();
     // F2 lifted the guard and literal limits for String-owning tuples inside an
     // enum payload (see f2_payloads.rs): both programs now build and run.
     assert_eq!(
@@ -739,7 +397,7 @@ fn unsupported_shapes_are_reported_not_miscompiled() {
 
 #[test]
 fn repeat_counts_name_constants_of_any_spelling() {
-    let f = Fixture::new();
+    let f = make_fixture();
     assert_eq!(
         f.result(
             "const size: u32 = 4;\nconst Wide: u32 = 2;\nfn main() -> i32 { let a := [3; size]; let b := [1; Wide]; a[3] + b[1] }"
@@ -828,7 +486,7 @@ fn cap_memory(bytes: &[u8]) -> Vec<u8> {
 
 /// Build `source`, cap its memory and run it; returns the process output.
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = Fixture::new();
+    let f = make_fixture();
     f.write("src/app.mb", source);
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(
@@ -1036,56 +694,7 @@ fn guards_work_with_control_flow_value_sinks_and_borrowed_enums() {
     // values, a `var` scrutinee read again afterwards, and in-place guards
     // over a borrowed enum with String payloads.
     assert_eq!(
-        Fixture::new().result(r#"
-type Shape [ Circle(i32), Named(string), Empty ]
-fn peek(s: borrow Shape) -> i32 {
-    match s {
-        Shape::Named("a") => 1,
-        Shape::Named(n) if n.len() > 3 => 2,
-        Shape::Named(_) => 3,
-        Shape::Circle(r) if r > 3 => r,
-        _ => 0,
-    }
-}
-fn early(n: i32) -> i32 {
-    let r := match n {
-        x if x < 0 => return 99,
-        0 => 1,
-        x => x,
-    };
-    r + 1
-}
-fn text(n: i32) -> string {
-    let base := "ab".concat("c");
-    match n {
-        0 => base,
-        k if k > 5 => "big",
-        _ => "small",
-    }
-}
-fn looped() -> i32 {
-    var i: i32 = 0;
-    var sum: i32 = 0;
-    loop {
-        if i == 6 { break; }
-        i += 1;
-        match i {
-            2 | 4 => continue,
-            x if x == 5 => break,
-            _ => {}
-        }
-        sum += i;
-    }
-    sum
-}
-fn main() -> i32 {
-    let a := Shape::Named("abcd");
-    let b := Shape::Circle(9);
-    let t0 := text(0);
-    let t9 := text(9);
-    peek(a.borrow()) + peek(b.borrow()) * 10 + early(-4) + early(0) * 1000 + t0.len() as i32 + t9.len() as i32 + looped() * 100000
-}
-"#),
+        make_fixture().result(include_str!("fixtures/g7_patterns/borrowed_enum_guards.mb")),
         "Result: i32(402197)"
     );
 }

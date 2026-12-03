@@ -1,0 +1,26 @@
+
+        use other;
+        pub type Point { pub value: i32 }
+        pub type Counter { pub value: i32 }
+        use core::ops::Add;
+        extend Point of Add {
+            type Rhs = Point;
+            type Output = Point;
+            fn add(self, rhs: Point) -> Point {
+                Point { value: self.value + rhs.value }
+            }
+        }
+        fn make_left(counter: share Counter) -> Point {
+            counter.value = counter.value + 1;
+            Point { value: counter.value * 10 }
+        }
+        fn make_right(counter: share Counter) -> Point {
+            counter.value = counter.value + 1;
+            Point { value: counter.value }
+        }
+        fn main() -> i32 {
+            var counter := Counter { value: 0 };
+            let total := make_left(counter.share()) + make_right(counter.share());
+            if total.value == 12 && counter.value == 2 { 42 } else { 0 }
+        }
+        

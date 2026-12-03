@@ -1,0 +1,6 @@
+fn main() -> u32 {
+    let h := "abc".concat("d");
+    let items: array<string, 1> = [h];
+    let i: u32 = 1;
+    items[i].len()
+}

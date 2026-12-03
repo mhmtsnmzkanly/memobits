@@ -1,0 +1,1 @@
+pub type Left {} pub type Right {} pub type Output { pub value: i32 }

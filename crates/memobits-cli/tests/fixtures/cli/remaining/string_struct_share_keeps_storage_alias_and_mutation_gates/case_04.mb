@@ -1,0 +1,1 @@
+type Label { text: string } fn inspect(label: share Label, extra: u32) {} fn main() { var label := Label { text: "x" }; inspect(label.share(), label.text.len()); }

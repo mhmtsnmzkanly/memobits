@@ -1,0 +1,18 @@
+type Label { text: string, n: u32 }
+fn take(label: Label) -> u32 { label.text.len() }
+fn main() -> u32 {
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop {
+        if i == 3 { break; }
+        let t := "ab".concat("cd");
+        let l := Label { text: t, n: 3 };
+        let a := take(l);
+        let p := "AAAA".concat("1");
+        let q := "BBBB".concat("2");
+        let r := "CCCC".concat("3");
+        total += a + p.len() + q.len() + r.len();
+        i += 1;
+    }
+    total
+}

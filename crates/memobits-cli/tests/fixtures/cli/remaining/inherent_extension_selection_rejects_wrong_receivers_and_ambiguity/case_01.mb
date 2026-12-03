@@ -1,0 +1,1 @@
+type Point { x: i32 } type Other { x: i32 } extend Point { fn value(borrow self) -> i32 { self.x } } fn main() -> i32 { let other := Other { x: 42 }; other.value() }

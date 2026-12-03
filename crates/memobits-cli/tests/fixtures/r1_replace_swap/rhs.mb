@@ -1,0 +1,18 @@
+fn grow(flag: bool) -> u32 {
+    let a := "ab".concat("c");
+    let b := "d".concat("");
+    var words: array<string, 2> = [a, b];
+    words[0] = words[0].concat("!!");
+    let old := replace(words[1], words[0].concat("?"));
+    if flag { return 100; }
+    words[0].len() * 100 + words[1].len() * 10 + old.len()
+}
+fn kept(flag: bool) -> u32 {
+    let a := "ab".concat("c");
+    let b := "d".concat("");
+    var words: array<string, 2> = [a, b];
+    let x := "wxyz".concat("");
+    let o := replace(words[0], { if flag { return words[0].len(); } x });
+    o.len() + words[0].len() * 10
+}
+fn main() -> u32 { grow(false) + grow(true) + kept(true) * 1000 + kept(false) * 100000 }

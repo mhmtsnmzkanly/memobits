@@ -1,0 +1,8 @@
+
+        fn main() -> i32 {
+            let text := "xy".concat("!");
+            let tuple := ((40, true), text, 0 as u32);
+            let ((number, enabled), _, _) := tuple;
+            if enabled { number + 2 } else { 0 }
+        }
+        

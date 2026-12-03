@@ -1,0 +1,18 @@
+
+        fn into_len(value: string) -> u32 { value.len() }
+        fn check(early: bool) -> bool {
+            let text := "é".concat("😀");
+            let result: string ! Error = Ok(text);
+            match result {
+                Ok(value) => {
+                    if early { return value.len() == 6; }
+                    let scalar := match value.scalar_at(2) {
+                        Some(code) => code == 128_512, None => false
+                    };
+                    scalar && into_len(value) == 6
+                },
+                Err(_) => false
+            }
+        }
+        fn main() -> bool ! Error { Ok(check(false) && check(true)) }
+    

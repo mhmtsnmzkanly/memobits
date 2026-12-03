@@ -1,0 +1,1 @@
+use core::ops::BitXor; type Point { value: u32 } extend Point of BitXor { type Rhs = Point; type Output = Point; fn bitxor(self, rhs: Point) -> Point { Point { value: self.value ^ rhs.value } } } fn take(value: Point) {} fn main() -> u32 { let left := Point { value: 12 }; let right := Point { value: 10 }; let result := left ^ right; take(left); result.value }

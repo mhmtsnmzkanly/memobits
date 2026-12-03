@@ -1,0 +1,32 @@
+
+use limits::{LIMIT as CAP, NAME};
+const LOCAL: u8 = 7;
+const FLAG: bool = true;
+const GREETING: string = "hi";
+const star: char = '*';
+const count: u32 = 3;
+type Pick [ Known(i32), Other ]
+fn scalar(n: i32, s: string, b: u8) -> i32 {
+    let a := match n { CAP => 1, limits::LOW => 5, _ => 2 };
+    let w := match s { NAME => 10, GREETING => 30, _ => 20 };
+    let c := match FLAG { FLAG => 100, _ => 200 };
+    let d := match b { LOCAL => 1000, _ => 2000 };
+    a + w + c + d
+}
+fn nested(o: i32?, t: (char, string)) -> i32 {
+    let a := match o { Some(CAP) => 1, Some(limits::LOW) | None => 2, Some(_) => 3 };
+    let b := match t { (star, GREETING) => 10, (star, _) => 20, _ => 30 };
+    a + b
+}
+fn shadow(CAP: i32) -> i32 {
+    match CAP { 5 => 1, _ => 2 }
+}
+fn picked(p: Pick) -> i32 {
+    match p { Pick::Known(CAP) => 1, Pick::Known(_) => 2, Pick::Other => 3 }
+}
+fn main() -> i32 {
+    let arr := [7; count];
+    let total := scalar(5, "bob", 7) + scalar(0, "hi", 1) + scalar(-3, "x", 1);
+    let n := nested(Some(5), ('*', "hi")) + nested(None, ('*', "zz")) + nested(Some(1), ('q', "hi"));
+    total + n + shadow(5) + picked(Pick::Known(5)) + picked(Pick::Other) + arr[2] as i32
+}

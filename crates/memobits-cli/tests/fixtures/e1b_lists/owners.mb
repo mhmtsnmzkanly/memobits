@@ -1,0 +1,55 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+type Tok [ Word(string), Num(u32) ]
+fn size_of(s: borrow string) -> u32 { s.len() }
+fn label_len(l: borrow Label) -> u32 { l.text.len() + l.n }
+fn total_len(items: borrow List<string>) -> u32 {
+    var t: u32 = 0;
+    loop w in items { t += w.len(); }
+    t + items[0].len() + items.len()
+}
+fn add(items: share List<string>, s: string) { items.push(s); }
+fn take(items: List<string>) -> u32 { items.len() + items[1].len() }
+fn make() -> List<string> {
+    let a := "pp".concat("q");
+    let items: List<string> = [a, "z"];
+    items
+}
+fn early(flag: bool) -> u32 {
+    let a := "pp".concat("q");
+    var items: List<string> = [a];
+    items.push("k");
+    if flag { return 1; }
+    items.clear();
+    items.push("m");
+    items.len()
+}
+fn main() -> u32 {
+    var words: List<string> = make();
+    let wx := "wxyz".concat("");
+    add(words.share(), wx);
+    let r1 := total_len(words.borrow()) + size_of(words[2].borrow());
+    let r2 := take(words);
+    let r3 := early(true) + early(false);
+    let abcd := "abcd".concat("");
+    let toks: List<Tok> = [Tok::Word(abcd), Tok::Num(5)];
+    let r4 := match toks[0] { Tok::Word(x) => x.len(), Tok::Num(n) => n }
+        + match toks[1] { Tok::Word(x) => x.len(), Tok::Num(n) => n };
+    var ls: List<Label> = [];
+    let ab := "ab".concat("");
+    ls.push(Label { text: ab, n: 1 });
+    let hello := "hello".concat("");
+    ls.push(Label { text: hello, n: 2 });
+    let r5 := ls[1].text.len() + label_len(ls[0].borrow());
+    var total: u32 = 0;
+    loop l in ls { total += l.text.len() + l.n; }
+    let popped := ls.pop();
+    let r6: u32 = match popped { Some(l) => l.text.len() + l.n, None => 0 };
+    let again := ls.pop();
+    let r7: u32 = match again { Some(l) => l.n, None => 100 };
+    let none := ls.pop();
+    let r8: u32 = match none { Some(l) => l.n, None => 1000 };
+    let rows: List<array<u32, 2>> = [[1, 2], [3, 4]];
+    let r9 := rows[1][0] + rows[0][1];
+    r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + total + r9
+}

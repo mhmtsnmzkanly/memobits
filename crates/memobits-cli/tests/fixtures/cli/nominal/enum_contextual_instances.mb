@@ -1,0 +1,21 @@
+
+        type Maybe<T> [None, Some(T)]
+        fn main() -> i32 {
+            let signed: Maybe<i32> = Maybe::Some(40);
+            let absent: Maybe<u32> = Maybe::None;
+            let unsigned: Maybe<u32> = Maybe::Some(2);
+            let first := match signed {
+                Maybe::Some(value) => value,
+                Maybe::None => 0,
+            };
+            let second := match absent {
+                Maybe::Some(value) => value as i32,
+                Maybe::None => 0,
+            };
+            let third := match unsigned {
+                Maybe::Some(value) => value as i32,
+                Maybe::None => 0,
+            };
+            first + second + third
+        }
+    

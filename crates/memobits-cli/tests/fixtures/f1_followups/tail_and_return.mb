@@ -1,0 +1,11 @@
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn tail() -> string { g() }
+fn early(c: bool) -> string { if c { return g(); } let local := g(); local }
+fn deep() -> string { tail() }
+fn main() -> i32 {
+    let a := tail();
+    let b := early(true);
+    let c := early(false);
+    let d := deep();
+    (a.len() + b.len() + c.len() + d.len()) as i32
+}

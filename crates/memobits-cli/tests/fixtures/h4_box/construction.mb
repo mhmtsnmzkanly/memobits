@@ -1,0 +1,16 @@
+use alloc::Box;
+type P { x: i32, y: i32 }
+type Q { p: Box<P>, name: string }
+fn make() -> Box<P> => Box(P { x: 1, y: 2 })
+fn main() -> i32 {
+    var b := Box(P { x: 40, y: 2 });
+    b.x = 30;
+    b.y += 5;
+    let m := make();
+    let p := unbox(b);
+    let q := Q { p: Box(P { x: 3, y: 4 }), name: "hi" };
+    let r := q.p.x + q.p.y;
+    let n := Box(5);
+    let k := unbox(n);
+    p.x + p.y + m.x + r + k
+}

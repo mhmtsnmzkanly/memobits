@@ -1,0 +1,8 @@
+use alloc::Box;
+use alloc::List;
+type A { b: Box<A>?, kids: List<Box<A>>, n: i32 }
+fn main() -> i32 {
+    let leaf := A { b: None, kids: [], n: 1 };
+    let top := A { b: Some(Box(leaf)), kids: [], n: 2 };
+    top.n
+}

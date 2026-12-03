@@ -1,0 +1,10 @@
+use alloc::List;
+fn each(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
+fn main() -> i32 {
+    var l: List<i32> = [];
+    var s := "a".concat("");
+    var t := 0;
+    each(fn(i) { l.push(i); s.push_str("b"); t = i + 1; }, 3);
+    each(fn(i) { l.clear(); }, 1);
+    (l.len() as i32) + (s.len() as i32) + t
+}

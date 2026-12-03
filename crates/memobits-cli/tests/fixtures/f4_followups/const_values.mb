@@ -1,0 +1,33 @@
+type Grid<T, const W: u32, const H: u32> { cells: array<T, 4> } extend {
+    fn area(borrow self) -> u32 { W * H }
+    fn wide(borrow self) -> u64 { W as u64 + 100 }
+    fn label(borrow self) -> u32 { let s := "{W}x{H}"; s.len() }
+}
+fn take(x: u32) -> u32 { x + 1 }
+fn sum<const N: u32>(a: borrow array<u32, N>) -> u32 {
+    var s: u32 = 0;
+    loop i in 0..N { s += a[i]; }
+    loop i in 0..=N { s += 1; }
+    s
+}
+fn fill<const N: u32>(x: u32) -> array<u32, N> { [x; N] }
+fn shape<const N: u32>(a: borrow array<u32, N>) -> u32 {
+    let narrow: u8 = N as u8;
+    let signed: i64 = N as i64;
+    let real: f64 = N as f64;
+    let big: bool = N > 2 && N != 7 && N >= 3 && N <= 9;
+    let sq := N * N - 1;
+    let f := fn(x: u32) -> u32 => x + N;
+    let text := "N={N}";
+    take(N) + sq + (if big { 100 } else { 0 }) + narrow as u32 + signed as u32 + real as u32 + f(1) + text.len()
+}
+fn main() -> u32 {
+    let a: array<u32, 3> = [1, 2, 3];
+    let b: array<u32, 5> = [1, 1, 1, 1, 1];
+    let c: array<u32, 3> = [0, 0, 0];
+    let d: array<u32, 5> = [0, 0, 0, 0, 0];
+    let g := Grid<u32, 2, 3> { cells: [1, 2, 3, 4] };
+    let e: array<u32, 4> = fill(9);
+    sum(a.borrow()) * 1000000 + sum(b.borrow()) * 10000 + shape(c.borrow()) * 100 + shape(d.borrow())
+        + g.area() + g.wide() as u32 + g.label() + e[3]
+}

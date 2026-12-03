@@ -1,0 +1,6 @@
+
+        fn main() -> u32 {
+            let result: string ! Error = Ok("é");
+            match result.borrow() { Ok(text) => text.len(), Err(_) => 0 }
+        }
+    

@@ -1,0 +1,66 @@
+use alloc::List;
+fn fill(outer: share List<List<u32>>, n: u32) {
+    var i: u32 = 0;
+    loop {
+        if i == n { break; }
+        var inner: List<u32> = [];
+        inner.push(i);
+        inner.push(i + 1);
+        outer.push(inner);
+        i += 1;
+    }
+}
+fn total(outer: borrow List<List<u32>>) -> u32 {
+    var t: u32 = 0;
+    loop row in outer {
+        t += row.len();
+        t += row[0];
+    }
+    t
+}
+fn row_sum(row: borrow List<u32>) -> u32 { row.len() + row[0] }
+fn grow(row: share List<u32>) { row.push(8); }
+fn make(n: u32) -> List<List<u32>> {
+    var outer: List<List<u32>> = [];
+    fill(outer.share(), n);
+    outer
+}
+fn words() -> u32 {
+    var w: List<List<string>> = [];
+    var a: List<string> = [];
+    let xyz := "x".concat("yz");
+    a.push(xyz);
+    w.push(a);
+    w[0].push("q");
+    var b: List<string> = [];
+    b.push("hello");
+    w.push(b);
+    w[0].len() + w[1][0].len() + w[0][0].len()
+}
+fn main() -> u32 {
+    var outer := make(10);
+    var r: u32 = total(outer.borrow());
+    outer[3].push(100);
+    r += outer[3][2];
+    match outer.pop() {
+        Some(last) => { r += last.len(); }
+        None => {}
+    }
+    r += outer.len();
+    outer[0] = [5, 6, 7];
+    r += outer[0].len();
+    var extra: List<u32> = [1];
+    let old := replace(outer[1], extra);
+    r += old.len();
+    outer[2].clear();
+    r += outer[2].len();
+    r += words();
+    grow(outer[4].share());
+    r += row_sum(outer[4].borrow()) + outer[4][2];
+    match outer[4].get(2) { Some(v) => { r += v; } None => {} }
+    if outer[4].contains(5) { r += 1; }
+    outer[5][1] = 50;
+    r += outer[5][1];
+    outer.clear();
+    r + outer.len()
+}

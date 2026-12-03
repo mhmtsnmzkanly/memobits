@@ -1,45 +1,12 @@
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+use common::Fixture;
+use std::fs;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-host-capability-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        fs::create_dir(path.join("src")).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, bytes: &[u8]) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, bytes).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn fixture() -> Fixture {
+    let f = Fixture::new("memobits-host-capability");
+    fs::create_dir(f.0.join("src")).unwrap();
+    f
 }
 
 fn wasm_section(module: &mut Vec<u8>, id: u8, payload: &[u8]) {
@@ -88,7 +55,7 @@ const HOST_MANIFEST: &str = "[package]\nname='host-guest'\nentry='main::main'\n[
 
 #[test]
 fn cli_profile_links_one_typed_capability_for_wasm_guests() {
-    let fixture = Fixture::new();
+    let fixture = fixture();
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write("guest.wasm", &guest_module_with_console_write());
 
@@ -100,7 +67,7 @@ fn cli_profile_links_one_typed_capability_for_wasm_guests() {
 
 #[test]
 fn source_extern_declaration_calls_typed_import_in_run_build_and_artifact_run() {
-    let fixture = Fixture::new();
+    let fixture = fixture();
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
@@ -120,7 +87,7 @@ fn source_extern_declaration_calls_typed_import_in_run_build_and_artifact_run() 
 
 #[test]
 fn source_extern_must_match_manifest_profile_and_signature() {
-    let fixture = Fixture::new();
+    let fixture = fixture();
     fixture.write(
         "project.toml",
         b"[package]\nname='host-mismatch'\nentry='main::main'\n",
@@ -148,7 +115,7 @@ fn source_extern_must_match_manifest_profile_and_signature() {
 
 #[test]
 fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
-    let fixture = Fixture::new();
+    let fixture = fixture();
     fixture.write(
         "project.toml",
         b"[package]\nname='no-host'\nentry='main::main'\n",
@@ -169,4 +136,18 @@ fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
     assert!(!mismatch.status.success());
     assert!(mismatch.stdout.is_empty());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("RE002"));
+}
+
+#[test]
+fn guest_output_survives_a_later_runtime_trap_without_a_result_report() {
+    let fixture = fixture();
+    fixture.write("project.toml", HOST_MANIFEST.as_bytes());
+    // Call the host, then trap with unreachable instead of returning a value.
+    let guest = guest_module(0, &[0x00, 0x41, 0x2a, 0x10, 0x00, 0x00, 0x0b]);
+    fixture.write("trap.wasm", &guest);
+
+    let output = fixture.run(&["run", "trap.wasm", "--project", "project.toml"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"Host i32: 42\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("RE007"));
 }

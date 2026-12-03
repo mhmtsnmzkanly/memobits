@@ -1,0 +1,30 @@
+use alloc::Box;
+type Cell [Nil, Cons(i32, Box<Cell>)]
+fn build(n: i32) -> Cell {
+    if n == 0 { Cell::Nil } else { Cell::Cons(n, Box(build(n - 1))) }
+}
+fn len(c: borrow Cell) -> i32 {
+    match c {
+        Nil => 0,
+        Cons(_, rest) => 1 + len(rest.borrow()),
+    }
+}
+fn total(c: Cell) -> i32 {
+    match c {
+        Nil => 0,
+        Cons(v, rest) => v + total(unbox(rest)),
+    }
+}
+fn consume(b: Box<Cell>) -> i32 {
+    match b {
+        Nil => 0,
+        Cons(v, rest) => v + total(unbox(rest)),
+    }
+}
+fn main() -> i32 {
+    let c := build(200);
+    let n := len(c.borrow());
+    let t := total(c);
+    let owned := Box(build(10));
+    n * 1000 + t + consume(owned)
+}

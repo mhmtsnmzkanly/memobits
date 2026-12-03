@@ -1,0 +1,39 @@
+fn step(trace: share u32, digit: u32) -> u32 {
+    trace = trace * 10 + digit;
+    digit
+}
+fn bound(trace: share u32, digit: u32, value: u8) -> u8 {
+    trace = trace * 10 + digit;
+    value
+}
+fn main() -> u32 {
+    var trace: u32 = 0;
+    var runs: u32 = 0;
+    loop i in bound(trace.share(), 1, 2)..bound(trace.share(), 2, 6) {
+        runs += 1;
+        trace = trace * 10 + 9;
+    }
+    assert(runs == 4);
+    assert(trace == 129999);
+    var second: u32 = 0;
+    loop i in bound(second.share(), 3, 250)..=bound(second.share(), 4, 255) {
+        runs += 1;
+        second = second * 10 + 9;
+    }
+    assert(runs == 10);
+    // Bounds are not re-read: changing the bound variable inside the body
+    // does not change the iteration count.
+    var limit: u32 = 3;
+    var inner: u32 = 0;
+    loop i in 0..limit { limit = 100; inner += 1; }
+    assert(inner == 3);
+    var start: u32 = 0;
+    var seen: u32 = 0;
+    loop i in start..=2 { start = 50; seen += i; }
+    assert(seen == 3);
+    // Evaluated before the first iteration, even when empty.
+    var calls: u32 = 0;
+    loop i in step(calls.share(), 7)..step(calls.share(), 3) { assert(false); }
+    assert(calls == 73);
+    trace
+}

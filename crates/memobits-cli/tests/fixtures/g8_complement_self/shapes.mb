@@ -1,0 +1,10 @@
+pub type Cell { pub value: i32 }
+pub type Tag [A, B]
+pub extend Cell {
+    pub fn bump(self) -> Self { Self { value: self.value + 1 } }
+}
+pub extend Tag {
+    pub fn other(self) -> Self {
+        match self { Self::A => Self::B, Self::B => Self::A }
+    }
+}

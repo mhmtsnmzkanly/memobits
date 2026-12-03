@@ -1,0 +1,87 @@
+use alloc::Box;
+use alloc::List;
+type Label { text: string, n: u32 }
+type Tok [ Word(string), Num(u32) ]
+type Tree [ Leaf(u32), Node(Box<Tree>, Box<Tree>) ]
+fn hs(a: string) -> string { let r := a.concat("!"); r }
+fn add_const(k: u32) -> fn(u32) -> u32 { fn(x: u32) -> u32 => x + k }
+fn counter(start: u32) -> var fn() -> u32 {
+    var c := start;
+    fn() -> u32 { c += 1; c }
+}
+fn weight(t: borrow Tree) -> u32 {
+    match t {
+        Tree::Leaf(n) => n,
+        Tree::Node(l, r) => weight(l.borrow()) + weight(r.borrow()),
+    }
+}
+fn pair(a: string, n: u32) -> (string, u32) { (a, n) }
+fn set_label(l: share Label, v: Label) -> u32 { l = v; l.n + l.text.len() }
+fn set_list(l: share List<string>, v: List<string>) -> u32 { l = v; l.len() }
+fn main() -> u32 {
+    // struct with a String: "bb!" (3) + n 2
+    let a := hs("a");
+    var l := Label { text: a, n: 1 };
+    let b := hs("bb");
+    l = Label { text: b, n: 2 };
+    // anonymous record
+    let r1 := hs("r");
+    var rec := { name: r1, id: 7 };
+    let r2 := hs("rrr");
+    rec = { name: r2, id: 9 };
+    // tuple "zzzz!" (5) + 3
+    let t1 := hs("x");
+    var tp := pair(t1, 1);
+    let t2 := hs("zzzz");
+    tp = pair(t2, 3);
+    // enum payload: Word -> Num(4), then back to Word("w!")
+    let e1 := hs("word");
+    var tok := Tok::Word(e1);
+    tok = Tok::Num(4);
+    let n1 := match tok { Tok::Word(s) => s.len(), Tok::Num(n) => n };
+    let e2 := hs("w");
+    tok = Tok::Word(e2);
+    let n2 := match tok { Tok::Word(s) => s.len(), Tok::Num(n) => n };
+    // boxed recursive enum
+    var tree: Tree = Tree::Leaf(1);
+    tree = Tree::Node(Box(Tree::Leaf(2)), Box(Tree::Leaf(3)));
+    // array of strings
+    let s1 := hs("a");
+    let s2 := hs("b");
+    var arr: array<string, 2> = [s1, s2];
+    let s3 := hs("cc");
+    let s4 := hs("ddd");
+    arr = [s3, s4];
+    // list of strings
+    let q1 := hs("q");
+    var ls: List<string> = [q1];
+    let q2 := hs("x");
+    let q3 := hs("y");
+    ls = [q2, q3];
+    // Box<u32> and List<u32>
+    var bx: Box<u32> = Box(5);
+    bx = Box(6);
+    var nums: List<u32> = [1, 2];
+    nums = [3, 4, 5];
+    // function values: plain, capturing, var fn
+    var f: fn(u32) -> u32 = add_const(1);
+    f = add_const(10);
+    var c := counter(100);
+    c = counter(200);
+    // share parameters
+    let m0 := hs("m");
+    var m := Label { text: m0, n: 1 };
+    let m1 := hs("zz");
+    let via_label := set_label(m.share(), Label { text: m1, n: 40 });
+    let w0 := hs("w");
+    var words: List<string> = [w0];
+    let w1 := hs("u");
+    let w2 := hs("v");
+    let w3 := hs("t");
+    let repl: List<string> = [w1, w2, w3];
+    let via_list := set_list(words.share(), repl);
+    l.text.len() + l.n + rec.name.len() + tp.0.len() + tp.1 + n1 + n2
+        + weight(tree.borrow()) + arr[0].len() + arr[1].len() + ls.len() + ls[1].len()
+        + unbox(bx) + nums.len() + f(1) + c() + via_label
+        + via_list
+}

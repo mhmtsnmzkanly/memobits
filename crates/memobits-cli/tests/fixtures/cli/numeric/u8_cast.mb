@@ -1,0 +1,9 @@
+
+        fn main() -> u32 ! Error {
+            let bytes: array<u8, 4> = [0, 127, 128, 255];
+            let value := bytes[0] as u32 + bytes[1].to_u32()
+                + bytes[2] as u32 + bytes[3].to_u32();
+            let precedence := bytes[2] as u32 * 2 + 1;
+            Ok(value + precedence - 257)
+        }
+        

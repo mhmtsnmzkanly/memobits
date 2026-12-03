@@ -1,0 +1,7 @@
+fn inc(x: i32) -> i32 { x + 1 }
+fn use_twice(f: borrow fn(i32) -> i32) -> i32 { f(1) + f(2) + f(3) }
+fn main() -> i32 {
+    let f := inc;
+    let g := inc;
+    use_twice(f) + use_twice(g) + f(0) + use_twice(inc) + use_twice(inc)
+}

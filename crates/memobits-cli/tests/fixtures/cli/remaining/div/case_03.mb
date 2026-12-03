@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::Quotient; pub fn marker() {} pub extend Left of core::ops::Div { type Rhs = Right; type Output = Quotient; fn div(self, rhs: Right) -> Quotient { Quotient { value: 42 } } }

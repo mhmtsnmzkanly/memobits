@@ -2,48 +2,11 @@
 //! enums, tuples and arrays as elements; non-empty list literals; `items[i]`
 //! element places; `pop`/`clear`/growth cleanup; `loop` lending; capped-memory
 //! stress and the rejected neighbours.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-e1b-lists-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -178,47 +141,11 @@ fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
 
 #[test]
 fn primitive_lists_of_every_width_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-primitives",
-        r#"use alloc::List;
-fn sum_borrowed(items: borrow List<u16>) -> u32 {
-    var total: u32 = 0;
-    loop x in items { total += x as u32; }
-    total + items[0] as u32
-}
-fn main() -> u32 {
-    var a: List<u8> = [1, 2, 3];
-    var b: List<u16> = [10, 20];
-    var c: List<u64> = [5_000_000_000];
-    var d: List<i8> = [-1, 2];
-    var e: List<i64> = [];
-    var g: List<f64> = [1.5, 2.5];
-    var h: List<bool> = [true, false];
-    var k: List<char> = ['a'];
-    a.push(4);
-    b.push(30);
-    c.push(7);
-    d.push(-3);
-    e.push(-9);
-    h.push(true);
-    k.push('z');
-    let i: u32 = 1;
-    b[i] = 21;
-    a[0] += 9;
-    let r1: u32 = a[0] as u32 + a[3] as u32 + sum_borrowed(b.borrow());
-    let r2: u32 = if c[0] == 5_000_000_000 && d[2] == -3 && e[0] == -9 { 100 } else { 0 };
-    let r3: u32 = if h[0] && !h[1] && h[2] && k[1] == 'z' { 1000 } else { 0 };
-    let r4: u32 = (g[0] + g[1]) as u32;
-    let got: u8 = match a.get(1) { Some(v) => v, None => 0 };
-    let last: i64 = match e.pop() { Some(v) => v, None => 0 };
-    let gone: u32 = match e.pop() { Some(_) => 1, None => 0 };
-    let found: u32 = if a.contains(3) { 10000 } else { 0 };
-    let at: u32 = match a.index_of(4) { Some(p) => p, None => 99 };
-    r1 + r2 + r3 + r4 + got as u32 + (last + 9) as u32 + gone + found + at
-}
-"#,
+        include_str!("fixtures/e1b_lists/primitives.mb"),
     );
     // r1 = 10 + 4 + (10 + 21 + 30 + 10) = 85, r2 = 100, r3 = 1000, r4 = 4,
     // got = 2, last + 9 = 0, gone = 0, found = 10000, at = 3.
@@ -232,66 +159,11 @@ fn main() -> u32 {
 
 #[test]
 fn owner_element_lists_work_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-owners",
-        r#"use alloc::List;
-type Label { text: string, n: u32 }
-type Tok [ Word(string), Num(u32) ]
-fn size_of(s: borrow string) -> u32 { s.len() }
-fn label_len(l: borrow Label) -> u32 { l.text.len() + l.n }
-fn total_len(items: borrow List<string>) -> u32 {
-    var t: u32 = 0;
-    loop w in items { t += w.len(); }
-    t + items[0].len() + items.len()
-}
-fn add(items: share List<string>, s: string) { items.push(s); }
-fn take(items: List<string>) -> u32 { items.len() + items[1].len() }
-fn make() -> List<string> {
-    let a := "pp".concat("q");
-    let items: List<string> = [a, "z"];
-    items
-}
-fn early(flag: bool) -> u32 {
-    let a := "pp".concat("q");
-    var items: List<string> = [a];
-    items.push("k");
-    if flag { return 1; }
-    items.clear();
-    items.push("m");
-    items.len()
-}
-fn main() -> u32 {
-    var words: List<string> = make();
-    let wx := "wxyz".concat("");
-    add(words.share(), wx);
-    let r1 := total_len(words.borrow()) + size_of(words[2].borrow());
-    let r2 := take(words);
-    let r3 := early(true) + early(false);
-    let abcd := "abcd".concat("");
-    let toks: List<Tok> = [Tok::Word(abcd), Tok::Num(5)];
-    let r4 := match toks[0] { Tok::Word(x) => x.len(), Tok::Num(n) => n }
-        + match toks[1] { Tok::Word(x) => x.len(), Tok::Num(n) => n };
-    var ls: List<Label> = [];
-    let ab := "ab".concat("");
-    ls.push(Label { text: ab, n: 1 });
-    let hello := "hello".concat("");
-    ls.push(Label { text: hello, n: 2 });
-    let r5 := ls[1].text.len() + label_len(ls[0].borrow());
-    var total: u32 = 0;
-    loop l in ls { total += l.text.len() + l.n; }
-    let popped := ls.pop();
-    let r6: u32 = match popped { Some(l) => l.text.len() + l.n, None => 0 };
-    let again := ls.pop();
-    let r7: u32 = match again { Some(l) => l.n, None => 100 };
-    let none := ls.pop();
-    let r8: u32 = match none { Some(l) => l.n, None => 1000 };
-    let rows: List<array<u32, 2>> = [[1, 2], [3, 4]];
-    let r9 := rows[1][0] + rows[0][1];
-    r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + total + r9
-}
-"#,
+        include_str!("fixtures/e1b_lists/owners.mb"),
     );
     // words = [ppq, z, wxyz]: total_len = 8 + 3 + 3, plus size_of(words[2]) = 4
     // gives r1 = 18; r2 = 3 + 1 = 4; r3 = 1 + 1 = 2; r4 = 4 + 5 = 9; r5 = 5 + 3 = 8;
@@ -309,7 +181,7 @@ fn string_lists_release_on_normal_and_early_returns_under_a_memory_cap() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 512;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-lists-stress",
@@ -470,7 +342,7 @@ fn main() -> u32 {{
 
 #[test]
 fn element_places_and_lists_reject_unsafe_forms() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(&f, "e1b-negatives", "fn main() -> u32 { 0 }");
     let items = "use alloc::List;\n";
     // Moving an element out of a live list is a partial move.
@@ -558,11 +430,11 @@ fn element_places_and_lists_reject_unsafe_forms() {
 
 #[test]
 fn list_index_out_of_bounds_traps_in_source_and_wasm() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     project(
         &f,
         "e1b-trap",
-        "use alloc::List;\nfn main() -> u32 {\n    var items: List<string> = [\"abc\"];\n    items.push(\"d\");\n    let i: u32 = 2;\n    items[i].len()\n}\n",
+        include_str!("fixtures/e1b_lists/bounds_trap.mb"),
     );
     let source = f.run(&["run"]);
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
@@ -572,7 +444,7 @@ fn list_index_out_of_bounds_traps_in_source_and_wasm() {
     // An empty list traps on any index, including after pop.
     f.write(
         "src/main.mb",
-        "use alloc::List;\nfn main() -> u32 {\n    var items: List<u32> = [1];\n    let p := items.pop();\n    items[0]\n}\n",
+        include_str!("fixtures/e1b_lists/pop_empty_trap.mb"),
     );
     let source = f.run(&["run"]);
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
@@ -580,14 +452,14 @@ fn list_index_out_of_bounds_traps_in_source_and_wasm() {
 
 #[test]
 fn string_lists_need_the_alloc_layer() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-e1b-lists");
     f.write(
         "project.toml",
         "[package]\nname='e1b-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n",
     );
     f.write(
         "src/main.mb",
-        "use alloc::List;\nfn main() -> u32 {\n    let items: List<string> = [\"a\"];\n    items.len()\n}\n",
+        include_str!("fixtures/e1b_lists/allocation_disabled.mb"),
     );
     let check = f.run(&["check"]);
     assert!(!check.status.success());

@@ -1,0 +1,1 @@
+fn put(a: borrow array<i32, 2>) { a[0] = 1; } fn main() -> i32 { 0 }

@@ -1,0 +1,37 @@
+use alloc::List;
+type Label { text: string }
+type Pair { name: string, n: i32 }
+type E [ Many(List<i32>), Named(Pair), Nothing ]
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn gl() -> Label { Label { text: g() } }
+fn ml(n: i32) -> List<i32> {
+    var l: List<i32> = [];
+    var i := 0;
+    loop { if i == n { break; } l.push(i); i += 1; }
+    l
+}
+fn a1() -> (Label?) ! Error { Ok(Some(gl())) }
+fn a2() -> List<i32> ! Error { Ok(ml(3)) }
+fn a3() -> Label ! Error { Ok(Label { text: g() }) }
+fn a4() -> List<i32>? { Some(ml(5)) }
+fn a5(k: i32) -> E {
+    if k == 0 { E::Many(ml(7)) } else if k == 1 { E::Named(Pair { name: g(), n: 9 }) } else { E::Nothing }
+}
+fn a6(c: bool) -> Label ! Error { if c { Ok(gl()) } else { Err(Error { code: 5 }) } }
+fn a7() -> Pair? { Some(Pair { name: g(), n: 2 }) }
+fn a8() -> (List<i32>?) ! Error { Ok(Some(ml(2))) }
+fn main() -> i32 {
+    var t := 0;
+    t += match a1() { Ok(Some(l)) => l.text.len() as i32, Ok(None) => 100, Err(_) => 101 };
+    t += match a2() { Ok(l) => l.len() as i32, Err(_) => 100 };
+    t += match a3() { Ok(l) => l.text.len() as i32, Err(_) => 100 };
+    t += match a4() { Some(l) => l.len() as i32, None => 100 };
+    t += match a5(0) { E::Many(l) => l.len() as i32, E::Named(p) => 100, E::Nothing => 101 };
+    t += match a5(1) { E::Many(l) => 100, E::Named(p) => p.name.len() as i32 + p.n, E::Nothing => 101 };
+    t += match a5(2) { E::Many(l) => 100, E::Named(p) => 101, E::Nothing => 0 };
+    t += match a6(true) { Ok(l) => l.text.len() as i32, Err(e) => 100 };
+    t += match a6(false) { Ok(l) => 100, Err(e) => e.code as i32 };
+    t += match a7() { Some(p) => p.name.len() as i32 + p.n, None => 100 };
+    t += match a8() { Ok(Some(l)) => l.len() as i32, Ok(None) => 100, Err(_) => 101 };
+    t
+}

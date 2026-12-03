@@ -1,0 +1,1 @@
+type MyError: Error {} fn main() -> i32 ! MyError { Err(MyError { code: 1 }) }

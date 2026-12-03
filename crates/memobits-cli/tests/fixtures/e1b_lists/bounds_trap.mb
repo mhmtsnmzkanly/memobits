@@ -1,0 +1,7 @@
+use alloc::List;
+fn main() -> u32 {
+    var items: List<string> = ["abc"];
+    items.push("d");
+    let i: u32 = 2;
+    items[i].len()
+}

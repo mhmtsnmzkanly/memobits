@@ -1,0 +1,11 @@
+
+const GREETING: string = "hello";
+const SUFFIX: string = GREETING;
+const COUNT: u32 = 5;
+
+fn main() -> i32 {
+    // Interpolating only constants folds to a static literal, so it needs no
+    // allocator.
+    let s := "{GREETING}-{COUNT}";
+    if GREETING.len() == 5 && SUFFIX.len() == 5 && s.len() == 7 { 42 } else { 1 }
+}

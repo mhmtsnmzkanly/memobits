@@ -1,0 +1,28 @@
+
+        type TextState [ Texts((string, string), u32), Empty ]
+        fn package(pair: (string, string), count: u32) -> TextState {
+            TextState::Texts(pair, count)
+        }
+        fn consume(state: TextState) -> u32 {
+            match state {
+                TextState::Texts(pair, count) => {
+                    let (left, right) := pair;
+                    left.len() + right.len() + count
+                },
+                TextState::Empty => 0,
+            }
+        }
+        fn exit_early(state: TextState, flag: bool) -> u32 {
+            if flag { return 1; }
+            consume(state)
+        }
+        fn main() -> i32 {
+            let left := "ab".concat("");
+            let right := "cd".concat("");
+            let early := exit_early(package((left, right), 90 as u32), true);
+            let first := "ab".concat("");
+            let second := "cd".concat("");
+            let normal := package((first, second), 40 as u32);
+            early as i32 + consume(normal) as i32
+        }
+        

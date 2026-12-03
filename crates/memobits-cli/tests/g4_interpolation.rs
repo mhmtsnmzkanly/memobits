@@ -2,48 +2,11 @@
 //!
 //! Every runtime check runs from source and from the standalone Wasm
 //! artifact. Expected texts are produced by Rust's own formatting.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g4-interpolation-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -219,7 +182,7 @@ fn checks_program(extra: &str, checks: &[String]) -> String {
 }
 
 fn run_checks(extra: &str, checks: &[String]) {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(&f, "", &checks_program(extra, checks));
     run_source_and_wasm(&f, OK);
 }
@@ -365,18 +328,7 @@ fn placeholders_adjacent_empty_repeated_and_many() {
 
 #[test]
 fn identifiers_are_read_without_moving_or_changing_them() {
-    let extra = r#"
-type Pair { name: string, n: u32 }
-fn read(s: borrow string) -> u32 { s.len() }
-fn param_text(s: borrow string, n: u32) -> bool {
-    let t := "{s}:{n}";
-    t.len() == s.len() + 2 && at(t.borrow(), 0, 104)
-}
-fn share_text(s: share string) -> u32 {
-    let t := "<{s}>";
-    t.len()
-}
-"#;
+    let extra = include_str!("fixtures/g4_interpolation/identifier_helpers.mb");
     let checks = [
         // The source String is still usable, and moves afterwards.
         "let s := \"hello\"; let t := \"{s}\"; let u := \"{s}!\"; let moved := s; \
@@ -403,24 +355,7 @@ fn share_text(s: share string) -> u32 {
 
 #[test]
 fn interpolation_is_a_string_expression_in_every_value_position() {
-    let extra = r#"use alloc::List;
-type Pair { name: string, n: u32 }
-fn take(s: string, n: u32) -> u32 { s.len() + n }
-fn measure(s: borrow string) -> u32 { s.len() }
-fn from_tail(n: u32) -> string { "tail {n}" }
-fn from_return(n: u32) -> string { return "return {n}"; }
-fn from_branch(flag: bool, n: u32) -> string { if flag { "yes {n}" } else { "no {n}" } }
-fn from_match(o: u32?) -> string { match o { Some(x) => "some {x}", None => "none" } }
-fn try_it(o: u32?) -> u32 {
-    let n := try o else { return 99; };
-    "got {n}".len()
-}
-fn argument_order(flag: bool) -> u32 {
-    let n: u32 = 5;
-    // The later argument can leave the function after the first is built.
-    take("first {n}", if flag { return 1; } else { n })
-}
-"#;
+    let extra = include_str!("fixtures/g4_interpolation/value_position_helpers.mb");
     let checks = [
         // let, tail, return, branch and match values.
         expect("let n: u32 = 7;", "item {n}", "item 7"),
@@ -469,7 +404,7 @@ fn argument_order(flag: bool) -> u32 {
 
 #[test]
 fn interpolation_in_a_guest_test_function_runs_under_mb_test() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
         "",
@@ -491,7 +426,7 @@ fn interpolation_in_a_guest_test_function_runs_under_mb_test() {
 fn a_literal_without_placeholders_stays_a_static_literal() {
     // Brace escapes alone do not allocate: the program builds without the
     // alloc layer and without any allocator in the artifact.
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
         "alloc = false",
@@ -519,7 +454,7 @@ fn a_literal_without_placeholders_stays_a_static_literal() {
 
 #[test]
 fn interpolation_needs_the_alloc_layer() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
         "alloc = false",
@@ -537,7 +472,7 @@ fn interpolation_needs_the_alloc_layer() {
 
 #[test]
 fn brace_and_identifier_errors_are_lexical_diagnostics() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(&f, "", "fn main() {}\n");
     for (literal, message) in [
         ("{", "unterminated `{`"),
@@ -570,7 +505,11 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
     let out = f.run(&["check"]);
     let text = String::from_utf8_lossy(&out.stderr);
     let column = line.find("{n.len").unwrap() + 1;
-    assert!(text.contains(&format!("src/main.mb:1:{column}")), "{text}");
+    assert!(
+        text.replace('\\', "/")
+            .contains(&format!("src/main.mb:1:{column}")),
+        "{text}"
+    );
     assert!(
         text.contains("^^^^^^^\n") && !text.contains("^^^^^^^^"),
         "{text}"
@@ -579,7 +518,7 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
 
 #[test]
 fn unsupported_and_unknown_values_are_clear_diagnostics() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(&f, "", "fn main() {}\n");
     let prelude = "use alloc::List;\ntype P { x: i32 }\ntype E [ A, B ]\n";
     for (lets, name, message) in [
@@ -639,7 +578,7 @@ fn unsupported_and_unknown_values_are_clear_diagnostics() {
 
 #[test]
 fn reading_for_interpolation_respects_loans_and_moves() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(&f, "", "fn main() {}\n");
     // An exclusive share of a String or a primitive blocks the read.
     rejects(
@@ -790,7 +729,7 @@ fn main() -> u32 {{
 "#
     );
     let expected: u64 = (0..STRESS_ITERATIONS).map(stress_expected).sum();
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     f.write(
         "project.toml",
         "[package]\nname='g4-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
@@ -837,7 +776,7 @@ fn main() -> u32 {{
 fn allocation_failure_is_a_controlled_trap() {
     // Doubling a String until the one extra page is exhausted must trap with
     // the heap-allocation reason, never corrupt memory.
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
         "",

@@ -1,0 +1,36 @@
+use alloc::List;
+fn sum_borrowed(items: borrow List<u16>) -> u32 {
+    var total: u32 = 0;
+    loop x in items { total += x as u32; }
+    total + items[0] as u32
+}
+fn main() -> u32 {
+    var a: List<u8> = [1, 2, 3];
+    var b: List<u16> = [10, 20];
+    var c: List<u64> = [5_000_000_000];
+    var d: List<i8> = [-1, 2];
+    var e: List<i64> = [];
+    var g: List<f64> = [1.5, 2.5];
+    var h: List<bool> = [true, false];
+    var k: List<char> = ['a'];
+    a.push(4);
+    b.push(30);
+    c.push(7);
+    d.push(-3);
+    e.push(-9);
+    h.push(true);
+    k.push('z');
+    let i: u32 = 1;
+    b[i] = 21;
+    a[0] += 9;
+    let r1: u32 = a[0] as u32 + a[3] as u32 + sum_borrowed(b.borrow());
+    let r2: u32 = if c[0] == 5_000_000_000 && d[2] == -3 && e[0] == -9 { 100 } else { 0 };
+    let r3: u32 = if h[0] && !h[1] && h[2] && k[1] == 'z' { 1000 } else { 0 };
+    let r4: u32 = (g[0] + g[1]) as u32;
+    let got: u8 = match a.get(1) { Some(v) => v, None => 0 };
+    let last: i64 = match e.pop() { Some(v) => v, None => 0 };
+    let gone: u32 = match e.pop() { Some(_) => 1, None => 0 };
+    let found: u32 = if a.contains(3) { 10000 } else { 0 };
+    let at: u32 = match a.index_of(4) { Some(p) => p, None => 99 };
+    r1 + r2 + r3 + r4 + got as u32 + (last + 9) as u32 + gone + found + at
+}

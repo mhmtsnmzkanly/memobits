@@ -1,0 +1,1 @@
+pub type Lookalike [ Ok(i32), Err(Error) ] pub fn work() -> Lookalike { Lookalike::Ok(7) } fn main() {}

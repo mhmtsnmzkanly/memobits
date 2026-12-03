@@ -1,0 +1,1 @@
+fn main() -> u16 ! Error { Ok(65535) }

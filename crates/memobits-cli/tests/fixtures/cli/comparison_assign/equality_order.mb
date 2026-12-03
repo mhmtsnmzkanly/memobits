@@ -1,0 +1,1 @@
+use core::ops::PartialEq; type Key { value: u32 } extend Key of PartialEq { type Rhs = Key; fn eq(borrow self, rhs: Key) -> bool { self.value == rhs.value } } fn main() -> u32 { var order: u32 = 0; let equal := { order = 1; Key { value: 9 } } == { if order != 1 { return 0; } order = 12; Key { value: 9 } }; if order != 12 || !equal { return 0; } 42 }

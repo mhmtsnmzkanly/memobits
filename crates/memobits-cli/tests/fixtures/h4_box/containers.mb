@@ -1,0 +1,28 @@
+use alloc::Box;
+use alloc::List;
+type Node { val: i32, next: Box<Node>? }
+type Pair { a: Box<string>, b: Box<List<i32>> }
+fn total(n: borrow Node) -> i32 {
+    match n.next {
+        Some(rest) => n.val + total(rest.borrow()),
+        None => n.val,
+    }
+}
+fn pick(flag: bool) -> Box<i32> ! Error {
+    if flag { Ok(Box(8)) } else { Ok(Box(9)) }
+}
+fn main() -> i32 {
+    let third := Node { val: 3, next: None };
+    let second := Node { val: 2, next: Some(Box(third)) };
+    var first := Node { val: 1, next: Some(Box(second)) };
+    first.val = 10;
+    let t := total(first.borrow());
+    let boxes := [Box(1), Box(2)];
+    var list_of: List<Box<i32>> = [];
+    list_of.push(Box(5));
+    list_of.push(Box(6));
+    let tuple := (Box(11), 4);
+    let (left, right) := tuple;
+    let r := match pick(true) { Ok(b) => unbox(b), Err(_) => 0 };
+    t + list_of.len() as i32 + unbox(left) + right + r
+}

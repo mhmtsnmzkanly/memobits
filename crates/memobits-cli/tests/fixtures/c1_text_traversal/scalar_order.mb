@@ -1,0 +1,10 @@
+fn code(ch: char) -> u32 {
+if ch == 'a' { 1 } else if ch == 'é' { 2 } else if ch == '€' { 3 }
+else if ch == '😀' { 4 } else { 9 }
+}
+fn main() -> u32 {
+let text := "aé€😀é";
+var acc: u32 = 0;
+loop ch in text { acc = acc * 10 + code(ch); }
+acc
+}

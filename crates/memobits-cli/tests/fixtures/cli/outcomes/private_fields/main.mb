@@ -1,0 +1,3 @@
+use origin::make;
+         use origin::read;
+         fn main() -> u32 { read(make()) }

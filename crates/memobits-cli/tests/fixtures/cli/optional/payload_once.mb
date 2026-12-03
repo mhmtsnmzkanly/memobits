@@ -1,0 +1,12 @@
+
+        type Counter { calls: u32 }
+        fn payload(counter: share Counter) -> i32 {
+            counter.calls += 1;
+            40
+        }
+        fn main() -> i32 {
+            var counter := Counter { calls: 0 };
+            let value: i32? = Some(payload(counter.share()));
+            (match value { Some(number) => number, None => 0 }) + counter.calls as i32 + 1
+        }
+    

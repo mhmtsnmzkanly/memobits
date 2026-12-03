@@ -1,47 +1,9 @@
 //! D2 phase 2c slice 3: flat String-owning nominal structs as tuple elements
 //! and fixed-array elements. Ownership, release and rejected neighbours.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-owner-placement-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -167,57 +129,11 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
 
 #[test]
 fn flat_string_structs_work_as_tuple_and_array_elements() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     project(
         &f,
         "owner-placement",
-        r#"type Label { text: string, n: u32 }
-fn label_len(l: borrow Label) -> u32 { l.text.len() + l.n }
-fn row_len(row: borrow (Label, u32)) -> u32 { row.0.text.len() + row.0.n + row.1 }
-fn sum(labels: array<Label, 2>) -> u32 {
-    label_len(labels[0].borrow()) + label_len(labels[1].borrow())
-}
-fn early(labels: array<Label, 2>, flag: bool) -> u32 {
-    if flag { return 1; }
-    2
-}
-fn main() -> u32 {
-    let first_heap := "ab".concat("cd");
-    let first := Label { text: first_heap, n: 1 };
-    let second_heap := "xyz".concat("");
-    let second := Label { text: second_heap, n: 2 };
-    let pair := [first, second];
-    let borrowed := label_len(pair[0].borrow()) + label_len(pair[1].borrow());
-    let literal := Label { text: "lit", n: 0 };
-    let literal_row: (Label, u32) = (literal, 7);
-    let literal_len := row_len(literal_row.borrow());
-    let tuple_heap := "qr".concat("");
-    let tuple_label := Label { text: tuple_heap, n: 3 };
-    let heap_row: (Label, u32) = (tuple_label, 4);
-    let heap_len := row_len(heap_row.borrow());
-    let owned := sum(pair);
-    let moved_heap := "m".concat("m");
-    let moved := Label { text: moved_heap, n: 0 };
-    let other_heap := "o".concat("o");
-    let other := Label { text: other_heap, n: 0 };
-    let dropped := [moved, other];
-    let skipped := early(dropped, true);
-    let kept_heap := "k".concat("k");
-    let kept := Label { text: kept_heap, n: 0 };
-    let kept_other := Label { text: "z", n: 0 };
-    let consumed := early([kept, kept_other], false);
-    let inner_heap := "nn".concat("");
-    let inner := Label { text: inner_heap, n: 1 };
-    let inner_other_heap := "pp".concat("");
-    let inner_other := Label { text: inner_other_heap, n: 2 };
-    let left := [inner];
-    let right := [inner_other];
-    let grid := [left, right];
-    // Nested arrays of owners are built and released; reads stay one level deep.
-    let grid_total: u32 = 8;
-    borrowed + literal_len + heap_len + owned + skipped + consumed + grid_total
-}
-"#,
+        include_str!("fixtures/d2_owner_placement/owner_placement.mb"),
     );
     // 10 + 10 + 9 + 10 + 1 + 2 + 8
     run_source_and_wasm(
@@ -233,7 +149,7 @@ fn repeated_string_owner_elements_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
     let text = "x".repeat(TEXT_BYTES);
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     project(
         &f,
         "owner-placement-stress",
@@ -329,7 +245,7 @@ fn main() -> u32 {{
 
 #[test]
 fn string_owner_placements_keep_neighbouring_shapes_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-owner-placement");
     f.write(
         "project.toml",
         "[package]\nname='owner-placement-negatives'\nentry='main::main'\n",

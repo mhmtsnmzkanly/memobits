@@ -1,0 +1,12 @@
+fn code_at(items: array<string ! Error, 2>) -> u32 {
+    match items[1] { Ok(_) => 0, Err(error) => error.code }
+}
+fn count(items: borrow array<string ! Error, 2>) -> u32 { 2 }
+fn main() -> u32 {
+    let first: string ! Error = Ok("é");
+    let second: string ! Error = Err(Error { code: 9 });
+    let items := [first, second];
+    let counted := count(items.borrow());
+    let direct := match items[1] { Ok(_) => 0 as u32, Err(error) => error.code };
+    counted + direct + code_at(items)
+}

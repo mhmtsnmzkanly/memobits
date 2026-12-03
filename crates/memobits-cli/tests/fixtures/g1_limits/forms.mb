@@ -1,0 +1,104 @@
+use alloc::List;
+type Label { text: string, n: u32 }
+type Tok [ Word(string), Num(u32) ]
+fn take(s: string) -> u32 { s.len() }
+fn lit(c: bool) -> u32 {
+    let s := if c { "a" } else { "bcd" };
+    s.len()
+}
+fn chain(n: u32) -> u32 {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    let c := "c".concat("");
+    let o := if n == 0 { a } else if n == 1 { b } else { c };
+    o.len()
+}
+fn nested(x: bool, y: bool) -> u32 {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    let c := "c".concat("");
+    let o := if x { if y { a } else { b } } else { c };
+    o.len()
+}
+fn early(x: bool) -> u32 {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    let o := if x { return 100; } else { a };
+    let zz := "z".concat("");
+    let p := if x { b } else { if !x { return 200; } zz };
+    o.len() + p.len()
+}
+fn early2(x: bool) -> u32 {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    let o := if x { a } else { b };
+    if x { return 5; }
+    o.len()
+}
+fn word(t: Tok) -> string {
+    let z := "num".concat("!");
+    match t { Word(w) => w, Num(n) => z }
+}
+fn tail(c: bool) -> string {
+    let a := "abcd".concat("");
+    let b := "xyz".concat("");
+    if c { a } else { b }
+}
+fn ent(x: bool) -> Tok {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    if x { Word(a) } else { Word(b) }
+}
+fn tl(x: bool) -> Label {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    if x { Label { text: a, n: 1 } } else { Label { text: b, n: 2 } }
+}
+fn tl2(t: Tok) -> Label {
+    let z := "zz".concat("");
+    match t { Word(w) => Label { text: w, n: 1 }, Num(n) => Label { text: z, n: n } }
+}
+fn tup(x: bool) -> (string, u32) {
+    let a := "aa".concat("");
+    let b := "bbb".concat("");
+    if x { (a, 1) } else { (b, 2) }
+}
+fn lst(c: bool) -> List<u32> {
+    var a: List<u32> = [];
+    a.push(1);
+    var b: List<u32> = [];
+    b.push(2);
+    b.push(3);
+    if c { a } else { b }
+}
+fn arg(l: Label, k: u32) -> u32 { l.text.len() + k }
+fn tok_len(t: Tok) -> u32 { match t { Word(w) => w.len(), Num(n) => n } }
+fn main() -> u32 {
+    var r: u32 = lit(true) + lit(false) + chain(0) + chain(1) + chain(2);
+    r += nested(true, true) + nested(true, false) + nested(false, true);
+    r += early(true) + early(false) + early2(true) + early2(false);
+    let w := "hello".concat("");
+    r += take(word(Word(w))) + take(word(Num(1)));
+    r += take(tail(true)) + take(tail(false));
+    r += tok_len(ent(true)) + tok_len(ent(false));
+    let l1 := tl(true);
+    let l2 := tl2(Num(3));
+    r += l1.text.len() + l2.n;
+    let t := tup(false);
+    r += t.0.len() + t.1;
+    let a := "q".concat("qq");
+    let b := "r".concat("");
+    let c := r > 3;
+    r += arg(if c { Label { text: a, n: 1 } } else { Label { text: b, n: 2 } }, 1);
+    let x := "p".concat("q");
+    let y := "r".concat("st");
+    r += take(if c { x } else { y });
+    var s := "s".concat("");
+    let k := "k".concat("kkk");
+    let z := "z".concat("");
+    s = if c { k } else { z };
+    r += s.len();
+    let q := lst(false);
+    r += q.len();
+    r
+}

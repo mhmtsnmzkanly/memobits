@@ -1,0 +1,23 @@
+
+        fn make() -> string {
+            let result := "a".concat("😀");
+            result
+        }
+        fn inspect(first: borrow string, second: borrow string, order: i32) -> bool {
+            first.len() == 3 && second.len() == 5 && order == 2
+        }
+        fn early() -> bool {
+            let unused := "unused";
+            inspect(make().borrow(), { return true; unused.borrow() }, 0)
+        }
+        fn main() -> bool ! Error {
+            var order := 0;
+            let read := inspect("é".concat({ order = 1; "!" }).borrow(),
+                make().borrow(), {
+                    if order != 1 { return Ok(false); }
+                    order = 2;
+                    order
+                });
+            Ok(read && early())
+        }
+        

@@ -1,0 +1,1 @@
+use self::main::Left; use self::main::Right; use self::main::Output; pub fn marker() {} pub extend Left of core::ops::BitOr { type Rhs = Right; type Output = Output; fn bitor(self, rhs: Right) -> Output { Output { value: 42 } } }

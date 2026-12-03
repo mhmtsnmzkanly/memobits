@@ -1,0 +1,3 @@
+fn echo<T, const N: u32>(value: array<T, N>) -> array<T, N> { value }
+fn relay<T, const N: u32>(value: array<T, N>) -> array<T, N> { echo(value) }
+fn main() -> i32 { let one: array<i32, 1> = [40]; let two: array<i32, 2> = [1, 1]; let a := relay(one); let b := relay(two); a[0] + b[0] + b[1] }

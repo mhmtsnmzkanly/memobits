@@ -1,46 +1,9 @@
 //! G2: divergence in branch values and `try ... else`.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g2-try-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use common::Fixture;
+use std::{fs, path::PathBuf};
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -198,199 +161,13 @@ fn assert_source_wasm_and_capped(f: &Fixture, artifact: &str, expected: u64) {
 const ITERATIONS: u32 = 4_096;
 const TEXT_BYTES: usize = 1_024;
 
-const DIVERGE: &str = r#"use alloc::List;
-type Label { text: string, n: u32 }
-type Tok [ Word(string), Num(u32), Stop ]
-fn prim(c: bool) -> u32 {
-    let o: u32 = if c { 5 } else { return 7; };
-    o
-}
-fn prim_first(c: bool) -> u32 {
-    let o: u32 = if c { return 8; } else { 6 };
-    o
-}
-fn a1(c: bool) -> u32 {
-    let a := "aa".concat("");
-    let o := if c { return 7; } else { a };
-    o.len()
-}
-fn a2(c: bool) -> u32 {
-    let a := "aa".concat("");
-    let o := if c { a } else { return 7; };
-    o.len()
-}
-fn m1(t: Tok) -> u32 {
-    let w := match t { Word(s) => s, Num(n) => { return n; }, Stop => { return 99; } };
-    w.len()
-}
-fn m2(t: Tok) -> u32 {
-    let z: u32 = match t { Word(s) => s.len(), Num(n) => n, Stop => { return 99; } };
-    z
-}
-fn m3(t: Tok) -> u32 {
-    let z: u32 = match t { Stop => { return 1; }, Word(s) => s.len(), Num(n) => n };
-    z
-}
-fn s1(c: bool) -> u32 {
-    let l := Label { text: "q".concat("r"), n: 3 };
-    let m := if c { l } else { return 8; };
-    m.text.len() + m.n
-}
-fn l1(c: bool) -> u32 {
-    var xs: List<u32> = [];
-    xs.push(1);
-    xs.push(2);
-    let ys := if c { xs } else { return 4; };
-    ys.len()
-}
-fn loops() -> u32 {
-    var t: u32 = 0;
-    var i: u32 = 0;
-    loop {
-        i += 1;
-        let q := "x".concat("y");
-        let s := if i < 3 { q } else if i < 6 { continue; } else { break; };
-        t += s.len();
-    }
-    t
-}
-fn nested(x: bool, y: bool) -> u32 {
-    let a := "aa".concat("");
-    let o := if x { if y { a } else { return 1; } } else { return 2; };
-    o.len()
-}
-fn blk(x: bool) -> u32 {
-    let a := "aa".concat("");
-    let o := if x { a } else { let z := "k".concat("k"); if z.len() > 0 { return 11; } else { return 12; } };
-    o.len()
-}
-fn main() -> u32 {
-    let w := "abc".concat("");
-    prim(true) + prim(false) + prim_first(true) + prim_first(false) + m3(Stop) + m3(Num(4))
-        + a1(false) + a2(true) + a2(false) + m1(Word(w)) + m1(Num(5)) + m2(Stop) + s1(true) + s1(false)
-        + l1(true) + l1(false) + loops() + nested(true, true) + nested(true, false)
-        + nested(false, true) + blk(true) + blk(false)
-}
-"#;
+const DIVERGE: &str = include_str!("fixtures/g2_try/diverge.mb");
 
-const RESULTS: &str = r#"fn parse(s: string) -> u32 ! Error {
-    if s.len() == 0 { return Err(Error { code: 5 }); }
-    Ok(s.len())
-}
-fn opt(n: u32) -> u32? { if n > 2 { Some(n) } else { None } }
-fn a(s: string) -> u32 ! Error {
-    let n := try parse(s) else e { return Err(e); };
-    Ok(n + 1)
-}
-fn b(s: string) -> u32 {
-    let n := try parse(s) else e { e.code };
-    n
-}
-fn c(n: u32) -> u32 {
-    let v := try opt(n) else { return 100; };
-    v + 1
-}
-fn d() -> u32 {
-    var x: u32 = 1;
-    x = try opt(5);
-    x = try opt(1);
-    try opt(0);
-    try parse("");
-    x
-}
-fn ops() -> u32 {
-    // A call argument, an arithmetic operand and a method receiver position.
-    let n := 3 + try opt(4) else { 0 };
-    let m := b("xy") + try opt(9) else { 1 };
-    n + m
-}
-fn main() -> u32 ! Error {
-    let r := try a("abc") else e { return Err(e); };
-    Ok(r + b("") + c(1) + c(3) + d() + ops())
-}
-"#;
+const RESULTS: &str = include_str!("fixtures/g2_try/results.mb");
 
-const HEAP: &str = r#"type Label { text: string, n: u32 }
-type NameError: Error { why: u32 }
-fn mk(n: u32) -> string ! NameError {
-    let s := "ab".concat("cd");
-    if n == 0 { return Err(NameError { code: 7, why: 3 }); }
-    Ok(s)
-}
-fn lab(n: u32) -> Label ! NameError {
-    let s := "ab".concat("cd");
-    if n == 0 { return Err(NameError { code: 7, why: 3 }); }
-    let l := Label { text: s, n: n };
-    Ok(l)
-}
-fn a(n: u32) -> u32 {
-    let s := try mk(n) else e { return e.why + 100; };
-    s.len()
-}
-fn b(n: u32) -> u32 {
-    let l := try lab(n) else e { return e.code; };
-    l.text.len() + l.n
-}
-fn c(n: u32) -> u32 {
-    let l := try lab(n) else { let z := "z".concat("z"); Label { text: z, n: 1 } };
-    l.text.len() + l.n
-}
-fn d(n: u32) -> u32 {
-    var s := "init".concat("");
-    s = try mk(n);
-    try lab(n);
-    s.len()
-}
-fn main() -> u32 {
-    a(0) + a(1) + b(0) + b(3) + c(0) + c(2) + d(0) + d(1)
-}
-"#;
+const HEAP: &str = include_str!("fixtures/g2_try/heap.mb");
 
-const MIX: &str = r#"fn pm(n: u32) -> u32? ! Error {
-    if n == 0 { return Err(Error { code: 9 }); }
-    if n == 1 { return Ok(None); }
-    Ok(Some(n))
-}
-fn so(n: u32) -> string? {
-    if n == 0 { return None; }
-    let s := "hi".concat("!");
-    Some(s)
-}
-fn first(n: u32) -> u32? { if n > 5 { None } else { Some(n) } }
-fn t1(n: u32) -> u32 {
-    let o := try pm(n) else e { return e.code; };
-    match o { Some(v) => v, None => 50 }
-}
-fn t3(n: u32) -> u32 {
-    let s := try so(n) else { return 1; };
-    s.len()
-}
-fn t5(n: u32) -> u32 {
-    let a := try so(n) else { return 0; };
-    let b := try so(n + 1) else { return 1; };
-    a.len() + b.len()
-}
-fn t6() -> u32 {
-    var total: u32 = 0;
-    var i: u32 = 0;
-    loop {
-        i += 1;
-        if i > 12 { break; }
-        let s := try so(i % 3) else { continue; };
-        let m := try pm(i % 4) else e { if e.code == 9 { continue; } else { break; } };
-        total += s.len();
-        match m { Some(x) => { total += x; } None => { total += 1; } }
-    }
-    total
-}
-fn t7(n: u32) -> u32 {
-    let o := try pm(try first(n) else { return 5; }) else e { return e.code; };
-    match o { Some(v) => v + 10, None => 20 }
-}
-fn main() -> u32 {
-    t1(0) + t1(1) + t1(5) + t3(0) + t3(1) + t5(0) + t5(1) + t6() + t7(9) + t7(0) + t7(1) + t7(3)
-}
-"#;
+const MIX: &str = include_str!("fixtures/g2_try/mix.mb");
 
 const STRESS: &str = r#"type Label { text: string, n: u32 }
 type NameError: Error { why: u32 }
@@ -483,7 +260,7 @@ fn main() -> u32 {
 
 #[test]
 fn diverging_branches_join_with_any_type() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-diverge", DIVERGE);
     run_source_and_wasm(
         &f,
@@ -495,7 +272,7 @@ fn diverging_branches_join_with_any_type() {
 
 #[test]
 fn try_else_on_results_and_options() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-results", RESULTS);
     run_source_and_wasm(
         &f,
@@ -507,7 +284,7 @@ fn try_else_on_results_and_options() {
 
 #[test]
 fn try_else_moves_heap_payloads() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-heap", HEAP);
     run_source_and_wasm(
         &f,
@@ -519,7 +296,7 @@ fn try_else_moves_heap_payloads() {
 
 #[test]
 fn try_else_nested_and_in_loops() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-mix", MIX);
     run_source_and_wasm(
         &f,
@@ -531,7 +308,7 @@ fn try_else_nested_and_in_loops() {
 
 #[test]
 fn try_release_heap_payloads_exactly_under_capped_memory() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     let text = "x".repeat(TEXT_BYTES);
     project(
         &f,
@@ -553,7 +330,7 @@ fn try_release_heap_payloads_exactly_under_capped_memory() {
 
 #[test]
 fn try_and_divergence_misuse_is_rejected() {
-    let f = Fixture::new();
+    let f = Fixture::new("memobits-g2-try");
     project(&f, "g2-negatives", "fn main() -> u32 { 0 }");
     let wrap = |body: &str| {
         format!(

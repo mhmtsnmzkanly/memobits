@@ -1,0 +1,31 @@
+
+        use alloc::List; fn consume(value: List<u32>) { drop(value); }
+        fn check(drop_first: bool) -> bool {
+            var text := "old".concat("!");
+            var bytes: List<u8> = [];
+            bytes.push(42);
+            if drop_first {
+                let loan := text.borrow();
+                if loan.len() != 4 { return false; }
+                drop(text);
+                drop(bytes);
+            }
+            text = "new".concat("!");
+            bytes = [];
+            bytes.push(7);
+            {
+                let scoped := "temp".concat("!");
+                drop(scoped);
+                text = "kept".concat("!");
+            }
+            let other := "next".concat("!");
+            var words: List<u32> = [];
+            words.push(1024);
+            consume(words);
+            let literal := "static";
+            drop(literal);
+            text.len() == 5 && other.len() == 5 && bytes.contains(7)
+                && match text.byte_at(0) { Some(byte) => byte == 107, None => false }
+        }
+        fn main() -> bool ! Error { Ok(check(true) && check(false)) }
+        

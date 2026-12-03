@@ -1,0 +1,9 @@
+type Box { text: string ! Error, n: u32 }
+fn main() -> u32 {
+    let ok: string ! Error = Ok("é");
+    let first := Box { text: ok, n: 5 };
+    let failed: string ! Error = Err(Error { code: 7 });
+    let second := Box { text: failed, n: 2 };
+    let code := match second.text { Ok(_) => 0 as u32, Err(error) => error.code };
+    first.n + second.n + code
+}

@@ -1,0 +1,17 @@
+
+        pub interface SelectIndex { fn index(borrow self) -> u32; }
+        pub type Item { pub value: i32 }
+
+        pub fn inspect<T, const N: u32>(items: array<T, N>) -> array<T, N>
+        where T: SelectIndex {
+            let index := items[0].borrow().index() of SelectIndex;
+            var output := items;
+            output[index].value = output[index].value + 10;
+            output
+        }
+
+        pub fn relay<T, const N: u32>(items: array<T, N>) -> array<T, N>
+        where T: SelectIndex {
+            inspect(items)
+        }
+        

@@ -1,0 +1,13 @@
+fn fact(self_call: fn(i32) -> i32, n: i32) -> i32 {
+    if n <= 1 { 1 } else { n * self_call(n - 1) }
+}
+fn fact_entry(n: i32) -> i32 { fact(fact_entry, n) }
+fn fib(self_call: fn(i32) -> i32, n: i32) -> i32 {
+    if n < 2 { n } else { self_call(n - 1) + self_call(n - 2) }
+}
+fn fib_entry(n: i32) -> i32 => fib(fib_entry, n)
+test fn recursion() {
+    assert(fact_entry(5) == 120);
+    assert(fib_entry(10) == 55);
+}
+fn main() -> i32 { fact_entry(4) + fib_entry(7) }

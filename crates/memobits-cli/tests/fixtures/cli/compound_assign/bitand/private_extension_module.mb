@@ -1,0 +1,1 @@
+use self::main::Bits; pub fn marker() {} extend Bits of core::ops::BitAndAssign { type Rhs = u32; fn bitand_assign(share self, rhs: u32) { self.value &= rhs; } }

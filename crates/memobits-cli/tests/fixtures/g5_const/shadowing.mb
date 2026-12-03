@@ -1,0 +1,36 @@
+
+const LIMIT: u32 = 100;
+const NAME: string = "const";
+
+fn param(LIMIT: u32) -> u32 { LIMIT + 1 }
+fn shadow() -> u32 {
+    let LIMIT: u32 = 7;
+    LIMIT
+}
+fn inner() -> u32 {
+    let value := { let LIMIT: u32 = 3; LIMIT };
+    value + LIMIT
+}
+fn looped() -> u32 {
+    var total: u32 = 0;
+    let end: u32 = 3;
+    loop LIMIT in 0..end { total += LIMIT; }
+    total + LIMIT
+}
+fn tuple() -> u32 {
+    let pair: (u32, u32) = (1, 2);
+    let (LIMIT, other) := pair;
+    LIMIT + other
+}
+
+fn main() -> i32 {
+    assert(param(1) == 2);
+    assert(shadow() == 7);
+    assert(inner() == 103);
+    assert(looped() == 103);
+    assert(tuple() == 3);
+    let NAME := "local";
+    assert(NAME.len() == 5);
+    assert(LIMIT == 100);
+    42
+}

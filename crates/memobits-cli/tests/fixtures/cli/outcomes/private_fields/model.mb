@@ -1,0 +1,3 @@
+use origin::Base;
+         pub type Mid: Base {}
+         pub type Leaf: Mid { pub line: u32 }

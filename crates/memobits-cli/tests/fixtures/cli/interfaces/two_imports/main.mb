@@ -1,0 +1,3 @@
+use left; use right; pub type Point { pub x: i32 }
+pub interface Draw { fn draw(borrow self) -> i32; }
+fn main() -> i32 { let point := Point { x: 42 }; point.draw() of Draw }

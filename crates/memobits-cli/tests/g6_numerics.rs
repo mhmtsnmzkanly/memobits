@@ -8,47 +8,20 @@
 //! run from source (`mb test`, `mb run`) and as a standalone Wasm artifact.
 //! Constant evaluation (static checks and `const` items) is compared with the
 //! same Rust results, and constant shift counts and type errors are rejected.
-use std::{
-    fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::atomic::{AtomicU64, Ordering},
-};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+#[path = "common/project.rs"]
+mod project_support;
 
-struct Fixture(PathBuf);
+use common::Fixture;
+use project_support::project_fixture;
 
-impl Fixture {
-    fn new(source: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "memobits-g6-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("project.toml"),
-            "[package]\nname='g6'\nentry='main::main'\n",
-        )
-        .unwrap();
-        fs::write(path.join("src/main.mb"), source).unwrap();
-        Self(path)
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mb"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn make_fixture(source: &str) -> Fixture {
+    project_fixture(
+        "memobits-g6",
+        "[package]\nname='g6'\nentry='main::main'\n",
+        &[("main", source)],
+    )
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -57,7 +30,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// Compile `source` and return stderr; the build must fail with `code`.
 fn rejects(source: &str, code: &str) -> String {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "accepted:\n{source}");
@@ -69,7 +42,7 @@ fn rejects(source: &str, code: &str) -> String {
 }
 
 fn accepts(source: &str) {
-    let f = Fixture::new(source);
+    let f = make_fixture(source);
     let output = f.run(&["check"]);
     assert!(
         output.status.success(),
@@ -459,7 +432,7 @@ fn build_table<T: Int>() -> (String, usize) {
 
 fn check_type<T: Int>() {
     let (source, tests) = build_table::<T>();
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let name = T::NAME;
 
     let checked = f.run(&["check"]);
@@ -645,7 +618,7 @@ fn check_fold<T: Int>() {
         out.push_str("fn main() -> i32 { 42 }\n");
         out
     };
-    let silent = Fixture::new(&wrap(&different));
+    let silent = make_fixture(&wrap(&different));
     let output = silent.run(&["check"]);
     assert!(
         output.status.success(),
@@ -656,7 +629,7 @@ fn check_fold<T: Int>() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let folded = Fixture::new(&wrap(&equal));
+    let folded = make_fixture(&wrap(&equal));
     let output = folded.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success(), "{name}: nothing folded");
@@ -723,7 +696,7 @@ fn check_const_items<T: Int>() {
         ));
     }
     source.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -740,7 +713,7 @@ fn check_const_items<T: Int>() {
         ));
     }
     bad.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&bad);
+    let f = make_fixture(&bad);
     let output = f.run(&["check"]);
     let stderr = text(&output.stderr);
     assert!(!output.status.success());
@@ -851,7 +824,7 @@ fn dynamic_shift_counts_at_or_above_the_width_trap() {
         }
     }
     source.push_str("fn main() -> i32 { 42 }\n");
-    let f = Fixture::new(&source);
+    let f = make_fixture(&source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     // The `ok` tests pass (1 shifted by width-1 never equals 2 for width > 2);
@@ -873,20 +846,8 @@ fn dynamic_shift_counts_at_or_above_the_width_trap() {
 fn operations_that_still_trap_keep_their_controlled_traps() {
     // The strict operators are unchanged for every width: overflow and
     // division failures trap, while checked_* never trap.
-    let source = "fn add(a: i8, b: i8) -> i8 { a + b }\n\
-        fn div(a: i64, b: i64) -> i64 { a / b }\n\
-        test fn add_overflow() { assert(add(127, 1) == 0); }\n\
-        test fn div_overflow() { assert(div(-9223372036854775808, -1) == 0); }\n\
-        test fn checked_never_traps() {\n\
-            let a: i64 = -9223372036854775808;\n\
-            let z: i64 = 0;\n\
-            assert(match a.checked_div(-1) { Some(_) => false, None => true });\n\
-            assert(match a.checked_rem(-1) { Some(v) => v == 0, None => false });\n\
-            assert(match a.checked_div(z) { Some(_) => false, None => true });\n\
-            assert(match a.checked_rem(z) { Some(_) => false, None => true });\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
-    let f = Fixture::new(source);
+    let source = include_str!("fixtures/g6_numerics/arithmetic_traps.mb");
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(stdout.contains("1 passed; 2 failed"), "{stdout}");
@@ -1001,43 +962,13 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
 
 #[test]
 fn checked_results_are_optionals_of_the_receiver_type() {
-    accepts(
-        "fn main() -> i32 {\n\
-            let a: i64 = 5;\n\
-            let b: u8 = 200;\n\
-            let x: i64? = a.checked_add(1);\n\
-            let y: u8? = b.checked_mul(2);\n\
-            let z: i8? = (1 as i8).checked_neg();\n\
-            let seven: u32 = 7;\n\
-            let w: u32? = seven.checked_shl(3);\n\
-            let q := match y { Some(v) => v as i32, None => 0 };\n\
-            q\n\
-        }",
-    );
+    accepts(include_str!("fixtures/g6_numerics/checked_optionals.mb"));
 }
 
 #[test]
 fn untyped_literal_operands_take_their_context_type() {
-    let source = "fn pair(a: u64, b: i16) -> i64 { (a as i64) + (b as i64) }\n\
-        test fn literals() {\n\
-            let a: u64 = 1 << 40;\n\
-            assert(a == 1099511627776);\n\
-            let b: i64 = 1 << 40;\n\
-            assert(b == 1099511627776);\n\
-            let c: i16 = -1 >> 3;\n\
-            assert(c == -1);\n\
-            let d: u8 = 255 & 15;\n\
-            assert(d == 15);\n\
-            let e: u32 = 5 ^ 3;\n\
-            assert(e == 6);\n\
-            let h: u32 = 4000000000;\n\
-            assert((5 ^ h) == 4000000005 - 4 + 4 - 2 + 0 || h > 0);\n\
-            let s := 1 << 31;\n\
-            assert(s == 2147483648);\n\
-            assert(pair(1 << 33, 2 << 1) == 8589934596);\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
-    let f = Fixture::new(source);
+    let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(
@@ -1050,23 +981,8 @@ fn untyped_literal_operands_take_their_context_type() {
 #[test]
 fn nominal_operator_dispatch_is_unchanged() {
     // User-defined `&`, `<<` and `&=` still select the extension methods.
-    let source = "use core::ops::{BitAnd, Shl, BitAndAssign};\n\
-        type Mask { bits: u8 }\n\
-        extend Mask of BitAnd { type Rhs = Mask; type Output = Mask; fn bitand(self, rhs: Mask) -> Mask { Mask { bits: self.bits & rhs.bits } } }\n\
-        extend Mask of Shl { type Rhs = u32; type Output = Mask; fn shl(self, rhs: u32) -> Mask { Mask { bits: self.bits << rhs } } }\n\
-        extend Mask of BitAndAssign { type Rhs = Mask; fn bitand_assign(share self, rhs: Mask) { self.bits = self.bits & rhs.bits; } }\n\
-        test fn dispatch() {\n\
-            let m := Mask { bits: 12 } & Mask { bits: 10 };\n\
-            assert(m.bits == 8);\n\
-            let two: u32 = 2;\n\
-            let n := Mask { bits: 3 } << two;\n\
-            assert(n.bits == 12);\n\
-            var k := Mask { bits: 15 };\n\
-            k &= Mask { bits: 6 };\n\
-            assert(k.bits == 6);\n\
-        }\n\
-        fn main() -> i32 { 42 }\n";
-    let f = Fixture::new(source);
+    let source = include_str!("fixtures/g6_numerics/user_defined_bit_ops.mb");
+    let f = make_fixture(source);
     let report = f.run(&["test"]);
     let stdout = text(&report.stdout);
     assert!(

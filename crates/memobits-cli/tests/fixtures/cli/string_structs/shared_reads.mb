@@ -1,0 +1,19 @@
+
+        type Label { text: string, number: u32 }
+        fn inspect(label: share Label, expected: u8) -> bool {
+            label.number == 7 && label.text.len() == 3
+                && match label.text.byte_at(2) {
+                    Some(byte) => byte == expected,
+                    None => false,
+                }
+        }
+        pub fn main() -> bool ! Error {
+            let prefix := "é";
+            var label := Label { text: prefix.concat("!"), number: 7 };
+            let first := inspect(label.share(), 33);
+            label.text = prefix.concat("?");
+            let second := inspect(label.share(), 63);
+            let moved := label;
+            Ok(first && second && moved.text.len() == 3)
+        }
+        

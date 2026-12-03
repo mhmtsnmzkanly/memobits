@@ -1,0 +1,13 @@
+type K [ Two(string, string), One(string, i32), Zero ]
+fn g() -> string { let s := "ab".concat("cd"); s }
+fn mkk(n: i32) -> K {
+    if n == 0 { K::Zero } else if n == 1 { K::One(g(), 5) } else { K::Two(g(), g()) }
+}
+fn main() -> i32 {
+    let a := match mkk(2) { K::Two(_, b) => b.len() as i32, K::One(_, n) => n, K::Zero => 0 };
+    let b := match mkk(2) { K::Two(a, _) => a.len() as i32, _ => 0 };
+    let c := match mkk(1) { K::One(s, _) => s.len() as i32, _ => 0 };
+    let d := match mkk(2) { K::Two(_, _) => 1, _ => 0 };
+    let e := match mkk(1) { K::One(_, n) => n, _ => 0 };
+    a * 10000 + b * 1000 + c * 100 + d * 10 + e
+}
