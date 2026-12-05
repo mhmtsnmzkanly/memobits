@@ -76,20 +76,21 @@ pub(super) fn int_len() -> WasmFunction {
     body
 }
 
-/// `(destination: i32, value: i64, signed: i32, radix: i32) -> i32`: write the
+/// `(destination: i32, value: i64, signed: i32, radix: i32, uppercase: i32) -> i32`: write the
 /// text at `destination` and return its length (the same as `int_len`).
 pub(super) fn int_write() -> WasmFunction {
     const DESTINATION: u32 = 0;
     const VALUE: u32 = 1;
     const SIGNED: u32 = 2;
     const RADIX: u32 = 3;
-    const MAGNITUDE: u32 = 4;
-    const COUNTER: u32 = 5;
-    const LEN: u32 = 6;
-    const POSITION: u32 = 7;
-    const NEGATIVE: u32 = 8;
-    const DIGIT: u32 = 9;
-    let mut body = WasmFunction::new([(2, ValType::I64), (4, ValType::I32), (1, ValType::I32)]);
+    const UPPERCASE: u32 = 4;
+    const MAGNITUDE: u32 = 5;
+    const COUNTER: u32 = 6;
+    const LEN: u32 = 7;
+    const POSITION: u32 = 8;
+    const NEGATIVE: u32 = 9;
+    const DIGIT: u32 = 10;
+    let mut body = WasmFunction::new([(2, ValType::I64), (4, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
         .local_set(MAGNITUDE)
@@ -149,9 +150,16 @@ pub(super) fn int_write() -> WasmFunction {
         .i32_const(ASCII_ZERO)
         .i32_add()
         .else_()
+        .local_get(UPPERCASE)
+        .if_(BlockType::Result(ValType::I32))
+        .local_get(DIGIT)
+        .i32_const(55)
+        .i32_add()
+        .else_()
         .local_get(DIGIT)
         .i32_const(87)
         .i32_add()
+        .end()
         .end()
         .i32_store8(byte_arg(0))
         .local_get(MAGNITUDE)
@@ -446,8 +454,12 @@ fn radix_value(radix: InterpolationRadix) -> u32 {
         InterpolationRadix::Decimal => 10,
         InterpolationRadix::Binary => 2,
         InterpolationRadix::Octal => 8,
-        InterpolationRadix::HexLower => 16,
+        InterpolationRadix::HexLower | InterpolationRadix::HexUpper => 16,
     }
+}
+
+fn radix_uppercase(radix: InterpolationRadix) -> i32 {
+    i32::from(radix == InterpolationRadix::HexUpper)
 }
 
 fn float_precision(format: Option<InterpolationFormat>) -> i32 {
@@ -470,6 +482,7 @@ fn emit_value_write(
     char_write: u32,
     float_write: u32,
     radix: u32,
+    uppercase: i32,
     precision: i32,
 ) -> Result<(), String> {
     match kind_of(&value_type(function, operand)?)? {
@@ -518,6 +531,7 @@ fn emit_value_write(
                 wide,
             )?;
             body.instruction(&I::I32Const(radix as i32));
+            body.instruction(&I::I32Const(uppercase));
             body.instruction(&I::Call(int_write));
             body.instruction(&I::Drop);
         }
@@ -744,6 +758,7 @@ pub(super) fn emit(
                         wide,
                     )?;
                     body.instruction(&I::I32Const(10));
+                    body.instruction(&I::I32Const(0));
                     body.instruction(&I::Call(int_write));
                     advance(body);
                 }
@@ -788,6 +803,7 @@ pub(super) fn emit(
                     char_write,
                     float_write,
                     radix_value(format.radix),
+                    radix_uppercase(format.radix),
                     float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalGet(cursor));

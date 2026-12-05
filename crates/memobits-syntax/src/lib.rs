@@ -365,6 +365,7 @@ pub enum InterpolationRadix {
     Binary,
     Octal,
     HexLower,
+    HexUpper,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchArm {
@@ -760,7 +761,7 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
                     .map_err(|()| InterpolationError {
                         start: offset,
                         end: close + 1,
-                        message: "format specifier accepts alignment and width, `.PRECISION` from 0 to 1024, and integer radix `b`, `o`, or `x`",
+                        message: "format specifier accepts alignment and width, `.PRECISION` from 0 to 1024, and integer radix `b`, `o`, `x`, or `X`",
                     })?;
                 if !text.is_empty() {
                     parts.push(RawPart::Text(std::mem::take(&mut text)));
@@ -796,6 +797,10 @@ fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()
         Some(b'x') => (
             &specifier[..specifier.len() - 1],
             InterpolationRadix::HexLower,
+        ),
+        Some(b'X') => (
+            &specifier[..specifier.len() - 1],
+            InterpolationRadix::HexUpper,
         ),
         _ => (specifier, InterpolationRadix::Decimal),
     };

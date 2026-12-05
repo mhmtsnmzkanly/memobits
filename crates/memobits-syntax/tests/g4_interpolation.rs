@@ -105,7 +105,7 @@ fn integer_radix_specifiers_parse_without_changing_the_width_rules() {
     );
     let parsed = parse(
         SourceId(7),
-        "fn main() { let s := \"{value:x}{value:b}{value:o}\"; }",
+        "fn main() { let s := \"{value:x}{value:X}{value:b}{value:o}\"; }",
     );
     assert!(parsed.diagnostics.is_empty());
     let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
@@ -128,6 +128,7 @@ fn integer_radix_specifiers_parse_without_changing_the_width_rules() {
         radices,
         [
             memobits_syntax::InterpolationRadix::HexLower,
+            memobits_syntax::InterpolationRadix::HexUpper,
             memobits_syntax::InterpolationRadix::Binary,
             memobits_syntax::InterpolationRadix::Octal,
         ]

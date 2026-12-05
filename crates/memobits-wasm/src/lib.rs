@@ -2971,7 +2971,13 @@ fn encode_frames_traced(
             .ty()
             .function([ValType::I64, ValType::I32, ValType::I32], [ValType::I32]); // int_len
         types.ty().function(
-            [ValType::I32, ValType::I64, ValType::I32, ValType::I32],
+            [
+                ValType::I32,
+                ValType::I64,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+            ],
             [ValType::I32],
         ); // int_write
         types

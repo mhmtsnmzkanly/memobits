@@ -373,6 +373,7 @@ pub enum InterpolationRadix {
     Binary,
     Octal,
     HexLower,
+    HexUpper,
 }
 
 /// Initialisation of a freshly created array. Elements are never observably

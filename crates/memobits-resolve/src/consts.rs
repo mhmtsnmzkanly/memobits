@@ -1653,10 +1653,12 @@ fn format_integer(value: i128, radix: InterpolationRadix) -> String {
         InterpolationRadix::Binary => (2, value < 0),
         InterpolationRadix::Octal => (8, value < 0),
         InterpolationRadix::HexLower => (16, value < 0),
+        InterpolationRadix::HexUpper => (16, value < 0),
     };
     let digits = match base {
         2 => format!("{:b}", value.unsigned_abs()),
         8 => format!("{:o}", value.unsigned_abs()),
+        _ if radix == InterpolationRadix::HexUpper => format!("{:X}", value.unsigned_abs()),
         _ => format!("{:x}", value.unsigned_abs()),
     };
     if negative {
