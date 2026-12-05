@@ -2696,7 +2696,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='library-outcomes'\n[export]\nwork='main::work'\n",
+        "[package]\nname='library-outcomes'\n[build]\nalloc=true\n[export]\nwork='main::work'\n",
     );
     for (source, expected) in [
         (
@@ -2708,7 +2708,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             "primitive payload",
         ),
         (
-            include_str!("../fixtures/cli/components/library/gates_derived_error.mb"),
+            "use alloc::List; pub type Derived: Error { pub labels: List<string> } pub fn work() -> i32 ! Derived { let labels: List<string> = []; Err(Derived { code: 4, labels: labels }) }",
             "supports primitive, String, or nested record fields only",
         ),
         (
@@ -3703,6 +3703,68 @@ fn component_outcomes_transfer_nested_record_error_fields_and_clean_them_in_post
                         (label, Val::String(text)),
                         (count, Val::U16(4)),
                     ] if label == "label" && text == "Zoë 東京 🌍" && count == "count")))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_outcomes_transfer_fixed_array_error_fields_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-array-error'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Detail { pub label: string, pub count: u16 }\npub type Derived: Error { pub items: array<Detail, 2>, pub context: string }\nfn main() -> i32 ! Derived { let first := Detail { label: \"Zoë 東京 🌍\".concat(\"\"), count: 4 }; let second := Detail { label: \"again\".concat(\"\"), count: 5 }; let items := [first, second]; Err(Derived { code: 18, items: items, context: \"context\".concat(\"\") }) }\n",
+    );
+    for args in [
+        &["build", "--output", "array-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "array-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(component-array-error::main::Derived, code=18, items.0.label=string(\"Zoë 東京 🌍\"), items.0.count=u16(4), items.1.label=string(\"again\"), items.1.count=u16(5), context=string(\"context\"))\n";
+    for artifact in ["array-error-core.wasm", "array-error-component.wasm"] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("array-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(18)),
+                    (items_name, Val::Tuple(items_value)),
+                    (context, Val::String(context_text)),
+                ] if code == "code" && items_name == "items" && context == "context" && context_text == "context"
+                    && matches!(items_value.as_slice(), [
+                        Val::Record(first), Val::Record(second),
+                    ] if matches!(first.as_slice(), [(label, Val::String(text)), (count, Val::U16(4))]
+                        if label == "label" && text == "Zoë 東京 🌍" && count == "count")
+                        && matches!(second.as_slice(), [(label, Val::String(text)), (count, Val::U16(5))]
+                            if label == "label" && text == "again" && count == "count"))))));
         main.post_return(&mut store).unwrap();
     }
 }

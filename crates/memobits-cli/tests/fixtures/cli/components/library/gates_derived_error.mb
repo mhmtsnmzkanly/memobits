@@ -1,1 +1,0 @@
-pub type Label { pub message: string } pub type Derived: Error { pub labels: array<Label, 2> } pub fn work() -> i32 ! Derived { Err(Derived { code: 4, labels: [Label { message: "failure" }, Label { message: "failure" }] }) }

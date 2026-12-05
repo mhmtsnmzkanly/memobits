@@ -123,23 +123,40 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
             insert(&mut shapes[index].children, rest, scalar)
         }
     }
-    fn matches(record: &wasmtime::component::types::Record, shapes: &[FieldShape]) -> bool {
+    fn matches_type(actual: &Type, expected: &FieldShape) -> bool {
+        if let Some(scalar) = expected.scalar {
+            return expected.children.is_empty() && *actual == error_field_component_type(scalar);
+        }
+        if expected.children.is_empty() {
+            return false;
+        }
+        let tuple = expected
+            .children
+            .iter()
+            .enumerate()
+            .all(|(index, child)| child.name == index.to_string());
+        if tuple {
+            let Type::Tuple(actual) = actual else {
+                return false;
+            };
+            let actual = actual.types().collect::<Vec<_>>();
+            actual.len() == expected.children.len()
+                && actual
+                    .iter()
+                    .zip(&expected.children)
+                    .all(|(actual, expected)| matches_type(actual, expected))
+        } else {
+            let Type::Record(actual) = actual else {
+                return false;
+            };
+            matches_record(actual, &expected.children)
+        }
+    }
+    fn matches_record(record: &wasmtime::component::types::Record, shapes: &[FieldShape]) -> bool {
         let actual = record.fields().collect::<Vec<_>>();
         actual.len() == shapes.len()
             && actual.iter().zip(shapes).all(|(actual, expected)| {
-                if actual.name != expected.name {
-                    return false;
-                }
-                if let Some(scalar) = expected.scalar {
-                    expected.children.is_empty() && actual.ty == error_field_component_type(scalar)
-                } else if !expected.children.is_empty() {
-                    let Type::Record(nested) = &actual.ty else {
-                        return false;
-                    };
-                    matches(nested, &expected.children)
-                } else {
-                    false
-                }
+                actual.name == expected.name && matches_type(&actual.ty, expected)
             })
     }
     let mut shapes = Vec::new();
@@ -152,21 +169,26 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
             return false;
         }
     }
-    matches(record, &shapes)
+    matches_record(record, &shapes)
 }
 
-fn component_record_path<'a>(fields: &'a [(String, Val)], path: &str) -> Option<&'a Val> {
+fn component_value_path<'a>(value: &'a Val, path: &str) -> Option<&'a Val> {
     let Some((name, rest)) = path.split_once('.') else {
-        return fields
-            .iter()
-            .find(|(field, _)| field == path)
-            .map(|(_, value)| value);
+        return match value {
+            Val::Record(fields) => fields
+                .iter()
+                .find(|(field, _)| field == path)
+                .map(|(_, value)| value),
+            Val::Tuple(items) => items.get(path.parse::<usize>().ok()?),
+            _ => None,
+        };
     };
-    let value = &fields.iter().find(|(field, _)| field == name)?.1;
-    let Val::Record(nested) = value else {
-        return None;
+    let value = match value {
+        Val::Record(fields) => &fields.iter().find(|(field, _)| field == name)?.1,
+        Val::Tuple(items) => items.get(name.parse::<usize>().ok()?)?,
+        _ => return None,
     };
-    component_record_path(nested, rest)
+    component_value_path(value, rest)
 }
 
 pub fn run(
@@ -472,6 +494,7 @@ pub fn run(
             let Val::Record(fields) = *value else {
                 return Err(entry::invalid("invalid component Error payload"));
             };
+            let error_value = Val::Record(fields);
             let (type_name, expected_fields) = derived_error.unwrap_or(("Error", ""));
             let descriptions = if expected_fields.is_empty() {
                 vec![memobits_entry_abi::ErrorField {
@@ -487,7 +510,7 @@ pub fn run(
             let mut code = None;
             let mut returned_fields = Vec::with_capacity(descriptions.len().saturating_sub(1));
             for description in descriptions {
-                let value = component_record_path(&fields, description.name)
+                let value = component_value_path(&error_value, description.name)
                     .ok_or_else(|| entry::invalid("invalid component Error field path"))?;
                 let value = component_success(value.clone())?;
                 if description.name == "code" {

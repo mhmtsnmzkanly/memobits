@@ -318,11 +318,6 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
             "TE026",
             "recursive struct",
         ),
-        (
-            "type Label { text: string } type Failure: Error { labels: array<Label, 2> } fn main() {}".to_string(),
-            "LE900",
-            "Error-derived type 'Failure' supports primitive, String, or nested record fields only",
-        ),
         // A struct with a plain (non-owner) aggregate next to an owner stays rejected.
         (
             "type Label { text: string } type Point { x: u32 } type Mixed { l: Label, p: Point } fn main() {}".to_string(),

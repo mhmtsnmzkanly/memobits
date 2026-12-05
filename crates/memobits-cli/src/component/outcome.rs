@@ -1,6 +1,7 @@
 //! Bounded canonical adapter for primitive root `Error` application outcomes.
 use memobits_entry_abi::{Family, Metadata, Scalar};
 use memobits_ir::{ParameterType, Primitive, Program, Type, TypeDefKind, TypeId};
+use std::collections::HashSet;
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
     Instruction, MemArg, MemoryType, Module, TypeSection, ValType,
@@ -128,19 +129,41 @@ fn classify(program: &Program, ty: &Type) -> Result<Option<(bool, Option<TypeId>
     };
     if error.error_ancestry.is_none()
         || fields.is_empty()
-        || fields.iter().any(|field| {
-            !matches!(field.ty, Type::String)
-                && !matches!(field.ty, Type::Primitive(primitive) if primitive != Primitive::Unit)
-                && (!matches!(field.ty, Type::Struct(_))
-                    || super::record_adapter::record(&field.ty, program).is_err())
-        })
+        || fields
+            .iter()
+            .any(|field| !supported_error_field(program, &field.ty, &mut HashSet::new()))
     {
         return Err(
-            "component outcomes require primitive, String, or supported nested record Error fields"
+            "component outcomes require primitive, String, nested record, or fixed-array Error fields"
                 .into(),
         );
     }
     Ok(Some((false, Some(*error_id))))
+}
+
+fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<TypeId>) -> bool {
+    match ty {
+        Type::String => true,
+        Type::Primitive(primitive) => *primitive != Primitive::Unit,
+        Type::Array { element, len } => {
+            *len != 0 && supported_error_field(program, element, visiting)
+        }
+        Type::Struct(id) => {
+            if !visiting.insert(*id) {
+                return false;
+            }
+            let supported = program.types.get(id.0 as usize).is_some_and(|definition| {
+                definition.error_ancestry.is_none()
+                    && matches!(&definition.kind, TypeDefKind::Struct { fields }
+                        if !fields.is_empty()
+                            && fields.iter().all(|field| supported_error_field(program, &field.ty, visiting)))
+                    && super::record_adapter::record(ty, program).is_ok()
+            });
+            visiting.remove(id);
+            supported
+        }
+        _ => false,
+    }
 }
 
 fn primitive_scalar(ty: &Type) -> Option<Scalar> {

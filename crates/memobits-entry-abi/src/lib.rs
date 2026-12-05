@@ -151,7 +151,7 @@ pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
 
 impl<'a> Metadata<'a> {
     pub fn encode(self) -> Option<Vec<u8>> {
-        if !self.valid() {
+        if !self.valid_for_version(VERSION) {
             return None;
         }
         let family = match self.family {
@@ -230,10 +230,10 @@ impl<'a> Metadata<'a> {
         {
             return None;
         }
-        metadata.valid().then_some(metadata)
+        metadata.valid_for_version(version).then_some(metadata)
     }
 
-    fn valid(self) -> bool {
+    fn valid_for_version(self, version: u8) -> bool {
         let offset = u32::from(self.payload_offset);
         if self.family == Family::NestedOption {
             let width = self.success.width();
@@ -264,6 +264,7 @@ impl<'a> Metadata<'a> {
                 && valid_error_fields(
                     self.error_fields,
                     self.size - u32::from(self.payload_offset),
+                    version >= 7,
                 );
         }
         if self.family == Family::Option {
@@ -293,11 +294,11 @@ impl<'a> Metadata<'a> {
                 .error_name
                 .chars()
                 .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-            && valid_error_fields(self.error_fields, self.size - offset)
+            && valid_error_fields(self.error_fields, self.size - offset, version >= 7)
     }
 }
 
-fn valid_error_fields(fields: &str, result_size: u32) -> bool {
+fn valid_error_fields(fields: &str, result_size: u32, allow_nested_paths: bool) -> bool {
     if fields.is_empty() {
         return true;
     }
@@ -324,6 +325,7 @@ fn valid_error_fields(fields: &str, result_size: u32) -> bool {
         let canonical_width = scalar.canonical_width();
         let align = scalar.align();
         if name.is_empty()
+            || (!allow_nested_paths && name.contains('.'))
             || name.split('.').any(|part| {
                 part.is_empty()
                     || part
@@ -777,6 +779,16 @@ mod tests {
             Metadata::decode(&nested_metadata.encode().unwrap()),
             Some(nested_metadata)
         );
+        let array_metadata = Metadata {
+            error_fields: "code,8,4,0;items.0.label,14,8,4;items.0.count,7,20,12;items.1.label,14,24,16;items.1.count,7,36,24",
+            size: 48,
+            ..metadata
+        };
+        let encoded_array = array_metadata.encode().unwrap();
+        assert_eq!(Metadata::decode(&encoded_array), Some(array_metadata));
+        let mut legacy_array = encoded_array;
+        legacy_array[0] = 6;
+        assert!(Metadata::decode(&legacy_array).is_none());
         for invalid_path in [".message", "detail.", "detail..message"] {
             assert!(Metadata {
                 error_fields: match invalid_path {

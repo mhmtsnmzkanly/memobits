@@ -231,7 +231,7 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
-                Type::Struct(_) => {
+                Type::Struct(_) | Type::Array { .. } => {
                     let nested = record(&field.ty, program)?;
                     (
                         nested.size,

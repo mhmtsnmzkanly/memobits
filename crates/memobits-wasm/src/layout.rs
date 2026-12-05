@@ -66,6 +66,7 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
         match ty {
             Type::Primitive(Primitive::Unit) => false,
             Type::Primitive(_) | Type::String => true,
+            Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
             Type::Struct(id) => {
                 if !visiting.insert(id.0) {
                     return false;

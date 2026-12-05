@@ -1680,3 +1680,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - String-owning nested aggregate fields remain gated. The result cell reserves tail cleanup slots after the complete private source layout to prevent cleanup state from overwriting fields during in-place canonicalization.
 - Application and library Component tests exercise heap-backed Unicode strings across 256 calls on one instance, invoking post-return after each result. The Component CLI tests (59), Wasm backend tests, entry ABI tests, runtime tests and D1/D2 owner tests passed.
 
+## S5-2b nested Error records and fixed arrays follow-ups (2026-12-05)
+- Derived Error outcomes now accept recursively nested public records with primitive and String leaves, followed by fixed arrays of those values. The WIT Error record retains its declared nested shape; arrays map to tuples. Metadata v7 stores flattened leaf paths with tuple indices and validates those paths only for v7 while decoding v2-v6 metadata unchanged.
+- Source Wasm and canonical layouts are checked separately. String descriptors inside nested records and arrays remain live until the Component post-return hook releases them. Lists, enums, zero-length arrays, Unit and unsupported/private record shapes remain rejected for Error fields.
+- Tests compare core Wasm and Component output and run 256 repeated Wasmtime calls for nested-record and array-of-record errors. The Component CLI group (61), entry ABI (8), D2 owner transport (4), and D1 cleanup (7) passed; formatting and diff checks were clean.
+

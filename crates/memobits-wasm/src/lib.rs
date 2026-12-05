@@ -2175,7 +2175,19 @@ fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, 
                 align,
             ))
         }
-        _ => Err("Error records support primitive, String, or nested record fields only".into()),
+        Type::Array { element, len } if *len != 0 => {
+            let (element_size, element_align) = canonical_outcome_field_layout(types, element)?;
+            Ok((
+                element_size
+                    .checked_mul(*len)
+                    .ok_or("canonical Error array layout overflow")?,
+                element_align,
+            ))
+        }
+        _ => Err(
+            "Error records support primitive, String, nested records, or fixed arrays of them only"
+                .into(),
+        ),
     }
 }
 
@@ -2190,8 +2202,36 @@ fn append_canonical_outcome_leaves(
         output.push((path.to_owned(), scalar, base));
         return Ok((scalar.canonical_width(), scalar.align()));
     }
+    if let Type::Array { element, len } = ty {
+        if *len == 0 {
+            return Err("Error record arrays must have a non-zero length".into());
+        }
+        let (element_size, element_align) = canonical_outcome_field_layout(types, element)?;
+        let total_size = element_size
+            .checked_mul(*len)
+            .ok_or("canonical Error array layout overflow")?;
+        for index in 0..*len {
+            let path = format!("{path}.{index}");
+            append_canonical_outcome_leaves(
+                types,
+                element,
+                base.checked_add(
+                    index
+                        .checked_mul(element_size)
+                        .ok_or("canonical Error array offset overflow")?,
+                )
+                .ok_or("canonical Error array offset overflow")?,
+                &path,
+                output,
+            )?;
+        }
+        return Ok((total_size, element_align));
+    }
     let Type::Struct(id) = ty else {
-        return Err("Error records support primitive, String, or nested record fields only".into());
+        return Err(
+            "Error records support primitive, String, nested records, or fixed arrays of them only"
+                .into(),
+        );
     };
     let TypeDefKind::Struct { fields } = &types
         .get(id.0 as usize)
@@ -2237,8 +2277,34 @@ fn append_source_outcome_leaves(
         output.push((path.to_owned(), scalar, base));
         return Ok(());
     }
+    if let Type::Array { element, len } = ty {
+        if *len == 0 {
+            return Err("Error record arrays must have a non-zero length".into());
+        }
+        let (element_size, _) = layout::aggregate_layout(layouts, element)?;
+        for index in 0..*len {
+            let path = format!("{path}.{index}");
+            append_source_outcome_leaves(
+                types,
+                layouts,
+                element,
+                base.checked_add(
+                    index
+                        .checked_mul(element_size)
+                        .ok_or("source Error array offset overflow")?,
+                )
+                .ok_or("source Error array offset overflow")?,
+                &path,
+                output,
+            )?;
+        }
+        return Ok(());
+    }
     let Type::Struct(id) = ty else {
-        return Err("Error records support primitive, String, or nested record fields only".into());
+        return Err(
+            "Error records support primitive, String, nested records, or fixed arrays of them only"
+                .into(),
+        );
     };
     let TypeDefKind::Struct { fields } = &types
         .get(id.0 as usize)
