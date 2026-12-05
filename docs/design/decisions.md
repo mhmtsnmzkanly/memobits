@@ -2050,6 +2050,10 @@ R1 owning overwrite and the H3 generics step).
   bodies are preserved but collapsed to at most one), maximum line width 100
   with breaking of long argument/parameter/field lists one item per line
   with trailing commas, and all comments preserved in place.
+- Member chains stay compact while they fit and break before each `.` selector
+  with one extra indent when the line is too wide. String literals are
+  byte-for-byte preserved; a single literal is an unbreakable token and may
+  exceed the width limit.
 - Formatting never changes meaning (same syntax tree modulo positions) and
   is idempotent. `mb fmt --check` reports files that would change and exits
   non-zero without writing.

@@ -67,6 +67,19 @@ fn long_calls_break_one_argument_per_line_with_a_trailing_comma() {
 }
 
 #[test]
+fn long_method_chains_break_before_each_member() {
+    let source = "fn f() { let value := source.first_long_method_name_for_more_width().second_long_method_name_for_more_width().third_long_method_name_for_more_width(); }\n";
+    assert_eq!(
+        fmt(source),
+        "fn f() {\n    let value := source\n        .first_long_method_name_for_more_width()\n        .second_long_method_name_for_more_width()\n        .third_long_method_name_for_more_width();\n}\n"
+    );
+    assert_eq!(
+        fmt("fn f() { source.map().filter() }\n"),
+        "fn f() { source.map().filter() }\n"
+    );
+}
+
+#[test]
 fn long_parameter_lists_and_conditions_break() {
     let source = "fn many(first_parameter_name: i32, second_parameter_name: i32, third_parameter_name: i32, fourth: i32) -> i32 {\n    if first_condition_is_long(a) && second_condition_is_long(b) && third_condition_is_long(c) && fourth(d) { 1 } else { 0 }\n}\n";
     let formatted = fmt(source);
@@ -132,6 +145,15 @@ fn escaped_and_raw_string_literals_keep_their_written_bytes() {
     for literal in ["\"line\\nnext\\t\"", "`first\n  second`", "`tick `` mark`"] {
         assert!(formatted.contains(literal), "{literal:?} in {formatted:?}");
     }
+}
+
+#[test]
+fn long_string_literals_stay_unbroken_tokens() {
+    let literal = format!("\"{}\"", "x".repeat(120));
+    let source = format!("fn f() {{ let value := {literal}; }}\n");
+    let formatted = fmt(&source);
+    assert!(formatted.contains(&literal));
+    assert!(formatted.lines().any(|line| line.chars().count() > 100));
 }
 
 #[test]

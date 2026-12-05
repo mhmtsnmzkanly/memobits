@@ -33,7 +33,7 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
 | Aspect | Rule |
 | --- | --- |
 | Indentation | 4 spaces; tabs never emitted. |
-| Width | Lines are at most 100 characters where a break is possible. A line holding a single unbreakable token (a long string) may exceed it. |
+| Width | Lines are at most 100 characters where a break is possible. A line holding a single unbreakable token (such as a long string literal) may exceed it. |
 | Braces | The opening brace stays on the line of its header. |
 | Spacing | One space around binary operators, `=`, `:=`, `=>`, `->`, after `,` `:` `;`; none before `,` `;` `:` or around `.` `::` `..` `..=`; none after a unary operator or inside brackets; `T?` and `T ! E` as in the guide; `<<` and `>>` as one operator. |
 | Generics | `Name<A, B>` with no inner spaces. A `<` that begins a generic argument list is told apart from a comparison using the syntax tree. |
@@ -44,6 +44,7 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
 | Blocks | `{ a; b }` stays inline when written inline and it fits (`fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }`); otherwise one statement per line. An `if`/`else` chain written inline is kept inline only if the whole chain fits, otherwise every block of the chain is expanded and each `}` is followed by ` else`. |
 | `match` | One arm per line when expanded. A comma follows every expression arm (including the last); no comma follows an arm whose body starts with `{`, `if` or `match`. |
 | Long expressions | Break before `&&` and `||` (or before `+`/`-` when there is no `&&`/`||`) with one extra indent. Call arguments and parameters break one per line. A closure or block as the last argument stays on the call line. |
+| Member chains | A chain stays on one line when it fits. When it does not, each member selector starts on its own line with one extra indent, for example `.map(...)`. |
 | `where` | Stays where the source put it: on the header line, or on its own indented line. |
 | `type` with `extend` | `type Name { ... } extend {` and `type Name [ ... ] extend {` stay on one line. Enum variant lists have no inner spaces: `[A, B(i32)]`. |
 
@@ -68,6 +69,17 @@ fn f() -> i32 {
     let total := combine(first_value_long_name, second_value_long_name, third_value_long_name, 4, 5);
     if first_condition_is_long(a) && second_condition_is_long(b) && third_condition_is_long(c) && fourth(d) { 1 } else { 0 }
 }
+```
+
+Long member chains break before each selector. String literal tokens remain
+byte-for-byte unchanged, so a single long literal can exceed the width limit:
+
+```text
+let result := source
+    .first_long_method()
+    .second_long_method()
+    .third_long_method();
+let message := "a single long literal stays intact even when its line exceeds the width limit...";
 ```
 
 ```text

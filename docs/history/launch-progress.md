@@ -1667,3 +1667,7 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Workspace: `cargo test -j1 --workspace --no-fail-fast -- --test-threads=1` 1,615 passed, 0 failed (logs/s5fmt-workspace.log); `cargo fmt --all -- --check` and `git diff --check` clean.
 - Logs: logs/s5fmt-*.log.
 
+## S5-1 formatter follow-up (2026-12-05)
+- Long member chains now break before each `.` selector, one indentation level beyond the start of the expression; short chains remain inline. String literal tokens remain byte-for-byte unchanged and can exceed the 100-column width by design.
+- Verification: the full `memobits-syntax` test suite passed, including formatter corpus idempotence/syntax preservation, and all 8 `memobits-cli/tests/s5_fmt.rs` tests passed.
+

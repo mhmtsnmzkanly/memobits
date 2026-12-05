@@ -25,6 +25,7 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Text workflow | UTF-8 search and splitting, local borrowed substring views, capacity-reusing `push_str`, CSV scanning and decoding, and bounded ASCII regex search |
 | Ownership | Named `array<string, N>` values can move into struct fields and be read through those fields |
 | Numeric APIs | Integer overflowing operations, checked power, signed absolute value, modulo-width rotations, and all six Rust-compatible integer bit-count methods across eight integer widths |
+| Formatter follow-up | Long member chains break before each selector; long string literals remain byte-for-byte intact and may exceed the line width |
 
 The workspace suite passed after the text accumulation change. The guide
 passes 183 tests. Its source, standalone core Wasm and Component runs each
@@ -115,7 +116,6 @@ selected exports and bundled/sidecar choice.
   `abs()` with minimum-value overflow checks, and modulo-width `rotate_left`
   and `rotate_right`, plus `count_ones`, `count_zeros`, `leading_zeros`,
   `trailing_zeros`, `leading_ones`, and `trailing_ones`, returning `u32`.
-- `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.
   Library Components copy this result into owned WIT `option<string>` storage.

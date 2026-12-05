@@ -1407,6 +1407,14 @@ impl<'a> Formatter<'a> {
             let sym = self.sym(i);
             let unary = self.is_unary_at(i, st);
             let spaced = self.space_before(i, false, st);
+            if sym == "." && !first {
+                // Keep a fitting member chain compact. When its expression
+                // group breaks, put each member selector at the next indent.
+                parts.push(indent(Doc::IfBreak(
+                    Box::new(Doc::HardLine),
+                    Box::new(Doc::Nil),
+                )));
+            }
             let breakable = !unary
                 && ((tier == 1 && matches!(sym, "&&" | "||"))
                     || (tier == 2 && matches!(sym, "+" | "-")));
