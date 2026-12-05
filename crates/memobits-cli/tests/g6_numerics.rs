@@ -942,6 +942,16 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "rotate_right() requires an integer receiver",
         ),
         (
+            "fn main() -> i32 { let a: f64 = 1.0; let c := a.count_ones(); 0 }",
+            "TE007",
+            "count_ones() requires an integer receiver",
+        ),
+        (
+            "fn main() -> i32 { let a: u8 = 1; let c := a.leading_zeros(1); 0 }",
+            "TE010",
+            "leading_zeros() expects 0 arguments",
+        ),
+        (
             "fn main() -> i32 { let a: i8 = 1; let b: u8 = 1; let c := a.checked_add(b); 0 }",
             "TE002",
             "expected i8, found u8",
@@ -1357,6 +1367,62 @@ fn main() -> i32 {
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
     accepts("fn main() -> i32 { (129 as u8).rotate_right(1) as i32 }");
+}
+
+#[test]
+fn integer_bit_counts_match_rust_for_every_width() {
+    let source = r#"
+fn main() -> i32 {
+    let signed8: i8 = -128;
+    let unsigned8: u8 = 129;
+    let signed16: i16 = 1;
+    let unsigned16: u16 = 32769;
+    let signed32: i32 = -1;
+    let unsigned32: u32 = 0;
+    let signed64: i64 = -9223372036854775808;
+    let unsigned64: u64 = 18446744073709551615;
+    if signed8.count_ones() == 1 && signed8.count_zeros() == 7
+        && signed8.leading_zeros() == 0 && signed8.trailing_zeros() == 7
+        && signed8.leading_ones() == 1 && signed8.trailing_ones() == 0
+        && unsigned8.count_ones() == 2 && unsigned8.count_zeros() == 6
+        && unsigned8.leading_zeros() == 0 && unsigned8.trailing_zeros() == 0
+        && unsigned8.leading_ones() == 1 && unsigned8.trailing_ones() == 1
+        && signed16.count_ones() == 1 && signed16.count_zeros() == 15
+        && signed16.leading_zeros() == 15 && signed16.trailing_zeros() == 0
+        && signed16.leading_ones() == 0 && signed16.trailing_ones() == 1
+        && unsigned16.count_ones() == 2 && unsigned16.count_zeros() == 14
+        && unsigned16.leading_zeros() == 0 && unsigned16.trailing_zeros() == 0
+        && unsigned16.leading_ones() == 1 && unsigned16.trailing_ones() == 1
+        && signed32.count_ones() == 32 && signed32.count_zeros() == 0
+        && signed32.leading_zeros() == 0 && signed32.trailing_zeros() == 0
+        && signed32.leading_ones() == 32 && signed32.trailing_ones() == 32
+        && unsigned32.count_ones() == 0 && unsigned32.count_zeros() == 32
+        && unsigned32.leading_zeros() == 32 && unsigned32.trailing_zeros() == 32
+        && unsigned32.leading_ones() == 0 && unsigned32.trailing_ones() == 0
+        && signed64.count_ones() == 1 && signed64.count_zeros() == 63
+        && signed64.leading_zeros() == 0 && signed64.trailing_zeros() == 63
+        && signed64.leading_ones() == 1 && signed64.trailing_ones() == 0
+        && unsigned64.count_ones() == 64 && unsigned64.count_zeros() == 0
+        && unsigned64.leading_zeros() == 0 && unsigned64.trailing_zeros() == 0
+        && unsigned64.leading_ones() == 64 && unsigned64.trailing_ones() == 64
+    { 42 } else { 1 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "bit-counts.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let exec = f.run(&["exec", "bit-counts.wasm"]);
+    assert!(exec.status.success(), "{}", text(&exec.stderr));
+    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    let wasm_run = f.run(&["run", "bit-counts.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+    accepts("fn main() -> i32 { (1 as u8).leading_zeros() as i32 }");
 }
 
 #[test]

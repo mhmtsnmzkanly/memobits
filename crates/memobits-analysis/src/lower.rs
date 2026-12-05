@@ -3951,6 +3951,27 @@ impl<'a> Builder<'a> {
                             self.ty(expr),
                         );
                     }
+                    let count_op = match name.as_str() {
+                        "count_ones" => Some(UnaryOp::CountOnes),
+                        "count_zeros" => Some(UnaryOp::CountZeros),
+                        "leading_zeros" => Some(UnaryOp::LeadingZeros),
+                        "trailing_zeros" => Some(UnaryOp::TrailingZeros),
+                        "leading_ones" => Some(UnaryOp::LeadingOnes),
+                        "trailing_ones" => Some(UnaryOp::TrailingOnes),
+                        _ => None,
+                    };
+                    if let Some(op) = count_op {
+                        let value = self.lower_expr(base)?;
+                        let value = self.scalar(value)?;
+                        return self.emit(
+                            expr.span,
+                            InstructionKind::Unary {
+                                op,
+                                operand: read(value),
+                            },
+                            self.ty(expr),
+                        );
+                    }
                     if let Some(op) = integer_method_op(name) {
                         let left = self.lower_expr(base)?;
                         let left = self.scalar(left)?;

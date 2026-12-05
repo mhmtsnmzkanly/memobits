@@ -287,6 +287,12 @@ pub enum UnaryOp {
     Complement,
     /// Absolute value of a signed integer, trapping for the minimum value.
     Absolute,
+    CountOnes,
+    CountZeros,
+    LeadingZeros,
+    TrailingZeros,
+    LeadingOnes,
+    TrailingOnes,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinaryOp {
@@ -3515,6 +3521,14 @@ fn validate_instruction(
                     UnaryOp::Plus | UnaryOp::Negate => is_numeric(&input) && output == &input,
                     UnaryOp::Complement => is_integer(&input) && output == &input,
                     UnaryOp::Absolute => is_signed_integer(&input) && output == &input,
+                    UnaryOp::CountOnes
+                    | UnaryOp::CountZeros
+                    | UnaryOp::LeadingZeros
+                    | UnaryOp::TrailingZeros
+                    | UnaryOp::LeadingOnes
+                    | UnaryOp::TrailingOnes => {
+                        is_integer(&input) && output == &Type::Primitive(Primitive::U32)
+                    }
                 };
                 if !okay {
                     push(

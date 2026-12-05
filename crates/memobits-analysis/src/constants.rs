@@ -218,7 +218,17 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
                 return Value::Unknown;
             };
             let name = name.as_str();
-            let arity = usize::from(!matches!(name, "wrapping_neg" | "abs"));
+            let arity = usize::from(!matches!(
+                name,
+                "wrapping_neg"
+                    | "abs"
+                    | "count_ones"
+                    | "count_zeros"
+                    | "leading_zeros"
+                    | "trailing_zeros"
+                    | "leading_ones"
+                    | "trailing_ones"
+            ));
             if arguments.len() != arity {
                 return Value::Unknown;
             }
@@ -246,6 +256,20 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
                     count as u32,
                     name == "rotate_left",
                 ));
+            }
+            if matches!(
+                name,
+                "count_ones"
+                    | "count_zeros"
+                    | "leading_zeros"
+                    | "trailing_zeros"
+                    | "leading_ones"
+                    | "trailing_ones"
+            ) {
+                if !arguments.is_empty() {
+                    return Value::Unknown;
+                }
+                return Value::Integer(i128::from(numeric::bit_count(kind, left, name)));
             }
             if name == "pow" {
                 if arguments.len() != 1 {

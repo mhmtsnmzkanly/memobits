@@ -24,6 +24,7 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Stage 5 step 4 | Initial stdio LSP with in-memory diagnostics, module-aware navigation/completion, lexical scopes including match arms/closures/blocks, multiple workspace roots, and cancellable async definition/completion requests |
 | Text workflow | UTF-8 search and splitting, local borrowed substring views, capacity-reusing `push_str`, CSV scanning and decoding, and bounded ASCII regex search |
 | Ownership | Named `array<string, N>` values can move into struct fields and be read through those fields |
+| Numeric APIs | Integer overflowing operations, checked power, signed absolute value, modulo-width rotations, and all six Rust-compatible integer bit-count methods across eight integer widths |
 
 The workspace suite passed after the text accumulation change. The guide
 passes 183 tests. Its source, standalone core Wasm and Component runs each
@@ -108,11 +109,12 @@ selected exports and bundled/sidecar choice.
 
 ## Known open items
 
-- Integer APIs now include `overflowing_add`, `overflowing_sub`,
+- Integer APIs include `overflowing_add`, `overflowing_sub`,
   `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
   overflow flag, plus `pow(u32)` with checked overflow and signed-integer
   `abs()` with minimum-value overflow checks, and modulo-width `rotate_left`
-  and `rotate_right`. Remaining numeric methods are bit counts.
+  and `rotate_right`, plus `count_ones`, `count_zeros`, `leading_zeros`,
+  `trailing_zeros`, `leading_ones`, and `trailing_ones`, returning `u32`.
 - `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.

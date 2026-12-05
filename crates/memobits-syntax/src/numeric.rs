@@ -185,6 +185,23 @@ pub fn rotate(kind: IntKind, value: i128, count: u32, left: bool) -> i128 {
     }
 }
 
+/// Rust-compatible integer bit counts. The result is always in `0..=bits`.
+pub fn bit_count(kind: IntKind, value: i128, method: &str) -> u32 {
+    let width = kind.bits;
+    let mask = (1u128 << width) - 1;
+    let value = (value as u128) & mask;
+    let inverse = !value & mask;
+    match method {
+        "count_ones" => value.count_ones(),
+        "count_zeros" => width - value.count_ones(),
+        "leading_zeros" => value.leading_zeros() - (128 - width),
+        "trailing_zeros" => value.trailing_zeros().min(width),
+        "leading_ones" => inverse.leading_zeros() - (128 - width),
+        "trailing_ones" => inverse.trailing_zeros().min(width),
+        _ => unreachable!("recognized integer bit count method"),
+    }
+}
+
 /// `pow` with the language's build-mode-independent checked overflow policy.
 pub fn checked_pow(kind: IntKind, mut base: i128, mut exponent: u32) -> Option<i128> {
     let mut result = 1i128;

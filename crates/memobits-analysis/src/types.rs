@@ -213,6 +213,12 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "abs"
             | "rotate_left"
             | "rotate_right"
+            | "count_ones"
+            | "count_zeros"
+            | "leading_zeros"
+            | "trailing_zeros"
+            | "leading_ones"
+            | "trailing_ones"
     )
 }
 
@@ -4664,7 +4670,16 @@ impl Checker {
     ) -> Ty {
         let unary = matches!(
             name,
-            "wrapping_neg" | "checked_neg" | "overflowing_neg" | "abs"
+            "wrapping_neg"
+                | "checked_neg"
+                | "overflowing_neg"
+                | "abs"
+                | "count_ones"
+                | "count_zeros"
+                | "leading_zeros"
+                | "trailing_zeros"
+                | "leading_ones"
+                | "trailing_ones"
         );
         let shift = name.ends_with("_shl") || name.ends_with("_shr");
         if arguments.len() != usize::from(!unary) {
@@ -4728,6 +4743,16 @@ impl Checker {
                     Ty::Error
                 }
             }
+        } else if matches!(
+            name,
+            "count_ones"
+                | "count_zeros"
+                | "leading_zeros"
+                | "trailing_zeros"
+                | "leading_ones"
+                | "trailing_ones"
+        ) {
+            U32
         } else {
             receiver
         }

@@ -4498,6 +4498,17 @@ fn emit_unary(
             body.instruction(&WasmInstruction::LocalGet(input));
             body.instruction(&WasmInstruction::End);
         }
+        (
+            UnaryOp::CountOnes
+            | UnaryOp::CountZeros
+            | UnaryOp::LeadingZeros
+            | UnaryOp::TrailingZeros
+            | UnaryOp::LeadingOnes
+            | UnaryOp::TrailingOnes,
+            Type::Primitive(kind),
+        ) => {
+            emit_integer_bit_count(body, op, input, *kind)?;
+        }
         (UnaryOp::Negate, Type::Primitive(Primitive::F32)) => {
             body.instruction(&WasmInstruction::LocalGet(input));
             body.instruction(&WasmInstruction::F32Neg);
@@ -4537,6 +4548,103 @@ fn emit_unary(
     };
     body.instruction(&WasmInstruction::LocalSet(output));
     Ok(())
+}
+
+fn emit_bit_pattern(
+    body: &mut WasmFunction,
+    input: u32,
+    kind: Primitive,
+    invert: bool,
+) -> Result<(), String> {
+    let bits = integer_bit_width(kind)?;
+    body.instruction(&WasmInstruction::LocalGet(input));
+    if bits < 32 {
+        let mask = (1u32 << bits) - 1;
+        body.instruction(&WasmInstruction::I32Const(mask as i32));
+        body.instruction(&WasmInstruction::I32And);
+        if invert {
+            body.instruction(&WasmInstruction::I32Const(mask as i32));
+            body.instruction(&WasmInstruction::I32Xor);
+        }
+    } else if invert {
+        if bits == 64 {
+            body.instruction(&WasmInstruction::I64Const(-1));
+            body.instruction(&WasmInstruction::I64Xor);
+        } else {
+            body.instruction(&WasmInstruction::I32Const(-1));
+            body.instruction(&WasmInstruction::I32Xor);
+        }
+    }
+    Ok(())
+}
+
+fn emit_integer_bit_count(
+    body: &mut WasmFunction,
+    op: UnaryOp,
+    input: u32,
+    primitive: Primitive,
+) -> Result<(), String> {
+    let bits = integer_bit_width(primitive)?;
+    let inverted = matches!(op, UnaryOp::LeadingOnes | UnaryOp::TrailingOnes);
+    if op == UnaryOp::CountZeros {
+        body.instruction(&WasmInstruction::I32Const(bits as i32));
+        emit_bit_pattern(body, input, primitive, false)?;
+        if bits == 64 {
+            body.instruction(&WasmInstruction::I64Popcnt);
+            body.instruction(&WasmInstruction::I32WrapI64);
+        } else {
+            body.instruction(&WasmInstruction::I32Popcnt);
+        }
+        body.instruction(&WasmInstruction::I32Sub);
+    } else if op == UnaryOp::CountOnes {
+        emit_bit_pattern(body, input, primitive, false)?;
+        if bits == 64 {
+            body.instruction(&WasmInstruction::I64Popcnt);
+            body.instruction(&WasmInstruction::I32WrapI64);
+        } else {
+            body.instruction(&WasmInstruction::I32Popcnt);
+        }
+    } else if matches!(op, UnaryOp::LeadingZeros | UnaryOp::LeadingOnes) {
+        emit_bit_pattern(body, input, primitive, inverted)?;
+        if bits == 64 {
+            body.instruction(&WasmInstruction::I64Clz);
+            body.instruction(&WasmInstruction::I32WrapI64);
+        } else {
+            body.instruction(&WasmInstruction::I32Clz);
+            if bits < 32 {
+                body.instruction(&WasmInstruction::I32Const((32 - bits) as i32));
+                body.instruction(&WasmInstruction::I32Sub);
+            }
+        }
+    } else if bits < 32 {
+        emit_bit_pattern(body, input, primitive, inverted)?;
+        body.instruction(&WasmInstruction::I32Eqz);
+        body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
+        body.instruction(&WasmInstruction::I32Const(bits as i32));
+        body.instruction(&WasmInstruction::Else);
+        emit_bit_pattern(body, input, primitive, inverted)?;
+        body.instruction(&WasmInstruction::I32Ctz);
+        body.instruction(&WasmInstruction::End);
+    } else {
+        emit_bit_pattern(body, input, primitive, inverted)?;
+        if bits == 64 {
+            body.instruction(&WasmInstruction::I64Ctz);
+            body.instruction(&WasmInstruction::I32WrapI64);
+        } else {
+            body.instruction(&WasmInstruction::I32Ctz);
+        }
+    }
+    Ok(())
+}
+
+fn integer_bit_width(primitive: Primitive) -> Result<u32, String> {
+    match primitive {
+        Primitive::I8 | Primitive::U8 => Ok(8),
+        Primitive::I16 | Primitive::U16 => Ok(16),
+        Primitive::I32 | Primitive::U32 => Ok(32),
+        Primitive::I64 | Primitive::U64 => Ok(64),
+        _ => Err("bit counts require an integer type".into()),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
