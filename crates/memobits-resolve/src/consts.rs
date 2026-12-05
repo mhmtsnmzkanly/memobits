@@ -1424,40 +1424,54 @@ impl Rewriter<'_, '_> {
                             (Some(value), Some(*format))
                         }
                     };
-                    let text = if let InterpolationPart::Text(text) = &part {
-                        Some(text.clone())
+                    let (text, numeric) = if let InterpolationPart::Text(text) = &part {
+                        (Some(text.clone()), false)
                     } else if format
                         .is_some_and(|format| format.radix != InterpolationRadix::Decimal)
                     {
-                        value.and_then(|value| match &value.kind {
-                            ExprKind::Path(path) => match self.lookup_path(path) {
-                                Lookup::Value((_, CVal::Int(v))) => {
-                                    let format = format.expect("non-decimal format exists");
-                                    Some(format_integer(v, format.radix, format.prefix))
-                                }
+                        (
+                            value.and_then(|value| match &value.kind {
+                                ExprKind::Path(path) => match self.lookup_path(path) {
+                                    Lookup::Value((_, CVal::Int(v))) => {
+                                        let format = format.expect("non-decimal format exists");
+                                        Some(format_integer(v, format.radix, format.prefix))
+                                    }
+                                    _ => None,
+                                },
                                 _ => None,
-                            },
-                            _ => None,
-                        })
+                            }),
+                            true,
+                        )
                     } else {
-                        value.and_then(|value| match &value.kind {
-                            ExprKind::Path(path) => match self.lookup_path(path) {
-                                Lookup::Value((_, CVal::Int(v))) => Some(v.to_string()),
-                                Lookup::Value((_, CVal::Bool(v))) => Some(v.to_string()),
-                                Lookup::Value((_, CVal::Char(v))) => Some(v.to_string()),
-                                Lookup::Value((_, CVal::Str(v))) => Some(v),
-                                // Rust's `Display`, the exact text the guest formatter produces.
-                                Lookup::Value((CTy::F32, CVal::Float(v))) => {
-                                    Some(format_float(v as f32, format))
-                                }
-                                Lookup::Value((_, CVal::Float(v))) => Some(format_float(v, format)),
+                        value
+                            .and_then(|value| match &value.kind {
+                                ExprKind::Path(path) => match self.lookup_path(path) {
+                                    Lookup::Value((_, CVal::Int(v))) => Some((v.to_string(), true)),
+                                    Lookup::Value((_, CVal::Bool(v))) => {
+                                        Some((v.to_string(), false))
+                                    }
+                                    Lookup::Value((_, CVal::Char(v))) => {
+                                        Some((v.to_string(), false))
+                                    }
+                                    Lookup::Value((_, CVal::Str(v))) => Some((v, false)),
+                                    // Rust's `Display`, the exact text the guest formatter produces.
+                                    Lookup::Value((CTy::F32, CVal::Float(v))) => {
+                                        Some((format_float(v as f32, format), true))
+                                    }
+                                    Lookup::Value((_, CVal::Float(v))) => {
+                                        Some((format_float(v, format), true))
+                                    }
+                                    _ => None,
+                                },
                                 _ => None,
-                            },
-                            _ => None,
-                        })
+                            })
+                            .map(|(text, numeric)| (Some(text), numeric))
+                            .unwrap_or((None, false))
                     };
                     let text = text.map(|text| {
-                        format.map_or(text.clone(), |format| pad_interpolation(&text, format))
+                        format.map_or(text.clone(), |format| {
+                            pad_interpolation(&text, format, numeric)
+                        })
                     });
                     match (text, part) {
                         (
@@ -1629,10 +1643,24 @@ fn push_text(parts: &mut Vec<InterpolationPart>, text: &str) {
     }
 }
 
-fn pad_interpolation(text: &str, format: InterpolationFormat) -> String {
+fn pad_interpolation(text: &str, format: InterpolationFormat, numeric: bool) -> String {
     let padding = usize::from(format.width).saturating_sub(text.len());
     if padding == 0 {
         return text.to_owned();
+    }
+    if numeric && format.fill == b'0' && format.alignment == InterpolationAlignment::Right {
+        let sign_len = usize::from(text.starts_with('-'));
+        let prefix = text[sign_len..]
+            .as_bytes()
+            .get(..2)
+            .filter(|prefix| matches!(*prefix, b"0b" | b"0o" | b"0x"))
+            .map_or(0, |_| 2);
+        let split = sign_len + prefix;
+        let mut result = String::with_capacity(usize::from(format.width));
+        result.push_str(&text[..split]);
+        result.extend(std::iter::repeat('0').take(padding));
+        result.push_str(&text[split..]);
+        return result;
     }
     let (left, right) = match format.alignment {
         InterpolationAlignment::Left => (0, padding),

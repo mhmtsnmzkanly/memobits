@@ -108,8 +108,7 @@ selected exports and bundled/sidecar choice.
 
 ## Known open items
 
-- interpolation sign-aware numeric formatting; `overflowing_*`, `pow`, `abs`,
-  rotates, bit counts.
+- interpolation `overflowing_*`, `pow`, `abs`, rotates, bit counts.
 - `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.

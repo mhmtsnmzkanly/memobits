@@ -93,13 +93,14 @@ pub(super) fn int_write() -> WasmFunction {
     const RADIX: u32 = 3;
     const UPPERCASE: u32 = 4;
     const PREFIX: u32 = 5;
-    const MAGNITUDE: u32 = 6;
-    const COUNTER: u32 = 7;
-    const LEN: u32 = 8;
-    const POSITION: u32 = 9;
-    const NEGATIVE: u32 = 10;
-    const DIGIT: u32 = 11;
-    let mut body = WasmFunction::new([(2, ValType::I64), (4, ValType::I32)]);
+    const ZERO_PADDING: u32 = 6;
+    const MAGNITUDE: u32 = 7;
+    const COUNTER: u32 = 8;
+    const LEN: u32 = 9;
+    const POSITION: u32 = 10;
+    const NEGATIVE: u32 = 11;
+    const DIGIT: u32 = 12;
+    let mut body = WasmFunction::new([(2, ValType::I64), (5, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
         .local_set(MAGNITUDE)
@@ -143,6 +144,10 @@ pub(super) fn int_write() -> WasmFunction {
         .i32_add()
         .local_set(LEN)
         .end()
+        .local_get(LEN)
+        .local_get(ZERO_PADDING)
+        .i32_add()
+        .local_set(LEN)
         // Write the digits from the end.
         .local_get(DESTINATION)
         .local_get(LEN)
@@ -221,6 +226,36 @@ pub(super) fn int_write() -> WasmFunction {
         .end()
         .end()
         .i32_store8(byte_arg(0))
+        .end()
+        .local_get(ZERO_PADDING)
+        .if_(BlockType::Empty)
+        .local_get(DESTINATION)
+        .local_get(NEGATIVE)
+        .i32_add()
+        .local_get(PREFIX)
+        .i32_const(2)
+        .i32_mul()
+        .i32_add()
+        .local_set(POSITION)
+        .local_get(ZERO_PADDING)
+        .local_set(DIGIT)
+        .loop_(BlockType::Empty)
+        .local_get(DIGIT)
+        .i32_eqz()
+        .br_if(1)
+        .local_get(POSITION)
+        .i32_const(ASCII_ZERO)
+        .i32_store8(byte_arg(0))
+        .local_get(POSITION)
+        .i32_const(1)
+        .i32_add()
+        .local_set(POSITION)
+        .local_get(DIGIT)
+        .i32_const(1)
+        .i32_sub()
+        .local_set(DIGIT)
+        .br(0)
+        .end()
         .end()
         .local_get(LEN)
         .end();
@@ -323,6 +358,7 @@ pub(super) fn fill_write() -> WasmFunction {
 }
 
 /// How a value part is formatted.
+#[derive(Clone, Copy)]
 enum Kind {
     Text,
     Bool,
@@ -528,12 +564,13 @@ fn emit_value_write(
     int_write: u32,
     char_write: u32,
     float_write: u32,
-    radix: u32,
-    uppercase: i32,
-    prefix: i32,
-    precision: i32,
+    format: InterpolationFormat,
 ) -> Result<(), String> {
-    match kind_of(&value_type(function, operand)?)? {
+    let kind = kind_of(&value_type(function, operand)?)?;
+    let sign_aware_zero = format.fill == b'0'
+        && format.alignment == InterpolationAlignment::Right
+        && matches!(kind, Kind::Integer { .. } | Kind::Float { .. });
+    match kind {
         Kind::Text => {
             body.instruction(&I::LocalGet(cursor));
             emit_operand(body, function, param_count, operand, layout, frame)?;
@@ -578,23 +615,45 @@ fn emit_value_write(
                 signed,
                 wide,
             )?;
-            body.instruction(&I::I32Const(radix as i32));
-            body.instruction(&I::I32Const(uppercase));
-            body.instruction(&I::I32Const(prefix));
+            body.instruction(&I::I32Const(radix_value(format.radix) as i32));
+            body.instruction(&I::I32Const(radix_uppercase(format.radix)));
+            body.instruction(&I::I32Const(i32::from(format.prefix)));
+            if sign_aware_zero {
+                emit_padding(body, format.width, raw_length);
+            } else {
+                body.instruction(&I::I32Const(0));
+            }
             body.instruction(&I::Call(int_write));
             body.instruction(&I::Drop);
         }
         Kind::Float { wide } => {
             body.instruction(&I::LocalGet(cursor));
             push_float(body, function, param_count, operand, layout, frame, wide)?;
-            body.instruction(&I::I32Const(precision));
+            body.instruction(&I::I32Const(float_precision(Some(format))));
+            if sign_aware_zero {
+                emit_padding(body, format.width, raw_length);
+            } else {
+                body.instruction(&I::I32Const(0));
+            }
             body.instruction(&I::Call(float_write));
             body.instruction(&I::Drop);
         }
     }
     body.instruction(&I::LocalGet(cursor));
-    body.instruction(&I::LocalGet(raw_length));
-    body.instruction(&I::I32WrapI64);
+    if sign_aware_zero {
+        body.instruction(&I::LocalGet(raw_length));
+        body.instruction(&I::I64Const(i64::from(format.width)));
+        body.instruction(&I::I64LtU);
+        body.instruction(&I::If(BlockType::Result(ValType::I64)));
+        body.instruction(&I::I64Const(i64::from(format.width)));
+        body.instruction(&I::Else);
+        body.instruction(&I::LocalGet(raw_length));
+        body.instruction(&I::End);
+        body.instruction(&I::I32WrapI64);
+    } else {
+        body.instruction(&I::LocalGet(raw_length));
+        body.instruction(&I::I32WrapI64);
+    }
     body.instruction(&I::I32Add);
     body.instruction(&I::LocalSet(cursor));
     Ok(())
@@ -813,6 +872,7 @@ pub(super) fn emit(
                     body.instruction(&I::I32Const(10));
                     body.instruction(&I::I32Const(0));
                     body.instruction(&I::I32Const(0));
+                    body.instruction(&I::I32Const(0));
                     body.instruction(&I::Call(int_write));
                     advance(body);
                 }
@@ -820,11 +880,16 @@ pub(super) fn emit(
                     body.instruction(&I::LocalGet(cursor));
                     push_float(body, function, param_count, operand, layout, frame, wide)?;
                     body.instruction(&I::I32Const(-1));
+                    body.instruction(&I::I32Const(0));
                     body.instruction(&I::Call(float_write));
                     advance(body);
                 }
             },
             InterpolationPart::FormattedValue(operand, format) => {
+                let formatted_kind = kind_of(&value_type(function, operand)?)?;
+                let zero_pad_inside = format.fill == b'0'
+                    && format.alignment == InterpolationAlignment::Right
+                    && matches!(formatted_kind, Kind::Integer { .. } | Kind::Float { .. });
                 emit_value_length(
                     body,
                     function,
@@ -839,12 +904,14 @@ pub(super) fn emit(
                     float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalSet(scratch64));
-                body.instruction(&I::LocalGet(cursor));
-                body.instruction(&I::I32Const(i32::from(format.fill)));
-                emit_padding_count(body, *format, scratch64, true);
-                body.instruction(&I::Call(fill_write));
-                emit_padding_count(body, *format, scratch64, true);
-                advance(body);
+                if !zero_pad_inside {
+                    body.instruction(&I::LocalGet(cursor));
+                    body.instruction(&I::I32Const(i32::from(format.fill)));
+                    emit_padding_count(body, *format, scratch64, true);
+                    body.instruction(&I::Call(fill_write));
+                    emit_padding_count(body, *format, scratch64, true);
+                    advance(body);
+                }
                 emit_value_write(
                     body,
                     function,
@@ -857,17 +924,16 @@ pub(super) fn emit(
                     int_write,
                     char_write,
                     float_write,
-                    radix_value(format.radix),
-                    radix_uppercase(format.radix),
-                    i32::from(format.prefix),
-                    float_precision(Some(*format)),
+                    *format,
                 )?;
-                body.instruction(&I::LocalGet(cursor));
-                body.instruction(&I::I32Const(i32::from(format.fill)));
-                emit_padding_count(body, *format, scratch64, false);
-                body.instruction(&I::Call(fill_write));
-                emit_padding_count(body, *format, scratch64, false);
-                advance(body);
+                if !zero_pad_inside {
+                    body.instruction(&I::LocalGet(cursor));
+                    body.instruction(&I::I32Const(i32::from(format.fill)));
+                    emit_padding_count(body, *format, scratch64, false);
+                    body.instruction(&I::Call(fill_write));
+                    emit_padding_count(body, *format, scratch64, false);
+                    advance(body);
+                }
             }
         }
     }

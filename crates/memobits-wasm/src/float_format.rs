@@ -31,14 +31,14 @@ pub(super) const SCRATCH_BYTES: u32 = TEXT_OFFSET + TEXT_BYTES;
 pub(super) fn signatures() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     use ValType::{I32, I64};
     vec![
-        (vec![I32, I64, I32], vec![]),         // big_set
-        (vec![I32, I32], vec![]),              // big_mul
-        (vec![I32, I32], vec![I32]),           // big_cmp
-        (vec![I32, I32], vec![]),              // big_sub
-        (vec![I32, I32, I32], vec![]),         // big_add
-        (vec![I32, I32], vec![]),              // big_pow10
-        (vec![I64, I32, I32], vec![I32]),      // float_text
-        (vec![I32, I64, I32, I32], vec![I32]), // float_write
+        (vec![I32, I64, I32], vec![]),              // big_set
+        (vec![I32, I32], vec![]),                   // big_mul
+        (vec![I32, I32], vec![I32]),                // big_cmp
+        (vec![I32, I32], vec![]),                   // big_sub
+        (vec![I32, I32, I32], vec![]),              // big_add
+        (vec![I32, I32], vec![]),                   // big_pow10
+        (vec![I64, I32, I32], vec![I32]),           // float_text
+        (vec![I32, I64, I32, I32, I32], vec![I32]), // float_write
     ]
 }
 
@@ -445,13 +445,40 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
             ),
         ),
         assemble(
-            &[("dest", I32), ("bits", I64), ("is32", I32), ("precision", I32)],
-            &[("len", I32)],
+            &[("dest", I32), ("bits", I64), ("is32", I32), ("precision", I32), ("zero_padding", I32)],
+            &[("len", I32), ("padpos", I32), ("padcount", I32)],
             &callees,
             &format!(
                 "
                 local.get $bits local.get $is32 local.get $precision call $float_text local.set $len
-                local.get $dest i32.const {text} local.get $len memory.copy
+                local.get $zero_padding i32.eqz
+                if $plain
+                  local.get $dest i32.const {text} local.get $len memory.copy
+                else
+                  i32.const {text} i32.load8_u 0 i32.const 45 i32.eq
+                  if $negative
+                    local.get $dest i32.const {text} i32.const 1 memory.copy
+                    local.get $dest i32.const 1 i32.add local.get $zero_padding i32.add
+                    i32.const {text} i32.const 1 i32.add
+                    local.get $len i32.const 1 i32.sub memory.copy
+                    local.get $dest i32.const 1 i32.add local.set $padpos
+                  else
+                    local.get $dest local.get $zero_padding i32.add
+                    i32.const {text} local.get $len memory.copy
+                    local.get $dest local.set $padpos
+                  end
+                  local.get $zero_padding local.set $padcount
+                  block $fill_done
+                    loop $fill
+                      local.get $padcount i32.eqz br_if $fill_done
+                      local.get $padpos i32.const 48 i32.store8 0
+                      local.get $padpos i32.const 1 i32.add local.set $padpos
+                      local.get $padcount i32.const 1 i32.sub local.set $padcount
+                      br $fill
+                    end
+                  end
+                  local.get $len local.get $zero_padding i32.add local.set $len
+                end
                 local.get $len
                 "
             ),
@@ -609,7 +636,7 @@ mod tests {
         TypeSection,
     };
 
-    /// A module with the float functions only; `float_write(dest, bits, is32, precision)`.
+    /// A module with the float functions only; `float_write` accepts sign-aware zero padding.
     fn module() -> Vec<u8> {
         let mut types = TypeSection::new();
         let mut functions = FunctionSection::new();
@@ -662,12 +689,12 @@ mod tests {
             .instantiate_and_start(&mut store, &module)
             .unwrap();
         let write = instance
-            .get_typed_func::<(i32, i64, i32, i32), i32>(&store, "float_write")
+            .get_typed_func::<(i32, i64, i32, i32, i32), i32>(&store, "float_write")
             .unwrap();
         let memory = instance.get_memory(&store, "memory").unwrap();
         let mut check = |bits: u64, is32: bool, precision: i32, expected: String| {
             let len = write
-                .call(&mut store, (0, bits as i64, i32::from(is32), precision))
+                .call(&mut store, (0, bits as i64, i32::from(is32), precision, 0))
                 .unwrap();
             let mut text = vec![0u8; len as usize];
             memory.read(&store, 0, &mut text).unwrap();

@@ -809,11 +809,14 @@ fn allocation_failure_is_a_controlled_trap() {
 #[test]
 fn interpolation_width_alignment_and_zero_fill_match_in_source_and_wasm() {
     let f = Fixture::new("memobits-g4-interpolation");
-    let expected = "[    -7]|[-7    ]|[ -7  ]|[0000-7]|[  é]|[ 😀]|[   1.5]|[true   ]| 18446744073709551615|18446744073709551615| 100000000000000000000";
+    let expected = format!(
+        "[    -7]|[-7    ]|[ -7  ]|[-00007]|[  é]|[ 😀]|[   1.5]|[true   ]| 18446744073709551615|18446744073709551615| 100000000000000000000|{}|00é",
+        format!("{:08.1}", -1.5f64)
+    );
     let check = expect(
-        "let n: i32 = -7; let b := true; let s := \"é\"; let c := '😀'; let f: f32 = 1.5; let d: f64 = 1e20; let wide: u64 = 18446744073709551615;",
-        "[{n:>6}]|[{n:<6}]|[{n:^5}]|[{n:06}]|[{s:>4}]|[{c:>5}]|[{f:>6}]|[{b:<7}]|{wide:>21}|{wide:>4}|{d:>22}",
-        expected,
+        "let n: i32 = -7; let b := true; let s := \"é\"; let c := '😀'; let f: f32 = 1.5; let d: f64 = 1e20; let wide: u64 = 18446744073709551615; let negative_float: f64 = -1.5;",
+        "[{n:>6}]|[{n:<6}]|[{n:^5}]|[{n:06}]|[{s:>4}]|[{c:>5}]|[{f:>6}]|[{b:<7}]|{wide:>21}|{wide:>4}|{d:>22}|{negative_float:08.1}|{s:04}",
+        &expected,
     );
     project(
         &f,
@@ -828,8 +831,8 @@ fn integer_radix_interpolation_matches_in_source_and_wasm() {
     let f = Fixture::new("memobits-g4-interpolation");
     let check = expect(
         "let n: i32 = 255; let negative: i32 = -255; let signed_min: i64 = -9223372036854775808; let wide: u64 = 18446744073709551615;",
-        "{n:x}|{n:X}|{n:b}|{n:o}|{n:#x}|{n:#X}|{n:#b}|{n:#o}|{negative:#x}|{signed_min:#x}|{wide:#X}|{n:>#10x}|{n:>12b}",
-        "ff|FF|11111111|377|0xff|0xFF|0b11111111|0o377|-0xff|-0x8000000000000000|0xFFFFFFFFFFFFFFFF|      0xff|    11111111",
+        "{n:x}|{n:X}|{n:b}|{n:o}|{n:#x}|{n:#X}|{n:#b}|{n:#o}|{negative:#x}|{negative:#010x}|{signed_min:#x}|{wide:#X}|{n:>#10x}|{n:>12b}",
+        "ff|FF|11111111|377|0xff|0xFF|0b11111111|0o377|-0xff|-0x00000ff|-0x8000000000000000|0xFFFFFFFFFFFFFFFF|      0xff|    11111111",
     );
     project(
         &f,
@@ -906,13 +909,13 @@ fn constant_radix_interpolation_keeps_the_requested_padding() {
     let f = Fixture::new("memobits-g4-interpolation");
     let check = expect(
         "",
-        "{N:08x}|{N:08X}|{N:#x}|{N:#X}",
-        "000000ff|000000FF|0xff|0xFF",
+        "{N:08x}|{N:08X}|{N:#x}|{N:#X}|{M:#010x}",
+        "000000ff|000000FF|0xff|0xFF|-0x00000ff",
     );
     project(
         &f,
         "alloc = true",
-        &format!("{AT}const N: u32 = 255;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+        &format!("{AT}const N: u32 = 255;\nconst M: i32 = -255;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
     );
     run_source_and_wasm(&f, OK);
 }
@@ -920,12 +923,16 @@ fn constant_radix_interpolation_keeps_the_requested_padding() {
 #[test]
 fn constant_float_precision_interpolation_matches_rust() {
     let f = Fixture::new("memobits-g4-interpolation");
-    let check = expect("", "{A:.2}|{B:.1}", "0.10|10.0");
+    let check = expect(
+        "",
+        "{A:.2}|{B:.1}|{C:08.1}",
+        &format!("0.10|10.0|{}", format!("{:08.1}", -1.5f64)),
+    );
     project(
         &f,
         "alloc = true",
         &format!(
-            "{AT}const A: f32 = 0.1;\nconst B: f64 = 9.99;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
+            "{AT}const A: f32 = 0.1;\nconst B: f64 = 9.99;\nconst C: f64 = -1.5;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
         ),
     );
     run_source_and_wasm(&f, OK);

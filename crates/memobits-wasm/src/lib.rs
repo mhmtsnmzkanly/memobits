@@ -2979,6 +2979,7 @@ fn encode_frames_traced(
                 ValType::I32,
                 ValType::I32,
                 ValType::I32,
+                ValType::I32,
             ],
             [ValType::I32],
         ); // int_write

@@ -867,7 +867,7 @@ Facts about the shipped behavior; no new decisions.
   The three formatting helpers are added to the module only when an
   interpolation is reachable. Text pieces use the same static data table as
   string literals.
-- Limits: sign-aware numeric padding and other format
+- Limits: other format
   specifiers beyond G4-03; interpolating expressions or fields (bind a local first);
   interpolation in `const` initializers (a later step); raw literals.
 
@@ -883,7 +883,9 @@ Facts about the shipped behavior; no new decisions.
   hexadecimal (`x`) and uppercase hexadecimal (`X`), with optional alternate
   prefixes using `#` before width, such as `{n:#x}`, `{n:#08X}` and
   `{n:>#8b}`. Negative signed values keep a leading minus sign before the
-  prefix. Decimal remains the default; sign-aware zero padding remains open.
+  prefix. Right-aligned zero fill on integers and floats is inserted after the
+  sign and radix prefix; other values keep ordinary field padding. Decimal
+  remains the default.
 - The resolved width and alignment are part of an interpolation's synthesized
   function shape. Wasm includes padding in its checked length pass, reserves
   once, then writes the fill bytes and value into the same allocation. Constant
