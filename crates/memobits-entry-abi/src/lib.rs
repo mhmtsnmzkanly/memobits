@@ -13,8 +13,9 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// Unit result successes while preserving prior versions. Version 5 carries
 /// a bounded primitive/String-field description for returned Error values. Version 6
 /// extends scalar nested options to sixteen levels. Version 7 allows dotted
-/// field paths for scalar leaves nested in supported Error records.
-const VERSION: u8 = 7;
+/// field paths for nested Error records. Version 8 describes primitive Lists
+/// in Error fields.
+const VERSION: u8 = 8;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
@@ -50,6 +51,18 @@ pub enum Scalar {
     Char = 12,
     Unit = 13,
     String = 14,
+    ListBool = 15,
+    ListChar = 16,
+    ListI8 = 17,
+    ListI16 = 18,
+    ListI32 = 19,
+    ListI64 = 20,
+    ListU8 = 21,
+    ListU16 = 22,
+    ListU32 = 23,
+    ListU64 = 24,
+    ListF32 = 25,
+    ListF64 = 26,
 }
 
 impl Scalar {
@@ -69,6 +82,18 @@ impl Scalar {
             12 => Self::Char,
             13 => Self::Unit,
             14 => Self::String,
+            15 => Self::ListBool,
+            16 => Self::ListChar,
+            17 => Self::ListI8,
+            18 => Self::ListI16,
+            19 => Self::ListI32,
+            20 => Self::ListI64,
+            21 => Self::ListU8,
+            22 => Self::ListU16,
+            23 => Self::ListU32,
+            24 => Self::ListU64,
+            25 => Self::ListF32,
+            26 => Self::ListF64,
             _ => return None,
         })
     }
@@ -80,14 +105,38 @@ impl Scalar {
             Self::I32 | Self::U32 | Self::F32 | Self::Char => 4,
             Self::I64 | Self::U64 | Self::F64 => 8,
             Self::Unit => 0,
-            Self::String => 12,
+            Self::String
+            | Self::ListBool
+            | Self::ListChar
+            | Self::ListI8
+            | Self::ListI16
+            | Self::ListI32
+            | Self::ListI64
+            | Self::ListU8
+            | Self::ListU16
+            | Self::ListU32
+            | Self::ListU64
+            | Self::ListF32
+            | Self::ListF64 => 12,
         }
     }
 
     /// Width of this field in the canonical WIT record representation.
     pub fn canonical_width(self) -> u32 {
         match self {
-            Self::String => 8,
+            Self::String
+            | Self::ListBool
+            | Self::ListChar
+            | Self::ListI8
+            | Self::ListI16
+            | Self::ListI32
+            | Self::ListI64
+            | Self::ListU8
+            | Self::ListU16
+            | Self::ListU32
+            | Self::ListU64
+            | Self::ListF32
+            | Self::ListF64 => 8,
             _ => self.width(),
         }
     }
@@ -99,8 +148,60 @@ impl Scalar {
             Self::I16 | Self::U16 => 2,
             Self::I64 | Self::U64 | Self::F64 => 8,
             Self::Unit => 1,
-            Self::I32 | Self::U32 | Self::F32 | Self::Char | Self::String => 4,
+            Self::I32
+            | Self::U32
+            | Self::F32
+            | Self::Char
+            | Self::String
+            | Self::ListBool
+            | Self::ListChar
+            | Self::ListI8
+            | Self::ListI16
+            | Self::ListI32
+            | Self::ListI64
+            | Self::ListU8
+            | Self::ListU16
+            | Self::ListU32
+            | Self::ListU64
+            | Self::ListF32
+            | Self::ListF64 => 4,
         }
+    }
+
+    pub fn list_element(self) -> Option<Self> {
+        Some(match self {
+            Self::ListBool => Self::Bool,
+            Self::ListChar => Self::Char,
+            Self::ListI8 => Self::I8,
+            Self::ListI16 => Self::I16,
+            Self::ListI32 => Self::I32,
+            Self::ListI64 => Self::I64,
+            Self::ListU8 => Self::U8,
+            Self::ListU16 => Self::U16,
+            Self::ListU32 => Self::U32,
+            Self::ListU64 => Self::U64,
+            Self::ListF32 => Self::F32,
+            Self::ListF64 => Self::F64,
+            _ => return None,
+        })
+    }
+
+    pub fn as_list(self) -> Option<Self> {
+        Some(match self {
+            Self::Bool => Self::ListBool,
+            Self::Char => Self::ListChar,
+            Self::I8 => Self::ListI8,
+            Self::I16 => Self::ListI16,
+            Self::I32 => Self::ListI32,
+            Self::I64 => Self::ListI64,
+            Self::U8 => Self::ListU8,
+            Self::U16 => Self::ListU16,
+            Self::U32 => Self::ListU32,
+            Self::U64 => Self::ListU64,
+            Self::F32 => Self::ListF32,
+            Self::F64 => Self::ListF64,
+            _ => return None,
+        })
     }
 }
 
@@ -116,7 +217,7 @@ pub struct Metadata<'a> {
     pub error_id: u32,
     pub error_name: &'a str,
     /// Optional semicolon-separated `name,scalar,source_offset,canonical_offset`
-    /// entries for primitive or String fields in the declared Error record.
+    /// entries for supported fields in the declared Error record.
     pub error_fields: &'a str,
 }
 
@@ -235,6 +336,9 @@ impl<'a> Metadata<'a> {
 
     fn valid_for_version(self, version: u8) -> bool {
         let offset = u32::from(self.payload_offset);
+        if self.success.list_element().is_some() {
+            return false;
+        }
         if self.family == Family::NestedOption {
             let width = self.success.width();
             let nested_payload_offset = u32::from(self.inner_offset);
@@ -265,6 +369,7 @@ impl<'a> Metadata<'a> {
                     self.error_fields,
                     self.size - u32::from(self.payload_offset),
                     version >= 7,
+                    version >= 8,
                 );
         }
         if self.family == Family::Option {
@@ -294,11 +399,21 @@ impl<'a> Metadata<'a> {
                 .error_name
                 .chars()
                 .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-            && valid_error_fields(self.error_fields, self.size - offset, version >= 7)
+            && valid_error_fields(
+                self.error_fields,
+                self.size - offset,
+                version >= 7,
+                version >= 8,
+            )
     }
 }
 
-fn valid_error_fields(fields: &str, result_size: u32, allow_nested_paths: bool) -> bool {
+fn valid_error_fields(
+    fields: &str,
+    result_size: u32,
+    allow_nested_paths: bool,
+    allow_lists: bool,
+) -> bool {
     if fields.is_empty() {
         return true;
     }
@@ -318,6 +433,9 @@ fn valid_error_fields(fields: &str, result_size: u32, allow_nested_paths: bool) 
         let Some(scalar) = scalar.parse::<u8>().ok().and_then(Scalar::from_tag) else {
             return false;
         };
+        if scalar.list_element().is_some() && !allow_lists {
+            return false;
+        }
         let (Ok(source), Ok(canonical)) = (source.parse::<u32>(), canonical.parse::<u32>()) else {
             return false;
         };
@@ -789,6 +907,49 @@ mod tests {
         let mut legacy_array = encoded_array;
         legacy_array[0] = 6;
         assert!(Metadata::decode(&legacy_array).is_none());
+        let list_metadata = Metadata {
+            error_fields: "code,8,4,0;values,23,8,4",
+            size: 32,
+            ..metadata
+        };
+        let encoded_list = list_metadata.encode().unwrap();
+        assert_eq!(Metadata::decode(&encoded_list), Some(list_metadata));
+        let mut legacy_list = encoded_list;
+        legacy_list[0] = 7;
+        assert!(Metadata::decode(&legacy_list).is_none());
+        for list_scalar in [
+            Scalar::ListBool,
+            Scalar::ListChar,
+            Scalar::ListI8,
+            Scalar::ListI16,
+            Scalar::ListI32,
+            Scalar::ListI64,
+            Scalar::ListU8,
+            Scalar::ListU16,
+            Scalar::ListU32,
+            Scalar::ListU64,
+            Scalar::ListF32,
+            Scalar::ListF64,
+        ] {
+            let schema = format!("code,8,4,0;values,{},8,4", list_scalar as u8);
+            let encoded = Metadata {
+                error_fields: &schema,
+                ..list_metadata
+            }
+            .encode()
+            .unwrap();
+            assert_eq!(Metadata::decode(&encoded).unwrap().error_fields, schema);
+            assert_eq!(
+                list_scalar.list_element().unwrap().as_list(),
+                Some(list_scalar)
+            );
+        }
+        assert!(Metadata {
+            success: Scalar::ListU32,
+            ..list_metadata
+        }
+        .encode()
+        .is_none());
         for invalid_path in [".message", "detail.", "detail..message"] {
             assert!(Metadata {
                 error_fields: match invalid_path {

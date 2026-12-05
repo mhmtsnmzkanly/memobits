@@ -81,6 +81,18 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
         Scalar::F64 => Type::Float64,
         Scalar::Unit => unreachable!("Error fields cannot be Unit"),
         Scalar::String => Type::String,
+        Scalar::ListBool
+        | Scalar::ListChar
+        | Scalar::ListI8
+        | Scalar::ListI16
+        | Scalar::ListI32
+        | Scalar::ListI64
+        | Scalar::ListU8
+        | Scalar::ListU16
+        | Scalar::ListU32
+        | Scalar::ListU64
+        | Scalar::ListF32
+        | Scalar::ListF64 => unreachable!("List types are checked separately"),
     }
 }
 
@@ -125,6 +137,13 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
     }
     fn matches_type(actual: &Type, expected: &FieldShape) -> bool {
         if let Some(scalar) = expected.scalar {
+            if let Some(element) = scalar.list_element() {
+                let Type::List(list) = actual else {
+                    return false;
+                };
+                return expected.children.is_empty()
+                    && list.ty() == error_field_component_type(element);
+            }
             return expected.children.is_empty() && *actual == error_field_component_type(scalar);
         }
         if expected.children.is_empty() {
@@ -564,6 +583,12 @@ fn component_success(value: Val) -> Result<EntrySuccess, RunError> {
         Val::Float64(v) => EntrySuccess::F64(v),
         Val::Char(v) => EntrySuccess::Char(v),
         Val::String(v) => EntrySuccess::String(v),
+        Val::List(values) => EntrySuccess::List(
+            values
+                .into_iter()
+                .map(component_success)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         _ => return Err(entry::invalid("invalid component outcome success")),
     })
 }

@@ -2129,6 +2129,9 @@ fn component_outcome_has_string_error(program: &Program, ty: &Type) -> bool {
 
 fn outcome_field_scalar(ty: &Type) -> Option<entry_abi::Scalar> {
     use entry_abi::Scalar;
+    if let Type::List(element) = ty {
+        return outcome_field_scalar(element)?.as_list();
+    }
     let Type::Primitive(primitive) = ty else {
         return (*ty == Type::String).then_some(Scalar::String);
     };
@@ -2152,6 +2155,7 @@ fn outcome_field_scalar(ty: &Type) -> Option<entry_abi::Scalar> {
 fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, u32), String> {
     match ty {
         Type::String => Ok((8, 4)),
+        Type::List(element) if outcome_field_scalar(element).is_some() => Ok((8, 4)),
         Type::Primitive(primitive) if *primitive != Primitive::Unit => storage_layout(*primitive),
         Type::Struct(id) => {
             let TypeDefKind::Struct { fields } = &types
@@ -2662,9 +2666,16 @@ fn outcome_entry(
             .count() as u32)
             .checked_mul(4)
             .ok_or("outcome cleanup layout overflow")?;
+        let list_cleanup_bytes = (fields
+            .iter()
+            .filter(|field| field.scalar.list_element().is_some())
+            .count() as u32)
+            .checked_mul(4)
+            .ok_or("outcome cleanup layout overflow")?;
         size = align_up(
             cleanup_base
                 .checked_add(string_cleanup_bytes)
+                .and_then(|size| size.checked_add(list_cleanup_bytes))
                 .ok_or("outcome cleanup layout overflow")?,
             error_align,
         )

@@ -25,7 +25,7 @@ application signatures and aggregate library exports are rejected with LE900.
 
 The default output is an experimental core Wasm module. `mb build --component`
 can also produce application and library components with scalar
-parameters and scalar or Unit results, as well as application `T?`, scalar options nested through sixteen levels, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms support root or derived Error records with public primitive/String fields, nested public records, or fixed arrays of those values, with Unit success represented by `result<_, error>`; see the [component contract](component-model-contract.md) for
+parameters and scalar or Unit results, as well as application `T?`, scalar options nested through sixteen levels, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms support root or derived Error records with public primitive/String fields, primitive-element Lists, nested public records, or fixed arrays of those values, with Unit success represented by `result<_, error>`; see the [component contract](component-model-contract.md) for
 gates. Library option exports are limited to primitive payloads; outcomes accept
 Unit or primitive success payloads and root or supported derived Error records,
 and owned scalar parameters.

@@ -2712,6 +2712,10 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             "supports primitive, String, or nested record fields only",
         ),
         (
+            "use alloc::List; pub type Derived: Error { pub labels: List<List<u32>> } pub fn work() -> i32 ! Derived { let labels: List<List<u32>> = []; Err(Derived { code: 4, labels: labels }) }",
+            "supports primitive, String, or nested record fields only",
+        ),
+        (
             include_str!("../fixtures/cli/components/library/gates_option_parameter.mb"),
             "owned scalar parameters",
         ),
@@ -3765,6 +3769,65 @@ fn component_outcomes_transfer_fixed_array_error_fields_and_clean_them_in_post_r
                         if label == "label" && text == "Zoë 東京 🌍" && count == "count")
                         && matches!(second.as_slice(), [(label, Val::String(text)), (count, Val::U16(5))]
                             if label == "label" && text == "again" && count == "count"))))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_outcomes_transfer_primitive_list_error_fields_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List;\npub type Detail { pub values: List<u32> }\npub type Derived: Error { pub detail: Detail }\nfn make_values() -> List<u32> { var values: List<u32> = []; values.push(10); values.push(20); values }\nfn main() -> i32 ! Derived { let values := make_values(); let detail := Detail { values: values }; Err(Derived { code: 12, detail: detail }) }\n",
+    );
+    for args in [
+        &["build", "--output", "list-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "list-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(component-list-error::main::Derived, code=12, detail.values=list([u32(10), u32(20)]))\n";
+    for artifact in ["list-error-core.wasm", "list-error-component.wasm"] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("list-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(12)),
+                    (detail_name, Val::Record(detail)),
+                ] if code == "code" && detail_name == "detail"
+                    && matches!(detail.as_slice(), [
+                        (values_name, Val::List(values)),
+                    ] if values_name == "values"
+                        && matches!(values.as_slice(), [Val::U32(10), Val::U32(20)]))))));
         main.post_return(&mut store).unwrap();
     }
 }

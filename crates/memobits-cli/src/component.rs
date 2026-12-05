@@ -1185,7 +1185,7 @@ pub fn encode(
                 ("main", ExportKind::Func, core_func),
                 ("memory", ExportKind::Memory, memory),
             ];
-            if adapter.has_string_fields {
+            if adapter.has_owned_fields {
                 let release = component.core_alias_export(
                     None,
                     instance,
@@ -1203,6 +1203,8 @@ pub fn encode(
             let mut options = vec![wasm_encoder::CanonicalOption::Memory(memory)];
             if adapter.has_string_fields {
                 options.push(wasm_encoder::CanonicalOption::UTF8);
+            }
+            if adapter.has_owned_fields {
                 let post_return = component.core_alias_export(
                     None,
                     shim_instance,

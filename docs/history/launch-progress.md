@@ -1685,3 +1685,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Source Wasm and canonical layouts are checked separately. String descriptors inside nested records and arrays remain live until the Component post-return hook releases them. Lists, enums, zero-length arrays, Unit and unsupported/private record shapes remain rejected for Error fields.
 - Tests compare core Wasm and Component output and run 256 repeated Wasmtime calls for nested-record and array-of-record errors. The Component CLI group (61), entry ABI (8), D2 owner transport (4), and D1 cleanup (7) passed; formatting and diff checks were clean.
 
+## S5-2b primitive List Error fields follow-up (2026-12-05)
+- Error metadata v8 adds bounded descriptor tags for `List<T>` where `T` is a primitive scalar. Source descriptor pointer/length becomes the canonical WIT list pointer/length; the allocation handle is kept in the private result-cell tail until `post-return` releases it. Core execution decodes list elements into the returned Error value.
+- Nested public records can contain these List fields. String-element and recursive Lists, enums and other non-scalar aggregates remain gated.
+- Coverage runs a nested `List<u32>` Error through core Wasm and Component, including 256 calls with post-return after each; entry ABI tests cover all primitive List tags and v7 rejection, and runtime tests validate element bounds.
+

@@ -28,6 +28,7 @@ pub(super) struct Adapter {
     pub error_wit_name: String,
     pub error_fields: Vec<ErrorField>,
     pub has_string_fields: bool,
+    pub has_owned_fields: bool,
     pub module: Vec<u8>,
 }
 
@@ -145,6 +146,7 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     match ty {
         Type::String => true,
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
+        Type::List(element) => primitive_scalar(element).is_some(),
         Type::Array { element, len } => {
             *len != 0 && supported_error_field(program, element, visiting)
         }
@@ -188,7 +190,9 @@ fn primitive_scalar(ty: &Type) -> Option<Scalar> {
 }
 
 fn error_field_scalar(ty: &Type) -> Option<Scalar> {
-    if *ty == Type::String {
+    if let Type::List(element) = ty {
+        primitive_scalar(element)?.as_list()
+    } else if *ty == Type::String {
         Some(Scalar::String)
     } else {
         primitive_scalar(ty)
@@ -294,6 +298,11 @@ fn prepare_from_metadata(
     let has_string_fields = error_fields
         .iter()
         .any(|field| field.scalar == Scalar::String);
+    let list_fields = error_fields
+        .iter()
+        .filter(|field| field.scalar.list_element().is_some())
+        .collect::<Vec<_>>();
+    let has_owned_fields = has_string_fields || !list_fields.is_empty();
     if !standalone && error_fields.is_empty() {
         return Err("component outcomes require supported Error fields".into());
     }
@@ -339,6 +348,18 @@ fn prepare_from_metadata(
         Scalar::Char => (Some(wasm_encoder::PrimitiveValType::Char), 4),
         Scalar::Unit => (None, 4),
         Scalar::String => unreachable!("String is an Error field, not a success payload"),
+        Scalar::ListBool
+        | Scalar::ListChar
+        | Scalar::ListI8
+        | Scalar::ListI16
+        | Scalar::ListI32
+        | Scalar::ListI64
+        | Scalar::ListU8
+        | Scalar::ListU16
+        | Scalar::ListU32
+        | Scalar::ListU64
+        | Scalar::ListF32
+        | Scalar::ListF64 => unreachable!("List is an Error field, not a success payload"),
     };
     let align = if standalone {
         meta.success.width().max(1)
@@ -427,34 +448,41 @@ fn prepare_from_metadata(
     {
         return Err("canonical outcome cleanup data does not fit the result cell".into());
     }
+    if has_owned_fields
+        && cleanup_base
+            .checked_add(((string_fields.len() + list_fields.len()) as u32) * 4)
+            .is_none_or(|end| end > meta.size)
+    {
+        return Err("canonical outcome cleanup data does not fit the result cell".into());
+    }
 
     let mut types = TypeSection::new();
     types
         .ty()
         .function(core_parameters.clone(), [ValType::I32, ValType::I32]);
     types.ty().function(core_parameters.clone(), [ValType::I32]);
-    if has_string_fields {
+    if has_owned_fields {
         types.ty().function([ValType::I32], []); // inner.release
         types.ty().function([ValType::I32], []); // post-return
     }
     let mut imports = ImportSection::new();
     imports.import("inner", "main", EntityType::Function(0));
     imports.import("inner", "memory", EntityType::Memory(memory));
-    if has_string_fields {
+    if has_owned_fields {
         imports.import("inner", "release", EntityType::Function(RELEASE_TYPE));
     }
     let mut functions = FunctionSection::new();
     functions.function(1);
-    if has_string_fields {
+    if has_owned_fields {
         functions.function(3);
     }
     let mut exports = ExportSection::new();
     exports.export(
         "main",
         ExportKind::Func,
-        MAIN_ADAPTER + u32::from(has_string_fields),
+        MAIN_ADAPTER + u32::from(has_owned_fields),
     );
-    if has_string_fields {
+    if has_owned_fields {
         exports.export("post-return", ExportKind::Func, MAIN_ADAPTER + 2);
     }
     let mut body = Function::new([(2, ValType::I32)]);
@@ -569,6 +597,25 @@ fn prepare_from_metadata(
         body.instruction(&Instruction::End);
         // Copy each typed Error field from the private struct layout into its
         // canonical WIT record offset, omitting the leading identity word.
+        for (ordinal, field) in list_fields.iter().enumerate() {
+            let source = payload + u64::from(field.source_offset) + 8;
+            let cleanup =
+                u64::from(cleanup_base + (string_fields.len() as u32 + ordinal as u32) * 4);
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::I32Load(MemArg {
+                offset: source,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            body.instruction(&Instruction::I32Store(MemArg {
+                offset: cleanup,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+        }
         let mut string_ordinal = 0u32;
         for field in &error_fields {
             let source = payload + u64::from(field.source_offset);
@@ -610,6 +657,25 @@ fn prepare_from_metadata(
                 string_ordinal += 1;
                 continue;
             }
+            if field.scalar.list_element().is_some() {
+                for (src, dst) in [(source, destination), (source + 4, destination + 4)] {
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::I32Load(MemArg {
+                        offset: src,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    body.instruction(&Instruction::I32Store(MemArg {
+                        offset: dst,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                }
+                continue;
+            }
             let (load, store, align): (
                 fn(MemArg) -> Instruction<'static>,
                 fn(MemArg) -> Instruction<'static>,
@@ -625,7 +691,20 @@ fn prepare_from_metadata(
                 Scalar::I64 | Scalar::U64 | Scalar::F64 => {
                     (Instruction::I64Load, Instruction::I64Store, 3)
                 }
-                Scalar::Unit | Scalar::String => {
+                Scalar::Unit
+                | Scalar::String
+                | Scalar::ListBool
+                | Scalar::ListChar
+                | Scalar::ListI8
+                | Scalar::ListI16
+                | Scalar::ListI32
+                | Scalar::ListI64
+                | Scalar::ListU8
+                | Scalar::ListU16
+                | Scalar::ListU32
+                | Scalar::ListU64
+                | Scalar::ListF32
+                | Scalar::ListF64 => {
                     unreachable!("handled non-primitive Error fields above")
                 }
             };
@@ -674,7 +753,7 @@ fn prepare_from_metadata(
     body.instruction(&Instruction::End);
     let mut code = CodeSection::new();
     code.function(&body);
-    if has_string_fields {
+    if has_owned_fields {
         let mut post_return = Function::new([]);
         post_return.instruction(&Instruction::LocalGet(0));
         post_return.instruction(&Instruction::I32Load8U(MemArg {
@@ -688,6 +767,26 @@ fn prepare_from_metadata(
         post_return.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
         for ordinal in 0..string_fields.len() as u32 {
             let offset = cleanup_base + ordinal * 4;
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: u64::from(offset),
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: u64::from(offset),
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::Call(RELEASE_IMPORT));
+            post_return.instruction(&Instruction::End);
+        }
+        for ordinal in 0..list_fields.len() as u32 {
+            let offset = cleanup_base + (string_fields.len() as u32 + ordinal) * 4;
             post_return.instruction(&Instruction::LocalGet(0));
             post_return.instruction(&Instruction::I32Load(MemArg {
                 offset: u64::from(offset),
@@ -729,6 +828,7 @@ fn prepare_from_metadata(
         error_wit_name,
         error_fields,
         has_string_fields,
+        has_owned_fields,
         module,
     }))
 }

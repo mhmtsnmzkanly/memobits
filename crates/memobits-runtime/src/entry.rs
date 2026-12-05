@@ -20,6 +20,7 @@ pub enum EntrySuccess {
     F32(f32),
     F64(f64),
     String(String),
+    List(Vec<EntrySuccess>),
 }
 
 impl fmt::Display for EntrySuccess {
@@ -39,6 +40,16 @@ impl fmt::Display for EntrySuccess {
             Self::F32(value) => write!(f, "f32({value:?})"),
             Self::F64(value) => write!(f, "f64({value:?})"),
             Self::String(value) => write!(f, "string({value:?})"),
+            Self::List(values) => {
+                f.write_str("list([")?;
+                for (index, value) in values.iter().enumerate() {
+                    if index != 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{value}")?;
+                }
+                f.write_str("])")
+            }
         }
     }
 }
@@ -193,6 +204,8 @@ pub(crate) fn decode(
                                 .map_err(|_| invalid("Error String is not valid UTF-8"))?
                                 .to_owned(),
                         )
+                    } else if let Some(element) = field.scalar.list_element() {
+                        read_error_list(memory, field_bytes, element)?
                     } else {
                         read_success(field.scalar, field_bytes)?
                     };
@@ -250,7 +263,47 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
         Scalar::U64 => EntrySuccess::U64(u64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::F64 => EntrySuccess::F64(f64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::String => unreachable!("String is only valid in a declared Error field"),
+        Scalar::ListBool
+        | Scalar::ListChar
+        | Scalar::ListI8
+        | Scalar::ListI16
+        | Scalar::ListI32
+        | Scalar::ListI64
+        | Scalar::ListU8
+        | Scalar::ListU16
+        | Scalar::ListU32
+        | Scalar::ListU64
+        | Scalar::ListF32
+        | Scalar::ListF64 => unreachable!("List is only valid in a declared Error field"),
     })
+}
+
+fn read_error_list(
+    memory: &[u8],
+    descriptor: &[u8],
+    element: Scalar,
+) -> Result<EntrySuccess, RunError> {
+    let pointer = u32::from_le_bytes(descriptor[..4].try_into().unwrap());
+    let length = u32::from_le_bytes(descriptor[4..8].try_into().unwrap());
+    let allocation = u32::from_le_bytes(descriptor[8..12].try_into().unwrap());
+    if length != 0 && (pointer == 0 || allocation == 0) {
+        return Err(invalid("Error List has an invalid allocation"));
+    }
+    let byte_length = length
+        .checked_mul(element.width())
+        .ok_or_else(|| invalid("Error List range overflow"))?;
+    let end = pointer
+        .checked_add(byte_length)
+        .ok_or_else(|| invalid("Error List range overflow"))?;
+    let bytes = memory
+        .get(pointer as usize..end as usize)
+        .ok_or_else(|| invalid("Error List lies outside guest memory"))?;
+    let width = element.width() as usize;
+    let values = bytes
+        .chunks_exact(width)
+        .map(|item| read_success(element, item))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(EntrySuccess::List(values))
 }
 
 pub(crate) fn invalid(message: &str) -> RunError {
@@ -306,6 +359,32 @@ mod tests {
         CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function, FunctionSection,
         Instruction, MemorySection, MemoryType, Module, TypeSection, ValType,
     };
+
+    #[test]
+    fn decodes_error_lists_from_guest_descriptors_and_checks_bounds() {
+        let mut memory = vec![0; 64];
+        memory[24..28].copy_from_slice(&2u32.to_le_bytes());
+        memory[28..32].copy_from_slice(&3u32.to_le_bytes());
+        memory[32..36].copy_from_slice(&7u32.to_le_bytes());
+        let mut descriptor = Vec::new();
+        descriptor.extend(24u32.to_le_bytes());
+        descriptor.extend(3u32.to_le_bytes());
+        descriptor.extend(8u32.to_le_bytes());
+        assert!(matches!(
+            read_error_list(&memory, &descriptor, Scalar::U32),
+            Ok(EntrySuccess::List(items)) if items == vec![
+                EntrySuccess::U32(2),
+                EntrySuccess::U32(3),
+                EntrySuccess::U32(7),
+            ]
+        ));
+
+        descriptor[..4].copy_from_slice(&60u32.to_le_bytes());
+        assert!(read_error_list(&memory, &descriptor, Scalar::U32).is_err());
+        descriptor[..4].copy_from_slice(&24u32.to_le_bytes());
+        descriptor[4..8].copy_from_slice(&20u32.to_le_bytes());
+        assert!(read_error_list(&memory, &descriptor, Scalar::U32).is_err());
+    }
 
     fn metadata() -> Vec<u8> {
         Metadata {

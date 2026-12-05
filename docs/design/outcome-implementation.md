@@ -130,11 +130,11 @@ fn main() -> i32 {
   where their shapes match the supported forms. Deeper options,
   outcomes with aggregate success payloads, other aggregate application
   signatures, and aggregate library exports get LE900.
-- The current version 7 adapter exports `main` with two Wasm `i32` results
+- The current version 8 adapter exports `main` with two Wasm `i32` results
   (address and size) and its backing memory as `__mb_entry_memory_v1`. The
   caller-owned return cell follows the configured guest stack. The guest call
   retains the full configured stack budget. The decoder remains compatible
-  with versions 2 through 6 metadata.
+  with versions 2 through 7 metadata.
 - The `memobits.entry` custom section carries a version byte, outcome family,
   success primitive tag, payload offset, optional inner offset (zero for
   `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell;
@@ -144,7 +144,7 @@ fn main() -> i32 {
   header; standalone option families use error ID 0 and an empty name. Version
   2 replaced the three-state family of version 1 with `T ?! E`; version 3 adds
   the nested-option family; version 4 adds Unit result successes. Unit uses the
-  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through sixteen levels; version 7 adds dotted primitive/String leaf paths for nested Error records and tuple-index paths for fixed arrays. Both remain backward-compatible with v2–v6 decoding. Outcome metadata records
+  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through sixteen levels; version 7 adds dotted primitive/String leaf paths for nested Error records and tuple-index paths for fixed arrays; version 8 adds primitive-element List descriptors. All remain backward-compatible with v2–v7 decoding. Outcome metadata records
   only the declared `E`.
   Owning a concrete error through an ancestor type
   requires a separate conversion feature. The host checks the stored error

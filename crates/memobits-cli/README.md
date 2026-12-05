@@ -380,8 +380,9 @@ result wrapper uses exact alias metadata and a separate 16-byte-aligned return
 cell for each export. A host should copy or finish reading the result before
 calling that same export again, because its cell is reused. Option and success
 payloads must be bool, char, integer or float; outcomes support the root
-`Error` or a derived Error with public primitive/String fields, nested public
-records, or fixed arrays of these values with primitive/String leaves. Component library exports support the
+`Error` or a derived Error with public primitive/String fields, primitive-element
+Lists, nested public records, or fixed arrays of these values with primitive/String
+leaves. Component library exports support the
 same signatures with at most 16 scalar parameters because indirect canonical
 parameter lowering is not yet implemented. The CLI runner invokes
 zero-argument exports only, so call parameterized library exports from an
