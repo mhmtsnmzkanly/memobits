@@ -218,7 +218,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
                 return Value::Unknown;
             };
             let name = name.as_str();
-            let arity = usize::from(!matches!(name, "wrapping_neg"));
+            let arity = usize::from(!matches!(name, "wrapping_neg" | "abs"));
             if arguments.len() != arity {
                 return Value::Unknown;
             }
@@ -227,6 +227,11 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
             };
             if name == "wrapping_neg" {
                 return Value::Integer(numeric::wrapping_neg(kind, left));
+            }
+            if name == "abs" {
+                return numeric::checked_abs(kind, left)
+                    .map(Value::Integer)
+                    .unwrap_or(Value::Overflow);
             }
             if name == "pow" {
                 if arguments.len() != 1 {

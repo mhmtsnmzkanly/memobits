@@ -3939,6 +3939,18 @@ impl<'a> Builder<'a> {
                     if name == "pow" {
                         return self.lower_power_method(expr, base, arguments);
                     }
+                    if name == "abs" {
+                        let value = self.lower_expr(base)?;
+                        let value = self.scalar(value)?;
+                        return self.emit(
+                            expr.span,
+                            InstructionKind::Unary {
+                                op: UnaryOp::Absolute,
+                                operand: read(value),
+                            },
+                            self.ty(expr),
+                        );
+                    }
                     if let Some(op) = integer_method_op(name) {
                         let left = self.lower_expr(base)?;
                         let left = self.scalar(left)?;

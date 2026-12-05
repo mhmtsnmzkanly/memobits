@@ -917,6 +917,21 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "saturating_mul() requires an integer receiver",
         ),
         (
+            "fn main() -> i32 { let a: u8 = 2; let c := a.abs(); 0 }",
+            "TE007",
+            "abs() requires a signed integer receiver",
+        ),
+        (
+            "fn main() -> i32 { let a: f64 = -2.0; let c := a.abs(); 0 }",
+            "TE007",
+            "abs() requires an integer receiver",
+        ),
+        (
+            "fn main() -> i32 { let a: i8 = 2; let c := a.abs(1); 0 }",
+            "TE010",
+            "abs() expects 0 arguments",
+        ),
+        (
             "fn main() -> i32 { let a: i8 = 1; let b: u8 = 1; let c := a.checked_add(b); 0 }",
             "TE002",
             "expected i8, found u8",
@@ -1220,6 +1235,64 @@ fn integer_pow_rejects_statically_known_overflow() {
     assert!(
         stderr.contains("integer overflow in statically known expression"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn integer_abs_matches_rust_and_traps_on_minimum() {
+    let source = r#"
+fn main() -> i32 {
+    let neg8: i8 = -7;
+    let pos16: i16 = 123;
+    let neg32: i32 = -12345;
+    let neg64: i64 = -9223372036854770000;
+    let zero: i8 = 0;
+    if neg8.abs() == 7
+        && pos16.abs() == 123
+        && neg32.abs() == 12345
+        && neg64.abs() == 9223372036854770000
+        && zero.abs() == 0
+    { 42 } else { 1 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "abs.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let exec = f.run(&["exec", "abs.wasm"]);
+    assert!(exec.status.success(), "{}", text(&exec.stderr));
+    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    let wasm_run = f.run(&["run", "abs.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+
+    let overflow = make_fixture("fn main() -> i32 { (-128 as i8).abs() as i32 }");
+    let check = overflow.run(&["check"]);
+    assert!(!check.status.success());
+    assert!(text(&check.stderr).contains("integer overflow in statically known expression"));
+
+    let dynamic_overflow = make_fixture(
+        "fn absolute(value: i8) -> i8 { value.abs() } fn main() -> i32 { let minimum: i8 = -128; absolute(minimum) as i32 }",
+    );
+    let run = dynamic_overflow.run(&["run"]);
+    assert!(!run.status.success());
+    assert!(
+        text(&run.stderr).contains("integer overflow in negation"),
+        "{}",
+        text(&run.stderr)
+    );
+    let build = dynamic_overflow.run(&["build", "--output", "abs-overflow.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let artifact_run = dynamic_overflow.run(&["run", "abs-overflow.wasm"]);
+    assert!(!artifact_run.status.success());
+    assert!(
+        text(&artifact_run.stderr).contains("integer overflow in negation"),
+        "{}",
+        text(&artifact_run.stderr)
     );
 }
 

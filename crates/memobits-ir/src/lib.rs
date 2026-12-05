@@ -285,6 +285,8 @@ pub enum UnaryOp {
     Not,
     /// Bitwise complement of an integer (`~x`).
     Complement,
+    /// Absolute value of a signed integer, trapping for the minimum value.
+    Absolute,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinaryOp {
@@ -3509,6 +3511,7 @@ fn validate_instruction(
                     UnaryOp::Not => input == Type::Primitive(Primitive::Bool) && output == &input,
                     UnaryOp::Plus | UnaryOp::Negate => is_numeric(&input) && output == &input,
                     UnaryOp::Complement => is_integer(&input) && output == &input,
+                    UnaryOp::Absolute => is_signed_integer(&input) && output == &input,
                 };
                 if !okay {
                     push(
@@ -5144,6 +5147,13 @@ fn is_integer(ty: &Type) -> bool {
                 | Primitive::U32
                 | Primitive::U64
         )
+    )
+}
+
+fn is_signed_integer(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Primitive(Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64)
     )
 }
 

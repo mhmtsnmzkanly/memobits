@@ -210,6 +210,7 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "overflowing_mul"
             | "overflowing_neg"
             | "pow"
+            | "abs"
     )
 }
 
@@ -4659,7 +4660,10 @@ impl Checker {
         arguments: &[Expr],
         expected: Option<&Ty>,
     ) -> Ty {
-        let unary = matches!(name, "wrapping_neg" | "checked_neg" | "overflowing_neg");
+        let unary = matches!(
+            name,
+            "wrapping_neg" | "checked_neg" | "overflowing_neg" | "abs"
+        );
         let shift = name.ends_with("_shl") || name.ends_with("_shr");
         if arguments.len() != usize::from(!unary) {
             self.error(
@@ -4690,6 +4694,10 @@ impl Checker {
                     format!("{name}() requires an integer receiver"),
                 );
             }
+            return Ty::Error;
+        }
+        if name == "abs" && !matches!(receiver, Ty::Primitive("i8" | "i16" | "i32" | "i64")) {
+            self.error(7, base.span, "abs() requires a signed integer receiver");
             return Ty::Error;
         }
         if let Some(argument) = arguments.first() {

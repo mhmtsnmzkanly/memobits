@@ -156,6 +156,15 @@ pub fn checked_neg(kind: IntKind, value: i128) -> Option<i128> {
     Some(-value).filter(|result| kind.contains(*result))
 }
 
+/// `abs` on a signed integer; `None` for the minimum value.
+pub fn checked_abs(kind: IntKind, value: i128) -> Option<i128> {
+    if value < 0 {
+        checked_neg(kind, value)
+    } else {
+        Some(value)
+    }
+}
+
 /// `pow` with the language's build-mode-independent checked overflow policy.
 pub fn checked_pow(kind: IntKind, mut base: i128, mut exponent: u32) -> Option<i128> {
     let mut result = 1i128;

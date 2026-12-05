@@ -4447,6 +4447,57 @@ fn emit_unary(
         (UnaryOp::Complement, Type::Primitive(kind)) => {
             numerics::emit_complement(body, input, *kind)?;
         }
+        (UnaryOp::Absolute, Type::Primitive(kind)) => {
+            let (minimum, wide) = match kind {
+                Primitive::I8 => (i8::MIN as i64, false),
+                Primitive::I16 => (i16::MIN as i64, false),
+                Primitive::I32 => (i32::MIN as i64, false),
+                Primitive::I64 => (i64::MIN, true),
+                _ => return Err("absolute value requires a signed integer".into()),
+            };
+            body.instruction(&WasmInstruction::LocalGet(input));
+            if wide {
+                body.instruction(&WasmInstruction::I64Const(minimum));
+            } else {
+                body.instruction(&WasmInstruction::I32Const(minimum as i32));
+            }
+            body.instruction(if wide {
+                &WasmInstruction::I64Eq
+            } else {
+                &WasmInstruction::I32Eq
+            });
+            trap_if(body, site, TrapReason::Negate);
+            body.instruction(&WasmInstruction::LocalGet(input));
+            if wide {
+                body.instruction(&WasmInstruction::I64Const(0));
+            } else {
+                body.instruction(&WasmInstruction::I32Const(0));
+            }
+            body.instruction(if wide {
+                &WasmInstruction::I64LtS
+            } else {
+                &WasmInstruction::I32LtS
+            });
+            if wide {
+                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I64)));
+            } else {
+                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
+            }
+            if wide {
+                body.instruction(&WasmInstruction::I64Const(0));
+            } else {
+                body.instruction(&WasmInstruction::I32Const(0));
+            }
+            body.instruction(&WasmInstruction::LocalGet(input));
+            body.instruction(if wide {
+                &WasmInstruction::I64Sub
+            } else {
+                &WasmInstruction::I32Sub
+            });
+            body.instruction(&WasmInstruction::Else);
+            body.instruction(&WasmInstruction::LocalGet(input));
+            body.instruction(&WasmInstruction::End);
+        }
         (UnaryOp::Negate, Type::Primitive(Primitive::F32)) => {
             body.instruction(&WasmInstruction::LocalGet(input));
             body.instruction(&WasmInstruction::F32Neg);
@@ -7107,7 +7158,7 @@ fn compile_instruction(
             let output = output.ok_or("unary operation lacks an output")?;
             let ty = value_type(function, operand)?;
             refresh_operand(body, function, param_count, operand, layout, frame)?;
-            let site = if *op == UnaryOp::Negate && is_integer(&ty) {
+            let site = if matches!(op, UnaryOp::Negate | UnaryOp::Absolute) && is_integer(&ty) {
                 traps.site(instruction.span)
             } else {
                 traps.site(None)
