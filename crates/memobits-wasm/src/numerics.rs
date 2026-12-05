@@ -1,5 +1,5 @@
-//! Wasm lowering for bitwise, shift, wrapping, saturating and checked integer
-//! operations at every width.
+//! Wasm lowering for bitwise, shift, wrapping, saturating, checked, overflowing
+//! and power integer operations at every width.
 //!
 //! Narrow integers (8, 16 and 32 bits) live in `i32` locals, normalized: signed
 //! values are sign-extended and unsigned values zero-extended. 64-bit integers
@@ -133,6 +133,7 @@ pub(super) fn handles(op: BinaryOp) -> bool {
             | BinaryOp::SaturatingSubtract
             | BinaryOp::SaturatingMultiply
             | BinaryOp::MultiplyOverflowed
+            | BinaryOp::Power
             | BinaryOp::BitwiseAnd
             | BinaryOp::BitwiseXor
             | BinaryOp::BitwiseOr
@@ -321,6 +322,110 @@ fn emit_arith_flag(
     }
 }
 
+fn emit_power(
+    body: &mut WasmFunction,
+    kind: Kind,
+    base: u32,
+    exponent: u32,
+    output: u32,
+    scratch: u32,
+    count: u32,
+    site: Site,
+) {
+    body.instruction(if kind.wide() {
+        &I::I64Const(1)
+    } else {
+        &I::I32Const(1)
+    });
+    body.instruction(&I::LocalSet(output));
+    body.instruction(&I::LocalGet(exponent));
+    body.instruction(&I::LocalSet(count));
+
+    // Exponent zero returns one. Handle 0, 1 and signed -1 directly so even
+    // very large exponents finish quickly; every other base overflows within
+    // at most the integer width's number of multiplications.
+    body.instruction(&I::LocalGet(count));
+    body.instruction(&I::I32Eqz);
+    body.instruction(&I::If(BlockType::Empty));
+    body.instruction(&I::Else);
+    body.instruction(&I::LocalGet(base));
+    body.instruction(if kind.wide() { &I::I64Eqz } else { &I::I32Eqz });
+    body.instruction(&I::If(BlockType::Empty));
+    body.instruction(if kind.wide() {
+        &I::I64Const(0)
+    } else {
+        &I::I32Const(0)
+    });
+    body.instruction(&I::LocalSet(output));
+    body.instruction(&I::Else);
+
+    body.instruction(&I::LocalGet(base));
+    body.instruction(if kind.wide() {
+        &I::I64Const(1)
+    } else {
+        &I::I32Const(1)
+    });
+    body.instruction(if kind.wide() { &I::I64Eq } else { &I::I32Eq });
+    body.instruction(&I::If(BlockType::Empty));
+    body.instruction(&I::Else);
+    if kind.signed {
+        body.instruction(&I::LocalGet(base));
+        body.instruction(if kind.wide() {
+            &I::I64Const(-1)
+        } else {
+            &I::I32Const(-1)
+        });
+        body.instruction(if kind.wide() { &I::I64Eq } else { &I::I32Eq });
+        body.instruction(&I::If(BlockType::Empty));
+        body.instruction(&I::LocalGet(count));
+        body.instruction(&I::I32Const(1));
+        body.instruction(&I::I32And);
+        body.instruction(&I::If(BlockType::Empty));
+        body.instruction(if kind.wide() {
+            &I::I64Const(-1)
+        } else {
+            &I::I32Const(-1)
+        });
+        body.instruction(&I::LocalSet(output));
+        body.instruction(&I::End);
+        body.instruction(&I::Else);
+        emit_power_loop(body, kind, base, output, scratch, count, site);
+        body.instruction(&I::End);
+    } else {
+        emit_power_loop(body, kind, base, output, scratch, count, site);
+    }
+    body.instruction(&I::End);
+    body.instruction(&I::End);
+    body.instruction(&I::End);
+}
+
+fn emit_power_loop(
+    body: &mut WasmFunction,
+    kind: Kind,
+    base: u32,
+    output: u32,
+    scratch: u32,
+    count: u32,
+    site: Site,
+) {
+    body.instruction(&I::Block(BlockType::Empty));
+    body.instruction(&I::Loop(BlockType::Empty));
+    body.instruction(&I::LocalGet(count));
+    body.instruction(&I::I32Eqz);
+    body.instruction(&I::BrIf(1));
+    emit_arith_flag(body, Arith::Mul, kind, output, base, scratch);
+    trap_if(body, site, TrapReason::Multiply);
+    push_payload(body, kind, scratch);
+    body.instruction(&I::LocalSet(output));
+    body.instruction(&I::LocalGet(count));
+    body.instruction(&I::I32Const(1));
+    body.instruction(&I::I32Sub);
+    body.instruction(&I::LocalSet(count));
+    body.instruction(&I::Br(0));
+    body.instruction(&I::End);
+    body.instruction(&I::End);
+}
+
 /// Push the result in `scratch` as the value of `kind` (wrap narrow types).
 fn push_payload(body: &mut WasmFunction, kind: Kind, scratch: u32) {
     body.instruction(&I::LocalGet(scratch));
@@ -339,6 +444,7 @@ pub(super) fn emit(
     primitive: Primitive,
     output: u32,
     scratch: u32,
+    power_count: u32,
     site: Site,
 ) -> Result<(), String> {
     let kind = Kind::of(primitive)?;
@@ -346,6 +452,7 @@ pub(super) fn emit(
         BinaryOp::MultiplyOverflowed => {
             emit_arith_flag(body, Arith::Mul, kind, left, right, scratch);
         }
+        BinaryOp::Power => emit_power(body, kind, left, right, output, scratch, power_count, site),
         BinaryOp::BitwiseAnd | BinaryOp::BitwiseXor | BinaryOp::BitwiseOr => {
             body.instruction(&I::LocalGet(left));
             body.instruction(&I::LocalGet(right));
@@ -465,7 +572,9 @@ pub(super) fn emit(
         }
         _ => return Err("unsupported integer operation".into()),
     }
-    body.instruction(&I::LocalSet(output));
+    if op != BinaryOp::Power {
+        body.instruction(&I::LocalSet(output));
+    }
     Ok(())
 }
 

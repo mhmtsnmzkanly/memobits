@@ -228,6 +228,17 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
             if name == "wrapping_neg" {
                 return Value::Integer(numeric::wrapping_neg(kind, left));
             }
+            if name == "pow" {
+                if arguments.len() != 1 {
+                    return Value::Unknown;
+                }
+                let Value::Integer(exponent) = evaluate(&arguments[0], types) else {
+                    return Value::Unknown;
+                };
+                return numeric::checked_pow(kind, left, exponent as u32)
+                    .map(Value::Integer)
+                    .unwrap_or(Value::Overflow);
+            }
             let Value::Integer(right) = evaluate(&arguments[0], types) else {
                 return Value::Unknown;
             };

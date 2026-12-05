@@ -3589,6 +3589,28 @@ impl<'a> Builder<'a> {
         )
     }
 
+    fn lower_power_method(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        arguments: &[Expr],
+    ) -> Option<Operand> {
+        let left = self.lower_expr(base)?;
+        let left = self.scalar(left)?;
+        let left = self.capture(left)?;
+        let right = self.lower_expr(arguments.first()?)?;
+        let right = self.scalar(right)?;
+        self.emit(
+            expr.span,
+            InstructionKind::Binary {
+                op: BinaryOp::Power,
+                left: read(left),
+                right: read(right),
+            },
+            self.ty(expr),
+        )
+    }
+
     fn lower_expr(&mut self, expr: &Expr) -> Option<Operand> {
         self.current?;
         match &expr.kind {
@@ -3913,6 +3935,9 @@ impl<'a> Builder<'a> {
                             | "overflowing_neg"
                     ) {
                         return self.lower_overflowing_method(expr, base, name, arguments);
+                    }
+                    if name == "pow" {
+                        return self.lower_power_method(expr, base, arguments);
                     }
                     if let Some(op) = integer_method_op(name) {
                         let left = self.lower_expr(base)?;

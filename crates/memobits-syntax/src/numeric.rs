@@ -156,6 +156,21 @@ pub fn checked_neg(kind: IntKind, value: i128) -> Option<i128> {
     Some(-value).filter(|result| kind.contains(*result))
 }
 
+/// `pow` with the language's build-mode-independent checked overflow policy.
+pub fn checked_pow(kind: IntKind, mut base: i128, mut exponent: u32) -> Option<i128> {
+    let mut result = 1i128;
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            result = checked(kind, Arith::Mul, result, base)?;
+        }
+        exponent >>= 1;
+        if exponent != 0 {
+            base = checked(kind, Arith::Mul, base, base)?;
+        }
+    }
+    Some(result)
+}
+
 /// `~value`: the bitwise complement at the operand width (`!value` in Rust).
 pub fn complement(kind: IntKind, value: i128) -> i128 {
     kind.wrap(!value)

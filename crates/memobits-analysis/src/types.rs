@@ -209,6 +209,7 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "overflowing_sub"
             | "overflowing_mul"
             | "overflowing_neg"
+            | "pow"
     )
 }
 
@@ -4692,7 +4693,11 @@ impl Checker {
             return Ty::Error;
         }
         if let Some(argument) = arguments.first() {
-            let want = if shift { U32 } else { receiver.clone() };
+            let want = if shift || name == "pow" {
+                U32
+            } else {
+                receiver.clone()
+            };
             let actual = read_type(self.expr(argument, Some(&want)));
             self.ensure(&actual, &want, argument.span);
         }

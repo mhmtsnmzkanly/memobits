@@ -3417,6 +3417,7 @@ fn compile_function(
         .unwrap_or(0);
     local_types.push(ValType::I32); // dispatcher program counter
     local_types.push(ValType::I64); // exact wide intermediate for <= 32-bit ints
+    local_types.push(ValType::I32); // integer power exponent countdown
     let has_string_search = function
         .blocks
         .iter()
@@ -3436,13 +3437,14 @@ fn compile_function(
         .collect::<Vec<_>>();
     let pc = param_count + function.locals.len() as u32 + function.values.len() as u32;
     let scratch64 = pc + 1;
-    let search_scratch = scratch64 + 1;
+    let power_count = scratch64 + 1;
+    let search_scratch = power_count + 1;
     let cleanup_base =
-        scratch64 + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
+        power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
     let mut wasm = WasmFunction::new(locals);
     let body = &mut wasm;
     let frame = (frame_size != 0).then_some(FrameState {
-        base: scratch64 + 1 + if has_string_search { 3 } else { 0 },
+        base: power_count + 1 + if has_string_search { 3 } else { 0 },
         size: frame_size,
         limit: FRAME_START + stack_size,
     });
@@ -3530,6 +3532,7 @@ fn compile_function(
                 function,
                 param_count,
                 scratch64,
+                power_count,
                 search_scratch,
                 cleanup_base,
                 indices,
@@ -4494,13 +4497,24 @@ fn emit_binary(
     ty: &Type,
     output: u32,
     scratch64: u32,
+    power_count: u32,
     site: Site,
 ) -> Result<(), String> {
     if numerics::handles(op) {
         let Type::Primitive(kind) = ty else {
             return Err("integer operations require primitive operands".into());
         };
-        return numerics::emit(body, op, left, right, *kind, output, scratch64, site);
+        return numerics::emit(
+            body,
+            op,
+            left,
+            right,
+            *kind,
+            output,
+            scratch64,
+            power_count,
+            site,
+        );
     }
     if matches!(
         op,
@@ -4908,6 +4922,7 @@ fn compile_instruction(
     function: &Function,
     param_count: u32,
     scratch64: u32,
+    power_count: u32,
     search_scratch: u32,
     cleanup_base: u32,
     indices: &BTreeMap<u32, u32>,
@@ -7152,6 +7167,7 @@ fn compile_instruction(
                     | BinaryOp::Remainder
                     | BinaryOp::ShiftLeft
                     | BinaryOp::ShiftRight
+                    | BinaryOp::Power
             ) && is_integer(&ty);
             let site = traps.site(if checked { instruction.span } else { None });
             emit_binary(
@@ -7162,6 +7178,7 @@ fn compile_instruction(
                 &ty,
                 output,
                 scratch64,
+                power_count,
                 site,
             )?;
         }

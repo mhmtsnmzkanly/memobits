@@ -314,6 +314,8 @@ pub enum BinaryOp {
     CheckedShiftRight,
     /// Whether a wrapping integer multiplication overflows its operand type.
     MultiplyOverflowed,
+    /// Integer exponentiation by a `u32` exponent, trapping on overflow.
+    Power,
     BitwiseAnd,
     BitwiseXor,
     BitwiseOr,
@@ -3609,6 +3611,9 @@ fn validate_instruction(
                         both && is_integer(&lhs) && is_checked_option(program, &lhs, output)
                     }
                     BinaryOp::MultiplyOverflowed => both && is_integer(&lhs) && output == &bool_ty,
+                    BinaryOp::Power => {
+                        is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
+                    }
                     BinaryOp::Remainder => both && is_integer(&lhs) && output == &lhs,
                     BinaryOp::Less
                     | BinaryOp::LessEqual

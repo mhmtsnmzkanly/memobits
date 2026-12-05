@@ -1,7 +1,7 @@
 //! G6: numeric APIs for every integer width.
 //!
-//! Bitwise operators and shifts, `checked_*`, `wrapping_*` and `saturating_*`
-//! are exercised over boundary values. Expectations are computed with Rust's
+//! Bitwise operators and shifts, `checked_*`, `wrapping_*`, `saturating_*`,
+//! `overflowing_*` and `pow` are exercised over boundary values. Expectations are computed with Rust's
 //! own integer methods at test time: each Memobits program folds its results
 //! into a 64-bit hash with the same mixing step as the Rust side, so a whole
 //! table of cases is checked by one `assert` per operation. The same programs
@@ -937,6 +937,21 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "expected u32, found u8",
         ),
         (
+            "fn main() -> i32 { let a: i8 = 2; let n: i8 = 3; let c := a.pow(n); 0 }",
+            "TE002",
+            "expected u32, found i8",
+        ),
+        (
+            "fn main() -> i32 { let a: f64 = 2.0; let c := a.pow(3); 0 }",
+            "TE007",
+            "pow() requires an integer receiver",
+        ),
+        (
+            "fn main() -> i32 { let a: i8 = 2; let c := a.pow(); 0 }",
+            "TE010",
+            "pow() expects 1 argument",
+        ),
+        (
             "fn main() -> i32 { let a: i8 = 1; let c: i8 = a.checked_add(1); 0 }",
             "TE002",
             "expected i8",
@@ -1059,6 +1074,7 @@ fn check_i8() -> i32 {
         }
     }
 }
+
 fn check_u8() -> bool {
     let high: u8 = 255;
     let zero: u8 = 0;
@@ -1127,6 +1143,84 @@ fn main() -> i32 {
     let wasm_run = f.run(&["run", "overflowing-mul.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+}
+
+#[test]
+fn integer_pow_matches_rust_and_traps_on_overflow() {
+    let source = r#"
+fn main() -> i32 {
+    let positive: i8 = 3;
+    let negative: i8 = -2;
+    let minus_one: i8 = -1;
+    let zero: i8 = 0;
+    let signed16: i16 = 3;
+    let signed32: i32 = 3;
+    let signed64: i64 = 3;
+    let unsigned8: u8 = 5;
+    let unsigned16: u16 = 5;
+    let unsigned32: u32 = 5;
+    let unsigned64: u64 = 5;
+    let exponent: u32 = 4;
+    let odd_exponent: u32 = 5;
+    let huge_exponent: u32 = 4294967295;
+    if positive.pow(exponent) == 81
+        && negative.pow(odd_exponent) == -32
+        && minus_one.pow(huge_exponent) == -1
+        && zero.pow(0) == 1
+        && zero.pow(odd_exponent) == 0
+        && signed16.pow(5) == 243
+        && signed32.pow(6) == 729
+        && signed64.pow(7) == 2187
+        && unsigned8.pow(2) == 25
+        && unsigned16.pow(3) == 125
+        && unsigned32.pow(4) == 625
+        && unsigned64.pow(5) == 3125
+    { 42 } else { 1 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "pow.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let exec = f.run(&["exec", "pow.wasm"]);
+    assert!(exec.status.success(), "{}", text(&exec.stderr));
+    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    let wasm_run = f.run(&["run", "pow.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+
+    let overflow = make_fixture(
+        "fn main() -> i32 { let base: i8 = 2; let exponent: u32 = 7; base.pow(exponent) as i32 }",
+    );
+    let run = overflow.run(&["run"]);
+    assert!(!run.status.success(), "{}", text(&run.stdout));
+    assert!(
+        text(&run.stderr).contains("integer overflow in multiplication"),
+        "{}",
+        text(&run.stderr)
+    );
+    let build = overflow.run(&["build", "--output", "pow-overflow.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let artifact_run = overflow.run(&["run", "pow-overflow.wasm"]);
+    assert!(!artifact_run.status.success());
+    assert!(
+        text(&artifact_run.stderr).contains("integer overflow in multiplication"),
+        "{}",
+        text(&artifact_run.stderr)
+    );
+}
+
+#[test]
+fn integer_pow_rejects_statically_known_overflow() {
+    let stderr = rejects("fn main() -> i32 { (2 as i8).pow(7) as i32 }", "LE001");
+    assert!(
+        stderr.contains("integer overflow in statically known expression"),
+        "{stderr}"
+    );
 }
 
 #[test]
