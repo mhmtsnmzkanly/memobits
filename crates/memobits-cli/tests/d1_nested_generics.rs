@@ -122,7 +122,7 @@ fn unbounded_polymorphic_recursion_hits_the_specialization_limit() {
         );
         assert!(
             output.stderr.contains(
-                "generic inherent method specialization limit exceeded (maximum 256 distinct methods)"
+                "generic method specialization limit exceeded (maximum 256 distinct methods)"
             ),
             "{args:?}: {}",
             output.stderr
@@ -138,7 +138,7 @@ fn unbounded_polymorphic_recursion_hits_the_specialization_limit() {
     assert!(!output.success, "{}", output.stdout);
     assert!(
         output.stderr.contains(
-            "generic inherent method specialization limit exceeded (maximum 256 distinct methods)"
+            "generic method specialization limit exceeded (maximum 256 distinct methods)"
         ),
         "{}",
         output.stderr

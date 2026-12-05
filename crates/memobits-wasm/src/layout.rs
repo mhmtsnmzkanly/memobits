@@ -113,7 +113,7 @@ pub(super) fn member_layout(
         // Validated local borrow Option payloads store a Wasm address.
         Type::Reference { .. } => Some((4, 4, FieldStorage::Primitive(Primitive::U32))),
         Type::String => {
-            return Err("Wasm does not yet support String fields or enum payloads".into())
+            return Err("Wasm does not yet support String fields or enum payloads".into());
         }
         nested @ (Type::Array { .. } | Type::Struct(_) | Type::Enum(_)) => {
             nested_struct_layouts(types, nested, done, active)?;

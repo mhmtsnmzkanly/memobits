@@ -278,7 +278,7 @@ fn field_level_primitive_references_stay_gated_like_array_elements() {
 }
 
 #[test]
-fn nested_aggregates_in_exported_signatures_are_le900() {
+fn nested_aggregates_in_exported_signatures_build() {
     let f = make_fixture();
     f.write(
         "project.toml",
@@ -291,8 +291,7 @@ fn nested_aggregates_in_exported_signatures_are_le900() {
          fn main() -> i32 { 0 }",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("LE900"));
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

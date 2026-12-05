@@ -9,7 +9,7 @@ Owned `T?`, `T ! E`, and `T ?! E` execute inside Memobits
 functions. `T ?! E` is exactly `T? ! E` (that is, `T? ! E`); there is no
 separate three-state type, and values are built and matched as `Ok(Some(v))`,
 `Ok(None)` and `Err(e)` with nested patterns. Zero-argument application entries
-support primitive `T?`, exactly `(i32?)?`, and `T ! E` / `T ?! E` with primitive
+support primitive `T?`, scalar nested options through eight levels, and `T ! E` / `T ?! E` with primitive
 success payloads. The full B4 contract is in
 [decisions.md](decisions.md).
 
@@ -124,27 +124,28 @@ fn main() -> i32 {
 
 ## Application entry adapter
 
-- The supported success payloads are `bool`, `char`, integers through 64 bits,
+- The supported success payloads are Unit, `bool`, `char`, integers through 64 bits,
   and `f32` and `f64`. The application adapter accepts zero-argument
-  `T?`, exactly `(i32?)?`, `T ! E` and `T ?! E` entries, including aliases
-  where their shapes match the supported forms. Other nested options,
+  `T?`, scalar options through eight levels, `T ! E` and `T ?! E` entries, including aliases
+  where their shapes match the supported forms. Deeper options,
   outcomes with aggregate success payloads, other aggregate application
   signatures, and aggregate library exports get LE900.
-- The internal version 3 adapter exports `main` with two Wasm `i32` results
+- The current version 6 adapter exports `main` with two Wasm `i32` results
   (address and size) and its backing memory as `__mb_entry_memory_v1`. The
   caller-owned return cell follows the configured guest stack. The guest call
   retains the full configured stack budget. The decoder remains compatible
-  with version 2 metadata.
+  with versions 2 through 5 metadata.
 - The `memobits.entry` custom section carries a version byte, outcome family,
   success primitive tag, payload offset, optional inner offset (zero for
   `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell;
-  for `(i32?)?` the inner scalar offset inside the outer option payload),
+  for nested options the scalar offset relative to the outer option payload),
   the little-endian result size and declared Error ID. Option tags are 0 for
-  `Some` and 1 for `None`. The nested-option family currently accepts exactly
-  `i32??` with offsets 4/4 and size 12. A bounded UTF-8 error name follows the
+  `Some` and 1 for `None`. The nested-option family accepts up to eight scalar option levels, with tag offsets derived from the scalar width and a result cell sized for all tags plus the scalar. A bounded UTF-8 error name follows the
   header; standalone option families use error ID 0 and an empty name. Version
   2 replaced the three-state family of version 1 with `T ?! E`; version 3 adds
-  the nested-option family. Outcome metadata records only the declared `E`.
+  the nested-option family; version 4 adds Unit result successes. Unit uses the
+  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through eight levels while retaining v2–v5 decoding. Outcome metadata records
+  only the declared `E`.
   Owning a concrete error through an ancestor type
   requires a separate conversion feature. The host checks the stored error
   identity against the declared ID before displaying the qualified concrete name and
@@ -182,8 +183,9 @@ The application entry adapter above remains specific to zero-argument
 `main`. An explicitly selected manifest library export may take owned scalar
 parameters and return primitive `T?`, `T ! Error` or `T ?! Error`. Optional
 and success payloads support bool, char, integer and float types. Outcome
-errors must be the exact root `Error`; derived errors, Unit outcomes, aggregate
-payloads and reference parameters are not part of this slice. `T ?! Error`
+errors support root `Error` and derived Error records with public primitive
+fields; the core runner preserves each field and concrete type identity.
+Aggregate success payloads and reference parameters are not part of this slice. `T ?! Error`
 preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`.
 
 For core Wasm, each outcome export has a private two-word `(ptr, size)` wrapper

@@ -1,0 +1,20 @@
+pub type Point {
+    pub x: i32,
+    pub label: string,
+}
+
+pub fn roundtrip(point: Point) -> Point {
+    point
+}
+
+pub fn echo(value: string) -> string {
+    value
+}
+
+pub fn prefix(text: borrow string, end: u32) -> (borrow string)? from text {
+    text.view(0, end)
+}
+
+pub fn has_prefix(value: string) -> bool {
+    value.starts_with("é")
+}

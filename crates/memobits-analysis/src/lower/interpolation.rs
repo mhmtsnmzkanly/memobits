@@ -12,10 +12,14 @@ use std::rc::Rc;
 use memobits_diagnostics::Span;
 use memobits_ir::{
     Access, Block as IrBlock, BlockId, CanonicalFunction, Function, FunctionId, Instruction,
-    InstructionKind, InterpolationPart, LoanId, Local, LocalId, LocalKind, Operand, ParameterType,
-    Signature, Source, Terminator, TerminatorKind, Type, UseMode, ValueId,
+    InstructionKind, InterpolationAlignment as IrAlignment, InterpolationFormat as IrFormat,
+    InterpolationPart, InterpolationRadix as IrRadix, LoanId, Local, LocalId, LocalKind, Operand,
+    ParameterType, Signature, Source, Terminator, TerminatorKind, Type, UseMode, ValueId,
 };
-use memobits_syntax::{Expr, InterpolationPart as SyntaxPart};
+use memobits_syntax::{
+    Expr, InterpolationAlignment as SyntaxAlignment, InterpolationFormat as SyntaxFormat,
+    InterpolationPart as SyntaxPart, InterpolationRadix as SyntaxRadix,
+};
 
 use super::{access_mode, consume, op, read, Builder};
 
@@ -25,6 +29,7 @@ pub(super) enum Shape {
     Text(String),
     /// A borrowed String (`true`) or a copied primitive of the given type.
     Value(Type),
+    FormattedValue(Type, IrFormat),
 }
 
 /// The synthesized functions of one program. Their IDs follow the source
@@ -82,7 +87,10 @@ fn build(shape: &[Shape], span: Span, package: &str, module: &[String], index: u
     let mut signature = Vec::new();
     let mut locals = Vec::new();
     for piece in shape {
-        let Shape::Value(ty) = piece else { continue };
+        let ty = match piece {
+            Shape::Value(ty) | Shape::FormattedValue(ty, _) => ty,
+            Shape::Text(_) => continue,
+        };
         let position = locals.len();
         let (access, local_ty) = if *ty == Type::String {
             (
@@ -124,7 +132,7 @@ fn build(shape: &[Shape], span: Span, package: &str, module: &[String], index: u
     for piece in shape {
         match piece {
             Shape::Text(text) => parts.push(InterpolationPart::Text(text.clone())),
-            Shape::Value(ty) => {
+            Shape::Value(ty) | Shape::FormattedValue(ty, _) => {
                 let local = LocalId(next_parameter);
                 next_parameter += 1;
                 if *ty == Type::String {
@@ -148,13 +156,25 @@ fn build(shape: &[Shape], span: Span, package: &str, module: &[String], index: u
                         },
                     });
                     next_loan += 1;
-                    parts.push(InterpolationPart::Value(read_value(output, span)));
+                    let operand = read_value(output, span);
+                    parts.push(match piece {
+                        Shape::FormattedValue(_, format) => {
+                            InterpolationPart::FormattedValue(operand, *format)
+                        }
+                        _ => InterpolationPart::Value(operand),
+                    });
                 } else {
-                    parts.push(InterpolationPart::Value(Operand {
+                    let operand = Operand {
                         source: Source::Local(local),
                         mode: UseMode::Read,
                         span: Some(span),
-                    }));
+                    };
+                    parts.push(match piece {
+                        Shape::FormattedValue(_, format) => {
+                            InterpolationPart::FormattedValue(operand, *format)
+                        }
+                        _ => InterpolationPart::Value(operand),
+                    });
                 }
             }
         }
@@ -190,6 +210,7 @@ fn build(shape: &[Shape], span: Span, package: &str, module: &[String], index: u
         signature: Signature {
             parameters: signature,
             result: Box::new(Type::String),
+            borrowed_result_source: None,
         },
         parameter_locals,
         locals,
@@ -232,7 +253,7 @@ impl Builder<'_> {
         for part in parts {
             match part {
                 SyntaxPart::Text(text) => shape.push(Shape::Text(text.clone())),
-                SyntaxPart::Value(value) => {
+                SyntaxPart::Value(value) | SyntaxPart::FormattedValue(value, _) => {
                     let ty = self.ty(value)?;
                     let operand = self.lower_expr(value)?;
                     let inner = match &ty {
@@ -247,7 +268,12 @@ impl Builder<'_> {
                         let scalar = self.scalar(operand)?;
                         arguments.push(self.owned(scalar)?);
                     }
-                    shape.push(Shape::Value(inner));
+                    match part {
+                        SyntaxPart::FormattedValue(_, format) => {
+                            shape.push(Shape::FormattedValue(inner, lower_format(*format)))
+                        }
+                        _ => shape.push(Shape::Value(inner)),
+                    }
                 }
             }
         }
@@ -265,5 +291,23 @@ impl Builder<'_> {
         let staged = self.hidden_local("interpolated String", Type::String, expr.span);
         self.initialize_local(staged, consume(result), expr.span);
         Some(consume(op(Source::Local(staged), expr.span)))
+    }
+}
+
+fn lower_format(format: SyntaxFormat) -> IrFormat {
+    IrFormat {
+        width: format.width,
+        fill: format.fill,
+        alignment: match format.alignment {
+            SyntaxAlignment::Left => IrAlignment::Left,
+            SyntaxAlignment::Center => IrAlignment::Center,
+            SyntaxAlignment::Right => IrAlignment::Right,
+        },
+        radix: match format.radix {
+            SyntaxRadix::Decimal => IrRadix::Decimal,
+            SyntaxRadix::Binary => IrRadix::Binary,
+            SyntaxRadix::Octal => IrRadix::Octal,
+            SyntaxRadix::HexLower => IrRadix::HexLower,
+        },
     }
 }

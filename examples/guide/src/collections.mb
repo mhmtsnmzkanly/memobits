@@ -668,3 +668,26 @@ test fn releasing_a_long_chain_does_not_recurse() {
     // (Walking it would recurse in user code; only the release is iterative.)
     assert(match links.head { End => false, Link(top, _) => top == 49999 });
 }
+
+type TextTree [TextLeaf(string), TextNode(Box<TextTree>, string, i32)]
+
+fn text_tree(value: i32) -> TextTree {
+    let label := "leaf".concat("!");
+    let outer := "outer".concat("!");
+    TextNode(Box(TextLeaf(label)), outer, value)
+}
+
+fn consume_text_tree(tree: TextTree) -> i32 {
+    match tree {
+        TextNode(TextLeaf(label), _, value) if value > 0 => label.len() as i32 + value,
+        TextNode(_, _, value) => value,
+        TextLeaf(_) => 0,
+    }
+}
+
+test fn consuming_patterns_can_unbox_nested_values() {
+    // A successful pattern consumes the Box before moving its String payload.
+    // A failed guard keeps the owner intact so the later arm can release it.
+    assert(consume_text_tree(text_tree(9)) == 14);
+    assert(consume_text_tree(text_tree(0)) == 0);
+}

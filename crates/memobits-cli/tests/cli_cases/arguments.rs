@@ -167,7 +167,7 @@ fn build_flags_and_command_specific_options_keep_their_rules() {
     usage_error(
         &f,
         &["run", "--entry", "main"],
-        "source run accepts only --project, --fuel, and --no-fuel-limit",
+        "source run accepts only --project, --locked, --fuel, and --no-fuel-limit",
     );
     usage_error(
         &f,

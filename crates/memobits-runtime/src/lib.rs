@@ -21,7 +21,7 @@ pub fn exec_with_capabilities(
 }
 
 mod entry;
-pub use entry::{EntryOutcome, EntrySuccess, ReturnedError};
+pub use entry::{EntryOutcome, EntrySuccess, ReturnedError, ReturnedErrorField};
 use memobits_entry_abi as entry_abi;
 
 mod traps;
@@ -30,9 +30,10 @@ pub use traps::{
     TRAP_SECTION,
 };
 
-use std::io::Write as IoWrite;
+use std::io::{Read as IoRead, Write as IoWrite};
 use wasmi::{
-    Config, Engine, Error as WasmiError, ExternType, Linker, Module, Store, TrapCode, Val, ValType,
+    Caller, Config, Engine, Error as WasmiError, ExternType, Func, Linker, Memory, Module, Store,
+    TrapCode, Val, ValType,
 };
 
 /// Export name of the backend's stack-exhaustion flag global (the value of
@@ -60,6 +61,70 @@ pub enum HostCapability {
     /// `memobits:console.write_i32(i32) -> unit` writes one signed integer to
     /// the host's standard output.
     ConsoleWriteI32,
+    /// `memobits:console.read_scalar() -> u32` reads one UTF-8 Unicode scalar
+    /// from standard input, returning `0x110000` at EOF.
+    ConsoleReadScalar,
+    /// `memobits:console.write_scalar(u32) -> unit` writes one Unicode scalar
+    /// to standard output without adding a line ending.
+    ConsoleWriteScalar,
+}
+
+/// Sentinel outside Unicode's scalar-value range, used to report EOF.
+pub const CONSOLE_EOF_SCALAR: u32 = 0x11_0000;
+
+fn read_console_scalar() -> std::io::Result<u32> {
+    let stdin = std::io::stdin();
+    let mut input = stdin.lock();
+    let mut first = [0; 1];
+    if input.read(&mut first)? == 0 {
+        return Ok(CONSOLE_EOF_SCALAR);
+    }
+    let width = match first[0] {
+        0x00..=0x7f => 1,
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid UTF-8 on standard input",
+            ));
+        }
+    };
+    let mut bytes = [0; 4];
+    bytes[0] = first[0];
+    if width > 1 {
+        input.read_exact(&mut bytes[1..width]).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "truncated UTF-8 on standard input",
+            )
+        })?;
+    }
+    let text = std::str::from_utf8(&bytes[..width]).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid UTF-8 on standard input",
+        )
+    })?;
+    let mut scalars = text.chars();
+    let scalar = scalars.next().expect("a UTF-8 scalar has nonzero width");
+    debug_assert!(scalars.next().is_none());
+    Ok(scalar as u32)
+}
+
+fn write_console_scalar(value: u32) -> std::io::Result<()> {
+    let scalar = char::from_u32(value).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid Unicode scalar value",
+        )
+    })?;
+    let mut bytes = [0; 4];
+    let encoded = scalar.encode_utf8(&mut bytes);
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(encoded.as_bytes())?;
+    stdout.flush()
 }
 
 impl Default for RunOptions {
@@ -80,11 +145,20 @@ pub enum RunValue {
     I64(i64),
     F32(f32),
     F64(f64),
+    /// A UTF-8 string returned by a Component export.
+    String(String),
     Outcome(EntryOutcome),
     /// A standalone primitive optional application entry.
     Option(Option<EntrySuccess>),
-    /// The supported `(i32?)?` application entry.
+    /// A two-level scalar option application entry.
     NestedOption(Option<Option<EntrySuccess>>),
+    /// A three-to-eight-level scalar option entry. `some_depth` counts the
+    /// leading `Some` variants; `value` is absent when the terminal variant is
+    /// `None`.
+    DeepOption {
+        some_depth: u8,
+        value: Option<EntrySuccess>,
+    },
 }
 
 /// An error while validating, instantiating, or calling a module.
@@ -186,6 +260,21 @@ pub fn run_with_capabilities(
     options: &RunOptions,
     capabilities: &[HostCapability],
 ) -> Result<RunValue, RunError> {
+    let bundled = memobits_package_abi::bundled_dependencies(bytes)
+        .map_err(|error| RunError::Validate(error.to_string()))?;
+    let bundled_exports = bundled
+        .iter()
+        .map(|dependency| {
+            (
+                dependency.module.as_str(),
+                dependency
+                    .exports
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut config = Config::default();
     config.consume_fuel(options.fuel.is_some());
     config.ignore_custom_sections(true);
@@ -194,11 +283,20 @@ pub fn run_with_capabilities(
         Module::new(&engine, bytes).map_err(|error| RunError::Validate(error.to_string()))?;
 
     for import in module.imports() {
-        let enabled = import.module() == "memobits:console"
-            && import.name() == "write_i32"
-            && capabilities.contains(&HostCapability::ConsoleWriteI32)
-            && matches!(import.ty(), ExternType::Func(ty)
-                if ty.params() == &[ValType::I32] && ty.results().is_empty());
+        let enabled = (import.module() == "memobits:console"
+            && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
+                "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+                    && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+                    && ty.params().is_empty() && ty.results() == [ValType::I32],
+                "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+                    && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                _ => false,
+            }))
+            || (matches!(import.ty(), ExternType::Func(_))
+                && bundled_exports
+                    .get(import.module())
+                    .is_some_and(|exports| exports.contains(import.name())));
         if !enabled {
             return Err(RunError::UnsupportedImport {
                 module: import.module().to_owned(),
@@ -243,12 +341,12 @@ pub fn run_with_capabilities(
             [ty] => {
                 return Err(RunError::Signature(format!(
                     "'{export}' returns an unsupported Wasm type {ty:?}"
-                )))
+                )));
             }
             _ => {
                 return Err(RunError::Signature(format!(
                     "'{export}' returns multiple values"
-                )))
+                )));
             }
         }
     }
@@ -267,6 +365,24 @@ pub fn run_with_capabilities(
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
+    if capabilities.contains(&HostCapability::ConsoleReadScalar) {
+        linker
+            .func_wrap("memobits:console", "read_scalar", || {
+                read_console_scalar()
+                    .map(|scalar| scalar as i32)
+                    .map_err(|error| WasmiError::new(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
+        linker
+            .func_wrap("memobits:console", "write_scalar", |value: i32| {
+                write_console_scalar(value as u32)
+                    .map_err(|error| WasmiError::new(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, capabilities)?;
     let instance = linker
         .instantiate_and_start(&mut store, &module)
         .map_err(classify_instantiation)?;
@@ -317,6 +433,1164 @@ pub fn run_with_capabilities(
             value.ty()
         ))),
     }
+}
+
+fn instantiate_package_dependencies(
+    engine: &Engine,
+    store: &mut Store<()>,
+    linker: &mut Linker<()>,
+    dependencies: &[memobits_package_abi::BundledDependency],
+    capabilities: &[HostCapability],
+) -> Result<(), RunError> {
+    let mut pending = dependencies
+        .iter()
+        .map(|dependency| {
+            Module::new(engine, &dependency.wasm)
+                .map(|module| (dependency, module))
+                .map_err(|error| RunError::Validate(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let known_exports = dependencies
+        .iter()
+        .map(|dependency| {
+            (
+                dependency.module.as_str(),
+                dependency
+                    .exports
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+            )
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut instantiated = std::collections::BTreeSet::new();
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|(_, module)| {
+            module.imports().all(|import| {
+                if import.module() == "memobits:console" {
+                    return console_import_enabled(&import, capabilities);
+                }
+                known_exports
+                    .get(import.module())
+                    .is_some_and(|exports| exports.contains(import.name()))
+                    && instantiated.contains(import.module())
+            })
+        });
+        let Some(index) = ready else {
+            let (_, module) = &pending[0];
+            if let Some(import) = module.imports().find(|import| {
+                import.module() != "memobits:console"
+                    && !known_exports.contains_key(import.module())
+            }) {
+                return Err(RunError::UnsupportedImport {
+                    module: import.module().into(),
+                    name: import.name().into(),
+                });
+            }
+            return Err(RunError::Instantiate(
+                "binary package dependency cycle or unresolved import".into(),
+            ));
+        };
+        let (dependency, module) = pending.remove(index);
+        let instance = linker
+            .instantiate_and_start(&mut *store, &module)
+            .map_err(classify_instantiation)?;
+        let interface = memobits_package_abi::PackageInterface::from_wasm(&dependency.wasm)
+            .map_err(|error| RunError::Validate(error.to_string()))?;
+        for alias in &dependency.exports {
+            let export = interface
+                .exports
+                .iter()
+                .find(|export| export.alias == *alias)
+                .ok_or_else(|| RunError::Validate(format!("missing package export '{alias}'")))?;
+            let function = instance
+                .get_func(&*store, alias)
+                .ok_or_else(|| RunError::Validate(format!("missing Wasm function '{alias}'")))?;
+            let needs_package_bridge = export
+                .signature
+                .result
+                .as_ref()
+                .is_some_and(memobits_package_abi::ValueType::is_owned_aggregate)
+                || export.signature.parameters.iter().any(|parameter| {
+                    parameter.ty.is_owned_aggregate()
+                        || parameter.access != memobits_package_abi::ParameterAccess::Owned
+                });
+            let function = if needs_package_bridge {
+                string_package_bridge(
+                    &mut *store,
+                    &instance,
+                    function,
+                    &export.signature,
+                    &interface.types,
+                    &interface.enums,
+                )?
+            } else {
+                function
+            };
+            linker
+                .define(&dependency.module, alias, function)
+                .map_err(|error| RunError::Instantiate(error.to_string()))?;
+        }
+        instantiated.insert(dependency.module.clone());
+    }
+    Ok(())
+}
+
+fn string_package_bridge(
+    store: &mut Store<()>,
+    instance: &wasmi::Instance,
+    target: Func,
+    signature: &memobits_package_abi::FunctionSignature,
+    package_types: &[memobits_package_abi::PackageType],
+    package_enums: &[memobits_package_abi::PackageEnum],
+) -> Result<Func, RunError> {
+    use memobits_package_abi::{
+        ValueType, PACKAGE_MEMORY_EXPORT, PACKAGE_RELEASE_EXPORT, PACKAGE_RESERVE_EXPORT,
+    };
+
+    let memory = instance
+        .get_memory(&*store, PACKAGE_MEMORY_EXPORT)
+        .ok_or_else(|| {
+            RunError::Validate("owned aggregate package is missing its memory export".into())
+        })?;
+    let release = instance
+        .get_func(&*store, PACKAGE_RELEASE_EXPORT)
+        .ok_or_else(|| {
+            RunError::Validate("owned aggregate package is missing its release export".into())
+        })?;
+    let reserve = instance
+        .get_func(&*store, PACKAGE_RESERVE_EXPORT)
+        .ok_or_else(|| {
+            RunError::Validate("owned aggregate package is missing its reserve export".into())
+        })?;
+    let string_parameters = signature
+        .parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(index, parameter)| {
+            (parameter.ty == ValueType::String
+                && parameter.access == memobits_package_abi::ParameterAccess::Owned)
+                .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let list_parameters = signature
+        .parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(index, parameter)| match &parameter.ty {
+            ValueType::List(element)
+                if parameter.access == memobits_package_abi::ParameterAccess::Owned =>
+            {
+                Some((index, ValueType::List(element.clone())))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let record_parameters = signature
+        .parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(index, parameter)| match &parameter.ty {
+            ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. }
+                if parameter.access == memobits_package_abi::ParameterAccess::Owned =>
+            {
+                Some((index, parameter.ty.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let reference_parameters = signature
+        .parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(index, parameter)| {
+            (parameter.access != memobits_package_abi::ParameterAccess::Owned)
+                .then_some((index, parameter.ty.clone()))
+        })
+        .collect::<Vec<_>>();
+    let package_types = package_types.to_vec();
+    let package_enums = package_enums.to_vec();
+    let owned_result = signature
+        .result
+        .as_ref()
+        .filter(|ty| ty.is_owned_aggregate())
+        .cloned();
+    let parameter_count = signature.parameters.len();
+    let ty = target.ty(&*store);
+
+    Ok(Func::new(
+        &mut *store,
+        ty,
+        move |mut caller, parameters, results| {
+            let caller_memory = caller
+                .get_export(PACKAGE_MEMORY_EXPORT)
+                .and_then(|export| export.into_memory())
+                .ok_or_else(|| WasmiError::new("caller is missing its package bridge memory"))?;
+            let caller_reserve = caller
+                .get_export(PACKAGE_RESERVE_EXPORT)
+                .and_then(|export| export.into_func())
+                .ok_or_else(|| WasmiError::new("caller is missing its package reserve export"))?;
+            let caller_release = caller
+                .get_export(PACKAGE_RELEASE_EXPORT)
+                .and_then(|export| export.into_func())
+                .ok_or_else(|| WasmiError::new("caller is missing its package release export"))?;
+            let mut target_parameters = parameters.to_vec();
+            let mut temporary_allocations = Vec::with_capacity(string_parameters.len() + 1);
+            let mut temporary_lists = Vec::with_capacity(
+                list_parameters.len() + record_parameters.len() + reference_parameters.len(),
+            );
+            for &index in &string_parameters {
+                let source = match parameters.get(index) {
+                    Some(Val::I32(pointer)) => *pointer as u32,
+                    _ => {
+                        return Err(WasmiError::new(
+                            "String package argument is not an i32 pointer",
+                        ));
+                    }
+                };
+                let copied = copy_string_into_package(
+                    &mut caller,
+                    caller_memory,
+                    source,
+                    memory,
+                    reserve,
+                    release,
+                    caller_release,
+                );
+                let (descriptor, data_block, cell_block) = match copied {
+                    Ok(copied) => copied,
+                    Err(error) => {
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(error);
+                    }
+                };
+                target_parameters[index] = Val::I32(descriptor as i32);
+                temporary_allocations.push((data_block, cell_block));
+            }
+
+            for (index, list_type) in &list_parameters {
+                let source = match parameters.get(*index) {
+                    Some(Val::I32(pointer)) => *pointer as u32,
+                    _ => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(WasmiError::new(
+                            "List package argument is not an i32 pointer",
+                        ));
+                    }
+                };
+                let block = match reserve_package(&mut caller, reserve, 12) {
+                    Ok(block) => block,
+                    Err(error) => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(error);
+                    }
+                };
+                let descriptor = match block.checked_add(8) {
+                    Some(descriptor) => descriptor,
+                    None => {
+                        release_package(&mut caller, release, block)?;
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(WasmiError::new("List descriptor address overflow"));
+                    }
+                };
+                let copied = {
+                    let mut access = WasmiPackageAccess {
+                        caller: &mut caller,
+                    };
+                    memobits_package_abi::copy_owned_value_with_aggregates(
+                        &mut access,
+                        caller_memory,
+                        source,
+                        memory,
+                        reserve,
+                        release,
+                        descriptor,
+                        list_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                };
+                if let Err(error) = copied {
+                    release_package(&mut caller, release, block)?;
+                    release_pending_list_inputs(
+                        &mut caller,
+                        memory,
+                        release,
+                        &mut temporary_lists,
+                        &package_types,
+                        &package_enums,
+                    )?;
+                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    return Err(WasmiError::new(error));
+                }
+                {
+                    let mut access = WasmiPackageAccess {
+                        caller: &mut caller,
+                    };
+                    memobits_package_abi::release_owned_value_with_aggregates(
+                        &mut access,
+                        caller_memory,
+                        source,
+                        caller_release,
+                        list_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                    .map_err(WasmiError::new)?;
+                }
+                target_parameters[*index] = Val::I32(descriptor as i32);
+                temporary_lists.push((descriptor, block, list_type.clone(), true));
+            }
+
+            for (index, record_type) in &record_parameters {
+                let size = memobits_package_abi::value_storage_size(
+                    record_type,
+                    &package_types,
+                    &package_enums,
+                )
+                .map_err(WasmiError::new)?;
+                let source = match parameters.get(*index) {
+                    Some(Val::I32(pointer)) => *pointer as u32,
+                    _ => {
+                        return Err(WasmiError::new(
+                            "record package argument is not an i32 pointer",
+                        ));
+                    }
+                };
+                let block = match reserve_package(&mut caller, reserve, size) {
+                    Ok(block) => block,
+                    Err(error) => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(error);
+                    }
+                };
+                let pointer = block
+                    .checked_add(8)
+                    .ok_or_else(|| WasmiError::new("record address overflow"))?;
+                let copied = {
+                    let mut access = WasmiPackageAccess {
+                        caller: &mut caller,
+                    };
+                    memobits_package_abi::copy_owned_value_with_aggregates(
+                        &mut access,
+                        caller_memory,
+                        source,
+                        memory,
+                        reserve,
+                        release,
+                        pointer,
+                        record_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                };
+                if let Err(error) = copied {
+                    release_package(&mut caller, release, block)?;
+                    release_pending_list_inputs(
+                        &mut caller,
+                        memory,
+                        release,
+                        &mut temporary_lists,
+                        &package_types,
+                        &package_enums,
+                    )?;
+                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    return Err(WasmiError::new(error));
+                }
+                {
+                    let mut access = WasmiPackageAccess {
+                        caller: &mut caller,
+                    };
+                    memobits_package_abi::release_owned_value_with_aggregates(
+                        &mut access,
+                        caller_memory,
+                        source,
+                        caller_release,
+                        record_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                    .map_err(WasmiError::new)?;
+                }
+                target_parameters[*index] = Val::I32(pointer as i32);
+                temporary_lists.push((pointer, block, record_type.clone(), true));
+            }
+
+            for (index, reference_type) in &reference_parameters {
+                let source = match parameters.get(*index) {
+                    Some(Val::I32(pointer)) => *pointer as u32,
+                    _ => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(WasmiError::new(
+                            "borrowed package argument is not an i32 pointer",
+                        ));
+                    }
+                };
+                let size = memobits_package_abi::value_storage_size(
+                    reference_type,
+                    &package_types,
+                    &package_enums,
+                )
+                .map_err(WasmiError::new)?;
+                let block = match reserve_package(&mut caller, reserve, size) {
+                    Ok(block) => block,
+                    Err(error) => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(error);
+                    }
+                };
+                let pointer = block
+                    .checked_add(8)
+                    .ok_or_else(|| WasmiError::new("borrowed package argument address overflow"))?;
+                let copied = {
+                    let mut access = WasmiPackageAccess {
+                        caller: &mut caller,
+                    };
+                    memobits_package_abi::copy_value_with_aggregates(
+                        &mut access,
+                        caller_memory,
+                        source,
+                        memory,
+                        reserve,
+                        release,
+                        pointer,
+                        reference_type,
+                        &package_types,
+                        &package_enums,
+                    )
+                };
+                if let Err(error) = copied {
+                    release_package(&mut caller, release, block)?;
+                    release_pending_list_inputs(
+                        &mut caller,
+                        memory,
+                        release,
+                        &mut temporary_lists,
+                        &package_types,
+                        &package_enums,
+                    )?;
+                    release_pending_string_inputs(&mut caller, release, &temporary_allocations)?;
+                    return Err(WasmiError::new(error));
+                }
+                target_parameters[*index] = Val::I32(pointer as i32);
+                temporary_lists.push((pointer, block, reference_type.clone(), false));
+            }
+
+            let result_cell = if let Some(result_type) = owned_result.as_ref() {
+                let output = match parameters.get(parameter_count) {
+                    Some(Val::I32(pointer)) => *pointer as u32,
+                    _ => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(WasmiError::new(
+                            "owned aggregate package result is missing its output cell",
+                        ));
+                    }
+                };
+                let result_size = memobits_package_abi::value_storage_size(
+                    result_type,
+                    &package_types,
+                    &package_enums,
+                )
+                .map_err(WasmiError::new)?;
+                let block = match reserve_package(&mut caller, reserve, result_size) {
+                    Ok(block) => block,
+                    Err(error) => {
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(error);
+                    }
+                };
+                let descriptor = match block.checked_add(8) {
+                    Some(descriptor) => descriptor,
+                    None => {
+                        release_package(&mut caller, release, block)?;
+                        release_pending_list_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        release_pending_string_inputs(
+                            &mut caller,
+                            release,
+                            &temporary_allocations,
+                        )?;
+                        return Err(WasmiError::new("owned aggregate result address overflow"));
+                    }
+                };
+                target_parameters[parameter_count] = Val::I32(descriptor as i32);
+                let borrowed_view = if matches!(result_type, ValueType::BorrowedStringOption { .. })
+                {
+                    let caller_view = match parameters.get(parameter_count + 1) {
+                        Some(Val::I32(pointer)) => *pointer as u32,
+                        _ => {
+                            release_package(&mut caller, release, block)?;
+                            release_pending_list_inputs(
+                                &mut caller,
+                                memory,
+                                release,
+                                &mut temporary_lists,
+                                &package_types,
+                                &package_enums,
+                            )?;
+                            release_pending_string_inputs(
+                                &mut caller,
+                                release,
+                                &temporary_allocations,
+                            )?;
+                            return Err(WasmiError::new(
+                                "borrowed String result is missing its view output cell",
+                            ));
+                        }
+                    };
+                    let view_block = match reserve_package(&mut caller, reserve, 12) {
+                        Ok(block) => block,
+                        Err(error) => {
+                            release_package(&mut caller, release, block)?;
+                            release_pending_list_inputs(
+                                &mut caller,
+                                memory,
+                                release,
+                                &mut temporary_lists,
+                                &package_types,
+                                &package_enums,
+                            )?;
+                            release_pending_string_inputs(
+                                &mut caller,
+                                release,
+                                &temporary_allocations,
+                            )?;
+                            return Err(error);
+                        }
+                    };
+                    let view_descriptor = match view_block.checked_add(8) {
+                        Some(pointer) => pointer,
+                        None => {
+                            release_package(&mut caller, release, view_block)?;
+                            release_package(&mut caller, release, block)?;
+                            return Err(WasmiError::new("borrowed String view address overflow"));
+                        }
+                    };
+                    target_parameters[parameter_count + 1] = Val::I32(view_descriptor as i32);
+                    Some((view_descriptor, view_block, caller_view))
+                } else {
+                    None
+                };
+                Some((
+                    descriptor,
+                    block,
+                    output,
+                    result_type.clone(),
+                    borrowed_view,
+                ))
+            } else {
+                None
+            };
+
+            let call_result = target.call(&mut caller, &target_parameters, results);
+            if let Err(error) = call_result {
+                for (_, cell_block) in temporary_allocations {
+                    release_package(&mut caller, release, cell_block)?;
+                }
+                release_borrowed_package_inputs(
+                    &mut caller,
+                    memory,
+                    release,
+                    &mut temporary_lists,
+                    &package_types,
+                    &package_enums,
+                )?;
+                if let Some((_, block, _, _, borrowed_view)) = result_cell {
+                    release_package(&mut caller, release, block)?;
+                    if let Some((_, view_block, _)) = borrowed_view {
+                        release_package(&mut caller, release, view_block)?;
+                    }
+                }
+                return Err(error);
+            }
+            for (_, cell_block) in temporary_allocations {
+                release_package(&mut caller, release, cell_block)?;
+            }
+            let borrowed_result = result_cell.as_ref().is_some_and(|(_, _, _, ty, _)| {
+                matches!(ty, ValueType::BorrowedStringOption { .. })
+            });
+            if !borrowed_result {
+                release_borrowed_package_inputs(
+                    &mut caller,
+                    memory,
+                    release,
+                    &mut temporary_lists,
+                    &package_types,
+                    &package_enums,
+                )?;
+            }
+
+            if let Some((descriptor, block, output, result_type, borrowed_view)) = result_cell {
+                match result_type {
+                    ValueType::String => copy_string_result_to_caller(
+                        &mut caller,
+                        memory,
+                        release,
+                        descriptor,
+                        block,
+                        caller_memory,
+                        caller_reserve,
+                        caller_release,
+                        output,
+                    )?,
+                    ValueType::List(element) => {
+                        let result_type = ValueType::List(element);
+                        let copied = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::copy_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                caller_memory,
+                                caller_reserve,
+                                caller_release,
+                                output,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        let cleanup = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::release_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                release,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        release_package(&mut caller, release, block)?;
+                        copied.map_err(WasmiError::new)?;
+                        cleanup.map_err(WasmiError::new)?;
+                    }
+                    ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. } => {
+                        let copied = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::copy_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                caller_memory,
+                                caller_reserve,
+                                caller_release,
+                                output,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        let cleanup = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::release_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                release,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        release_package(&mut caller, release, block)?;
+                        copied.map_err(WasmiError::new)?;
+                        cleanup.map_err(WasmiError::new)?;
+                    }
+                    ValueType::BorrowedStringOption { source_parameter } => {
+                        let (view_descriptor, view_block, caller_view) =
+                            borrowed_view.expect("borrowed option has a view cell");
+                        let caller_source = match parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(WasmiError::new(
+                                    "borrowed String result source is not an i32 descriptor",
+                                ));
+                            }
+                        };
+                        let callee_source = match target_parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(WasmiError::new(
+                                    "callee borrowed String source is not an i32 descriptor",
+                                ));
+                            }
+                        };
+                        let rehome = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::rehome_borrowed_string_option(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                view_descriptor,
+                                callee_source,
+                                caller_memory,
+                                output,
+                                caller_view,
+                                caller_source,
+                            )
+                        };
+                        release_package(&mut caller, release, block)?;
+                        release_package(&mut caller, release, view_block)?;
+                        release_borrowed_package_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        rehome.map_err(WasmiError::new)?;
+                    }
+                    _ => unreachable!("only aggregate result types use the bridge"),
+                }
+            }
+            Ok(())
+        },
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct StringDescriptor {
+    address: u32,
+    length: u32,
+    allocation: u32,
+}
+
+fn read_string_descriptor(
+    caller: &Caller<'_, ()>,
+    memory: Memory,
+    pointer: u32,
+) -> Result<StringDescriptor, WasmiError> {
+    let mut bytes = [0u8; 12];
+    memory
+        .read(caller, pointer as usize, &mut bytes)
+        .map_err(|error| WasmiError::new(error.to_string()))?;
+    let descriptor = StringDescriptor {
+        address: u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+        length: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+        allocation: u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+    };
+    validate_string_descriptor(caller, memory, descriptor)?;
+    Ok(descriptor)
+}
+
+fn validate_string_descriptor(
+    caller: &Caller<'_, ()>,
+    memory: Memory,
+    descriptor: StringDescriptor,
+) -> Result<(), WasmiError> {
+    let memory_size = memory.data_size(caller);
+    let end = descriptor
+        .address
+        .checked_add(descriptor.length)
+        .ok_or_else(|| WasmiError::new("String package value address overflow"))?;
+    if end as usize > memory_size {
+        return Err(WasmiError::new("String package value exceeds its memory"));
+    }
+    if descriptor.allocation != 0 {
+        let expected_address = descriptor
+            .allocation
+            .checked_add(8)
+            .ok_or_else(|| WasmiError::new("String package allocation address overflow"))?;
+        let mut capacity = [0u8; 4];
+        memory
+            .read(caller, descriptor.allocation as usize, &mut capacity)
+            .map_err(|error| WasmiError::new(error.to_string()))?;
+        if descriptor.allocation % 4 != 0
+            || descriptor.address != expected_address
+            || descriptor.length > u32::from_le_bytes(capacity)
+        {
+            return Err(WasmiError::new(
+                "String package allocation metadata is invalid",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_package_bytes(
+    caller: &Caller<'_, ()>,
+    memory: Memory,
+    address: u32,
+    length: u32,
+) -> Result<Vec<u8>, WasmiError> {
+    if length as usize > memory.data_size(caller) {
+        return Err(WasmiError::new("String package value exceeds its memory"));
+    }
+    if address
+        .checked_add(length)
+        .is_none_or(|end| end as usize > memory.data_size(caller))
+    {
+        return Err(WasmiError::new("String package value exceeds its memory"));
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length as usize)
+        .map_err(|error| WasmiError::new(error.to_string()))?;
+    bytes.resize(length as usize, 0);
+    memory
+        .read(caller, address as usize, &mut bytes)
+        .map_err(|error| WasmiError::new(error.to_string()))?;
+    Ok(bytes)
+}
+
+fn reserve_package(
+    caller: &mut Caller<'_, ()>,
+    reserve: Func,
+    length: u32,
+) -> Result<u32, WasmiError> {
+    let mut result = [Val::I32(0)];
+    reserve.call(caller, &[Val::I32(length as i32)], &mut result)?;
+    match result[0] {
+        Val::I32(pointer) if pointer != 0 => Ok(pointer as u32),
+        _ => Err(WasmiError::new("String package memory allocation failed")),
+    }
+}
+
+fn release_package(
+    caller: &mut Caller<'_, ()>,
+    release: Func,
+    block: u32,
+) -> Result<(), WasmiError> {
+    release.call(caller, &[Val::I32(block as i32)], &mut [])
+}
+
+fn release_pending_string_inputs(
+    caller: &mut Caller<'_, ()>,
+    release: Func,
+    allocations: &[(u32, u32)],
+) -> Result<(), WasmiError> {
+    for &(data, cell) in allocations {
+        release_package(caller, release, cell)?;
+        release_package(caller, release, data)?;
+    }
+    Ok(())
+}
+
+fn copy_string_into_package(
+    caller: &mut Caller<'_, ()>,
+    caller_memory: Memory,
+    source_pointer: u32,
+    target_memory: Memory,
+    target_reserve: Func,
+    target_release: Func,
+    caller_release: Func,
+) -> Result<(u32, u32, u32), WasmiError> {
+    let descriptor = read_string_descriptor(caller, caller_memory, source_pointer)?;
+    let result = (|| {
+        let bytes =
+            read_package_bytes(caller, caller_memory, descriptor.address, descriptor.length)?;
+        std::str::from_utf8(&bytes)
+            .map_err(|_| WasmiError::new("String package argument is not valid UTF-8"))?;
+        let data_block = reserve_package(caller, target_reserve, descriptor.length)?;
+        let data_address = data_block
+            .checked_add(8)
+            .ok_or_else(|| WasmiError::new("String data address overflow"))?;
+        if let Err(error) = target_memory.write(&mut *caller, data_address as usize, &bytes) {
+            release_package(caller, target_release, data_block)?;
+            return Err(WasmiError::new(error.to_string()));
+        }
+        let cell_block = match reserve_package(caller, target_reserve, 12) {
+            Ok(block) => block,
+            Err(error) => {
+                release_package(caller, target_release, data_block)?;
+                return Err(error);
+            }
+        };
+        let cell = cell_block
+            .checked_add(8)
+            .ok_or_else(|| WasmiError::new("String descriptor address overflow"))?;
+        let mut data_descriptor = [0u8; 12];
+        data_descriptor[0..4].copy_from_slice(&data_address.to_le_bytes());
+        data_descriptor[4..8].copy_from_slice(&descriptor.length.to_le_bytes());
+        data_descriptor[8..12].copy_from_slice(&data_block.to_le_bytes());
+        if let Err(error) = target_memory.write(&mut *caller, cell as usize, &data_descriptor) {
+            release_package(caller, target_release, cell_block)?;
+            release_package(caller, target_release, data_block)?;
+            return Err(WasmiError::new(error.to_string()));
+        }
+        Ok((cell, data_block, cell_block))
+    })();
+    if descriptor.allocation != 0 {
+        release_package(caller, caller_release, descriptor.allocation)?;
+    }
+    result
+}
+
+fn copy_string_result_to_caller(
+    caller: &mut Caller<'_, ()>,
+    target_memory: Memory,
+    target_release: Func,
+    descriptor_pointer: u32,
+    descriptor_block: u32,
+    caller_memory: Memory,
+    caller_reserve: Func,
+    caller_release: Func,
+    output_pointer: u32,
+) -> Result<(), WasmiError> {
+    let descriptor = match read_string_descriptor(caller, target_memory, descriptor_pointer) {
+        Ok(descriptor) => descriptor,
+        Err(error) => {
+            release_package(caller, target_release, descriptor_block)?;
+            return Err(error);
+        }
+    };
+    let result = (|| {
+        let bytes =
+            read_package_bytes(caller, target_memory, descriptor.address, descriptor.length)?;
+        std::str::from_utf8(&bytes)
+            .map_err(|_| WasmiError::new("String package result is not valid UTF-8"))?;
+        let output_block = reserve_package(caller, caller_reserve, descriptor.length)?;
+        let output_address = output_block
+            .checked_add(8)
+            .ok_or_else(|| WasmiError::new("String result address overflow"))?;
+        if let Err(error) = caller_memory.write(&mut *caller, output_address as usize, &bytes) {
+            release_package(caller, caller_release, output_block)?;
+            return Err(WasmiError::new(error.to_string()));
+        }
+        let mut output_descriptor = [0u8; 12];
+        output_descriptor[0..4].copy_from_slice(&output_address.to_le_bytes());
+        output_descriptor[4..8].copy_from_slice(&descriptor.length.to_le_bytes());
+        output_descriptor[8..12].copy_from_slice(&output_block.to_le_bytes());
+        if let Err(error) =
+            caller_memory.write(&mut *caller, output_pointer as usize, &output_descriptor)
+        {
+            release_package(caller, caller_release, output_block)?;
+            return Err(WasmiError::new(error.to_string()));
+        }
+        Ok(())
+    })();
+    if descriptor.allocation != 0 {
+        release_package(caller, target_release, descriptor.allocation)?;
+    }
+    release_package(caller, target_release, descriptor_block)?;
+    result
+}
+
+struct WasmiPackageAccess<'a, 'b> {
+    caller: &'a mut Caller<'b, ()>,
+}
+
+impl memobits_package_abi::GuestMemory for WasmiPackageAccess<'_, '_> {
+    type Memory = Memory;
+    type Allocator = Func;
+
+    fn data_size(&self, memory: Memory) -> usize {
+        memory.data_size(&*self.caller)
+    }
+
+    fn read(&mut self, memory: Memory, address: u32, bytes: &mut [u8]) -> Result<(), String> {
+        memory
+            .read(&*self.caller, address as usize, bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    fn write(&mut self, memory: Memory, address: u32, bytes: &[u8]) -> Result<(), String> {
+        memory
+            .write(&mut *self.caller, address as usize, bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    fn reserve(&mut self, _memory: Memory, reserve: Func, length: u32) -> Result<u32, String> {
+        reserve_package(self.caller, reserve, length).map_err(|error| error.to_string())
+    }
+
+    fn release(&mut self, _memory: Memory, release: Func, block: u32) -> Result<(), String> {
+        release_package(self.caller, release, block).map_err(|error| error.to_string())
+    }
+}
+
+fn release_pending_list_inputs(
+    caller: &mut Caller<'_, ()>,
+    memory: Memory,
+    release: Func,
+    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
+    package_types: &[memobits_package_abi::PackageType],
+    package_enums: &[memobits_package_abi::PackageEnum],
+) -> Result<(), WasmiError> {
+    for (descriptor, block, ty, _) in allocations.drain(..) {
+        if ty.is_owned_aggregate() {
+            let mut access = WasmiPackageAccess { caller };
+            let _ = memobits_package_abi::release_owned_value_with_aggregates(
+                &mut access,
+                memory,
+                descriptor,
+                release,
+                &ty,
+                package_types,
+                package_enums,
+            );
+        }
+        release_package(caller, release, block)?;
+    }
+    Ok(())
+}
+
+fn release_borrowed_package_inputs(
+    caller: &mut Caller<'_, ()>,
+    memory: Memory,
+    release: Func,
+    allocations: &mut Vec<(u32, u32, memobits_package_abi::ValueType, bool)>,
+    package_types: &[memobits_package_abi::PackageType],
+    package_enums: &[memobits_package_abi::PackageEnum],
+) -> Result<(), WasmiError> {
+    for (descriptor, block, ty, transferred) in allocations.drain(..) {
+        let cleanup_error = if !transferred && ty.is_owned_aggregate() {
+            let mut access = WasmiPackageAccess { caller };
+            memobits_package_abi::release_owned_value_with_aggregates(
+                &mut access,
+                memory,
+                descriptor,
+                release,
+                &ty,
+                package_types,
+                package_enums,
+            )
+            .err()
+            .map(WasmiError::new)
+        } else {
+            None
+        };
+        let block_error = release_package(caller, release, block).err();
+        if let Some(error) = cleanup_error {
+            return Err(error);
+        }
+        if let Some(error) = block_error {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn console_import_enabled(import: &wasmi::ImportType<'_>, capabilities: &[HostCapability]) -> bool {
+    import.module() == "memobits:console"
+        && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
+            "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+                && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+            "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+                && ty.params().is_empty() && ty.results() == [ValType::I32],
+            "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+                && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+            _ => false,
+        })
 }
 
 /// Interpret the trap record after a trap. Explicit checks trap with
@@ -371,6 +1645,81 @@ mod tests {
 
     fn run_with_fuel(bytes: &[u8], export: &str, fuel: u64) -> Result<RunValue, RunError> {
         run_with(bytes, export, &RunOptions { fuel: Some(fuel) })
+    }
+
+    pub(super) fn bundled_package_guest() -> Vec<u8> {
+        let interface = memobits_package_abi::PackageInterface::new(
+            memobits_package_abi::PackageIdentity {
+                name: "codec".into(),
+                version: Some("1".into()),
+            },
+            vec![memobits_package_abi::PackageExport {
+                alias: "answer".into(),
+                target: "api::answer".into(),
+                signature: memobits_package_abi::FunctionSignature {
+                    parameters: Vec::new(),
+                    result: Some(memobits_package_abi::ValueType::I32),
+                },
+            }],
+        )
+        .unwrap();
+        let mut dependency = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([], [ValType::I32]);
+        let mut functions = FunctionSection::new();
+        functions.function(0);
+        let mut exports = ExportSection::new();
+        exports.export("answer", ExportKind::Func, 0);
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::I32Const(42));
+        body.instruction(&Instruction::End);
+        let mut code = CodeSection::new();
+        code.function(&body);
+        dependency
+            .section(&types)
+            .section(&functions)
+            .section(&exports)
+            .section(&code);
+        let dependency = interface.append_to_wasm(&dependency.finish()).unwrap();
+
+        let mut root = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([], [ValType::I32]);
+        let mut imports = ImportSection::new();
+        imports.import(
+            "memobits:package:codec@1",
+            "answer",
+            EntityType::Function(0),
+        );
+        let mut functions = FunctionSection::new();
+        functions.function(0);
+        let mut exports = ExportSection::new();
+        exports.export("main", ExportKind::Func, 1);
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::Call(0));
+        body.instruction(&Instruction::End);
+        let mut code = CodeSection::new();
+        code.function(&body);
+        root.section(&types)
+            .section(&imports)
+            .section(&functions)
+            .section(&exports)
+            .section(&code);
+        memobits_package_abi::append_bundled_dependency(
+            &root.finish(),
+            "memobits:package:codec@1",
+            &["answer".into()],
+            &dependency,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn bundled_binary_function_imports_run_through_wasmi() {
+        assert_eq!(
+            run_with(&bundled_package_guest(), "main", &RunOptions::default()),
+            Ok(RunValue::I32(42))
+        );
     }
 
     fn module(result: Option<(ValType, Instruction<'static>)>) -> Vec<u8> {

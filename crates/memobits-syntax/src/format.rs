@@ -34,7 +34,26 @@ pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError
     if !parsed.diagnostics.is_empty() {
         return Err(FormatError::Syntax(parsed.diagnostics));
     }
-    let output = Formatter::new(source, text, &parsed.module).format();
+    let mut output = Formatter::new(source, text, &parsed.module).format();
+    for _ in 0..8 {
+        let current = parse(source, &output);
+        if !current.diagnostics.is_empty() {
+            return Err(FormatError::Internal(format!(
+                "formatted output does not parse: {}",
+                current.diagnostics[0].message
+            )));
+        }
+        if syntax_fingerprint(&parsed.module) != syntax_fingerprint(&current.module) {
+            return Err(FormatError::Internal(
+                "formatting changed the syntax tree".into(),
+            ));
+        }
+        let next = Formatter::new(source, &output, &current.module).format();
+        if next == output {
+            break;
+        }
+        output = next;
+    }
     verify(source, text, &parsed.module, &output)?;
     Ok(output)
 }
@@ -889,6 +908,9 @@ impl<'a> Formatter<'a> {
             {
                 opens[i] = true;
             }
+            if self.generic_call_ahead(i) {
+                opens[i] = true;
+            }
         }
         let mut depth = 0usize;
         for i in 0..count {
@@ -938,6 +960,31 @@ impl<'a> Formatter<'a> {
             }
             if matches!(self.tokens[i].kind, TokenKind::Eof) {
                 return false;
+            }
+        }
+        false
+    }
+
+    /// Mirrors the parser's adjacent-callee check for explicit generic calls.
+    fn generic_call_ahead(&self, open: usize) -> bool {
+        if open == 0
+            || self.word(open - 1).is_none()
+            || self.tokens[open - 1].span.end != self.tokens[open].span.start
+        {
+            return false;
+        }
+        let mut depth = 0usize;
+        for i in open..self.tokens.len() {
+            match self.sym(i) {
+                "<" => depth += 1,
+                ">" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.sym(i + 1) == "(";
+                    }
+                }
+                _ if matches!(self.tokens[i].kind, TokenKind::Eof) => return false,
+                _ => {}
             }
         }
         false

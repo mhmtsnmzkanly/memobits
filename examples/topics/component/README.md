@@ -26,6 +26,13 @@ above; the CLI runner only calls zero-argument exports, so a Component host
 must supply arguments to exercise these three functions. The zero-argument
 `library-answer` run above remains executable with `mb exec`.
 
+It also exports `library-prefix`, which takes `borrow string` and a byte
+endpoint and returns `(borrow string)? from text`. Its WIT type is
+`option<string>`: the core function validates UTF-8 boundaries and the
+Component adapter copies a valid view into owned canonical result storage,
+released with `post-return`. Source tests cover a valid prefix and an invalid
+boundary; a Component API test repeats calls on one instance.
+
 This component slice accepts zero-argument application entries and explicitly
 exported library functions with up to 16 scalar parameters and scalar or Unit
 results. Library functions additionally accept primitive option and outcome
@@ -59,7 +66,7 @@ cargo run -p memobits-cli -- test --project examples/topics/component/project.to
 ```
 
 ```text
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 5 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

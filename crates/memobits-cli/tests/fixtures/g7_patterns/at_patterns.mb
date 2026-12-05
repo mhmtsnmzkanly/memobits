@@ -1,0 +1,25 @@
+fn number(value: i32) -> i32 {
+    match value {
+        exact @ 7 | exact @ 8 => exact,
+        _ => 0,
+    }
+}
+
+fn text(value: borrow string) -> u32 {
+    match value {
+        found @ "abc" => found.len(),
+        _ => 0,
+    }
+}
+
+fn guarded(value: i32) -> i32 {
+    match value {
+        exact @ 7 if exact == 7 => exact,
+        _ => 0,
+    }
+}
+
+fn main() -> i32 {
+    let heap := "abc".concat("");
+    number(7) + text(heap.borrow()) as i32 + guarded(7) + 25
+}

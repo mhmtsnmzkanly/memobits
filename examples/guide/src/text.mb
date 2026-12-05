@@ -350,7 +350,9 @@ test fn text_repeated_push_str() {
 }
 
 // Internal Results can return static text. The match moves the String out
-// of Ok. Exported String results remain gated.
+// of Ok. Direct String parameters and results are available on Component
+// exports through WIT's UTF-8 canonical ABI; see the component contract for
+// supported signatures and ownership cleanup.
 fn static_label(found: bool) -> string ! Error {
     if found { return Ok("é"); }
     Err(Error { code: 7 })
@@ -411,8 +413,14 @@ test fn text_length_and_concat() {
 }
 
 // String interpolation. In a string literal, `{name}` inserts the value of an
-// identifier that is in scope: a local, a parameter, or a `borrow`/`share`
-// parameter. Supported values are every integer width (decimal, `-` for a
+// identifier that is in scope. `{name:>8}`, `{name:<8}` and `{name:^8}` add
+// byte-width alignment; `{name:08}` uses ASCII zero padding. Width is from 1
+// through 1024, and strings use their UTF-8 byte length. A field already wider
+// than the requested width is unchanged. Placeholders accept a local, a
+// parameter, or a `borrow`/`share` parameter. Integer values also support `{n:b}`
+// binary, `{n:o}` octal and `{n:x}` lowercase hexadecimal, with width and
+// alignment such as `{n:08x}`. Negative values keep their minus sign. Supported
+// values are every integer width (decimal by default, `-` for a
 // negative number), floats (Rust's `Display` text: the shortest digits that
 // read back as the same value, never an exponent, `1` for 1.0, `-0`, `NaN`,
 // `inf`, `-inf`), `bool` (`true` / `false`), `char` (its UTF-8 bytes) and
@@ -451,6 +459,22 @@ test fn string_interpolation() {
     // `true` is 4 bytes, the emoji is 4 UTF-8 bytes.
     assert("{flag}{ch}".len() == 8);
     assert(interpolate_parts(7, label.borrow(), false).len() == 17);
+}
+
+fn padded_interpolation(name: borrow string, count: u32) -> string {
+    "[{name:>8}] {count:04}"
+}
+
+test fn interpolation_width_padding() {
+    let name := "go";
+    let line := padded_interpolation(name.borrow(), 7);
+    // The two-byte name is padded to eight bytes; the number is padded to four.
+    assert(line.len() == 15);
+    assert(byte_at_is(line.borrow(), 1, 32));
+    assert(byte_at_is(line.borrow(), 7, 103));
+    assert(byte_at_is(line.borrow(), 8, 111));
+    assert(byte_at_is(line.borrow(), 11, 48));
+    assert(byte_at_is(line.borrow(), 14, 55));
 }
 
 // Float placeholders are exact: `f32` and `f64` use their own shortest text.
@@ -584,6 +608,46 @@ test fn string_views() {
     match view { Some(field) => assert(is_city_header(field)), None => assert(false) }
     let moved_row := borrowed_row;
     assert(moved_row.len() == 11);
+}
+
+fn returned_view(text: borrow string) -> (borrow string)? from text {
+    text.view(0, text.len())
+}
+
+fn selected_view(text: borrow string, first: bool) -> (borrow string)? from text {
+    if first {
+        text.view(0, 1)
+    } else {
+        match first {
+            true => text.view(0, 1),
+            false => text.view(1, text.len()),
+        }
+    }
+}
+
+// A returned view is tied to a named borrowed input. The caller-owned frame
+// keeps its descriptor alive after the callee returns. Function values and
+// if/match result joins preserve the same source loan. A library Component
+// export can expose this exact result as owned WIT option<string>; see
+// examples/topics/component for its manifest and host-boundary example.
+// The same result crosses binary package calls when its source is explicit;
+// see examples/apps/binary-package for the two-package setup. Borrowed results
+// nested in other aggregates remain unsupported.
+test fn returned_string_views() {
+    let text := "héo";
+    let get := returned_view;
+    match get(text.borrow()) {
+        Some(part) => assert(part.len() == 4),
+        None => assert(false),
+    }
+    match selected_view(text.borrow(), true) {
+        Some(part) => assert(part.len() == 1),
+        None => assert(false),
+    }
+    match selected_view(text.borrow(), false) {
+        Some(part) => assert(part.len() == 3),
+        None => assert(false),
+    }
 }
 
 // String prefix and search operations compare UTF-8 bytes without allocating.

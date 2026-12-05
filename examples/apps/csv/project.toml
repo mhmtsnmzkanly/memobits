@@ -2,3 +2,6 @@
 name = "csv-parser-demo"
 version = "0.1.0"
 entry = "main::main"
+
+[export]
+countFields = "main::count_fields_for_host"

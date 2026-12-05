@@ -233,7 +233,7 @@ fn whole_enum_loans_conflict_with_any_access() {
 }
 
 #[test]
-fn enums_in_exported_signatures_are_rejected_with_le900() {
+fn local_enum_entries_stay_gated_and_package_enums_are_exportable() {
     let f = make_fixture();
     for source in [
         "type E [ A, B ] fn main(e: E) -> i32 { 0 }",
@@ -253,9 +253,7 @@ fn enums_in_exported_signatures_are_rejected_with_le900() {
         "pub type E [ A, B(i32) ] pub fn make() -> E { E::B(1) } fn main() -> i32 { 0 }",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    let text = String::from_utf8(output.stderr).unwrap();
-    assert!(text.contains("LE900") && text.contains("enums"), "{text}");
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

@@ -50,7 +50,9 @@ fn moving_reference_bindings_preserves_move_checks_and_loans() {
 
 #[test]
 fn branch_uses_keep_references_live_only_as_needed() {
-    accepted("fn f(flag: bool) { var x := 1; let r := x.borrow(); if flag { r + 1; } else { r + 2; }; x = 2; }");
+    accepted(
+        "fn f(flag: bool) { var x := 1; let r := x.borrow(); if flag { r + 1; } else { r + 2; }; x = 2; }",
+    );
     rejected(
         "fn f(flag: bool) { var x := 1; let r := x.borrow(); if flag { x = 2; } else {}; r + 1; }",
     );
@@ -58,9 +60,15 @@ fn branch_uses_keep_references_live_only_as_needed() {
 
 #[test]
 fn call_arguments_keep_reborrow_loans_live_across_later_arguments() {
-    accepted("fn g(a: borrow i32, b: borrow i32) {} fn f() { let x := 1; let r := x.borrow(); g(r, r); }");
-    accepted("fn g(a: share i32) { a += 1; } fn f() { var x := 1; var r := x.share(); g(r); r += 1; x = 2; }");
-    rejected("fn g(a: borrow i32, b: i32) {} fn f() { var x := 1; let r := x.borrow(); g(r, { x = 2; 0 }); }");
+    accepted(
+        "fn g(a: borrow i32, b: borrow i32) {} fn f() { let x := 1; let r := x.borrow(); g(r, r); }",
+    );
+    accepted(
+        "fn g(a: share i32) { a += 1; } fn f() { var x := 1; var r := x.share(); g(r); r += 1; x = 2; }",
+    );
+    rejected(
+        "fn g(a: borrow i32, b: i32) {} fn f() { var x := 1; let r := x.borrow(); g(r, { x = 2; 0 }); }",
+    );
     rejected(
         "fn g(a: share i32, b: share i32) {} fn f() { var x := 1; let r := x.share(); g(r, r); }",
     );
@@ -68,8 +76,12 @@ fn call_arguments_keep_reborrow_loans_live_across_later_arguments() {
 
 #[test]
 fn reference_loops_and_mutation_capabilities_are_checked() {
-    accepted("fn f(flag: bool) { var x := 1; loop { let r := x.borrow(); r + 1; x = 2; if flag { break; } } }");
-    rejected("fn f(flag: bool) { var x := 1; let r := x.borrow(); loop { x = 2; if flag { break; } } r + 1; }");
+    accepted(
+        "fn f(flag: bool) { var x := 1; loop { let r := x.borrow(); r + 1; x = 2; if flag { break; } } }",
+    );
+    rejected(
+        "fn f(flag: bool) { var x := 1; let r := x.borrow(); loop { x = 2; if flag { break; } } r + 1; }",
+    );
     let p =
         lower("fn g(x: share i32) { x += 1; } fn f() { var x := 1; let r := x.share(); g(r); }");
     let ds = memobits_ownership::check_ownership(&p);
@@ -123,6 +135,101 @@ fn string_views_keep_source_loans_through_optional_moves() {
                 }
                 None => 0,
             }
+        }
+        "#,
+    );
+}
+
+#[test]
+fn annotated_borrowed_string_results_keep_the_declared_source() {
+    accepted(
+        r#"
+        fn view(text: borrow string) -> (borrow string)? from text {
+            text.view(0, text.len())
+        }
+        fn forward(text: borrow string) -> (borrow string)? from text {
+            view(text)
+        }
+        "#,
+    );
+    rejected(
+        r#"
+        fn wrong(text: borrow string, other: borrow string) -> (borrow string)? from text {
+            other.view(0, other.len())
+        }
+        "#,
+    );
+    accepted(
+        r#"
+        fn view(text: borrow string) -> (borrow string)? from text {
+            text.view(0, text.len())
+        }
+        fn choose(text: borrow string, first: bool) -> (borrow string)? from text {
+            if first { text.view(0, 1) } else {
+                match first {
+                    true => text.view(0, 1),
+                    false => text.view(1, text.len()),
+                }
+            }
+        }
+        fn f() -> u32 {
+            var text := "name";
+            let get := view;
+            let wrapped := get(text.share());
+            let count := match wrapped {
+                Some(part) => part.len(),
+                None => 0 as u32,
+            };
+            text.push_str("!");
+            count
+        }
+        "#,
+    );
+    rejected(
+        r#"
+        fn choose(text: borrow string, other: borrow string, first: bool) -> (borrow string)? from text {
+            if first { text.view(0, 1) } else { other.view(0, 1) }
+        }
+        "#,
+    );
+    let missing_source = parse(
+        SourceId(32),
+        "fn view(text: borrow string) -> (borrow string)? { text.view(0, text.len()) }",
+    );
+    assert!(missing_source.diagnostics.is_empty());
+    let errors = lower_module(&missing_source.module, "test", &["main".into()]).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("from parameter")),
+        "{errors:?}"
+    );
+    accepted(
+        r#"
+        fn view(text: share string) -> (borrow string)? from text {
+            text.view(0, text.len())
+        }
+        fn f() -> u32 {
+            var text := "name";
+            let count := match view(text.share()) {
+                Some(part) => part.len(),
+                None => 0 as u32,
+            };
+            text.push_str("!");
+            count
+        }
+        "#,
+    );
+    rejected(
+        r#"
+        fn view(text: share string) -> (borrow string)? from text {
+            text.view(0, text.len())
+        }
+        fn f() -> u32 {
+            var text := "name";
+            let part := view(text.share());
+            text.push_str("!");
+            match part { Some(view) => view.len(), None => 0 as u32 }
         }
         "#,
     );

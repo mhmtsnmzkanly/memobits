@@ -10,8 +10,9 @@
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_syntax::numeric::{self, IntKind};
 use memobits_syntax::{
-    Block, Expr, ExprKind, InterfaceMethod, InterpolationPart, ItemKind, Module, Pattern,
-    PatternKind, StatementKind, TupleBinding, Type, TypeArgument, TypeDefinition,
+    Block, Expr, ExprKind, InterfaceMethod, InterpolationAlignment, InterpolationFormat,
+    InterpolationPart, InterpolationRadix, ItemKind, Module, Pattern, PatternKind, StatementKind,
+    TupleBinding, Type, TypeArgument, TypeDefinition,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -1302,34 +1303,30 @@ impl Rewriter<'_, '_> {
             };
             if let Lookup::Value(constant) = found {
                 let span = pattern.span;
-                if matches!(constant.1, CVal::Float(_)) {
-                    self.error(
-                        Category::Type,
-                        17,
-                        span,
-                        format!(
-                            "constant `{}` is a floating-point value; floating-point values cannot be used as patterns",
-                            path.join("::")
-                        ),
-                    );
-                } else {
-                    let mut value = Expr {
-                        span,
-                        kind: ExprKind::Bool(false),
-                    };
-                    self.inline(&mut value, constant);
-                    pattern.kind = PatternKind::Constant {
-                        path,
-                        value: Box::new(value),
-                    };
-                    return;
-                }
+                let mut value = Expr {
+                    span,
+                    kind: ExprKind::Bool(false),
+                };
+                self.inline(&mut value, constant);
+                pattern.kind = PatternKind::Constant {
+                    path,
+                    value: Box::new(value),
+                };
+                return;
             }
         }
         match &mut pattern.kind {
             PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Constant { .. } => {}
             PatternKind::Binding(name) => {
                 self.scopes.last_mut().unwrap().insert(name.clone());
+            }
+            PatternKind::At { binding, pattern } => {
+                self.scopes.last_mut().unwrap().insert(binding.clone());
+                self.pattern(pattern);
+            }
+            PatternKind::Range { start, end, .. } => {
+                self.expr(start);
+                self.expr(end);
             }
             PatternKind::Variant { path, slots } => {
                 // The names a `try ... else name` handler binds are never
@@ -1347,6 +1344,11 @@ impl Rewriter<'_, '_> {
                 }
                 for slot in slots {
                     self.pattern(slot);
+                }
+            }
+            PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    self.pattern(&mut field.pattern);
                 }
             }
             PatternKind::Tuple(elements) | PatternKind::Or(elements) => {
@@ -1415,9 +1417,30 @@ impl Rewriter<'_, '_> {
                 let mut merged: Vec<InterpolationPart> = Vec::new();
                 let mut changed = false;
                 for part in std::mem::take(parts) {
-                    let text = match &part {
-                        InterpolationPart::Text(text) => Some(text.clone()),
-                        InterpolationPart::Value(value) => match &value.kind {
+                    let (value, format) = match &part {
+                        InterpolationPart::Text(_) => (None, None),
+                        InterpolationPart::Value(value) => (Some(value), None),
+                        InterpolationPart::FormattedValue(value, format) => {
+                            (Some(value), Some(*format))
+                        }
+                    };
+                    let text = if let InterpolationPart::Text(text) = &part {
+                        Some(text.clone())
+                    } else if format
+                        .is_some_and(|format| format.radix != InterpolationRadix::Decimal)
+                    {
+                        value.and_then(|value| match &value.kind {
+                            ExprKind::Path(path) => match self.lookup_path(path) {
+                                Lookup::Value((_, CVal::Int(v))) => Some(format_integer(
+                                    v,
+                                    format.expect("non-decimal format exists").radix,
+                                )),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                    } else {
+                        value.and_then(|value| match &value.kind {
                             ExprKind::Path(path) => match self.lookup_path(path) {
                                 Lookup::Value((_, CVal::Int(v))) => Some(v.to_string()),
                                 Lookup::Value((_, CVal::Bool(v))) => Some(v.to_string()),
@@ -1431,10 +1454,16 @@ impl Rewriter<'_, '_> {
                                 _ => None,
                             },
                             _ => None,
-                        },
+                        })
                     };
+                    let text = text.map(|text| {
+                        format.map_or(text.clone(), |format| pad_interpolation(&text, format))
+                    });
                     match (text, part) {
-                        (Some(text), InterpolationPart::Value(_)) => {
+                        (
+                            Some(text),
+                            InterpolationPart::Value(_) | InterpolationPart::FormattedValue(_, _),
+                        ) => {
                             changed = true;
                             push_text(&mut merged, &text);
                         }
@@ -1451,7 +1480,8 @@ impl Rewriter<'_, '_> {
                         .iter()
                         .map(|p| match p {
                             InterpolationPart::Text(t) => t.as_str(),
-                            InterpolationPart::Value(_) => "",
+                            InterpolationPart::Value(_)
+                            | InterpolationPart::FormattedValue(_, _) => "",
                         })
                         .collect();
                     expr.kind = ExprKind::StringLiteral(text);
@@ -1513,11 +1543,13 @@ impl Rewriter<'_, '_> {
             }
             ExprKind::Call {
                 callee,
+                type_arguments,
                 arguments,
                 interface,
             } => {
                 self.expr(callee);
                 self.exprs(arguments);
+                self.type_arguments(expr.span, type_arguments);
                 if let Some(interface) = interface {
                     self.ty(interface);
                 }
@@ -1594,5 +1626,42 @@ fn push_text(parts: &mut Vec<InterpolationPart>, text: &str) {
         last.push_str(text);
     } else {
         parts.push(InterpolationPart::Text(text.to_owned()));
+    }
+}
+
+fn pad_interpolation(text: &str, format: InterpolationFormat) -> String {
+    let padding = usize::from(format.width).saturating_sub(text.len());
+    if padding == 0 {
+        return text.to_owned();
+    }
+    let (left, right) = match format.alignment {
+        InterpolationAlignment::Left => (0, padding),
+        InterpolationAlignment::Right => (padding, 0),
+        InterpolationAlignment::Center => (padding / 2, padding - padding / 2),
+    };
+    let fill = format.fill as char;
+    let mut result = String::with_capacity(text.len() + padding);
+    result.extend(std::iter::repeat(fill).take(left));
+    result.push_str(text);
+    result.extend(std::iter::repeat(fill).take(right));
+    result
+}
+
+fn format_integer(value: i128, radix: InterpolationRadix) -> String {
+    let (base, negative) = match radix {
+        InterpolationRadix::Decimal => return value.to_string(),
+        InterpolationRadix::Binary => (2, value < 0),
+        InterpolationRadix::Octal => (8, value < 0),
+        InterpolationRadix::HexLower => (16, value < 0),
+    };
+    let digits = match base {
+        2 => format!("{:b}", value.unsigned_abs()),
+        8 => format!("{:o}", value.unsigned_abs()),
+        _ => format!("{:x}", value.unsigned_abs()),
+    };
+    if negative {
+        format!("-{digits}")
+    } else {
+        digits
     }
 }

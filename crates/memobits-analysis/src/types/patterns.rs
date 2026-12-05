@@ -14,6 +14,8 @@ pub(super) enum Pat {
     /// An integer, character or string literal: one value of an infinite
     /// domain, so literals alone never cover a type.
     Lit(PatternLiteral),
+    /// An inclusive integer interval.
+    Range(i128, i128),
     /// `p | q`: expanded into separate rows as soon as it heads a column.
     Or(Vec<Pat>),
 }
@@ -22,6 +24,8 @@ impl Pat {
     pub(super) fn from_fact(pattern: &MatchPattern) -> Pat {
         match pattern {
             MatchPattern::Wildcard | MatchPattern::Bind(_) => Pat::Wild,
+            MatchPattern::At(_, pattern) => Pat::from_fact(pattern),
+            MatchPattern::Unbox(_, pattern) => Pat::from_fact(pattern),
             MatchPattern::Variant { variant, args } => {
                 Pat::Ctor(*variant, args.iter().map(Pat::from_fact).collect())
             }
@@ -30,6 +34,7 @@ impl Pat {
                 Pat::Ctor(*value as u32, Vec::new())
             }
             MatchPattern::Literal(literal) => Pat::Lit(literal.clone()),
+            MatchPattern::Range { low, high } => Pat::Range(*low, *high),
             MatchPattern::Or(alternatives) => {
                 Pat::Or(alternatives.iter().map(Pat::from_fact).collect())
             }
@@ -59,7 +64,7 @@ fn specialize(rows: &[Vec<Pat>], ctor: u32, arity: usize) -> Vec<Vec<Pat>> {
             Pat::Ctor(found, args) if *found == ctor => {
                 Some([args.clone(), row[1..].to_vec()].concat())
             }
-            Pat::Ctor(..) | Pat::Lit(_) | Pat::Or(_) => None,
+            Pat::Ctor(..) | Pat::Lit(_) | Pat::Range(..) | Pat::Or(_) => None,
         })
         .collect()
 }
@@ -104,13 +109,77 @@ fn used_constructors(rows: &[Vec<Pat>]) -> BTreeSet<u32> {
     rows.iter()
         .filter_map(|row| match &row[0] {
             Pat::Ctor(ctor, _) => Some(*ctor),
-            Pat::Wild | Pat::Lit(_) | Pat::Or(_) => None,
+            Pat::Wild | Pat::Lit(_) | Pat::Range(..) | Pat::Or(_) => None,
         })
         .collect()
 }
 
 fn arguments_then_rest(arguments: &[Ty], rest: &[Ty]) -> Vec<Ty> {
     [arguments, rest].concat()
+}
+
+fn integer_domain(ty: &Ty) -> Option<(i128, i128)> {
+    let Ty::Primitive(name) = ty else { return None };
+    Some(match *name {
+        "i8" => (i8::MIN as i128, i8::MAX as i128),
+        "i16" => (i16::MIN as i128, i16::MAX as i128),
+        "i32" => (i32::MIN as i128, i32::MAX as i128),
+        "i64" => (i64::MIN as i128, i64::MAX as i128),
+        "u8" => (0, u8::MAX as i128),
+        "u16" => (0, u16::MAX as i128),
+        "u32" => (0, u32::MAX as i128),
+        "u64" => (0, u64::MAX as i128),
+        _ => return None,
+    })
+}
+
+fn int_interval(pattern: &Pat, domain: (i128, i128)) -> Option<(i128, i128)> {
+    let range = match pattern {
+        Pat::Wild => domain,
+        Pat::Range(low, high) => (*low, *high),
+        Pat::Lit(PatternLiteral::Integer(value)) => {
+            let value = value.parse().ok()?;
+            (value, value)
+        }
+        _ => return None,
+    };
+    let clipped = (range.0.max(domain.0), range.1.min(domain.1));
+    (clipped.0 <= clipped.1).then_some(clipped)
+}
+
+/// Partition a finite integer domain at all pattern boundaries, then
+/// specialize each segment whose values are indistinguishable to the matrix.
+fn integer_segments(rows: &[Vec<Pat>], domain: (i128, i128), candidate: &Pat) -> Vec<(i128, i128)> {
+    let mut boundaries = BTreeSet::from([domain.0, domain.1 + 1]);
+    for pattern in rows
+        .iter()
+        .map(|row| &row[0])
+        .chain(std::iter::once(candidate))
+    {
+        if let Some((low, high)) = int_interval(pattern, domain) {
+            boundaries.insert(low);
+            boundaries.insert(high + 1);
+        }
+    }
+    let points: Vec<_> = boundaries.into_iter().collect();
+    points
+        .windows(2)
+        .map(|pair| (pair[0], pair[1] - 1))
+        .filter(|(low, high)| low <= high)
+        .collect()
+}
+
+fn specialize_integer(
+    rows: &[Vec<Pat>],
+    segment: (i128, i128),
+    domain: (i128, i128),
+) -> Vec<Vec<Pat>> {
+    rows.iter()
+        .filter_map(|row| {
+            let (low, high) = int_interval(&row[0], domain)?;
+            (low <= segment.0 && high >= segment.1).then(|| row[1..].to_vec())
+        })
+        .collect()
 }
 
 /// Is there a value matched by `pattern` and by none of `rows`?
@@ -133,6 +202,22 @@ pub(super) fn is_useful(
                 types,
             )
         });
+    }
+    if let Some(domain) = integer_domain(&types[0]) {
+        if int_interval(head, domain).is_some() {
+            return integer_segments(rows, domain, head)
+                .into_iter()
+                .any(|segment| {
+                    int_interval(head, domain)
+                        .is_some_and(|(low, high)| low <= segment.0 && high >= segment.1)
+                        && is_useful(
+                            signature,
+                            &specialize_integer(rows, segment, domain),
+                            rest,
+                            &types[1..],
+                        )
+                });
+        }
     }
     if let Pat::Lit(literal) = head {
         return is_useful(
@@ -188,6 +273,27 @@ pub(super) fn missing(
             Vec::new()
         };
     };
+    if let Some(domain) = integer_domain(ty) {
+        let wildcard = Pat::Wild;
+        let mut found = Vec::new();
+        for segment in integer_segments(rows, domain, &wildcard) {
+            let remaining = limit - found.len();
+            if remaining == 0 {
+                break;
+            }
+            let rest = missing(
+                signature,
+                &specialize_integer(rows, segment, domain),
+                rest_types,
+                remaining,
+            );
+            if !rest.is_empty() {
+                found.extend(prefix(vec![Witness::Wild], rest, remaining));
+                break;
+            }
+        }
+        return found;
+    }
     let Some(constructors) = signature(ty) else {
         return prefix(
             vec![Witness::Wild],

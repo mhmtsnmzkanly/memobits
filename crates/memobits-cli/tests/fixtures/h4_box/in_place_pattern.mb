@@ -1,9 +1,19 @@
 use alloc::Box;
-type Tree [Leaf, Node(Box<Tree>, i32)]
-fn depth(t: Tree) -> i32 {
+type Tree [Leaf(string), Node(Box<Tree>, string, i32)]
+fn consume(t: Tree) -> i32 {
     match t {
-        Node(Node(_, x), _) => x,
-        _ => 0,
+        Node(Leaf(label), _, value) if value > 0 => label.len() as i32 + value,
+        Node(_, _, value) => value,
+        Leaf(_) => 0,
     }
 }
-fn main() {}
+fn make(value: i32) -> Tree {
+    let label := "leaf".concat("!");
+    let outer := "outer".concat("!");
+    Node(Box(Leaf(label)), outer, value)
+}
+test fn nested_box_pattern_guard_owns_only_after_it_passes() {
+    assert(consume(make(9)) == 14);
+    assert(consume(make(0)) == 0);
+}
+fn main() -> i32 { consume(make(9)) }

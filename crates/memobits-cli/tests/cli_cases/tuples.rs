@@ -237,7 +237,7 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
 }
 
 #[test]
-fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
+fn owned_string_tuple_transport_rejects_use_after_move_and_package_tuples() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "move.mb",
@@ -249,11 +249,11 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
     assert!(moved.contains("pair"), "{moved}");
     f.write("project.toml", "[package]\nname='nominal-owner-gate'\nentry='main::main'\n[export]\nforward='main::forward'\n");
     f.write("src/main.mb", "pub type Box { pub text: string } pub fn forward(value: Box) -> Box { value } fn main() {}");
-    let nominal = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        nominal.contains("exported signatures cannot take structs or struct references"),
-        "{nominal}"
-    );
+    let nominal = f.run(&["build", "--lib", "--output", "record.wasm"]);
+    assert!(nominal.status.success(), "{nominal:?}");
+    let wasm = std::fs::read(f.0.join("record.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
+    assert_eq!(interface.types[0].name, "Box");
 
     f.write(
         "src/main.mb",
@@ -262,8 +262,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_nominal_structs() {
         ),
     );
     let nominal_nested = err(f.run(&["build", "--lib"]), "LE900");
-    // F3 admits tuple fields in the shared transport rule; an exported
-    // signature still cannot take a struct at all.
+    // Tuple-shaped internal values do not yet have a stable package identity.
     assert!(
         nominal_nested.contains("exported signatures cannot take structs or struct references"),
         "{nominal_nested}"

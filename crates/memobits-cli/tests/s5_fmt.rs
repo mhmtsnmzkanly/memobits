@@ -51,6 +51,25 @@ fn formats_files_in_place_and_is_then_stable() {
 }
 
 #[test]
+fn explicit_generic_call_delimiters_stay_adjacent_to_the_callee() {
+    let fixture = scratch("generic-calls");
+    let file = fixture.0.join("generic.mb");
+    fs::write(
+        &file,
+        "fn identity<T>(value: T) -> T { value }\ntype Host { value: i32 } extend { fn echo<T>(borrow self, value: T) -> T { value } }\nfn main() -> i32 { let host := Host { value: 0 }; identity<i32>(host.echo<i32>(42)) }\n",
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let first = mb(&["fmt", path]);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let formatted = fs::read_to_string(&file).unwrap();
+    assert!(formatted.contains("identity<i32>("), "{formatted}");
+    assert!(formatted.contains("host.echo<i32>("), "{formatted}");
+    let second = mb(&["fmt", "--check", path]);
+    assert_eq!(second.status.code(), Some(0), "{}", stdout(&second));
+}
+
+#[test]
 fn check_lists_files_exits_one_and_writes_nothing() {
     let fixture = scratch("check");
     let dir = &fixture.0;
@@ -174,14 +193,49 @@ fn usage_errors_exit_one() {
 /// layout the formatter must repair without touching behavior.
 fn one_token_per_line(text: &str) -> String {
     let lexed = memobits_syntax::lex(memobits_diagnostics::SourceId(0), text);
-    lexed
+    let tokens: Vec<_> = lexed
         .tokens
         .iter()
         .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
-        .map(|token| &text[token.span.start..token.span.end])
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
+        .collect();
+    let mut adjacent = vec![false; tokens.len()];
+    for open in 1..tokens.len() {
+        let previous = tokens[open - 1];
+        let current = tokens[open];
+        if !matches!(previous.kind, memobits_syntax::TokenKind::Word(_))
+            || !matches!(current.kind, memobits_syntax::TokenKind::Symbol(ref symbol) if symbol == "<")
+            || previous.span.end != current.span.start
+        {
+            continue;
+        }
+        let mut depth = 0usize;
+        for close in open..tokens.len() {
+            match &tokens[close].kind {
+                memobits_syntax::TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
+                memobits_syntax::TokenKind::Symbol(symbol) if symbol == ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if matches!(tokens.get(close + 1).map(|token| &token.kind), Some(memobits_syntax::TokenKind::Symbol(symbol)) if symbol == "(")
+                        {
+                            adjacent[open] = true;
+                            adjacent[close + 1] = true;
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut scrambled = String::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if index > 0 && !adjacent[index] {
+            scrambled.push('\n');
+        }
+        scrambled.push_str(&text[token.span.start..token.span.end]);
+    }
+    scrambled.push('\n');
+    scrambled
 }
 
 fn copy_tree(from: &Path, to: &Path) {

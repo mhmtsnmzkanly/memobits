@@ -568,12 +568,57 @@ fn ownership_errors_through_boxes() {
 }
 
 #[test]
-fn patterns_inside_a_box_need_an_in_place_match() {
-    rejects(
+fn consuming_nested_patterns_through_boxes_move_and_release_the_payload() {
+    single(
         include_str!("fixtures/h4_box/in_place_pattern.mb"),
-        "TE017",
-        "a pattern inside a Box needs an in-place match",
+        1,
+        14,
+        "consuming nested Box pattern",
     );
+}
+
+#[test]
+fn consuming_nested_box_patterns_release_all_parts_under_the_memory_cap() {
+    let iterations = ITERATIONS;
+    let source = format!(
+        r#"use alloc::Box;
+type Tree [Leaf(string), Node(Box<Tree>, string, i32)]
+fn consume(t: Tree) -> i32 {{
+    match t {{
+        Node(Leaf(label), _, value) if value > 0 => label.len() as i32 + value,
+        Node(_, _, value) => value,
+        Leaf(_) => 0,
+    }}
+}}
+fn make(value: i32) -> Tree {{
+    let label := "{text}".concat("");
+    let outer := "{text}".concat("");
+    Node(Box(Leaf(label)), outer, value)
+}}
+fn main() -> i32 {{
+    var i: i32 = 0;
+    var total: i32 = 0;
+    loop {{
+        if i == {iterations} {{ break; }}
+        let tree := make(i % 2);
+        total += consume(tree);
+        i += 1;
+    }}
+    total
+}}"#,
+        text = "x".repeat(512),
+        iterations = iterations
+    );
+    let (_f, output, limits) = run_capped(&source);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "capped run failed: {}",
+        text(&output.stderr)
+    );
+    let expected = i64::from(iterations / 2) * 513;
+    assert_eq!(text(&output.stdout), format!("Result: i32({expected})\n"));
+    let (initial, maximum) = limits.unwrap();
+    assert_eq!(maximum, initial + 1);
 }
 
 #[test]

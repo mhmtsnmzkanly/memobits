@@ -1,4 +1,5 @@
 use super::{err, run_both, Fixture};
+use std::fs;
 
 #[test]
 fn a_user_type_named_bytes_is_an_ordinary_type_and_arrays_move() {
@@ -422,19 +423,32 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     );
     err(f.run(&["run"]), "TE002");
 
-    // Arrays and array references are rejected in exported signatures.
+    // Owned and borrowed fixed arrays are package signatures.
     f.write("src/main.mb", "fn main() -> i32 { 0 }\n");
-    f.write(
-        "project.toml",
-        "[package]\nname='arrays'\nentry='main::main'\n[export]\ntotal='vec::total'\nfirst='vec::first'\n",
-    );
-    let message = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(message.contains("arrays or array references"), "{message}");
     f.write(
         "project.toml",
         "[package]\nname='arrays'\nentry='main::main'\n[export]\nfirst='vec::first'\n",
     );
-    err(f.run(&["build", "--lib"]), "LE900");
+    let build = f.run(&["build", "--lib", "--output", "arrays.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("arrays.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert!(matches!(
+        interface.exports[0].signature.parameters[0].ty,
+        memobits_package_abi::ValueType::Array { length: 3, .. }
+    ));
+    f.write(
+        "project.toml",
+        "[package]\nname='arrays'\nentry='main::main'\n[export]\ntotal='vec::total'\n",
+    );
+    let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.parameters[0].access,
+        memobits_package_abi::ParameterAccess::Borrow
+    );
     f.write("src/main.mb", "fn main(a: array<i32, 2>) -> i32 { 0 }\n");
     err(f.run(&["run"]), "LE900");
 }

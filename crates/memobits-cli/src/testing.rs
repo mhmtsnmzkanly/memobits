@@ -1,12 +1,13 @@
-use super::args::{ensure_help_end, is_help, take_project, FuelArgs};
+use super::args::{ensure_help_end, is_help, set_flag, take_project, FuelArgs};
 use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
+use super::external_sources::ExternalSourceBuilds;
 use super::outcome::{CommandOutcome, CommandReport};
 use super::test_report::TestReport;
 use super::{help, host_capabilities};
-use memobits_project::Project;
+use memobits_project::{PackageGraph, Project};
 use memobits_runtime::HostCapability;
 use std::ffi::OsString;
 
@@ -44,6 +45,7 @@ fn run_test_artifact(
 pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport> {
     let mut selected = None;
     let mut fuel = FuelArgs::default();
+    let mut locked = false;
     let mut positional: Vec<String> = Vec::new();
     let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
@@ -54,17 +56,19 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         if fuel.take(&arg, &mut args)? {
             continue;
         }
+        if arg == "--locked" {
+            set_flag(&mut locked, "--locked")?;
+            continue;
+        }
         if arg == "--project" {
             take_project(&mut selected, &mut args)?;
             continue;
         }
         let text = arg.to_string_lossy().into_owned();
         if text.starts_with('-') && text != "-" {
-            return Err(CliError::usage(
-                format!(
-                    "unexpected test argument '{text}'; test accepts --project, --fuel, --no-fuel-limit and a FILTER"
-                ),
-            ));
+            return Err(CliError::usage(format!(
+                "unexpected test argument '{text}'; test accepts --project, --locked, --fuel, --no-fuel-limit and a FILTER"
+            )));
         }
         positional.push(text);
     }
@@ -89,8 +93,17 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         let bytes = read_bytes(&wasm_path)?;
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
-    let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
-    let (bytes, _) = compile_tests(&project)?;
+    let root_project = Project::load(".", selected.as_deref()).map_err(project_error)?;
+    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
+    let graph = PackageGraph::load_with_external_source_artifacts(
+        root_project,
+        _external_source_builds.artifacts(),
+    )
+    .map_err(project_error)?;
+    super::lockfile::validate(&graph, locked)?;
+    let compilation = graph.compilation();
+    let project = &compilation.project;
+    let (bytes, _) = compile_tests(&compilation)?;
     let capabilities = host_capabilities(Some(&project));
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }

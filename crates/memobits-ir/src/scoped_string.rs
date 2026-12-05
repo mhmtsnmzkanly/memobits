@@ -1446,9 +1446,9 @@ pub(super) fn owned_aggregate_call_argument(
         })
 }
 
-/// Recognize the exact extraction sequence emitted for positional tuple
-/// destructuring of a tuple that owns String values directly or recursively. Every slot is
-/// extracted once, in order, and initialized into a fresh local.
+/// Recognize exact positional owner destructuring of tuples and consuming
+/// `self` struct parameters. Every slot is extracted once, in order, and
+/// initialized into a fresh local.
 pub(super) fn tuple_destructure_extractions(
     program: &super::Program,
     function: &Function,
@@ -1477,7 +1477,14 @@ pub(super) fn tuple_destructure_extractions(
             position += 1;
             continue;
         };
-        if !tuple_owns_string(program, type_id.0) {
+        let owner_self = function.parameter_locals.contains(&source)
+            && function.locals[source.0 as usize].name == "self"
+            && function
+                .signature
+                .parameters
+                .first()
+                .is_some_and(|parameter| parameter.access == Access::Owned);
+        if !tuple_owns_string(program, type_id.0) && !owner_self {
             position += 1;
             continue;
         }
@@ -1719,6 +1726,17 @@ pub(super) fn validate(
     facts: &[HeapStrings],
     errors: &mut Vec<ValidationError>,
 ) {
+    // Host import declarations have no Memobits body. Owned String parameters
+    // and results are consumed or produced by the runtime ABI bridge, so the
+    // source-body scope checker has no locals to discharge here.
+    if function
+        .path
+        .module
+        .first()
+        .is_some_and(|module| module == super::HOST_IMPORT_MODULE)
+    {
+        return;
+    }
     let mut locals = facts[id.0 as usize].locals.clone();
     let list_local = |id: LocalId| {
         function

@@ -9,9 +9,12 @@ pub const RESULT_ALIGNMENT: u32 = 16;
 pub const ERROR_ID_BYTES: u32 = 4;
 /// Version 2 replaced the three-state Attempt family with a `T ?! E` family and
 /// added the optional payload offset. Version 3 adds one bounded nested-option
-/// entry family while continuing to decode version 2 metadata.
-const VERSION: u8 = 3;
-const PREVIOUS_VERSION: u8 = 2;
+/// entry family while continuing to decode version 2 metadata. Version 4 adds
+/// Unit result successes while preserving prior versions. Version 5 carries
+/// a bounded primitive-field description for returned Error values. Version 6
+/// extends the scalar nested-option adapter to a bounded depth of eight.
+const VERSION: u8 = 6;
+pub const MAX_NESTED_OPTION_DEPTH: u32 = 8;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
 const LIBRARY_VERSION: u8 = 1;
@@ -26,7 +29,7 @@ pub enum Family {
     /// `T?`: tag 0 is `Some(T)`, tag 1 is `None`.
     Option,
     /// `(i32?)?`: outer and inner tags are each 0 = `Some`, 1 = `None`.
-    NestedI32Option,
+    NestedOption,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,7 @@ pub enum Scalar {
     F32 = 10,
     F64 = 11,
     Char = 12,
+    Unit = 13,
 }
 
 impl Scalar {
@@ -61,6 +65,7 @@ impl Scalar {
             10 => Self::F32,
             11 => Self::F64,
             12 => Self::Char,
+            13 => Self::Unit,
             _ => return None,
         })
     }
@@ -71,6 +76,7 @@ impl Scalar {
             Self::I16 | Self::U16 => 2,
             Self::I32 | Self::U32 | Self::F32 | Self::Char => 4,
             Self::I64 | Self::U64 | Self::F64 => 8,
+            Self::Unit => 0,
         }
     }
 }
@@ -80,12 +86,44 @@ pub struct Metadata<'a> {
     pub family: Family,
     pub success: Scalar,
     pub payload_offset: u8,
-    /// Offset of the inner payload for `OptionalResult` or `NestedI32Option`;
+    /// Offset of the inner payload for `OptionalResult` or a nested option;
     /// zero otherwise.
     pub inner_offset: u8,
     pub size: u32,
     pub error_id: u32,
     pub error_name: &'a str,
+    /// Optional semicolon-separated `name,scalar,source_offset,canonical_offset`
+    /// entries for primitive fields in the declared Error record.
+    pub error_fields: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ErrorField<'a> {
+    pub name: &'a str,
+    pub scalar: Scalar,
+    pub source_offset: u32,
+    pub canonical_offset: u32,
+}
+
+pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
+    if fields.is_empty() {
+        return Some(Vec::new());
+    }
+    fields
+        .split(';')
+        .map(|field| {
+            let parts = field.split(',').collect::<Vec<_>>();
+            let [name, scalar, source_offset, canonical_offset] = parts.as_slice() else {
+                return None;
+            };
+            Some(ErrorField {
+                name,
+                scalar: Scalar::from_tag(scalar.parse().ok()?)?,
+                source_offset: source_offset.parse().ok()?,
+                canonical_offset: canonical_offset.parse().ok()?,
+            })
+        })
+        .collect()
 }
 
 impl<'a> Metadata<'a> {
@@ -97,7 +135,7 @@ impl<'a> Metadata<'a> {
             Family::Result => 1,
             Family::OptionalResult => 2,
             Family::Option => 3,
-            Family::NestedI32Option => 4,
+            Family::NestedOption => 4,
         };
         let mut bytes = vec![
             VERSION,
@@ -109,25 +147,41 @@ impl<'a> Metadata<'a> {
         bytes.extend(self.size.to_le_bytes());
         bytes.extend(self.error_id.to_le_bytes());
         bytes.extend(self.error_name.as_bytes());
+        if !self.error_fields.is_empty() {
+            bytes.push(0);
+            bytes.extend(self.error_fields.as_bytes());
+        }
         Some(bytes)
     }
 
     pub fn decode(bytes: &'a [u8]) -> Option<Self> {
-        if !(HEADER_BYTES..=HEADER_BYTES + MAX_NAME_BYTES).contains(&bytes.len()) {
+        if !(HEADER_BYTES..=HEADER_BYTES + MAX_NAME_BYTES * 2 + 1).contains(&bytes.len()) {
             return None;
         }
         let [version, family, scalar, payload_offset, inner_offset] = bytes[..5] else {
             return None;
         };
-        if !matches!(version, VERSION | PREVIOUS_VERSION) {
+        if !(2..=VERSION).contains(&version) {
             return None;
         }
+        let body = &bytes[HEADER_BYTES..];
+        let (error_name, error_fields) = if version >= 5 {
+            match body.iter().position(|byte| *byte == 0) {
+                Some(split) => (
+                    std::str::from_utf8(&body[..split]).ok()?,
+                    std::str::from_utf8(&body[split + 1..]).ok()?,
+                ),
+                None => (std::str::from_utf8(body).ok()?, ""),
+            }
+        } else {
+            (std::str::from_utf8(body).ok()?, "")
+        };
         let metadata = Self {
             family: match family {
                 1 => Family::Result,
                 2 => Family::OptionalResult,
                 3 => Family::Option,
-                4 if version == VERSION => Family::NestedI32Option,
+                4 if version >= 3 => Family::NestedOption,
                 _ => return None,
             },
             success: Scalar::from_tag(scalar)?,
@@ -135,20 +189,59 @@ impl<'a> Metadata<'a> {
             inner_offset,
             size: u32::from_le_bytes(bytes[5..9].try_into().ok()?),
             error_id: u32::from_le_bytes(bytes[9..13].try_into().ok()?),
-            error_name: std::str::from_utf8(&bytes[HEADER_BYTES..]).ok()?,
+            error_name,
+            error_fields,
         };
+        if metadata.success == Scalar::Unit && version < 4 {
+            return None;
+        }
+        if metadata.family == Family::NestedOption && version < 4 && metadata.success != Scalar::I32
+        {
+            return None;
+        }
+        if metadata.family == Family::NestedOption
+            && version < 6
+            && (u32::from(metadata.payload_offset) + u32::from(metadata.inner_offset))
+                / metadata.success.width().max(1)
+                != 2
+        {
+            return None;
+        }
         metadata.valid().then_some(metadata)
     }
 
     fn valid(self) -> bool {
         let offset = u32::from(self.payload_offset);
-        if self.family == Family::NestedI32Option {
-            return self.success == Scalar::I32
-                && self.payload_offset == 4
-                && self.inner_offset == 4
-                && self.size == 12
+        if self.family == Family::NestedOption {
+            let width = self.success.width();
+            let nested_payload_offset = u32::from(self.inner_offset);
+            let depth = (offset + nested_payload_offset) / width.max(1);
+            return width != 0
+                && u32::from(self.payload_offset) == width
+                && nested_payload_offset >= width
+                && nested_payload_offset.is_multiple_of(width)
+                && (2..=MAX_NESTED_OPTION_DEPTH).contains(&depth)
+                && self.size == width * (depth + 1)
                 && self.error_id == 0
-                && self.error_name.is_empty();
+                && self.error_name.is_empty()
+                && self.error_fields.is_empty();
+        }
+        if self.success == Scalar::Unit {
+            return self.family == Family::Result
+                && self.payload_offset == 4
+                && self.inner_offset == 0
+                && self.size >= 4 + ERROR_ID_BYTES + 4
+                && self.size.is_multiple_of(4)
+                && self.error_id != 0
+                && (1..=MAX_NAME_BYTES).contains(&self.error_name.len())
+                && !self
+                    .error_name
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+                && valid_error_fields(
+                    self.error_fields,
+                    self.size - u32::from(self.payload_offset),
+                );
         }
         if self.family == Family::Option {
             return offset == self.success.width()
@@ -156,7 +249,8 @@ impl<'a> Metadata<'a> {
                 && self.size >= offset + self.success.width()
                 && self.size.is_multiple_of(offset)
                 && self.error_id == 0
-                && self.error_name.is_empty();
+                && self.error_name.is_empty()
+                && self.error_fields.is_empty();
         }
         matches!(offset, 4 | 8)
             && offset >= self.success.width()
@@ -166,7 +260,7 @@ impl<'a> Metadata<'a> {
                     u32::from(self.inner_offset) == self.success.width()
                         && self.size >= offset + u32::from(self.inner_offset) + self.success.width()
                 }
-                Family::Option | Family::NestedI32Option => unreachable!("handled above"),
+                Family::Option | Family::NestedOption => unreachable!("handled above"),
             }
             && self.size >= offset + ERROR_ID_BYTES + 4
             && self.size.is_multiple_of(offset)
@@ -176,7 +270,66 @@ impl<'a> Metadata<'a> {
                 .error_name
                 .chars()
                 .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+            && valid_error_fields(self.error_fields, self.size - offset)
     }
+}
+
+fn valid_error_fields(fields: &str, result_size: u32) -> bool {
+    if fields.is_empty() {
+        return true;
+    }
+    if fields.len() > MAX_NAME_BYTES {
+        return false;
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut saw_code = false;
+    let mut previous_source_end = ERROR_ID_BYTES;
+    let mut previous_canonical_end = 0;
+    let canonical_limit = result_size.saturating_sub(ERROR_ID_BYTES);
+    for field in fields.split(';') {
+        let parts = field.split(',').collect::<Vec<_>>();
+        let [name, scalar, source, canonical] = parts.as_slice() else {
+            return false;
+        };
+        let Some(scalar) = scalar.parse::<u8>().ok().and_then(Scalar::from_tag) else {
+            return false;
+        };
+        let (Ok(source), Ok(canonical)) = (source.parse::<u32>(), canonical.parse::<u32>()) else {
+            return false;
+        };
+        let width = scalar.width();
+        if name.is_empty()
+            || name
+                .bytes()
+                .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
+            || width == 0
+            || !source.is_multiple_of(width)
+            || !canonical.is_multiple_of(width)
+            || source
+                .checked_add(width)
+                .is_none_or(|end| end > result_size)
+            || source < previous_source_end
+            || canonical < previous_canonical_end
+            || canonical
+                .checked_add(width)
+                .is_none_or(|end| end > canonical_limit)
+            || !names.insert(*name)
+        {
+            return false;
+        }
+        if names.len() == 1 && *name != "code" {
+            return false;
+        }
+        if *name == "code" {
+            if scalar != Scalar::U32 || source != ERROR_ID_BYTES || canonical != 0 {
+                return false;
+            }
+            saw_code = true;
+        }
+        previous_source_end = source + width;
+        previous_canonical_end = canonical + width;
+    }
+    saw_code
 }
 
 /// Outcome adapter metadata bound to one exact core Wasm export alias.
@@ -205,9 +358,7 @@ impl<'a> LibraryMetadata<'a> {
                 return None;
             }
             let alias_len: u16 = item.alias.len().try_into().ok()?;
-            if item.outcome.family == Family::NestedI32Option
-                || (item.outcome.family != Family::Option && item.outcome.error_name != "Error")
-            {
+            if item.outcome.family == Family::NestedOption {
                 return None;
             }
             let encoded = item.outcome.encode()?;
@@ -245,9 +396,7 @@ impl<'a> LibraryMetadata<'a> {
             let outcome_len = read_u16(bytes, &mut cursor)? as usize;
             let outcome_bytes = take(bytes, &mut cursor, outcome_len)?;
             let outcome = Metadata::decode(outcome_bytes)?;
-            if outcome.family == Family::NestedI32Option
-                || (outcome.family != Family::Option && outcome.error_name != "Error")
-            {
+            if outcome.family == Family::NestedOption {
                 return None;
             }
             items.push(Self { alias, outcome });
@@ -283,6 +432,7 @@ mod tests {
                 size: width * 2,
                 error_id: 0,
                 error_name: "",
+                error_fields: "",
             };
             let encoded = metadata.encode().unwrap();
             assert_eq!(encoded.len(), HEADER_BYTES);
@@ -295,6 +445,7 @@ mod tests {
             .is_none());
             assert!(Metadata {
                 error_name: "Error",
+                error_fields: "",
                 ..metadata
             }
             .encode()
@@ -315,46 +466,110 @@ mod tests {
     }
 
     #[test]
-    fn nested_i32_option_metadata_round_trips_only_the_supported_layout() {
-        let metadata = Metadata {
-            family: Family::NestedI32Option,
-            success: Scalar::I32,
-            payload_offset: 4,
-            inner_offset: 4,
-            size: 12,
+    fn nested_scalar_option_metadata_round_trips_supported_layouts() {
+        for success in [
+            Scalar::Bool,
+            Scalar::I8,
+            Scalar::I16,
+            Scalar::I32,
+            Scalar::I64,
+            Scalar::U8,
+            Scalar::U16,
+            Scalar::U32,
+            Scalar::U64,
+            Scalar::F32,
+            Scalar::F64,
+            Scalar::Char,
+        ] {
+            let width = success.width() as u8;
+            let metadata = Metadata {
+                family: Family::NestedOption,
+                success,
+                payload_offset: width,
+                inner_offset: width,
+                size: u32::from(width) * 3,
+                error_id: 0,
+                error_name: "",
+                error_fields: "",
+            };
+            let encoded = metadata.encode().unwrap();
+            assert_eq!(encoded[0], VERSION);
+            assert_eq!(Metadata::decode(&encoded), Some(metadata));
+            for invalid in [
+                Metadata {
+                    success: Scalar::Unit,
+                    ..metadata
+                },
+                Metadata {
+                    payload_offset: width.saturating_add(1),
+                    ..metadata
+                },
+                Metadata {
+                    inner_offset: width.saturating_add(1),
+                    ..metadata
+                },
+                Metadata {
+                    size: metadata.size + 1,
+                    ..metadata
+                },
+                Metadata {
+                    error_id: 1,
+                    ..metadata
+                },
+            ] {
+                assert!(invalid.encode().is_none());
+            }
+            let mut invalid_version = encoded.clone();
+            invalid_version[0] = 2;
+            assert!(Metadata::decode(&invalid_version).is_none());
+            let mut legacy_nested = encoded.clone();
+            legacy_nested[0] = 3;
+            assert_eq!(
+                Metadata::decode(&legacy_nested).is_some(),
+                success == Scalar::I32
+            );
+            let mut legacy_nested_v4 = encoded.clone();
+            legacy_nested_v4[0] = 4;
+            assert_eq!(Metadata::decode(&legacy_nested_v4), Some(metadata));
+        }
+    }
+
+    #[test]
+    fn deep_nested_option_metadata_is_bounded_and_versioned() {
+        let success = Scalar::I64;
+        let width = success.width();
+        for depth in 2..=MAX_NESTED_OPTION_DEPTH {
+            let metadata = Metadata {
+                family: Family::NestedOption,
+                success,
+                payload_offset: width as u8,
+                inner_offset: ((depth - 1) * width) as u8,
+                size: (depth + 1) * width,
+                error_id: 0,
+                error_name: "",
+                error_fields: "",
+            };
+            let encoded = metadata.encode().unwrap();
+            assert_eq!(Metadata::decode(&encoded), Some(metadata));
+            if depth > 2 {
+                for old_version in [3, 4, 5] {
+                    let mut legacy = encoded.clone();
+                    legacy[0] = old_version;
+                    assert!(Metadata::decode(&legacy).is_none());
+                }
+            }
+        }
+        let too_deep = Metadata {
+            family: Family::NestedOption,
+            success,
+            payload_offset: width as u8,
+            inner_offset: (MAX_NESTED_OPTION_DEPTH * width) as u8,
+            size: (MAX_NESTED_OPTION_DEPTH + 2) * width,
             error_id: 0,
             error_name: "",
+            error_fields: "",
         };
-        let encoded = metadata.encode().unwrap();
-        assert_eq!(encoded[0], VERSION);
-        assert_eq!(Metadata::decode(&encoded), Some(metadata));
-        for invalid in [
-            Metadata {
-                success: Scalar::I64,
-                ..metadata
-            },
-            Metadata {
-                payload_offset: 8,
-                ..metadata
-            },
-            Metadata {
-                inner_offset: 8,
-                ..metadata
-            },
-            Metadata {
-                size: 16,
-                ..metadata
-            },
-            Metadata {
-                error_id: 1,
-                ..metadata
-            },
-        ] {
-            assert!(invalid.encode().is_none());
-        }
-        let mut invalid_version = encoded;
-        invalid_version[0] = PREVIOUS_VERSION;
-        assert!(Metadata::decode(&invalid_version).is_none());
+        assert!(too_deep.encode().is_none());
     }
 
     #[test]
@@ -367,10 +582,54 @@ mod tests {
             size: 8,
             error_id: 0,
             error_name: "",
+            error_fields: "",
         };
         let mut encoded = metadata.encode().unwrap();
-        encoded[0] = PREVIOUS_VERSION;
+        encoded[0] = 2;
         assert_eq!(Metadata::decode(&encoded), Some(metadata));
+    }
+
+    #[test]
+    fn unit_result_metadata_is_version_four_only() {
+        let metadata = Metadata {
+            family: Family::Result,
+            success: Scalar::Unit,
+            payload_offset: 4,
+            inner_offset: 0,
+            size: 12,
+            error_id: 9,
+            error_name: "Error",
+            error_fields: "",
+        };
+        let encoded = metadata.encode().unwrap();
+        assert_eq!(encoded[0], VERSION);
+        assert_eq!(Metadata::decode(&encoded), Some(metadata));
+        for old_version in [2, 3] {
+            let mut old = encoded.clone();
+            old[0] = old_version;
+            assert!(Metadata::decode(&old).is_none());
+        }
+        let mut v4 = encoded.clone();
+        v4[0] = 4;
+        assert_eq!(
+            Metadata::decode(&v4),
+            Some(Metadata {
+                error_fields: "",
+                ..metadata
+            })
+        );
+        assert!(Metadata {
+            family: Family::OptionalResult,
+            ..metadata
+        }
+        .encode()
+        .is_none());
+        assert!(Metadata {
+            payload_offset: 8,
+            ..metadata
+        }
+        .encode()
+        .is_none());
     }
 
     #[test]
@@ -388,6 +647,7 @@ mod tests {
                 size: 12,
                 error_id: 1,
                 error_name: "Error",
+                error_fields: "",
             };
             let encoded = metadata.encode().unwrap();
             assert_eq!(Metadata::decode(&encoded), Some(metadata));
@@ -399,12 +659,71 @@ mod tests {
             .is_none());
             assert!(Metadata {
                 error_name: "",
+                error_fields: "",
                 ..metadata
             }
             .encode()
             .is_none());
             assert!(Metadata::decode(&encoded[..HEADER_BYTES]).is_none());
         }
+    }
+
+    #[test]
+    fn derived_error_field_schema_round_trips_and_rejects_bad_offsets() {
+        let metadata = Metadata {
+            family: Family::Result,
+            success: Scalar::I32,
+            payload_offset: 8,
+            inner_offset: 0,
+            size: 32,
+            error_id: 19,
+            error_name: "pkg::module::Derived",
+            error_fields: "code,8,4,0;stage,3,8,4;observed,5,16,8",
+        };
+        let encoded = metadata.encode().unwrap();
+        assert_eq!(encoded[0], VERSION);
+        assert_eq!(Metadata::decode(&encoded), Some(metadata));
+        assert_eq!(
+            parse_error_fields(metadata.error_fields).unwrap(),
+            [
+                ErrorField {
+                    name: "code",
+                    scalar: Scalar::U32,
+                    source_offset: 4,
+                    canonical_offset: 0,
+                },
+                ErrorField {
+                    name: "stage",
+                    scalar: Scalar::I16,
+                    source_offset: 8,
+                    canonical_offset: 4,
+                },
+                ErrorField {
+                    name: "observed",
+                    scalar: Scalar::I64,
+                    source_offset: 16,
+                    canonical_offset: 8,
+                },
+            ]
+        );
+        assert!(Metadata {
+            error_fields: "code,8,4,0;stage,3,8,8;observed,5,16,4",
+            ..metadata
+        }
+        .encode()
+        .is_none());
+        assert!(Metadata {
+            error_fields: "stage,3,8,0",
+            ..metadata
+        }
+        .encode()
+        .is_none());
+        assert!(Metadata {
+            error_fields: "code,8,28,0",
+            ..metadata
+        }
+        .encode()
+        .is_none());
     }
 
     #[test]
@@ -417,6 +736,7 @@ mod tests {
             size: 12,
             error_id: 7,
             error_name: "Error",
+            error_fields: "",
         };
         let records = [
             LibraryMetadata {
@@ -433,6 +753,7 @@ mod tests {
                     size: 2,
                     error_id: 0,
                     error_name: "",
+                    error_fields: "",
                 },
             },
         ];

@@ -39,11 +39,11 @@ fn span() -> Span {
 
 /// The wrapper identity of a function type: its signature without `var`.
 fn lookup(function: &Ty) -> Option<(Rc<TypeTable>, String, Ty)> {
-    let Ty::Function(parameters, result, _) = function else {
+    let Ty::Function(parameters, result, _, source) = function else {
         return None;
     };
     let table = TABLE.with(|state| state.borrow().clone())?;
-    let plain = Ty::Function(parameters.clone(), result.clone(), false);
+    let plain = Ty::Function(parameters.clone(), result.clone(), false, *source);
     let key = table.stable_identity(&plain);
     Some((table, key, plain))
 }

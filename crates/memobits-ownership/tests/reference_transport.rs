@@ -69,6 +69,7 @@ fn function(
         signature: Signature {
             parameters,
             result: Box::new(Type::Primitive(Primitive::Unit)),
+            borrowed_result_source: None,
         },
         parameter_locals,
         locals,

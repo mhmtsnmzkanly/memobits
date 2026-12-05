@@ -451,7 +451,7 @@ fn generic_nominal_method_specialization_limit_is_reported() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(
-            "generic inherent method specialization limit exceeded (maximum 256 distinct methods)"
+            "generic method specialization limit exceeded (maximum 256 distinct methods)"
         ),
         "{stderr}"
     );

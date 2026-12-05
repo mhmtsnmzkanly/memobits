@@ -232,7 +232,18 @@ impl Builder<'_> {
                     };
                     receiver = self.take_box_value(receiver, option_ty, *inner, base.span)?;
                 }
-                values.push(self.lower_selected_argument(receiver, receiver_parameter)?);
+                if receiver_parameter.access == Access::Owned
+                    && self.is_string_owner_struct(&receiver_parameter.ty)
+                    && matches!(receiver.source, Source::Local(_))
+                {
+                    // Preserve a named String-owning receiver as a direct
+                    // local move. Capturing it into an SSA value would lose
+                    // the whole-owner binding required by validation.
+                    receiver.mode = UseMode::Consume;
+                    values.push(receiver);
+                } else {
+                    values.push(self.lower_selected_argument(receiver, receiver_parameter)?);
+                }
             }
             for (index, (argument, parameter)) in arguments
                 .iter()

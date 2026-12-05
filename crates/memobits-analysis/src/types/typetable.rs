@@ -450,8 +450,8 @@ impl TypeTable {
             Ty::Reference { access, inner, .. } => {
                 format!("{access:?} {}", self.stable_identity(inner))
             }
-            Ty::Function(parameters, result, var) => format!(
-                "{}fn({}) -> {}",
+            Ty::Function(parameters, result, var, source) => format!(
+                "{}fn({}) -> {}{}",
                 if *var { "var " } else { "" },
                 parameters
                     .iter()
@@ -462,7 +462,8 @@ impl TypeTable {
                     ))
                     .collect::<Vec<_>>()
                     .join(", "),
-                self.stable_identity(result)
+                self.stable_identity(result),
+                source.map_or_else(String::new, |source| format!(" from #{source}"))
             ),
             Ty::Never => "never".to_owned(),
             Ty::Error => "error".to_owned(),
@@ -657,8 +658,8 @@ impl TypeTable {
                 "reference({access:?}, {})",
                 self.semantic_tuple_element_identity(inner)
             ),
-            Ty::Function(parameters, result, var) => format!(
-                "{}function({:?}, {})",
+            Ty::Function(parameters, result, var, source) => format!(
+                "{}function({:?}, {} from {:?})",
                 if *var { "var " } else { "" },
                 parameters
                     .iter()
@@ -667,7 +668,8 @@ impl TypeTable {
                         self.semantic_tuple_element_identity(&parameter.ty)
                     ))
                     .collect::<Vec<_>>(),
-                self.semantic_tuple_element_identity(result)
+                self.semantic_tuple_element_identity(result),
+                source
             ),
             // All remaining variants have no occurrence-local tuple aliases.
             other => format!("{other:?}"),
@@ -825,8 +827,8 @@ impl TypeTable {
     }
 
     /// The declaring module, name, type parameters and `where` bounds of a
-    /// generic declaration (the bounded parameter and the qualified interface),
-    /// by its definition key. `None` when the declaration has no bounds.
+    /// generic declaration (the bounded type or associated projection and the
+    /// qualified interface), by definition key. `None` when it has no bounds.
     pub fn generic_bounds(
         &self,
         key: &str,
@@ -963,8 +965,10 @@ impl TypeTable {
                 }
                 if !generic_parameters.is_empty() {
                     for bound in bounds {
+                        let root = bound.parameter.split("::").next().unwrap_or("");
+                        let projection_parts = bound.parameter.split("::").count();
                         if !generic_parameters.iter().any(|parameter| {
-                            parameter.name == bound.parameter
+                            parameter.name == root
                                 && matches!(parameter.kind, GenericParameterKind::Type)
                         }) {
                             diagnostics.push(diagnostic(
@@ -972,7 +976,19 @@ impl TypeTable {
                                 bound.span,
                                 format!(
                                     "bound '{}: ...' names '{}', which is not a type parameter of '{name}'",
-                                    bound.parameter, bound.parameter
+                                    bound.parameter, root
+                                ),
+                            ));
+                        }
+                        if projection_parts > 1
+                            && (projection_parts < 3 || projection_parts % 2 == 0)
+                        {
+                            diagnostics.push(diagnostic(
+                                7,
+                                bound.span,
+                                format!(
+                                    "bound '{}' must name an associated type projection with explicit `Interface::Name` pairs",
+                                    bound.parameter
                                 ),
                             ));
                         }
@@ -982,6 +998,34 @@ impl TypeTable {
                                 bound.span,
                                 "interface bounds with type arguments are not supported",
                             ));
+                        }
+                    }
+                    for bound in bounds {
+                        let parts: Vec<_> = bound.parameter.split("::").collect();
+                        let mut cursor = 1;
+                        while cursor + 1 < parts.len() {
+                            let prefix = parts[..cursor].join("::");
+                            let interface = parts[cursor];
+                            let has_prefix_bound = bounds.iter().any(|candidate| {
+                                candidate.parameter == prefix
+                                    && candidate
+                                        .interface
+                                        .path
+                                        .last()
+                                        .is_some_and(|name| name == interface)
+                            });
+                            if !has_prefix_bound {
+                                diagnostics.push(diagnostic(
+                                    7,
+                                    bound.span,
+                                    format!(
+                                        "bound '{}: ...' requires the preceding bound '{}: {}'",
+                                        bound.parameter, prefix, interface
+                                    ),
+                                ));
+                                break;
+                            }
+                            cursor += 2;
                         }
                     }
                     match definition {
@@ -1704,6 +1748,7 @@ impl TypeTable {
                     TypeArgument::Type(parameter) => {
                         self.resolve(module, parameter).map(|ty| FunctionParameter {
                             access: memobits_ir::Access::Owned,
+                            reassignable: false,
                             ty,
                         })
                     }
@@ -1711,6 +1756,7 @@ impl TypeTable {
                         access, referent, ..
                     } => self.resolve(module, referent).map(|ty| FunctionParameter {
                         access: ir_access(*access),
+                        reassignable: false,
                         ty,
                     }),
                     _ => Err(failure(2, "malformed function type parameter".into())),
@@ -1721,6 +1767,7 @@ impl TypeTable {
                 parameters,
                 Box::new(result),
                 ty.path.len() > 1,
+                None,
             ));
         }
         if ty.path.as_slice() == ["\0record"] {
@@ -1825,7 +1872,7 @@ impl TypeTable {
                         if self.contains_reference(&payload_ty, &mut HashSet::new()) {
                             return Err(failure(
                                 17,
-                                "anonymous enum payloads cannot contain references in this slice"
+                                "anonymous enum payloads cannot contain references in this slice; reference type arguments require embedded-loan tracking"
                                     .into(),
                             ));
                         }
@@ -1877,10 +1924,10 @@ impl TypeTable {
                     };
                     match element {
                         Ty::Reference { .. } => {
-                            return Err(failure(17, "List elements cannot be references".into()))
+                            return Err(failure(17, "List elements cannot be references".into()));
                         }
                         Ty::Primitive("Unit") => {
-                            return Err(failure(17, "List elements cannot be Unit".into()))
+                            return Err(failure(17, "List elements cannot be Unit".into()));
                         }
                         _ => {}
                     }
@@ -1892,10 +1939,10 @@ impl TypeTable {
                     };
                     match inner {
                         Ty::Reference { .. } => {
-                            return Err(failure(17, "Box contents cannot be references".into()))
+                            return Err(failure(17, "Box contents cannot be references".into()));
                         }
                         Ty::Primitive("Unit") => {
-                            return Err(failure(17, "Box contents cannot be Unit".into()))
+                            return Err(failure(17, "Box contents cannot be Unit".into()));
                         }
                         _ => {}
                     }

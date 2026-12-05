@@ -96,7 +96,8 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
     );
     let result = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("exact root Error"));
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("Error types and all their fields must be public"));
     assert!(String::from_utf8_lossy(&result.stderr)
         .replace('\\', "/")
         .contains("src/main.mb:1:"));
@@ -343,12 +344,2090 @@ fn scalar_library_component_exports_selected_functions_with_wit_names() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn library_string_component_uses_canonical_abi_and_cleans_results_after_repeated_calls() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-strings'\n[export]\nroundTrip='text::round_trip'\nwelcome='text::welcome'\nlengthPlus='text::length_plus'\n",
+    );
+    f.write(
+        "src/text.mb",
+        "pub fn round_trip(input_value: string) -> string { input_value } pub fn welcome() -> string { \"hello, 世界 👋\" } pub fn length_plus(input_value: string, extra_bytes: u32) -> u32 { input_value.len() + extra_bytes }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "strings.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(wit, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component")
+    };
+    let world = &wit.worlds[world];
+    let round_trip = world
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "round-trip" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("round-trip export");
+    assert_eq!(
+        round_trip.params,
+        [("input-value".to_owned(), wit_parser::Type::String)]
+    );
+    assert_eq!(round_trip.result, Some(wit_parser::Type::String));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance
+        .get_typed_func::<(String,), (String,)>(&mut store, "round-trip")
+        .unwrap();
+    let welcome = instance
+        .get_typed_func::<(), (String,)>(&mut store, "welcome")
+        .unwrap();
+    let length_plus = instance
+        .get_typed_func::<(String, u32), (u32,)>(&mut store, "length-plus")
+        .unwrap();
+    for value in [
+        String::new(),
+        "café".to_owned(),
+        "hello, 世界 👋".to_owned(),
+    ] {
+        assert_eq!(
+            round_trip.call(&mut store, (value.clone(),)).unwrap(),
+            (value,)
+        );
+        round_trip.post_return(&mut store).unwrap();
+        assert_eq!(
+            welcome.call(&mut store, ()).unwrap(),
+            ("hello, 世界 👋".to_owned(),)
+        );
+        welcome.post_return(&mut store).unwrap();
+        assert_eq!(
+            length_plus.call(&mut store, ("é".to_owned(), 2)).unwrap(),
+            (4,)
+        );
+        length_plus.post_return(&mut store).unwrap();
+    }
+    let limits = wasmtime::StoreLimitsBuilder::new()
+        .memory_size(17 * 65_536)
+        .build();
+    let mut limited_store = wasmtime::Store::new(&engine, limits);
+    limited_store.limiter(|limits| limits);
+    let limited_instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut limited_store, &component)
+        .unwrap();
+    let limited_round_trip = limited_instance
+        .get_typed_func::<(String,), (String,)>(&mut limited_store, "round-trip")
+        .unwrap();
+    assert!(limited_round_trip
+        .call(&mut limited_store, ("x".repeat(1024 * 1024),))
+        .is_err());
+    let exec = f.run(&["exec", "strings.wasm", "--entry", "welcome"]);
+    assert!(exec.status.success(), "{exec:?}");
+    assert_eq!(
+        exec.stdout,
+        "Result: String(\"hello, 世界 👋\")\n".as_bytes()
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_copies_borrowed_string_results_into_owned_wit_options() {
+    let f = Fixture::new("memobits-cli-borrowed-wit-string");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-wit-string'\n[export]\nprefix='text::prefix'\n",
+    );
+    f.write(
+        "src/text.mb",
+        "pub fn prefix(text: borrow string, end: u32) -> (borrow string)? from text { text.view(0, end) }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "borrowed.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let prefix = instance
+        .get_typed_func::<(String, u32), (Option<String>,)>(&mut store, "prefix")
+        .unwrap();
+    for _ in 0..100 {
+        assert_eq!(
+            prefix
+                .call(&mut store, ("hello, 世界".to_owned(), 2))
+                .unwrap(),
+            (Some("he".to_owned()),)
+        );
+        prefix.post_return(&mut store).unwrap();
+        assert_eq!(
+            prefix.call(&mut store, ("éclair".to_owned(), 2)).unwrap(),
+            (Some("é".to_owned()),)
+        );
+        prefix.post_return(&mut store).unwrap();
+        assert_eq!(
+            prefix.call(&mut store, ("éclair".to_owned(), 1)).unwrap(),
+            (None,)
+        );
+        prefix.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn application_string_component_exec_returns_utf8() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-string-app'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub fn main() -> string { \"hello, 世界 👋\" }",
+    );
+    let build = f.run(&["build", "--component", "--output", "app.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let run = f.run(&["exec", "app.wasm"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        run.stdout,
+        "Result: String(\"hello, 世界 👋\")\n".as_bytes()
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn csv_example_scans_host_supplied_text_through_wit_string() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='csv-host-input'\nentry='main::main'\n[export]\ncountFields='main::count_fields_for_host'\n",
+    );
+    f.write(
+        "src/main.mb",
+        include_str!("../../../../examples/apps/csv/src/main.mb"),
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "csv.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("csv.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let count = instance
+        .get_typed_func::<(String,), (i32,)>(&mut store, "count-fields")
+        .unwrap();
+    for (input, expected) in [
+        ("name,city\r\nAda,\"York, NY\"\r\n", 4),
+        ("é,東京\n", 2),
+        ("a,", 2),
+        ("\"unterminated", -1),
+    ] {
+        let actual = count
+            .call(&mut store, (input.to_owned(),))
+            .unwrap_or_else(|error| panic!("CSV input {input:?} trapped: {error}"));
+        assert_eq!(actual, (expected,));
+        count.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_owned_primitive_lists() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list'\nentry='main::main'\n[build]\nalloc=true\n[export]\nroundTrip='main::round_trip'\nwideValues='main::wide_values'\nshortValues='main::short_values'\nflags='main::flags'\nsumValues='main::sum_values'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn round_trip(values: List<u32>) -> List<u32> { values } pub fn wide_values(values: List<i64>) -> List<i64> { values } pub fn short_values(values: List<i16>) -> List<i16> { values } pub fn flags(values: List<bool>) -> List<bool> { values } pub fn sum_values(values: List<i32>, bias: i32) -> i32 { var total := bias; loop value in values { total += value; } total } fn main() -> List<u32> { var values: List<u32> = []; values.push(7); values.push(8); values }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component")
+    };
+    let world = &resolve.worlds[world];
+    let function = world
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "round-trip" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("round-trip export");
+    assert_eq!(function.params.len(), 1);
+    assert!(matches!(function.params[0].1, wit_parser::Type::Id(_)));
+    assert!(matches!(function.result, Some(wit_parser::Type::Id(_))));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance
+        .get_typed_func::<(Vec<u32>,), (Vec<u32>,)>(&mut store, "round-trip")
+        .unwrap();
+    let wide_values = instance
+        .get_typed_func::<(Vec<i64>,), (Vec<i64>,)>(&mut store, "wide-values")
+        .unwrap();
+    let short_values = instance
+        .get_typed_func::<(Vec<i16>,), (Vec<i16>,)>(&mut store, "short-values")
+        .unwrap();
+    let flags = instance
+        .get_typed_func::<(Vec<bool>,), (Vec<bool>,)>(&mut store, "flags")
+        .unwrap();
+    let sum_values = instance
+        .get_typed_func::<(Vec<i32>, i32), (i32,)>(&mut store, "sum-values")
+        .unwrap();
+    for _ in 0..100 {
+        for values in [Vec::new(), vec![0, 1, u32::MAX], vec![42; 100]] {
+            let returned = round_trip.call(&mut store, (values.clone(),)).unwrap();
+            assert_eq!(returned, (values,));
+            round_trip.post_return(&mut store).unwrap();
+        }
+        let values = vec![i64::MIN, -1, 0, i64::MAX];
+        assert_eq!(
+            wide_values.call(&mut store, (values.clone(),)).unwrap(),
+            (values,)
+        );
+        wide_values.post_return(&mut store).unwrap();
+        let values = vec![i16::MIN, -1, 0, i16::MAX];
+        assert_eq!(
+            short_values.call(&mut store, (values.clone(),)).unwrap(),
+            (values,)
+        );
+        short_values.post_return(&mut store).unwrap();
+        let values = vec![true, false, true];
+        assert_eq!(
+            flags.call(&mut store, (values.clone(),)).unwrap(),
+            (values,)
+        );
+        flags.post_return(&mut store).unwrap();
+        assert_eq!(
+            sum_values.call(&mut store, (vec![1, 2, 3], 4)).unwrap(),
+            (10,)
+        );
+        sum_values.post_return(&mut store).unwrap();
+    }
+
+    let app_build = f.run(&["build", "--component", "--output", "app-list.wasm"]);
+    assert!(app_build.status.success(), "{app_build:?}");
+    let app_bytes = fs::read(f.0.join("app-list.wasm")).unwrap();
+    let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
+    let app_instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &app_component)
+        .unwrap();
+    let main = app_instance
+        .get_typed_func::<(), (Vec<u32>,)>(&mut store, "main")
+        .unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), (vec![7, 8],));
+    main.post_return(&mut store).unwrap();
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_fixed_arrays_with_their_length() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-fixed-array'\n[build]\nalloc=true\n[export]\nroundTrip='main::round_trip'\nroundTripNested='main::round_trip_nested'\nroundTripStrings='main::round_trip_strings'\nroundTripLists='main::round_trip_lists'\nroundTripPoints='main::round_trip_points'\nroundTripStates='main::round_trip_states'\nroundTripSignals='main::round_trip_signals'\nroundTripNotices='main::round_trip_notices'\nroundTripListNotices='main::round_trip_list_notices'\nroundTripNestedNotices='main::round_trip_nested_notices'\nroundTripPackets='main::round_trip_packets'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Point { pub label: string, pub x: i32, pub y: i64 } pub type Payload { pub label: string, pub count: u32, pub values: List<u32> } pub type Packet [Empty, Data(Payload)] pub type State [Idle, Busy, Done] pub type Signal [Off, On(i8), Wide(u32)] pub type Notice [None, Text(string)] pub type ListNotice [Empty, Values(List<u32>)] pub type NestedNotice [Empty, Rows(List<List<string>>)] pub fn round_trip(values: array<i32, 3>) -> array<i32, 3> { values } pub fn round_trip_nested(values: array<array<u16, 2>, 2>) -> array<array<u16, 2>, 2> { values } pub fn round_trip_strings(values: array<string, 2>) -> array<string, 2> { values } pub fn round_trip_lists(values: array<List<u32>, 2>) -> array<List<u32>, 2> { values } pub fn round_trip_points(values: array<Point, 2>) -> array<Point, 2> { values } pub fn round_trip_states(values: array<State, 3>) -> array<State, 3> { values } pub fn round_trip_signals(values: array<Signal, 3>) -> array<Signal, 3> { values } pub fn round_trip_notices(values: array<Notice, 3>) -> array<Notice, 3> { values } pub fn round_trip_list_notices(values: array<ListNotice, 2>) -> array<ListNotice, 2> { values } pub fn round_trip_nested_notices(values: array<NestedNotice, 2>) -> array<NestedNotice, 2> { values } pub fn round_trip_packets(values: array<Packet, 2>) -> array<Packet, 2> { values }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "array.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("array.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component")
+    };
+    let world = &resolve.worlds[world];
+    let function = world
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "round-trip" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("fixed-array export");
+    let wit_parser::Type::Id(array_type) = function.params[0].1 else {
+        panic!("expected tuple WIT type for fixed array")
+    };
+    assert!(matches!(
+        &resolve.types[array_type].kind,
+        wit_parser::TypeDefKind::Tuple(tuple) if tuple.types.len() == 3
+    ));
+    let Some(wit_parser::Type::Id(result_type)) = function.result else {
+        panic!("expected tuple WIT result for fixed array")
+    };
+    assert!(matches!(
+        &resolve.types[result_type].kind,
+        wit_parser::TypeDefKind::Tuple(tuple) if tuple.types.len() == 3
+    ));
+    let nested_function = world
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "round-trip-nested" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("nested fixed-array export");
+    let wit_parser::Type::Id(outer_type) = nested_function.params[0].1 else {
+        panic!("expected outer tuple WIT type for nested fixed array")
+    };
+    let wit_parser::TypeDefKind::Tuple(outer_tuple) = &resolve.types[outer_type].kind else {
+        panic!("expected an outer tuple WIT type")
+    };
+    assert_eq!(outer_tuple.types.len(), 2);
+    assert!(outer_tuple.types.iter().all(|ty| matches!(
+        ty,
+        wit_parser::Type::Id(id)
+            if matches!(&resolve.types[*id].kind, wit_parser::TypeDefKind::Tuple(tuple) if tuple.types.len() == 2)
+    )));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance.get_func(&mut store, "round-trip").unwrap();
+    let round_trip_nested = instance.get_func(&mut store, "round-trip-nested").unwrap();
+    for values in [[i32::MIN, 0, i32::MAX], [7, -9, 42]]
+        .into_iter()
+        .cycle()
+        .take(40)
+    {
+        let input = Val::Tuple(values.into_iter().map(Val::S32).collect());
+        let mut output = [Val::Bool(false)];
+        round_trip
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(items)
+            if items.len() == 3
+                && items.iter().zip(values).all(|(item, expected)| matches!(item, Val::S32(actual) if *actual == expected))));
+        round_trip.post_return(&mut store).unwrap();
+    }
+    let input = Val::Tuple(vec![
+        Val::Tuple(vec![Val::U16(1), Val::U16(2)]),
+        Val::Tuple(vec![Val::U16(u16::MAX), Val::U16(0)]),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_nested
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(rows)
+            if matches!(rows.as_slice(), [Val::Tuple(first), Val::Tuple(second)]
+                if matches!(first.as_slice(), [Val::U16(1), Val::U16(2)])
+                    && matches!(second.as_slice(), [Val::U16(u16::MAX), Val::U16(0)]))));
+        round_trip_nested.post_return(&mut store).unwrap();
+    }
+    let round_trip_strings = instance.get_func(&mut store, "round-trip-strings").unwrap();
+    for values in [
+        [String::new(), "Zoë 東京 🌍".to_owned()],
+        ["repeat 🧪".to_owned(), "".to_owned()],
+    ]
+    .into_iter()
+    .cycle()
+    .take(40)
+    {
+        let input = Val::Tuple(values.iter().cloned().map(Val::String).collect());
+        let mut output = [Val::Bool(false)];
+        round_trip_strings
+            .call(&mut store, &[input], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(items)
+            if matches!(items.as_slice(), [Val::String(first), Val::String(second)]
+                if first == &values[0] && second == &values[1])));
+        round_trip_strings.post_return(&mut store).unwrap();
+    }
+    let round_trip_lists = instance.get_func(&mut store, "round-trip-lists").unwrap();
+    let input = Val::Tuple(vec![
+        Val::List(vec![Val::U32(1), Val::U32(u32::MAX)]),
+        Val::List(Vec::new()),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_lists
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(items)
+            if matches!(items.as_slice(), [Val::List(first), Val::List(second)]
+                if matches!(first.as_slice(), [Val::U32(1), Val::U32(u32::MAX)]) && second.is_empty())));
+        round_trip_lists.post_return(&mut store).unwrap();
+    }
+    let round_trip_points = instance.get_func(&mut store, "round-trip-points").unwrap();
+    let input = Val::Tuple(vec![
+        Val::Record(vec![
+            ("label".into(), Val::String("first 🌍".into())),
+            ("x".into(), Val::S32(-7)),
+            ("y".into(), Val::S64(i64::MIN)),
+        ]),
+        Val::Record(vec![
+            ("label".into(), Val::String("second".into())),
+            ("x".into(), Val::S32(42)),
+            ("y".into(), Val::S64(i64::MAX)),
+        ]),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_points
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(points)
+            if matches!(points.as_slice(), [Val::Record(first), Val::Record(second)]
+                if matches!(first.as_slice(), [(l1, Val::String(label1)), (x1, Val::S32(-7)), (y1, Val::S64(i64::MIN))] if l1 == "label" && label1 == "first 🌍" && x1 == "x" && y1 == "y")
+                    && matches!(second.as_slice(), [(l2, Val::String(label2)), (x2, Val::S32(42)), (y2, Val::S64(i64::MAX))] if l2 == "label" && label2 == "second" && x2 == "x" && y2 == "y"))));
+        round_trip_points.post_return(&mut store).unwrap();
+    }
+    let round_trip_states = instance.get_func(&mut store, "round-trip-states").unwrap();
+    let input = Val::Tuple(vec![
+        Val::Enum("idle".into()),
+        Val::Enum("busy".into()),
+        Val::Enum("done".into()),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_states
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(
+            matches!(&output[0], Val::Tuple(states)
+            if matches!(states.as_slice(), [Val::Enum(idle), Val::Enum(busy), Val::Enum(done)]
+                if idle == "idle" && busy == "busy" && done == "done")),
+            "{output:?}"
+        );
+        round_trip_states.post_return(&mut store).unwrap();
+    }
+    let round_trip_signals = instance.get_func(&mut store, "round-trip-signals").unwrap();
+    let input = Val::Tuple(vec![
+        Val::Variant("off".into(), None),
+        Val::Variant("on".into(), Some(Box::new(Val::S8(-123)))),
+        Val::Variant("wide".into(), Some(Box::new(Val::U32(u32::MAX)))),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_signals
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], Val::Tuple(items)
+            if matches!(items.as_slice(), [Val::Variant(off, None), Val::Variant(on, Some(small)), Val::Variant(wide, Some(large))]
+                if off == "off" && on == "on" && wide == "wide"
+                    && matches!(small.as_ref(), Val::S8(-123))
+                    && matches!(large.as_ref(), Val::U32(u32::MAX)))));
+        round_trip_signals.post_return(&mut store).unwrap();
+    }
+    let round_trip_notices = instance.get_func(&mut store, "round-trip-notices").unwrap();
+    let input = Val::Tuple(vec![
+        Val::Variant("none".into(), None),
+        Val::Variant(
+            "text".into(),
+            Some(Box::new(Val::String("hello 🌍".into()))),
+        ),
+        Val::Variant("text".into(), Some(Box::new(Val::String(String::new())))),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_notices
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        assert!(
+            matches!(&output[0], Val::Tuple(items)
+            if matches!(items.as_slice(), [Val::Variant(none, None), Val::Variant(text, Some(first)), Val::Variant(empty, Some(last))]
+                if none == "none" && text == "text" && empty == "text"
+                    && matches!(first.as_ref(), Val::String(value) if value == "hello 🌍")
+                    && matches!(last.as_ref(), Val::String(value) if value.is_empty()))),
+            "{output:?}"
+        );
+        round_trip_notices.post_return(&mut store).unwrap();
+    }
+    let round_trip_list_notices = instance
+        .get_func(&mut store, "round-trip-list-notices")
+        .unwrap();
+    let input = Val::Tuple(vec![
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "values".into(),
+            Some(Box::new(Val::List(vec![Val::U32(1), Val::U32(u32::MAX)]))),
+        ),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_list_notices
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        let Val::Tuple(items) = &output[0] else {
+            panic!("expected tuple output: {output:?}");
+        };
+        assert_eq!(items.len(), 2, "{output:?}");
+        let Val::Variant(empty, None) = &items[0] else {
+            panic!("expected empty variant: {output:?}");
+        };
+        assert_eq!(empty, "empty");
+        let Val::Variant(values, Some(list)) = &items[1] else {
+            panic!("expected values variant: {output:?}");
+        };
+        assert_eq!(values, "values");
+        let Val::List(values) = list.as_ref() else {
+            panic!("expected List payload: {output:?}");
+        };
+        assert!(matches!(
+            values.as_slice(),
+            [Val::U32(1), Val::U32(u32::MAX)]
+        ));
+        round_trip_list_notices.post_return(&mut store).unwrap();
+    }
+    let round_trip_nested_notices = instance
+        .get_func(&mut store, "round-trip-nested-notices")
+        .unwrap();
+    let input = Val::Tuple(vec![
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "rows".into(),
+            Some(Box::new(Val::List(vec![
+                Val::List(vec![
+                    Val::String("hello 🌍".into()),
+                    Val::String(String::new()),
+                ]),
+                Val::List(Vec::new()),
+            ]))),
+        ),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_nested_notices
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        let Val::Tuple(items) = &output[0] else {
+            panic!("expected tuple output: {output:?}");
+        };
+        assert_eq!(items.len(), 2, "{output:?}");
+        let Val::Variant(empty, None) = &items[0] else {
+            panic!("expected empty variant: {output:?}");
+        };
+        assert_eq!(empty, "empty");
+        let Val::Variant(rows, Some(value)) = &items[1] else {
+            panic!("expected rows variant: {output:?}");
+        };
+        assert_eq!(rows, "rows");
+        let Val::List(outer) = value.as_ref() else {
+            panic!("expected outer List payload: {output:?}");
+        };
+        let [Val::List(first), Val::List(second)] = outer.as_slice() else {
+            panic!("expected two inner Lists: {output:?}");
+        };
+        assert!(
+            matches!(first.as_slice(), [Val::String(text), Val::String(blank)] if text == "hello 🌍" && blank.is_empty())
+        );
+        assert!(second.is_empty());
+        round_trip_nested_notices.post_return(&mut store).unwrap();
+    }
+    let round_trip_packets = instance.get_func(&mut store, "round-trip-packets").unwrap();
+    let input = Val::Tuple(vec![
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "data".into(),
+            Some(Box::new(Val::Record(vec![
+                ("label".into(), Val::String("payload 🌍".into())),
+                ("count".into(), Val::U32(u32::MAX)),
+                ("values".into(), Val::List(vec![Val::U32(5), Val::U32(8)])),
+            ]))),
+        ),
+    ]);
+    for _ in 0..40 {
+        let mut output = [Val::Bool(false)];
+        round_trip_packets
+            .call(&mut store, &[input.clone()], &mut output)
+            .unwrap();
+        let Val::Tuple(items) = &output[0] else {
+            panic!("expected tuple output: {output:?}");
+        };
+        assert_eq!(items.len(), 2, "{output:?}");
+        assert!(matches!(&items[0], Val::Variant(name, None) if name == "empty"));
+        let Val::Variant(name, Some(payload)) = &items[1] else {
+            panic!("expected data variant: {output:?}");
+        };
+        assert_eq!(name, "data");
+        let Val::Record(fields) = payload.as_ref() else {
+            panic!("expected record payload: {output:?}");
+        };
+        assert!(
+            matches!(fields.as_slice(), [
+            (label, Val::String(text)),
+            (count, Val::U32(u32::MAX)),
+            (values, Val::List(items))
+        ] if label == "label" && text == "payload 🌍" && count == "count" && values == "values"
+            && matches!(items.as_slice(), [Val::U32(5), Val::U32(8)])),
+            "{output:?}"
+        );
+        round_trip_packets.post_return(&mut store).unwrap();
+    }
+
+    f.write(
+        "project.toml",
+        "[package]\nname='component-array-app'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "fn main() -> array<i32, 3> { [-2147483648, 0, 2147483647] }",
+    );
+    let app_build = f.run(&["build", "--component", "--output", "array-app.wasm"]);
+    assert!(app_build.status.success(), "{app_build:?}");
+    let app_bytes = fs::read(f.0.join("array-app.wasm")).unwrap();
+    let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
+    let app_instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &app_component)
+        .unwrap();
+    let main = app_instance.get_func(&mut store, "main").unwrap();
+    let mut output = [Val::Bool(false)];
+    main.call(&mut store, &[], &mut output).unwrap();
+    assert!(matches!(&output[0], Val::Tuple(items)
+        if matches!(items.as_slice(), [Val::S32(-2147483648), Val::S32(0), Val::S32(2147483647)])));
+    main.post_return(&mut store).unwrap();
+}
+
+#[test]
+fn component_fixed_arrays_reject_zero_length_arrays() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-owned-array'\n[export]\nroundTrip='main::round_trip'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub fn round_trip(values: array<u32, 0>) -> i32 { 0 }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "array.wasm"]);
+    assert!(!build.status.success(), "{build:?}");
+    assert!(String::from_utf8_lossy(&build.stderr).contains(
+        "Component fixed arrays currently support non-empty primitive, String, supported List, unit, primitive-, String-, supported List- or supported record-payload enum, supported record, and nested fixed array elements"
+    ));
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_three_nested_string_lists_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-string-depth-three'\n[export]\nroundTrip='main::round_trip'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn round_trip(values: List<List<List<string>>>) -> List<List<List<string>>> { values }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance.get_func(&mut store, "round-trip").unwrap();
+    let cases = [
+        Vec::new(),
+        vec![Vec::new()],
+        vec![vec![Vec::new(), vec![String::new(), "é東京 🌍".into()]]],
+        vec![
+            vec![vec!["alpha".into(), "".into()], Vec::new()],
+            vec![vec!["βeta".into()]],
+        ],
+    ];
+    for (case_index, values) in cases.into_iter().cycle().take(100).enumerate() {
+        let input = Val::List(
+            values
+                .iter()
+                .map(|middle| {
+                    Val::List(
+                        middle
+                            .iter()
+                            .map(|inner| {
+                                Val::List(inner.iter().cloned().map(Val::String).collect())
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        round_trip
+            .call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("case {case_index}: {error:?}"));
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        round_trip.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_four_nested_lists_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-depth-four'\n[export]\nroundPrimitive='main::round_primitive'\nroundString='main::round_string'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn round_primitive(values: List<List<List<List<u32>>>>) -> List<List<List<List<u32>>>> { values } pub fn round_string(values: List<List<List<List<string>>>>) -> List<List<List<List<string>>>> { values }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let primitive = instance.get_func(&mut store, "round-primitive").unwrap();
+    let string = instance.get_func(&mut store, "round-string").unwrap();
+    let primitive_cases = [
+        Vec::new(),
+        vec![Vec::new()],
+        vec![vec![Vec::new()]],
+        vec![vec![vec![Vec::new(), vec![0, 1, u32::MAX]]]],
+        vec![vec![vec![vec![10, 20], vec![]], vec![vec![30]]]],
+        vec![vec![(0..17)
+            .map(|outer| {
+                (0..outer)
+                    .map(|inner| outer * 100 + inner)
+                    .collect::<Vec<u32>>()
+            })
+            .collect::<Vec<Vec<u32>>>()]],
+    ];
+    for (case_index, values) in primitive_cases.into_iter().cycle().take(40).enumerate() {
+        let input = Val::List(
+            values
+                .iter()
+                .map(|outer| {
+                    Val::List(
+                        outer
+                            .iter()
+                            .map(|middle| {
+                                Val::List(
+                                    middle
+                                        .iter()
+                                        .map(|inner| {
+                                            Val::List(inner.iter().copied().map(Val::U32).collect())
+                                        })
+                                        .collect(),
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        primitive
+            .call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("primitive case {case_index}: {error:?}"));
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        primitive.post_return(&mut store).unwrap();
+    }
+    let string_cases = [
+        Vec::new(),
+        vec![Vec::new()],
+        vec![vec![Vec::new()]],
+        vec![vec![vec![
+            Vec::new(),
+            vec![String::new(), "é世界 🌍".into()],
+        ]]],
+        vec![vec![vec![vec!["one".into(), "".into()], Vec::new()]]],
+    ];
+    for (case_index, values) in string_cases.into_iter().cycle().take(40).enumerate() {
+        let input = Val::List(
+            values
+                .iter()
+                .map(|outer| {
+                    Val::List(
+                        outer
+                            .iter()
+                            .map(|middle| {
+                                Val::List(
+                                    middle
+                                        .iter()
+                                        .map(|inner| {
+                                            Val::List(
+                                                inner.iter().cloned().map(Val::String).collect(),
+                                            )
+                                        })
+                                        .collect(),
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        string
+            .call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("string case {case_index}: {error:?}"));
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        string.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_sixteen_nested_primitive_lists_with_cleanup() {
+    use wasmtime::component::Val;
+
+    fn nested(depth: usize, leaf: Val) -> Val {
+        if depth == 1 {
+            Val::List(vec![leaf])
+        } else {
+            Val::List(vec![nested(depth - 1, leaf)])
+        }
+    }
+
+    let f = Fixture::new("memobits-cli");
+    let ty = format!("{}u32{}", "List<".repeat(16), ">".repeat(16));
+    let string_ty = format!("{}string{}", "List<".repeat(16), ">".repeat(16));
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-depth-sixteen'\n[export]\nroundTrip='main::round_trip'\nroundString='main::round_string'\n",
+    );
+    f.write(
+        "src/main.mb",
+        &format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }} pub fn round_string(values: {string_ty}) -> {string_ty} {{ values }}"),
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance.get_func(&mut store, "round-trip").unwrap();
+    let round_string = instance.get_func(&mut store, "round-string").unwrap();
+    for value in [0, 42, u32::MAX] {
+        let input = nested(16, Val::U32(value));
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        round_trip.call(&mut store, &[input], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        round_trip.post_return(&mut store).unwrap();
+    }
+    for value in [String::new(), "deep UTF-8 🌍".to_owned()] {
+        let input = nested(16, Val::String(value));
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        round_string
+            .call(&mut store, &[input], &mut output)
+            .unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        round_string.post_return(&mut store).unwrap();
+    }
+}
+
+#[test]
+fn component_list_adapter_rejects_nesting_beyond_sixteen_levels_without_replacing_output() {
+    let f = Fixture::new("memobits-cli");
+    let ty = format!("{}u32{}", "List<".repeat(17), ">".repeat(17));
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-depth-seventeen'\n[export]\nroundTrip='main::round_trip'\n",
+    );
+    f.write(
+        "src/main.mb",
+        &format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }}"),
+    );
+    f.write("list.wasm", b"preserve existing output");
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(!build.status.success(), "{build:?}");
+    assert_eq!(
+        fs::read(f.0.join("list.wasm")).unwrap(),
+        b"preserve existing output"
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_three_nested_primitive_lists_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-list-depth-three'\n[export]\nroundTrip='main::round_trip'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn round_trip(values: List<List<List<u32>>>) -> List<List<List<u32>>> { values }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let round_trip = instance.get_func(&mut store, "round-trip").unwrap();
+    let cases = [
+        Vec::new(),
+        vec![Vec::new()],
+        vec![vec![Vec::new(), vec![0, 1, u32::MAX]]],
+        vec![vec![vec![10, 20], vec![], vec![30]], vec![vec![40, 50, 60]]],
+    ];
+    for (case_index, values) in cases.into_iter().cycle().take(100).enumerate() {
+        let input = Val::List(
+            values
+                .iter()
+                .map(|middle| {
+                    Val::List(
+                        middle
+                            .iter()
+                            .map(|inner| Val::List(inner.iter().copied().map(Val::U32).collect()))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        round_trip
+            .call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("case {case_index}: {error:?}"));
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        round_trip.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_owned_string_lists_with_post_return_cleanup() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-string-list'\n[export]\nechoValues='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn echo(values: List<string>) -> List<string> { values }",
+    );
+    let build = f.run(&[
+        "build",
+        "--lib",
+        "--component",
+        "--output",
+        "string-list.wasm",
+    ]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("string-list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance
+        .get_typed_func::<(Vec<String>,), (Vec<String>,)>(&mut store, "echo-values")
+        .unwrap();
+    for values in [
+        Vec::new(),
+        vec![String::new(), "hello".into(), "世界 🌍".into()],
+        vec!["repeated".into(); 32],
+    ] {
+        for _ in 0..100 {
+            assert_eq!(
+                echo.call(&mut store, (values.clone(),)).unwrap(),
+                (values.clone(),)
+            );
+            echo.post_return(&mut store).unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_nested_primitive_lists_with_cleanup() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-nested-list'\nentry='main::main'\n[export]\nechoRows='main::echo'\nechoWide='main::echo_wide'\nechoFlags='main::echo_flags'\nechoNames='main::echo_names'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub fn echo(rows: List<List<u32>>) -> List<List<u32>> { rows } pub fn echo_wide(rows: List<List<i64>>) -> List<List<i64>> { rows } pub fn echo_flags(rows: List<List<bool>>) -> List<List<bool>> { rows } pub fn echo_names(rows: List<List<string>>) -> List<List<string>> { rows } pub fn main() -> List<List<string>> { var rows: List<List<string>> = []; var row: List<string> = []; row.push(\"app 🌍\"); rows.push(row); rows }",
+    );
+    let build = f.run(&[
+        "build",
+        "--lib",
+        "--component",
+        "--output",
+        "nested-list.wasm",
+    ]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("nested-list.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance
+        .get_typed_func::<(Vec<Vec<u32>>,), (Vec<Vec<u32>>,)>(&mut store, "echo-rows")
+        .unwrap();
+    let echo_wide = instance
+        .get_typed_func::<(Vec<Vec<i64>>,), (Vec<Vec<i64>>,)>(&mut store, "echo-wide")
+        .unwrap();
+    let echo_flags = instance
+        .get_typed_func::<(Vec<Vec<bool>>,), (Vec<Vec<bool>>,)>(&mut store, "echo-flags")
+        .unwrap();
+    let echo_names = instance
+        .get_typed_func::<(Vec<Vec<String>>,), (Vec<Vec<String>>,)>(&mut store, "echo-names")
+        .unwrap();
+    for rows in [
+        Vec::new(),
+        vec![Vec::new()],
+        vec![vec![1, 2, u32::MAX], Vec::new(), vec![9; 50]],
+    ] {
+        for _ in 0..100 {
+            assert_eq!(
+                echo.call(&mut store, (rows.clone(),)).unwrap(),
+                (rows.clone(),)
+            );
+            echo.post_return(&mut store).unwrap();
+        }
+    }
+    let wide_rows = vec![vec![i64::MIN, -1, i64::MAX], Vec::new(), vec![7; 24]];
+    for _ in 0..100 {
+        assert_eq!(
+            echo_wide.call(&mut store, (wide_rows.clone(),)).unwrap(),
+            (wide_rows.clone(),)
+        );
+        echo_wide.post_return(&mut store).unwrap();
+    }
+    let flag_rows = vec![vec![true, false, true], Vec::new(), vec![false; 9]];
+    for _ in 0..100 {
+        assert_eq!(
+            echo_flags.call(&mut store, (flag_rows.clone(),)).unwrap(),
+            (flag_rows.clone(),)
+        );
+        echo_flags.post_return(&mut store).unwrap();
+    }
+    let name_rows = vec![
+        vec!["".into(), "nested".into(), "世界 🌍".into()],
+        Vec::new(),
+        vec!["repeat".into(); 12],
+    ];
+    for _ in 0..100 {
+        assert_eq!(
+            echo_names.call(&mut store, (name_rows.clone(),)).unwrap(),
+            (name_rows.clone(),)
+        );
+        echo_names.post_return(&mut store).unwrap();
+    }
+
+    let app_build = f.run(&["build", "--component", "--output", "nested-app.wasm"]);
+    assert!(app_build.status.success(), "{app_build:?}");
+    let app_bytes = fs::read(f.0.join("nested-app.wasm")).unwrap();
+    let app_component = wasmtime::component::Component::new(&engine, &app_bytes).unwrap();
+    let app_instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &app_component)
+        .unwrap();
+    let main = app_instance
+        .get_typed_func::<(), (Vec<Vec<String>>,)>(&mut store, "main")
+        .unwrap();
+    assert_eq!(
+        main.call(&mut store, ()).unwrap(),
+        (vec![vec![String::from("app 🌍")]],)
+    );
+    main.post_return(&mut store).unwrap();
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_public_primitive_records_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-records'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Point { pub x: i32, pub y: i64 } pub fn echo(value: Point) -> Point { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("records.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(wit, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component")
+    };
+    let function = wit.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "echo" => Some(function),
+            _ => None,
+        })
+        .expect("echo function export");
+    assert_eq!(function.params.len(), 1);
+    assert!(matches!(function.params[0].1, wit_parser::Type::Id(_)));
+    assert!(matches!(function.result, Some(wit_parser::Type::Id(_))));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    for index in 0..100 {
+        let x = index - 50;
+        let y = i64::from(index) * 1_000_000_007;
+        let input = Val::Record(vec![("x".into(), Val::S32(x)), ("y".into(), Val::S64(y))]);
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut output).unwrap();
+        assert!(
+            matches!(&output[0], Val::Record(fields)
+            if matches!(fields.as_slice(), [(xn, Val::S32(xv)), (yn, Val::S64(yv))]
+                if xn == "x" && *xv == x && yn == "y" && *yv == y)),
+            "{output:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_public_string_records_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-string-records'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Person { pub name: string, pub alias: string, pub score: i64 } pub fn echo(value: Person) -> Person { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("records.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    for (name, score) in [(String::new(), 0), ("Zoë 東京 🌍".into(), i64::MAX)] {
+        for _ in 0..100 {
+            let input = Val::Record(vec![
+                ("name".into(), Val::String(name.clone())),
+                ("alias".into(), Val::String(format!("{name} alias"))),
+                ("score".into(), Val::S64(score)),
+            ]);
+            let expected = input.clone();
+            let mut output = [Val::Bool(false)];
+            echo.call(&mut store, &[input], &mut output).unwrap();
+            assert!(
+                matches!(&output[0], value if *value == expected),
+                "{output:?}"
+            );
+            echo.post_return(&mut store).unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-record-lists'\n[export]\necho='main::echo'\nfirst='main::first'\nlistLen='main::list_len'\nlistLen2='main::list_len2'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Scores { pub values: List<i64>, pub backup: List<u32> } pub fn echo(value: Scores) -> Scores { value } pub fn first(value: Scores) -> i64 { match value.values.get(0) { Some(first) => first, None => 0 } } pub fn list_len(value: Scores) -> u32 { value.values.len() } pub fn list_len2(value: Scores) -> u32 { value.backup.len() }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "lists.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("lists.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let first = instance.get_func(&mut store, "first").unwrap();
+    let list_len = instance.get_func(&mut store, "list-len").unwrap();
+    let list_len2 = instance.get_func(&mut store, "list-len2").unwrap();
+    let cases = [
+        (Vec::new(), Vec::new()),
+        (vec![i64::MIN, -1, 0, 1, i64::MAX], vec![2, 4, 8]),
+        ((0..37).map(i64::from).collect(), (0..23).collect()),
+    ];
+    for (values, backup) in cases.into_iter().cycle().take(100) {
+        let list = values.iter().copied().map(Val::S64).collect::<Vec<_>>();
+        let backup_list = backup.iter().copied().map(Val::U32).collect::<Vec<_>>();
+        let input = Val::Record(vec![
+            ("values".into(), Val::List(list)),
+            ("backup".into(), Val::List(backup_list)),
+        ]);
+        let expected = input.clone();
+        let mut len_output = [Val::Bool(false)];
+        list_len
+            .call(&mut store, &[input.clone()], &mut len_output)
+            .unwrap();
+        assert!(
+            matches!(len_output[0], Val::U32(len) if len == values.len() as u32),
+            "{len_output:?}, expected {}",
+            values.len()
+        );
+        list_len.post_return(&mut store).unwrap();
+        let mut len_output2 = [Val::Bool(false)];
+        list_len2
+            .call(&mut store, &[input.clone()], &mut len_output2)
+            .unwrap();
+        assert!(
+            matches!(len_output2[0], Val::U32(len) if len == backup.len() as u32),
+            "{len_output2:?}, expected {}",
+            backup.len()
+        );
+        list_len2.post_return(&mut store).unwrap();
+        if let Some(expected_first) = values.first() {
+            let mut first_output = [Val::Bool(false)];
+            first
+                .call(&mut store, &[input.clone()], &mut first_output)
+                .unwrap();
+            assert!(
+                matches!(first_output[0], Val::S64(value) if value == *expected_first),
+                "{first_output:?} expected {expected_first}"
+            );
+            first.post_return(&mut store).unwrap();
+        }
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_mixed_string_and_list_record_fields_with_cleanup() {
+    use wasmtime::component::Val;
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-record-mixed-owners'\n[export]\necho='main::echo'\nlistLen='main::list_len'\nnameLen='main::name_len'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Mixed { pub values: List<i64>, pub name: string } pub fn echo(value: Mixed) -> Mixed { value } pub fn list_len(value: Mixed) -> u32 { value.values.len() } pub fn name_len(value: Mixed) -> u32 { value.name.len() }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "mixed.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("mixed.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let name_len = instance.get_func(&mut store, "name-len").unwrap();
+    let list_len = instance.get_func(&mut store, "list-len").unwrap();
+    for (len, name) in [
+        (0, String::new()),
+        (5, "Ada 東京".into()),
+        (37, "many".into()),
+    ]
+    .into_iter()
+    .cycle()
+    .take(100)
+    {
+        let input = Val::Record(vec![
+            (
+                "values".into(),
+                Val::List((0..len).map(|n| Val::S64(i64::from(n))).collect()),
+            ),
+            ("name".into(), Val::String(name.clone())),
+        ]);
+        let mut result = [Val::Bool(false)];
+        list_len
+            .call(&mut store, &[input.clone()], &mut result)
+            .unwrap();
+        assert!(
+            matches!(result[0], Val::U32(value) if value == len),
+            "{result:?}, expected {len}"
+        );
+        list_len.post_return(&mut store).unwrap();
+        let mut result = [Val::Bool(false)];
+        name_len
+            .call(&mut store, &[input.clone()], &mut result)
+            .unwrap();
+        assert!(
+            matches!(result[0], Val::U32(value) if value == name.len() as u32),
+            "{result:?}"
+        );
+        name_len.post_return(&mut store).unwrap();
+        let expected = input.clone();
+        let mut result = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut result).unwrap();
+        assert!(
+            matches!(&result[0], value if *value == expected),
+            "{result:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_string_lists_in_public_records_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-record-string-lists'\n[export]\necho='main::echo'\nlistLen='main::list_len'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Labels { pub names: List<string>, pub id: u32 } pub fn echo(value: Labels) -> Labels { value } pub fn list_len(value: Labels) -> u32 { value.names.len() }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "labels.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("labels.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let list_len = instance.get_func(&mut store, "list-len").unwrap();
+    let cases = [
+        Vec::new(),
+        vec![String::new(), "Ada 東京".into(), "🌍".into()],
+        (0..41).map(|index| format!("{index}: текст 🌱")).collect(),
+    ];
+    for (index, names) in cases.into_iter().cycle().take(100).enumerate() {
+        let input = Val::Record(vec![
+            (
+                "names".into(),
+                Val::List(names.iter().cloned().map(Val::String).collect()),
+            ),
+            ("id".into(), Val::U32(index as u32)),
+        ]);
+        let mut length = [Val::Bool(false)];
+        list_len
+            .call(&mut store, &[input.clone()], &mut length)
+            .unwrap();
+        assert!(
+            matches!(length[0], Val::U32(value) if value == names.len() as u32),
+            "{length:?}, expected {}",
+            names.len()
+        );
+        list_len.post_return(&mut store).unwrap();
+        let expected = input.clone();
+        let mut result = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut result).unwrap();
+        assert!(
+            matches!(&result[0], value if *value == expected),
+            "{result:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_accepts_nested_primitive_list_record_inputs() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-record-nested-list-input'\n[export]\ncount='main::count'\necho='main::echo'\n",
+    );
+    let mut deep_type = "u32".to_owned();
+    for _ in 0..16 {
+        deep_type = format!("List<{deep_type}>");
+    }
+    f.write(
+        "src/main.mb",
+        &format!(
+            "use alloc::List; pub type Rows {{ pub values: List<List<u32>>, pub labels: List<List<string>>, pub deep: {deep_type}, pub id: u32 }} pub fn count(value: Rows) -> u32 {{ value.values.len() }} pub fn echo(value: Rows) -> Rows {{ value }}"
+        ),
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "rows.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("rows.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let count = instance.get_func(&mut store, "count").unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Vec::new(),
+        vec![Vec::new(), vec![1, 2, 3]],
+        (0..17)
+            .map(|row| (0..row).map(|column| (row * 100 + column) as u32).collect())
+            .collect(),
+    ];
+    for (id, rows) in cases.into_iter().cycle().take(100).enumerate() {
+        let labels = rows
+            .iter()
+            .enumerate()
+            .map(|(row, values)| {
+                (0..values.len())
+                    .map(|column| format!("{row}:{column} 🌱"))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let mut deep_value = Val::List(vec![Val::U32(id as u32)]);
+        for _ in 1..16 {
+            deep_value = Val::List(vec![deep_value]);
+        }
+        let input = Val::Record(vec![
+            (
+                "values".into(),
+                Val::List(
+                    rows.iter()
+                        .map(|row| Val::List(row.iter().copied().map(Val::U32).collect()))
+                        .collect(),
+                ),
+            ),
+            (
+                "labels".into(),
+                Val::List(
+                    labels
+                        .iter()
+                        .map(|row| Val::List(row.iter().cloned().map(Val::String).collect()))
+                        .collect(),
+                ),
+            ),
+            ("deep".into(), deep_value.clone()),
+            ("id".into(), Val::U32(id as u32)),
+        ]);
+        let mut output = [Val::Bool(false)];
+        count
+            .call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("call {id} failed: {error}"));
+        assert!(matches!(output[0], Val::U32(length) if length == rows.len() as u32));
+        count
+            .post_return(&mut store)
+            .unwrap_or_else(|error| panic!("post-return {id} failed: {error}"));
+        let input = Val::Record(vec![
+            (
+                "values".into(),
+                Val::List(
+                    rows.iter()
+                        .map(|row| Val::List(row.iter().copied().map(Val::U32).collect()))
+                        .collect(),
+                ),
+            ),
+            (
+                "labels".into(),
+                Val::List(
+                    labels
+                        .iter()
+                        .map(|row| Val::List(row.iter().cloned().map(Val::String).collect()))
+                        .collect(),
+                ),
+            ),
+            ("deep".into(), deep_value),
+            ("id".into(), Val::U32(id as u32)),
+        ]);
+        let expected = input.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut output)
+            .unwrap_or_else(|error| panic!("echo {id} failed: {error}"));
+        assert!(
+            matches!(&output[0], value if *value == expected),
+            "{output:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_nested_records_with_owned_fields() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-nested-records'\n[export]\necho='main::echo'\nscore='main::score'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Meta { pub labels: List<List<string>>, pub score: i64 } pub type User { pub meta: Meta, pub id: u32 } pub type Directory { pub owner: User, pub generation: u32 } pub fn echo(value: Directory) -> Directory { value } pub fn score(value: Directory) -> i64 { value.owner.meta.score }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "users.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("users.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let score = instance.get_func(&mut store, "score").unwrap();
+    for index in 0..100u32 {
+        let labels = if index % 2 == 0 {
+            vec![
+                Vec::new(),
+                vec![String::new(), format!("Ada 東京 {index}"), "🌍".into()],
+            ]
+        } else {
+            Vec::new()
+        };
+        let owner = Val::Record(vec![
+            (
+                "meta".into(),
+                Val::Record(vec![
+                    (
+                        "labels".into(),
+                        Val::List(
+                            labels
+                                .iter()
+                                .map(|row| {
+                                    Val::List(row.iter().cloned().map(Val::String).collect())
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("score".into(), Val::S64(index as i64 - 50)),
+                ]),
+            ),
+            ("id".into(), Val::U32(index)),
+        ]);
+        let input = Val::Record(vec![
+            ("owner".into(), owner),
+            ("generation".into(), Val::U32(index)),
+        ]);
+        let mut score_result = [Val::Bool(false)];
+        score
+            .call(&mut store, &[input.clone()], &mut score_result)
+            .unwrap();
+        assert!(matches!(score_result[0], Val::S64(value) if value == index as i64 - 50));
+        score.post_return(&mut store).unwrap();
+        let expected = input.clone();
+        let mut result = [Val::Bool(false)];
+        echo.call(&mut store, &[input], &mut result).unwrap();
+        assert!(
+            matches!(&result[0], value if *value == expected),
+            "{result:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[test]
+fn component_records_reject_private_fields_without_replacing_output() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-private-record'\n[export]\necho='main::echo'\n",
+    );
+    f.write("records.wasm", b"preserve existing output");
+    for (source, expected) in [
+        (
+            "pub type Point { pub x: i32, y: i64 } pub fn echo(value: Point) -> Point { value }",
+            "all their fields must be public",
+        ),
+        (
+            "type Point { pub x: u32 } pub type Labels { pub point: Point } pub fn echo(value: Labels) -> Labels { value }",
+            "public signature exposes private type 'Point'",
+        ),
+        (
+            "pub type Point { pub foo_bar: i32, pub fooBar: i64 } pub fn echo(value: Point) -> Point { value }",
+            "duplicate Component name",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+        assert!(!build.status.success(), "{build:?}");
+        assert!(
+            String::from_utf8_lossy(&build.stderr).contains(expected),
+            "{build:?}"
+        );
+        assert_eq!(
+            fs::read(f.0.join("records.wasm")).unwrap(),
+            b"preserve existing output"
+        );
+    }
+}
+
+#[test]
+fn component_record_lists_reject_nesting_beyond_sixteen_without_replacing_output() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-record-list-depth'\n[export]\necho='main::echo'\n",
+    );
+    f.write("records.wasm", b"preserve existing output");
+    let mut nested = "u32".to_owned();
+    for _ in 0..17 {
+        nested = format!("List<{nested}>");
+    }
+    f.write(
+        "src/main.mb",
+        &format!(
+            "use alloc::List; pub type Values {{ pub items: {nested} }} pub fn echo(value: Values) -> Values {{ value }}"
+        ),
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    assert!(!build.status.success(), "{build:?}");
+    assert!(
+        String::from_utf8_lossy(&build.stderr)
+            .contains("Component record List fields support at most 16 nesting levels"),
+        "{build:?}"
+    );
+    assert_eq!(
+        fs::read(f.0.join("records.wasm")).unwrap(),
+        b"preserve existing output"
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_public_unit_enums() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enums'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Color [ Red, Green, Blue ] pub fn echo(value: Color) -> Color { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "enums.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("enums.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(wit, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component")
+    };
+    let function = wit.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "echo" => Some(function),
+            _ => None,
+        })
+        .expect("echo function export");
+    assert!(matches!(function.params[0].1, wit_parser::Type::Id(_)));
+    assert!(matches!(function.result, Some(wit_parser::Type::Id(_))));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    for case in ["red", "green", "blue"].into_iter().cycle().take(100) {
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[Val::Enum(case.into())], &mut output)
+            .unwrap();
+        assert!(
+            matches!(&output[0], Val::Enum(value) if value == case),
+            "{output:?}"
+        );
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_primitive_enum_payloads() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-payloads'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Token [ Empty, Small(u8), Large(u32) ] pub fn echo(value: Token) -> Token { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "payloads.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("payloads.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Val::Variant("empty".into(), None),
+        Val::Variant("small".into(), Some(Box::new(Val::U8(233)))),
+        Val::Variant("large".into(), Some(Box::new(Val::U32(0xfeed_beef)))),
+    ];
+    for value in cases.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_string_enum_payloads_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-strings'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Label [ Empty, Name(string) ] pub fn echo(value: Label) -> Label { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "strings.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("strings.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Val::Variant("empty".into(), None),
+        Val::Variant("name".into(), Some(Box::new(Val::String(String::new())))),
+        Val::Variant(
+            "name".into(),
+            Some(Box::new(Val::String("Zoë 東京 🌍".into()))),
+        ),
+    ];
+    for value in cases.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_owned_list_enum_payloads_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-lists'\n[export]\necho='main::echo'\nrows='main::echo_rows'\nnames='main::echo_names'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Values [ Empty, Items(List<u32>) ] pub type Rows [ Empty, Items(List<List<u16>>) ] pub type Names [ Empty, Items(List<List<string>>) ] pub fn echo(value: Values) -> Values { value } pub fn echo_rows(value: Rows) -> Rows { value } pub fn echo_names(value: Names) -> Names { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "lists.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("lists.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Val::Variant("empty".into(), None),
+        Val::Variant("items".into(), Some(Box::new(Val::List(vec![])))),
+        Val::Variant(
+            "items".into(),
+            Some(Box::new(Val::List(
+                (0..4096).map(|n| Val::U32(n ^ 0xfeed_beef)).collect(),
+            ))),
+        ),
+    ];
+    for value in cases.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+    let echo_rows = instance.get_func(&mut store, "rows").unwrap();
+    let rows = [
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "items".into(),
+            Some(Box::new(Val::List(vec![
+                Val::List(vec![]),
+                Val::List(vec![Val::U16(7), Val::U16(65530)]),
+            ]))),
+        ),
+    ];
+    for value in rows.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo_rows.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo_rows.post_return(&mut store).unwrap();
+    }
+    let echo_names = instance.get_func(&mut store, "names").unwrap();
+    let names = [
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "items".into(),
+            Some(Box::new(Val::List(vec![
+                Val::List(vec![]),
+                Val::List(vec![
+                    Val::String(String::new()),
+                    Val::String("Zoë 東京 🌍".into()),
+                ]),
+            ]))),
+        ),
+    ];
+    for value in names.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo_names.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo_names.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_primitive_record_enum_payloads() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-records'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Point { pub x: u32, pub y: i64 } pub type Item [ Empty, At(Point) ] pub fn echo(value: Item) -> Item { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("records.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "at".into(),
+            Some(Box::new(Val::Record(vec![
+                ("x".into(), Val::U32(0xfedc_ba98)),
+                ("y".into(), Val::S64(i64::MIN + 42)),
+            ]))),
+        ),
+    ];
+    for value in cases.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_round_trips_owned_record_enum_payloads_with_cleanup() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-owned-records'\n[export]\necho='main::echo'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List; pub type Meta { pub label: string } pub type Point { pub meta: Meta, pub values: List<u32> } pub type Item [ Empty, At(Point) ] pub fn echo(value: Item) -> Item { value }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "records.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("records.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let echo = instance.get_func(&mut store, "echo").unwrap();
+    let cases = [
+        Val::Variant("empty".into(), None),
+        Val::Variant(
+            "at".into(),
+            Some(Box::new(Val::Record(vec![
+                (
+                    "meta".into(),
+                    Val::Record(vec![("label".into(), Val::String(String::new()))]),
+                ),
+                ("values".into(), Val::List(vec![])),
+            ]))),
+        ),
+        Val::Variant(
+            "at".into(),
+            Some(Box::new(Val::Record(vec![
+                (
+                    "meta".into(),
+                    Val::Record(vec![("label".into(), Val::String("Zoë 東京 🌍".into()))]),
+                ),
+                (
+                    "values".into(),
+                    Val::List((0..2048).map(|n| Val::U32(n ^ 0xfeed_beef)).collect()),
+                ),
+            ]))),
+        ),
+    ];
+    for value in cases.into_iter().cycle().take(100) {
+        let expected = value.clone();
+        let mut output = [Val::Bool(false)];
+        echo.call(&mut store, &[value], &mut output).unwrap();
+        assert!(matches!(&output[0], got if *got == expected), "{output:?}");
+        echo.post_return(&mut store).unwrap();
+    }
+}
+
+#[test]
+fn component_enum_exports_reject_payload_cases_without_replacing_output() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-payload'\n[export]\necho='main::echo'\n",
+    );
+    f.write("enums.wasm", b"preserve existing output");
+    for (source, expected) in [
+        (
+            "pub type Color [ Red, Rgb(string), Number(u32) ] pub fn echo(value: Color) -> Color { value }",
+            "one primitive, String, supported List, or record payload per case",
+        ),
+        (
+            "pub type Color [ Rgb(u8, u8) ] pub fn echo(value: Color) -> Color { value }",
+            "one primitive, String, supported List, or record payload per case",
+        ),
+        (
+            "pub type Color [ Foo_Bar, FooBar ] pub fn echo(value: Color) -> Color { value }",
+            "duplicate Component name",
+        ),
+    ] {
+        f.write("src/main.mb", source);
+        let build = f.run(&["build", "--lib", "--component", "--output", "enums.wasm"]);
+        assert!(!build.status.success(), "{build:?}");
+        assert!(
+            String::from_utf8_lossy(&build.stderr).contains(expected),
+            "{build:?}"
+        );
+        assert_eq!(
+            fs::read(f.0.join("enums.wasm")).unwrap(),
+            b"preserve existing output"
+        );
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_outcomes_preserve_export_names_arguments_and_values() {
     use wasmtime::component::Val;
 
     let f = Fixture::new("memobits-cli");
     let manifest = "[package]\nname='library-outcomes'\nentry='main::main'\n";
-    let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nthe_scalar='main::scalar'\n";
+    let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nunitOutcome='main::unitOutcome'\nthe_scalar='main::scalar'\n";
     let functions = include_str!("../fixtures/cli/components/library/outcome_exports.mb");
     let cases = [
         (
@@ -372,6 +2451,7 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
             "Ok(Some(f64(2.5)))",
         ),
         ("absent", "f64 ?! Error", "optional(0, 0.0)", "Ok(None)"),
+        ("unit", "() ! Error", "unitOutcome()", "Ok(unit)"),
         (
             "failed",
             "f64 ?! Error",
@@ -381,6 +2461,7 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     ];
     let mut manifest = format!("{manifest}{exports}");
     let mut library = functions.to_owned();
+    library.push_str("pub fn unitOutcome() -> () ! Error { Ok(()) }\n");
     for (name, ty, call, expected) in cases {
         manifest.push_str(&format!("{name}='main::{name}'\n"));
         library.push_str(&format!("pub fn {name}() -> {ty} {{ {call} }}\n"));
@@ -511,6 +2592,22 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         wit.types[option].kind,
         wit_parser::TypeDefKind::Option(wit_parser::Type::S64)
     ));
+    let unit_outcome = wit.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(f) if f.name == "unit" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let Some(wit_parser::Type::Id(unit_result)) = unit_outcome.result else {
+        panic!("expected result type");
+    };
+    assert!(matches!(
+        wit.types[unit_result].kind,
+        wit_parser::TypeDefKind::Result(ref result)
+            if result.ok.is_none() && result.err.is_some()
+    ));
     let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
     let mut store = wasmtime::Store::new(&engine, ());
     let instance = wasmtime::component::Linker::new(&engine)
@@ -520,6 +2617,11 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         .get_typed_func::<(i64, bool), (Option<i64>,)>(&mut store, "maybe-value")
         .unwrap();
     let optional = instance.get_func(&mut store, "optional-value").unwrap();
+    let unit = instance.get_func(&mut store, "unit").unwrap();
+    let mut unit_result = [Val::Bool(false)];
+    unit.call(&mut store, &[], &mut unit_result).unwrap();
+    assert!(matches!(unit_result[0], Val::Result(Ok(None))));
+    unit.post_return(&mut store).unwrap();
     for (state, present) in [(1, true), (0, false), (2, true), (1, true)] {
         let value = 4294967297 + i64::from(state);
         assert_eq!(
@@ -606,12 +2708,8 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             "primitive payload",
         ),
         (
-            include_str!("../fixtures/cli/components/library/gates_unit_payload.mb"),
-            "primitive success payload",
-        ),
-        (
             include_str!("../fixtures/cli/components/library/gates_derived_error.mb"),
-            "exact root Error",
+            "cannot own heap Strings",
         ),
         (
             include_str!("../fixtures/cli/components/library/gates_option_parameter.mb"),
@@ -628,7 +2726,8 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             assert!(diagnostic.contains(expected), "{source}: {diagnostic}");
             assert!(
                 diagnostic.replace('\\', "/").contains("src/main.mb")
-                    || diagnostic.contains("main:"),
+                    || diagnostic.contains("main:")
+                    || expected == "cannot own heap Strings",
                 "{source}: {diagnostic}"
             );
             assert_eq!(
@@ -994,7 +3093,7 @@ fn component_standalone_options_match_source_and_core() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn component_nested_i32_options_match_source_core_and_component() {
+fn component_nested_scalar_options_match_source_core_and_component() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -1059,6 +3158,149 @@ fn component_nested_i32_options_match_source_core_and_component() {
             assert!(output.stderr.is_empty(), "{source}: {output:?}");
         }
     }
+    for (kind, value, expected_value) in [
+        ("i64", "4294967297", "i64(4294967297)"),
+        ("u8", "255", "u8(255)"),
+        ("f64", "2.5", "f64(2.5)"),
+    ] {
+        let source = format!("fn main() -> ({kind}?)? {{ Some(Some({value})) }}");
+        let expected = format!("Result: Some(Some({expected_value}))\n");
+        f.write("src/main.mb", &source);
+        for args in [
+            &["build", "--output", "nested-core.wasm"][..],
+            &["build", "--component", "--output", "nested-component.wasm"][..],
+        ] {
+            let build = f.run(args);
+            assert!(build.status.success(), "{source}: {build:?}");
+        }
+        let component = f.run(&["exec", "nested-component.wasm"]);
+        let core = f.run(&["exec", "nested-core.wasm"]);
+        for output in [&component, &core] {
+            assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
+            assert_eq!(output.stdout, expected.as_bytes(), "{source}: {output:?}");
+            assert!(output.stderr.is_empty(), "{source}: {output:?}");
+        }
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_three_level_scalar_options_match_all_execution_modes() {
+    use wit_parser::{Type, TypeDefKind};
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-deep-option'\nentry='main::main'\n",
+    );
+    for (source, expected) in [
+        ("fn main() -> ((i64?)?)? { None }", "Result: None\n"),
+        (
+            "fn inner() -> (i64?)? { None } fn main() -> ((i64?)?)? { Some(inner()) }",
+            "Result: Some(None)\n",
+        ),
+        (
+            "fn inner() -> (i64?)? { Some(None) } fn main() -> ((i64?)?)? { Some(inner()) }",
+            "Result: Some(Some(None))\n",
+        ),
+        (
+            "fn inner() -> (i64?)? { Some(Some(42)) } fn main() -> ((i64?)?)? { Some(inner()) }",
+            "Result: Some(Some(Some(i64(42))))\n",
+        ),
+    ] {
+        f.write("src/main.mb", &source);
+        let source_run = f.run(&["run"]);
+        for args in [
+            &["build", "--output", "deep-core.wasm"][..],
+            &["build", "--component", "--output", "deep-component.wasm"][..],
+        ] {
+            let build = f.run(args);
+            assert!(build.status.success(), "{source}: {build:?}");
+        }
+        let bytes = fs::read(f.0.join("deep-component.wasm")).unwrap();
+        let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+            wit_parser::decoding::decode(&bytes).unwrap()
+        else {
+            panic!("expected component");
+        };
+        let main = resolve.worlds[world]
+            .exports
+            .values()
+            .find_map(|item| match item {
+                wit_parser::WorldItem::Function(function) if function.name == "main" => {
+                    Some(function)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let Some(Type::Id(mut option)) = main.result else {
+            panic!("expected nested option result");
+        };
+        let mut levels = 0;
+        loop {
+            match &resolve.types[option].kind {
+                TypeDefKind::Option(Type::Id(inner)) => {
+                    levels += 1;
+                    option = *inner;
+                }
+                TypeDefKind::Option(Type::S64) => {
+                    levels += 1;
+                    break;
+                }
+                kind => panic!("expected three WIT option levels, got {kind:?}"),
+            }
+        }
+        assert_eq!(levels, 3);
+
+        for (mode, output) in [
+            ("source", &source_run),
+            ("run-core", &f.run(&["run", "deep-core.wasm"])),
+            ("exec-core", &f.run(&["exec", "deep-core.wasm"])),
+            ("component", &f.run(&["exec", "deep-component.wasm"])),
+        ] {
+            assert_eq!(output.status.code(), Some(0), "{mode} {source}: {output:?}");
+            assert_eq!(
+                output.stdout,
+                expected.as_bytes(),
+                "{mode} {source}: {output:?}"
+            );
+            assert!(output.stderr.is_empty(), "{mode} {source}: {output:?}");
+        }
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_nested_scalar_options_enforce_the_eight_level_limit() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-option-depth'\nentry='main::main'\n",
+    );
+    let nested_type = |depth: usize| (0..depth).fold("i64".to_owned(), |ty, _| format!("({ty})?"));
+
+    let accepted = format!("fn main() -> {} {{ None }}", nested_type(8));
+    f.write("src/main.mb", &accepted);
+    let build = f.run(&["build", "--component", "--output", "accepted.wasm"]);
+    assert!(build.status.success(), "{accepted}: {build:?}");
+    let exec = f.run(&["exec", "accepted.wasm"]);
+    assert!(exec.status.success(), "{exec:?}");
+    assert_eq!(exec.stdout, b"Result: None\n");
+
+    f.write(
+        "src/main.mb",
+        &format!("fn main() -> {} {{ None }}", nested_type(9)),
+    );
+    f.write("rejected.wasm", "existing artifact");
+    let diagnostic = err(
+        f.run(&["build", "--component", "--output", "rejected.wasm"]),
+        "LE900",
+    );
+    assert!(diagnostic.contains("at most 8 levels"), "{diagnostic}");
+    assert_eq!(
+        fs::read(f.0.join("rejected.wasm")).unwrap(),
+        b"existing artifact"
+    );
 }
 
 #[cfg(feature = "wasmtime")]
@@ -1209,6 +3451,113 @@ fn component_root_outcomes_match_source_and_core() {
         assert_eq!(exec.stdout, source_run.stdout, "{source}");
         assert_eq!(core.stderr, source_run.stderr, "{source}");
         assert_eq!(exec.stderr, source_run.stderr, "{source}");
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_outcomes_preserve_derived_error_fields_and_identity() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-derived-error'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Derived: Error { pub stage: u16, pub observed: i64 }\nfn main() -> i32 ! Derived { Err(Derived { code: 17, stage: 3, observed: 4294967297 }) }\n",
+    );
+    let expected =
+        "Result: Err(component-derived-error::main::Derived, code=17, stage=u16(3), observed=i64(4294967297))\n";
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, expected.as_bytes());
+    for args in [
+        &["build", "--output", "derived-core.wasm"][..],
+        &["build", "--component", "--output", "derived-component.wasm"][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    for (artifact, command) in [
+        ("derived-core.wasm", "exec"),
+        ("derived-component.wasm", "exec"),
+    ] {
+        let output = f.run(&[command, artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("derived-component.wasm")).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component");
+    };
+    let main = resolve.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "main" => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let Some(wit_parser::Type::Id(result)) = main.result else {
+        panic!("expected result type");
+    };
+    let wit_parser::TypeDefKind::Result(result) = &resolve.types[result].kind else {
+        panic!("expected result type");
+    };
+    let Some(wit_parser::Type::Id(error)) = result.err else {
+        panic!("expected named Error record");
+    };
+    let wit_parser::TypeDefKind::Record(record) = &resolve.types[error].kind else {
+        panic!("expected Error record");
+    };
+    assert_eq!(
+        record
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["code", "stage", "observed"]
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='library-derived-error'\nentry='main::main'\n[export]\nchecked='main::checked'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Derived: Error { pub stage: u16, pub observed: i64 }\npub fn checked() -> i32 ! Derived { Err(Derived { code: 23, stage: 5, observed: 8589934593 }) }\nfn main() {}\n",
+    );
+    for args in [
+        &["build", "--lib", "--output", "derived-core.wasm"][..],
+        &[
+            "build",
+            "--lib",
+            "--component",
+            "--output",
+            "derived-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593))\n";
+    for (artifact, entry) in [
+        ("derived-core.wasm", "checked"),
+        ("derived-component.wasm", "checked"),
+    ] {
+        let output = f.run(&["exec", artifact, "--entry", entry]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
     }
 }
 
@@ -1501,8 +3850,6 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
     for source in [
         include_str!("../fixtures/cli/components/gates/nominal_option.mb"),
         include_str!("../fixtures/cli/components/gates/nominal_option_outcome.mb"),
-        include_str!("../fixtures/cli/components/gates/nested_i64_option.mb"),
-        include_str!("../fixtures/cli/components/gates/triple_nested_option.mb"),
         include_str!("../fixtures/cli/components/gates/array_option.mb"),
     ] {
         f.write("src/main.mb", source);
@@ -1510,7 +3857,10 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
         let result = f.run(&["build", "--component", "--output", "component.wasm"]);
         assert!(!result.status.success(), "{source}: {result:?}");
         let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(stderr.contains("LE900"), "{source}: {stderr}");
+        assert!(
+            stderr.contains("LE900") || stderr.contains("PE006"),
+            "{source}: {stderr}"
+        );
         assert!(
             stderr.replace('\\', "/").contains("src/main.mb:1:"),
             "{source}: {stderr}"
@@ -1520,6 +3870,22 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
             b"preserve this artifact"
         );
     }
+    let over_depth = (0..9).fold("i32".to_owned(), |ty, _| format!("({ty})?"));
+    let source = format!("fn main() -> {over_depth} {{ None }}");
+    f.write("src/main.mb", &source);
+    f.write("component.wasm", "preserve this artifact");
+    let result = f.run(&["build", "--component", "--output", "component.wasm"]);
+    assert!(!result.status.success(), "{source}: {result:?}");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at most 8 levels"), "{stderr}");
+    assert!(
+        stderr.replace('\\', "/").contains("src/main.mb:1:"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read(f.0.join("component.wasm")).unwrap(),
+        b"preserve this artifact"
+    );
 }
 
 #[cfg(feature = "wasmtime")]

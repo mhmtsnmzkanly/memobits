@@ -176,6 +176,15 @@ fn count_fields(input: borrow string) -> i32 ! CsvError {
     Ok(count)
 }
 
+// Component hosts can pass UTF-8 text to the same scanner used by main.
+// Return -1 for malformed CSV; detailed CsvError payloads stay internal.
+pub fn count_fields_for_host(input: string) -> i32 {
+    match count_fields(input.borrow()) {
+        Ok(count) => count,
+        Err(_) => -1,
+    }
+}
+
 fn main() -> i32 ! Error {
     let sample := "name,city\r\nAda,\"York, NY\"\r\n";
     let count := try count_fields(sample.borrow()) else error {

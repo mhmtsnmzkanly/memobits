@@ -1,0 +1,43 @@
+use super::errors::{CliError, CliResult};
+use memobits_project::{Lockfile, PackageGraph};
+use std::{fs, path::PathBuf};
+
+pub(super) fn path(graph: &PackageGraph) -> PathBuf {
+    graph
+        .root
+        .project
+        .manifest_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("memobits.lock")
+}
+
+pub(super) fn validate(graph: &PackageGraph, required: bool) -> CliResult<()> {
+    let path = path(graph);
+    if !path.exists() {
+        if required {
+            return Err(CliError::project(memobits_project::Error::Invalid(
+                "--locked requires memobits.lock; run `mb lock` first".into(),
+            )));
+        }
+        return Ok(());
+    }
+    let contents =
+        fs::read_to_string(&path).map_err(|error| CliError::file(&path.display(), error))?;
+    let actual = Lockfile::decode(&contents).map_err(CliError::project)?;
+    let expected = Lockfile::from_graph(graph).map_err(CliError::project)?;
+    if actual != expected {
+        return Err(CliError::project(memobits_project::Error::Invalid(
+            "memobits.lock does not match the current package graph or inputs; run `mb lock` to refresh it".into(),
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn write(graph: &PackageGraph) -> CliResult<()> {
+    let path = path(graph);
+    let contents = Lockfile::from_graph(graph)
+        .and_then(|lock| lock.encode())
+        .map_err(CliError::project)?;
+    super::artifacts::write_atomically(&path, contents.as_bytes())
+}

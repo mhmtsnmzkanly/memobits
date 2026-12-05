@@ -1,6 +1,7 @@
 //! Fixed-array element gates and owned-position propagation.
 use super::{is_scalar, Checker, Ty};
 use memobits_diagnostics::Span;
+use memobits_ir::Access as IrAccess;
 use memobits_syntax::{Expr, ExprKind, IntegerLiteral};
 
 impl Checker {
@@ -96,6 +97,21 @@ impl Checker {
 
     /// Aggregate projections cannot be moved out by an implicit field or index read.
     pub(super) fn reject_extraction(&mut self, expr: &Expr, ty: &Ty) {
+        if self.lowering && self.is_consuming_self_field_extraction(expr, ty) {
+            if let Some(facts) = self.facts.as_mut() {
+                if let Some(expression) = facts
+                    .expressions
+                    .iter()
+                    .find(|fact| fact.node_addr == expr as *const Expr as usize)
+                    .map(|fact| fact.id)
+                {
+                    if !facts.self_field_extractions.contains(&expression) {
+                        facts.self_field_extractions.push(expression);
+                    }
+                }
+            }
+            return;
+        }
         if self.lowering
             && !is_scalar(ty)
             && !self.failed_fields.contains(&(expr as *const Expr as usize))
@@ -113,5 +129,20 @@ impl Checker {
             };
             self.error(22, expr.span, format!("{what}; only primitive values are copied implicitly and partial moves are deferred, so {advice}"));
         }
+    }
+
+    fn is_consuming_self_field_extraction(&self, expr: &Expr, ty: &Ty) -> bool {
+        let ExprKind::Field { base, .. } = &expr.kind else {
+            return false;
+        };
+        if !matches!(&base.kind, ExprKind::Path(path) if path.as_slice() == ["self"])
+            || is_scalar(ty)
+            || self.closure_depth != 0
+        {
+            return false;
+        }
+        self.lookup("self").is_some_and(|binding| {
+            binding.access == IrAccess::Owned && self.parameter_origins.contains(&binding.origin)
+        })
     }
 }

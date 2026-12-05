@@ -8,8 +8,10 @@ impl Checker {
         expr: &Expr,
         id: Option<ExprId>,
         callee: &Expr,
+        type_arguments: &[memobits_syntax::TypeArgument],
         arguments: &[Expr],
         interface: &Type,
+        expected: Option<&Ty>,
     ) -> Ty {
         let interface_key = qualified_interface(&self.module, &self.imports, interface);
         let ExprKind::Field {
@@ -98,11 +100,39 @@ impl Checker {
             return Ty::Error;
         }
         let candidate = &applicable[0];
-        let (receiver_access, parameters, result, _method_span, function) =
+        let (receiver_access, mut parameters, mut result, _method_span, mut function) =
             candidate.methods.get(method_name).cloned().unwrap();
         self.ensure(&receiver, &candidate.target, base.span);
         if receiver_access == Access::Owned {
             self.reject_extraction(base, &receiver);
+        }
+        let generic_method = candidate
+            .generic_methods
+            .iter()
+            .find(|method| method.name == *method_name && !method.generic_parameters.is_empty())
+            .cloned();
+        if let Some(method) = &generic_method {
+            let candidate = candidate.clone();
+            let Some((inferred, inferred_result, inferred_function)) = self.generic_method_call(
+                expr,
+                &candidate,
+                method,
+                type_arguments,
+                arguments,
+                expected,
+            ) else {
+                return Ty::Error;
+            };
+            parameters = inferred;
+            result = inferred_result;
+            function = inferred_function;
+        } else if !type_arguments.is_empty() {
+            self.error(
+                7,
+                expr.span,
+                "explicit generic arguments require a generic interface method",
+            );
+            return Ty::Error;
         }
         if parameters.len() != arguments.len() {
             self.error(
@@ -121,6 +151,7 @@ impl Checker {
         if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
             let mut function_parameters = vec![FunctionParameter {
                 access: ir_access(receiver_access),
+                reassignable: false,
                 ty: candidate.target.clone(),
             }];
             function_parameters.extend(parameters.clone());
@@ -128,6 +159,7 @@ impl Checker {
                 function_parameters,
                 Box::new(result.clone()),
                 false,
+                None,
             )) {
                 Some(IrType::Function(signature)) => signature,
                 _ => {

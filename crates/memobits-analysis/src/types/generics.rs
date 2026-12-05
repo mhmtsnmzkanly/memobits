@@ -63,14 +63,45 @@ pub(super) fn validate_template(template: &GenericFunctionTemplate) -> Result<()
         }
     }
     for bound in &template.bounds {
-        if !set.types.contains(&bound.parameter) {
+        let root = bound.parameter.split("::").next().unwrap_or("");
+        let projection_parts = bound.parameter.split("::").count();
+        if !set.types.contains(root) {
             return Err(format!(
                 "bound '{}: ...' names '{}', which is not a type parameter of '{}'",
-                bound.parameter, bound.parameter, template.name
+                bound.parameter, root, template.name
+            ));
+        }
+        if projection_parts > 1 && (projection_parts < 3 || projection_parts % 2 == 0) {
+            return Err(format!(
+                "bound '{}' must name an associated type projection with explicit `Interface::Name` pairs",
+                bound.parameter
             ));
         }
         if !bound.interface.arguments.is_empty() {
             return Err("interface bounds with type arguments are not supported".into());
+        }
+    }
+    for bound in &template.bounds {
+        let parts: Vec<_> = bound.parameter.split("::").collect();
+        let mut cursor = 1;
+        while cursor + 1 < parts.len() {
+            let prefix = parts[..cursor].join("::");
+            let interface = parts[cursor];
+            let has_prefix_bound = template.bounds.iter().any(|candidate| {
+                candidate.parameter == prefix
+                    && candidate
+                        .interface
+                        .path
+                        .last()
+                        .is_some_and(|name| name == interface)
+            });
+            if !has_prefix_bound {
+                return Err(format!(
+                    "bound '{}: ...' requires the preceding bound '{}: {}'",
+                    bound.parameter, prefix, interface
+                ));
+            }
+            cursor += 2;
         }
     }
     Ok(())
@@ -207,7 +238,7 @@ impl Checker {
             return true;
         }
         if pattern.path.first().is_some_and(|part| part == "\0fn") {
-            let Ty::Function(parameters, result, _) = actual else {
+            let Ty::Function(parameters, result, _, _) = actual else {
                 return false;
             };
             let Some((TypeArgument::Type(written_result), written)) =
@@ -380,6 +411,7 @@ impl Checker {
                 .unwrap_or(Ty::Error);
             parameters.push(FunctionParameter {
                 access,
+                reassignable: false,
                 ty: resolved,
             });
         }
@@ -390,6 +422,7 @@ impl Checker {
             parameters,
             Box::new(result),
             ty.path.len() > 1,
+            None,
         ))
     }
 
@@ -403,7 +436,12 @@ impl Checker {
         selected: &mut Vec<GenericEvidence>,
         span: Span,
     ) -> bool {
-        for (index, bound) in template.bounds.iter().enumerate() {
+        let mut order: Vec<_> = (0..template.bounds.len()).collect();
+        // Resolve base-parameter evidence before bounds on its associated
+        // types, independent of the order written in the where clause.
+        order.sort_by_key(|index| template.bounds[*index].parameter.matches("::").count());
+        for index in order {
+            let bound = &template.bounds[index];
             let interface = &template.bound_interfaces[index];
             if selected
                 .iter()
@@ -411,7 +449,31 @@ impl Checker {
             {
                 continue;
             }
-            let Some(target) = bindings.types.get(&bound.parameter).cloned() else {
+            let parts: Vec<_> = bound.parameter.split("::").map(str::to_owned).collect();
+            let Some(root) = parts.first() else {
+                continue;
+            };
+            let Some(target) = (if parts.len() == 1 {
+                bindings.types.get(root).cloned()
+            } else {
+                let mut evidence = self.generic_evidence.clone();
+                for candidate in selected.iter() {
+                    if !evidence.iter().any(|existing| {
+                        existing.interface == candidate.interface
+                            && existing.candidate.target == candidate.candidate.target
+                    }) {
+                        evidence.push(candidate.clone());
+                    }
+                }
+                let held = std::mem::replace(&mut self.generic_evidence, evidence);
+                let target = self.associated_projection(&Type {
+                    span: bound.span,
+                    path: parts,
+                    arguments: Vec::new(),
+                });
+                self.generic_evidence = held;
+                (target != Ty::Error).then_some(target)
+            }) else {
                 continue;
             };
             let forwarded = self
@@ -491,7 +553,7 @@ impl Checker {
         result: Ty,
         span: Span,
     ) -> Option<(FunctionId, Ty)> {
-        let function_ty = Ty::Function(parameter_types, Box::new(result), false);
+        let function_ty = Ty::Function(parameter_types, Box::new(result), false, None);
         let Some(IrType::Function(signature)) = super::ir_scalar_function(&function_ty) else {
             self.error(
                 7,
@@ -641,6 +703,7 @@ impl Checker {
             let ty = self.resolve_declared(template, &parameter.ty, bindings, &ordered);
             parameter_types.push(FunctionParameter {
                 access: ir_access(parameter.access),
+                reassignable: false,
                 ty,
             });
         }
@@ -689,6 +752,7 @@ impl Checker {
         &mut self,
         expr: &Expr,
         callee: &Expr,
+        type_arguments: &[TypeArgument],
         arguments: &[Expr],
         expected: Option<&Ty>,
     ) -> Ty {
@@ -698,14 +762,16 @@ impl Checker {
         let Some(template) = self.generic_template_for(path) else {
             return Ty::Error;
         };
-        let Some(call) = self.infer_call(
-            expr,
-            &template,
-            Bindings::default(),
-            Vec::new(),
-            arguments,
-            expected,
-        ) else {
+        let Some(base) =
+            self.explicit_call_bindings(&template, Bindings::default(), type_arguments, expr.span)
+        else {
+            for argument in arguments {
+                self.expr(argument, None);
+            }
+            return Ty::Error;
+        };
+        let Some(call) = self.infer_call(expr, &template, base, Vec::new(), arguments, expected)
+        else {
             return Ty::Error;
         };
         let InferredCall {
@@ -735,6 +801,96 @@ impl Checker {
         } else {
             result
         }
+    }
+
+    /// Resolve explicit generic arguments in the caller's type/const scope.
+    /// Inferred calls pass an empty slice and start with the supplied base.
+    fn explicit_call_bindings(
+        &mut self,
+        template: &GenericFunctionTemplate,
+        mut bindings: Bindings,
+        arguments: &[TypeArgument],
+        span: Span,
+    ) -> Option<Bindings> {
+        if arguments.is_empty() {
+            return Some(bindings);
+        }
+        if arguments.len() != template.generic_parameters.len() {
+            self.error(
+                7,
+                span,
+                format!(
+                    "generic function '{}' expects {} explicit generic arguments, found {}",
+                    template.name,
+                    template.generic_parameters.len(),
+                    arguments.len()
+                ),
+            );
+            return None;
+        }
+        for (parameter, argument) in template.generic_parameters.iter().zip(arguments) {
+            match (&parameter.kind, argument) {
+                (GenericParameterKind::Type, TypeArgument::Type(ty)) => {
+                    bindings
+                        .types
+                        .insert(parameter.name.clone(), self.type_path(ty));
+                }
+                (GenericParameterKind::Type, _) => {
+                    self.error(
+                        7,
+                        span,
+                        format!(
+                            "explicit argument for type parameter '{}' must be a type",
+                            parameter.name
+                        ),
+                    );
+                    return None;
+                }
+                (GenericParameterKind::Const(_), TypeArgument::Integer(value)) => {
+                    let Some(value) = value.raw.parse::<u32>().ok() else {
+                        self.error(
+                            7,
+                            value.span,
+                            format!(
+                                "explicit const argument for '{}' must fit in u32",
+                                parameter.name
+                            ),
+                        );
+                        return None;
+                    };
+                    bindings.consts.insert(parameter.name.clone(), value);
+                }
+                (GenericParameterKind::Const(_), TypeArgument::Const(name)) => {
+                    let Some(value) = self.generic_consts.get(name).copied() else {
+                        self.error(7, span, format!("unknown const generic argument '{name}'"));
+                        return None;
+                    };
+                    bindings.consts.insert(parameter.name.clone(), value);
+                }
+                (GenericParameterKind::Const(_), TypeArgument::Type(ty))
+                    if ty.path.len() == 1 && ty.arguments.is_empty() =>
+                {
+                    let Some(value) = self.generic_consts.get(&ty.path[0]).copied() else {
+                        self.error(
+                            7,
+                            ty.span,
+                            format!("unknown const generic argument '{}'", ty.path[0]),
+                        );
+                        return None;
+                    };
+                    bindings.consts.insert(parameter.name.clone(), value);
+                }
+                (GenericParameterKind::Const(_), _) => {
+                    self.error(
+                        7,
+                        span,
+                        format!("explicit argument for const parameter '{}' must be an integer or const parameter", parameter.name),
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(bindings)
     }
 
     /// Infers every type and const argument of a call of `template` from its
@@ -832,7 +988,7 @@ impl Checker {
                 let (actual, unknown) = match partial {
                     Some(ty) if !unbound || literal => {
                         if literal {
-                            if let Ty::Function(params, _, _) = &ty {
+                            if let Ty::Function(params, _, _, _) = &ty {
                                 let describe = if generic_value {
                                     "generic function value"
                                 } else {
@@ -850,7 +1006,11 @@ impl Checker {
                                 }
                             }
                         }
-                        let param = FunctionParameter { access, ty };
+                        let param = FunctionParameter {
+                            access,
+                            ty,
+                            reassignable: false,
+                        };
                         let value_hint = if generic_value {
                             Some(param.ty.clone())
                         } else {
@@ -867,7 +1027,11 @@ impl Checker {
                     }
                     other => {
                         let ty = other.unwrap_or(Ty::Error);
-                        let param = FunctionParameter { access, ty };
+                        let param = FunctionParameter {
+                            access,
+                            ty,
+                            reassignable: false,
+                        };
                         let value_hint = if generic_value {
                             Some(param.ty.clone())
                         } else {
@@ -991,14 +1155,40 @@ impl Checker {
         };
         let arguments = self.table.generic_arguments(*id)?;
         let mut selected: Vec<GenericEvidence> = Vec::new();
-        for (parameter, interface) in &bounds {
-            let target = parameters
-                .iter()
-                .zip(&arguments)
-                .find_map(|(declared, argument)| match argument {
-                    ResolvedArgument::Type(ty) if declared.name == *parameter => Some(ty.clone()),
-                    _ => None,
+        let mut order: Vec<_> = (0..bounds.len()).collect();
+        order.sort_by_key(|index| bounds[*index].0.matches("::").count());
+        for index in order {
+            let (parameter, interface) = &bounds[index];
+            let parts: Vec<_> = parameter.split("::").map(str::to_owned).collect();
+            let target = if parts.len() == 1 {
+                parameters
+                    .iter()
+                    .zip(&arguments)
+                    .find_map(|(declared, argument)| match argument {
+                        ResolvedArgument::Type(ty) if declared.name == *parameter => {
+                            Some(ty.clone())
+                        }
+                        _ => None,
+                    })
+            } else {
+                let mut evidence = self.generic_evidence.clone();
+                for candidate in &selected {
+                    if !evidence.iter().any(|existing| {
+                        existing.interface == candidate.interface
+                            && existing.candidate.target == candidate.candidate.target
+                    }) {
+                        evidence.push(candidate.clone());
+                    }
+                }
+                let held = std::mem::replace(&mut self.generic_evidence, evidence);
+                let projected = self.associated_projection(&Type {
+                    span,
+                    path: parts,
+                    arguments: Vec::new(),
                 });
+                self.generic_evidence = held;
+                (projected != Ty::Error).then_some(projected)
+            };
             let Some(target) = target else {
                 continue;
             };
@@ -1063,7 +1253,7 @@ impl Checker {
                 self.check_type_bounds_walk(element, span, seen)
             }
             Ty::Reference { inner, .. } => self.check_type_bounds_walk(inner, span, seen),
-            Ty::Function(parameters, result, _) => {
+            Ty::Function(parameters, result, _, _) => {
                 for parameter in parameters {
                     self.check_type_bounds_walk(&parameter.ty, span, seen);
                 }
@@ -1090,14 +1280,15 @@ impl Checker {
         }
     }
 
-    /// A call of an inherent method that has type or const parameters of its
-    /// own: they are inferred like a function's (the receiver type's
+    /// A call of an inherent or interface method with its own type or const
+    /// parameters. They are inferred like a function's (the receiver type's
     /// arguments are already fixed), and the method is specialized on both.
     pub(super) fn generic_method_call(
         &mut self,
         expr: &Expr,
         candidate: &ExtensionCandidate,
         method: &memobits_syntax::InterfaceMethod,
+        type_arguments: &[TypeArgument],
         arguments: &[Expr],
         expected: Option<&Ty>,
     ) -> Option<(Vec<FunctionParameter>, Ty, FunctionId)> {
@@ -1151,6 +1342,13 @@ impl Checker {
             types: candidate.substitution.clone(),
             consts: candidate.const_substitution.clone(),
         };
+        let Some(base) = self.explicit_call_bindings(&template, base, type_arguments, expr.span)
+        else {
+            for argument in arguments {
+                self.expr(argument, None);
+            }
+            return None;
+        };
         let call = self.infer_call(
             expr,
             &template,
@@ -1166,7 +1364,12 @@ impl Checker {
             evidence,
             ..
         } = call;
-        let function_ty = Ty::Function(parameter_types.clone(), Box::new(result.clone()), false);
+        let function_ty = Ty::Function(
+            parameter_types.clone(),
+            Box::new(result.clone()),
+            false,
+            None,
+        );
         let mut types = bindings
             .types
             .iter()
@@ -1227,7 +1430,7 @@ impl Checker {
         expected: Option<&Ty>,
     ) -> Ty {
         let display = format!("{}::{}", template.module, template.name);
-        let Some(Ty::Function(expected_parameters, expected_result, _)) = expected else {
+        let Some(Ty::Function(expected_parameters, expected_result, _, _)) = expected else {
             self.error(
                 2,
                 expr.span,
@@ -1309,10 +1512,20 @@ impl Checker {
         else {
             return Ty::Error;
         };
-        let function_ty = Ty::Function(parameter_types.clone(), Box::new(result.clone()), false);
-        let expected_ty = Ty::Function(expected_parameters.clone(), expected_result.clone(), false);
+        let function_ty = Ty::Function(
+            parameter_types.clone(),
+            Box::new(result.clone()),
+            false,
+            None,
+        );
+        let expected_ty = Ty::Function(
+            expected_parameters.clone(),
+            expected_result.clone(),
+            false,
+            None,
+        );
         let open_result = **expected_result == Ty::Error
-            && matches!(&function_ty, Ty::Function(found, _, _) if found == expected_parameters);
+            && matches!(&function_ty, Ty::Function(found, _, _, _) if found == expected_parameters);
         if function_ty != expected_ty && !open_result {
             self.error(
                 2,
@@ -1346,20 +1559,24 @@ impl Checker {
         function_ty
     }
 
-    /// `T::Name` or `T::Interface::Name`: an associated type of the evidence
-    /// selected for one of `T`'s bounds. When several bounds of `T` define the
-    /// name, the written type must name the interface.
+    /// Resolve the first associated type through generic evidence, then allow
+    /// further explicit `Interface::Name` pairs through the concrete types
+    /// selected by those associated types.
     pub(super) fn associated_projection(&mut self, ty: &Type) -> Ty {
         let parameter = &ty.path[0];
         let written = ty.path.join("::");
-        let (interface, associated) = match ty.path.as_slice() {
-            [_, associated] => (None, associated),
-            [_, interface, associated] => (Some(interface), associated),
+        let path = ty.path.as_slice();
+        let (interface, associated, mut next) = match path {
+            [_, associated] => (None, associated.as_str(), 2),
+            [_, interface, associated] => (Some(interface.as_str()), associated.as_str(), 3),
+            [_, interface, associated, rest @ ..] if rest.len() >= 2 && rest.len() % 2 == 0 => {
+                (Some(interface.as_str()), associated.as_str(), 3)
+            }
             _ => {
                 self.error(
                     8,
                     ty.span,
-                    format!("nested associated type projection '{written}' is not supported; name an interface bound with `{parameter}::Interface::Name`"),
+                    format!("nested associated type projection '{written}' must continue with explicit `Interface::Name` pairs"),
                 );
                 return Ty::Error;
             }
@@ -1371,7 +1588,7 @@ impl Checker {
                 &evidence.parameter == parameter
                     && evidence.candidate.associated_types.contains_key(associated)
                     && interface.is_none_or(|interface| {
-                        evidence.interface.rsplit("::").next() == Some(interface.as_str())
+                        evidence.interface.rsplit("::").next() == Some(interface)
                     })
             })
             .cloned()
@@ -1379,18 +1596,18 @@ impl Checker {
         if let Some(interface) = interface {
             let named = self.generic_evidence.iter().any(|evidence| {
                 &evidence.parameter == parameter
-                    && evidence.interface.rsplit("::").next() == Some(interface.as_str())
+                    && evidence.interface.rsplit("::").next() == Some(interface)
             });
             if !named {
                 self.error(
                     8,
                     ty.span,
-                    format!("nested associated type projection '{written}' is not supported; '{interface}' is not an interface bound of '{parameter}' (only `{parameter}::Name` and `{parameter}::Interface::Name` are)"),
+                    format!("associated type projection '{written}' is invalid: '{interface}' is not an interface bound of '{parameter}'"),
                 );
                 return Ty::Error;
             }
         }
-        match matches.as_slice() {
+        let mut resolved = match matches.as_slice() {
             [found] => found.candidate.associated_types[associated].clone(),
             [] => {
                 self.error(
@@ -1411,7 +1628,107 @@ impl Checker {
                 );
                 Ty::Error
             }
+        };
+        if resolved == Ty::Error {
+            return resolved;
         }
+        while next < path.len() {
+            let interface_name = &path[next];
+            let associated_name = &path[next + 1];
+            let abstract_parameter = path[..next].join("::");
+            let interface_type = Type {
+                span: ty.span,
+                path: vec![interface_name.clone()],
+                arguments: Vec::new(),
+            };
+            let interface_key = qualified_interface(&self.module, &self.imports, &interface_type);
+            let abstract_evidence = self
+                .generic_evidence
+                .iter()
+                .filter(|evidence| {
+                    evidence.parameter == abstract_parameter
+                        && evidence.interface == interface_key
+                        && evidence.candidate.target == resolved
+                        && evidence
+                            .candidate
+                            .associated_types
+                            .contains_key(associated_name.as_str())
+                })
+                .collect::<Vec<_>>();
+            match abstract_evidence.as_slice() {
+                [evidence] => {
+                    resolved = evidence.candidate.associated_types[associated_name].clone();
+                    next += 2;
+                    continue;
+                }
+                [_, _, ..] => {
+                    self.error(
+                        8,
+                        ty.span,
+                        format!(
+                            "nested associated type projection '{written}' is ambiguous for {}",
+                            name(&resolved)
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                [] => {}
+            }
+            let matching = self
+                .extension_candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate.target == resolved
+                        && candidate.interface.as_deref() == Some(interface_key.as_str())
+                        && candidate
+                            .associated_types
+                            .contains_key(associated_name.as_str())
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let applicable = matching
+                .iter()
+                .filter(|candidate| candidate.visible)
+                .collect::<Vec<_>>();
+            resolved = match applicable.as_slice() {
+                [candidate] => candidate.associated_types[associated_name].clone(),
+                [] if matching.is_empty() => {
+                    self.error(
+                        8,
+                        ty.span,
+                        format!(
+                            "nested associated type projection '{written}' cannot resolve '{interface_name}::{associated_name}' for {}",
+                            name(&resolved)
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                [] => {
+                    self.error(
+                        8,
+                        ty.span,
+                        format!(
+                            "nested associated type projection '{written}' selects a private or inactive '{interface_key}' implementation for {}",
+                            name(&resolved)
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                _ => {
+                    self.error(
+                        8,
+                        ty.span,
+                        format!(
+                            "nested associated type projection '{written}' is ambiguous for {}",
+                            name(&resolved)
+                        ),
+                    );
+                    return Ty::Error;
+                }
+            };
+            next += 2;
+        }
+        resolved
     }
 }
 
@@ -1527,7 +1844,7 @@ mod identity_tests {
         let first = candidate("first", span);
         let second = candidate("second", span);
         let run = |c: &mut Checker, candidate: &ExtensionCandidate| {
-            c.generic_method_call(expr, candidate, method, &[], None)
+            c.generic_method_call(expr, candidate, method, &[], &[], None)
                 .unwrap()
                 .2
         };

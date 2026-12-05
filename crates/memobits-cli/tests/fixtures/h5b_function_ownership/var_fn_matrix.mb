@@ -14,6 +14,7 @@ type Plain [ Run(fn() -> i32), Skip ]
 fn is_run(step: Step) -> bool { match step { Run(f) => true, Skip => false } }
 fn has_value(m: (var fn() -> i32)?) -> bool { match m { Some(f) => true, None => false } }
 fn call_plain(p: Plain) -> i32 { match p { Run(f) => f(), Skip => 0 } }
+fn call_step(step: Step) -> i32 { match step { Run(f) => f() + f(), Skip => 0 } }
 fn maybe(flag: bool) -> (var fn() -> i32)? {
     if flag { Some(counter(100)) } else { None }
 }
@@ -80,6 +81,9 @@ test fn var_fn_in_fields_elements_and_options() {
     assert(!has_value(maybe(false)));
     let plain := Plain::Run(reader(5));
     assert(call_plain(plain) == 5);
+}
+test fn var_fn_payload_match_binding_can_call() {
+    assert(call_step(Step::Run(counter(90))) == 183);
 }
 fn main() -> i32 {
     var c := counter(39);

@@ -88,6 +88,144 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
     verify(&make_fixture(source), tests, expected, label);
 }
 
+#[test]
+fn explicit_generic_call_arguments_seed_type_and_const_inference() {
+    single(
+        "fn pass<T>(value: T) -> T { value }\nfn width<T, const N: u32>(items: array<T, N>) -> u32 { N }\nfn main() -> i32 { pass<i32>(width<u8, 4>([1, 2, 3, 4]) as i32) }",
+        0,
+        4,
+        "explicit generic arguments",
+    );
+}
+
+#[test]
+fn explicit_generic_method_arguments_seed_inference() {
+    single(
+        "type Holder<T> { value: T } extend { fn choose<U>(borrow self, other: U) -> U { other } }\nfn main() -> i32 { let holder := Holder<bool> { value: true }; holder.choose<i32>(42) }",
+        0,
+        42,
+        "explicit generic method arguments",
+    );
+}
+
+#[test]
+fn generic_interface_methods_support_inference_and_explicit_arguments() {
+    verify(
+        &fixture_using(
+            &[
+                (
+                    "contract",
+                    "pub interface Render { fn render(borrow self) -> i32; }\npub interface Convert { fn convert<T>(borrow self, value: borrow T) -> i32 where T: Render; fn width<const N: u32>(borrow self, items: array<u8, N>) -> u32; }",
+                ),
+                (
+                    "main",
+                    "use contract::Convert;\nuse contract::Render;\ntype Point { value: i32 }\nextend Point of Render { fn render(borrow self) -> i32 { self.value } }\ntype Converter { marker: bool }\nextend Converter of Convert { fn convert<U>(borrow self, value: borrow U) -> i32 where U: Render { value.render() of Render } fn width<const M: u32>(borrow self, items: array<u8, M>) -> u32 { M } }\nfn apply<T>(converter: borrow Converter, value: borrow T) -> i32 where T: Render { converter.convert(value) of Convert }\nfn main() -> i32 { let converter := Converter { marker: true }; let point := Point { value: 20 }; converter.convert<Point>(point.borrow()) of Convert + converter.convert(point.borrow()) of Convert + converter.width<2>([0, 0]) of Convert as i32 + apply(converter.borrow(), point.borrow()) }",
+                ),
+            ],
+            "",
+        ),
+        0,
+        62,
+        "cross-module generic interface methods",
+    );
+}
+
+#[test]
+fn generic_interface_method_contract_rejects_parameter_kind_and_bound_mismatches() {
+    rejects(
+        "interface Convert { fn convert<T>(borrow self, value: T) -> i32; }\ntype Converter { marker: bool }\nextend Converter of Convert { fn convert<const N: u32>(borrow self, value: i32) -> i32 { value } }\nfn main() -> i32 { 0 }",
+        "ME005",
+        "does not match interface",
+    );
+    rejects(
+        "interface Render { fn render(borrow self) -> i32; }\ninterface Convert { fn convert<T>(borrow self, value: T) -> i32 where T: Render; }\ntype Converter { marker: bool }\nextend Converter of Convert { fn convert<U>(borrow self, value: U) -> i32 { 0 } }\nfn main() -> i32 { 0 }",
+        "ME005",
+        "does not match interface",
+    );
+}
+
+#[test]
+fn nested_associated_projections_resolve_through_concrete_associated_types() {
+    verify(
+        &fixture_using(
+            &[
+                (
+                    "contract",
+                    "pub interface Inner { type Item; }\npub interface Outer { type Output; }",
+                ),
+                (
+                    "inner_impl",
+                    "use contract::Inner;\npub type Cell { pub marker: bool }\npub extend Cell of Inner { type Item = i32; }",
+                ),
+                (
+                    "outer_impl",
+                    "use contract::Outer;\nuse inner_impl::Cell;\npub type Wrapper { pub marker: bool }\npub extend Wrapper of Outer { type Output = Cell; }",
+                ),
+                (
+                    "main",
+                    "use contract::Inner;\nuse contract::Outer;\nuse inner_impl;\nuse outer_impl;\nuse outer_impl::Wrapper;\nfn value<T>(wrapper: T) -> T::Outer::Output::Inner::Item where T: Outer { 42 }\nfn main() -> i32 { value(Wrapper { marker: true }) }",
+                ),
+            ],
+            "",
+        ),
+        0,
+        42,
+        "cross-module nested associated projections",
+    );
+}
+
+#[test]
+fn nested_associated_projection_requires_a_visible_next_interface() {
+    rejects(
+        "interface Inner { type Item; }\ninterface Outer { type Output; }\ntype Cell { marker: bool }\ntype Wrapper { marker: bool }\nextend Wrapper of Outer { type Output = Cell; }\nfn value<T>(wrapper: T) -> T::Outer::Output::Inner::Item where T: Outer { 42 }\nfn main() -> i32 { value(Wrapper { marker: true }) }",
+        "TE008",
+        "cannot resolve 'Inner::Item' for Cell",
+    );
+}
+
+#[test]
+fn associated_projection_where_bounds_resolve_and_forward_evidence() {
+    single(
+        "interface Outer { type Output; }\ninterface Measure { type Code; fn measure(borrow self) -> i32; }\ntype Cell { n: i32 }\nextend Cell of Measure { type Code = i32; fn measure(borrow self) -> i32 { self.n } }\ntype Wrapper { marker: bool }\nextend Wrapper of Outer { type Output = Cell; }\ntype Holder<T> where T::Outer::Output: Measure, T: Outer { marker: bool } extend { fn read(borrow self, value: T::Outer::Output) -> i32 { value.measure() of Measure } }\nfn read<T>(value: T::Outer::Output) -> i32 where T::Outer::Output: Measure, T: Outer { value.measure() of Measure }\nfn forward<T>(value: T::Outer::Output) -> i32 where T::Outer::Output: Measure, T: Outer { read<T>(value) }\nfn projected<T>() -> T::Outer::Output::Measure::Code where T::Outer::Output: Measure, T: Outer { 42 }\nfn main() -> i32 { let holder := Holder<Wrapper> { marker: true }; holder.read(Cell { n: 42 }) + forward<Wrapper>(Cell { n: 42 }) + projected<Wrapper>() }",
+        0,
+        126,
+        "associated projection bounds",
+    );
+}
+
+#[test]
+fn associated_projection_bounds_require_the_preceding_interface_bound() {
+    rejects(
+        "interface Outer { type Output; }\ninterface Measure {}\nfn invalid<T>(value: T::Outer::Output) -> i32 where T::Outer::Output: Measure { 0 }\nfn main() -> i32 { 0 }",
+        "TE007",
+        "requires the preceding bound 'T: Outer'",
+    );
+    rejects(
+        "interface Outer { type Output; }\ninterface Measure {}\ntype Cell { marker: bool }\ntype Wrapper { marker: bool }\nextend Wrapper of Outer { type Output = Cell; }\nfn constrained<T>(value: T::Outer::Output) -> i32 where T: Outer, T::Outer::Output: Measure { 1 }\nfn main() -> i32 { constrained<Wrapper>(Cell { marker: true }) }",
+        "TE007",
+        "no visible implementation of 'main::Measure' for Cell",
+    );
+    rejects(
+        "interface Outer { type Output; }\ninterface Measure {}\ntype Holder<T> where T::Outer::Output: Measure { marker: bool }\nfn main() -> i32 { 0 }",
+        "TE007",
+        "requires the preceding bound 'T: Outer'",
+    );
+}
+
+#[test]
+fn explicit_generic_call_arguments_report_count_and_type_mismatches() {
+    rejects(
+        "fn pass<T>(value: T) -> T { value }\nfn main() -> i32 { pass<i32, u32>(1) }",
+        "TE007",
+        "expects 1 explicit generic arguments",
+    );
+    rejects(
+        "fn pass<T>(value: T) -> T { value }\nfn main() -> i32 { pass<u32>(1 as i32) as i32 }",
+        "TE002",
+        "expected u32, found i32",
+    );
+}
+
 // ---------------------------------------------------------------------------
 const ITERATIONS: u32 = 4_096;
 const TEXT_BYTES: usize = 1_024;

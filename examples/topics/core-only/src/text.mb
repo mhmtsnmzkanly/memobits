@@ -8,6 +8,17 @@ fn is_digit(byte: u8?) -> bool {
     }
 }
 
+fn choose_view(text: borrow string, first: bool) -> (borrow string)? from text {
+    if first { text.view(0, 1) } else { text.view(1, text.len()) }
+}
+
+fn choose_match_view(text: borrow string, first: bool) -> (borrow string)? from text {
+    match first {
+        true => text.view(0, 1),
+        false => text.view(1, text.len()),
+    }
+}
+
 // Count the ASCII digits of a literal by walking its bytes.
 pub fn digits(text: borrow string) -> u32 {
     var count: u32 = 0;
@@ -55,6 +66,19 @@ test fn views_without_allocation() {
             assert(field.starts_with("é"));
             assert(field.ends_with("😀"));
         }
+        None => assert(false),
+    }
+}
+
+test fn returned_views_without_allocation() {
+    let line := "Aé😀Z";
+    let choose := choose_view;
+    match choose(line.borrow(), false) {
+        Some(field) => assert(field.len() == 7),
+        None => assert(false),
+    }
+    match choose_match_view(line.borrow(), true) {
+        Some(field) => assert(field.len() == 1),
         None => assert(false),
     }
 }

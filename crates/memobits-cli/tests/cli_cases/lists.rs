@@ -258,7 +258,7 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
 }
 
 #[test]
-fn list_returns_keep_temporary_and_abi_gates() {
+fn list_returns_keep_temporary_gates_and_export_owned_list_results() {
     let f = Fixture::new("memobits-cli");
     for (body, code, message) in [
         (
@@ -301,10 +301,15 @@ fn list_returns_keep_temporary_and_abi_gates() {
         "src/main.mb",
         "use alloc::List; pub fn make() -> List<u8> { let items: List<u8> = []; items } fn main() {}",
     );
-    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        diagnostic.contains("external List ABI is not defined"),
-        "{diagnostic}"
+    let built = f.run(&["build", "--lib", "--output", "list.wasm"]);
+    assert!(built.status.success(), "{built:?}");
+    let wasm = std::fs::read(f.0.join("list.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.result,
+        Some(memobits_package_abi::ValueType::List(Box::new(
+            memobits_package_abi::ValueType::U8
+        )))
     );
 }
 
@@ -330,7 +335,7 @@ fn owned_list_arguments_run_from_source_and_wasm() {
 }
 
 #[test]
-fn owned_list_arguments_keep_move_loan_and_abi_gates() {
+fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
     let f = Fixture::new("memobits-cli");
     for (body, code) in [
         (
@@ -358,10 +363,13 @@ fn owned_list_arguments_keep_move_loan_and_abi_gates() {
         "src/main.mb",
         "use alloc::List; pub fn take(items: List<u8>) { items.len(); } fn main() {}",
     );
-    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        diagnostic.contains("external List ABI is not defined"),
-        "{diagnostic}"
+    let built = f.run(&["build", "--lib", "--output", "list.wasm"]);
+    assert!(built.status.success(), "{built:?}");
+    let wasm = std::fs::read(f.0.join("list.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.parameters[0].ty,
+        memobits_package_abi::ValueType::List(Box::new(memobits_package_abi::ValueType::U8))
     );
 }
 
@@ -538,23 +546,33 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
     let f = Fixture::new("memobits-cli");
     for (source, code) in [
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_01.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_01.mb"
+            ),
             "BE005",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_02.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_02.mb"
+            ),
             "BE005",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_03.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_03.mb"
+            ),
             "BE005",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_04.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_04.mb"
+            ),
             "BE005",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_05.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_05.mb"
+            ),
             "BE005",
         ),
         (
@@ -562,11 +580,15 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
             "TE004",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_06.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_06.mb"
+            ),
             "BE005",
         ),
         (
-            include_str!("../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_07.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/list_shares_reject_conflicts_and_immutable_handle_replacement/case_07.mb"
+            ),
             "TE017",
         ),
         (
@@ -586,10 +608,13 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
         "src/main.mb",
         "use alloc::List; pub fn add(items: share List<u8>) { items.push(1); } fn main() {}",
     );
-    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        diagnostic.contains("external List ABI is not defined"),
-        "{diagnostic}"
+    let build = f.run(&["build", "--lib", "--output", "shared-list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("shared-list.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.parameters[0].access,
+        memobits_package_abi::ParameterAccess::Share
     );
 }
 
@@ -665,10 +690,13 @@ fn list_borrow_conflicts_and_call_boundaries_are_checked() {
         "src/main.mb",
         "use alloc::List; pub fn inspect(view: borrow List<u8>) -> u32 { view.len() } fn main() {}",
     );
-    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        diagnostic.contains("external List ABI is not defined"),
-        "{diagnostic}"
+    let build = f.run(&["build", "--lib", "--output", "borrowed-list.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("borrowed-list.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.parameters[0].access,
+        memobits_package_abi::ParameterAccess::Borrow
     );
 }
 
@@ -789,7 +817,10 @@ fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
             "use alloc::List; fn main() { let items: List<borrow string> = []; }",
             "TE017",
         ),
-        ("use alloc::List; fn main() { let items: List<u8> = [true]; }", "TE002"),
+        (
+            "use alloc::List; fn main() { let items: List<u8> = [true]; }",
+            "TE002",
+        ),
         (
             "use alloc::List; fn main() { let items: List<u8> = []; items.share(); }",
             "TE017",

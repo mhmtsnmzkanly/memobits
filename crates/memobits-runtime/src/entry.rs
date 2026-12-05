@@ -6,6 +6,7 @@ use crate::{RunError, RunValue};
 /// A primitive success payload decoded using its source type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EntrySuccess {
+    Unit,
     Bool(bool),
     Char(char),
     I8(i8),
@@ -23,6 +24,7 @@ pub enum EntrySuccess {
 impl fmt::Display for EntrySuccess {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unit => f.write_str("unit"),
             Self::Bool(value) => write!(f, "bool({value})"),
             Self::Char(value) => write!(f, "char({value:?})"),
             Self::I8(value) => write!(f, "i8({value})"),
@@ -40,10 +42,17 @@ impl fmt::Display for EntrySuccess {
 }
 
 /// The host-visible part of a returned error.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReturnedError {
     pub type_name: String,
     pub code: u32,
+    pub fields: Vec<ReturnedErrorField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReturnedErrorField {
+    pub name: String,
+    pub value: EntrySuccess,
 }
 
 /// A normal return from a compiler-known outcome entry: `T ! E` returns `Ok`
@@ -62,7 +71,13 @@ impl fmt::Display for EntryOutcome {
             Self::Ok(value) => write!(f, "Ok({value})"),
             Self::OkSome(value) => write!(f, "Ok(Some({value}))"),
             Self::OkNone => f.write_str("Ok(None)"),
-            Self::Err(error) => write!(f, "Err({}, code={})", error.type_name, error.code),
+            Self::Err(error) => {
+                write!(f, "Err({}, code={}", error.type_name, error.code)?;
+                for field in &error.fields {
+                    write!(f, ", {}={}", field.name, field.value)?;
+                }
+                f.write_str(")")
+            }
         }
     }
 }
@@ -91,16 +106,41 @@ pub(crate) fn decode(
         )?))),
         (Family::Option, 1) => Ok(RunValue::Option(None)),
         (Family::Option, _) => Err(invalid("unknown optional tag")),
-        (Family::NestedI32Option, 0) => match payload[0] {
-            0 => Ok(RunValue::NestedOption(Some(Some(read_success(
-                metadata.success,
-                &payload[usize::from(metadata.inner_offset)..],
-            )?)))),
-            1 => Ok(RunValue::NestedOption(Some(None))),
-            _ => Err(invalid("unknown nested optional tag")),
-        },
-        (Family::NestedI32Option, 1) => Ok(RunValue::NestedOption(None)),
-        (Family::NestedI32Option, _) => Err(invalid("unknown optional tag")),
+        (Family::NestedOption, 0..=1) => {
+            let width = metadata.success.width() as usize;
+            let depth =
+                (usize::from(metadata.payload_offset) + usize::from(metadata.inner_offset)) / width;
+            for level in 0..depth {
+                let tag = result[level * width];
+                if tag > 1 {
+                    return Err(invalid("unknown nested optional tag"));
+                }
+                if tag == 1 {
+                    return Ok(if depth == 2 {
+                        if level == 0 {
+                            RunValue::NestedOption(None)
+                        } else {
+                            RunValue::NestedOption(Some(None))
+                        }
+                    } else {
+                        RunValue::DeepOption {
+                            some_depth: level as u8,
+                            value: None,
+                        }
+                    });
+                }
+            }
+            let value = read_success(metadata.success, &result[depth * width..])?;
+            Ok(if depth == 2 {
+                RunValue::NestedOption(Some(Some(value)))
+            } else {
+                RunValue::DeepOption {
+                    some_depth: depth as u8,
+                    value: Some(value),
+                }
+            })
+        }
+        (Family::NestedOption, _) => Err(invalid("unknown optional tag")),
         (Family::Result, 0) => Ok(RunValue::Outcome(EntryOutcome::Ok(read_success(
             metadata.success,
             payload,
@@ -119,9 +159,48 @@ pub(crate) fn decode(
             if identity != metadata.error_id {
                 return Err(invalid("unrecognized concrete error identity"));
             }
+            let descriptions = memobits_entry_abi::parse_error_fields(metadata.error_fields)
+                .ok_or_else(|| invalid("invalid Error field metadata"))?;
+            let (code, fields) = if descriptions.is_empty() {
+                (
+                    u32::from_le_bytes(code[..4].try_into().expect("validated payload size")),
+                    Vec::new(),
+                )
+            } else {
+                let mut code_value = None;
+                let mut fields = Vec::with_capacity(descriptions.len().saturating_sub(1));
+                for field in descriptions {
+                    let start = field.source_offset as usize;
+                    let end = start
+                        .checked_add(field.scalar.width() as usize)
+                        .ok_or_else(|| invalid("Error field range overflow"))?;
+                    let value = read_success(
+                        field.scalar,
+                        payload
+                            .get(start..end)
+                            .ok_or_else(|| invalid("Error field lies outside the result"))?,
+                    )?;
+                    if field.name == "code" {
+                        let EntrySuccess::U32(value) = value else {
+                            return Err(invalid("invalid Error code field metadata"));
+                        };
+                        code_value = Some(value);
+                    } else {
+                        fields.push(ReturnedErrorField {
+                            name: field.name.to_owned(),
+                            value,
+                        });
+                    }
+                }
+                (
+                    code_value.ok_or_else(|| invalid("missing Error code field metadata"))?,
+                    fields,
+                )
+            };
             Ok(RunValue::Outcome(EntryOutcome::Err(ReturnedError {
                 type_name: metadata.error_name.to_owned(),
-                code: u32::from_le_bytes(code[..4].try_into().expect("validated payload size")),
+                code,
+                fields,
             })))
         }
         _ => Err(invalid("unknown entry outcome tag")),
@@ -129,6 +208,9 @@ pub(crate) fn decode(
 }
 
 fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> {
+    if kind == Scalar::Unit {
+        return Ok(EntrySuccess::Unit);
+    }
     let payload = &payload[..kind.width() as usize];
     Ok(match kind {
         Scalar::Bool => EntrySuccess::Bool(match payload[0] {
@@ -140,6 +222,7 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
             char::from_u32(u32::from_le_bytes(payload.try_into().unwrap()))
                 .ok_or_else(|| invalid("invalid char success payload"))?,
         ),
+        Scalar::Unit => unreachable!("handled before reading a payload"),
         Scalar::I8 => EntrySuccess::I8(payload[0] as i8),
         Scalar::U8 => EntrySuccess::U8(payload[0]),
         Scalar::I16 => EntrySuccess::I16(i16::from_le_bytes(payload.try_into().unwrap())),
@@ -216,6 +299,7 @@ mod tests {
             size: 12,
             error_id: 1,
             error_name: "pkg::mod::ErrorType",
+            error_fields: "",
         }
         .encode()
         .unwrap()
@@ -233,6 +317,7 @@ mod tests {
                 size: 12,
                 error_id: 3,
                 error_name: "Error",
+                error_fields: "",
             },
         };
         let section = memobits_entry_abi::LibraryMetadata::encode_all(&[record]).unwrap();
@@ -348,7 +433,7 @@ mod tests {
         let mut bad = vec![valid[..9].to_vec(), vec![0; 8192]];
         for (index, value) in [
             (0, 0),
-            (0, 4),
+            (0, 1),
             (1, 9),
             (2, 0),
             (3, 3),
@@ -384,6 +469,7 @@ mod tests {
             size: 12,
             error_id: 1,
             error_name: "pkg::mod::ErrorType",
+            error_fields: "",
         }
         .encode()
         .unwrap();
@@ -434,6 +520,7 @@ mod tests {
             size: 12,
             error_id: 0,
             error_name: "",
+            error_fields: "",
         }
         .encode()
         .unwrap();
@@ -488,15 +575,16 @@ mod tests {
     }
 
     #[test]
-    fn validates_nested_i32_option_tags_and_decodes_all_three_values() {
+    fn validates_nested_scalar_option_tags_and_decodes_all_three_values() {
         let metadata = Metadata {
-            family: Family::NestedI32Option,
+            family: Family::NestedOption,
             success: Scalar::I32,
             payload_offset: 4,
             inner_offset: 4,
             size: 12,
             error_id: 0,
             error_name: "",
+            error_fields: "",
         }
         .encode()
         .unwrap();
@@ -548,6 +636,97 @@ mod tests {
     }
 
     #[test]
+    fn decodes_nested_i64_option_with_its_wide_layout() {
+        let metadata = Metadata {
+            family: Family::NestedOption,
+            success: Scalar::I64,
+            payload_offset: 8,
+            inner_offset: 8,
+            size: 24,
+            error_id: 0,
+            error_name: "",
+            error_fields: "",
+        }
+        .encode()
+        .unwrap();
+        let mut result = [0; 24];
+        result[16..24].copy_from_slice(&4_294_967_297_i64.to_le_bytes());
+        let bytes = with_custom_section(&guest(16, 24, result, true), SECTION, &metadata);
+        let expected = Ok(RunValue::NestedOption(Some(Some(EntrySuccess::I64(
+            4_294_967_297,
+        )))));
+        assert_eq!(run(&bytes, ENTRY_EXPORT), expected);
+        #[cfg(feature = "wasmtime")]
+        assert_eq!(
+            crate::exec_with_capabilities(&bytes, ENTRY_EXPORT, &crate::RunOptions::default(), &[]),
+            expected
+        );
+    }
+
+    #[test]
+    fn decodes_three_level_options_and_checks_only_active_tags() {
+        let metadata = Metadata {
+            family: Family::NestedOption,
+            success: Scalar::I16,
+            payload_offset: 2,
+            inner_offset: 4,
+            size: 8,
+            error_id: 0,
+            error_name: "",
+            error_fields: "",
+        }
+        .encode()
+        .unwrap();
+        let run_guest = |result: [u8; 8]| {
+            let bytes = with_custom_section(&guest(16, 8, result, true), SECTION, &metadata);
+            run(&bytes, ENTRY_EXPORT)
+        };
+        let mut inner_none = [0; 8];
+        inner_none[2] = 1;
+        assert_eq!(
+            run_guest(inner_none),
+            Ok(RunValue::DeepOption {
+                some_depth: 1,
+                value: None
+            })
+        );
+        let mut deepest_none = [0; 8];
+        deepest_none[4] = 1;
+        assert_eq!(
+            run_guest(deepest_none),
+            Ok(RunValue::DeepOption {
+                some_depth: 2,
+                value: None
+            })
+        );
+        let mut some_value = [0; 8];
+        some_value[6..8].copy_from_slice(&42_i16.to_le_bytes());
+        assert_eq!(
+            run_guest(some_value),
+            Ok(RunValue::DeepOption {
+                some_depth: 3,
+                value: Some(EntrySuccess::I16(42))
+            })
+        );
+        let mut invalid_active_tag = [0; 8];
+        invalid_active_tag[4] = 2;
+        assert_eq!(
+            run_guest(invalid_active_tag),
+            Err(invalid("unknown nested optional tag"))
+        );
+        let mut ignored_inactive_tag = [0; 8];
+        ignored_inactive_tag[0] = 1;
+        ignored_inactive_tag[4] = 9;
+        assert!(matches!(
+            run_guest(ignored_inactive_tag),
+            Ok(RunValue::DeepOption {
+                some_depth: 0,
+                value: None
+            })
+        ));
+    }
+
+    #[test]
     fn validates_char_outcome_payloads() {
         for (family, inner) in [(Family::Result, 0), (Family::OptionalResult, 4)] {
             let metadata = Metadata {
@@ -558,6 +737,7 @@ mod tests {
                 size: 12,
                 error_id: 1,
                 error_name: "Error",
+                error_fields: "",
             }
             .encode()
             .unwrap();
@@ -577,7 +757,7 @@ mod tests {
                     Some(value) => Ok(crate::RunValue::Outcome(match family {
                         Family::Result => EntryOutcome::Ok(EntrySuccess::Char(value)),
                         Family::OptionalResult => EntryOutcome::OkSome(EntrySuccess::Char(value)),
-                        Family::Option | Family::NestedI32Option => unreachable!(),
+                        Family::Option | Family::NestedOption => unreachable!(),
                     })),
                     None => Err(invalid("invalid char success payload")),
                 };
@@ -603,7 +783,8 @@ mod tests {
                 run(&bytes, ENTRY_EXPORT),
                 Ok(crate::RunValue::Outcome(EntryOutcome::Err(ReturnedError {
                     type_name: "Error".into(),
-                    code: 0xD800
+                    code: 0xD800,
+                    fields: Vec::new(),
                 })))
             );
             if family == Family::OptionalResult {

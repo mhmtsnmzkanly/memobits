@@ -57,6 +57,7 @@ pub(super) fn erase_signature(signature: &Signature) -> Signature {
             })
             .collect(),
         result: Box::new(erase_type(&signature.result)),
+        borrowed_result_source: signature.borrowed_result_source,
     }
 }
 
@@ -150,6 +151,7 @@ pub(super) fn with_environment(signature: &Signature) -> Signature {
     Signature {
         parameters,
         result: signature.result.clone(),
+        borrowed_result_source: signature.borrowed_result_source,
     }
 }
 
@@ -160,6 +162,10 @@ pub(super) fn value_signature(function: &Function, captures: usize) -> Signature
     Signature {
         parameters: function.signature.parameters[..declared].to_vec(),
         result: function.signature.result.clone(),
+        borrowed_result_source: function
+            .signature
+            .borrowed_result_source
+            .filter(|source| *source < declared),
     }
 }
 

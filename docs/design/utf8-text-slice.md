@@ -21,9 +21,10 @@ usually accessed as `&str`. Rust string literals have type `&'static str`.
 
 In Memobits, `String` follows existing aggregate move rules. An internal
 `borrow string` parameter provides read-only access to the whole owner
-under the existing loan rules. A future substring view would play the role
-of Rust's borrowed `str` and carry a loan of its source. Its type name and
-source annotation remain open. `share string` is exclusive access under
+under the existing loan rules. Local substring views use
+`(borrow string)?` and carry a loan of their source. Returning a view ties the
+result to a named parameter with `from name`; direct calls, function-value
+calls, and `if`/`match` result joins are implemented. `share string` is exclusive access under
 the existing ownership rules. Future text mutations through it must preserve
 UTF-8, and require an API of their own.
 
@@ -232,9 +233,46 @@ The local optional and any reference extracted from it keep a read loan
 on the source. While the loan is live, the source cannot be moved or
 mutated. The loan can end at the last use, after which a mutable source
 can be changed again. A declaration can hold the optional in an
-immutable local and consume it in a match. Function signatures still
-exclude borrow optionals and reference results. Returning a view would
-require a contract relating the result to a caller-owned input.
+immutable local and consume it in a match. Function signatures allow this
+single borrowed String Option result shape when it declares a `from` source;
+other borrowed result types remain unsupported.
+
+### Returned view contract
+
+The initial returned-view form is explicitly tied to one named input:
+
+```memobits
+fn first_word(text: borrow string) -> (borrow string)? from text {
+    text.view(0, text.len())
+}
+```
+
+`from text` identifies the only input whose owner may back the returned view.
+Supported functions take `text` as a `borrow string` or `share string`
+parameter, return `(borrow string)?`, and return a view derived from that
+parameter. Direct and function-value calls, local Option bindings, call chains,
+explicit early returns, and `if`/`match` result joins are supported. Returning a view from a different
+parameter is rejected. A missing `from` clause never infers a source.
+
+At the call site, the result carries a read loan of the actual argument passed
+to `text`. That loan begins with the call and remains live through the last use
+of the optional or extracted view. Moving or mutating the source during that
+interval is rejected by the normal loan checks. When the actual argument is a
+borrow/share handle, the returned loan is tied to the handle's original owner.
+
+The returned descriptor lives in caller-owned frame storage. The internal Wasm
+ABI passes a hidden pointer, and the callee copies the descriptor out before it
+returns while preserving the data pointer into the original string. A library
+Component export may expose this exact result as WIT `option<string>`: its
+adapter copies the view into owned canonical result storage before returning,
+then releases that storage through `post-return`. See the
+[Component example](../../examples/topics/component/README.md) for the
+manifest and the boundary test. Binary package core Wasm calls preserve this
+shape with versioned source metadata and rehome the descriptor into the
+caller's original String before cleaning callee temporaries; see the
+[binary package example](../../examples/apps/binary-package/README.md).
+Borrowed results nested in other aggregates and untyped raw Wasm borrowed-result
+conventions remain unsupported.
 
 [Runnable text guide](../../examples/guide/src/text.mb) ·
 [Core-only example](../../examples/topics/core-only/README.md)

@@ -101,8 +101,13 @@ A string literal may interpolate identifiers: `"x = {x}"` reads the in-scope
 local or parameter `x` without moving it (a `string` is borrowed, a number,
 `bool` or `char` is copied, and the usual loan rules apply: BE005 while it is
 exclusively shared, BE001 after a move). `{{` and `}}` write literal braces;
-a lone `}`, an unterminated or empty `{` and anything but one identifier inside
-the braces (expressions, field access, calls, format specifiers) is SE001.
+a lone `}`, an unterminated or empty `{` and anything but one identifier plus
+an optional supported width specifier inside the braces (expressions, field
+access and calls) is SE001. `{name:WIDTH}` right-aligns with spaces;
+`{name:<WIDTH}`, `{name:>WIDTH}` and `{name:^WIDTH}` select left, right and
+center alignment. `{name:0WIDTH}` right-aligns with ASCII zero padding. Widths
+are UTF-8 bytes from 1 through 1024; content already at least that wide is
+unchanged.
 Integers of every width format in decimal (`-` for negatives, exact at the
 64-bit extremes), `bool` as `true`/`false`, `char` as its UTF-8 bytes and
 `string` as its bytes; floats print Rust's `Display` text (shortest round-trip digits,
@@ -131,7 +136,7 @@ uses are checked like a typed literal, so `let x: u32 = SMALL_U8` is TE002 and
 (`array<u8, SIZE>`), a nominal const argument (`Lane<SIZE>`) or a repeat count
 (`[0; SIZE]`); any other type is TE017. `{NAME}` in a string literal folds to text
 (a float constant prints Rust's `Display` text, and an interpolation of only constants
-is a static literal). Constants are private unless `pub`, imported with
+is a static literal, including supported width padding). Constants are private unless `pub`, imported with
 `use m::NAME;` or named `m::NAME` (ME007 private, ME006 missing, ME008 when used as a
 type, ME009 as an entry or export), and share the value namespace with functions
 and types (ME005). A local name shadows a constant in expressions; assigning to one is TE004. In a
@@ -179,15 +184,18 @@ A call that leaves a parameter unfixed is TE002; missing, ambiguous or per-bound
 and the 256-specialization cap are TE007. F4 adds: a const parameter in scope is a `u32` value (arithmetic, comparisons, casts,
 `0..N`, `[x; N]`, interpolation, closures; per specialization); an inherent method may
 declare its own type and const parameters (`fn map<U>(self, f: fn(T) -> U)`, inferred like a
-function's and specialized on both lists); and `type Pair<T> where T: Add { .. }` checks the
-bounds at every instantiation (TE007 naming the bound) and gives the type's methods the
-selected evidence. Not available: explicit call-site type arguments, generic methods in
-interface declarations and `extend T of I` blocks, nested projections.
+function's and specialized on both lists); generic interface methods use the same method
+parameters and bounds as inherent methods; `callee<T, 4>(...)` supplies explicit type and
+const arguments; and `type Pair<T> where T: Add { .. }` checks bounds at every instantiation
+(TE007 naming the bound) and gives the type's methods the selected evidence. `where` bounds
+may name associated projections, including nested projections such as `T::Outer::Output`.
 `Box<T>` (H4): `use alloc::Box;` (alloc layer; ME012 with `[build] alloc = false`, NE003
 without the import) gives a single-owner heap box. `Box(value)` moves a value in,
 `unbox(b)` consumes the box and moves the value out. Field access, indexing, method calls
-and `match` see through a box (`b.x`, `b.x = v`, `b[i]`, `b.m()`, `match b { .. }`; in-place
-matches also match nested patterns through a box payload), `.borrow()` of a box passed to
+and `match` see through a box (`b.x`, `b.x = v`, `b[i]`, `b.m()`, `match b { .. }`). In-place
+matches lend nested values through the box; consuming matches can unbox nested patterns and
+move their payloads, with a failed guard leaving the box available to a later arm. `.borrow()`
+of a box passed to
 a parameter of the content type lends the content, and `replace`/`swap` work on places
 inside boxes. A type may contain itself only through a box (also inside `T?` or `List`);
 direct recursion stays TE026. The box and everything it owns are released exactly once on
@@ -289,8 +297,9 @@ replacement releases the previous block after evaluating the RHS.
 Whole-owner reassignment (F4): `x = value` on a `var` local or `share` parameter of a
 String-owning struct, record, tuple or enum, or of a function value, evaluates the right-hand
 side into a staged value first (it may read or move the old one; an early exit leaves the old
-value), then releases the old value once and installs the new one; a live loan is BE005, and a
-`share fn` parameter cannot be reassigned as a whole yet (TE018).
+value), then releases the old value once and installs the new one; a live loan is BE005.
+A `share fn` parameter can replace the caller's function cell when that cell is mutable;
+passing an immutable function owner is rejected with TE004.
 A String-owning struct, record, tuple or array temporary (a literal
 or a direct call result) can be passed straight to an owned parameter: it is
 staged in a hidden local, so the callee receives a named owner and an early

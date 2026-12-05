@@ -70,6 +70,7 @@ fn base() -> Function {
                 ty: ty(),
             }],
             result: Box::new(Type::Primitive(Primitive::Unit)),
+            borrowed_result_source: None,
         },
         parameter_locals: vec![LocalId(0)],
         locals: vec![

@@ -117,6 +117,7 @@ fn program(
             signature: Signature {
                 parameters: vec![],
                 result: Box::new(Type::Primitive(Primitive::Unit)),
+                borrowed_result_source: None,
             },
             parameter_locals: vec![],
             locals: vec![

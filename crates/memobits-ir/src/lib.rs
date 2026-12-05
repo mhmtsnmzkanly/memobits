@@ -47,6 +47,7 @@ pub struct CanonicalType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldDef {
     pub name: String,
+    pub public: bool,
     pub ty: Type,
 }
 
@@ -216,6 +217,10 @@ pub struct ParameterType {
 pub struct Signature {
     pub parameters: Vec<ParameterType>,
     pub result: Box<Type>,
+    /// Parameter whose borrowed String value may back a `(borrow string)?`
+    /// result. The callee copies the returned view descriptor into storage
+    /// owned by its caller before its frame is released.
+    pub borrowed_result_source: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +347,31 @@ pub enum InterpolationPart {
     /// A read-only String borrow, or an integer, `Bool` or `Char` value that
     /// is formatted as decimal digits, `true`/`false` or its UTF-8 bytes.
     Value(Operand),
+    /// A value padded to a minimum UTF-8 byte width with space or ASCII zero.
+    FormattedValue(Operand, InterpolationFormat),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterpolationAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterpolationFormat {
+    pub width: u16,
+    pub fill: u8,
+    pub alignment: InterpolationAlignment,
+    pub radix: InterpolationRadix,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterpolationRadix {
+    Decimal,
+    Binary,
+    Octal,
+    HexLower,
 }
 
 /// Initialisation of a freshly created array. Elements are never observably
@@ -781,12 +811,39 @@ impl Program {
                     "entry block cannot have parameters",
                 );
             }
+            if let Some(source) = function.signature.borrowed_result_source {
+                let source_is_borrowed_string = function
+                    .signature
+                    .parameters
+                    .get(source)
+                    .is_some_and(|parameter| {
+                        matches!(parameter.access, Access::Borrow | Access::Share)
+                            && parameter.ty == Type::String
+                    });
+                if !source_is_borrowed_string
+                    || !self.is_borrow_string_option(&function.signature.result)
+                {
+                    push(
+                        &mut errors,
+                        id,
+                        None,
+                        "borrowed result source must name a borrowed String parameter of a borrow Option result",
+                    );
+                }
+            } else if self.is_borrow_string_option(&function.signature.result) {
+                push(
+                    &mut errors,
+                    id,
+                    None,
+                    "borrow Option function results require a declared borrowed result source",
+                );
+            }
             if self.signature_contains_borrow_option(&function.signature) {
                 push(
                     &mut errors,
                     id,
                     None,
-                    "borrow Option is not supported in signatures",
+                    "borrow Option is not supported in signatures except for a declared borrowed String result",
                 );
             }
             for ty in function
@@ -874,18 +931,6 @@ impl Program {
                             id,
                             Some(block_id),
                             "List cannot be passed across a block edge",
-                        );
-                    }
-                    if function
-                        .values
-                        .get(value.0 as usize)
-                        .is_some_and(|ty| self.is_borrow_option(ty))
-                    {
-                        push(
-                            &mut errors,
-                            id,
-                            Some(block_id),
-                            "borrow Option cannot be passed across a block edge",
                         );
                     }
                     define_value(function, *value, &mut defined, &mut errors, id, block_id);
@@ -1006,6 +1051,16 @@ impl Program {
             .and_then(TypeDef::borrow_option_referent).is_some())
     }
 
+    fn is_borrow_string_option(&self, ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::Enum(id)
+                if self.types.get(id.0 as usize)
+                    .and_then(TypeDef::borrow_option_referent)
+                    .is_some_and(|referent| *referent == Type::String)
+        )
+    }
+
     fn contains_borrow_option(&self, ty: &Type) -> bool {
         match ty {
             Type::Array { element, .. } | Type::Reference { inner: element, .. } => {
@@ -1017,7 +1072,17 @@ impl Program {
     }
 
     fn signature_contains_borrow_option(&self, signature: &Signature) -> bool {
-        self.contains_borrow_option(&signature.result)
+        let borrowed_result = self.is_borrow_string_option(&signature.result);
+        let source_is_valid = signature
+            .borrowed_result_source
+            .and_then(|source| signature.parameters.get(source))
+            .is_some_and(|parameter| {
+                matches!(parameter.access, Access::Borrow | Access::Share)
+                    && parameter.ty == Type::String
+            });
+        (self.contains_borrow_option(&signature.result) && !(borrowed_result && source_is_valid))
+            || (borrowed_result != signature.borrowed_result_source.is_some())
+            || (signature.borrowed_result_source.is_some() && !source_is_valid)
             || signature
                 .parameters
                 .iter()
@@ -1872,8 +1937,10 @@ fn validate_instruction(
                 );
             }
             for part in parts {
-                let InterpolationPart::Value(source) = part else {
-                    continue;
+                let (source, format) = match part {
+                    InterpolationPart::Value(source) => (source, None),
+                    InterpolationPart::FormattedValue(source, format) => (source, Some(format)),
+                    InterpolationPart::Text(_) => continue,
                 };
                 let input = operand_type(program, function, source, errors, id, block);
                 let formattable = match &input {
@@ -1890,6 +1957,19 @@ fn validate_instruction(
                         id,
                         Some(block),
                         "string interpolation requires read-only String borrows or integer, float, bool and char values",
+                    );
+                }
+                if format.is_some_and(|format| {
+                    !(1..=1024).contains(&format.width) || !matches!(format.fill, b' ' | b'0')
+                }) || format.is_some_and(|format| {
+                    format.radix != InterpolationRadix::Decimal
+                        && !matches!(input, Some(Type::Primitive(kind)) if matches!(kind, Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64 | Primitive::U8 | Primitive::U16 | Primitive::U32 | Primitive::U64))
+                }) {
+                    push(
+                        errors,
+                        id,
+                        Some(block),
+                        "invalid interpolation width format",
                     );
                 }
             }
@@ -3340,8 +3420,12 @@ fn validate_instruction(
                 || value.mode != UseMode::Consume
                 || !matches!(value.source, Source::Local(_))
             {
-                push(errors, id, Some(block),
-                    "String field replacement requires a mutable local or shared struct parameter and a consumed String local");
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "String field replacement requires a mutable local or shared struct parameter and a consumed String local",
+                );
             }
         }
         InstructionKind::Store { reference, value } => {
@@ -3616,6 +3700,7 @@ fn validate_instruction(
                         let value_signature = Signature {
                             parameters: parameters[..declared].to_vec(),
                             result: lifted.signature.result.clone(),
+                            borrowed_result_source: None,
                         };
                         if out != Some(&Type::Function(value_signature)) {
                             push(
@@ -3702,6 +3787,7 @@ fn validate_instruction(
                     let value_signature = Signature {
                         parameters: parameters[..declared].to_vec(),
                         result: lifted.signature.result.clone(),
+                        borrowed_result_source: None,
                     };
                     if out != Some(&Type::Function(value_signature)) {
                         push(
@@ -3921,7 +4007,8 @@ fn validate_operand_escapes(
         if matches!(
             function.signature.result.as_ref(),
             Type::List(_) | Type::Box(_)
-        ) && matches!(&block.terminator.kind, TerminatorKind::Return(_))
+        ) && !is_host_import(function)
+            && matches!(&block.terminator.kind, TerminatorKind::Return(_))
             && list_return.is_none()
         {
             push(
@@ -3981,8 +4068,12 @@ fn validate_operand_escapes(
                 .output
                 .is_some_and(|value| heap_strings[id.0 as usize].approved_ok.contains(&value))
             {
-                push(errors, id, Some(BlockId(index as u32)),
-                    "UTF-8 String result must be returned directly or immediately matched with explicit Ok(value) and Err arms");
+                push(
+                    errors,
+                    id,
+                    Some(BlockId(index as u32)),
+                    "UTF-8 String result must be returned directly or immediately matched with explicit Ok(value) and Err arms",
+                );
             }
             if let InstructionKind::ClosureNew {
                 function: closure,
@@ -4005,8 +4096,12 @@ fn validate_operand_escapes(
                         })
                         .is_none()
                     {
-                        push(errors, id, block_id,
-                            "heap String replacement requires a direct share of a whole mutable caller local");
+                        push(
+                            errors,
+                            id,
+                            block_id,
+                            "heap String replacement requires a direct share of a whole mutable caller local",
+                        );
                     }
                 }
             }
@@ -4079,8 +4174,12 @@ fn validate_operand_escapes(
                             })
                             .is_none()
                         {
-                            push(errors, id, block_id,
-                                "heap String replacement requires a direct share of a whole mutable caller local");
+                            push(
+                                errors,
+                                id,
+                                block_id,
+                                "heap String replacement requires a direct share of a whole mutable caller local",
+                            );
                         }
                     }
                 }
@@ -4694,7 +4793,9 @@ fn validate_operand_escapes(
                 }
                 InstructionKind::InitInterpolatedString { parts, .. } => {
                     for part in parts {
-                        if let InterpolationPart::Value(source) = part {
+                        if let InterpolationPart::Value(source)
+                        | InterpolationPart::FormattedValue(source, _) = part
+                        {
                             report(block_id, source, false, false);
                         }
                     }
@@ -4947,7 +5048,9 @@ fn validate_terminator(
                 .map(|value| operand_type(program, function, value, errors, id, block));
             let expected = function.signature.result.as_ref();
             match actual {
-                None if expected != &Type::Primitive(Primitive::Unit) => {
+                None if expected != &Type::Primitive(Primitive::Unit)
+                    && !is_host_import(function) =>
+                {
                     push(errors, id, Some(block), "non-Unit return requires a value")
                 }
                 Some(Some(actual)) if &actual != expected => push(
@@ -4961,6 +5064,10 @@ fn validate_terminator(
         }
         TerminatorKind::Unreachable => {}
     }
+}
+
+fn is_host_import(function: &Function) -> bool {
+    function.path.module.len() == 2 && function.path.module[0] == HOST_IMPORT_MODULE
 }
 
 fn is_numeric(ty: &Type) -> bool {

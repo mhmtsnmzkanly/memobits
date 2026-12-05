@@ -20,7 +20,7 @@ use std::{
 };
 
 /// Projects with no `test fn` items: the host import needs a host profile.
-const WITHOUT_TESTS: &[&str] = &["host-capability"];
+const WITHOUT_TESTS: &[&str] = &["host-capability", "text-io"];
 
 /// Returns the first ```text fenced block after the `## Expected output`
 /// heading, or `None` when either part is missing.

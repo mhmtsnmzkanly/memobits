@@ -132,6 +132,7 @@ fn function(mutable: bool, extra_values: Vec<Type>, instructions: Vec<Instructio
             signature: Signature {
                 parameters: vec![],
                 result: Box::new(Type::Primitive(Primitive::Unit)),
+                borrowed_result_source: None,
             },
             parameter_locals: vec![],
             locals: vec![local("a"), local("b")],

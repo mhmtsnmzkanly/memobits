@@ -299,7 +299,49 @@ fn var_fn_types_in_every_position_and_calls_through_mutable_places() {
     // owner, and a temporary; `fn` converts to `var fn` and both lend to
     // `share fn` (a `fn` also to `borrow fn`).
     let source = include_str!("fixtures/h5b_function_ownership/var_fn_matrix.mb");
-    single(source, 4, 42, "var fn matrix");
+    single(source, 5, 42, "var fn matrix");
+}
+
+#[test]
+fn borrowing_match_keeps_var_fn_payload_read_only() {
+    rejects(
+        "type Step [ Run(var fn() -> i32), Skip ]\nfn call(step: borrow Step) -> i32 { match step { Run(f) => f(), Skip => 0 } }\nfn main() -> i32 { 0 }",
+        "TE004",
+        "mutable place",
+    );
+}
+
+#[test]
+fn share_fn_parameter_reassignment_requires_and_updates_a_mutable_cell() {
+    let source = r#"fn reader(value: i32) -> fn() -> i32 {
+    let captured := value;
+    fn() -> i32 => captured
+}
+fn main() -> i32 {
+    var current := reader(0);
+    let replace := replace_and_call;
+    var total := 0;
+    loop i in 0..100 { total += replace(current, reader(i)); }
+    total + current()
+}
+fn replace_and_call(f: share fn() -> i32, next: fn() -> i32) -> i32 {
+    f = next;
+    f()
+}"#;
+    verify(&make_fixture(source), 0, 5049, "share fn replacement");
+}
+
+#[test]
+fn share_fn_reassignment_rejects_an_immutable_function_owner() {
+    let source = r#"fn one() -> i32 { 1 }
+fn two() -> i32 { 2 }
+fn replace(f: share fn() -> i32, next: fn() -> i32) { f = next; }
+fn main() -> i32 { let current := one; replace(current, two); 0 }"#;
+    let stderr = failure(&make_fixture(source), source);
+    assert!(
+        stderr.contains("TE004"),
+        "expected immutable owner rejection:\n{stderr}"
+    );
 }
 
 /// Programs that must be rejected, with the code and a fragment of the message.

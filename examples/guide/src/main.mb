@@ -2,7 +2,10 @@
 // Result: Ok(i32(42)) and `mb test` runs the checks described below.
 // For a source declaration that calls a typed host import, see
 // ../topics/host-capability/README.md. It requires the CLI profile in project.toml;
-// the current source ABI supports only write_i32(i32) -> unit.
+// other supported source imports include Unicode scalar read_scalar() and
+// write_scalar(u32); see ../apps/text-io/README.md.
+// For a locally built binary package with a primitive function export, see
+// ../apps/binary-package/README.md. Its build step bundles the package Wasm.
 //
 // For an import-free scalar component, see ../topics/component/README.md:
 // `mb build --component` produces an application component for `mb exec`;

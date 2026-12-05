@@ -1,5 +1,5 @@
 //! Lower a successfully checked standalone primitive module to control-flow IR.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
@@ -8,7 +8,7 @@ use memobits_ir::{
     LocalKind, Operand, Primitive, Program, Source, StringSearchMode, Terminator, TerminatorKind,
     Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
 };
-use memobits_project::Project;
+use memobits_project::{HostValueType, Project};
 use memobits_resolve::Resolution;
 use memobits_syntax::{
     Block, Expr, ExprKind, FieldPattern, ItemKind, MatchArm, Module, Statement, StatementKind,
@@ -65,14 +65,14 @@ impl<'a> AnonymousFunctions<'a> {
 /// of a standalone definition (whose fact module is empty).
 fn program_types(
     structs: &[TypeFact],
-    package: &str,
+    package_of: impl Fn(&str) -> String,
     module_of: impl Fn(&str) -> Vec<String>,
 ) -> Vec<TypeDef> {
     structs
         .iter()
         .map(|definition| TypeDef {
             path: CanonicalType {
-                package: package.into(),
+                package: package_of(&definition.module),
                 module: if matches!(
                     definition.module.as_str(),
                     "\0tuple" | "\0record" | "\0anonymous-enum"
@@ -106,6 +106,7 @@ fn program_types(
                         .iter()
                         .map(|field| FieldDef {
                             name: field.name.clone(),
+                            public: field.public,
                             ty: field.ty.clone(),
                         })
                         .collect(),
@@ -230,7 +231,11 @@ pub fn lower_module(
     functions.extend(interpolations.take_functions());
     let program = Program {
         functions,
-        types: program_types(&facts.types, package, |_| module_path.to_vec()),
+        types: program_types(
+            &facts.types,
+            |_| package.to_owned(),
+            |_| module_path.to_vec(),
+        ),
     };
     if let Err(errors) = program.validate() {
         for failure in errors {
@@ -281,6 +286,12 @@ pub fn lower_resolved(
             else {
                 continue;
             };
+            if resolution
+                .binary_imports
+                .contains_key(&format!("{module_name}::{name}"))
+            {
+                continue;
+            }
             let root_module = project
                 .manifest
                 .package
@@ -290,24 +301,45 @@ pub fn lower_resolved(
                 .split("::")
                 .next()
                 .unwrap_or("");
-            let signature_matches = generic_parameters.is_empty()
-                && parameters.len() == 1
-                && !parameters[0].mutable
-                && parameters[0].access == memobits_syntax::Access::Owned
-                && parameters[0].ty.path.len() == 1
-                && parameters[0].ty.path[0] == "i32"
-                && parameters[0].ty.arguments.is_empty()
-                && result.is_none();
             let declared = project
                 .manifest
                 .host
                 .as_ref()
-                .is_some_and(|host| host.imports.iter().any(|import| import.name == *name));
-            if module_name != root_module || !signature_matches || !declared {
+                .and_then(|host| host.imports.iter().find(|import| import.name == *name));
+            let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
+                ty.path.as_slice()
+                    == [match expected {
+                        HostValueType::I32 => "i32",
+                        HostValueType::U32 => "u32",
+                        HostValueType::I64 => "i64",
+                        HostValueType::F32 => "f32",
+                        HostValueType::F64 => "f64",
+                        HostValueType::Unit => return false,
+                    }]
+                    && ty.arguments.is_empty()
+            };
+            let signature_matches = generic_parameters.is_empty()
+                && declared.is_some_and(|import| {
+                    import.params.len() == parameters.len()
+                        && parameters
+                            .iter()
+                            .zip(&import.params)
+                            .all(|(parameter, expected)| {
+                                !parameter.mutable
+                                    && parameter.access == memobits_syntax::Access::Owned
+                                    && type_matches(&parameter.ty, *expected)
+                            })
+                        && match (result, import.result) {
+                            (None, HostValueType::Unit) => true,
+                            (Some(result), expected) => type_matches(result, expected),
+                            _ => false,
+                        }
+                });
+            if module_name != root_module || !signature_matches || declared.is_none() {
                 return Err(vec![error(
                     item.span,
                     format!(
-                        "external function '{name}' must be declared in the application root as `extern fn write_i32(value: i32);` and match [host.imports]"
+                        "external function '{name}' must use a supported CLI console signature, be declared in the application root, and match [host.imports]"
                     ),
                 )]);
             }
@@ -356,7 +388,17 @@ pub fn lower_resolved(
             )]);
         };
         let module_name = &fact.source_module;
-        let module_path = module_name
+        let canonical_module = module_name
+            .strip_prefix(&format!(
+                "{}::",
+                resolution
+                    .module_namespaces
+                    .get(module_name)
+                    .map(String::as_str)
+                    .unwrap_or("")
+            ))
+            .unwrap_or(module_name);
+        let module_path = canonical_module
             .split("::")
             .map(str::to_owned)
             .collect::<Vec<_>>();
@@ -446,7 +488,22 @@ pub fn lower_resolved(
                 };
                 extension
             };
-        let (module_path, ir_name) = if external {
+        let binary_import = external
+            .then(|| {
+                resolution
+                    .binary_imports
+                    .get(&format!("{module_name}::{ir_name}"))
+            })
+            .flatten();
+        let (module_path, ir_name) = if let Some(import) = binary_import {
+            (
+                vec![
+                    memobits_ir::HOST_IMPORT_MODULE.to_owned(),
+                    import.module.clone(),
+                ],
+                import.name.clone(),
+            )
+        } else if external {
             let Some(import) = project
                 .manifest
                 .host
@@ -490,7 +547,7 @@ pub fn lower_resolved(
         };
         let function = Function {
             path: CanonicalFunction {
-                package: project.manifest.package.name.clone(),
+                package: resolution.package_for_module(module_name).to_owned(),
                 module: module_path,
                 name: ir_name,
             },
@@ -526,7 +583,7 @@ pub fn lower_resolved(
         };
         interpolations
             .borrow_mut()
-            .enter(&project.manifest.package.name, &function.path.module);
+            .enter(&function.path.package, &function.path.module);
         let mut builder = Builder::new(
             function,
             fact,
@@ -544,9 +601,23 @@ pub fn lower_resolved(
     functions.extend(interpolations.take_functions());
     let program = Program {
         functions,
-        types: program_types(&typed.types, &project.manifest.package.name, |module| {
-            module.split("::").map(str::to_owned).collect()
-        }),
+        types: program_types(
+            &typed.types,
+            |module| resolution.package_for_module(module).to_owned(),
+            |module| {
+                let namespace = resolution
+                    .module_namespaces
+                    .get(module)
+                    .map(String::as_str)
+                    .unwrap_or("");
+                module
+                    .strip_prefix(&format!("{namespace}::"))
+                    .unwrap_or(module)
+                    .split("::")
+                    .map(str::to_owned)
+                    .collect()
+            },
+        ),
     };
     if let Err(errors) = program.validate() {
         let fallback = program
@@ -622,7 +693,11 @@ fn irrefutable_pattern(pattern: &MatchPattern) -> bool {
         MatchPattern::Wildcard | MatchPattern::Bind(_) => true,
         // A tuple has one constructor: it tests nothing by itself.
         MatchPattern::Tuple(args) => args.iter().all(irrefutable_pattern),
-        MatchPattern::Variant { .. } | MatchPattern::Literal(_) => false,
+        MatchPattern::At(_, nested) => irrefutable_pattern(nested),
+        MatchPattern::Unbox(_, nested) => irrefutable_pattern(nested),
+        MatchPattern::Variant { .. } | MatchPattern::Literal(_) | MatchPattern::Range { .. } => {
+            false
+        }
         // Alternatives are expanded before lowering; kept for completeness.
         MatchPattern::Or(alternatives) => alternatives.iter().any(irrefutable_pattern),
     }
@@ -630,9 +705,50 @@ fn irrefutable_pattern(pattern: &MatchPattern) -> bool {
 /// A pattern that binds nothing and takes no part of the value: `_` or a
 /// literal (whose test has already passed at a leaf).
 fn ignores_value(pattern: &MatchPattern) -> bool {
-    matches!(pattern, MatchPattern::Wildcard | MatchPattern::Literal(_))
+    matches!(
+        pattern,
+        MatchPattern::Wildcard | MatchPattern::Literal(_) | MatchPattern::Range { .. }
+    )
 }
+
+fn integer_bounds(kind: Primitive) -> Option<(i128, i128)> {
+    Some(match kind {
+        Primitive::I8 => (i8::MIN as i128, i8::MAX as i128),
+        Primitive::I16 => (i16::MIN as i128, i16::MAX as i128),
+        Primitive::I32 => (i32::MIN as i128, i32::MAX as i128),
+        Primitive::I64 => (i64::MIN as i128, i64::MAX as i128),
+        Primitive::U8 => (0, u8::MAX as i128),
+        Primitive::U16 => (0, u16::MAX as i128),
+        Primitive::U32 => (0, u32::MAX as i128),
+        Primitive::U64 => (0, u64::MAX as i128),
+        _ => return None,
+    })
+}
+
+fn integer_pattern_interval(pattern: &MatchPattern, domain: (i128, i128)) -> Option<(i128, i128)> {
+    let range = match pattern {
+        MatchPattern::Wildcard | MatchPattern::Bind(_) => domain,
+        MatchPattern::Range { low, high } => (*low, *high),
+        MatchPattern::Literal(PatternLiteral::Integer(value)) => {
+            let value = value.parse().ok()?;
+            (value, value)
+        }
+        _ => return None,
+    };
+    let clipped = (range.0.max(domain.0), range.1.min(domain.1));
+    (clipped.0 <= clipped.1).then_some(clipped)
+}
+
 static MATCH_WILDCARD: MatchPattern = MatchPattern::Wildcard;
+/// Alias bindings do not affect pattern tests; the full pattern retains them
+/// for binding at the successful leaf.
+fn decision_pattern(pattern: &MatchPattern) -> &MatchPattern {
+    match pattern {
+        MatchPattern::At(_, nested) => decision_pattern(nested),
+        MatchPattern::Unbox(_, nested) => decision_pattern(nested),
+        other => other,
+    }
+}
 /// One row of the match pattern matrix: the arm and its remaining patterns,
 /// one per occurrence still to inspect.
 #[derive(Clone)]
@@ -697,6 +813,8 @@ struct Builder<'a> {
     explicit_asserts: HashSet<ExprId>,
     explicit_replaces: HashSet<ExprId>,
     explicit_swaps: HashSet<ExprId>,
+    self_field_extractions: HashSet<ExprId>,
+    consuming_self_fields: HashMap<String, LocalId>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
     match_unboxes: HashMap<ExprId, Type>,
@@ -923,6 +1041,8 @@ impl<'a> Builder<'a> {
             explicit_asserts: facts.explicit_asserts.iter().copied().collect(),
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
             explicit_swaps: facts.explicit_swaps.iter().copied().collect(),
+            self_field_extractions: facts.self_field_extractions.iter().copied().collect(),
+            consuming_self_fields: HashMap::new(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
             match_unboxes: facts.match_unboxes.iter().cloned().collect(),
@@ -1392,6 +1512,37 @@ impl<'a> Builder<'a> {
         let result = self.hidden_local("unboxed result", value_ty, span);
         self.initialize_local(result, consume(extracted), span);
         Some(consume(op(Source::Local(result), span)))
+    }
+
+    /// Consume an extracted Box local, moving out its only element and ending
+    /// the now-empty box allocation before the match continues.
+    fn take_box_local_value(
+        &mut self,
+        boxed: LocalId,
+        option_ty: Type,
+        value_ty: Type,
+        span: Span,
+    ) -> Option<Operand> {
+        let popped = self.emit(
+            span,
+            InstructionKind::ListPop { target: boxed },
+            Some(option_ty.clone()),
+        )?;
+        let option = self.hidden_local("unboxed value", option_ty, span);
+        self.bind_local(option, consume(popped), span);
+        let extracted = self.emit(
+            span,
+            InstructionKind::VariantExtract {
+                base: consume(op(Source::Local(option), span)),
+                variant: 0,
+                field: 0,
+            },
+            Some(value_ty.clone()),
+        )?;
+        if value_ty.is_scalar() {
+            return Some(extracted);
+        }
+        Some(consume(extracted))
     }
 
     fn is_string_owner_struct(&self, ty: &Type) -> bool {
@@ -2055,7 +2206,63 @@ impl<'a> Builder<'a> {
         )
     }
 
+    fn extract_consuming_self_fields(&mut self, span: Span) {
+        if self.self_field_extractions.is_empty() {
+            return;
+        }
+        let Some((&self_local, parameter)) =
+            self.function.parameter_locals.first().and_then(|local| {
+                self.function
+                    .signature
+                    .parameters
+                    .first()
+                    .map(|parameter| (local, parameter))
+            })
+        else {
+            return;
+        };
+        if parameter.access != Access::Owned
+            || self.function.locals[self_local.0 as usize].name != "self"
+        {
+            return;
+        }
+        let Type::Struct(type_id) = &self.function.locals[self_local.0 as usize].ty else {
+            return;
+        };
+        let Some(definition) = self.types.get(type_id.0 as usize) else {
+            return;
+        };
+        if definition.is_enum || definition.fields.is_empty() {
+            return;
+        }
+        let fields = definition.fields.clone();
+        for (index, field) in fields.iter().enumerate() {
+            let mut base = op(Source::Local(self_local), span);
+            base.mode = if index + 1 == fields.len() {
+                UseMode::Consume
+            } else {
+                UseMode::Read
+            };
+            let Some(extracted) = self.emit(
+                span,
+                InstructionKind::Extract {
+                    base,
+                    field: index as u32,
+                },
+                Some(field.ty.clone()),
+            ) else {
+                return;
+            };
+            let target = self.hidden_local("consuming self field", field.ty.clone(), span);
+            self.initialize_local(target, consume(extracted), span);
+            self.consuming_self_fields
+                .insert(field.name.clone(), target);
+        }
+        self.owned_locals.retain(|local| *local != self_local);
+    }
+
     fn lower_body(&mut self, body: &Block) {
+        self.extract_consuming_self_fields(body.span);
         let value = self.lower_block(body);
         let result = self.function.signature.result.as_ref().clone();
         let returned = if result == Type::Primitive(Primitive::Unit) {
@@ -3320,6 +3527,15 @@ impl<'a> Builder<'a> {
                     self.ty(expr),
                 )
             }
+            ExprKind::Field { base, name }
+                if matches!(&base.kind, ExprKind::Path(path) if path.as_slice() == ["self"])
+                    && self.consuming_self_fields.contains_key(name) =>
+            {
+                Some(op(
+                    Source::Local(self.consuming_self_fields[name]),
+                    expr.span,
+                ))
+            }
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
                 let (root, projections) = self.lower_place(expr)?;
                 let reference =
@@ -3985,6 +4201,15 @@ impl<'a> Builder<'a> {
         span: Span,
     ) -> Option<()> {
         let current = self.current.expect("match decision block");
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|mut row| {
+                row.patterns
+                    .iter_mut()
+                    .for_each(|pattern| *pattern = decision_pattern(pattern));
+                row
+            })
+            .collect();
         let Some(first) = rows.first() else {
             // Exhaustiveness is proven before lowering; no value reaches here.
             self.finish(current, TerminatorKind::Unreachable, Some(span));
@@ -4091,6 +4316,95 @@ impl<'a> Builder<'a> {
                 },
             );
             return self.decide_match(plan, rows, next, owner_in_scope, arms, span);
+        }
+        if let Type::Primitive(kind) = occurrence.ty {
+            if let Some(domain) = integer_bounds(kind) {
+                let has_integer_test = rows.iter().any(|row| {
+                    matches!(
+                        row.patterns[column],
+                        MatchPattern::Range { .. }
+                            | MatchPattern::Literal(PatternLiteral::Integer(_))
+                    )
+                });
+                if has_integer_test {
+                    let mut boundaries = BTreeSet::from([domain.0, domain.1 + 1]);
+                    for row in &rows {
+                        if let Some((low, high)) =
+                            integer_pattern_interval(row.patterns[column], domain)
+                        {
+                            boundaries.insert(low);
+                            boundaries.insert(high + 1);
+                        }
+                    }
+                    let points: Vec<_> = boundaries.into_iter().collect();
+                    let segments: Vec<_> = points
+                        .windows(2)
+                        .map(|pair| (pair[0], pair[1] - 1))
+                        .filter(|(low, high)| low <= high)
+                        .collect();
+                    let value = self.load_element(reference(), span)?;
+                    let mut dispatch = current;
+                    for (index, segment) in segments.iter().copied().enumerate() {
+                        self.current = Some(dispatch);
+                        let matched = self.new_block();
+                        if index + 1 < segments.len() {
+                            // Segments are adjacent. Each failure edge already
+                            // proves the value exceeds the previous segment,
+                            // so an upper-bound test selects this segment.
+                            let bound = self.constant(
+                                span,
+                                Constant::Integer(segment.1.to_string()),
+                                occurrence.ty.clone(),
+                            )?;
+                            let condition = self.emit(
+                                span,
+                                InstructionKind::Binary {
+                                    op: BinaryOp::LessEqual,
+                                    left: read(value),
+                                    right: read(bound),
+                                },
+                                Some(Type::Primitive(Primitive::Bool)),
+                            )?;
+                            let failed = self.new_block();
+                            let edge = |target| Edge {
+                                target,
+                                arguments: Vec::new(),
+                            };
+                            self.finish(
+                                dispatch,
+                                TerminatorKind::Branch {
+                                    condition: read(condition),
+                                    then_edge: edge(matched),
+                                    else_edge: edge(failed),
+                                },
+                                Some(span),
+                            );
+                            dispatch = failed;
+                        } else {
+                            self.goto(matched, Vec::new(), span);
+                        }
+                        let passing = rows
+                            .iter()
+                            .filter_map(|row| {
+                                let (low, high) =
+                                    integer_pattern_interval(row.patterns[column], domain)?;
+                                (low <= segment.0 && high >= segment.1)
+                                    .then(|| row.replacing(column, Vec::new()))
+                            })
+                            .collect();
+                        self.current = Some(matched);
+                        self.decide_match(
+                            plan,
+                            passing,
+                            rest_occurrences.clone(),
+                            owner_in_scope,
+                            arms,
+                            span,
+                        )?;
+                    }
+                    return Some(());
+                }
+            }
         }
         match &occurrence.ty {
             Type::Enum(enum_id) => {
@@ -4339,6 +4653,7 @@ impl<'a> Builder<'a> {
             PatternLiteral::Integer(value) => {
                 (Constant::Integer(value.clone()), occurrence.ty.clone())
             }
+            PatternLiteral::Float(value) => (Constant::Float(value.clone()), occurrence.ty.clone()),
             PatternLiteral::Bool(value) => (Constant::Bool(*value), bool_ty.clone()),
             PatternLiteral::Char(value) => (
                 Constant::Integer((*value as u32).to_string()),
@@ -4443,7 +4758,7 @@ impl<'a> Builder<'a> {
         span: Span,
     ) -> Option<()> {
         match pattern {
-            MatchPattern::Wildcard | MatchPattern::Literal(_) => {}
+            MatchPattern::Wildcard | MatchPattern::Literal(_) | MatchPattern::Range { .. } => {}
             MatchPattern::Or(_) => unreachable!("alternatives are expanded before lowering"),
             MatchPattern::Bind(local) => {
                 let local = local.expect("lowered match binding");
@@ -4467,6 +4782,22 @@ impl<'a> Builder<'a> {
                     },
                     None,
                 );
+            }
+            MatchPattern::At(local, nested) => {
+                self.bind_in_place(&MatchPattern::Bind(*local), reference.clone(), ty, span)?;
+                self.bind_in_place(nested, reference, ty, span)?;
+            }
+            MatchPattern::Unbox(_, nested) => {
+                let Type::Box(inner) = ty else {
+                    unreachable!("checked in-place Box pattern")
+                };
+                let zero = self.constant(
+                    span,
+                    Constant::Integer("0".into()),
+                    Type::Primitive(Primitive::U32),
+                )?;
+                let child = self.element_addr(reference, zero, Access::Borrow, span)?;
+                self.bind_in_place(nested, child, inner, span)?;
             }
             MatchPattern::Variant { .. } | MatchPattern::Tuple(_) if matches!(ty, Type::Box(_)) => {
                 // A pattern on a box binds inside the value it holds.
@@ -4533,7 +4864,7 @@ impl<'a> Builder<'a> {
         let types = self.types;
         match pattern {
             MatchPattern::Or(_) => unreachable!("alternatives are expanded before lowering"),
-            MatchPattern::Wildcard | MatchPattern::Literal(_) => {
+            MatchPattern::Wildcard | MatchPattern::Literal(_) | MatchPattern::Range { .. } => {
                 if in_scope {
                     self.release_owned(cell, ty, span);
                 }
@@ -4542,11 +4873,74 @@ impl<'a> Builder<'a> {
                 let local = local.expect("lowered match binding");
                 self.bind_local(local, consume(op(Source::Local(cell), span)), span);
             }
+            MatchPattern::At(local, nested) => {
+                let local = local.expect("lowered `@` match binding");
+                self.emit(
+                    span,
+                    InstructionKind::Assign {
+                        target: local,
+                        value: read(op(Source::Local(cell), span)),
+                        initialize: true,
+                    },
+                    None,
+                );
+                self.move_out_of(nested, cell, ty, in_scope, span)?;
+            }
+            MatchPattern::Unbox(option, nested) => {
+                let Type::Box(inner) = ty else {
+                    unreachable!("checked consuming Box pattern")
+                };
+                let scope_start = self.owned_locals.len();
+                let value =
+                    self.take_box_local_value(cell, option.clone(), inner.as_ref().clone(), span)?;
+                let payload =
+                    self.hidden_local("unboxed match payload", inner.as_ref().clone(), span);
+                self.initialize_local(payload, consume(value), span);
+                self.move_out_of(nested, payload, inner, true, span)?;
+                self.emit(span, InstructionKind::EndListLocal { local: cell }, None);
+                self.owned_locals.retain(|local| *local != payload);
+                self.end_owned_locals(scope_start, span);
+                self.owned_locals.truncate(scope_start);
+            }
             MatchPattern::Variant { variant, args } => {
                 let Type::Enum(id) = ty else {
                     unreachable!("checked variant pattern")
                 };
                 let payload = &types[id.0 as usize].variants[*variant as usize].payload;
+                // If every owned field is ignored, keep those fields in the
+                // parent until its type-directed release. This lets recursive
+                // Box payloads use the iterative release walk directly.
+                let recursive_box_payload = payload.iter().any(|field| {
+                    matches!(field, Type::Box(inner) if matches!(inner.as_ref(), Type::Enum(child) if child == id))
+                });
+                if recursive_box_payload
+                    && in_scope
+                    && args.iter().enumerate().all(|(field, arg)| {
+                        !self.owns_storage(&payload[field]) || ignores_value(arg)
+                    })
+                {
+                    let mut children = Vec::new();
+                    for (field, arg) in args.iter().enumerate() {
+                        if ignores_value(arg) || self.owns_storage(&payload[field]) {
+                            continue;
+                        }
+                        let extracted = self.emit(
+                            span,
+                            InstructionKind::VariantExtract {
+                                base: read(op(Source::Local(cell), span)),
+                                variant: *variant,
+                                field: field as u32,
+                            },
+                            Some(payload[field].clone()),
+                        )?;
+                        self.bind_extracted(arg, extracted, &payload[field], span, &mut children);
+                    }
+                    self.release_owned(cell, ty, span);
+                    for (arg, child, child_ty) in children {
+                        self.move_out_of(arg, child, &child_ty, true, span)?;
+                    }
+                    return Some(());
+                }
                 // Unbound owned payloads are extracted too: a consuming
                 // extraction clears the whole cell, so each must be released
                 // through its own local.

@@ -151,7 +151,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
         let message = err(f.run(&["run"]), code);
         assert!(message.contains(text), "{source}: {message}");
     }
-    // Library exports with struct signatures are rejected too.
+    // Owned public nominal records have a package ABI and carry layout metadata.
     f.write(
         "project.toml",
         "[package]\nname='structs'\nentry='app::main'\n[export]\nf='app::f'\n",
@@ -160,7 +160,15 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
         "src/app.mb",
         include_str!("../fixtures/cli/structs/exported_parameter_rejected.mb"),
     );
-    err(f.run(&["build", "--lib"]), "LE900");
+    let build = f.run(&["build", "--lib", "--output", "records.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = std::fs::read(f.0.join("records.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm).unwrap();
+    assert_eq!(
+        interface.format_version,
+        memobits_package_abi::FORMAT_VERSION
+    );
+    assert_eq!(interface.types[0].name, "P");
 }
 
 #[test]

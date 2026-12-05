@@ -261,7 +261,7 @@ fn whole_ancestor_share_stores_keep_the_leaf_identity_and_fields() {
     assert!(source.status.success(), "{source:?}");
     assert_eq!(
         source.stdout,
-        b"Result: Err(outcomes::errors::Leaf, code=17)\n"
+        b"Result: Err(outcomes::errors::Leaf, code=17, stage=u8(3), line=u16(500))\n"
     );
     let build = f.run(&["build", "--output", "entry.wasm"]);
     assert!(build.status.success(), "{build:?}");
@@ -340,6 +340,12 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
             "../fixtures/cli/remaining/outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums/case_01.mb"
         ),
     );
-    let message = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(message.contains("cannot return enums"), "{message}");
+    let package = f.run(&["build", "--lib", "--output", "lookalike.wasm"]);
+    assert!(package.status.success(), "{package:?}");
+    let bytes = fs::read(f.0.join("lookalike.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert!(interface
+        .enums
+        .iter()
+        .any(|enumeration| enumeration.name == "Lookalike"));
 }

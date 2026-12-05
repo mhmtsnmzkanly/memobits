@@ -385,12 +385,6 @@ fn reassignment_rejects_loans_types_immutable_targets_and_lent_functions() {
             "BE001",
             "unavailable after a move",
         ),
-        // A `share fn` parameter lends the caller's function value.
-        (
-            "fn bad(f: share fn(u32) -> u32) -> u32 { f = fn(x: u32) => x; 0 }\nfn main() -> u32 { 0 }",
-            "TE018",
-            "cannot be reassigned as a whole yet",
-        ),
     ] {
         rejects(&f, &format!("{prelude}{body}\n"), code, text);
     }
@@ -480,16 +474,6 @@ fn methods_take_their_own_type_and_const_parameters() {
             "TE002",
             "expected bool",
         ),
-        (
-            "interface I { fn m<T>(borrow self, x: T) -> u32; }\nfn main() -> u32 { 0 }",
-            "SE002",
-            "expected '('",
-        ),
-        (
-            "type W { v: u32 } extend W of Weigh { fn weigh<T>(borrow self) -> u32 { 1 } }\nfn main() -> u32 { 0 }",
-            "SE002",
-            "expected '('",
-        ),
     ] {
         rejects(&f, &format!("{prelude}{body}\n"), code, text);
     }
@@ -536,4 +520,45 @@ fn type_declarations_check_where_bounds_at_each_instantiation() {
     ] {
         rejects(&f, &format!("{prelude}{body}\n"), code, text);
     }
+}
+
+#[test]
+fn consuming_self_can_move_an_owner_field_and_releases_the_rest() {
+    let f = Fixture::new("memobits-f4");
+    let text = "x".repeat(1024);
+    let source = format!(
+        "type Parts {{ text: string, discarded: string, code: u32 }}\n\
+         extend Parts {{ fn into_text(self) -> string {{ self.text }} }}\n\
+         fn big() -> string {{ let s := \"{text}\".concat(\"\"); s }}\n\
+         fn main() -> u32 {{ var total: u32 = 0; loop _ in 0..4096 {{\n\
+             let parts := Parts {{ text: big(), discarded: big(), code: 1 }};\n\
+             total = total + parts.into_text().len();\n\
+         }} total }}\n"
+    );
+    project(&f, "f4-consuming-self", &source);
+    run_source_and_wasm(
+        &f,
+        "f4-consuming-self.wasm",
+        b"Result: u32(4194304)\n",
+        b"Result: i32(4194304)\n",
+    );
+
+    let wasm_path = f.0.join("f4-consuming-self.wasm");
+    let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
+    fs::write(&wasm_path, capped).unwrap();
+    assert_capped_memory(&wasm_path, initial, maximum);
+    let wasm = f.run(&["run", "f4-consuming-self.wasm"]);
+    assert!(
+        wasm.status.success(),
+        "capped-memory Wasm failed: {}",
+        String::from_utf8_lossy(&wasm.stderr)
+    );
+    assert_eq!(wasm.stdout, b"Result: i32(4194304)\n");
+
+    rejects(
+        &f,
+        "type Parts { text: string }\nextend Parts { fn read(borrow self) -> string { self.text } }\nfn main() -> u32 { let p := Parts { text: \"owned\" }; p.read().len() }\n",
+        "TE022",
+        "partial moves are deferred",
+    );
 }

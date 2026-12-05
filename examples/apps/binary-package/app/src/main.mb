@@ -1,0 +1,39 @@
+use codec::{echo, prefix, has_prefix, roundtrip, Point};
+
+fn run() -> i32 {
+    let first: string = echo("Aé🙂");
+    let second: string = echo("β");
+    let empty: string = echo("");
+    let moved: string = echo("A".concat("é"));
+    let prefix_source: string = "Aé🙂";
+    var valid_prefix_calls := 0;
+    loop _ in 0..100 {
+        match prefix(prefix_source.borrow(), 3) {
+            Some(value) => {
+                if value.len() == 3 && value.starts_with("Aé") {
+                    valid_prefix_calls += 1;
+                }
+            },
+            None => {},
+        }
+    }
+    let invalid_prefix = match prefix(prefix_source.borrow(), 2) {
+        Some(_) => false,
+        None => true,
+    };
+    let point: Point = roundtrip(Point { x: 40, label: "from binary" });
+    if first.starts_with("Aé🙂")
+        && second.starts_with("β")
+        && empty.starts_with("")
+        && moved.starts_with("Aé")
+        && valid_prefix_calls == 100
+        && invalid_prefix
+        && has_prefix("é🙂")
+        && point.x == 40
+        && point.label.starts_with("from binary")
+    {
+        42
+    } else {
+        0
+    }
+}

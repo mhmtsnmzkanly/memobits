@@ -211,8 +211,12 @@ fn transfer_instruction(
         }
         InstructionKind::InitInterpolatedString { target, parts } => {
             for part in parts {
-                if let memobits_ir::InterpolationPart::Value(source) = part {
-                    transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+                match part {
+                    memobits_ir::InterpolationPart::Value(source)
+                    | memobits_ir::InterpolationPart::FormattedValue(source, _) => {
+                        transfer_operand(source, state, diagnostics.as_deref_mut(), function);
+                    }
+                    memobits_ir::InterpolationPart::Text(_) => {}
                 }
             }
             state[target.0 as usize] = Availability::Available;

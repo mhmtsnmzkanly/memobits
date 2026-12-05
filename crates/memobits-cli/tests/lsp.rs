@@ -1,0 +1,480 @@
+#[allow(dead_code)]
+mod common;
+
+use common::Fixture;
+use serde_json::{json, Value};
+
+fn frame(value: Value, output: &mut Vec<u8>) {
+    let body = serde_json::to_vec(&value).unwrap();
+    output.extend_from_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+    output.extend_from_slice(&body);
+}
+
+fn packets(mut bytes: &[u8]) -> Vec<Value> {
+    let mut values = Vec::new();
+    while !bytes.is_empty() {
+        let separator = bytes
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let headers = std::str::from_utf8(&bytes[..separator]).unwrap();
+        let length = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Length:"))
+            .unwrap()
+            .trim()
+            .parse::<usize>()
+            .unwrap();
+        let start = separator + 4;
+        let end = start + length;
+        values.push(serde_json::from_slice(&bytes[start..end]).unwrap());
+        bytes = &bytes[end..];
+    }
+    values
+}
+
+#[test]
+fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
+    let fixture = Fixture::new("memobits-lsp");
+    let help = fixture.run(&["lsp", "--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout)
+        .contains("Start the Language Server Protocol over stdio"));
+    fixture.write(
+        "project.toml",
+        "[package]\nname='lsp-demo'\nentry='main::main'\n\
+         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::answer']\n",
+    );
+    fixture.write(
+        "geometry/project.toml",
+        "[package]\nname='geometry'\nentry='api::answer'\n\
+         [export]\nanswer='api::answer'\n",
+    );
+    fixture.write("geometry/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
+    let module_only_source = "use geometry;\nfn call() -> i32 { geometry::answer() }\n";
+    fixture.write("src/module_only.mb", module_only_source);
+    fixture.write("src/lib.mb", "pub fn answer() -> i32 { true }\n");
+    fixture.write("src/other.mb", "pub fn answer() -> i32 { 7 }\n");
+    fixture.write(
+        "src/scope.mb",
+        "use lib::answer;\nfn scoped(input: i32) -> i32 {\n    let local := input;\n    local\n}\nfn shadow(input: i32) -> i32 {\n    let answer := input;\n    answer\n}\n",
+    );
+    let source = "use lib::answer;\nuse newmod::future;\
+        \nuse geometry::{answer as geom_answer};\nfn main() -> i32 { answer() + future() }\n";
+    fixture.write("src/main.mb", source);
+    let uri = format!("file://{}", fixture.0.join("src/main.mb").display());
+    let lib_uri = format!("file://{}", fixture.0.join("src/lib.mb").display());
+    let new_uri = format!("file://{}", fixture.0.join("src/newmod.mb").display());
+    let geometry_uri = format!("file://{}", fixture.0.join("geometry/src/api.mb").display());
+    let module_only_uri = format!("file://{}", fixture.0.join("src/module_only.mb").display());
+    let scope_uri = format!("file://{}", fixture.0.join("src/scope.mb").display());
+    let mut input = Vec::new();
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": format!("file://{}", fixture.0.display()) }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": uri, "languageId": "memobits", "version": 1, "text": source } }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": new_uri, "languageId": "memobits", "version": 1, "text": "pub fn future() -> i32 { true }\n" } }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": lib_uri, "version": 2 },
+                "contentChanges": [{ "text": "pub fn answer() -> i32 { 42 }\n" }]
+            }
+        }),
+        &mut input,
+    );
+    let usage_character = source.lines().nth(3).unwrap().find("answer()").unwrap() + 1;
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/definition",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 3, "character": usage_character } }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "textDocument/completion",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 1, "character": 0 } }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": scope_uri },
+                "position": { "line": 3, "character": 6 }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": scope_uri },
+                "position": { "line": 2, "character": 18 }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": scope_uri },
+                "position": { "line": 3, "character": 6 }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": scope_uri },
+                "position": { "line": 7, "character": 6 }
+            }
+        }),
+        &mut input,
+    );
+    let alias_position = source.lines().nth(2).unwrap().find("geom_answer").unwrap() + 2;
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": 2, "character": alias_position }
+            }
+        }),
+        &mut input,
+    );
+    let qualified_position = module_only_source
+        .lines()
+        .nth(1)
+        .unwrap()
+        .find("answer")
+        .unwrap()
+        + 1;
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": module_only_uri },
+                "position": { "line": 1, "character": qualified_position }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": module_only_uri },
+                "position": { "line": 1, "character": qualified_position }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": "fn main( {\n" }]
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 3 },
+                "contentChanges": [{ "text": "use lib::answer;\nuse newmod::future;\nfn main() -> i32 { /* 🐸 */ true }\n" }]
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 4 },
+                "contentChanges": [{
+                    "range": {
+                        "start": { "line": 2, "character": 28 },
+                        "end": { "line": 2, "character": 32 }
+                    },
+                    "text": "future()"
+                }]
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": null }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+        &mut input,
+    );
+
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let packets = packets(&output.stdout);
+    let initialize = packets.iter().find(|packet| packet["id"] == 1).unwrap();
+    assert_eq!(
+        initialize["result"]["capabilities"]["textDocumentSync"]["change"],
+        2
+    );
+    assert_eq!(
+        initialize["result"]["capabilities"]["definitionProvider"],
+        true
+    );
+    let definition = packets
+        .iter()
+        .find(|packet| packet["id"] == 2)
+        .unwrap_or_else(|| panic!("missing definition response: {packets:#?}"));
+    assert_eq!(definition["result"]["uri"], lib_uri, "{packets:#?}");
+    let local_definition = packets.iter().find(|packet| packet["id"] == 5).unwrap();
+    assert_eq!(local_definition["result"]["uri"], scope_uri);
+    assert_eq!(local_definition["result"]["range"]["start"]["line"], 2);
+    assert_eq!(local_definition["result"]["range"]["start"]["character"], 8);
+    let parameter_definition = packets.iter().find(|packet| packet["id"] == 6).unwrap();
+    assert_eq!(parameter_definition["result"]["uri"], scope_uri);
+    assert_eq!(parameter_definition["result"]["range"]["start"]["line"], 1);
+    assert_eq!(
+        parameter_definition["result"]["range"]["start"]["character"],
+        10
+    );
+    let scope_completion = packets.iter().find(|packet| packet["id"] == 7).unwrap();
+    let completion_labels = scope_completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect::<Vec<_>>();
+    assert!(completion_labels.contains(&"input"));
+    assert!(completion_labels.contains(&"local"));
+    let shadowed_definition = packets.iter().find(|packet| packet["id"] == 8).unwrap();
+    assert_eq!(shadowed_definition["result"]["uri"], scope_uri);
+    assert_eq!(shadowed_definition["result"]["range"]["start"]["line"], 6);
+    let package_definition = packets.iter().find(|packet| packet["id"] == 9).unwrap();
+    assert_eq!(package_definition["result"]["uri"], geometry_uri);
+    let module_definition = packets.iter().find(|packet| packet["id"] == 10).unwrap();
+    assert_eq!(module_definition["result"]["uri"], geometry_uri);
+    let module_completion = packets.iter().find(|packet| packet["id"] == 11).unwrap();
+    assert!(module_completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "answer"));
+    let completion = packets.iter().find(|packet| packet["id"] == 3).unwrap();
+    assert!(completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "answer"));
+    assert!(completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "geom_answer"));
+    let diagnostics = packets
+        .iter()
+        .filter(|packet| packet["method"] == "textDocument/publishDiagnostics")
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics.iter().any(|packet| {
+            packet["params"]["uri"] == uri
+                && packet["params"]["version"] == 2
+                && packet["params"]["diagnostics"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+        }),
+        "{diagnostics:#?}"
+    );
+    assert!(diagnostics.iter().any(|packet| {
+        packet["params"]["uri"] == lib_uri
+            && packet["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|items| {
+                    items.iter().any(|diagnostic| {
+                        diagnostic["code"]
+                            .as_str()
+                            .is_some_and(|code| code.starts_with("TE"))
+                    })
+                })
+    }));
+    assert!(
+        diagnostics.iter().any(|packet| {
+            packet["params"]["uri"] == uri
+                && packet["params"]["version"] == 3
+                && packet["params"]["diagnostics"]
+                    .as_array()
+                    .is_some_and(|items| {
+                        items.iter().any(|diagnostic| {
+                            diagnostic["code"]
+                                .as_str()
+                                .is_some_and(|code| code.starts_with("TE"))
+                        })
+                    })
+        }),
+        "{diagnostics:#?}"
+    );
+    let latest_main_diagnostics = diagnostics
+        .iter()
+        .rev()
+        .find(|packet| packet["params"]["uri"] == uri)
+        .unwrap();
+    assert_eq!(latest_main_diagnostics["params"]["version"], 4);
+    assert!(latest_main_diagnostics["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        packets.iter().find(|packet| packet["id"] == 4).unwrap()["result"],
+        Value::Null
+    );
+}
+
+#[test]
+fn lsp_workspace_folder_replacement_reloads_workspace_documents() {
+    let fixture = Fixture::new("memobits-lsp-folders");
+    fixture.write(
+        "first/project.toml",
+        "[package]\nname='first'\nentry='main::first'\n",
+    );
+    fixture.write("first/src/main.mb", "fn first() -> i32 { 1 }\n");
+    fixture.write(
+        "second/project.toml",
+        "[package]\nname='second'\nentry='main::second'\n",
+    );
+    fixture.write("second/src/main.mb", "fn second() -> i32 { 2 }\n");
+    let first_root = format!("file://{}", fixture.0.join("first").display());
+    let second_root = format!("file://{}", fixture.0.join("second").display());
+    let first_uri = format!("{first_root}/src/main.mb");
+    let second_uri = format!("{second_root}/src/main.mb");
+    let mut input = Vec::new();
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": first_root }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeWorkspaceFolders",
+            "params": {
+                "event": {
+                    "added": [{ "uri": second_root, "name": "second" }],
+                    "removed": [{ "uri": first_root, "name": "first" }]
+                }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/completion",
+            "params": {
+                "textDocument": { "uri": second_uri },
+                "position": { "line": 0, "character": 6 }
+            }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+        &mut input,
+    );
+
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let packets = packets(&output.stdout);
+    assert!(packets.iter().any(|packet| {
+        packet["method"] == "textDocument/publishDiagnostics"
+            && packet["params"]["uri"] == first_uri
+            && packet["params"]["diagnostics"] == json!([])
+    }));
+    assert!(packets.iter().any(|packet| {
+        packet["method"] == "textDocument/publishDiagnostics"
+            && packet["params"]["uri"] == second_uri
+    }));
+    let completion = packets.iter().find(|packet| packet["id"] == 2).unwrap();
+    assert!(completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "second"));
+    assert!(!completion["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["label"] == "first"));
+}

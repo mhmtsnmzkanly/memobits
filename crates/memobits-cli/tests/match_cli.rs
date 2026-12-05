@@ -229,19 +229,16 @@ fn borrowed_and_place_scrutinees_match_in_place() {
 }
 
 #[test]
-fn unsupported_pattern_forms_are_syntax_errors_with_hints() {
+fn float_patterns_reject_non_float_scrutinees() {
     let f = make_fixture();
-    for (pattern, hint) in [
-        ("1.5 => 0,", "floating-point literals"),
-        ("Shape::Circle(1.0) => 0,", "floating-point literals"),
-        ("Shape::Circle { r } => 0,", "struct patterns"),
-    ] {
-        let text = f.error(
-            &format!("{SHAPE}fn main() -> i32 {{ match Shape::Empty {{ {pattern} _ => 1 }} }}"),
-            "SE002",
-        );
-        assert!(text.contains(hint), "{text}");
-    }
+    let text = f.error(
+        &format!("{SHAPE}fn main() -> i32 {{ match Shape::Empty {{ 1.5 => 0, _ => 1 }} }}"),
+        "TE030",
+    );
+    assert!(
+        text.contains("cannot match a value of type 'Shape'"),
+        "{text}"
+    );
 }
 
 #[test]

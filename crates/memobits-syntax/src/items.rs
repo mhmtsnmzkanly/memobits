@@ -68,6 +68,11 @@ impl Parser {
             } else {
                 None
             };
+            let return_source = if self.eat("from") {
+                Some(self.name()?)
+            } else {
+                None
+            };
             if let (true, Some(result)) = (test, &result) {
                 if result.path != ["Unit"] || !result.arguments.is_empty() {
                     self.diagnostics.push(super::diagnostic(
@@ -101,6 +106,7 @@ impl Parser {
                 bounds,
                 parameters,
                 result,
+                return_source,
                 body,
             }
         } else if self.eat("const") {
@@ -273,7 +279,7 @@ impl Parser {
             }
         } else if self.eat("interface") {
             let name = self.name()?;
-            let (associated_type_items, methods) = self.interface_methods(false, false)?;
+            let (associated_type_items, methods) = self.interface_methods(false, true)?;
             let associated_types = associated_type_items
                 .into_iter()
                 .map(|binding| binding.name)
@@ -288,7 +294,7 @@ impl Parser {
             let target = self.ty()?;
             if self.eat("of") {
                 let interface = self.ty()?;
-                let (associated_types, methods) = self.interface_methods(true, false)?;
+                let (associated_types, methods) = self.interface_methods(true, true)?;
                 ItemKind::Extension {
                     public,
                     target,
@@ -352,7 +358,7 @@ impl Parser {
         let mut bounds = Vec::new();
         loop {
             let start = self.current().span.start;
-            let parameter = self.name()?;
+            let parameter = self.path()?.join("::");
             self.expect(":")?;
             // `T: A + B` is one bound per interface on the same parameter.
             loop {
@@ -404,7 +410,7 @@ impl Parser {
             let public = self.eat("pub");
             self.expect("fn")?;
             let name = self.name()?;
-            // Only inherent methods take their own type and const parameters.
+            // Methods may declare their own type/const parameters and bounds.
             let generic_parameters = if generics {
                 self.generic_parameters()?
             } else {

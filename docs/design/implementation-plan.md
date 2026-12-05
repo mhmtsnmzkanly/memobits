@@ -66,7 +66,7 @@ its crate exists. The Current status section reflects the snapshot above.
 
 ## Current status
 
-### Current implementation status (2026-11-28)
+### Current implementation status (2026-12-05)
 
 The following is the current milestone summary. Detailed historical design
 checkpoints remain in the topic documents linked below; the
@@ -86,20 +86,26 @@ checkpoints remain in the topic documents linked below; the
 - **Language extensions.** Interface selection, generic functions and types,
   bounded const parameters, associated `Rhs`/`Output`, user-defined operators,
   range loops, patterns, `const`, `Self`, and the stage 4 closure/Box work ship.
-  Specialization is capped at 256. Explicit call-site type arguments, generic
-  methods in interface declarations, and some nested associated projections
-  remain open.
+  Specialization is capped at 256. Explicit type/const arguments work on
+  generic free functions, inherent methods, and interface methods, including
+  method-level bounds and explicit call-site arguments. Nested associated
+  projections name each interface and resolve through visible concrete
+  associated types; projections through abstract associated-type bounds remain
+  open.
 - **Text and allocation.** The source spelling is lowercase `string`; `char`
   traversal, checked UTF-8 operations, and the guest size-class allocator ship.
   `Bytes` is removed; use `array<u8, N>`. Owner transport still has the
   specific restrictions recorded in the roadmap.
-- **Tooling and outside-world boundary.** `mb fmt` is shipped (Stage 5 step 1).
-  Wasmtime execution parity and the first Component Model slices are shipped;
-  the application entry `(i32?)?` maps to WIT `option<option<s32>>`. Library
-  option/outcome exports, other nested and aggregate mappings, and broader host
-  integration remain open. Packages and LSP follow in Stage 5. The current host
-  capability is the single bounded CLI `write_i32` Wasm import; a stable ABI is
-  deferred. See the [roadmap](../roadmap.md) for verification and current limits.
+- **Tooling and outside-world boundary.** `mb fmt` and the first `mb lsp` slice
+  are shipped. Wasmtime execution parity, the implemented Component Model
+  scalar/string/aggregate/outcome slices, local source and binary package
+  linking, and hash-checked external binary sidecars are shipped within their
+  documented bounds. LSP semantic diagnostics use in-memory open buffers;
+  definition and completion are name-based. Broader host integration and a stable cross-language ABI remain deferred or
+  open. External source package artifacts are compiled bottom-up with local
+  sidecar flattening. The bounded CLI console profile
+  supports integer output and Unicode scalar input/output. See the
+  [roadmap](../roadmap.md) for verification and current limits.
 
 The roadmap records the verification counts and exact next steps. Topic documents
 such as [struct implementation](struct-implementation.md), [enum implementation](enum-implementation.md), [Box](box.md), [Wasm backend](wasm-backend.md), and [formatting](formatting.md) provide lower-level implementation detail.
@@ -119,7 +125,7 @@ Owned `T?`, `T ! E`, and `T ?! E` use the enum pipeline
 for construction, internal calls, and `match`. The compiler-known `Error`
 root has a public `code: u32` field. Derived error types inherit fields in
 ancestor-first order and carry a hidden concrete type tag. Zero-argument
-  application entries can return primitive `T?`, exactly `(i32?)?`, `T ! E`
+  application entries can return primitive `T?`, scalar options through eight levels, `T ! E`
   or `T ?! E` with primitive success payloads. The runtime reports the same
   result in source and artifact runs.
 The [outcome implementation plan](outcome-implementation.md) describes the

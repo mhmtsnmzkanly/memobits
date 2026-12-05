@@ -396,6 +396,8 @@ test fn function_types_with_closures_and_lists() {
 // temporary); through a `let`, an owned parameter without `var`, or any other
 // immutable place the call is a compile error. A `fn` value can be used where
 // a `var fn` is expected (it never mutates anything); the reverse is rejected.
+// A consuming match moves a `var fn` enum payload into a mutable arm local, so
+// it can be called there; a borrowing match keeps that payload read-only.
 // Lending: `fn` to `borrow fn` or `share fn`, `var fn` only to `share fn`
 // (which needs a mutable lender). Nothing is copied or moved when lending.
 //
@@ -472,6 +474,20 @@ test fn closures_mutate_their_own_environment_through_a_mutable_place() {
     assert(counter() == 3);
     assert(run_twice(make_counter()) == 3);
     assert(bump_twice(counter) == 9);
+}
+
+type CounterChoice [Running(var fn() -> u64), Stopped]
+
+fn run_choice(choice: CounterChoice) -> u64 {
+    match choice {
+        Running(counter) => counter() + counter(),
+        Stopped => 0,
+    }
+}
+
+test fn consuming_match_can_call_mutable_function_payloads() {
+    // The consuming match moves the owned `var fn` into a mutable arm local.
+    assert(run_choice(CounterChoice::Running(make_counter())) == 3);
 }
 
 test fn owned_closures_are_lent_by_borrow_and_share() {

@@ -340,7 +340,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
 }
 
 #[test]
-fn nested_string_owner_exported_signatures_stay_rejected() {
+fn nested_string_owner_exported_signatures_build() {
     let f = Fixture::new("memobits-nested-owner");
     f.write(
         "project.toml",
@@ -351,7 +351,5 @@ fn nested_string_owner_exported_signatures_stay_rejected() {
         "pub type Label { text: string }\npub type Outer { inner: Label }\nfn main() {}\npub fn check(o: Outer) -> u32 { 1 }\n",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("exported signatures cannot take structs or struct references"));
+    assert!(output.status.success(), "{output:?}");
 }

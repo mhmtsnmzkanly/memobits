@@ -185,16 +185,16 @@ fn duplicate_and_unreachable_arms_are_errors() {
 }
 
 #[test]
-fn scrutinee_must_be_an_enum() {
+fn scrutinee_types_and_patterns_must_agree() {
     rejected(
         "match [1, 2] { _ => 1 }",
         "TE029",
-        "requires an enum, tuple, integer, bool, char or string value, found array",
+        "requires an enum, struct, tuple, integer, bool, char or string value, found array",
     );
     rejected(
-        "let p := P { x: 1, y: 2 }; match p { _ => 1 }",
-        "TE029",
-        "found P",
+        "let p := P { x: 1, y: 2 }; match p { P { absent: _, .. } => 1, _ => 0 }",
+        "TE030",
+        "no field 'absent'",
     );
 }
 

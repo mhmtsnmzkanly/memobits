@@ -109,8 +109,11 @@ fn source_extern_must_match_manifest_profile_and_signature() {
     let wrong_signature = fixture.run(&["run"]);
     assert!(!wrong_signature.status.success(), "{wrong_signature:?}");
     assert!(wrong_signature.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&wrong_signature.stderr)
-        .contains("must be declared in the application root"));
+    assert!(
+        String::from_utf8_lossy(&wrong_signature.stderr)
+            .contains("supported CLI console signature"),
+        "{wrong_signature:?}"
+    );
 }
 
 #[test]

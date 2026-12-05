@@ -1,0 +1,13 @@
+// Echo Unicode text from standard input to standard output.
+// read_scalar returns 0x110000 at EOF and preserves CR and LF as scalars.
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+fn main() -> i32 {
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 { break; }
+        write_scalar(value);
+    }
+    0
+}

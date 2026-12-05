@@ -66,7 +66,7 @@ enum Ty {
     },
     /// `fn(..) -> R`, or `var fn(..) -> R` when the flag is set: a value whose
     /// environment may change when it is called.
-    Function(Vec<FunctionParameter>, Box<Ty>, bool),
+    Function(Vec<FunctionParameter>, Box<Ty>, bool, Option<usize>),
     Never,
     Error,
 }
@@ -84,6 +84,9 @@ enum ReferenceOrigin {
 struct FunctionParameter {
     access: IrAccess,
     ty: Ty,
+    /// A `share fn` parameter reassigned by its body borrows a writable
+    /// caller-owned function cell instead of only sharing its captures.
+    reassignable: bool,
 }
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ExtensionIdentity {
@@ -235,8 +238,8 @@ fn is_scalar(ty: &Ty) -> bool {
 /// `share fn` parameter compares signatures only.
 fn without_var(ty: &Ty) -> Ty {
     match ty {
-        Ty::Function(parameters, result, _) => {
-            Ty::Function(parameters.clone(), result.clone(), false)
+        Ty::Function(parameters, result, _, source) => {
+            Ty::Function(parameters.clone(), result.clone(), false, *source)
         }
         other => other.clone(),
     }
@@ -280,12 +283,13 @@ fn compatible(actual: &Ty, expected: &Ty) -> bool {
         (Ty::Tuple(actual, _, _), Ty::Tuple(expected, _, _)) => actual == expected,
         // A `fn` value may be used where a `var fn` is expected, not the reverse.
         (
-            Ty::Function(actual_parameters, actual_result, actual_var),
-            Ty::Function(expected_parameters, expected_result, expected_var),
+            Ty::Function(actual_parameters, actual_result, actual_var, actual_source),
+            Ty::Function(expected_parameters, expected_result, expected_var, expected_source),
         ) => {
             actual_parameters == expected_parameters
                 && actual_result == expected_result
                 && (!*actual_var || *expected_var)
+                && actual_source == expected_source
         }
         _ => {
             actual == expected
@@ -329,6 +333,7 @@ fn render_pattern(pattern: &Pattern) -> String {
     match &pattern.kind {
         PatternKind::Wildcard => "_".into(),
         PatternKind::Binding(name) => name.clone(),
+        PatternKind::At { binding, pattern } => format!("{binding} @ {}", render_pattern(pattern)),
         PatternKind::Variant { path, slots } if slots.is_empty() => path.join("::"),
         PatternKind::Variant { path, slots } => format!(
             "{}({})",
@@ -338,6 +343,24 @@ fn render_pattern(pattern: &Pattern) -> String {
                 .map(render_pattern)
                 .collect::<Vec<_>>()
                 .join(", ")
+        ),
+        PatternKind::Struct { ty, fields, rest } => format!(
+            "{} {{ {}{} }}",
+            ty.path.join("::"),
+            fields
+                .iter()
+                .map(|field| format!("{}: {}", field.field, render_pattern(&field.pattern)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if *rest {
+                if fields.is_empty() {
+                    ".."
+                } else {
+                    ", .."
+                }
+            } else {
+                ""
+            }
         ),
         PatternKind::Tuple(elements) if elements.len() == 1 => {
             format!("({},)", render_pattern(&elements[0]))
@@ -352,6 +375,16 @@ fn render_pattern(pattern: &Pattern) -> String {
         ),
         PatternKind::Literal(literal) => literal_text(literal),
         PatternKind::Constant { path, .. } => path.join("::"),
+        PatternKind::Range {
+            start,
+            end,
+            inclusive,
+        } => format!(
+            "{}..{}{}",
+            literal_text(start),
+            if *inclusive { "=" } else { "" },
+            literal_text(end)
+        ),
         PatternKind::Or(alternatives) => alternatives
             .iter()
             .map(render_pattern)
@@ -406,7 +439,7 @@ fn name(ty: &Ty) -> String {
         Ty::Box(inner) => format!("Box<{}>", name(inner)),
         Ty::Array(element, count) => format!("array<{}, {count}>", name(element)),
         Ty::Struct(_, name) | Ty::Tuple(_, name, _) | Ty::Enum(_, name) => name.to_string(),
-        Ty::Function(parameters, result, var) => {
+        Ty::Function(parameters, result, var, _) => {
             let parameters = parameters
                 .iter()
                 .map(|parameter| match parameter.access {
@@ -694,12 +727,17 @@ impl MatchPattern {
         match self {
             MatchPattern::Wildcard => {}
             MatchPattern::Bind(local) => into.extend(*local),
+            MatchPattern::At(local, pattern) => {
+                into.extend(*local);
+                pattern.collect_bindings(into);
+            }
+            MatchPattern::Unbox(_, pattern) => pattern.collect_bindings(into),
             MatchPattern::Variant { args, .. } | MatchPattern::Tuple(args) => {
                 for arg in args {
                     arg.collect_bindings(into);
                 }
             }
-            MatchPattern::Literal(_) => {}
+            MatchPattern::Literal(_) | MatchPattern::Range { .. } => {}
             // Every alternative binds the same locals.
             MatchPattern::Or(alternatives) => {
                 if let Some(first) = alternatives.first() {
@@ -716,6 +754,16 @@ impl MatchPattern {
             MatchPattern::Or(alternatives) => alternatives
                 .iter()
                 .flat_map(MatchPattern::alternatives)
+                .collect(),
+            MatchPattern::At(local, pattern) => pattern
+                .alternatives()
+                .into_iter()
+                .map(|pattern| MatchPattern::At(*local, Box::new(pattern)))
+                .collect(),
+            MatchPattern::Unbox(option, pattern) => pattern
+                .alternatives()
+                .into_iter()
+                .map(|pattern| MatchPattern::Unbox(option.clone(), Box::new(pattern)))
                 .collect(),
             MatchPattern::Variant { variant, args } => product(args)
                 .into_iter()
@@ -743,6 +791,18 @@ impl MatchPattern {
                     *self = MatchPattern::Bind(*target);
                 }
             }
+            MatchPattern::At(local, pattern) => {
+                if let Some(local_id) = local.as_ref() {
+                    if let Some(target) = locals
+                        .get(local_id.0 as usize)
+                        .and_then(|fact| map.get(&fact.name))
+                    {
+                        *local = *target;
+                    }
+                }
+                pattern.rebind(locals, map);
+            }
+            MatchPattern::Unbox(_, pattern) => pattern.rebind(locals, map),
             MatchPattern::Variant { args, .. } | MatchPattern::Tuple(args) => {
                 for arg in args {
                     arg.rebind(locals, map);
@@ -753,7 +813,10 @@ impl MatchPattern {
                     alternative.rebind(locals, map);
                 }
             }
-            MatchPattern::Wildcard | MatchPattern::Bind(None) | MatchPattern::Literal(_) => {}
+            MatchPattern::Wildcard
+            | MatchPattern::Bind(None)
+            | MatchPattern::Literal(_)
+            | MatchPattern::Range { .. } => {}
         }
     }
 }
@@ -803,6 +866,10 @@ pub enum MatchPattern {
     Wildcard,
     /// A binding: matches anything and binds it to a new local.
     Bind(Option<LocalId>),
+    /// Binds the matched value while checking the nested pattern against it.
+    At(Option<LocalId>, Box<MatchPattern>),
+    /// Consumes a Box and tests its now-owned payload.
+    Unbox(IrType, Box<MatchPattern>),
     /// A variant of the enum at this position, with one sub-pattern per
     /// payload value.
     Variant {
@@ -811,9 +878,11 @@ pub enum MatchPattern {
     },
     /// A tuple, with one sub-pattern per element.
     Tuple(Vec<MatchPattern>),
-    /// A literal (or constant) value of an integer, bool, char or string
+    /// A literal (or constant) value of an integer, float, bool, char or string
     /// position, compared by equality.
     Literal(PatternLiteral),
+    /// Inclusive integer bounds after normalizing `..` to its last match.
+    Range { low: i128, high: i128 },
     /// `p | q`: kept in the arm's pattern for coverage; the decision tree
     /// uses the or-free `alternatives`.
     Or(Vec<MatchPattern>),
@@ -824,6 +893,8 @@ pub enum MatchPattern {
 pub enum PatternLiteral {
     /// A decimal integer, possibly negative, within its type's range.
     Integer(String),
+    /// A finite f32/f64 value in canonical decimal form.
+    Float(String),
     Bool(bool),
     Char(char),
     String(String),
@@ -922,6 +993,8 @@ pub struct FunctionFacts {
     pub explicit_asserts: Vec<ExprId>,
     pub explicit_replaces: Vec<ExprId>,
     pub explicit_swaps: Vec<ExprId>,
+    /// Direct owner field projections moved from a consuming `self` receiver.
+    pub self_field_extractions: Vec<ExprId>,
     /// Interface extension selected for each explicitly constrained call.
     pub selected_calls: Vec<SelectedCall>,
     /// User-defined binary operator implementations selected for lowering.
@@ -992,6 +1065,7 @@ pub(crate) struct CaptureFact {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldFact {
     pub name: String,
+    pub public: bool,
     pub ty: IrType,
 }
 
@@ -1058,6 +1132,7 @@ fn type_facts_once(table: &TypeTable) -> Vec<TypeFact> {
                 .iter()
                 .map(|field| FieldFact {
                     name: field.name.clone(),
+                    public: field.public,
                     ty: if info.module == "\0tuple"
                         && info.name.starts_with("fn(")
                         && field.name == "0"
@@ -1088,7 +1163,7 @@ fn type_facts_once(table: &TypeTable) -> Vec<TypeFact> {
 /// The scalar IR type of a function value: a table slot plus an environment
 /// word. Owned function types wrap it in a struct (see `owned_fn`).
 fn ir_scalar_function(ty: &Ty) -> Option<IrType> {
-    let Ty::Function(parameters, result, _) = ty else {
+    let Ty::Function(parameters, result, _, source) = ty else {
         return None;
     };
     Some(IrType::Function(Signature {
@@ -1097,12 +1172,13 @@ fn ir_scalar_function(ty: &Ty) -> Option<IrType> {
             .map(|p| {
                 let ty = ir_type(&p.ty)?;
                 Some(ParameterType {
-                    access: ir_parameter_access(p.access, &ty),
+                    access: ir_parameter_access(p.access, &ty, p.reassignable),
                     ty,
                 })
             })
             .collect::<Option<Vec<_>>>()?,
         result: Box::new(ir_type(result)?),
+        borrowed_result_source: *source,
     }))
 }
 
@@ -1128,7 +1204,7 @@ fn ir_type(ty: &Ty) -> Option<IrType> {
         Ty::Reference { access, inner, .. } => {
             let inner = ir_type(inner)?;
             IrType::Reference {
-                access: ir_parameter_access(*access, &inner),
+                access: ir_parameter_access(*access, &inner, false),
                 inner: Box::new(inner),
             }
         }
@@ -1216,7 +1292,7 @@ fn infer_view(binding: &Binding, origin: usize) -> Binding {
         Ty::Reference { inner, .. } => inner.as_ref().clone(),
         other => other.clone(),
     };
-    let access = if matches!(inner, Ty::Function(_, _, true)) {
+    let access = if matches!(inner, Ty::Function(_, _, true, _)) {
         // A `var fn` value may be called or lent to a `share fn` parameter.
         IrAccess::Share
     } else if matches!(inner, Ty::Function(..)) {
@@ -1241,8 +1317,9 @@ fn infer_view(binding: &Binding, origin: usize) -> Binding {
 /// The access recorded in IR for a parameter of this type: a `share fn`
 /// parameter is a borrow in IR (the function value itself is never written;
 /// the share effect lives in the closure's loans on its captures).
-fn ir_parameter_access(access: IrAccess, ty: &IrType) -> IrAccess {
+fn ir_parameter_access(access: IrAccess, ty: &IrType, reassignable: bool) -> IrAccess {
     if access == IrAccess::Share
+        && !reassignable
         && (matches!(ty, IrType::Function(_))
             || matches!(ty, IrType::Struct(id) if owned_fn::is_wrapper(id.0)))
     {
@@ -1250,6 +1327,154 @@ fn ir_parameter_access(access: IrAccess, ty: &IrType) -> IrAccess {
     } else {
         access
     }
+}
+
+/// Detect whether a function body assigns directly to one of its parameter
+/// cells. This summary is needed before checking callers so source order does
+/// not affect the access required by a `share fn` parameter.
+fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
+    fn pattern_binds(pattern: &Pattern, name: &str) -> bool {
+        match &pattern.kind {
+            PatternKind::Binding(binding) => binding == name,
+            PatternKind::At { binding, pattern } => binding == name || pattern_binds(pattern, name),
+            PatternKind::Variant { slots, .. } | PatternKind::Tuple(slots) => {
+                slots.iter().any(|slot| pattern_binds(slot, name))
+            }
+            PatternKind::Struct { fields, .. } => fields
+                .iter()
+                .any(|field| pattern_binds(&field.pattern, name)),
+            PatternKind::Or(alternatives) => alternatives
+                .iter()
+                .any(|pattern| pattern_binds(pattern, name)),
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Constant { .. }
+            | PatternKind::Range { .. } => false,
+        }
+    }
+
+    fn block_has(block: &Block, name: &str, shadowed: bool) -> bool {
+        let mut shadowed = shadowed;
+        for statement in &block.statements {
+            let found = match &statement.kind {
+                StatementKind::Destructure { fields, value, .. } => {
+                    expr_has(value, name, shadowed) || {
+                        shadowed |= fields.iter().any(|field| field.binding == name);
+                        false
+                    }
+                }
+                StatementKind::TupleDestructure {
+                    elements, value, ..
+                } => {
+                    fn binds(elements: &[TupleBinding], name: &str) -> bool {
+                        elements.iter().any(|element| {
+                            element.binding == name
+                                || element
+                                    .nested
+                                    .as_ref()
+                                    .is_some_and(|nested| binds(nested, name))
+                        })
+                    }
+                    let found = expr_has(value, name, shadowed);
+                    shadowed |= binds(elements, name);
+                    found
+                }
+                StatementKind::Binding {
+                    name: bound, value, ..
+                } => {
+                    let found = expr_has(value, name, shadowed);
+                    shadowed |= bound == name;
+                    found
+                }
+                StatementKind::Assign { target, value, .. } => {
+                    (!shadowed
+                        && matches!(&target.kind, ExprKind::Path(path) if path.as_slice() == [name]))
+                        || expr_has(value, name, shadowed)
+                }
+                StatementKind::Expression(expression) => expr_has(expression, name, shadowed),
+                StatementKind::Return(expression) => expression
+                    .as_ref()
+                    .is_some_and(|expression| expr_has(expression, name, shadowed)),
+                StatementKind::Loop(body) => block_has(body, name, shadowed),
+                StatementKind::ForEach {
+                    binding,
+                    items,
+                    body,
+                } => {
+                    expr_has(items, name, shadowed)
+                        || block_has(body, name, shadowed || binding == name)
+                }
+                StatementKind::RangeLoop {
+                    binding,
+                    start,
+                    end,
+                    body,
+                    ..
+                } => {
+                    expr_has(start, name, shadowed)
+                        || expr_has(end, name, shadowed)
+                        || block_has(body, name, shadowed || binding == name)
+                }
+                StatementKind::Break | StatementKind::Continue => false,
+            };
+            if found {
+                return true;
+            }
+        }
+        block
+            .tail
+            .as_deref()
+            .is_some_and(|tail| expr_has(tail, name, shadowed))
+    }
+
+    fn expr_has(expr: &Expr, name: &str, shadowed: bool) -> bool {
+        match &expr.kind {
+            ExprKind::Array(values) => values.iter().any(|value| expr_has(value, name, shadowed)),
+            ExprKind::Tuple(elements) => elements.iter().any(|element| expr_has(&element.value, name, shadowed)),
+            ExprKind::RepeatArray { value, .. }
+            | ExprKind::Unary { operand: value, .. }
+            | ExprKind::Cast { value, .. } => expr_has(value, name, shadowed),
+            ExprKind::Index { base, index } => {
+                expr_has(base, name, shadowed) || expr_has(index, name, shadowed)
+            }
+            ExprKind::Binary { left, right, .. } => {
+                expr_has(left, name, shadowed) || expr_has(right, name, shadowed)
+            }
+            ExprKind::Call { callee, arguments, .. } => {
+                expr_has(callee, name, shadowed)
+                    || arguments.iter().any(|argument| expr_has(argument, name, shadowed))
+            }
+            ExprKind::Field { base, .. } => expr_has(base, name, shadowed),
+            ExprKind::Struct { fields, .. } => fields.iter().any(|field| expr_has(&field.value, name, shadowed)),
+            ExprKind::Block(block) => block_has(block, name, shadowed),
+            ExprKind::If { condition, then_branch, else_branch } => {
+                expr_has(condition, name, shadowed)
+                    || block_has(then_branch, name, shadowed)
+                    || else_branch.as_deref().is_some_and(|branch| expr_has(branch, name, shadowed))
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                expr_has(scrutinee, name, shadowed)
+                    || arms.iter().any(|arm| {
+                        let arm_shadowed = shadowed || pattern_binds(&arm.pattern, name);
+                        arm.guard.as_ref().is_some_and(|guard| expr_has(guard, name, arm_shadowed))
+                            || expr_has(&arm.body, name, arm_shadowed)
+                    })
+            }
+            ExprKind::Function(function) => {
+                let local_shadow = function.parameters.iter().any(|parameter| parameter.name == name);
+                block_has(&function.body, name, shadowed || local_shadow)
+            }
+            ExprKind::Interpolation(parts) => parts.iter().any(|part| {
+                matches!(part,
+                    InterpolationPart::Value(value)
+                    | InterpolationPart::FormattedValue(value, _) if expr_has(value, name, shadowed))
+            }),
+            ExprKind::Path(_) | ExprKind::Number(_) | ExprKind::TypedNumber { .. }
+            | ExprKind::StringLiteral(_) | ExprKind::CharLiteral(_) | ExprKind::Bool(_) => false,
+        }
+    }
+
+    block_has(body, name, false)
 }
 
 #[derive(Clone)]
@@ -1416,6 +1641,7 @@ impl Checker {
                 .iter()
                 .map(|parameter| FunctionParameter {
                     access: ir_access(parameter.access),
+                    reassignable: false,
                     ty: type_checker.type_path(&parameter.ty),
                 })
                 .collect();
@@ -1711,12 +1937,77 @@ impl Checker {
             }
         }
         let ty = &self.substitute_generic_arguments(ty);
-        let resolved = self.report_type_resolution(ty, self.table.resolve(&self.module, ty));
+        let resolved = self.report_type_resolution(ty, self.table.resolve_local(&self.module, ty));
         if self.specialization_registry.is_some() && !ty.arguments.is_empty() {
             self.check_type_bounds(&resolved, ty.span);
         }
         resolved
     }
+
+    fn validate_borrowed_result_source(
+        &mut self,
+        parameters: &[Parameter],
+        result: Option<&Type>,
+        source_name: &str,
+        span: Span,
+    ) {
+        let Some(parameter) = parameters
+            .iter()
+            .find(|parameter| parameter.name == source_name)
+        else {
+            self.error(
+                5,
+                span,
+                format!("borrowed result source `{source_name}` is not a function parameter"),
+            );
+            return;
+        };
+        let source_type = self.type_path(&parameter.ty);
+        let source_valid = matches!(
+            parameter.access,
+            memobits_syntax::Access::Borrow | memobits_syntax::Access::Share
+        ) && source_type == Ty::String;
+        if !source_valid {
+            self.error(
+                17,
+                parameter.span,
+                format!(
+                    "borrowed result source `{source_name}` must be a `borrow string` or `share string` parameter"
+                ),
+            );
+        }
+
+        let result_valid = result
+            .map(|result| self.type_path(result))
+            .is_some_and(|result| self.is_borrow_string_option(&result));
+        if !result_valid {
+            self.error(
+                17,
+                span,
+                "a borrowed String result source currently requires the result type `(borrow string)?`",
+            );
+        }
+    }
+
+    fn is_borrow_string_option(&self, ty: &Ty) -> bool {
+        let Ty::Enum(id, _) = ty else {
+            return false;
+        };
+        self.table.is_borrow_option(ty)
+            && matches!(
+                self.table
+                    .info(*id)
+                    .variants
+                    .first()
+                    .and_then(|variant| variant.payload.first()),
+                Some(Ty::Reference {
+                    access: IrAccess::Borrow,
+                    inner,
+                    ..
+                }) if **inner == Ty::String
+            )
+    }
+
     /// Checks the `where` bounds of the generic types a declared type names.
     fn validate_declared_type(&mut self, ty: &Type) {
         if let Ok(resolved) = self.table.resolve(&self.module, ty) {
@@ -1805,7 +2096,7 @@ impl Checker {
                         self.error(
                             17,
                             payload_ty.span,
-                            "anonymous enum payloads cannot contain references in this slice",
+                            "anonymous enum payloads cannot contain references in this slice; reference type arguments require embedded-loan tracking",
                         );
                         return Ty::Error;
                     }
@@ -1918,7 +2209,7 @@ impl Checker {
             );
             if matches!(
                 (actual, expected),
-                (Ty::Function(_, _, true), Ty::Function(_, _, false))
+                (Ty::Function(_, _, true, _), Ty::Function(_, _, false, _))
             ) {
                 diagnostic.help = Some(
                     "note: a `var fn(...)` value may change its environment, so it cannot be used as a `fn(...)`; a `fn(...)` converts to `var fn(...)`, not the reverse".into(),
@@ -1939,7 +2230,7 @@ impl Checker {
         let original = ty;
         let ty = ir_type(ty)?;
         let access = match &ty {
-            IrType::Reference { inner, .. } => ir_parameter_access(access, inner),
+            IrType::Reference { inner, .. } => ir_parameter_access(access, inner, false),
             _ => access,
         };
         let facts = self.facts.as_mut()?;
@@ -2462,26 +2753,46 @@ impl Checker {
                             Ty::Error
                         }
                     };
-                    if operator == "="
-                        && matches!(target.kind, ExprKind::Path(_))
-                        && matches!(&target.kind, ExprKind::Path(path) if path.len() == 1
-                        && self.lookup(&path[0]).is_some_and(|binding| {
-                            matches!(&binding.ty, Ty::Reference { access: IrAccess::Share, inner, .. }
-                                if matches!(**inner, Ty::Function(..)))
-                        }))
-                    {
-                        let mut diagnostic = diagnostic(
-                            18,
-                            target.span,
-                            "a `share fn` parameter lends the caller's function value and cannot be reassigned as a whole yet",
-                        );
-                        diagnostic.help = Some(
-                            "take the function as an owned `var` parameter, or call it in place"
-                                .into(),
-                        );
-                        self.diagnostics.push(diagnostic);
-                    }
                     if operator == "=" {
+                        if let ExprKind::Path(path) = &target.kind {
+                            if path.len() == 1 {
+                                if let Some(binding) = self.lookup(&path[0]).cloned() {
+                                    if matches!(&binding.ty,
+                                        Ty::Reference { access: IrAccess::Share, inner, .. }
+                                            if matches!(**inner, Ty::Function(..)))
+                                        && self.parameter_origins.contains(&binding.origin)
+                                    {
+                                        if let (Some(local), Some(facts)) =
+                                            (binding.id, self.facts.as_mut())
+                                        {
+                                            let position = local.0 as usize;
+                                            let function_name = facts.source_name.clone();
+                                            if let Some(parameter) =
+                                                facts.signature.parameters.get_mut(position)
+                                            {
+                                                parameter.access = IrAccess::Share;
+                                            }
+                                            if let Some(local) = facts.locals.get_mut(position) {
+                                                if let IrType::Reference { access, .. } =
+                                                    &mut local.ty
+                                                {
+                                                    *access = IrAccess::Share;
+                                                }
+                                            }
+                                            if let Some(Ty::Function(parameters, _, _, _)) =
+                                                self.functions.get_mut(&function_name)
+                                            {
+                                                if let Some(parameter) =
+                                                    parameters.get_mut(position)
+                                                {
+                                                    parameter.reassignable = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         self.allow_array_value(value);
                     }
                     let previous = self.concat_destination;
@@ -2689,12 +3000,14 @@ impl Checker {
                                             vec![
                                                 FunctionParameter {
                                                     access: IrAccess::Share,
+                                                    reassignable: false,
                                                     ty: target_ty.clone(),
                                                 },
                                                 parameters[0].clone(),
                                             ],
                                             Box::new(UNIT.clone()),
                                             false,
+                                            None,
                                         ))
                                     {
                                         facts.selected_assignments.push(SelectedCall {
@@ -2989,7 +3302,7 @@ impl Checker {
         expected: Option<&Ty>,
     ) -> Ty {
         let expected_signature = match expected {
-            Some(Ty::Function(parameters, result, _)) => {
+            Some(Ty::Function(parameters, result, _, _)) => {
                 Some((parameters.clone(), result.as_ref().clone()))
             }
             _ => None,
@@ -3017,6 +3330,7 @@ impl Checker {
             let resolved = match (&parameter.ty, expected_parameter) {
                 (Some(ty), _) => FunctionParameter {
                     access: ir_access(parameter.access),
+                    reassignable: false,
                     ty: self.type_path(ty),
                 },
                 (None, Some(want)) => want.clone(),
@@ -3031,6 +3345,7 @@ impl Checker {
                     );
                     FunctionParameter {
                         access: IrAccess::Owned,
+                        reassignable: false,
                         ty: Ty::Error,
                     }
                 }
@@ -3116,7 +3431,7 @@ impl Checker {
                 other => other.clone(),
             };
             let is_function = matches!(inner, Ty::Function(..));
-            let access = if is_function && matches!(inner, Ty::Function(_, _, true)) {
+            let access = if is_function && matches!(inner, Ty::Function(_, _, true, _)) {
                 // A `var fn` value is called (or lent to a `share fn`
                 // parameter) with share access: the closure that does so
                 // mutates its environment.
@@ -3167,7 +3482,7 @@ impl Checker {
             }
             if access == IrAccess::Share
                 && !will_own
-                && (!is_function || matches!(inner_var, Ty::Function(_, _, true)))
+                && (!is_function || matches!(inner_var, Ty::Function(_, _, true, _)))
             {
                 self.note_write(source.origin);
             }
@@ -3179,7 +3494,7 @@ impl Checker {
             if failed || result == Ty::Error {
                 return Ty::Error;
             }
-            return Ty::Function(parameters, Box::new(result), false);
+            return Ty::Function(parameters, Box::new(result), false, None);
         }
         let body = self.closure_body(
             expr,
@@ -3193,8 +3508,9 @@ impl Checker {
         if failed || result == Ty::Error {
             return Ty::Error;
         }
-        let expected_var = matches!(expected, Some(Ty::Function(_, _, true)));
-        let function_ty = Ty::Function(parameters, Box::new(result), will_own && expected_var);
+        let expected_var = matches!(expected, Some(Ty::Function(_, _, true, _)));
+        let function_ty =
+            Ty::Function(parameters, Box::new(result), will_own && expected_var, None);
         let mode = if share_effect {
             IrAccess::Share
         } else {
@@ -3282,7 +3598,7 @@ impl Checker {
                     );
                     return Ty::Error;
                 };
-                let access = ir_parameter_access(capture.access, &inner);
+                let access = ir_parameter_access(capture.access, &inner, false);
                 signature
                     .parameters
                     .push(memobits_ir::ParameterType { access, ty: inner });
@@ -3357,6 +3673,7 @@ impl Checker {
                     signature: Signature {
                         parameters: Vec::new(),
                         result: Box::new(IrType::Primitive(Primitive::Unit)),
+                        borrowed_result_source: None,
                     },
                     locals: Vec::new(),
                     expressions: Vec::new(),
@@ -3366,6 +3683,7 @@ impl Checker {
                     explicit_asserts: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
+                    self_field_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
                     selected_assignments: Vec::new(),
@@ -3973,6 +4291,13 @@ impl Checker {
                 _ => {}
             }
         }
+        if param.is_some_and(|parameter| parameter.reassignable) && !self.place_mutable(arg) {
+            self.error(
+                4,
+                arg.span,
+                "a reassigned `share fn` parameter requires a mutable function value place",
+            );
+        }
         let expected_type = if unknown_type
             && !matches!(arg.kind, ExprKind::Function(_))
             && !matches!(hint, Some(Ty::Function(..)))
@@ -4012,8 +4337,8 @@ impl Checker {
         self.temporary_borrow_argument = previous_borrow;
         if let (Some(parameter), true) = (
             function_parameter,
-            matches!(&actual, Ty::Function(_, _, true))
-                || matches!(&actual, Ty::Reference { inner, .. } if matches!(**inner, Ty::Function(_, _, true))),
+            matches!(&actual, Ty::Function(_, _, true, _))
+                || matches!(&actual, Ty::Reference { inner, .. } if matches!(**inner, Ty::Function(_, _, true, _))),
         ) {
             if parameter.access == IrAccess::Borrow {
                 self.error(
@@ -5464,7 +5789,7 @@ impl Checker {
                 Ty::Reference { inner, .. } => inner.as_ref(),
                 other => other,
             };
-            if !matches!(inside, Ty::Enum(..) | Ty::Tuple(..)) {
+            if !matches!(inside, Ty::Enum(..) | Ty::Tuple(..) | Ty::Struct(..)) {
                 self.error(
                     29,
                     scrutinee.span,
@@ -5480,7 +5805,7 @@ impl Checker {
         // place) is matched in place: payload bindings borrow the payload.
         let mut borrowed = false;
         match &scrutinee_ty {
-            Ty::Enum(..) | Ty::Tuple(..) => {
+            Ty::Enum(..) | Ty::Tuple(..) | Ty::Struct(..) => {
                 borrowed = matches!(
                     scrutinee.kind,
                     ExprKind::Index { .. } | ExprKind::Field { .. }
@@ -5499,7 +5824,7 @@ impl Checker {
                 column = Some(Ty::String);
             }
             Ty::Reference { inner, .. }
-                if matches!(inner.as_ref(), Ty::Enum(..) | Ty::Tuple(..))
+                if matches!(inner.as_ref(), Ty::Enum(..) | Ty::Tuple(..) | Ty::Struct(..))
                     || (!is_try_match(arms)
                         && (matches!(inner.as_ref(), Ty::String)
                             || matches!(inner.as_ref(), Ty::Primitive(kind) if *kind != "Unit"))) =>
@@ -5520,7 +5845,7 @@ impl Checker {
                 29,
                 scrutinee.span,
                 format!(
-                    "`match` requires an enum, tuple, integer, bool, char or string value, found {}",
+                    "`match` requires an enum, struct, tuple, integer, bool, char or string value, found {}",
                     name(other)
                 ),
             ),
@@ -5538,6 +5863,12 @@ impl Checker {
                             .collect(),
                     ),
                     Ty::Tuple(id, ..) => Some(vec![table
+                        .info(id)
+                        .fields
+                        .iter()
+                        .map(|field| field.ty.clone())
+                        .collect()]),
+                    Ty::Struct(id, _) => Some(vec![table
                         .info(id)
                         .fields
                         .iter()
@@ -5622,7 +5953,9 @@ impl Checker {
             let ty = self.expr(&arm.body, arm_expected);
             self.reject_extraction(&arm.body, &ty);
             self.scopes.pop();
-            if matches!(ty, Ty::Reference { .. }) || self.table.is_borrow_option(&ty) {
+            if matches!(ty, Ty::Reference { .. })
+                || (self.table.is_borrow_option(&ty) && !self.is_borrow_string_option(&ty))
+            {
                 self.error(
                     17,
                     arm.body.span,
@@ -5792,7 +6125,7 @@ impl Checker {
         }
         rewritten
     }
-    /// An integer, bool, char or string pattern against the type it matches.
+    /// A numeric, bool, char or string pattern against the type it matches.
     fn check_literal_pattern(
         &mut self,
         literal: &Expr,
@@ -5825,11 +6158,70 @@ impl Checker {
                     return fail(
                         self,
                         format!(
-                            "integer pattern `{text}` cannot match a value of type '{}'",
+                            "numeric pattern `{text}` cannot match a value of type '{}'",
                             name(expected)
                         ),
                     );
                 };
+                if floating(expected) {
+                    if !raw.contains(['.', 'e', 'E'])
+                        && !matches!(fixed.as_deref(), Some("f32" | "f64"))
+                    {
+                        return fail(
+                            self,
+                            format!(
+                                "integer pattern `{text}` cannot match a value of type '{kind}'"
+                            ),
+                        );
+                    }
+                    if fixed.as_deref().is_some_and(|fixed| fixed != *kind) {
+                        return fail(
+                            self,
+                            format!(
+                                "pattern `{text}` is {}, but the value being matched has type '{kind}'",
+                                fixed.unwrap()
+                            ),
+                        );
+                    }
+                    let canonical = if *kind == "f32" {
+                        let Ok(mut value) = raw.parse::<f32>() else {
+                            return fail(
+                                self,
+                                format!("float pattern `{text}` does not fit {kind}"),
+                            );
+                        };
+                        if negative {
+                            value = -value;
+                        }
+                        if !value.is_finite() {
+                            return fail(self, format!("float pattern `{text}` must be finite"));
+                        }
+                        if value == 0.0 {
+                            "0.0".into()
+                        } else {
+                            format!("{value:?}")
+                        }
+                    } else {
+                        let Ok(mut value) = raw.parse::<f64>() else {
+                            return fail(
+                                self,
+                                format!("float pattern `{text}` does not fit {kind}"),
+                            );
+                        };
+                        if negative {
+                            value = -value;
+                        }
+                        if !value.is_finite() {
+                            return fail(self, format!("float pattern `{text}` must be finite"));
+                        }
+                        if value == 0.0 {
+                            "0.0".into()
+                        } else {
+                            format!("{value:?}")
+                        }
+                    };
+                    return MatchPattern::Literal(PatternLiteral::Float(canonical));
+                }
                 if !integer(expected) || fixed.as_deref().is_some_and(|fixed| fixed != *kind) {
                     let found = fixed.unwrap_or_else(|| "an integer".into());
                     return fail(
@@ -5928,11 +6320,16 @@ impl Checker {
             };
             if refutable {
                 if !borrowed {
-                    self.error(
-                        17,
+                    let nested =
+                        self.check_pattern(pattern, &inside, false, top_level, names, tainted);
+                    let option = self.table.instantiate_enum(
+                        registry::by_id(registry::TemplateId::Option),
+                        vec![ResolvedArgument::Type(inside.clone())],
                         pattern.span,
-                        "a pattern inside a Box needs an in-place match (match on a borrow, or bind the box and `unbox` it)",
                     );
+                    if let Some(option) = ir_type(&option) {
+                        return MatchPattern::Unbox(option, Box::new(nested));
+                    }
                     *tainted = true;
                     return MatchPattern::Wildcard;
                 }
@@ -5941,6 +6338,69 @@ impl Checker {
         }
         match &pattern.kind {
             PatternKind::Wildcard => MatchPattern::Wildcard,
+            PatternKind::At {
+                binding,
+                pattern: nested,
+            } => {
+                if !borrowed && !matches!(expected, Ty::Primitive(_)) {
+                    self.error(
+                        17,
+                        pattern.span,
+                        "an `@` binding on an owned non-primitive value needs an in-place match",
+                    );
+                    *tainted = true;
+                    return MatchPattern::Wildcard;
+                }
+                if names.contains(binding) {
+                    self.error(
+                        30,
+                        pattern.span,
+                        format!("binding '{binding}' is introduced more than once in the pattern"),
+                    );
+                    *tainted = true;
+                }
+                names.push(binding.clone());
+                let addr = pattern as *const Pattern as usize;
+                let bound_ty = if borrowed
+                    && matches!(
+                        expected,
+                        Ty::String
+                            | Ty::Box(_)
+                            | Ty::Array(..)
+                            | Ty::Struct(..)
+                            | Ty::Tuple(..)
+                            | Ty::Enum(..)
+                    ) {
+                    Ty::Reference {
+                        access: IrAccess::Borrow,
+                        inner: Box::new(expected.clone()),
+                        origin: ReferenceOrigin::Binding(addr),
+                    }
+                } else {
+                    expected.clone()
+                };
+                let local = self.register_local(
+                    binding,
+                    &bound_ty,
+                    false,
+                    IrAccess::Owned,
+                    pattern.span,
+                    addr,
+                );
+                self.scopes.last_mut().unwrap().insert(
+                    binding.clone(),
+                    Binding {
+                        closure: None,
+                        ty: bound_ty,
+                        mutable: false,
+                        access: IrAccess::Owned,
+                        id: local,
+                        origin: addr,
+                    },
+                );
+                let nested = self.check_pattern(nested, expected, borrowed, false, names, tainted);
+                MatchPattern::At(local, Box::new(nested))
+            }
             PatternKind::Binding(binding) => {
                 let path = std::slice::from_ref(binding);
                 let enum_context = matches!(expected, Ty::Enum(..)).then_some(expected);
@@ -6002,10 +6462,11 @@ impl Checker {
                 } else {
                     expected.clone()
                 };
+                let mutable = !borrowed && matches!(expected, Ty::Function(_, _, true, _));
                 let local = self.register_local(
                     binding,
                     &bound_ty,
-                    false,
+                    mutable,
                     IrAccess::Owned,
                     pattern.span,
                     addr,
@@ -6015,7 +6476,7 @@ impl Checker {
                     Binding {
                         closure: None,
                         ty: bound_ty,
-                        mutable: false,
+                        mutable,
                         access: IrAccess::Owned,
                         id: local,
                         origin: addr,
@@ -6033,8 +6494,179 @@ impl Checker {
                 }
                 self.check_variant_pattern(pattern, path, slots, expected, borrowed, names, tainted)
             }
+            PatternKind::Struct { ty, fields, rest } => {
+                let resolved = self.type_path(ty);
+                let (Ty::Struct(pattern_id, _), Ty::Struct(expected_id, _)) = (&resolved, expected)
+                else {
+                    if !matches!(resolved, Ty::Error) && !matches!(expected, Ty::Error | Ty::Never)
+                    {
+                        self.error(
+                            30,
+                            pattern.span,
+                            format!(
+                                "struct pattern '{}' does not match value of type '{}'",
+                                ty.path.join("::"),
+                                name(expected)
+                            ),
+                        );
+                    }
+                    *tainted = true;
+                    for field in fields {
+                        self.check_pattern(
+                            &field.pattern,
+                            &Ty::Error,
+                            borrowed,
+                            false,
+                            names,
+                            tainted,
+                        );
+                    }
+                    return MatchPattern::Wildcard;
+                };
+                if pattern_id != expected_id {
+                    self.error(
+                        30,
+                        pattern.span,
+                        format!(
+                            "struct pattern '{}' does not match value of type '{}'",
+                            ty.path.join("::"),
+                            name(expected)
+                        ),
+                    );
+                    *tainted = true;
+                }
+                let table = Rc::clone(&self.table);
+                let definition = table.info(*expected_id);
+                let mut checked = vec![None; definition.fields.len()];
+                let mut seen = HashSet::new();
+                for field in fields {
+                    let Some(index) = definition
+                        .fields
+                        .iter()
+                        .position(|declared| declared.name == field.field)
+                    else {
+                        self.error(
+                            30,
+                            field.span,
+                            format!(
+                                "struct '{}' has no field '{}'",
+                                definition.name, field.field
+                            ),
+                        );
+                        *tainted = true;
+                        self.check_pattern(
+                            &field.pattern,
+                            &Ty::Error,
+                            borrowed,
+                            false,
+                            names,
+                            tainted,
+                        );
+                        continue;
+                    };
+                    if !seen.insert(index) {
+                        self.error(
+                            30,
+                            field.span,
+                            format!(
+                                "field '{}' appears more than once in the struct pattern",
+                                field.field
+                            ),
+                        );
+                        *tainted = true;
+                    }
+                    let declared = &definition.fields[index];
+                    if !declared.visible_in(&self.module) {
+                        self.error(
+                            30,
+                            field.span,
+                            format!("field '{}' is private in this module", field.field),
+                        );
+                        *tainted = true;
+                    }
+                    let fact = self.check_pattern(
+                        &field.pattern,
+                        &declared.ty,
+                        borrowed,
+                        false,
+                        names,
+                        tainted,
+                    );
+                    checked[index] = Some(fact);
+                }
+                if !*rest && seen.len() != definition.fields.len() {
+                    let missing: Vec<_> = definition
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, _)| !seen.contains(index))
+                        .map(|(_, field)| field.name.as_str())
+                        .collect();
+                    self.error(
+                        30,
+                        pattern.span,
+                        format!(
+                            "struct pattern must mention every field without `..`; missing {}",
+                            missing.join(", ")
+                        ),
+                    );
+                    *tainted = true;
+                }
+                MatchPattern::Tuple(
+                    checked
+                        .into_iter()
+                        .map(|pattern| pattern.unwrap_or(MatchPattern::Wildcard))
+                        .collect(),
+                )
+            }
             PatternKind::Literal(literal) => {
                 self.check_literal_pattern(literal, expected, pattern.span, tainted)
+            }
+            PatternKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                if !integer(expected) {
+                    self.error(30, pattern.span, "range patterns require an integer value");
+                    *tainted = true;
+                    return MatchPattern::Wildcard;
+                }
+                let low_pattern = self.check_literal_pattern(start, expected, start.span, tainted);
+                let high_pattern = self.check_literal_pattern(end, expected, end.span, tainted);
+                let (
+                    MatchPattern::Literal(PatternLiteral::Integer(low)),
+                    MatchPattern::Literal(PatternLiteral::Integer(high)),
+                ) = (low_pattern, high_pattern)
+                else {
+                    if !*tainted {
+                        self.error(30, pattern.span, "range bounds must be integer literals");
+                        *tainted = true;
+                    }
+                    return MatchPattern::Wildcard;
+                };
+                let (Ok(low), Ok(mut high)) = (low.parse::<i128>(), high.parse::<i128>()) else {
+                    self.error(
+                        30,
+                        pattern.span,
+                        "range bounds are outside the supported integer range",
+                    );
+                    *tainted = true;
+                    return MatchPattern::Wildcard;
+                };
+                if !inclusive {
+                    high -= 1;
+                }
+                if low > high {
+                    self.error(
+                        30,
+                        pattern.span,
+                        "range pattern start must not exceed its end",
+                    );
+                    *tainted = true;
+                    return MatchPattern::Wildcard;
+                }
+                MatchPattern::Range { low, high }
             }
             PatternKind::Constant { path, value } => {
                 // A lone name that is a variant of the matched enum is that
@@ -6393,6 +7025,7 @@ impl Checker {
         match &expr.kind {
             ExprKind::Call {
                 callee,
+                type_arguments,
                 arguments,
                 interface: None,
             } if matches!(&callee.kind, ExprKind::Path(path)
@@ -6406,7 +7039,7 @@ impl Checker {
                         .contains_key(expanded.strip_prefix("self::").unwrap_or(&expanded))
                 })) =>
             {
-                self.generic_identity_call(expr, callee, arguments, expected)
+                self.generic_identity_call(expr, callee, type_arguments, arguments, expected)
             }
             ExprKind::Path(path)
                 if self.contextual_variant(path, expr.span, expected).is_some() =>
@@ -6792,8 +7425,10 @@ impl Checker {
             ExprKind::Interpolation(parts) => {
                 self.require_alloc(expr.span, "string interpolation");
                 for part in parts {
-                    let InterpolationPart::Value(value) = part else {
-                        continue;
+                    let (value, format) = match part {
+                        InterpolationPart::Value(value) => (value, None),
+                        InterpolationPart::FormattedValue(value, format) => (value, Some(format)),
+                        InterpolationPart::Text(_) => continue,
                     };
                     self.allow_array_value(value);
                     let ty = read_type(self.expr(value, None));
@@ -6809,6 +7444,16 @@ impl Checker {
                                 name(&ty)
                             ),
                         ),
+                    }
+                    if format.is_some_and(|format| {
+                        format.radix != memobits_syntax::InterpolationRadix::Decimal
+                    }) && !integer(&ty)
+                    {
+                        self.error(
+                            17,
+                            value.span,
+                            "binary, octal and hexadecimal interpolation require an integer value",
+                        );
                     }
                 }
                 Ty::String
@@ -6878,7 +7523,7 @@ impl Checker {
                             access: None,
                         });
                     }
-                    return self
+                    let ty = self
                         .qualified_functions
                         .get(key)
                         .cloned()
@@ -6892,6 +7537,7 @@ impl Checker {
                             );
                             Ty::Error
                         });
+                    return ty;
                 }
                 if let Some(binding) = self.lookup(&path[0]).cloned() {
                     if binding.closure.is_some()
@@ -7054,10 +7700,12 @@ impl Checker {
                                 let signature = match ir_scalar_function(&Ty::Function(
                                     vec![FunctionParameter {
                                         access: IrAccess::Owned,
+                                        reassignable: false,
                                         ty: operand_ty.clone(),
                                     }],
                                     Box::new(result.clone()),
                                     false,
+                                    None,
                                 )) {
                                     Some(IrType::Function(signature)) => signature,
                                     _ => return Ty::Error,
@@ -7351,12 +7999,14 @@ impl Checker {
                                 vec![
                                     FunctionParameter {
                                         access: IrAccess::Owned,
+                                        reassignable: false,
                                         ty: left_ty.clone(),
                                     },
                                     parameters[0].clone(),
                                 ],
                                 Box::new(result.clone()),
                                 false,
+                                None,
                             )) {
                                 Some(IrType::Function(signature)) => signature,
                                 _ => return Ty::Error,
@@ -7450,12 +8100,14 @@ impl Checker {
                                 vec![
                                     FunctionParameter {
                                         access: IrAccess::Borrow,
+                                        reassignable: false,
                                         ty: left_ty.clone(),
                                     },
                                     parameters[0].clone(),
                                 ],
                                 Box::new(BOOL),
                                 false,
+                                None,
                             )) {
                                 Some(IrType::Function(signature)) => signature,
                                 _ => return Ty::Error,
@@ -7568,12 +8220,14 @@ impl Checker {
                                 vec![
                                     FunctionParameter {
                                         access: IrAccess::Borrow,
+                                        reassignable: false,
                                         ty: left_ty.clone(),
                                     },
                                     parameters[0].clone(),
                                 ],
                                 Box::new(BOOL),
                                 false,
+                                None,
                             )) {
                                 Some(IrType::Function(signature)) => signature,
                                 _ => return Ty::Error,
@@ -7682,11 +8336,20 @@ impl Checker {
             }
             ExprKind::Call {
                 callee,
+                type_arguments,
                 arguments,
                 interface,
             } => {
                 if let Some(interface) = interface {
-                    return self.interface_selected_call(expr, id, callee, arguments, interface);
+                    return self.interface_selected_call(
+                        expr,
+                        id,
+                        callee,
+                        type_arguments,
+                        arguments,
+                        interface,
+                        expected,
+                    );
                 }
                 if let ExprKind::Path(path) = &callee.kind {
                     if path.as_slice() == ["drop"]
@@ -7931,7 +8594,14 @@ impl Checker {
                         if let Some(method) = &own_generics {
                             let candidate = candidate.clone();
                             let Some((inferred, inferred_result, inferred_function)) = self
-                                .generic_method_call(expr, &candidate, method, arguments, expected)
+                                .generic_method_call(
+                                    expr,
+                                    &candidate,
+                                    method,
+                                    type_arguments,
+                                    arguments,
+                                    expected,
+                                )
                             else {
                                 return Ty::Error;
                             };
@@ -7939,6 +8609,14 @@ impl Checker {
                             result = inferred_result;
                             function = inferred_function;
                         } else {
+                            if !type_arguments.is_empty() {
+                                self.error(
+                                    7,
+                                    expr.span,
+                                    "explicit generic arguments require a generic method",
+                                );
+                                return Ty::Error;
+                            }
                             if parameters.len() != arguments.len() {
                                 self.error(
                                     10,
@@ -7957,6 +8635,7 @@ impl Checker {
                         if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
                             let mut function_parameters = vec![FunctionParameter {
                                 access: ir_access(receiver_access),
+                                reassignable: false,
                                 ty: candidate.target.clone(),
                             }];
                             function_parameters.extend(parameters.clone());
@@ -7964,6 +8643,7 @@ impl Checker {
                                 function_parameters,
                                 Box::new(result.clone()),
                                 false,
+                                None,
                             )) {
                                 Some(IrType::Function(signature)) => signature,
                                 _ => {
@@ -7992,6 +8672,14 @@ impl Checker {
                     self.direct_callees
                         .insert(&**callee as *const Expr as usize);
                 }
+                if !type_arguments.is_empty() {
+                    self.error(
+                        7,
+                        expr.span,
+                        "explicit generic arguments require a generic function or inherent method",
+                    );
+                    return Ty::Error;
+                }
                 let ty = self.expr(callee, None);
                 // A `borrow fn` / `share fn` parameter (or a capture of a
                 // function value) is called through its reference.
@@ -7999,7 +8687,7 @@ impl Checker {
                     Ty::Reference { inner, .. } if matches!(*inner, Ty::Function(..)) => *inner,
                     other => other,
                 };
-                if let Ty::Function(params, result, var) = ty {
+                if let Ty::Function(params, result, var, _source) = ty {
                     if var && !self.place_mutable(callee) {
                         self.error(
                             4,
@@ -8160,7 +8848,9 @@ impl Checker {
             }
             ExprKind::Block(block) => {
                 let ty = self.block(block, expected).0;
-                if matches!(ty, Ty::Reference { .. }) || self.table.is_borrow_option(&ty) {
+                if matches!(ty, Ty::Reference { .. })
+                    || (self.table.is_borrow_option(&ty) && !self.is_borrow_string_option(&ty))
+                {
                     self.error(
                         17,
                         expr.span,
@@ -8181,7 +8871,9 @@ impl Checker {
                 let cond = read_type(self.expr(condition, Some(&BOOL)));
                 self.ensure(&cond, &BOOL, condition.span);
                 let (then_ty, _) = self.block(then_branch, expected);
-                if matches!(then_ty, Ty::Reference { .. }) || self.table.is_borrow_option(&then_ty)
+                if matches!(then_ty, Ty::Reference { .. })
+                    || (self.table.is_borrow_option(&then_ty)
+                        && !self.is_borrow_string_option(&then_ty))
                 {
                     self.error(
                         17,
@@ -8192,7 +8884,8 @@ impl Checker {
                 if let Some(other) = else_branch {
                     let else_ty = self.expr(other, expected.or(Some(&then_ty)));
                     if matches!(else_ty, Ty::Reference { .. })
-                        || self.table.is_borrow_option(&else_ty)
+                        || (self.table.is_borrow_option(&else_ty)
+                            && !self.is_borrow_string_option(&else_ty))
                     {
                         self.error(
                             17,
@@ -8335,7 +9028,11 @@ fn extension_candidates_for(
                 }
             }
         }
-        for (alias, path) in &project.manifest.prelude {
+        for (alias, path) in resolution
+            .module_preludes
+            .get(&declaration_module)
+            .unwrap_or(&project.manifest.prelude)
+        {
             imports.entry(alias.clone()).or_insert_with(|| path.clone());
         }
         let mut checker = Checker {
@@ -8388,6 +9085,7 @@ fn extension_candidates_for(
                     .iter()
                     .map(|parameter| FunctionParameter {
                         access: ir_access(parameter.access),
+                        reassignable: false,
                         ty: checker.type_path(&parameter.ty),
                     })
                     .collect();
@@ -8443,7 +9141,12 @@ fn extension_candidates_for(
     candidates
 }
 
-fn imports_for_module(module: &Module, project: &Project) -> HashMap<String, String> {
+fn imports_for_module(
+    module_name: &str,
+    module: &Module,
+    project: &Project,
+    resolution: &Resolution,
+) -> HashMap<String, String> {
     let mut imports = HashMap::new();
     for item in &module.items {
         if let ItemKind::Use { path, alias, .. } = &item.kind {
@@ -8460,7 +9163,11 @@ fn imports_for_module(module: &Module, project: &Project) -> HashMap<String, Str
             }
         }
     }
-    for (alias, path) in &project.manifest.prelude {
+    for (alias, path) in resolution
+        .module_preludes
+        .get(module_name)
+        .unwrap_or(&project.manifest.prelude)
+    {
         imports.entry(alias.clone()).or_insert_with(|| path.clone());
     }
     imports
@@ -8546,10 +9253,58 @@ fn check_standalone_once(
             ItemKind::Function {
                 external,
                 name,
+                generic_parameters,
                 parameters,
                 result,
+                return_source,
+                body,
                 ..
             } => {
+                if !generic_parameters.is_empty() {
+                    if return_source.is_some() {
+                        c.error(
+                            17,
+                            item.span,
+                            "generic functions cannot return borrowed String views",
+                        );
+                    }
+                    continue;
+                }
+                if let Some(source) = return_source {
+                    c.validate_borrowed_result_source(
+                        parameters,
+                        result.as_ref(),
+                        source,
+                        item.span,
+                    );
+                } else if let Some(result) = result.as_ref() {
+                    let result_ty = c.type_path(result);
+                    if c.table.is_borrow_option(&result_ty) {
+                        if c.is_borrow_string_option(&result_ty) {
+                            c.error(
+                                17,
+                                item.span,
+                                "borrowed String results require an explicit `from parameter` source",
+                            );
+                        } else {
+                            let span = result
+                                .arguments
+                                .iter()
+                                .find_map(|argument| match argument {
+                                    memobits_syntax::TypeArgument::Reference { span, .. } => {
+                                        Some(*span)
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or(result.span);
+                            c.error(
+                                17,
+                                span,
+                                "borrowed type results require embedded-loan tracking",
+                            );
+                        }
+                    }
+                }
                 if *external {
                     c.error(
                         15,
@@ -8557,19 +9312,49 @@ fn check_standalone_once(
                         "external functions require project host-profile validation",
                     );
                 }
+                for parameter in parameters {
+                    let parameter_ty = c.type_path(&parameter.ty);
+                    if c.table.is_borrow_option(&parameter_ty)
+                        && !c.is_borrow_string_option(&parameter_ty)
+                    {
+                        c.error(
+                            17,
+                            parameter.ty.span,
+                            "reference type arguments require embedded-loan tracking",
+                        );
+                    }
+                }
                 c.function_ids
                     .insert(name.clone(), FunctionId(next_function));
                 next_function += 1;
                 let params = parameters
                     .iter()
-                    .map(|p| FunctionParameter {
-                        access: ir_access(p.access),
-                        ty: c.type_path(&p.ty),
+                    .map(|p| {
+                        let ty = c.type_path(&p.ty);
+                        FunctionParameter {
+                            access: ir_access(p.access),
+                            reassignable: p.access == Access::Share
+                                && matches!(ty, Ty::Function(..))
+                                && parameter_cell_is_reassigned(body, &p.name),
+                            ty,
+                        }
                     })
                     .collect();
                 let result = result.as_ref().map(|t| c.type_path(t)).unwrap_or(UNIT);
                 if c.functions
-                    .insert(name.clone(), Ty::Function(params, Box::new(result), false))
+                    .insert(
+                        name.clone(),
+                        Ty::Function(
+                            params,
+                            Box::new(result),
+                            false,
+                            return_source.as_ref().and_then(|source| {
+                                parameters
+                                    .iter()
+                                    .position(|parameter| &parameter.name == source)
+                            }),
+                        ),
+                    )
                     .is_some()
                 {
                     c.error(14, item.span, format!("duplicate function '{name}'"));
@@ -8599,31 +9384,44 @@ fn check_standalone_once(
         if let ItemKind::Function {
             name,
             parameters,
+            return_source,
             body,
             ..
         } = &item.kind
         {
-            let Ty::Function(params, result, _) = c.functions.get(name).cloned().unwrap() else {
+            let Ty::Function(params, result, _, _) = c.functions.get(name).cloned().unwrap() else {
                 unreachable!()
             };
             if capture {
+                let mut signature = match ir_scalar_function(&Ty::Function(
+                    params.clone(),
+                    result.clone(),
+                    false,
+                    return_source.as_ref().and_then(|source| {
+                        parameters
+                            .iter()
+                            .position(|parameter| &parameter.name == source)
+                    }),
+                )) {
+                    Some(IrType::Function(signature)) => signature,
+                    _ => Signature {
+                        parameters: Vec::new(),
+                        result: Box::new(IrType::Primitive(Primitive::Unit)),
+                        borrowed_result_source: None,
+                    },
+                };
+                signature.borrowed_result_source = return_source.as_ref().and_then(|source| {
+                    parameters
+                        .iter()
+                        .position(|parameter| &parameter.name == source)
+                });
                 c.facts = Some(FunctionFacts {
                     id: c.function_ids[name],
                     span: item.span,
                     source_module: String::new(),
                     source_name: name.clone(),
                     specialization_key: None,
-                    signature: match ir_scalar_function(&Ty::Function(
-                        params.clone(),
-                        result.clone(),
-                        false,
-                    )) {
-                        Some(IrType::Function(signature)) => signature,
-                        _ => Signature {
-                            parameters: Vec::new(),
-                            result: Box::new(IrType::Primitive(Primitive::Unit)),
-                        },
-                    },
+                    signature,
                     locals: Vec::new(),
                     expressions: Vec::new(),
                     path_uses: Vec::new(),
@@ -8632,6 +9430,7 @@ fn check_standalone_once(
                     explicit_asserts: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
+                    self_field_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
                     selected_assignments: Vec::new(),
@@ -8715,6 +9514,7 @@ fn install_function_environment(
     module_name: &str,
     syntax: &Module,
     project: &Project,
+    resolution: &Resolution,
     generic_templates: &HashMap<String, GenericFunctionTemplate>,
     signatures: &HashMap<String, Ty>,
     ids: &HashMap<String, FunctionId>,
@@ -8758,7 +9558,11 @@ fn install_function_environment(
             | ItemKind::InherentExtension { .. } => {}
         }
     }
-    for (alias, path) in &project.manifest.prelude {
+    for (alias, path) in resolution
+        .module_preludes
+        .get(module_name)
+        .unwrap_or(&project.manifest.prelude)
+    {
         checker
             .imports
             .entry(alias.clone())
@@ -8816,7 +9620,11 @@ fn check_resolved_mode_once(
                 }
             }
         }
-        for (alias, path) in &project.manifest.prelude {
+        for (alias, path) in resolution
+            .module_preludes
+            .get(module_name)
+            .unwrap_or(&project.manifest.prelude)
+        {
             imports.entry(alias.clone()).or_insert_with(|| path.clone());
         }
     }
@@ -8842,7 +9650,8 @@ fn check_resolved_mode_once(
             } = &item.kind
             {
                 if !generic_parameters.is_empty() {
-                    let imports = imports_for_module(&source.syntax, project);
+                    let imports =
+                        imports_for_module(module_name, &source.syntax, project, resolution);
                     let bound_interfaces = bounds
                         .iter()
                         .map(|bound| qualified_interface(module_name, &imports, &bound.interface))
@@ -8914,7 +9723,7 @@ fn check_resolved_mode_once(
                     extension_ids.insert(
                         (
                             ExtensionIdentity {
-                                package: resolution.package.clone(),
+                                package: resolution.package_for_module(module_name).to_owned(),
                                 module: module_name.clone(),
                                 span: item.span,
                             },
@@ -8947,22 +9756,98 @@ fn check_resolved_mode_once(
                     generic_parameters,
                     parameters,
                     result,
+                    return_source,
+                    body,
                     ..
                 } => {
+                    if generic_parameters.is_empty() {
+                        for parameter in parameters {
+                            let parameter_ty = c.type_path(&parameter.ty);
+                            if c.table.is_borrow_option(&parameter_ty)
+                                && !c.is_borrow_string_option(&parameter_ty)
+                            {
+                                c.error(
+                                    17,
+                                    parameter.ty.span,
+                                    "reference type arguments require embedded-loan tracking",
+                                );
+                            }
+                        }
+                    }
+                    if !generic_parameters.is_empty() {
+                        if return_source.is_some() {
+                            c.error(
+                                17,
+                                item.span,
+                                "generic functions cannot return borrowed String views",
+                            );
+                        }
+                        continue;
+                    }
+                    if let Some(source) = return_source {
+                        c.validate_borrowed_result_source(
+                            parameters,
+                            result.as_ref(),
+                            source,
+                            item.span,
+                        );
+                    } else if let Some(result) = result.as_ref() {
+                        let result_ty = c.type_path(result);
+                        if c.table.is_borrow_option(&result_ty) {
+                            if c.is_borrow_string_option(&result_ty) {
+                                c.error(
+                                    17,
+                                    item.span,
+                                    "borrowed String results require an explicit `from parameter` source",
+                                );
+                            } else {
+                                let span = result
+                                    .arguments
+                                    .iter()
+                                    .find_map(|argument| match argument {
+                                        memobits_syntax::TypeArgument::Reference {
+                                            span, ..
+                                        } => Some(*span),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(result.span);
+                                c.error(
+                                    17,
+                                    span,
+                                    "borrowed type results require embedded-loan tracking",
+                                );
+                            }
+                        }
+                    }
                     if !generic_parameters.is_empty() {
                         continue;
                     }
                     let params = parameters
                         .iter()
-                        .map(|p| FunctionParameter {
-                            access: ir_access(p.access),
-                            ty: c.type_path(&p.ty),
+                        .map(|p| {
+                            let ty = c.type_path(&p.ty);
+                            FunctionParameter {
+                                access: ir_access(p.access),
+                                reassignable: p.access == Access::Share
+                                    && matches!(ty, Ty::Function(..))
+                                    && parameter_cell_is_reassigned(body, &p.name),
+                                ty,
+                            }
                         })
                         .collect();
                     let result = result.as_ref().map(|t| c.type_path(t)).unwrap_or(UNIT);
                     signatures.insert(
                         format!("{module_name}::{name}"),
-                        Ty::Function(params, Box::new(result), false),
+                        Ty::Function(
+                            params,
+                            Box::new(result),
+                            false,
+                            return_source.as_ref().and_then(|source| {
+                                parameters
+                                    .iter()
+                                    .position(|parameter| &parameter.name == source)
+                            }),
+                        ),
                     );
                 }
                 ItemKind::Type { .. }
@@ -9001,6 +9886,7 @@ fn check_resolved_mode_once(
             module_name,
             &source.syntax,
             project,
+            resolution,
             &generic_templates,
             &signatures,
             &ids,
@@ -9064,21 +9950,39 @@ fn check_resolved_mode_once(
         for item in &source.syntax.items {
             if let ItemKind::Function {
                 name,
+                external,
                 parameters,
+                return_source,
                 body,
                 ..
             } = &item.kind
             {
                 let key = format!("{module_name}::{name}");
-                if let (Some(Ty::Function(params, result, _)), Some(id)) =
+                if let (Some(Ty::Function(params, result, _, _)), Some(id)) =
                     (signatures.get(&key), ids.get(&key))
                 {
                     let ir_signature = if lowering {
-                        ir_scalar_function(&Ty::Function(params.clone(), result.clone(), false))
+                        ir_scalar_function(&Ty::Function(
+                            params.clone(),
+                            result.clone(),
+                            false,
+                            return_source.as_ref().and_then(|source| {
+                                parameters
+                                    .iter()
+                                    .position(|parameter| &parameter.name == source)
+                            }),
+                        ))
                     } else {
                         None
                     };
                     if let Some(IrType::Function(signature)) = ir_signature {
+                        let mut signature = signature;
+                        signature.borrowed_result_source =
+                            return_source.as_ref().and_then(|source| {
+                                parameters
+                                    .iter()
+                                    .position(|parameter| &parameter.name == source)
+                            });
                         c.facts = Some(FunctionFacts {
                             id: *id,
                             span: item.span,
@@ -9094,6 +9998,7 @@ fn check_resolved_mode_once(
                             explicit_asserts: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
+                            self_field_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
                             selected_assignments: Vec::new(),
@@ -9111,7 +10016,27 @@ fn check_resolved_mode_once(
                             share_function_arguments: Vec::new(),
                         });
                     }
-                    check_function_body(&mut c, parameters, body, params.clone(), *result.clone());
+                    // External declarations have no guest body to type-check.
+                    // Their declared signature is still retained for call
+                    // checking and IR import lowering.
+                    if *external {
+                        let previous_parameter_origins = std::mem::take(&mut c.parameter_origins);
+                        c.scopes.push(HashMap::new());
+                        for (parameter, function_parameter) in parameters.iter().zip(params.clone())
+                        {
+                            bind_parameter(&mut c, parameter, function_parameter.ty);
+                        }
+                        c.scopes.pop();
+                        c.parameter_origins = previous_parameter_origins;
+                    } else {
+                        check_function_body(
+                            &mut c,
+                            parameters,
+                            body,
+                            params.clone(),
+                            *result.clone(),
+                        );
+                    }
                     if let Some(facts) = c.facts.take() {
                         all_facts.push(facts);
                     }
@@ -9142,7 +10067,7 @@ fn check_resolved_mode_once(
                 }
                 let function = extension_ids[&(
                     ExtensionIdentity {
-                        package: resolution.package.clone(),
+                        package: resolution.package_for_module(module_name).to_owned(),
                         module: module_name.clone(),
                         span: item.span,
                     },
@@ -9160,6 +10085,7 @@ fn check_resolved_mode_once(
                     .iter()
                     .map(|parameter| FunctionParameter {
                         access: ir_access(parameter.access),
+                        reassignable: false,
                         ty: if parameter.name == "self" {
                             target_ty.clone()
                         } else {
@@ -9177,6 +10103,7 @@ fn check_resolved_mode_once(
                         params.clone(),
                         Box::new(result.clone()),
                         false,
+                        None,
                     )) {
                         c.facts = Some(FunctionFacts {
                             id: function,
@@ -9193,6 +10120,7 @@ fn check_resolved_mode_once(
                             explicit_asserts: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
+                            self_field_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
                             selected_assignments: Vec::new(),
@@ -9301,6 +10229,7 @@ fn check_resolved_mode_once(
                 &request.template.module,
                 &source.syntax,
                 project,
+                resolution,
                 &generic_templates,
                 &signatures,
                 &ids,
@@ -9309,6 +10238,7 @@ fn check_resolved_mode_once(
                 .iter()
                 .map(|parameter| FunctionParameter {
                     access: ir_access(parameter.access),
+                    reassignable: false,
                     ty: c.type_path(&parameter.ty),
                 })
                 .collect::<Vec<_>>();
@@ -9334,6 +10264,7 @@ fn check_resolved_mode_once(
                     explicit_asserts: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
+                    self_field_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
                     selected_assignments: Vec::new(),
@@ -9371,7 +10302,7 @@ fn check_resolved_mode_once(
                     diagnostics.push(diagnostic(
                         7,
                         request.method.span,
-                        "generic inherent method specialization limit exceeded (maximum 256 distinct methods)",
+                        "generic method specialization limit exceeded (maximum 256 distinct methods)",
                     ));
                     method_limit_reported = true;
                 }
@@ -9380,11 +10311,11 @@ fn check_resolved_mode_once(
             }
             method_index += 1;
             made_progress = true;
-            if request.identity.package != resolution.package {
+            if request.identity.package != resolution.package_for_module(&request.module) {
                 diagnostics.push(diagnostic(
                     7,
                     request.method.span,
-                    "generic inherent method package is unavailable",
+                    "generic method package is unavailable",
                 ));
                 continue;
             }
@@ -9392,7 +10323,7 @@ fn check_resolved_mode_once(
                 diagnostics.push(diagnostic(
                     7,
                     request.method.span,
-                    "generic inherent method module is unavailable",
+                    "generic method module is unavailable",
                 ));
                 continue;
             };
@@ -9405,12 +10336,13 @@ fn check_resolved_mode_once(
                 diagnostics.push(diagnostic(
                     7,
                     request.method.span,
-                    "generic inherent extension source is unavailable",
+                    "generic method extension source is unavailable",
                 ));
                 continue;
             };
             let method = match &extension.kind {
-                ItemKind::InherentExtension { methods, .. } => methods.iter().find(|method| {
+                ItemKind::InherentExtension { methods, .. }
+                | ItemKind::Extension { methods, .. } => methods.iter().find(|method| {
                     method.span == request.method.span && method.name == request.method.name
                 }),
                 _ => None,
@@ -9419,7 +10351,7 @@ fn check_resolved_mode_once(
                 diagnostics.push(diagnostic(
                     7,
                     request.method.span,
-                    "generic inherent method source is unavailable",
+                    "generic method source is unavailable",
                 ));
                 continue;
             };
@@ -9461,16 +10393,19 @@ fn check_resolved_mode_once(
                 &request.module,
                 &source.syntax,
                 project,
+                resolution,
                 &generic_templates,
                 &signatures,
                 &ids,
             );
             let mut parameter_types = vec![FunctionParameter {
                 access: ir_access(method.receiver),
+                reassignable: false,
                 ty: request.target.clone(),
             }];
             parameter_types.extend(method.parameters.iter().map(|parameter| FunctionParameter {
                 access: ir_access(parameter.access),
+                reassignable: false,
                 ty: c.type_path(&parameter.ty),
             }));
             let result = method
@@ -9483,6 +10418,7 @@ fn check_resolved_mode_once(
                     parameter_types.clone(),
                     Box::new(result.clone()),
                     false,
+                    None,
                 )) {
                     c.facts = Some(FunctionFacts {
                         id: request.id,
@@ -9499,6 +10435,7 @@ fn check_resolved_mode_once(
                         explicit_asserts: Vec::new(),
                         explicit_replaces: Vec::new(),
                         explicit_swaps: Vec::new(),
+                        self_field_extractions: Vec::new(),
                         selected_calls: Vec::new(),
                         selected_operators: Vec::new(),
                         selected_assignments: Vec::new(),
@@ -9620,7 +10557,7 @@ fn infer_direct_type_parameter(
 /// A `borrow`/`share` function parameter is never `var fn`: `share fn` already
 /// allows the callee to call a `var fn` value it is lent.
 fn check_declared_parameter(c: &mut Checker, access: IrAccess, ty: &Ty, span: Span) {
-    if access != IrAccess::Owned && matches!(ty, Ty::Function(_, _, true)) {
+    if access != IrAccess::Owned && matches!(ty, Ty::Function(_, _, true, _)) {
         c.error(
             17,
             span,
@@ -9694,8 +10631,24 @@ mod access_tests {
     use memobits_syntax::{parse, StatementKind};
 
     #[test]
+    fn share_fn_reassignment_summary_ignores_shadowed_bindings() {
+        let parsed = parse(
+            SourceId(0),
+            "fn target(f: share fn() -> i32, next: fn() -> i32) { { var f := next; f = next; } }",
+        );
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+            panic!("expected function")
+        };
+        assert!(!parameter_cell_is_reassigned(body, "f"));
+    }
+
+    #[test]
     fn generic_receiver_specialization_distinguishes_declaring_packages() {
-        let parsed = parse(SourceId(0), "type Wrap<T> { value: T } extend { fn size(borrow self) -> i32 { 1 } } fn use_wrap(value: Wrap<i32>) {}");
+        let parsed = parse(
+            SourceId(0),
+            "type Wrap<T> { value: T } extend { fn size(borrow self) -> i32 { 1 } } fn use_wrap(value: Wrap<i32>) {}",
+        );
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let (table, diagnostics) = TypeTable::build(&[("main", &parsed.module)], HashMap::new());
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -9897,10 +10850,12 @@ mod access_tests {
         let ty = Ty::Function(
             vec![FunctionParameter {
                 access: IrAccess::Share,
+                reassignable: false,
                 ty: I32,
             }],
             Box::new(UNIT.clone()),
             false,
+            None,
         );
         let Some(IrType::Function(signature)) = ir_scalar_function(&ty) else {
             panic!("function type should lower");

@@ -61,6 +61,17 @@ test fn generic_functions() {
     assert(again + identity(2) == 42);
 }
 
+// Explicit generic call arguments follow declaration order. A supplied list
+// names every type/const parameter; omitting it keeps ordinary inference.
+fn add_width<T, const N: u32>(items: array<T, N>) -> u32 { N }
+
+test fn explicit_generic_call_arguments() {
+    let box := Box<i32> { value: 41 };
+    let values: array<i32, 1> = [42];
+    assert(identity<i32>(box.read_value()) == 41);
+    assert(add_width<i32, 1>(values) == 1);
+}
+
 fn echo_array<T, const N: u32>(value: array<T, N>) -> array<T, N> { value }
 
 fn relay_array<T, const N: u32>(value: array<T, N>) -> array<T, N> {
@@ -95,6 +106,15 @@ fn relay_render<T>(value: T) -> i32 where T: Render {
 test fn generic_interface_forwarding() {
     let point := RenderPoint { value: 42 };
     assert(relay_render(point) == 42);
+}
+
+interface Echo { fn echo<T>(borrow self, value: T) -> T; }
+type Echoer { marker: bool }
+extend Echoer of Echo { fn echo<U>(borrow self, value: U) -> U { value } }
+
+test fn generic_interface_methods() {
+    let echoer := Echoer { marker: true };
+    assert(echoer.echo<i32>(40) of Echo + echoer.echo(2) of Echo == 42);
 }
 
 test fn nested_generic_methods() {
@@ -275,6 +295,66 @@ fn flow<T>(valve: T) -> T::Producer::Output where T: Producer + Consumer {
 
 test fn generic_projection_through_several_bounds() {
     assert(flow(Valve { n: 5 }) == 42);
+}
+
+interface GuideInner { type Item; }
+interface GuideOuter { type Element; }
+type GuideCell { marker: bool }
+extend GuideCell of GuideInner { type Item = i32; }
+type GuideWrapper { marker: bool }
+extend GuideWrapper of GuideOuter { type Element = GuideCell; }
+
+fn nested_item<T>(value: T) -> T::GuideOuter::Element::GuideInner::Item
+    where T: GuideOuter { 42 }
+
+test fn nested_associated_projections() {
+    assert(nested_item(GuideWrapper { marker: true }) == 42);
+}
+
+interface BoundGuideOuter { type Output; }
+interface BoundGuideMeasure { type Code; fn measure(borrow self) -> i32; }
+type BoundGuideCell { value: i32 }
+
+extend BoundGuideCell of BoundGuideMeasure {
+    type Code = i32;
+    fn measure(borrow self) -> i32 { self.value }
+}
+
+type BoundGuideWrapper { marker: bool }
+extend BoundGuideWrapper of BoundGuideOuter { type Output = BoundGuideCell; }
+
+type BoundGuideHolder<T>
+    where T::BoundGuideOuter::Output: BoundGuideMeasure, T: BoundGuideOuter {
+    marker: bool,
+} extend {
+    fn measure_value(borrow self, value: T::BoundGuideOuter::Output) -> i32 {
+        value.measure() of BoundGuideMeasure
+    }
+}
+
+fn measure_projected<T>(value: T::BoundGuideOuter::Output) -> i32
+    where T::BoundGuideOuter::Output: BoundGuideMeasure, T: BoundGuideOuter {
+    value.measure() of BoundGuideMeasure
+}
+
+fn code_projected<T>() -> T::BoundGuideOuter::Output::BoundGuideMeasure::Code
+    where T::BoundGuideOuter::Output: BoundGuideMeasure, T: BoundGuideOuter { 42 }
+
+type BoundGuideMethodHost { marker: bool } extend {
+    fn measure_projected<U>(borrow self, value: U::BoundGuideOuter::Output) -> i32
+        where U::BoundGuideOuter::Output: BoundGuideMeasure, U: BoundGuideOuter {
+        value.measure() of BoundGuideMeasure
+    }
+}
+
+test fn bounds_can_name_projected_associated_types() {
+    let holder := BoundGuideHolder<BoundGuideWrapper> { marker: true };
+    let method_host := BoundGuideMethodHost { marker: true };
+    let cell := BoundGuideCell { value: 42 };
+    assert(holder.measure_value(cell) == 42);
+    assert(measure_projected<BoundGuideWrapper>(BoundGuideCell { value: 42 }) == 42);
+    assert(code_projected<BoundGuideWrapper>() == 42);
+    assert(method_host.measure_projected<BoundGuideWrapper>(BoundGuideCell { value: 42 }) == 42);
 }
 
 // A const parameter in scope is a `u32` value: usable in arithmetic,

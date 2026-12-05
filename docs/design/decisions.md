@@ -8,6 +8,53 @@ later dated checkpoints supersede earlier wording when they conflict. Syntax
 examples are normative only where explicitly stated; unresolved API spellings
 remain proposals.
 
+## Explicit generic call arguments (implemented 2026-12-05)
+
+Generic free functions and generic methods may receive explicit
+arguments in postfix form, for example `identity<i32>(value)` or
+`array_width<u8, 4>(items)`. Arguments follow declaration order and must
+specify every type and const parameter; the compiler checks each argument's
+kind and seeds ordinary call inference with the supplied bindings. Calls with
+no explicit list retain inference. To keep `<` comparisons unambiguous, the
+callee and opening `<` must be adjacent; `value < 4` remains a comparison.
+Interface methods and their `extend T of I` implementations may declare their
+own type/const parameters and `where` bounds. Interface and implementation
+signatures must agree on parameter kinds, method bounds, receiver access, and
+alpha-equivalent parameter/result types. The selected implementation is
+specialized at each `of Interface` call using the same inference and evidence
+rules as a generic inherent method.
+
+## Nested associated type projections (implemented 2026-12-05)
+
+A generic parameter may project through multiple associated types using an
+explicit interface/name pair at each step: for example,
+`T::Outer::Element::Inner::Item`. The first pair resolves through the selected
+bound evidence for `T`; each later pair resolves through selected bound
+evidence or a visible implementation for the concrete type produced by the
+previous associated type. `T::Name` and `T::Interface::Name` remain available for a single
+projection. Further shorthand is not inferred: every nested step names its
+interface. Missing, private, or ambiguous steps are type errors.
+
+## Bounds on projected associated types (implemented 2026-12-05)
+
+Generic function, method and nominal type `where` clauses may constrain an
+associated projection, for example
+`where T::Outer::Output: Measure, T: Outer`. The base bound is required for
+each explicit projection step and is processed before the projected bound,
+regardless of source order. Its selected evidence is forwarded into generic
+calls and can resolve further associated projections such as
+`T::Outer::Output::Measure::Code`. Associated types do not need to declare
+their own interface bounds. Bounds on a bare `T::Name` projection remain
+subject to the existing uniqueness and evidence checks.
+
+## Mutable function payloads in consuming matches (implemented 2026-12-05)
+
+When a consuming `match` binds a `var fn(...)` enum payload, that binding is a
+mutable local because the match owns the payload and moves it into the arm.
+This permits calls that mutate the closure environment and preserves the
+payload's ownership cleanup. A borrowing or projected in-place match does not
+grant mutation; its payload binding remains read-only.
+
 ## Project and build
 
 The [host profile manifest design](host-profiles.md) records the next schema
@@ -188,9 +235,10 @@ describe the existing schema where their field locations differ.
   counts UTF-8 bytes, and `.scalar_at(offset)` reads at a byte offset. A source
   loop can advance across valid scalars by their UTF-8 widths; this does not
   promise an iterator API.
-  Integer indexing is unsupported. Initial interpolation accepts identifiers
-  only, reads without consuming, and formats basic types only. String literals
-  appear as owned `String`; storage may be optimized without changing semantics.
+  Integer indexing is unsupported. Initial interpolation accepted identifiers
+  only, read without consuming, and formatted basic types; G4-02 below adds
+  bounded width/alignment formatting. String literals appear as owned `String`;
+  storage may be optimized without changing semantics.
 - Property/getter/setter systems, static storage, tasks, and parallel execution
   are deferred. The host/task boundary needs a separate design. Properties are
   not ordinary field syntax. The implemented I1 extension slice selects a
@@ -361,17 +409,22 @@ describe the existing schema where their field locations differ.
   and negative evidence. Only compositions that cannot be proven sound stay
   rejected, each with a specific diagnostic and test.
 - **References stay second-class.** References are parameter and local-loan
-  forms only: no reference-returning functions, no references stored in
-  struct, tuple, array or enum storage, and no named lifetime parameters.
-  Data moves by value; `borrow`/`share` parameters and local loans provide
-  access. This is a direction for future work, not a change to shipped
-  behavior.
+  forms. General reference-returning functions, references stored in struct,
+  tuple, array or enum storage, and named lifetime parameters remain rejected.
+  The narrow internal `(borrow string)? from parameter` result is documented
+  under STR-10 and does not make arbitrary references first-class. Data moves
+  by value; `borrow`/`share` parameters and local loans provide access.
 - **No implicit partial moves.** Moving a value out of a field, element or
   payload of a live owner stays rejected. The intended explicit forms are a
   place replacement that returns the old value (spelling open, e.g.
   `replace(place, new_value)`) and a same-type `swap` of two disjoint places;
   neither needs a default value or leaves a hole in the owner. Whole-owner
-  destructuring and consuming `match` of a whole owner remain supported.
+  destructuring and consuming `match` of a whole owner remain supported. A
+  consuming `self` method is also allowed to move a direct field projection:
+  because the receiver is transferred at entry, lowering destructures every
+  field into a fresh local and ordinary cleanup releases the fields the method
+  does not return. Borrowed/shared receivers, nested projections and closure
+  captures remain subject to the no-partial-move rule.
 - **Fixed-array spelling.** `Array<T, N>` is the target spelling, consistent
   with `List<T>`, `Option<T>` and other applied types. The earlier
   `array(T; N)` proposal is withdrawn. `Bytes<N>` remains a compatibility
@@ -758,10 +811,13 @@ Facts about the shipped behavior; no new decisions.
 
 - Grammar: a string literal body is split at lex time. `{{` and `}}` are
   literal braces; `{name}` is a placeholder where `name` is one identifier
-  (a letter or `_`, then letters, digits or `_`; Unicode letters allowed). A
+  (a letter or `_`, then letters, digits or `_`; Unicode letters allowed). G4-02
+  adds `{name:WIDTH}`, `{name:<WIDTH}`, `{name:>WIDTH}`, `{name:^WIDTH}` and
+  `{name:0WIDTH}`; integer radix suffixes `b`, `o` and `x` can follow these
+  forms. A
   lone `}`, an unterminated `{`, an empty `{}` and anything else inside the
-  braces (spaces, expressions, field access, calls, `:` format specifiers,
-  nested braces, string literals) is a lexical error SE001 whose span covers
+  braces (spaces, expressions, field access, calls, unsupported format
+  specifiers, nested braces, string literals) is a lexical error SE001 whose span covers
   the offending braces. Backslash escapes were outside the G4 slice. See the
   [current literal syntax](utf8-text-slice.md#executable-literals-and-ownership).
   A literal
@@ -811,9 +867,31 @@ Facts about the shipped behavior; no new decisions.
   The three formatting helpers are added to the module only when an
   interpolation is reachable. Text pieces use the same static data table as
   string literals.
-- Limits: floats (above); width, padding, precision and other format
-  specifiers; interpolating expressions or fields (bind a local first);
+- Limits: precision, radix, sign-aware numeric padding and other format
+  specifiers beyond G4-02; interpolating expressions or fields (bind a local first);
   interpolation in `const` initializers (a later step); raw literals.
+
+### Shipped G4-02 details (2026-12-05)
+
+- A format specifier may set a minimum UTF-8 byte width from 1 through 1024.
+  `{name:WIDTH}` and `{name:>WIDTH}` right-align with spaces; `<` left-aligns,
+  `^` centers, and `0WIDTH` right-aligns with ASCII `0`. Centering puts the
+  extra byte on the right. Values at least as wide as the requested width are
+  unchanged. This applies uniformly to String, integer, float, bool and char
+  values; width counts UTF-8 bytes and padding is ASCII.
+- Integer specifiers additionally support binary (`b`), octal (`o`) and
+  lowercase hexadecimal (`x`), with optional alignment and width such as
+  `{n:x}`, `{n:08x}` and `{n:>16b}`. Negative signed values keep a leading
+  minus sign. Decimal remains the default; float precision, uppercase hex,
+  prefixes and sign-aware zero padding remain open.
+- The resolved width and alignment are part of an interpolation's synthesized
+  function shape. Wasm includes padding in its checked length pass, reserves
+  once, then writes the fill bytes and value into the same allocation. Constant
+  identifiers are padded during constant interpolation folding.
+- Tests cover grammar and spans, malformed/out-of-range widths, all value
+  categories, left/right/center alignment, zero fill, multibyte UTF-8 widths,
+  source/Wasm output parity, IR rejection of invalid width/fill metadata, and
+  4096 iterations under a one-page memory cap.
 
 ### Shipped G6 details (2026-11-24)
 
@@ -919,8 +997,9 @@ Facts about the shipped behavior; no new decisions.
   optional `-`, `true`/`false`, char, string without placeholders), a name, a
   variant path with sub-patterns, or a tuple/group; `(p | q)` groups. `|`
   alternatives and sub-patterns nest at any depth. A guard is `if expr`
-  between the pattern and `=>` (any `bool` expression). Float literals,
-  struct patterns and `@` stay SE002. `[v; name]` repeat counts take any
+  between the pattern and `=>` (any `bool` expression). Float and struct
+  patterns were added in PAT-02c/d below; `@` is covered by PAT-02a.
+  `[v; name]` repeat counts take any
   identifier (an identifier after `;` cannot be anything else); an unknown or
   non-`u32` name is reported by the const pass (NE001 / TE017).
 - Scrutinee types: besides enums and tuples, any integer, float, bool, char or
@@ -928,7 +1007,8 @@ Facts about the shipped behavior; no new decisions.
   place and never moved (a string temporary is released after the match); a
   lone binding arm is allowed for these types (an integer copy, a read-only
   reference for strings) and stays TE030 for an enum or tuple scrutinee.
-  Floats accept only `_`/a binding (no float literal or constant pattern).
+  Float scrutinees were initially limited to `_`/a binding; PAT-02d below adds
+  finite float literal and constant patterns.
 - Literal semantics: equality in the scrutinee's type. Integers must fit the
   type (TE030 "does not fit u8", also `-1` for unsigned); bool/char/string
   literals need a bool/char/string position; strings compare length then bytes
@@ -979,11 +1059,68 @@ Facts about the shipped behavior; no new decisions.
 - Limits: the guard, literal and unbound-String limits that G7 recorded here
   (aggregate bindings and String-owning tuples in payloads, a literal on the
   `Ok` payload of `string ! E`, a variant that leaves a String unbound) are
-  lifted by F2 (below). `@` bindings, struct patterns, ranges and float
-  patterns remain open.
+  lifted by F2 (below). `@`, struct and range patterns are implemented in
+  PAT-02a/b/c; float patterns are implemented in PAT-02d.
 - Tests: `crates/memobits-cli/tests/g7_patterns.rs` (20), parser/analysis tests
   updated for the removed gates; guide `enums_outcomes.mb` (`literal_patterns`,
   `constant_patterns`, `or_patterns`, `guards`: 109 tests).
+
+### Shipped PAT-02a details (2026-12-05)
+
+- `name @ pattern` introduces `name` at the same value position that the
+  nested pattern checks. The alias is in scope for the arm and guard, follows
+  source-order duplicate-binding checks, and participates in or-pattern
+  binding agreement, usefulness, exhaustiveness and LSP local discovery.
+- In-place matches may alias any type supported by the nested pattern. The
+  alias is a copy for primitives and a read-only reference for owner values.
+  Consuming matches permit aliases only for primitive values; an owner alias
+  together with nested payload movement would otherwise require an implicit
+  partial move. Such uses receive TE017 and should use an in-place match.
+- Tests: `g7_patterns.rs` adds source/Wasm runtime coverage plus the consuming
+  owner diagnostic. The guide's `at_patterns` test covers primitive and
+  borrowed String aliases.
+
+### Shipped PAT-02b details (2026-12-05)
+
+- Integer patterns accept literal bounds in half-open `lo..hi` and inclusive
+  `lo..=hi` form, at any supported pattern depth. Both bounds are checked in
+  the scrutinee's integer type; non-integer scrutinees, mismatched literal
+  types, out-of-range bounds, and descending or empty intervals are rejected.
+- Coverage partitions each finite integer type at every range and literal
+  boundary. This detects overlapping or unreachable intervals and proves
+  exhaustiveness only when the intervals cover the full width of the type.
+  Guards remain non-covering. Source lowering dispatches across the same
+  adjacent interval partition, including ranges nested in tuple and enum
+  patterns; standalone Wasm follows the shared lowered IR.
+- Bounds are integer literals only. Named constants and computed endpoints,
+  constant expressions, and float ranges are not accepted.
+- Tests: `crates/memobits-cli/tests/g7_patterns.rs` covers signed and unsigned
+  boundaries, inclusive and half-open intervals, nested tuple intervals,
+  unreachable overlaps, and gaps. The guide's `integer_range_patterns` test
+  exercises both signed and unsigned values.
+
+### Shipped PAT-02c details (2026-12-05)
+
+- Struct patterns (`Type { field, field: pattern, .. }`) match nominal
+  structs by type path, check field visibility and duplicates, and require
+  `..` when fields are omitted. Shorthand fields bind by name; nested patterns
+  recurse through declared field types, and omitted owner fields are released
+  exactly once. Float patterns and mutable payload bindings remain open.
+- Tests: `g7_patterns.rs` covers generic and nested structs, shorthand and
+  nested patterns, field diagnostics, and a capped-memory owner cleanup case;
+  the guide covers the common selected-field form.
+
+### Shipped PAT-02d details (2026-12-05)
+
+- Finite f32/f64 literals and floating-point constants are equality patterns.
+  Their values are normalized to the matched width, so equivalent spellings
+  and positive/negative zero share reachability. Float literals do not prove
+  exhaustiveness; a wildcard or binding arm is required. Float ranges and
+  non-finite patterns remain unsupported because IEEE NaN is not equal to
+  itself.
+- Lowering compares the typed float value with IEEE equality in source and
+  Wasm. Tests cover both widths, constants, nested numeric typing, duplicate
+  patterns and fallback requirements; the guide has a focused example.
 
 ### Shipped G8 details (2026-11-24)
 
@@ -1834,10 +1971,16 @@ R1 owning overwrite and the H3 generics step).
   released at the end of the statement). IR validation (`scoped_string.rs`) now accepts a
   struct or enum `Assign` with `initialize: false` on a mutable non-parameter local. A stored
   `var h := owner.share()` handle keeps its store-through-reference path.
-- **Still rejected.** A `share fn(...)` parameter cannot be reassigned as a whole (it lends
-  the caller's function value): TE018 "a `share fn` parameter lends the caller's function
-  value and cannot be reassigned as a whole yet". Pre-existing limits found while testing,
-  unchanged: a struct with an `array<string, N>` field built from a named array local, and
+- **F5 follow-up (2026-12-05).** A `share fn(...)` parameter may be reassigned as a whole.
+  The compiler determines this effect before checking callers, so declaration order does
+  not change the required access. Calls to a function that replaces the cell require a
+  mutable function-value place (TE004); calls to ordinary `share fn` parameters that only
+  invoke the value retain the existing borrow behavior and can still accept immutable
+  function values. Lowering stages the replacement, exchanges it through the caller's
+  shared cell, and releases the previous closure once. The `h5b_function_ownership.rs`
+  coverage replaces a heap-capturing closure 100 times in source and Wasm and rejects an
+  immutable source place.
+- Pre-existing limits found while testing, unchanged: a struct with an `array<string, N>` field built from a named array local, and
   a struct with an array-of-String field read through `shelf.items[i]`, fail IR validation
   (TE018) with or without reassignment. The later string-array ownership fix
   covers named array moves into struct fields and indexed reads in that case.
@@ -1943,7 +2086,7 @@ R1 owning overwrite and the H3 generics step).
 
 ## Execution engines and the Component Model (2026-11-26, user decision)
 
-> Implementation status: S5-2a is complete. S5-2b and S5-2c have shipped first slices, including application `(i32?)?` as WIT `option<option<s32>>`; other nested and aggregate mappings and additional host capabilities remain future work. See the [roadmap](../roadmap.md) for current limits.
+> Implementation status: S5-2a is complete. S5-2b and S5-2c have shipped first slices, including direct WIT `string` and primitive-element `list<T>` parameters/results, application two-level scalar options `(T?)?` as WIT `option<option<T>>`, Unit result outcomes, and CLI console text I/O; lists of owned values, other aggregate mappings and additional host capabilities remain future work. See the [roadmap](../roadmap.md) for current limits.
 
 - Two engines are used, selected by command rather than by a flag:
   - `mb run` and `mb test` use **wasmi** (interpreter: instant start, fuel
@@ -1956,19 +2099,18 @@ R1 owning overwrite and the H3 generics step).
   `mb exec`. wasmtime is built behind a
   Cargo feature that is enabled by default for `mb`.
 - The Component Model is the external ABI direction: supported exported
-  signatures map scalar types, primitive application options, exactly `(i32?)?`, and selected error outcomes; the broader mapping
+  signatures map scalar types, direct `string` values, primitive application options, two-level scalar `(T?)?`, and selected error outcomes; the broader mapping
   plan includes `string`→`string`, `List<T>`→`list<T>`, `T?`→`option<T>`,
   `T ! E`→`result<T, E>`, structs→`record`, enums→`variant`, tuples→`tuple`,
   with names in kebab-case. This broader mapping is not fully implemented.
-- The CLI console capability is available through a WIT import. Additional
-  host capabilities mapped from `[host] profile` remain future work.
+- The CLI console profile supports WIT imports for integer output and Unicode scalar input/output. Additional host capabilities mapped from `[host] profile` remain future work.
 - Original planned order and current status: (1) `mb exec` with wasmtime and
   engine parity tests — complete; (2) WIT type mapping and
-  `mb build --component` — partial, with scalar components, primitive application options, the bounded nested i32 option and a limited
+  `mb build --component` — partial, with scalar components, primitive application options, two-level nested scalar options and a limited
   application outcome slice shipped; (3) host capabilities as WIT imports —
   partial, with the CLI console import shipped. Other aggregate mappings, derived
-  errors, Unit outcome payloads and additional capabilities remain gated.
+  errors and additional capabilities remain gated; Unit outcome payloads are shipped.
   Core Wasm and Component library exports now also support primitive `T?`,
   `T ! Error` and `T ?! Error` results with owned scalar parameters; outcomes
-  require exact root `Error`. Component functions accept at most 16 scalar
-  parameters. The CLI runner still invokes only zero-argument exports.
+  require exact root `Error`. Component functions accept at most 16 flattened
+  canonical parameters. The CLI runner still invokes only zero-argument exports.

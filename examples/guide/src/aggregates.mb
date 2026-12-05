@@ -1,5 +1,10 @@
 // A direct share parameter can replace a String field. The caller retains
 // ownership and cleanup; the callee only has exclusive access during the call.
+// Public nominal records with primitive, String, List<primitive>, and
+// List<string> fields are also supported by library Component exports. Their
+// WIT canonical adapters copy owned values and reclaim them after each call.
+// See the Component topic and CLI Component API tests for the multi-module
+// build setup; nested records and nested List fields are not supported yet.
 type TextRecord { text: string, tag: u32 }
 // Inline anonymous enum declarations keep their nominal identity by source
 // site; unit and payload variants can be selected by an expected type.
@@ -20,6 +25,43 @@ type OpaqueHandle; extend {
 
 type GuideCounter { value: i32 } extend {
     fn doubled(borrow self) -> i32 { self.value * 2 }
+}
+
+type GuidePoint { x: i32, y: i32 }
+
+fn guide_point_score(point: borrow GuidePoint) -> i32 {
+    match point {
+        GuidePoint { x: 40, y: 2 } => 42,
+        GuidePoint { x: 40, .. } => 1,
+        _ => 0,
+    }
+}
+
+test fn struct_patterns() {
+    let exact := GuidePoint { x: 40, y: 2 };
+    let partial := GuidePoint { x: 40, y: 3 };
+    let other := GuidePoint { x: 3, y: 2 };
+    assert(guide_point_score(exact.borrow()) == 42);
+    assert(guide_point_score(partial.borrow()) == 1);
+    assert(guide_point_score(other.borrow()) == 0);
+}
+
+const GUIDE_FLOAT: f64 = 2.5;
+
+fn guide_float_bucket(value: f64) -> i32 {
+    match value {
+        -0.0 => 1,
+        GUIDE_FLOAT => 2,
+        4.5 => 3,
+        _ => 0,
+    }
+}
+
+test fn float_patterns() {
+    assert(guide_float_bucket(0.0) == 1);
+    assert(guide_float_bucket(2.5) == 2);
+    assert(guide_float_bucket(4.5) == 3);
+    assert(guide_float_bucket(8.0) == 0);
 }
 
 fn guide_counter() -> GuideCounter { GuideCounter { value: 21 } }

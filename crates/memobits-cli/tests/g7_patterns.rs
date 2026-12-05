@@ -126,6 +126,218 @@ fn literals_nest_in_variants_tuples_and_static_or_heap_strings() {
 }
 
 #[test]
+fn integer_range_patterns_partition_values_and_check_coverage() {
+    let f = make_fixture();
+    let source = r#"
+fn bucket(value: i8) -> u32 {
+    match value {
+        -128..=-120 => 1,
+        -119..0 => 2,
+        0..=100 => 3,
+        101..=127 => 4,
+    }
+}
+
+fn nested(value: (u8, bool)) -> u32 {
+    match value {
+        (0..=63, false) => 5,
+        (0..=63, true) => 6,
+        (64..=255, false) => 7,
+        (64..=255, true) => 8,
+    }
+}
+fn main() -> i32 {
+    bucket(-128) as i32 + bucket(-1) as i32 + bucket(0) as i32
+        + bucket(127) as i32 + nested((63, true)) as i32
+        + nested((64, false)) as i32
+}
+"#;
+    assert_eq!(f.result(source), "Result: i32(23)");
+
+    let unreachable = f.rejects(
+        "fn main() -> i32 { let value: u8 = 4; match value { 0..=10 => 1, 3..=7 => 2, _ => 0 } }",
+        "TE032",
+        "unreachable",
+    );
+    assert!(unreachable.contains("3..=7"), "{unreachable}");
+    f.rejects(
+        "fn main() -> i32 { let value: u8 = 4; match value { 0..=10 => 1, 12..=255 => 2 } }",
+        "TE031",
+        "literal patterns do not cover",
+    );
+}
+
+#[test]
+fn float_patterns_match_ieee_values_and_require_a_fallback() {
+    let source = r#"
+const TARGET: f64 = 3.25;
+fn classify64(value: f64) -> i32 {
+    match value {
+        -0.0 => 1,
+        TARGET => 2,
+        3.5 => 3,
+        _ => 4,
+    }
+}
+fn classify32(value: f32) -> i32 {
+    match value {
+        1.25 => 5,
+        -2.5 => 6,
+        _ => 7,
+    }
+}
+fn main() -> i32 {
+    classify64(0.0) + classify64(3.5) + classify64(9.0) + classify64(3.25)
+        + classify32(1.25) + classify32(-2.5) + classify32(0.0)
+}
+"#;
+    assert_eq!(make_fixture().result(source), "Result: i32(28)");
+
+    make_fixture().rejects(
+        "fn main() -> i32 { let x: f64 = 2.0; match x { 2.0 => 1, 2.00 => 2, _ => 0 } }",
+        "TE032",
+        "unreachable",
+    );
+    make_fixture().rejects(
+        "fn main() -> i32 { let x: f64 = -0.0; match x { 0.0 => 1, -0.0 => 2, _ => 0 } }",
+        "TE032",
+        "unreachable",
+    );
+    make_fixture().rejects(
+        "fn main() -> i32 { let x: f64 = 2.0; match x { 2.0 => 1 } }",
+        "TE031",
+        "literal patterns do not cover",
+    );
+    make_fixture().rejects(
+        "fn main() -> i32 { let x: f64 = 2.0; match x { 2 => 1, _ => 0 } }",
+        "TE030",
+        "integer pattern",
+    );
+}
+
+#[test]
+fn struct_patterns_match_selected_fields_and_release_unmentioned_owners() {
+    let source = r#"
+type Point { x: i32, y: i32 }
+type Envelope { point: Point, tag: u32 }
+type Label { text: string, code: i32 }
+type GenericPoint<T> { x: T }
+
+fn classify(point: Point) -> i32 {
+    match point {
+        Point { x: 40, y: 2 } => 1,
+        Point { y: 2, .. } => 2,
+        Point { .. } => 3,
+    }
+}
+
+fn nested(value: Envelope) -> i32 {
+    match value {
+        Envelope { point: Point { x: 40, .. }, .. } => 4,
+        _ => 5,
+    }
+}
+fn borrowed(point: borrow Point) -> i32 {
+    match point {
+        Point { x: 40, .. } => 6,
+        _ => 7,
+    }
+}
+fn discard_owner(label: Label) -> i32 {
+    match label {
+        Label { code: 42, .. } => 8,
+        _ => 9,
+    }
+}
+fn generic(point: GenericPoint<i32>) -> i32 {
+    match point {
+        GenericPoint<i32> { x: 10, .. } => 10,
+        _ => 0,
+    }
+}
+fn main() -> i32 {
+    let point := Point { x: 40, y: 2 };
+    let other := Point { x: 3, y: 4 };
+    let nested_point := Point { x: 40, y: 2 };
+    let borrow_point := Point { x: 40, y: 2 };
+    let envelope := Envelope { point: nested_point, tag: 0 };
+    let label := Label { text: "owned".concat(""), code: 42 };
+    classify(point) + classify(other) + nested(envelope)
+        + borrowed(borrow_point.borrow()) + discard_owner(label)
+        + generic(GenericPoint<i32> { x: 10 })
+}
+"#;
+    assert_eq!(make_fixture().result(source), "Result: i32(32)");
+
+    let duplicate = make_fixture().rejects(
+        "type Point { x: i32 } fn main(p: Point) -> i32 { match p { Point { x, x: _ } => x } }",
+        "TE030",
+        "more than once",
+    );
+    assert!(duplicate.contains("field 'x'"), "{duplicate}");
+
+    let incomplete = make_fixture().rejects(
+        "type Point { x: i32, y: i32 } fn main(p: Point) -> i32 { match p { Point { x } => x } }",
+        "TE030",
+        "missing y",
+    );
+    assert!(incomplete.contains("without `..`"), "{incomplete}");
+    make_fixture().rejects(
+        "type Point { x: i32 } fn main(p: Point) -> i32 { match p { Point { absent: _ , .. } => 0 } }",
+        "TE030",
+        "no field 'absent'",
+    );
+}
+
+#[test]
+fn struct_patterns_release_ignored_owner_fields_under_a_memory_cap() {
+    let text = "x".repeat(1024);
+    let source = format!(
+        r#"type Label {{ text: string, code: u32 }}
+fn score(label: Label) -> u32 {{
+    match label {{ Label {{ code: 42, .. }} => 1, _ => 0 }}
+}}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop {{
+        if i == {ITERATIONS} {{ break; }}
+        let text := "{text}".concat("");
+        total += score(Label {{ text: text, code: 42 }});
+        i += 1;
+    }}
+    total
+}}
+"#
+    );
+    let (_fixture, output) = run_capped(&source);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "capped run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        format!("Result: i32({ITERATIONS})")
+    );
+}
+
+#[test]
+fn at_bindings_bind_the_matched_value_and_check_the_nested_pattern() {
+    let f = make_fixture();
+    assert_eq!(
+        f.result(include_str!("fixtures/g7_patterns/at_patterns.mb")),
+        "Result: i32(42)"
+    );
+    let diagnostic = f.rejects(
+        "type Pair [ Pair(i32, i32), Empty ] fn main() -> i32 { let value := Pair::Pair(1, 2); match value { whole @ Pair::Pair(a, b) => a + b, Pair::Empty => 0 } }",
+        "TE017",
+        "owned non-primitive",
+    );
+    assert!(diagnostic.contains("in-place match"), "{diagnostic}");
+}
+
+#[test]
 fn string_scrutinees_are_compared_in_place_and_not_moved() {
     // `heap` keeps its storage after matching; the match compares bytes.
     assert_eq!(
@@ -311,16 +523,6 @@ fn literal_and_constant_patterns_must_have_the_scrutinee_type() {
         "const K: u8 = 3;\nfn main() -> i32 { let x: i32 = 3; match x { K => 1, _ => 2 } }",
         "TE030",
         "type 'i32'",
-    );
-    f.rejects(
-        "const K: f64 = 1.5;\nfn main() -> i32 { match 1.5 { K => 1, _ => 2 } }",
-        "TE017",
-        "cannot be used as patterns",
-    );
-    f.rejects(
-        "fn main() -> i32 { match 1.5 { 1.5 => 1, _ => 2 } }",
-        "SE002",
-        "floating-point literals cannot be used as patterns",
     );
     f.rejects(
         "fn main() -> i32 { match \"a\" { \"{x}\" => 1, _ => 2 } }",

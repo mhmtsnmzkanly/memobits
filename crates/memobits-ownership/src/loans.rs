@@ -351,6 +351,7 @@ impl Explain<'_> {
         let instructions = &self.function.blocks[block].instructions;
         for instruction in instructions.iter().take(position + 1) {
             transfer_provenance(
+                self.program,
                 self.function,
                 instruction,
                 &mut state,
@@ -371,6 +372,7 @@ impl Explain<'_> {
                     }
                 }
                 transfer_provenance(
+                    self.program,
                     self.function,
                     instruction,
                     &mut state,
@@ -463,7 +465,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
     let liveness = liveness(function, &reachable);
     let consts = constants(function);
     let intermediates = intermediate_addresses(function);
-    let (inputs, infos) = provenance(function, &reachable);
+    let (inputs, infos) = provenance(program, function, &reachable);
     let explain = Explain {
         function,
         program,
@@ -486,6 +488,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
             );
             let mut after_state = state.clone();
             transfer_provenance(
+                program,
                 function,
                 instruction,
                 &mut after_state,
@@ -512,6 +515,7 @@ fn check_function(program: &Program, function: &Function) -> Vec<Diagnostic> {
             );
             explain.attach(&mut diagnostics[first..], block_index, instruction_index);
             transfer_provenance(
+                program,
                 function,
                 instruction,
                 &mut state,
@@ -616,6 +620,26 @@ fn is_reference(ty: &Type) -> bool {
     matches!(ty, Type::Reference { .. })
 }
 
+fn is_borrow_option(program: &Program, ty: &Type) -> bool {
+    let Type::Enum(id) = ty else { return false };
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        return false;
+    };
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return false;
+    };
+    matches!(
+        variants.as_slice(),
+        [some, none]
+            if definition.path.name.starts_with("(borrow ")
+                && definition.path.name.ends_with(")?")
+                && some.name == "Some"
+                && matches!(some.payload.as_slice(), [Type::Reference { access: Access::Borrow, inner }] if **inner == Type::String)
+                && none.name == "None"
+                && none.payload.is_empty()
+    )
+}
+
 /// A function value may be a closure that holds loans on its captures. Its
 /// provenance travels with it like a reference's, but it stays a scalar
 /// (copied by reading), so the reference transport rules do not apply.
@@ -711,7 +735,8 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         InstructionKind::InitInterpolatedString { parts, .. } => parts
             .iter()
             .filter_map(|part| match part {
-                memobits_ir::InterpolationPart::Value(operand) => Some(operand),
+                memobits_ir::InterpolationPart::Value(operand)
+                | memobits_ir::InterpolationPart::FormattedValue(operand, _) => Some(operand),
                 memobits_ir::InterpolationPart::Text(_) => None,
             })
             .collect(),
@@ -1120,6 +1145,7 @@ fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanIn
 }
 
 fn transfer_provenance(
+    program: &Program,
     function: &Function,
     instruction: &Instruction,
     state: &mut [Provenance],
@@ -1235,6 +1261,19 @@ fn transfer_provenance(
                 own: BTreeSet::new(),
             }
         }
+        InstructionKind::Call { callee, arguments }
+            if is_borrow_option(program, &function.values[output.0 as usize]) =>
+        {
+            function_signature(program, function, callee)
+                .and_then(|signature| {
+                    signature
+                        .borrowed_result_source
+                        .and_then(|source| arguments.get(source))
+                })
+                .map_or_else(Provenance::default, |source| {
+                    operand_provenance(function, state, source)
+                })
+        }
         _ => Provenance::default(),
     };
     let changed = state.get(output_index).is_some_and(|old| old != &new);
@@ -1245,6 +1284,7 @@ fn transfer_provenance(
 }
 
 fn provenance(
+    program: &Program,
     function: &Function,
     reachable: &[bool],
 ) -> (Vec<Vec<Provenance>>, HashMap<LoanKey, LoanInfo>) {
@@ -1284,7 +1324,14 @@ fn provenance(
             }
             let mut state = inputs[block_index].clone();
             for instruction in &block.instructions {
-                transfer_provenance(function, instruction, &mut state, &mut infos, &consts);
+                transfer_provenance(
+                    program,
+                    function,
+                    instruction,
+                    &mut state,
+                    &mut infos,
+                    &consts,
+                );
             }
             for edge in edges(&block.terminator.kind) {
                 let Some(target) = function.blocks.get(edge.target.0 as usize) else {
@@ -1295,6 +1342,7 @@ fn provenance(
                     let index = function.locals.len() + parameter.0 as usize;
                     edge_state[index] = if is_reference(&function.values[parameter.0 as usize])
                         || is_function(&function.values[parameter.0 as usize])
+                        || is_borrow_option(program, &function.values[parameter.0 as usize])
                     {
                         operand_provenance(function, &state, argument)
                     } else {
@@ -1384,6 +1432,52 @@ fn check_terminator(
     diagnostics: &mut Vec<Pending>,
 ) {
     let active = active_loans(state, live, infos);
+    if let (Some(source_index), TerminatorKind::Return(Some(value))) = (
+        function.signature.borrowed_result_source,
+        &block.terminator.kind,
+    ) {
+        if type_at(function, value.source).is_some_and(|ty| is_borrow_option(program, ty)) {
+            let expected = function
+                .parameter_locals
+                .get(source_index)
+                .map(|local| Place::whole(Root::Parameter(local.0)));
+            let provenance = operand_provenance(function, state, value);
+            let Some(expected) = expected else {
+                diagnostics.push(diagnostic(
+                    6,
+                    value.span.or(block.terminator.span),
+                    "borrowed result source parameter is unavailable",
+                ));
+                return;
+            };
+            // `External` is the conservative fallback used while CFG
+            // provenance is still converging. It can be accumulated before a
+            // predecessor supplies the concrete parameter root, so compare
+            // the concrete roots here and leave the conservative root intact
+            // for ordinary alias checks.
+            let concrete_roots = provenance
+                .roots
+                .iter()
+                .filter(|place| place.root != Root::External)
+                .collect::<Vec<_>>();
+            let has_unknown_root = provenance
+                .roots
+                .iter()
+                .any(|place| place.root == Root::External);
+            let invalid_source = if concrete_roots.is_empty() {
+                has_unknown_root
+            } else {
+                concrete_roots.len() != 1 || !concrete_roots.contains(&&expected)
+            };
+            if invalid_source {
+                diagnostics.push(diagnostic(
+                    6,
+                    value.span.or(block.terminator.span),
+                    "returned String view does not originate from the declared `from` parameter",
+                ));
+            }
+        }
+    }
     for operand in terminator_operands(&block.terminator.kind) {
         if type_at(function, operand.source).is_some_and(is_reference) {
             check_transport(
@@ -1779,8 +1873,10 @@ fn check_instruction(
         }
         InstructionKind::InitInterpolatedString { parts, .. } => {
             for part in parts {
-                let memobits_ir::InterpolationPart::Value(reference) = part else {
-                    continue;
+                let reference = match part {
+                    memobits_ir::InterpolationPart::Value(reference)
+                    | memobits_ir::InterpolationPart::FormattedValue(reference, _) => reference,
+                    memobits_ir::InterpolationPart::Text(_) => continue,
                 };
                 if type_at(function, reference.source).is_some_and(is_reference) {
                     check_reference_read(

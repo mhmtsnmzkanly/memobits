@@ -43,7 +43,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 170 passed; 0 failed; 0 filtered out
+test result: ok. 183 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a
@@ -61,14 +61,24 @@ Source, standalone Wasm, and Wasmtime `exec` runs print exactly the following on
 Result: Ok(i32(42))
 ```
 
-For the currently supported component setup and its limits, see
-the [component example](../topics/component/README.md). The guide documents
-application entries returning primitive `T?`, exactly `(i32?)?`, or
-`T ! Error` / `T ?! Error` with bool, char, integer or float success payloads
-and exact root `Error`. Standalone options, the bounded nested option, and
-optional outcomes have executable facts in `enums_outcomes.mb`. Other nested
-options, aggregate payloads, derived errors and Unit outcome payloads remain
-gated. Primitive library option/outcome results with owned scalar parameters
-are checked in `enums_outcomes.mb`; the linked component example shows how
-manifest exports expose them to Component hosts. The CLI runner invokes only
-zero-argument exports.
+For the currently supported component setup and its limits, see the
+[component example](../topics/component/README.md). Application entries support
+primitive `T?`, scalar options through eight levels, and `T ! Error` / `T ?! Error`
+with bool, char, integer or float success payloads, Unit success, and root or
+supported derived errors. Library exports cover primitive option and outcome
+results with owned scalar parameters. Direct WIT strings, lists through 16
+nested levels, supported records, enums, and fixed arrays use canonical
+adapters with guest-owned copies and cleanup; other aggregate shapes, deeper
+nested lists, unsupported enum payloads, and unsupported derived-error fields
+remain gated. The CLI runner invokes only zero-argument exports.
+
+## Editor support
+
+Configure an LSP client to launch `mb lsp` over stdio and use the project
+directory as its workspace root. The first server version provides syntax and
+in-memory semantic diagnostics, newly opened source modules in workspace
+resolution, same-module and direct/grouped/module-only import go-to-definition,
+imported-symbol completion, visible function-local navigation/completion and
+full or ranged document synchronization. Match-arm and closure scopes are not
+resolved yet. See the
+[LSP contract](../../docs/design/lsp.md).

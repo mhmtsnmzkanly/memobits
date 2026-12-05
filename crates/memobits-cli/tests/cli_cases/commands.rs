@@ -12,8 +12,9 @@ fn help_usage_and_unsupported_commands_are_truthful() {
         assert!(text.contains("Usage: mb project [--project PATH]"));
         assert!(text.contains("mb resolve [--project PATH] [--lib]"));
         assert!(text.contains("mb ownership-project [--project PATH] [--lib]"));
-        assert!(text.contains("one typed source-declared Wasm import"));
-        assert!(text.contains("memobits:console.write_i32(i32) -> unit"));
+        assert!(text.contains("The CLI host profile supports typed console imports"));
+        assert!(text.contains("Unicode scalar input (read_scalar; EOF is 0x110000)"));
+        assert!(text.contains("Unicode scalar output (write_scalar)"));
         assert!(!text.contains("source-declared imports remain unsupported"));
         assert!(text.contains("mb check [--project PATH] [--lib]"));
         assert!(!text.contains("not supported yet"));
@@ -128,7 +129,7 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
         "PE006",
     );
     assert!(
-        message.contains("type export 'Number' is unsupported"),
+        message.contains("type export 'Number' has an unsupported ABI shape"),
         "{message}"
     );
     assert!(!f.0.join("type.wasm").exists());

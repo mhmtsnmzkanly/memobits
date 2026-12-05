@@ -4,5 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+memobits-diagnostics = { path = "../memobits-diagnostics" }
+memobits-package-abi = { path = "../memobits-package-abi" }
+memobits-syntax = { path = "../memobits-syntax" }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10.9"
 toml = "0.8"
+
+[dev-dependencies]
+wasm-encoder = "0.263.0"

@@ -153,6 +153,25 @@ fn parses_interface_and_borrowing_extension_methods() {
 }
 
 #[test]
+fn parses_generic_interface_and_implementation_methods() {
+    let parsed = parse(
+        SourceId(0),
+        "interface Render { fn render(borrow self) -> i32; } interface Convert { fn convert<T, const N: u32>(borrow self, value: T, items: array<u8, N>) -> T where T: Render; } type Converter { marker: bool } extend Converter of Convert { fn convert<U, const M: u32>(borrow self, value: U, items: array<u8, M>) -> U where U: Render { value } }",
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Interface { methods, .. } = &parsed.module.items[1].kind else {
+        panic!("expected interface");
+    };
+    assert_eq!(methods[0].generic_parameters.len(), 2);
+    assert_eq!(methods[0].bounds.len(), 1);
+    let ItemKind::Extension { methods, .. } = &parsed.module.items[3].kind else {
+        panic!("expected interface extension");
+    };
+    assert_eq!(methods[0].generic_parameters.len(), 2);
+    assert_eq!(methods[0].bounds.len(), 1);
+}
+
+#[test]
 fn interface_extension_words_remain_valid_identifiers_outside_declaration_positions() {
     let result = parse(
         SourceId(0),
@@ -247,6 +266,42 @@ fn parses_explicit_interface_selection_on_a_call() {
         panic!()
     };
     assert_eq!(interface.as_ref().unwrap().path, ["graphics", "Draw"]);
+}
+
+#[test]
+fn parses_explicit_generic_call_arguments_without_claiming_comparisons() {
+    let result = parse(
+        SourceId(0),
+        "fn f(value: i32) { make<Pair<u32, string>, 4>(value); value < 4 > (value); }",
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let ItemKind::Function { body, .. } = &result.module.items[0].kind else {
+        panic!()
+    };
+    let StatementKind::Expression(call) = &body.statements[0].kind else {
+        panic!()
+    };
+    let ExprKind::Call {
+        type_arguments,
+        arguments,
+        ..
+    } = &call.kind
+    else {
+        panic!("expected generic call")
+    };
+    assert_eq!(type_arguments.len(), 2);
+    let TypeArgument::Type(pair) = &type_arguments[0] else {
+        panic!("expected nested type argument")
+    };
+    assert_eq!(pair.path, ["Pair"]);
+    assert_eq!(pair.arguments.len(), 2);
+    assert!(matches!(&type_arguments[1], TypeArgument::Integer(value) if value.raw == "4"));
+    assert_eq!(arguments.len(), 1);
+
+    let StatementKind::Expression(comparison) = &body.statements[1].kind else {
+        panic!()
+    };
+    assert!(matches!(comparison.kind, ExprKind::Binary { ref operator, .. } if operator == ">"));
 }
 
 #[test]
@@ -1115,15 +1170,17 @@ fn literal_or_and_guarded_patterns_parse_and_the_rest_stays_gated() {
     assert!(matches!(alternatives[1].kind, PatternKind::Literal(_)));
     assert!(arms[0].guard.is_none());
     assert!(arms[4].guard.is_some());
-    syntax_error(
-        "fn f(s: S) { match s { 1.5 => {} } }",
-        "floating-point literals cannot be used as patterns",
-    );
+    let body = first_body("fn f(s: S) { match s { 1.5 => {} } }");
+    let ExprKind::Match { arms, .. } = &body.tail.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert!(matches!(arms[0].pattern.kind, PatternKind::Literal(_)));
     syntax_error("fn f(s: S) { match s { \"{x}\" => {} } }", "placeholders");
-    syntax_error(
-        "fn f(s: S) { match s { A { x } => {} } }",
-        "struct patterns",
-    );
+    let body = first_body("fn f(s: S) { match s { A { x } => {} } }");
+    let ExprKind::Match { arms, .. } = &body.tail.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert!(matches!(arms[0].pattern.kind, PatternKind::Struct { .. }));
     syntax_error("fn f(s: S) { match s { A::B => 1 C::D => 2 } }", "','");
 }
 
@@ -1308,13 +1365,10 @@ fn nested_variant_tuple_wildcard_and_binding_patterns_parse_at_any_depth() {
 
 #[test]
 fn malformed_nested_patterns_are_syntax_errors() {
-    syntax_error(
-        "fn f(s: S) { match s { A::B(C::D(1.5)) => {} } }",
-        "floating-point",
-    );
+    first_body("fn f(s: S) { match s { A::B(C::D(1.5)) => {} } }");
     syntax_error("fn f(s: S) { match s { A::B(()) => {} } }", "empty tuple");
     syntax_error(
-        "fn f(s: S) { match s { A::B(C { x }) => {} } }",
-        "struct patterns",
+        "fn f(s: S) { match s { A { .., x } => {} } }",
+        "`..` must be the final entry",
     );
 }

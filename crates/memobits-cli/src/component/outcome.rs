@@ -1,28 +1,57 @@
 //! Bounded canonical adapter for primitive root `Error` application outcomes.
 use memobits_entry_abi::{Family, Metadata, Scalar};
-use memobits_ir::{ErrorAncestry, ParameterType, Primitive, Program, Type, TypeDefKind};
+use memobits_ir::{ParameterType, Primitive, Program, Type, TypeDefKind, TypeId};
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
     Instruction, MemArg, MemoryType, Module, TypeSection, ValType,
 };
 
+pub(super) struct ErrorField {
+    pub name: String,
+    pub scalar: Scalar,
+    pub source_offset: u32,
+    pub canonical_offset: u32,
+}
+
 pub(super) struct Adapter {
-    pub success: wasm_encoder::PrimitiveValType,
+    pub success: Option<wasm_encoder::PrimitiveValType>,
     pub optional: bool,
     pub standalone: bool,
-    pub nested_option: bool,
+    pub nested_option_depth: u8,
+    pub error_type_name: String,
+    pub error_wit_name: String,
+    pub error_fields: Vec<ErrorField>,
     pub module: Vec<u8>,
 }
 
-pub(super) fn marker_tag(adapter: &Adapter) -> &'static [u8] {
-    if adapter.nested_option {
-        b"root-nested-option-v1"
+pub(super) fn marker_tag(adapter: &Adapter) -> Vec<u8> {
+    if adapter.nested_option_depth > 1 {
+        format!("root-nested-option-v2\0{}", adapter.nested_option_depth).into_bytes()
     } else if adapter.standalone {
-        b"root-option-v1"
+        b"root-option-v1".to_vec()
     } else if adapter.optional {
-        b"root-optional-error-v1"
+        b"root-optional-error-v1".to_vec()
+    } else if adapter.success.is_none() {
+        b"root-unit-error-v1".to_vec()
+    } else if adapter.error_type_name != "Error" {
+        let mut tag = b"root-derived-error-v1\0".to_vec();
+        tag.extend(adapter.error_type_name.as_bytes());
+        tag.push(0);
+        let fields = adapter
+            .error_fields
+            .iter()
+            .map(|field| {
+                format!(
+                    "{},{},{},{}",
+                    field.name, field.scalar as u8, field.source_offset, field.canonical_offset
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        tag.extend(fields.as_bytes());
+        tag
     } else {
-        b"root-error-v1"
+        b"root-error-v1".to_vec()
     }
 }
 
@@ -32,13 +61,13 @@ pub(super) fn prepare(
     parameters: &[ParameterType],
     ty: &Type,
 ) -> Result<Option<Adapter>, String> {
-    let Some(standalone) = classify(program, ty)? else {
+    let Some((standalone, error_type)) = classify(program, ty)? else {
         return Ok(None);
     };
     let data = memobits_runtime::custom_section(core, memobits_entry_abi::SECTION)
         .ok_or("missing outcome metadata")?;
     let meta = Metadata::decode(data).ok_or("invalid outcome metadata")?;
-    prepare_from_metadata(core, meta, standalone, parameters)
+    prepare_from_metadata(core, meta, standalone, error_type, program, parameters)
 }
 
 /// Prepare a library export adapter using metadata selected by its exact
@@ -52,7 +81,7 @@ pub(super) fn prepare_library(
     parameters: &[ParameterType],
     ty: &Type,
 ) -> Result<Option<Adapter>, String> {
-    let Some(standalone) = classify(program, ty)? else {
+    let Some((standalone, error_type)) = classify(program, ty)? else {
         return Ok(None);
     };
     let Some(record) = records.iter().find(|record| record.alias == alias) else {
@@ -60,10 +89,17 @@ pub(super) fn prepare_library(
             "missing library outcome metadata for export '{alias}'"
         ));
     };
-    prepare_from_metadata(core, record.outcome, standalone, parameters)
+    prepare_from_metadata(
+        core,
+        record.outcome,
+        standalone,
+        error_type,
+        program,
+        parameters,
+    )
 }
 
-fn classify(program: &Program, ty: &Type) -> Result<Option<bool>, String> {
+fn classify(program: &Program, ty: &Type) -> Result<Option<(bool, Option<TypeId>)>, String> {
     let Type::Enum(id) = ty else { return Ok(None) };
     let def = &program.types[id.0 as usize];
     let standalone = match def.entry_outcome {
@@ -71,61 +107,164 @@ fn classify(program: &Program, ty: &Type) -> Result<Option<bool>, String> {
         Some(memobits_ir::EntryOutcome::Result) => false,
         None => return Ok(None),
     };
-    if !standalone {
-        let TypeDefKind::Enum { variants } = &def.kind else {
-            return Ok(None);
-        };
-        let [Type::Struct(error)] = variants[1].payload.as_slice() else {
-            return Ok(None);
-        };
-        let error = &program.types[error.0 as usize];
-        let TypeDefKind::Struct { fields } = &error.kind else {
-            return Ok(None);
-        };
-        if error.error_ancestry != Some(ErrorAncestry::Root)
-            || fields.len() != 1
-            || fields[0].name != "code"
-            || fields[0].ty != Type::Primitive(Primitive::U32)
-        {
-            return Err("component outcomes currently require the exact root Error type".into());
-        }
+    if standalone {
+        return Ok(Some((true, None)));
     }
-    Ok(Some(standalone))
+    let TypeDefKind::Enum { variants } = &def.kind else {
+        return Ok(None);
+    };
+    let [Type::Struct(error_id)] = variants[1].payload.as_slice() else {
+        return Ok(None);
+    };
+    let error = &program.types[error_id.0 as usize];
+    let TypeDefKind::Struct { fields } = &error.kind else {
+        return Ok(None);
+    };
+    if error.error_ancestry.is_none()
+        || fields.is_empty()
+        || fields.iter().any(
+            |field| !matches!(field.ty, Type::Primitive(primitive) if primitive != Primitive::Unit),
+        )
+    {
+        return Err("component outcomes require Error types with primitive fields".into());
+    }
+    Ok(Some((false, Some(*error_id))))
+}
+
+fn primitive_scalar(ty: &Type) -> Option<Scalar> {
+    let Type::Primitive(primitive) = ty else {
+        return None;
+    };
+    Some(match primitive {
+        Primitive::Bool => Scalar::Bool,
+        Primitive::Char => Scalar::Char,
+        Primitive::I8 => Scalar::I8,
+        Primitive::I16 => Scalar::I16,
+        Primitive::I32 => Scalar::I32,
+        Primitive::I64 => Scalar::I64,
+        Primitive::U8 => Scalar::U8,
+        Primitive::U16 => Scalar::U16,
+        Primitive::U32 => Scalar::U32,
+        Primitive::U64 => Scalar::U64,
+        Primitive::F32 => Scalar::F32,
+        Primitive::F64 => Scalar::F64,
+        Primitive::Unit => return None,
+    })
 }
 
 fn prepare_from_metadata(
     core: &[u8],
     meta: Metadata<'_>,
     standalone: bool,
+    error_type: Option<TypeId>,
+    program: &Program,
     parameters: &[ParameterType],
 ) -> Result<Option<Adapter>, String> {
-    let metadata_option = matches!(meta.family, Family::Option | Family::NestedI32Option);
+    let metadata_option = matches!(meta.family, Family::Option | Family::NestedOption);
     if standalone != metadata_option {
         return Err("incompatible component option metadata".into());
     }
-    let nested_option = meta.family == Family::NestedI32Option;
-    if !standalone && meta.error_name != "Error" {
-        return Err("component outcomes currently require the exact root Error type".into());
+    let nested_option_depth = if meta.family == Family::NestedOption {
+        ((u32::from(meta.payload_offset) + u32::from(meta.inner_offset)) / meta.success.width())
+            as u8
+    } else {
+        0
+    };
+    let nested_option = nested_option_depth > 1;
+    let error_type_name = if standalone {
+        String::new()
+    } else {
+        meta.error_name.to_owned()
+    };
+    if let Some(error_id) = error_type {
+        let definition = &program.types[error_id.0 as usize];
+        let expected_name = if definition.error_ancestry == Some(memobits_ir::ErrorAncestry::Root) {
+            definition.path.name.clone()
+        } else {
+            format!(
+                "{}::{}::{}",
+                definition.path.package,
+                definition.path.module.join("::"),
+                definition.path.name
+            )
+        };
+        if meta.error_name != expected_name {
+            return Err("outcome metadata Error identity does not match its source type".into());
+        }
     }
+    let error_fields = if standalone {
+        Vec::new()
+    } else if meta.error_fields.is_empty() && meta.error_name == "Error" {
+        vec![ErrorField {
+            name: "code".to_owned(),
+            scalar: Scalar::U32,
+            source_offset: 4,
+            canonical_offset: 0,
+        }]
+    } else {
+        memobits_entry_abi::parse_error_fields(meta.error_fields)
+            .ok_or("invalid outcome Error field metadata")?
+            .into_iter()
+            .map(|field| ErrorField {
+                name: field.name.to_owned(),
+                scalar: field.scalar,
+                source_offset: field.source_offset,
+                canonical_offset: field.canonical_offset,
+            })
+            .collect()
+    };
+    if !standalone && error_fields.is_empty() {
+        return Err("component outcomes require primitive Error fields".into());
+    }
+    if !standalone && error_type_name != "Error" && meta.error_fields.is_empty() {
+        return Err("derived Error outcomes require field metadata".into());
+    }
+    if let Some(error_id) = error_type {
+        let TypeDefKind::Struct { fields } = &program.types[error_id.0 as usize].kind else {
+            return Err("outcome Error identity is not a struct".into());
+        };
+        if fields.len() != error_fields.len()
+            || fields.iter().zip(&error_fields).any(|(source, adapter)| {
+                source.name != adapter.name || primitive_scalar(&source.ty) != Some(adapter.scalar)
+            })
+        {
+            return Err("outcome metadata Error fields do not match its source type".into());
+        }
+    }
+    let error_wit_name = if error_type_name == "Error" {
+        "error".to_owned()
+    } else if error_type_name.is_empty() {
+        String::new()
+    } else {
+        let leaf = error_type_name
+            .rsplit("::")
+            .next()
+            .unwrap_or(&error_type_name);
+        super::wit_name(leaf)?
+    };
     let optional = meta.family == Family::OptionalResult;
     let (success, align) = match meta.success {
-        Scalar::Bool => (wasm_encoder::PrimitiveValType::Bool, 4),
-        Scalar::I8 => (wasm_encoder::PrimitiveValType::S8, 4),
-        Scalar::I16 => (wasm_encoder::PrimitiveValType::S16, 4),
-        Scalar::I32 => (wasm_encoder::PrimitiveValType::S32, 4),
-        Scalar::I64 => (wasm_encoder::PrimitiveValType::S64, 8),
-        Scalar::U8 => (wasm_encoder::PrimitiveValType::U8, 4),
-        Scalar::U16 => (wasm_encoder::PrimitiveValType::U16, 4),
-        Scalar::U32 => (wasm_encoder::PrimitiveValType::U32, 4),
-        Scalar::U64 => (wasm_encoder::PrimitiveValType::U64, 8),
-        Scalar::F32 => (wasm_encoder::PrimitiveValType::F32, 4),
-        Scalar::F64 => (wasm_encoder::PrimitiveValType::F64, 8),
-        Scalar::Char => (wasm_encoder::PrimitiveValType::Char, 4),
+        Scalar::Bool => (Some(wasm_encoder::PrimitiveValType::Bool), 4),
+        Scalar::I8 => (Some(wasm_encoder::PrimitiveValType::S8), 4),
+        Scalar::I16 => (Some(wasm_encoder::PrimitiveValType::S16), 4),
+        Scalar::I32 => (Some(wasm_encoder::PrimitiveValType::S32), 4),
+        Scalar::I64 => (Some(wasm_encoder::PrimitiveValType::S64), 8),
+        Scalar::U8 => (Some(wasm_encoder::PrimitiveValType::U8), 4),
+        Scalar::U16 => (Some(wasm_encoder::PrimitiveValType::U16), 4),
+        Scalar::U32 => (Some(wasm_encoder::PrimitiveValType::U32), 4),
+        Scalar::U64 => (Some(wasm_encoder::PrimitiveValType::U64), 8),
+        Scalar::F32 => (Some(wasm_encoder::PrimitiveValType::F32), 4),
+        Scalar::F64 => (Some(wasm_encoder::PrimitiveValType::F64), 8),
+        Scalar::Char => (Some(wasm_encoder::PrimitiveValType::Char), 4),
+        Scalar::Unit => (None, 4),
     };
     let align = if standalone {
-        meta.success.width()
+        meta.success.width().max(1)
     } else {
-        align
+        error_fields
+            .iter()
+            .map(|field| field.scalar.width().max(1))
+            .fold(align, u32::max)
     };
     if u32::from(meta.payload_offset) != align {
         return Err("incompatible outcome layout for component adapter".into());
@@ -224,45 +363,50 @@ fn prepare_from_metadata(
         body.instruction(&Instruction::I32Xor);
         body.instruction(&Instruction::I32Store8(tag));
     } else if nested_option {
-        let outer_tag = MemArg {
-            offset: 0,
-            align: 0,
-            target: wasm_encoder::MemArgTarget::Memory(0),
-            ordering: None,
-        };
-        let inner_tag = MemArg {
-            offset: u64::from(meta.payload_offset),
-            align: 0,
-            target: wasm_encoder::MemArgTarget::Memory(0),
-            ordering: None,
-        };
-        // Validate and reverse the inner tag only when the outer option is Some.
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::I32Load8U(outer_tag));
-        body.instruction(&Instruction::I32Eqz);
-        body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::I32Load8U(inner_tag));
-        body.instruction(&Instruction::I32Const(1));
-        body.instruction(&Instruction::I32GtU);
-        body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-        body.instruction(&Instruction::Unreachable);
-        body.instruction(&Instruction::End);
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::I32Load8U(inner_tag));
-        body.instruction(&Instruction::I32Const(1));
-        body.instruction(&Instruction::I32Xor);
-        body.instruction(&Instruction::I32Store8(inner_tag));
-        body.instruction(&Instruction::End);
-        // Both internal option tags use Some=0, None=1; canonical WIT uses
-        // None=0, Some=1, so reverse the outer tag after the inner one.
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::I32Load8U(outer_tag));
-        body.instruction(&Instruction::I32Const(1));
-        body.instruction(&Instruction::I32Xor);
-        body.instruction(&Instruction::I32Store8(outer_tag));
+        let width = u64::from(meta.success.width());
+        for level in 0..nested_option_depth {
+            if level > 0 {
+                for prior in 0..level {
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::I32Load8U(MemArg {
+                        offset: u64::from(prior) * width,
+                        align: 0,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    // Earlier tags have already been reversed to canonical
+                    // form, where Some is one.
+                    body.instruction(&Instruction::I32Const(1));
+                    body.instruction(&Instruction::I32Eq);
+                    if prior > 0 {
+                        body.instruction(&Instruction::I32And);
+                    }
+                }
+                body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            }
+            let tag = MemArg {
+                offset: u64::from(level) * width,
+                align: 0,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            };
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::I32Load8U(tag));
+            body.instruction(&Instruction::I32Const(1));
+            body.instruction(&Instruction::I32GtU);
+            body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            body.instruction(&Instruction::Unreachable);
+            body.instruction(&Instruction::End);
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::I32Load8U(tag));
+            body.instruction(&Instruction::I32Const(1));
+            body.instruction(&Instruction::I32Xor);
+            body.instruction(&Instruction::I32Store8(tag));
+            if level > 0 {
+                body.instruction(&Instruction::End);
+            }
+        }
     } else if standalone {
         unreachable!("standalone option handled above");
     } else {
@@ -289,22 +433,43 @@ fn prepare_from_metadata(
         body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
         body.instruction(&Instruction::Unreachable);
         body.instruction(&Instruction::End);
-        // The private layout prefixes Error.code with an internal identity word.
-        // Canonical `record { code: u32 }` has only the code word.
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::LocalGet(address_local));
-        body.instruction(&Instruction::I32Load(MemArg {
-            offset: payload + 4,
-            align: 2,
-            target: wasm_encoder::MemArgTarget::Memory(0),
-            ordering: None,
-        }));
-        body.instruction(&Instruction::I32Store(MemArg {
-            offset: payload,
-            align: 2,
-            target: wasm_encoder::MemArgTarget::Memory(0),
-            ordering: None,
-        }));
+        // Copy each typed Error field from the private struct layout into its
+        // canonical WIT record offset, omitting the leading identity word.
+        for field in &error_fields {
+            let (load, store, align): (
+                fn(MemArg) -> Instruction<'static>,
+                fn(MemArg) -> Instruction<'static>,
+                u32,
+            ) = match field.scalar {
+                Scalar::Bool | Scalar::I8 | Scalar::U8 => {
+                    (Instruction::I32Load8U, Instruction::I32Store8, 0)
+                }
+                Scalar::I16 | Scalar::U16 => (Instruction::I32Load16U, Instruction::I32Store16, 1),
+                Scalar::I32 | Scalar::U32 | Scalar::F32 | Scalar::Char => {
+                    (Instruction::I32Load, Instruction::I32Store, 2)
+                }
+                Scalar::I64 | Scalar::U64 | Scalar::F64 => {
+                    (Instruction::I64Load, Instruction::I64Store, 3)
+                }
+                Scalar::Unit => unreachable!("Error records cannot contain Unit fields"),
+            };
+            let source = payload + u64::from(field.source_offset);
+            let destination = payload + u64::from(field.canonical_offset);
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&Instruction::LocalGet(address_local));
+            body.instruction(&load(MemArg {
+                offset: source,
+                align,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            body.instruction(&store(MemArg {
+                offset: destination,
+                align,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+        }
         if optional {
             body.instruction(&Instruction::Else);
             // Private option tags are Some=0, None=1, the reverse of canonical
@@ -345,7 +510,10 @@ fn prepare_from_metadata(
         success,
         optional,
         standalone,
-        nested_option,
+        nested_option_depth,
+        error_type_name,
+        error_wit_name,
+        error_fields,
         module: module.finish(),
     }))
 }

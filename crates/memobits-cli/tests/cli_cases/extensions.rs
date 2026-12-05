@@ -47,6 +47,48 @@ fn directly_imported_public_inherent_extension_runs_from_source_and_wasm() {
 }
 
 #[test]
+fn source_package_extension_requires_a_direct_package_module_import() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::Point']\n",
+    );
+    f.write(
+        "geometry/project.toml",
+        "[package]\nname='geometry'\nentry='api::marker'\n\
+         [export]\nPoint='api::Point'\n",
+    );
+    f.write(
+        "geometry/src/api.mb",
+        "pub type Point { pub x: i32 }\n\
+         pub extend Point { pub fn doubled(borrow self) -> i32 { self.x * 2 } }\n\
+         pub fn marker() {}\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use geometry;\nuse geometry::Point;\n\
+         fn run() -> i32 { let point := Point { x: 21 }; point.doubled() }\n",
+    );
+    let output = f.run(&["run"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"Result: i32(42)\n");
+
+    f.write(
+        "src/main.mb",
+        "use geometry::Point;\n\
+         fn run() -> i32 { let point := Point { x: 21 }; point.doubled() }\n",
+    );
+    let output = f.run(&["run"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("struct 'Point' has no field 'doubled'"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn inherent_extension_selection_rejects_wrong_receivers_and_ambiguity() {
     let f = Fixture::new("memobits-cli");
     f.write(

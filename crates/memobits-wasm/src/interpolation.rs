@@ -1,20 +1,23 @@
 //! String interpolation: one length pass, one allocation, one write pass.
 //!
 //! `InitInterpolatedString` computes the exact byte length of every part,
-//! reserves a single heap block and writes the parts in order. The decimal and
-//! UTF-8 formatting loops live in three small helper functions that are added
-//! to the module only when an interpolation is reachable.
+//! reserves a single heap block and writes the parts in order. The decimal,
+//! UTF-8 and padding loops live in small helpers emitted only when an
+//! interpolation is reachable.
 
 use super::{
     array_cell_of, emit_address, emit_operand, string_descriptor, string_heap, trap_if, value_type,
     FrameLayout, FrameState, Slot, TrapReason, Traps,
 };
-use memobits_ir::{Function, Instruction, InterpolationPart, LocalId, Operand, Primitive, Type};
+use memobits_ir::{
+    Function, Instruction, InterpolationAlignment, InterpolationFormat, InterpolationPart,
+    InterpolationRadix, LocalId, Operand, Primitive, Type,
+};
 use std::collections::BTreeMap;
 use wasm_encoder::{BlockType, Function as WasmFunction, Instruction as I, MemArg, ValType};
 
-/// `int_len`, `int_write` and `char_write`, in this order.
-pub(super) const HELPER_COUNT: u32 = 3;
+/// `int_len`, `int_write`, `char_write` and `fill_write`, in this order.
+pub(super) const HELPER_COUNT: u32 = 4;
 
 const ASCII_ZERO: i32 = 48;
 const ASCII_MINUS: i32 = 45;
@@ -28,14 +31,15 @@ fn byte_arg(offset: u64) -> MemArg {
     }
 }
 
-/// `(value: i64, signed: i32) -> i32`: the number of bytes of the decimal
+/// `(value: i64, signed: i32, radix: i32) -> i32`: the number of bytes of the
 /// text of `value`, read as an `i64` when `signed` and as a `u64` otherwise.
 pub(super) fn int_len() -> WasmFunction {
     const VALUE: u32 = 0;
     const SIGNED: u32 = 1;
-    const MAGNITUDE: u32 = 2;
-    const LEN: u32 = 3;
-    let mut body = WasmFunction::new([(1, ValType::I64), (1, ValType::I32)]);
+    const RADIX: u32 = 2;
+    const MAGNITUDE: u32 = 3;
+    const LEN: u32 = 4;
+    let mut body = WasmFunction::new([(1, ValType::I64), (2, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
         .local_set(MAGNITUDE)
@@ -59,7 +63,8 @@ pub(super) fn int_len() -> WasmFunction {
         .i32_add()
         .local_set(LEN)
         .local_get(MAGNITUDE)
-        .i64_const(10)
+        .local_get(RADIX)
+        .i64_extend_i32_u()
         .i64_div_u()
         .local_tee(MAGNITUDE)
         .i64_const(0)
@@ -71,18 +76,20 @@ pub(super) fn int_len() -> WasmFunction {
     body
 }
 
-/// `(destination: i32, value: i64, signed: i32) -> i32`: write the decimal
+/// `(destination: i32, value: i64, signed: i32, radix: i32) -> i32`: write the
 /// text at `destination` and return its length (the same as `int_len`).
 pub(super) fn int_write() -> WasmFunction {
     const DESTINATION: u32 = 0;
     const VALUE: u32 = 1;
     const SIGNED: u32 = 2;
-    const MAGNITUDE: u32 = 3;
-    const COUNTER: u32 = 4;
-    const LEN: u32 = 5;
-    const POSITION: u32 = 6;
-    const NEGATIVE: u32 = 7;
-    let mut body = WasmFunction::new([(2, ValType::I64), (3, ValType::I32), (1, ValType::I32)]);
+    const RADIX: u32 = 3;
+    const MAGNITUDE: u32 = 4;
+    const COUNTER: u32 = 5;
+    const LEN: u32 = 6;
+    const POSITION: u32 = 7;
+    const NEGATIVE: u32 = 8;
+    const DIGIT: u32 = 9;
+    let mut body = WasmFunction::new([(2, ValType::I64), (4, ValType::I32), (1, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
         .local_set(MAGNITUDE)
@@ -107,7 +114,8 @@ pub(super) fn int_write() -> WasmFunction {
         .i32_add()
         .local_set(LEN)
         .local_get(COUNTER)
-        .i64_const(10)
+        .local_get(RADIX)
+        .i64_extend_i32_u()
         .i64_div_u()
         .local_tee(COUNTER)
         .i64_const(0)
@@ -129,14 +137,26 @@ pub(super) fn int_write() -> WasmFunction {
         .i32_sub()
         .local_tee(POSITION)
         .local_get(MAGNITUDE)
-        .i64_const(10)
+        .local_get(RADIX)
+        .i64_extend_i32_u()
         .i64_rem_u()
         .i32_wrap_i64()
+        .local_tee(DIGIT)
+        .i32_const(10)
+        .i32_lt_u()
+        .if_(BlockType::Result(ValType::I32))
+        .local_get(DIGIT)
         .i32_const(ASCII_ZERO)
         .i32_add()
+        .else_()
+        .local_get(DIGIT)
+        .i32_const(87)
+        .i32_add()
+        .end()
         .i32_store8(byte_arg(0))
         .local_get(MAGNITUDE)
-        .i64_const(10)
+        .local_get(RADIX)
+        .i64_extend_i32_u()
         .i64_div_u()
         .local_tee(MAGNITUDE)
         .i64_const(0)
@@ -218,6 +238,37 @@ pub(super) fn char_write() -> WasmFunction {
     body
 }
 
+/// `(destination: i32, fill: i32, count: i32) -> ()`: write `count` copies
+/// of the ASCII fill byte. The caller reserves the complete output first.
+pub(super) fn fill_write() -> WasmFunction {
+    const DESTINATION: u32 = 0;
+    const FILL: u32 = 1;
+    const COUNT: u32 = 2;
+    let mut body = WasmFunction::new([]);
+    body.instructions()
+        .block(BlockType::Empty)
+        .loop_(BlockType::Empty)
+        .local_get(COUNT)
+        .i32_eqz()
+        .br_if(1)
+        .local_get(DESTINATION)
+        .local_get(FILL)
+        .i32_store8(byte_arg(0))
+        .local_get(DESTINATION)
+        .i32_const(1)
+        .i32_add()
+        .local_set(DESTINATION)
+        .local_get(COUNT)
+        .i32_const(1)
+        .i32_sub()
+        .local_set(COUNT)
+        .br(0)
+        .end()
+        .end()
+        .end();
+    body
+}
+
 /// How a value part is formatted.
 enum Kind {
     Text,
@@ -285,6 +336,197 @@ fn push_float(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_value_length(
+    body: &mut WasmFunction,
+    function: &Function,
+    param_count: u32,
+    operand: &Operand,
+    layout: &FrameLayout,
+    frame: Option<FrameState>,
+    int_len: u32,
+    float_text: u32,
+    radix: u32,
+) -> Result<(), String> {
+    match kind_of(&value_type(function, operand)?)? {
+        Kind::Text => {
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            string_descriptor::load_length(body);
+            body.instruction(&I::I64ExtendI32U);
+        }
+        Kind::Bool => {
+            body.instruction(&I::I64Const(4));
+            body.instruction(&I::I64Const(5));
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            body.instruction(&I::Select);
+        }
+        Kind::Char => {
+            body.instruction(&I::I32Const(1));
+            for bound in [0x80, 0x800, 0x10000] {
+                emit_operand(body, function, param_count, operand, layout, frame)?;
+                body.instruction(&I::I32Const(bound));
+                body.instruction(&I::I32GeU);
+                body.instruction(&I::I32Add);
+            }
+            body.instruction(&I::I64ExtendI32U);
+        }
+        Kind::Integer { signed, wide } => {
+            push_integer(
+                body,
+                function,
+                param_count,
+                operand,
+                layout,
+                frame,
+                signed,
+                wide,
+            )?;
+            body.instruction(&I::I32Const(radix as i32));
+            body.instruction(&I::Call(int_len));
+            body.instruction(&I::I64ExtendI32U);
+        }
+        Kind::Float { wide } => {
+            push_float(body, function, param_count, operand, layout, frame, wide)?;
+            body.instruction(&I::Call(float_text));
+            body.instruction(&I::I64ExtendI32U);
+        }
+    }
+    Ok(())
+}
+
+fn emit_padding_count(
+    body: &mut WasmFunction,
+    format: InterpolationFormat,
+    raw_length: u32,
+    leading: bool,
+) {
+    let alignment = format.alignment;
+    match (alignment, leading) {
+        (InterpolationAlignment::Left, true) | (InterpolationAlignment::Right, false) => {
+            body.instruction(&I::I32Const(0));
+        }
+        (InterpolationAlignment::Right, true) | (InterpolationAlignment::Left, false) => {
+            emit_padding(body, format.width, raw_length);
+        }
+        (InterpolationAlignment::Center, true) => {
+            emit_padding(body, format.width, raw_length);
+            body.instruction(&I::I32Const(2));
+            body.instruction(&I::I32DivU);
+        }
+        (InterpolationAlignment::Center, false) => {
+            emit_padding(body, format.width, raw_length);
+            body.instruction(&I::I32Const(1));
+            body.instruction(&I::I32Add);
+            body.instruction(&I::I32Const(2));
+            body.instruction(&I::I32DivU);
+        }
+    }
+}
+
+fn emit_padding(body: &mut WasmFunction, width: u16, raw_length: u32) {
+    body.instruction(&I::I64Const(i64::from(width)));
+    body.instruction(&I::LocalGet(raw_length));
+    body.instruction(&I::I64Sub);
+    body.instruction(&I::I64Const(0));
+    body.instruction(&I::I64GtS);
+    body.instruction(&I::If(BlockType::Result(ValType::I32)));
+    body.instruction(&I::I64Const(i64::from(width)));
+    body.instruction(&I::LocalGet(raw_length));
+    body.instruction(&I::I64Sub);
+    body.instruction(&I::I32WrapI64);
+    body.instruction(&I::Else);
+    body.instruction(&I::I32Const(0));
+    body.instruction(&I::End);
+}
+
+fn radix_value(radix: InterpolationRadix) -> u32 {
+    match radix {
+        InterpolationRadix::Decimal => 10,
+        InterpolationRadix::Binary => 2,
+        InterpolationRadix::Octal => 8,
+        InterpolationRadix::HexLower => 16,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_value_write(
+    body: &mut WasmFunction,
+    function: &Function,
+    param_count: u32,
+    operand: &Operand,
+    layout: &FrameLayout,
+    frame: Option<FrameState>,
+    cursor: u32,
+    raw_length: u32,
+    int_write: u32,
+    char_write: u32,
+    float_write: u32,
+    radix: u32,
+) -> Result<(), String> {
+    match kind_of(&value_type(function, operand)?)? {
+        Kind::Text => {
+            body.instruction(&I::LocalGet(cursor));
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            string_descriptor::load_address(body);
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            string_descriptor::load_length(body);
+            body.instruction(&I::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            });
+        }
+        Kind::Bool => {
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            body.instruction(&I::If(BlockType::Empty));
+            body.instruction(&I::LocalGet(cursor));
+            body.instruction(&I::I32Const(i32::from_le_bytes(*b"true")));
+            body.instruction(&I::I32Store(byte_arg(0)));
+            body.instruction(&I::Else);
+            body.instruction(&I::LocalGet(cursor));
+            body.instruction(&I::I32Const(i32::from_le_bytes(*b"fals")));
+            body.instruction(&I::I32Store(byte_arg(0)));
+            body.instruction(&I::LocalGet(cursor));
+            body.instruction(&I::I32Const(i32::from(b'e')));
+            body.instruction(&I::I32Store8(byte_arg(4)));
+            body.instruction(&I::End);
+        }
+        Kind::Char => {
+            body.instruction(&I::LocalGet(cursor));
+            emit_operand(body, function, param_count, operand, layout, frame)?;
+            body.instruction(&I::Call(char_write));
+            body.instruction(&I::Drop);
+        }
+        Kind::Integer { signed, wide } => {
+            body.instruction(&I::LocalGet(cursor));
+            push_integer(
+                body,
+                function,
+                param_count,
+                operand,
+                layout,
+                frame,
+                signed,
+                wide,
+            )?;
+            body.instruction(&I::I32Const(radix as i32));
+            body.instruction(&I::Call(int_write));
+            body.instruction(&I::Drop);
+        }
+        Kind::Float { wide } => {
+            body.instruction(&I::LocalGet(cursor));
+            push_float(body, function, param_count, operand, layout, frame, wide)?;
+            body.instruction(&I::Call(float_write));
+            body.instruction(&I::Drop);
+        }
+    }
+    body.instruction(&I::LocalGet(cursor));
+    body.instruction(&I::LocalGet(raw_length));
+    body.instruction(&I::I32WrapI64);
+    body.instruction(&I::I32Add);
+    body.instruction(&I::LocalSet(cursor));
+    Ok(())
+}
+
 /// Push the operand as an `i64` plus its signedness flag for the helpers.
 fn push_integer(
     body: &mut WasmFunction,
@@ -329,6 +571,7 @@ pub(super) fn emit(
     let int_len = helpers.ok_or("missing formatting helpers")?;
     let int_write = int_len + 1;
     let char_write = int_len + 2;
+    let fill_write = int_len + 3;
     // `float_text` and `float_write` are the last two of the float helpers
     // that follow the three above (present only when a float is reachable).
     let float_text = int_len + HELPER_COUNT + super::float_format::FUNCTION_COUNT - 2;
@@ -343,48 +586,30 @@ pub(super) fn emit(
             InterpolationPart::Text(text) => {
                 body.instruction(&I::I64Const(text.len() as i64));
             }
-            InterpolationPart::Value(operand) => match kind_of(&value_type(function, operand)?)? {
-                Kind::Text => {
-                    emit_operand(body, function, param_count, operand, layout, frame)?;
-                    string_descriptor::load_length(body);
-                    body.instruction(&I::I64ExtendI32U);
-                }
-                Kind::Bool => {
-                    body.instruction(&I::I64Const(4));
-                    body.instruction(&I::I64Const(5));
-                    emit_operand(body, function, param_count, operand, layout, frame)?;
+            InterpolationPart::Value(operand) | InterpolationPart::FormattedValue(operand, _) => {
+                emit_value_length(
+                    body,
+                    function,
+                    param_count,
+                    operand,
+                    layout,
+                    frame,
+                    int_len,
+                    float_text,
+                    match part {
+                        InterpolationPart::FormattedValue(_, format) => radix_value(format.radix),
+                        _ => 10,
+                    },
+                )?;
+                if let InterpolationPart::FormattedValue(_, format) = part {
+                    body.instruction(&I::LocalTee(scratch64));
+                    body.instruction(&I::I64Const(i64::from(format.width)));
+                    body.instruction(&I::LocalGet(scratch64));
+                    body.instruction(&I::I64Const(i64::from(format.width)));
+                    body.instruction(&I::I64GeU);
                     body.instruction(&I::Select);
                 }
-                Kind::Char => {
-                    body.instruction(&I::I32Const(1));
-                    for bound in [0x80, 0x800, 0x10000] {
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        body.instruction(&I::I32Const(bound));
-                        body.instruction(&I::I32GeU);
-                        body.instruction(&I::I32Add);
-                    }
-                    body.instruction(&I::I64ExtendI32U);
-                }
-                Kind::Integer { signed, wide } => {
-                    push_integer(
-                        body,
-                        function,
-                        param_count,
-                        operand,
-                        layout,
-                        frame,
-                        signed,
-                        wide,
-                    )?;
-                    body.instruction(&I::Call(int_len));
-                    body.instruction(&I::I64ExtendI32U);
-                }
-                Kind::Float { wide } => {
-                    push_float(body, function, param_count, operand, layout, frame, wide)?;
-                    body.instruction(&I::Call(float_text));
-                    body.instruction(&I::I64ExtendI32U);
-                }
-            },
+            }
         }
         body.instruction(&I::I64Add);
     }
@@ -449,72 +674,109 @@ pub(super) fn emit(
                 body.instruction(&I::I32Const(text.len() as i32));
                 advance(body);
             }
-            InterpolationPart::Value(operand) => {
-                match kind_of(&value_type(function, operand)?)? {
-                    Kind::Text => {
-                        body.instruction(&I::LocalGet(cursor));
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        string_descriptor::load_address(body);
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        string_descriptor::load_length(body);
-                        body.instruction(&I::MemoryCopy {
-                            src_mem: 0,
-                            dst_mem: 0,
-                        });
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        string_descriptor::load_length(body);
-                        advance(body);
-                    }
-                    Kind::Bool => {
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        body.instruction(&I::If(BlockType::Empty));
-                        body.instruction(&I::LocalGet(cursor));
-                        body.instruction(&I::I32Const(i32::from_le_bytes(*b"true")));
-                        body.instruction(&I::I32Store(byte_arg(0)));
-                        body.instruction(&I::Else);
-                        body.instruction(&I::LocalGet(cursor));
-                        body.instruction(&I::I32Const(i32::from_le_bytes(*b"fals")));
-                        body.instruction(&I::I32Store(byte_arg(0)));
-                        body.instruction(&I::LocalGet(cursor));
-                        body.instruction(&I::I32Const(i32::from(b'e')));
-                        body.instruction(&I::I32Store8(byte_arg(4)));
-                        body.instruction(&I::End);
-                        // true = 4 bytes, false = 5 bytes.
-                        body.instruction(&I::I32Const(4));
-                        body.instruction(&I::I32Const(5));
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        body.instruction(&I::Select);
-                        advance(body);
-                    }
-                    Kind::Char => {
-                        body.instruction(&I::LocalGet(cursor));
-                        emit_operand(body, function, param_count, operand, layout, frame)?;
-                        body.instruction(&I::Call(char_write));
-                        advance(body);
-                    }
-                    Kind::Integer { signed, wide } => {
-                        body.instruction(&I::LocalGet(cursor));
-                        push_integer(
-                            body,
-                            function,
-                            param_count,
-                            operand,
-                            layout,
-                            frame,
-                            signed,
-                            wide,
-                        )?;
-                        body.instruction(&I::Call(int_write));
-                        advance(body);
-                    }
-                    Kind::Float { wide } => {
-                        body.instruction(&I::LocalGet(cursor));
-                        push_float(body, function, param_count, operand, layout, frame, wide)?;
-                        // `float_write(destination, bits, is32)`.
-                        body.instruction(&I::Call(float_write));
-                        advance(body);
-                    }
+            InterpolationPart::Value(operand) => match kind_of(&value_type(function, operand)?)? {
+                Kind::Text => {
+                    body.instruction(&I::LocalGet(cursor));
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    string_descriptor::load_address(body);
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    string_descriptor::load_length(body);
+                    body.instruction(&I::MemoryCopy {
+                        src_mem: 0,
+                        dst_mem: 0,
+                    });
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    string_descriptor::load_length(body);
+                    advance(body);
                 }
+                Kind::Bool => {
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    body.instruction(&I::If(BlockType::Empty));
+                    body.instruction(&I::LocalGet(cursor));
+                    body.instruction(&I::I32Const(i32::from_le_bytes(*b"true")));
+                    body.instruction(&I::I32Store(byte_arg(0)));
+                    body.instruction(&I::Else);
+                    body.instruction(&I::LocalGet(cursor));
+                    body.instruction(&I::I32Const(i32::from_le_bytes(*b"fals")));
+                    body.instruction(&I::I32Store(byte_arg(0)));
+                    body.instruction(&I::LocalGet(cursor));
+                    body.instruction(&I::I32Const(i32::from(b'e')));
+                    body.instruction(&I::I32Store8(byte_arg(4)));
+                    body.instruction(&I::End);
+                    body.instruction(&I::I32Const(4));
+                    body.instruction(&I::I32Const(5));
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    body.instruction(&I::Select);
+                    advance(body);
+                }
+                Kind::Char => {
+                    body.instruction(&I::LocalGet(cursor));
+                    emit_operand(body, function, param_count, operand, layout, frame)?;
+                    body.instruction(&I::Call(char_write));
+                    advance(body);
+                }
+                Kind::Integer { signed, wide } => {
+                    body.instruction(&I::LocalGet(cursor));
+                    push_integer(
+                        body,
+                        function,
+                        param_count,
+                        operand,
+                        layout,
+                        frame,
+                        signed,
+                        wide,
+                    )?;
+                    body.instruction(&I::I32Const(10));
+                    body.instruction(&I::Call(int_write));
+                    advance(body);
+                }
+                Kind::Float { wide } => {
+                    body.instruction(&I::LocalGet(cursor));
+                    push_float(body, function, param_count, operand, layout, frame, wide)?;
+                    body.instruction(&I::Call(float_write));
+                    advance(body);
+                }
+            },
+            InterpolationPart::FormattedValue(operand, format) => {
+                emit_value_length(
+                    body,
+                    function,
+                    param_count,
+                    operand,
+                    layout,
+                    frame,
+                    int_len,
+                    float_text,
+                    radix_value(format.radix),
+                )?;
+                body.instruction(&I::LocalSet(scratch64));
+                body.instruction(&I::LocalGet(cursor));
+                body.instruction(&I::I32Const(i32::from(format.fill)));
+                emit_padding_count(body, *format, scratch64, true);
+                body.instruction(&I::Call(fill_write));
+                emit_padding_count(body, *format, scratch64, true);
+                advance(body);
+                emit_value_write(
+                    body,
+                    function,
+                    param_count,
+                    operand,
+                    layout,
+                    frame,
+                    cursor,
+                    scratch64,
+                    int_write,
+                    char_write,
+                    float_write,
+                    radix_value(format.radix),
+                )?;
+                body.instruction(&I::LocalGet(cursor));
+                body.instruction(&I::I32Const(i32::from(format.fill)));
+                emit_padding_count(body, *format, scratch64, false);
+                body.instruction(&I::Call(fill_write));
+                emit_padding_count(body, *format, scratch64, false);
+                advance(body);
             }
         }
     }

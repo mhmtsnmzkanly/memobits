@@ -274,7 +274,7 @@ interface around its embedded modules.
 | --- | --- | --- |
 | Core-only project with `[build] alloc = false` | Literal strings and byte reads remain available. Heap-backed operations such as concatenation are rejected. The example artifact's memory is fixed at 17 pages. | Project options, analysis allocation gates, backend memory settings. |
 | Core Wasm with guest allocation | The walkthrough embeds the allocator and uses guest linear memory. It needs zero host function imports. | Backend heap, string descriptors and cleanup. |
-| Declared host capability | The console example imports `memobits:console.write_i32`. Standalone execution uses its manifest to authorize and link that capability. | Manifest validation, extern resolution, emitted import, runtime linker. |
+| Declared host capability | Console imports support integer output and Unicode scalar input/output. Standalone execution uses the manifest to authorize and link each capability. | Manifest validation, extern resolution, emitted import, runtime linker. |
 | WebAssembly Component | The embedded module is adapted to Component types. The walkthrough exposes a scalar `u32` result while its internal string remains guest state. | CLI Component encoder, Component contract, Wasmtime Component runtime. |
 
 ```sh

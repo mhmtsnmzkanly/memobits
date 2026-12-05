@@ -1,0 +1,10 @@
+[package]
+name = "codec"
+version = "1.0.0"
+
+[export]
+echo = "api::echo"
+prefix = "api::prefix"
+has_prefix = "api::has_prefix"
+roundtrip = "api::roundtrip"
+Point = "api::Point"

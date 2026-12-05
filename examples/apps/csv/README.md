@@ -35,6 +35,15 @@ cargo run -p memobits-cli -- build --project examples/apps/csv/project.toml --ou
 cargo run -p memobits-cli -- run "$artifact_dir/csv.wasm"
 ```
 
+The project also exports `countFields` in its Component build. It accepts a
+host-supplied WIT `string`, scans it with the same `count_fields` function, and
+returns the field count; malformed CSV returns `-1`. Build it with
+`cargo run -p memobits-cli -- build --lib --component --project
+examples/apps/csv/project.toml --output csv-component.wasm`. A Component host
+can call `count-fields` with its own UTF-8 text. The host must call the
+function's `post_return` hook after each call. The CLI runner still accepts no
+arguments, so this export is called through the Component API for now.
+
 ## Tests
 
 `test fn` items check quoted commas, doubled quote spans and decoding, empty and trailing

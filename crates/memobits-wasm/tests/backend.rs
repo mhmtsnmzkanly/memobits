@@ -120,6 +120,7 @@ fn unit_parameter_carrier_is_restricted_to_zero() {
                     ty: unit_ty.clone(),
                 }],
                 result: Box::new(unit_ty.clone()),
+                borrowed_result_source: None,
             },
             parameter_locals: vec![memobits_ir::LocalId(0)],
             locals: vec![Local {
@@ -459,6 +460,7 @@ fn indirect_calls_through_function_values_compile_and_exported_ones_are_rejected
             ty: i32_ty.clone(),
         }],
         result: Box::new(i32_ty.clone()),
+        borrowed_result_source: None,
     });
     let program = Program {
         functions: vec![Function {
@@ -480,6 +482,7 @@ fn indirect_calls_through_function_values_compile_and_exported_ones_are_rejected
                     },
                 ],
                 result: Box::new(i32_ty.clone()),
+                borrowed_result_source: None,
             },
             parameter_locals: vec![memobits_ir::LocalId(0), memobits_ir::LocalId(1)],
             locals: vec![
@@ -794,6 +797,7 @@ fn block_parameter_edges_stage_parallel_copies() {
         signature: memobits_ir::Signature {
             parameters: vec![],
             result: Box::new(i32_ty.clone()),
+            borrowed_result_source: None,
         },
         parameter_locals: vec![],
         locals: vec![],
@@ -880,7 +884,9 @@ fn library_selection_omits_same_module_main_and_unused_functions() {
 
 #[test]
 fn selection_remaps_transitive_recursive_calls_and_multiple_export_aliases() {
-    let program = lower("fn unused() -> i32 { 99 } fn helper(n: i32) -> i32 { if n == 0 { 42 } else { helper(n - 1) } } fn main() -> i32 { 7 } pub fn answer() -> i32 { helper(2) }");
+    let program = lower(
+        "fn unused() -> i32 { 99 } fn helper(n: i32) -> i32 { if n == 0 { 42 } else { helper(n - 1) } } fn main() -> i32 { 7 } pub fn answer() -> i32 { helper(2) }",
+    );
     let wasm = memobits_wasm::compile(
         &program,
         &BTreeMap::from([
@@ -942,7 +948,9 @@ fn primitive_reference_widths_and_owner_cells_execute() {
 
 #[test]
 fn references_reborrow_and_owner_assignments_remain_authoritative() {
-    let program = lower("fn read(x: borrow i32) -> i32 { x + 0 } fn main() -> i32 { var x := 3; let r := x.borrow(); let first := read(r); x = 20; let second := read(x.borrow()); x += 2; first + second + x }");
+    let program = lower(
+        "fn read(x: borrow i32) -> i32 { x + 0 } fn main() -> i32 { var x := 3; let r := x.borrow(); let first := read(r); x = 20; let second := read(x.borrow()); x += 2; first + second + x }",
+    );
     let wasm = memobits_wasm::compile(&program, &exports("main", 1)).unwrap();
     wasmparser::validate(&wasm).unwrap();
     let (_, mut store, instance) = instantiate(&wasm);
@@ -958,7 +966,9 @@ fn references_reborrow_and_owner_assignments_remain_authoritative() {
 
 #[test]
 fn references_survive_nested_recursion_early_returns_and_repeated_calls() {
-    let program = lower("fn read(x: borrow i32) -> i32 { x + 0 } fn recurse(x: share i32, n: i32) { var own := n + 0; read(own.borrow()); if n == 0 { x += 1; return; } recurse(x, n - 1); x += own; } fn main() -> i32 { var x := 10; recurse(x.share(), 4); x }");
+    let program = lower(
+        "fn read(x: borrow i32) -> i32 { x + 0 } fn recurse(x: share i32, n: i32) { var own := n + 0; read(own.borrow()); if n == 0 { x += 1; return; } recurse(x, n - 1); x += own; } fn main() -> i32 { var x := 10; recurse(x.share(), 4); x }",
+    );
     let wasm = memobits_wasm::compile(&program, &exports("main", 2)).unwrap();
     wasmparser::validate(&wasm).unwrap();
     let (_, mut store, instance) = instantiate(&wasm);
@@ -970,7 +980,9 @@ fn references_survive_nested_recursion_early_returns_and_repeated_calls() {
 
 #[test]
 fn reference_reads_and_writes_execute_in_loops_and_short_circuit_control_flow() {
-    let program = lower("fn bump(x: share i32) -> bool { x += 1; true } fn check(x: borrow bool) -> bool { false || x && true } fn main() -> i32 { var x := 0; var flag := true; loop { if check(flag.borrow()) && bump(x.share()) { if x == 3 { break; } } } false && bump(x.share()); true || bump(x.share()); x }");
+    let program = lower(
+        "fn bump(x: share i32) -> bool { x += 1; true } fn check(x: borrow bool) -> bool { false || x && true } fn main() -> i32 { var x := 0; var flag := true; loop { if check(flag.borrow()) && bump(x.share()) { if x == 3 { break; } } } false && bump(x.share()); true || bump(x.share()); x }",
+    );
     let wasm = memobits_wasm::compile(&program, &exports("main", 2)).unwrap();
     wasmparser::validate(&wasm).unwrap();
     let (_, mut store, instance) = instantiate(&wasm);
@@ -986,7 +998,9 @@ fn reference_reads_and_writes_execute_in_loops_and_short_circuit_control_flow() 
 
 #[test]
 fn exported_reference_access_is_rejected_but_internal_access_is_supported() {
-    let program = lower("fn read(x: borrow f64) -> f64 { x + 0.0 } fn main() -> f64 { let x := 2.5; read(x.borrow()) }");
+    let program = lower(
+        "fn read(x: borrow f64) -> f64 { x + 0.0 } fn main() -> f64 { let x := 2.5; read(x.borrow()) }",
+    );
     let errors = memobits_wasm::compile(&program, &exports("read", 0)).unwrap_err();
     assert!(
         errors.iter().any(
@@ -1030,7 +1044,9 @@ fn checked_arithmetic_still_traps_after_reference_writes() {
             _ => "18446744073709551615",
         };
         for expression in ["x + 1", "{ var r := x.share(); r += 1; x }"] {
-            let program = lower(&format!("fn set(x: share {ty}) {{ x = {max}; }} fn run(var x: {ty}) -> {ty} {{ set(x.share()); {expression} }} fn main() -> {ty} {{ run(0) }}"));
+            let program = lower(&format!(
+                "fn set(x: share {ty}) {{ x = {max}; }} fn run(var x: {ty}) -> {ty} {{ set(x.share()); {expression} }} fn main() -> {ty} {{ run(0) }}"
+            ));
             let wasm = memobits_wasm::compile(&program, &exports("main", 2)).unwrap();
             let (_, mut store, instance) = instantiate(&wasm);
             let main = instance
@@ -1053,7 +1069,9 @@ fn checked_arithmetic_still_traps_after_reference_writes() {
 
 #[test]
 fn address_taken_bool_parameters_feed_branch_edges_and_returns() {
-    let program = lower("fn inspect(x: borrow bool) -> bool { !x } fn run(var flag: bool) -> bool { inspect(flag.borrow()); if flag { return flag; } else { flag } }");
+    let program = lower(
+        "fn inspect(x: borrow bool) -> bool { !x } fn run(var flag: bool) -> bool { inspect(flag.borrow()); if flag { return flag; } else { flag } }",
+    );
     let wasm = memobits_wasm::compile(&program, &exports("run", 1)).unwrap();
     wasmparser::validate(&wasm).unwrap();
     let (_, mut store, instance) = instantiate(&wasm);
@@ -1069,7 +1087,9 @@ fn owner_operand_snapshots_preserve_source_evaluation_order() {
         ("x + { set(x.share()); 0 }", 1),
         ("{ x += { set(x.share()); 2 }; x }", 3),
     ] {
-        let program = lower(&format!("fn read(x: borrow i32) -> i32 {{ x + 0 }} fn set(x: share i32) {{ x = 20; }} fn main() -> i32 {{ var x := 1; read(x.borrow()); {expression} }}"));
+        let program = lower(&format!(
+            "fn read(x: borrow i32) -> i32 {{ x + 0 }} fn set(x: share i32) {{ x = 20; }} fn main() -> i32 {{ var x := 1; read(x.borrow()); {expression} }}"
+        ));
         let wasm = memobits_wasm::compile(&program, &exports("main", 2)).unwrap();
         let (_, mut store, instance) = instantiate(&wasm);
         assert_eq!(

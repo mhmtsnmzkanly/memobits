@@ -21,6 +21,12 @@ pub fn poll_answer(value: i32) -> i32 ?! Error {
     }
 }
 
+// The Component adapter copies this checked view into an owned WIT
+// option<string> before returning to the host.
+pub fn prefix(text: borrow string, end: u32) -> (borrow string)? from text {
+    text.view(0, end)
+}
+
 test fn answer_is_42() {
     assert(answer() == 42);
 }
@@ -35,6 +41,23 @@ test fn library_result_with_scalar_parameter() {
 
 test fn library_optional_result_with_scalar_parameter() {
     assert(match poll_answer(0) { Ok(None) => true, _ => false });
+}
+
+test fn borrowed_prefix_result() {
+    let text := "hello";
+    let unicode := "éclair";
+    assert(match prefix(text.borrow(), 2) {
+        Some(value) => value.len() == 2 && value.starts_with("he"),
+        None => false,
+    });
+    assert(match prefix(unicode.borrow(), 2) {
+        Some(value) => value.len() == 2 && value.starts_with("é"),
+        None => false,
+    });
+    assert(match prefix(unicode.borrow(), 1) {
+        Some(_) => false,
+        None => true,
+    });
 }
 
 fn main() -> i32 { answer() }

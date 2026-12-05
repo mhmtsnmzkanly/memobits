@@ -43,7 +43,35 @@ An entry or at least one export is required. Unknown fields are rejected.
 `[package].src` is the initial schema placement of the accepted source-root
 setting. Export and prelude keys are ASCII identifiers, with `::`-separated
 identifier targets. Dependency `type`, `src`, and `import` are mandatory.
-Source locations are retained as strings; the crate does not access dependencies.
+`Project::load` inventories the selected package without following dependencies.
+`PackageGraph::load` resolves local source and binary paths, shares repeated
+source package nodes, and rejects source cycles, duplicate package identities,
+conflicting alias selections, missing exports, and exports that are not public
+top-level functions or types. `PackageGraph::compilation` produces an
+alias-qualified source module view, selected export mapping, package identities,
+and package-local preludes for the resolver. Core Wasm builds can resolve and
+bundle direct source package functions and types through that view. It also
+exposes selected, validated binary export signatures to the linking stage.
+Core Wasm library builds attach versioned `memobits.package.interface` metadata
+when exports use supported scalar signatures, empty-tuple parameters, owned
+`string` parameters/results, and recursively nested `List<T>` values with
+primitive or String leaves through 16 levels. Metadata v4 adds List shapes;
+v3 records String signatures and private memory/allocator bridge exports while
+v1 scalar, v2 empty-tuple, and v3 String interfaces remain readable. Wasmi and
+Wasmtime copy owned List values and nested String/List allocations across
+independent module memories, then clean transferred inputs and results.
+Binary graph loading validates metadata, package selections, and exact Wasm
+function signatures, and rejects unlisted function exports. Selected binary
+functions have resolver-visible external declarations; their calls lower to
+package-qualified Wasm imports. Non-external binary dependencies are embedded
+with their selected export sets and instantiated in dependency order by both
+runtimes, including transitive bundled packages. Core builds store external
+binary dependencies in a deterministic adjacent sidecar with SHA-256 hashes;
+nested external dependencies are flattened into the same sidecar. Artifact
+`run` and `exec` validate and load this graph before starting the guest.
+Source dependencies with
+`external = true` are rejected explicitly
+until separate source artifact layouts are implemented.
 
 `src/math/vector.mb` maps to `math::vector`; `mod.mb` has no special meaning.
 Candidates sort by module name. Paths are canonical absolute paths; symlink
@@ -51,8 +79,9 @@ entries inside the source tree are rejected to prevent loops and aliases.
 Non-`.mb` files are ignored. Directories may contain non-module assets; only
 paths leading to a `.mb` file must have identifier components.
 
-This initial layer does not resolve definitions, prove exports public, select
-reachable modules, fetch dependencies, validate source-package manifests, detect
-package dependency cycles, or build artifacts. Missing definition targets are
-therefore left for name resolution. Discovery includes unreachable candidates,
-without implying that every candidate will be compiled.
+The project layer inventories all source candidates; the resolver selects
+reachable modules and checks references and visibility. Discovery includes
+unreachable candidates, without implying that every candidate will be compiled.
+Remote fetching and broader linking modes remain open. See the [package dependency
+design](../../docs/design/package-dependencies.md) for the staged local linking
+contract.

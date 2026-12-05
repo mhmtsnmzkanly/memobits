@@ -34,6 +34,8 @@ pub enum ItemKind {
         bounds: Vec<WhereBound>,
         parameters: Vec<Parameter>,
         result: Option<Type>,
+        /// Explicit source parameter for a borrowed result, written `from name`.
+        return_source: Option<String>,
         body: Block,
     },
     Use {
@@ -107,7 +109,7 @@ pub struct InterfaceMethod {
     pub public: bool,
     pub name: String,
     pub receiver: Access,
-    /// The method's own type and const parameters (inherent methods only).
+    /// The method's own type and const parameters, for inherent and interface methods.
     pub generic_parameters: Vec<GenericParameter>,
     /// `where` bounds on the method's own type parameters.
     pub bounds: Vec<WhereBound>,
@@ -279,6 +281,9 @@ pub enum ExprKind {
     },
     Call {
         callee: Box<Expr>,
+        /// Explicit generic arguments in `function<T>(...)`; empty when the
+        /// compiler should infer them.
+        type_arguments: Vec<TypeArgument>,
         arguments: Vec<Expr>,
         interface: Option<Type>,
     },
@@ -332,6 +337,33 @@ pub enum InterpolationPart {
     Text(String),
     /// An identifier read (a `Path` expression with one segment).
     Value(Expr),
+    /// An identifier with byte-width padding.
+    FormattedValue(Expr, InterpolationFormat),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterpolationAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+/// Fixed-width byte padding for an interpolated value. The supported fill is
+/// space or ASCII zero, so width is exact in UTF-8 bytes for every value type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterpolationFormat {
+    pub width: u16,
+    pub fill: u8,
+    pub alignment: InterpolationAlignment,
+    pub radix: InterpolationRadix,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterpolationRadix {
+    Decimal,
+    Binary,
+    Octal,
+    HexLower,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchArm {
@@ -355,12 +387,25 @@ pub enum PatternKind {
     /// is in context (`None`, a bare inline-enum variant) and binds the matched
     /// value otherwise; the parser cannot tell the two apart.
     Binding(String),
+    /// `name @ pattern`: binds the value at this position as well as matching
+    /// the nested pattern against that same value.
+    At {
+        binding: String,
+        pattern: Box<Pattern>,
+    },
     /// `Type::Variant` or `Type::Variant(p, q)`; a unit variant has no slots.
     /// Each slot is a pattern of any depth. The parser does not check the path
     /// against any declaration.
     Variant {
         path: Vec<String>,
         slots: Vec<Pattern>,
+    },
+    /// `Type { field, field: pattern, .. }`: names selected struct fields and
+    /// matches each field recursively. Without `..`, every field is required.
+    Struct {
+        ty: Type,
+        fields: Vec<StructPatternField>,
+        rest: bool,
     },
     /// `(p, q)`: matches a tuple element by element.
     Tuple(Vec<Pattern>),
@@ -374,6 +419,13 @@ pub enum PatternKind {
     /// the checker decides between the two; `value` is the constant's value
     /// as a literal expression.
     Constant { path: Vec<String>, value: Box<Expr> },
+    /// An integer interval. Both bounds are integer literals; bounds are
+    /// checked in the scrutinee type, and `inclusive` selects `..=` over `..`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+    },
     /// `p | q`: matches when any alternative matches. Every alternative binds
     /// the same names.
     Or(Vec<Pattern>),
@@ -384,6 +436,12 @@ pub struct FieldPattern {
     pub span: Span,
     pub field: String,
     pub binding: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct StructPatternField {
+    pub span: Span,
+    pub field: String,
+    pub pattern: Pattern,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TupleBinding {
@@ -516,7 +574,7 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
         {
             i += op.len();
             TokenKind::Symbol(op.into())
-        } else if "(){}[],:;=+-*/%!<>&|^.?~".contains(c) {
+        } else if "(){}[],:;=+-*/%!<>&|^.?~@".contains(c) {
             i += 1;
             TokenKind::Symbol(c.to_string())
         } else {
@@ -627,7 +685,7 @@ fn lex_char(
 enum RawPart {
     Text(String),
     /// An identifier with its byte range inside the literal body.
-    Name(String, usize, usize),
+    Name(String, usize, usize, Option<InterpolationFormat>),
 }
 
 struct InterpolationError {
@@ -636,9 +694,9 @@ struct InterpolationError {
     message: &'static str,
 }
 
-/// Split a literal body into text and `{identifier}` placeholders. `{{` and
-/// `}}` are literal braces. Anything else between braces, a lone `}` and an
-/// unterminated `{` are errors.
+/// Split a literal body into text and `{identifier[:width]}` placeholders.
+/// `{{` and `}}` are literal braces. Unsupported brace contents, a lone `}`
+/// and an unterminated `{` are errors.
 fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -670,7 +728,12 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
                             "unterminated `{` in string literal; write `{{` for a literal brace",
                     });
                 };
-                let name = &body[start..close];
+                let placeholder = &body[start..close];
+                let (name, specifier) = placeholder
+                    .split_once(':')
+                    .map_or((placeholder, None), |(name, specifier)| {
+                        (name, Some(specifier))
+                    });
                 let mut name_chars = name.chars();
                 let valid = name_chars
                     .next()
@@ -687,13 +750,26 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
                     return Err(InterpolationError {
                         start: offset,
                         end: close + 1,
-                        message: "only a plain identifier is allowed inside `{}` in a string literal (no expressions, field access, calls or format specifiers); write `{{` for a literal brace",
+                        message: "only a plain identifier and supported width specifier are allowed inside `{}` in a string literal; write `{{` for a literal brace",
                     });
                 }
+                let format = specifier
+                    .map(parse_interpolation_format)
+                    .transpose()
+                    .map_err(|()| InterpolationError {
+                        start: offset,
+                        end: close + 1,
+                        message: "format specifier must be `[<|>|^]WIDTH`, `WIDTH`, or `0WIDTH`, optionally followed by `b`, `o`, or `x`; WIDTH is from 1 to 1024",
+                    })?;
                 if !text.is_empty() {
                     parts.push(RawPart::Text(std::mem::take(&mut text)));
                 }
-                parts.push(RawPart::Name(name.into(), start, close));
+                parts.push(RawPart::Name(
+                    name.into(),
+                    start,
+                    start + name.len(),
+                    format,
+                ));
                 while chars.peek().is_some_and(|(next, _)| *next <= close) {
                     chars.next();
                 }
@@ -705,6 +781,54 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
         parts.push(RawPart::Text(text));
     }
     Ok(parts)
+}
+
+fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()> {
+    use InterpolationAlignment::{Center, Left, Right};
+
+    let (specifier, radix) = match specifier.as_bytes().last().copied() {
+        Some(b'b') => (
+            &specifier[..specifier.len() - 1],
+            InterpolationRadix::Binary,
+        ),
+        Some(b'o') => (&specifier[..specifier.len() - 1], InterpolationRadix::Octal),
+        Some(b'x') => (
+            &specifier[..specifier.len() - 1],
+            InterpolationRadix::HexLower,
+        ),
+        _ => (specifier, InterpolationRadix::Decimal),
+    };
+
+    let (alignment, rest) = match specifier.as_bytes().first().copied() {
+        Some(b'<') => (Left, &specifier[1..]),
+        Some(b'^') => (Center, &specifier[1..]),
+        Some(b'>') => (Right, &specifier[1..]),
+        _ => (Right, specifier),
+    };
+    let (fill, digits) = if let Some(digits) = rest.strip_prefix('0') {
+        (b'0', digits)
+    } else {
+        (b' ', rest)
+    };
+    if (digits.is_empty() && radix == InterpolationRadix::Decimal)
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(());
+    }
+    let width = if digits.is_empty() && radix != InterpolationRadix::Decimal {
+        1
+    } else {
+        digits.parse::<u16>().map_err(|_| ())?
+    };
+    if !(1..=1024).contains(&width) {
+        return Err(());
+    }
+    Ok(InterpolationFormat {
+        width,
+        fill,
+        alignment,
+        radix,
+    })
 }
 
 fn lex_string(
@@ -831,14 +955,19 @@ fn string_expression(literal: Span, text: String) -> ExprKind {
             .into_iter()
             .map(|part| match part {
                 RawPart::Text(text) => InterpolationPart::Text(decode_string_escapes(&text)),
-                RawPart::Name(name, start, end) => InterpolationPart::Value(Expr {
-                    span: Span {
-                        source: literal.source,
-                        start: literal.start + 1 + start,
-                        end: literal.start + 1 + end,
-                    },
-                    kind: ExprKind::Path(vec![name]),
-                }),
+                RawPart::Name(name, start, end, format) => {
+                    let value = Expr {
+                        span: Span {
+                            source: literal.source,
+                            start: literal.start + 1 + start,
+                            end: literal.start + 1 + end,
+                        },
+                        kind: ExprKind::Path(vec![name]),
+                    };
+                    format.map_or(InterpolationPart::Value(value.clone()), |format| {
+                        InterpolationPart::FormattedValue(value, format)
+                    })
+                }
             })
             .collect(),
     )
@@ -2124,10 +2253,31 @@ impl Parser {
         })
     }
     /// One alternative: `_`, a literal, a binding name, a variant path with
-    /// optional parenthesized sub-patterns, or a tuple pattern.
+    /// optional parenthesized sub-patterns, a binding-at pattern, or a tuple.
     fn pattern_alternative(&mut self) -> PResult<Pattern> {
         let start = self.current().span.start;
         if let Some(literal) = self.literal_pattern()? {
+            let inclusive = if self.eat("..=") {
+                Some(true)
+            } else if self.eat("..") {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(inclusive) = inclusive {
+                let Some(end) = self.literal_pattern()? else {
+                    return self
+                        .fail("an integer range pattern needs an integer literal end bound");
+                };
+                return Ok(Pattern {
+                    span: self.span(start),
+                    kind: PatternKind::Range {
+                        start: Box::new(literal),
+                        end: Box::new(end),
+                        inclusive,
+                    },
+                });
+            }
             return Ok(Pattern {
                 span: self.span(start),
                 kind: PatternKind::Literal(Box::new(literal)),
@@ -2136,15 +2286,35 @@ impl Parser {
         if self.at("(") {
             return self.tuple_pattern();
         }
+        let type_start = self.pos;
+        let ty = self.ty()?;
+        if self.at("{") {
+            let (fields, rest) = self.struct_match_pattern()?;
+            return Ok(Pattern {
+                span: self.span(start),
+                kind: PatternKind::Struct { ty, fields, rest },
+            });
+        }
+        self.pos = type_start;
         let path = self.path()?;
+        if self.eat("@") {
+            if path.len() != 1 || path[0] == "_" {
+                return self.fail("the left side of `@` must be a binding name");
+            }
+            let nested = self.pattern_alternative()?;
+            return Ok(Pattern {
+                span: self.span(start),
+                kind: PatternKind::At {
+                    binding: path.into_iter().next().unwrap(),
+                    pattern: Box::new(nested),
+                },
+            });
+        }
         if path == ["_"] {
             return Ok(Pattern {
                 span: self.span(start),
                 kind: PatternKind::Wildcard,
             });
-        }
-        if self.at("{") {
-            return self.fail("struct patterns are not supported in `match` yet");
         }
         if !self.at("(") {
             let kind = if path.len() == 1 {
@@ -2174,7 +2344,41 @@ impl Parser {
             kind: PatternKind::Variant { path, slots },
         })
     }
-    /// An integer (optionally negative), boolean, character or string literal
+    fn struct_match_pattern(&mut self) -> PResult<(Vec<StructPatternField>, bool)> {
+        self.expect("{")?;
+        let mut fields = Vec::new();
+        let mut rest = false;
+        while !self.at("}") && !self.eof() {
+            if self.eat("..") {
+                rest = true;
+                if self.eat(",") && !self.at("}") {
+                    return self.fail("`..` must be the final entry in a struct pattern");
+                }
+                break;
+            }
+            let start = self.current().span.start;
+            let field = self.name()?;
+            let pattern = if self.eat(":") {
+                self.pattern()?
+            } else {
+                Pattern {
+                    span: self.span(start),
+                    kind: PatternKind::Binding(field.clone()),
+                }
+            };
+            fields.push(StructPatternField {
+                span: self.span(start),
+                field,
+                pattern,
+            });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect("}")?;
+        Ok((fields, rest))
+    }
+    /// A number (optionally negative), boolean, character or string literal
     /// used as a pattern.
     fn literal_pattern(&mut self) -> PResult<Option<Expr>> {
         let start = self.current().span.start;
@@ -2185,9 +2389,6 @@ impl Parser {
         let mut number_span = None;
         let kind = match self.current().kind.clone() {
             TokenKind::Number(raw) => {
-                if raw.contains(['.', 'e', 'E']) {
-                    return self.fail("floating-point literals cannot be used as patterns");
-                }
                 number_span = Some(self.current().span);
                 self.bump();
                 ExprKind::Number(raw)
@@ -2306,6 +2507,76 @@ impl Parser {
             }
         }
         false
+    }
+    /// An expression-level `<...>` is a generic call only when it follows a
+    /// path/member and the matching `>` is immediately followed by `(`.
+    fn generic_call_ahead(&self, callee: &Expr) -> bool {
+        if !matches!(&callee.kind, ExprKind::Path(_) | ExprKind::Field { .. })
+            || !self.at("<")
+            || callee.span.end != self.current().span.start
+        {
+            return false;
+        }
+        let mut depth = 0usize;
+        for (offset, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match &token.kind {
+                TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
+                TokenKind::Symbol(symbol) if symbol == ">" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.tokens.get(offset + 1).is_some_and(
+                            |next| matches!(&next.kind, TokenKind::Symbol(symbol) if symbol == "("),
+                        );
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+    fn call_type_arguments(&mut self) -> PResult<Vec<TypeArgument>> {
+        self.expect("<")?;
+        let mut arguments = Vec::new();
+        while !self.at(">") && !self.eof() {
+            if !arguments.is_empty() {
+                self.expect(",")?;
+            }
+            arguments.push(if matches!(self.current().kind, TokenKind::Number(_)) {
+                TypeArgument::Integer(self.integer_literal()?)
+            } else {
+                let start = self.current().span.start;
+                let access = self.access();
+                let referent = self.ty()?;
+                match access {
+                    Access::Owned => TypeArgument::Type(referent),
+                    Access::Borrow | Access::Share => TypeArgument::Reference {
+                        span: self.span(start),
+                        access,
+                        referent,
+                    },
+                }
+            });
+            if !self.at(",") {
+                break;
+            }
+        }
+        self.expect(">")?;
+        Ok(arguments)
+    }
+    fn call_arguments(&mut self) -> PResult<Vec<Expr>> {
+        let arguments = self.nested(|p| {
+            let mut arguments = Vec::new();
+            while !p.at(")") && !p.eof() {
+                arguments.push(p.expr(0)?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            Ok(arguments)
+        })?;
+        self.expect(")")?;
+        Ok(arguments)
     }
     fn array_literal_rest(&mut self) -> PResult<ExprKind> {
         if self.eat("]") {
@@ -2524,6 +2795,21 @@ impl Parser {
             }
         };
         loop {
+            if minimum <= 15 && self.generic_call_ahead(&left) {
+                let type_arguments = self.call_type_arguments()?;
+                self.expect("(")?;
+                let arguments = self.call_arguments()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Call {
+                        callee: Box::new(left),
+                        type_arguments,
+                        arguments,
+                        interface: None,
+                    },
+                };
+                continue;
+            }
             if minimum <= 12 && self.eat("as") {
                 let target = self.ty_postfix()?;
                 left = Node {
@@ -2548,21 +2834,12 @@ impl Parser {
                 continue;
             }
             if minimum <= 15 && self.eat("(") {
-                let arguments = self.nested(|p| {
-                    let mut arguments = Vec::new();
-                    while !p.at(")") && !p.eof() {
-                        arguments.push(p.expr(0)?);
-                        if !p.eat(",") {
-                            break;
-                        }
-                    }
-                    Ok(arguments)
-                })?;
-                self.expect(")")?;
+                let arguments = self.call_arguments()?;
                 left = Node {
                     span: self.span(start),
                     kind: ExprKind::Call {
                         callee: Box::new(left),
+                        type_arguments: Vec::new(),
                         arguments,
                         interface: None,
                     },

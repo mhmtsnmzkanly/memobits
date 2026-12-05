@@ -507,6 +507,56 @@ test fn literal_patterns() {
     assert(heap.len() == 5);
 }
 
+fn signed_bucket(value: i8) -> u32 {
+    match value {
+        -128..=-120 => 1,
+        -119..0 => 2,
+        0..=100 => 3,
+        101..=127 => 4,
+    }
+}
+
+fn byte_bucket(value: u8) -> u32 {
+    match value {
+        0..=63 => 1,
+        64..=191 => 2,
+        192..=255 => 3,
+    }
+}
+
+test fn integer_range_patterns() {
+    assert(signed_bucket(-128) == 1);
+    assert(signed_bucket(-1) == 2);
+    assert(signed_bucket(0) == 3);
+    assert(signed_bucket(127) == 4);
+    assert(byte_bucket(63) == 1);
+    assert(byte_bucket(64) == 2);
+    assert(byte_bucket(192) == 3);
+}
+
+// `name @ pattern` binds the current value and applies the nested pattern to
+// that same value. Borrowed owner aliases stay read-only for the arm's scope.
+fn alias_number(value: i32) -> i32 {
+    match value { exact @ 7 | exact @ 8 => exact, _ => 0 }
+}
+
+fn alias_text(value: borrow string) -> u32 {
+    match value { whole @ "hello" => whole.len(), _ => 0 }
+}
+
+fn guarded_alias(value: i32) -> i32 {
+    match value { exact @ 7 if exact == 7 => exact, _ => 0 }
+}
+
+test fn at_patterns() {
+    assert(alias_number(7) == 7);
+    assert(alias_number(8) == 8);
+    assert(alias_number(9) == 0);
+    assert(guarded_alias(7) == 7);
+    let text := "hello".concat("");
+    assert(alias_text(text.borrow()) == 5);
+}
+
 // A bare name that is a visible `const` (or `module::NAME`) is a constant
 // pattern: it matches the constant's value. A variant of the matched enum
 // wins over a constant of the same name; any other bare name is a binding.

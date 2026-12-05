@@ -736,11 +736,6 @@ fn wasm_gates_string_exports_and_nested_storage() {
             "exported signatures cannot use String",
         ),
         (
-            "pub fn main(s: borrow string) {}",
-            &["build", "--lib"][..],
-            "exported signatures cannot use String",
-        ),
-        (
             r#"pub fn main() -> string ! Error { Ok("é") }"#,
             &["build"][..],
             "primitive success payload",
@@ -771,6 +766,15 @@ fn wasm_gates_string_exports_and_nested_storage() {
         assert!(diagnostic.contains(message), "{diagnostic}");
         assert!(!f.0.join("target/memobits/app.wasm").exists());
     }
+    f.write("src/main.mb", "pub fn main(s: borrow string) {}\n");
+    let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("borrowed.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.parameters[0].access,
+        memobits_package_abi::ParameterAccess::Borrow
+    );
 }
 
 #[test]
@@ -907,37 +911,51 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
     );
     for (source, code, message) in [
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_01.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_01.mb"
+            ),
             "TE017",
             "share conversion requires a mutable local owner",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_02.mb"
+            ),
             "LE900",
             "cannot be stored in local bindings",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_03.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_03.mb"
+            ),
             "BE005",
             "already shares it",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_04.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_04.mb"
+            ),
             "BE005",
             "while it is shared",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_05.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_05.mb"
+            ),
             "BE005",
             "while it is shared",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_06.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_06.mb"
+            ),
             "BE005",
             "while it is borrowed",
         ),
         (
-            include_str!("../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"),
+            include_str!(
+                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"
+            ),
             "LE900",
             "requires a named owner and direct use",
         ),
@@ -952,7 +970,7 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
 }
 
 #[test]
-fn string_struct_reference_is_not_an_exported_parameter() {
+fn string_struct_reference_is_exported_with_canonical_record_layout() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -962,11 +980,24 @@ fn string_struct_reference_is_not_an_exported_parameter() {
         "src/main.mb",
         "pub type Label { text: string } pub fn inspect(label: share Label) -> u32 { label.text.len() }",
     );
-    let diagnostic = err(f.run(&["build", "--lib"]), "LE900");
-    assert!(
-        diagnostic.contains("Wasm exported signatures cannot take structs"),
-        "{diagnostic}"
+    let build = f.run(&["build", "--lib", "--output", "labels.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("labels.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&bytes).unwrap();
+    let inspect = interface
+        .exports
+        .iter()
+        .find(|export| export.alias == "inspect")
+        .unwrap();
+    assert_eq!(
+        inspect.signature.parameters[0].access,
+        memobits_package_abi::ParameterAccess::Share
     );
+    assert!(matches!(
+        inspect.signature.parameters[0].ty,
+        memobits_package_abi::ValueType::Record { .. }
+    ));
+    assert_eq!(interface.types.len(), 1);
 }
 
 #[test]

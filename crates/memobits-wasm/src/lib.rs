@@ -141,7 +141,39 @@ pub fn compile_traced(
     exports: &BTreeMap<String, FunctionId>,
     options: &CompileOptions,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_target(program, exports, options, false)
+    compile_target(program, exports, options, false, false, false)
+}
+
+/// Compile a core Wasm package library. Owned heap values expose private
+/// memory and allocator hooks for the package runtime bridge.
+pub fn compile_package_traced(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    options: &CompileOptions,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_target(program, exports, options, false, false, true)
+}
+
+/// Compile an application that may call binary package exports. Private
+/// allocator hooks are emitted only when a package signature needs them.
+pub fn compile_package_application_traced(
+    program: &Program,
+    entry: FunctionId,
+    options: &CompileOptions,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
+    compile_target(program, &exports, options, true, false, true)
+}
+
+/// Compile a library artifact whose selected exports are adapted for the
+/// Component Model. The private component helpers are emitted only when an
+/// exported signature contains `String`.
+pub fn compile_component_traced(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    options: &CompileOptions,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_target(program, exports, options, false, true, false)
 }
 
 /// Compile the project's application entry. A supported outcome result uses
@@ -152,7 +184,17 @@ pub fn compile_application_traced(
     options: &CompileOptions,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
-    compile_target(program, &exports, options, true)
+    compile_target(program, &exports, options, true, false, false)
+}
+
+/// Compile an application artifact for Component Model export adaptation.
+pub fn compile_component_application_traced(
+    program: &Program,
+    entry: FunctionId,
+    options: &CompileOptions,
+) -> Result<Compiled, Vec<Diagnostic>> {
+    let exports = BTreeMap::from([(entry_abi::ENTRY_EXPORT.into(), entry)]);
+    compile_target(program, &exports, options, true, true, false)
 }
 
 fn compile_target(
@@ -160,6 +202,8 @@ fn compile_target(
     exports: &BTreeMap<String, FunctionId>,
     options: &CompileOptions,
     application: bool,
+    component_abi: bool,
+    package_abi: bool,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let stack_size = options.stack_size;
     let Some(mut static_layout) = StaticLayout::new(stack_size) else {
@@ -237,12 +281,14 @@ fn compile_target(
     let mut library_adapters = Vec::new();
     for (alias, id) in exports {
         if let Some(function) = program.functions.get(id.0 as usize) {
-            if function
-                .signature
-                .parameters
-                .iter()
-                .any(|p| p.ty == Type::String)
-                || *function.signature.result == Type::String
+            if !component_abi
+                && (!package_abi || application)
+                && (function
+                    .signature
+                    .parameters
+                    .iter()
+                    .any(|p| p.ty == Type::String)
+                    || *function.signature.result == Type::String)
             {
                 errors.push(diagnostic(
                     "Wasm exported signatures cannot use String; the external String ABI is not defined",
@@ -250,15 +296,31 @@ fn compile_target(
                 ));
                 continue;
             }
-            if function
+            let has_list = function
                 .signature
                 .parameters
                 .iter()
                 .any(|parameter| matches!(parameter.ty, Type::List(_)))
-                || matches!(function.signature.result.as_ref(), Type::List(_))
-            {
+                || matches!(function.signature.result.as_ref(), Type::List(_));
+            let unsupported_list =
+                function.signature.parameters.iter().any(|parameter| {
+                    matches!(parameter.ty, Type::List(_))
+                        && (!(component_abi
+                            || package_abi
+                                && !application
+                                && (parameter.access == memobits_ir::Access::Owned
+                                    || package_reference_supported(program, &parameter.ty)))
+                            || !component_list_supported(&parameter.ty))
+                }) || matches!(function.signature.result.as_ref(), Type::List(_))
+                    && (!(component_abi || package_abi && !application)
+                        || !component_list_supported(&function.signature.result));
+            if has_list && unsupported_list {
                 errors.push(diagnostic(
-                    "Wasm exported signatures cannot use List; the external List ABI is not defined",
+                    if component_abi {
+                        "Component list exports currently support only primitive or String elements"
+                    } else {
+                        "Wasm exported signatures cannot use List; the external List ABI is not defined"
+                    },
                     Some(function.span),
                 ));
                 continue;
@@ -296,54 +358,165 @@ fn compile_target(
                     continue;
                 }
             }
-            if function
-                .signature
-                .parameters
-                .iter()
-                .any(|p| matches!(p.ty, Type::Struct(_)))
+            if !component_abi
+                && !(package_abi
+                    && !application
+                    && function.signature.parameters.iter().all(|p| {
+                        !matches!(p.ty, Type::Struct(_))
+                            || package_reference_supported(program, &p.ty)
+                    }))
+                && function.signature.parameters.iter().any(|parameter| {
+                    matches!(parameter.ty, Type::Struct(_))
+                        && !is_empty_struct(program, &parameter.ty)
+                })
             {
                 errors.push(diagnostic(
                     "Wasm exported signatures cannot take structs or struct references; the external struct ABI is not defined",
                     Some(function.span),
                 ));
-            } else if function
-                .signature
-                .parameters
-                .iter()
-                .any(|p| matches!(p.ty, Type::Enum(_)))
+            } else if (!component_abi
+                || !function.signature.parameters.iter().all(|parameter| {
+                    !matches!(parameter.ty, Type::Enum(_))
+                        || component_enum_supported(program, &parameter.ty)
+                }))
+                && !(package_abi
+                    && !application
+                    && function.signature.parameters.iter().all(|parameter| {
+                        !matches!(parameter.ty, Type::Enum(_))
+                            || package_reference_supported(program, &parameter.ty)
+                    }))
+                && function
+                    .signature
+                    .parameters
+                    .iter()
+                    .any(|p| matches!(p.ty, Type::Enum(_)))
             {
                 errors.push(diagnostic(
-                    "Wasm exported signatures cannot take enums or enum references; the external enum ABI is not defined",
+                    if component_abi {
+                        "Component enum exports currently support unit cases and one primitive, String, supported List, or record payload per case"
+                    } else {
+                        "Wasm exported signatures cannot take enums or enum references; the external enum ABI is not defined"
+                    },
                     Some(function.span),
                 ));
-            } else if matches!(function.signature.result.as_ref(), Type::Enum(_)) {
+            } else if (!component_abi
+                || !component_enum_supported(program, &function.signature.result))
+                && !(package_abi
+                    && !application
+                    && (package_enum_supported(program, &function.signature.result)
+                        || function.signature.borrowed_result_source.is_some()))
+                && matches!(function.signature.result.as_ref(), Type::Enum(_))
+            {
                 errors.push(diagnostic(
-                    "Wasm exported signatures cannot return enums; the external enum ABI is not defined",
+                    if component_abi {
+                        "Component enum exports currently support unit cases and one primitive, String, supported List, or record payload per case"
+                    } else {
+                        "Wasm exported signatures cannot return enums; the external enum ABI is not defined"
+                    },
                     Some(function.span),
                 ));
-            } else if matches!(function.signature.result.as_ref(), Type::Struct(_)) {
+            } else if !component_abi
+                && !(package_abi
+                    && !application
+                    && package_record_supported(program, &function.signature.result))
+                && matches!(function.signature.result.as_ref(), Type::Struct(_))
+            {
                 errors.push(diagnostic(
                     "Wasm exported signatures cannot return structs; the external struct ABI is not defined",
                     Some(function.span),
                 ));
-            } else if function
-                .signature
-                .parameters
-                .iter()
-                .any(|p| matches!(p.ty, Type::Array { .. }))
+            } else if !component_abi
+                && !(package_abi
+                    && !application
+                    && function.signature.parameters.iter().all(|parameter| {
+                        !matches!(parameter.ty, Type::Array { .. })
+                            || package_reference_supported(program, &parameter.ty)
+                    }))
+                && function
+                    .signature
+                    .parameters
+                    .iter()
+                    .any(|p| matches!(p.ty, Type::Array { .. }))
             {
                 errors.push(diagnostic(
                     "Wasm exported signatures cannot take arrays or array references; the external array ABI is not defined",
                     Some(function.span),
                 ));
-            } else if matches!(function.signature.result.as_ref(), Type::Array { .. }) {
+            } else if !component_abi
+                && !(package_abi
+                    && !application
+                    && package_array_supported(program, &function.signature.result))
+                && matches!(function.signature.result.as_ref(), Type::Array { .. })
+            {
                 errors.push(diagnostic(
                     "Wasm exported signatures cannot return arrays; the external array ABI is not defined",
                     Some(function.span),
                 ));
-            } else if !function.signature.parameters.iter().all(|p| {
-                p.access == memobits_ir::Access::Owned && matches!(p.ty, Type::Primitive(_))
-            }) || !matches!(function.signature.result.as_ref(), Type::Primitive(_))
+            } else if component_abi
+                && (function.signature.parameters.iter().any(|p| {
+                    matches!(p.ty, Type::Array { .. }) && !component_array_supported(program, &p.ty)
+                }) || matches!(function.signature.result.as_ref(), Type::Array { .. })
+                    && !component_array_supported(program, &function.signature.result))
+            {
+                errors.push(diagnostic(
+                    "Component fixed arrays currently support non-empty primitive, String, supported List, unit, primitive-, String-, supported List- or supported record-payload enum, supported record, and nested fixed array elements",
+                    Some(function.span),
+                ));
+            } else if !function
+                .signature
+                .parameters
+                .iter()
+                .enumerate()
+                .all(|(index, p)| {
+                    (p.access == memobits_ir::Access::Owned
+                        && (matches!(p.ty, Type::Primitive(_))
+                            || is_empty_struct(program, &p.ty)
+                            || package_abi && !application && p.ty == Type::String
+                            || package_abi && !application && component_list_supported(&p.ty)
+                            || package_abi
+                                && !application
+                                && matches!(p.ty, Type::Struct(_))
+                                && package_record_supported(program, &p.ty)
+                            || package_abi
+                                && !application
+                                && matches!(p.ty, Type::Enum(_))
+                                && package_enum_supported(program, &p.ty)
+                            || package_abi
+                                && !application
+                                && matches!(p.ty, Type::Array { .. })
+                                && package_array_supported(program, &p.ty)
+                            || component_abi
+                                && (p.ty == Type::String
+                                    || component_list_supported(&p.ty)
+                                    || component_array_supported(program, &p.ty)
+                                    || matches!(p.ty, Type::Struct(_))
+                                    || matches!(p.ty, Type::Enum(_))
+                                        && component_enum_supported(program, &p.ty))))
+                        || component_abi
+                            && function.signature.borrowed_result_source == Some(index)
+                            && p.access != memobits_ir::Access::Owned
+                            && p.ty == Type::String
+                        || package_abi
+                            && !application
+                            && p.access != memobits_ir::Access::Owned
+                            && package_reference_supported(program, &p.ty)
+                })
+                || !matches!(function.signature.result.as_ref(), Type::Primitive(_))
+                    && !(package_abi
+                        && !application
+                        && (*function.signature.result == Type::String
+                            || component_list_supported(&function.signature.result)
+                            || package_record_supported(program, &function.signature.result)
+                            || package_enum_supported(program, &function.signature.result)
+                            || function.signature.borrowed_result_source.is_some()
+                            || package_array_supported(program, &function.signature.result)))
+                    && !(component_abi
+                        && (*function.signature.result == Type::String
+                            || component_list_supported(&function.signature.result)
+                            || component_array_supported(program, &function.signature.result)
+                            || matches!(function.signature.result.as_ref(), Type::Struct(_))
+                            || matches!(function.signature.result.as_ref(), Type::Enum(_))
+                                && component_enum_supported(program, &function.signature.result)))
             {
                 errors.push(diagnostic(
                     "Wasm exported reference signatures have no defined external ABI",
@@ -368,15 +541,58 @@ fn compile_target(
     }
     for (function, heap) in program.functions.iter().zip(&heap_strings) {
         if let Some((module, name)) = host_import(function) {
+            let parameters = &function.signature.parameters;
+            let owned = |index: usize, ty: Type| {
+                parameters.get(index).is_some_and(|parameter| {
+                    parameter.access == memobits_ir::Access::Owned && parameter.ty == ty
+                })
+            };
             let matches_capability = module == "memobits:console"
-                && name == "write_i32"
-                && function.signature.parameters.len() == 1
-                && function.signature.parameters[0].access == memobits_ir::Access::Owned
-                && function.signature.parameters[0].ty == Type::Primitive(Primitive::I32)
-                && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit);
-            if !matches_capability {
+                && match name {
+                    "write_i32" => {
+                        parameters.len() == 1
+                            && owned(0, Type::Primitive(Primitive::I32))
+                            && function.signature.result.as_ref()
+                                == &Type::Primitive(Primitive::Unit)
+                    }
+                    "read_scalar" => {
+                        parameters.is_empty()
+                            && function.signature.result.as_ref()
+                                == &Type::Primitive(Primitive::U32)
+                    }
+                    "write_scalar" => {
+                        parameters.len() == 1
+                            && owned(0, Type::Primitive(Primitive::U32))
+                            && function.signature.result.as_ref()
+                                == &Type::Primitive(Primitive::Unit)
+                    }
+                    _ => false,
+                };
+            let matches_binary_package = module.starts_with("memobits:package:")
+                && module.len() > "memobits:package:".len()
+                && parameters.iter().all(|parameter| {
+                    (parameter.access == memobits_ir::Access::Owned
+                        && (parameter.ty == Type::String
+                            || component_list_supported(&parameter.ty)
+                            || package_record_supported(program, &parameter.ty)
+                            || package_enum_supported(program, &parameter.ty)
+                            || package_array_supported(program, &parameter.ty)
+                            || matches!(parameter.ty, Type::Primitive(primitive) if primitive != Primitive::Unit)
+                            || is_empty_struct(program, &parameter.ty)))
+                        || (parameter.access != memobits_ir::Access::Owned
+                            && package_reference_supported(program, &parameter.ty))
+                })
+                && (function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
+                    || function.signature.result.as_ref() == &Type::String
+                    || component_list_supported(&function.signature.result)
+                    || package_record_supported(program, &function.signature.result)
+                    || package_enum_supported(program, &function.signature.result)
+                    || function.signature.borrowed_result_source.is_some()
+                    || package_array_supported(program, &function.signature.result)
+                    || matches!(function.signature.result.as_ref(), Type::Primitive(primitive) if *primitive != Primitive::Unit));
+            if !matches_capability && !matches_binary_package {
                 errors.push(diagnostic(
-                    "unsupported typed host import; expected memobits:console.write_i32(i32) -> unit",
+                    "unsupported typed host import; expected a declared Memobits package function or a supported memobits:console capability",
                     Some(function.span),
                 ));
             }
@@ -423,15 +639,22 @@ fn compile_target(
                             }
                             let message = match operand.source {
                                 Source::Value(id) if string_literals.contains(&id) => continue,
-                                Source::Local(local) if (heap.locals.contains(&local)
-                                    || heap.string_call_bindings.contains(&local))
-                                    && operand.mode == memobits_ir::UseMode::Consume => {
-                                    if instruction.output.is_some_and(|id| aliases.contains_key(&id.0)) {
+                                Source::Local(local)
+                                    if (heap.locals.contains(&local)
+                                        || heap.string_call_bindings.contains(&local))
+                                        && operand.mode == memobits_ir::UseMode::Consume =>
+                                {
+                                    if instruction
+                                        .output
+                                        .is_some_and(|id| aliases.contains_key(&id.0))
+                                    {
                                         continue;
                                     }
                                     "a struct initialized from a String move or call requires a direct new local binding"
                                 }
-                                _ => "a String struct field requires a direct String literal, a named heap String move, concat, or a direct internal String-returning call",
+                                _ => {
+                                    "a String struct field requires a direct String literal, a named heap String move, concat, or a direct internal String-returning call"
+                                }
                             };
                             errors.push(diagnostic(message, operand.span.or(instruction.span)));
                         }
@@ -490,6 +713,8 @@ fn compile_target(
         library_adapters,
         &calls,
         &heap_strings,
+        component_abi,
+        package_abi,
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
     .map_err(|message| vec![diagnostic(message, None)])
@@ -584,6 +809,8 @@ struct FrameLayout {
     closures: BTreeMap<u32, u32>,
     /// Clipped String descriptors owned by individual StringView sites.
     views: BTreeMap<u32, u32>,
+    /// Borrowed result descriptors owned by individual call results.
+    returned_views: BTreeMap<u32, u32>,
     size: u32,
 }
 
@@ -645,7 +872,7 @@ impl FrameLayout {
                     Source::Function(_) => {
                         return Err(error(
                             "borrowing a function is not supported by frame layout".into(),
-                        ))
+                        ));
                     }
                 };
                 match ty {
@@ -830,17 +1057,53 @@ impl FrameLayout {
                         span: instruction.span,
                     })?;
         }
-        let size =
-            if slots.is_empty() && arrays.is_empty() && closures.is_empty() && views.is_empty() {
-                0
-            } else {
-                align_up(offset, 16)
-                    .ok_or_else(|| FrameLayoutError {
-                        message: stack_exceeded("owner", "more than 4 GiB".into(), stack_size),
-                        span: Some(function.span),
-                    })?
-                    .max(16)
+        let mut returned_views = BTreeMap::new();
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let (InstructionKind::Call { .. }, Some(output)) =
+                (&instruction.kind, instruction.output)
+            else {
+                continue;
             };
+            if !matches!(function.values.get(output.0 as usize), Some(Type::Enum(_))) {
+                continue;
+            }
+            offset =
+                align_up(offset, string_descriptor::ALIGN).ok_or_else(|| FrameLayoutError {
+                    message: stack_exceeded(
+                        "returned String view descriptor",
+                        "more than 4 GiB".into(),
+                        stack_size,
+                    ),
+                    span: instruction.span,
+                })?;
+            returned_views.insert(output.0, offset);
+            offset =
+                offset
+                    .checked_add(string_descriptor::SIZE)
+                    .ok_or_else(|| FrameLayoutError {
+                        message: stack_exceeded(
+                            "returned String view descriptor",
+                            "more than 4 GiB".into(),
+                            stack_size,
+                        ),
+                        span: instruction.span,
+                    })?;
+        }
+        let size = if slots.is_empty()
+            && arrays.is_empty()
+            && closures.is_empty()
+            && views.is_empty()
+            && returned_views.is_empty()
+        {
+            0
+        } else {
+            align_up(offset, 16)
+                .ok_or_else(|| FrameLayoutError {
+                    message: stack_exceeded("owner", "more than 4 GiB".into(), stack_size),
+                    span: Some(function.span),
+                })?
+                .max(16)
+        };
         if size > stack_size {
             return Err(FrameLayoutError {
                 message: stack_exceeded("activation", format!("{size} bytes"), stack_size),
@@ -853,6 +1116,7 @@ impl FrameLayout {
             structs: structs.to_vec(),
             closures,
             views,
+            returned_views,
             size,
         })
     }
@@ -968,7 +1232,9 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
                 | InstructionKind::StringEquals { strings } => strings.iter().for_each(&mut count),
                 InstructionKind::InitInterpolatedString { parts, .. } => {
                     for part in parts {
-                        if let memobits_ir::InterpolationPart::Value(operand) = part {
+                        if let memobits_ir::InterpolationPart::Value(operand)
+                        | memobits_ir::InterpolationPart::FormattedValue(operand, _) = part
+                        {
                             count(operand);
                         }
                     }
@@ -1157,6 +1423,388 @@ fn is_aggregate(ty: &Type) -> bool {
     )
 }
 
+fn is_empty_struct(program: &Program, ty: &Type) -> bool {
+    let Type::Struct(id) = ty else {
+        return false;
+    };
+    matches!(
+        program.types.get(id.0 as usize).map(|definition| &definition.kind),
+        Some(memobits_ir::TypeDefKind::Struct { fields }) if fields.is_empty()
+    )
+}
+
+fn component_list_supported(ty: &Type) -> bool {
+    const MAX_COMPONENT_LIST_DEPTH: usize = 16;
+    fn primitive(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::Primitive(
+                Primitive::Bool
+                    | Primitive::Char
+                    | Primitive::I8
+                    | Primitive::I16
+                    | Primitive::I32
+                    | Primitive::I64
+                    | Primitive::U8
+                    | Primitive::U16
+                    | Primitive::U32
+                    | Primitive::U64
+                    | Primitive::F32
+                    | Primitive::F64
+            )
+        )
+    }
+    fn supported_element(ty: &Type) -> bool {
+        *ty == Type::String
+            || primitive(ty)
+            || matches!(ty, Type::List(inner) if supported_element(inner))
+    }
+    fn depth(ty: &Type) -> usize {
+        let mut depth = 0;
+        let mut current = ty;
+        while let Type::List(element) = current {
+            depth += 1;
+            current = element;
+        }
+        depth
+    }
+    matches!(ty, Type::List(element) if supported_element(element)
+        && depth(ty) <= MAX_COMPONENT_LIST_DEPTH
+        && (depth(ty) <= 3
+            || primitive(component_list_leaf(ty))
+            || *component_list_leaf(ty) == Type::String))
+}
+
+fn component_list_leaf(ty: &Type) -> &Type {
+    let mut current = ty;
+    while let Type::List(element) = current {
+        current = element;
+    }
+    current
+}
+
+fn component_array_supported(program: &Program, ty: &Type) -> bool {
+    match ty {
+        Type::Array { element, len } if *len > 0 => match element.as_ref() {
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
+            Type::List(_) => component_list_supported(element),
+            Type::Struct(_) => component_record_supported(program, element),
+            Type::Enum(_) => component_array_enum_supported(program, element),
+            Type::Array { .. } => component_array_supported(program, element),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn component_array_enum_supported(program: &Program, ty: &Type) -> bool {
+    if component_unit_enum_supported(program, ty) {
+        return true;
+    }
+    let Type::Enum(id) = ty else {
+        return false;
+    };
+    let Some(TypeDefKind::Enum { variants }) = program
+        .types
+        .get(id.0 as usize)
+        .map(|definition| &definition.kind)
+    else {
+        return false;
+    };
+    component_enum_supported(program, ty)
+        && variants.iter().all(|variant| {
+            variant.payload.first().is_none_or(|payload| {
+                matches!(payload, Type::Primitive(primitive) if *primitive != Primitive::Unit)
+                    || *payload == Type::String
+                    || matches!(payload, Type::List(_) if component_list_supported(payload))
+                    || matches!(payload, Type::Struct(_) if component_record_supported(program, payload))
+            })
+        })
+}
+
+fn component_unit_enum_supported(program: &Program, ty: &Type) -> bool {
+    let Type::Enum(id) = ty else {
+        return false;
+    };
+    matches!(
+        program.types.get(id.0 as usize).map(|definition| &definition.kind),
+        Some(TypeDefKind::Enum { variants }) if !variants.is_empty()
+            && variants.iter().all(|variant| variant.payload.is_empty())
+    )
+}
+
+fn component_enum_supported(program: &Program, ty: &Type) -> bool {
+    let Type::Enum(id) = ty else {
+        return false;
+    };
+    let Some(TypeDefKind::Enum { variants }) = program
+        .types
+        .get(id.0 as usize)
+        .map(|definition| &definition.kind)
+    else {
+        return false;
+    };
+    if program.types[id.0 as usize].entry_outcome == Some(memobits_ir::EntryOutcome::Option)
+        && matches!(
+            variants.as_slice(),
+            [some, none]
+                if some.name == "Some"
+                    && none.name == "None"
+                    && none.payload.is_empty()
+                    && matches!(some.payload.as_slice(), [Type::Reference {
+                        access: memobits_ir::Access::Borrow,
+                        inner,
+                    }] if **inner == Type::String)
+        )
+    {
+        return true;
+    }
+    if variants.is_empty() || variants.iter().any(|variant| variant.payload.len() > 1) {
+        return false;
+    }
+    let mut flat_type = None;
+    let mut payload_shape: Option<u8> = None;
+    let mut list_payload_type: Option<&Type> = None;
+    let mut record_payload_type: Option<&Type> = None;
+    variants
+        .iter()
+        .all(|variant| match variant.payload.first() {
+            None => true,
+            Some(Type::String) => {
+                if payload_shape.is_some_and(|previous| previous != 1) {
+                    return false;
+                }
+                payload_shape = Some(1);
+                true
+            }
+            Some(Type::Primitive(primitive)) if *primitive != Primitive::Unit => {
+                if payload_shape.is_some_and(|previous| previous != 3) {
+                    return false;
+                }
+                payload_shape = Some(3);
+                let ty = match primitive {
+                    Primitive::Bool
+                    | Primitive::Char
+                    | Primitive::I8
+                    | Primitive::I16
+                    | Primitive::I32
+                    | Primitive::U8
+                    | Primitive::U16
+                    | Primitive::U32 => ValType::I32,
+                    Primitive::I64 | Primitive::U64 => ValType::I64,
+                    Primitive::F32 => ValType::F32,
+                    Primitive::F64 => ValType::F64,
+                    Primitive::Unit => unreachable!(),
+                };
+                if flat_type.is_some_and(|previous| previous != ty) {
+                    return false;
+                }
+                flat_type = Some(ty);
+                true
+            }
+            Some(list_ty @ Type::List(_)) => {
+                if !component_list_supported(list_ty)
+                    || payload_shape.is_some_and(|previous| previous != 2)
+                    || list_payload_type.is_some_and(|previous| previous != list_ty)
+                {
+                    return false;
+                }
+                payload_shape = Some(2);
+                list_payload_type = Some(list_ty);
+                if flat_type.is_some_and(|previous| previous != ValType::I32) {
+                    return false;
+                }
+                flat_type = Some(ValType::I32);
+                true
+            }
+            Some(record_ty @ Type::Struct(_)) => {
+                if payload_shape.is_some_and(|previous| previous != 4)
+                    || record_payload_type.is_some_and(|previous| previous != record_ty)
+                    || !component_record_supported(program, record_ty)
+                {
+                    return false;
+                }
+                payload_shape = Some(4);
+                record_payload_type = Some(record_ty);
+                true
+            }
+            Some(_) => false,
+        })
+}
+
+fn component_record_supported(program: &Program, ty: &Type) -> bool {
+    let Type::Struct(id) = ty else { return false };
+    let Some(TypeDefKind::Struct { fields }) = program
+        .types
+        .get(id.0 as usize)
+        .map(|definition| &definition.kind)
+    else {
+        return false;
+    };
+    !fields.is_empty()
+        && fields.iter().all(|field| match &field.ty {
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
+            Type::List(_) => component_list_supported(&field.ty),
+            Type::Struct(_) => component_record_supported(program, &field.ty),
+            _ => false,
+        })
+}
+
+fn package_record_supported(program: &Program, ty: &Type) -> bool {
+    package_record_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
+}
+
+fn package_record_supported_inner(
+    program: &Program,
+    ty: &Type,
+    active_records: &mut HashSet<memobits_ir::TypeId>,
+    active_enums: &mut HashSet<memobits_ir::TypeId>,
+) -> bool {
+    let Type::Struct(id) = ty else { return false };
+    if !active_records.insert(*id) {
+        return false;
+    }
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        active_records.remove(id);
+        return false;
+    };
+    if definition
+        .path
+        .module
+        .iter()
+        .any(|part| part.starts_with('\0'))
+    {
+        active_records.remove(id);
+        return false;
+    }
+    let TypeDefKind::Struct { fields } = &definition.kind else {
+        active_records.remove(id);
+        return false;
+    };
+    let supported = !fields.is_empty()
+        && fields.iter().all(|field| match &field.ty {
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
+            Type::List(_) => component_list_supported(&field.ty),
+            Type::Array { .. } => {
+                package_array_supported_inner(program, &field.ty, active_records, active_enums)
+            }
+            Type::Struct(_) => {
+                package_record_supported_inner(program, &field.ty, active_records, active_enums)
+            }
+            Type::Enum(_) => {
+                package_enum_supported_inner(program, &field.ty, active_records, active_enums)
+            }
+            _ => false,
+        });
+    active_records.remove(id);
+    supported
+}
+
+fn package_enum_supported(program: &Program, ty: &Type) -> bool {
+    package_enum_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
+}
+
+fn package_enum_supported_inner(
+    program: &Program,
+    ty: &Type,
+    active_records: &mut HashSet<memobits_ir::TypeId>,
+    active_enums: &mut HashSet<memobits_ir::TypeId>,
+) -> bool {
+    let Type::Enum(id) = ty else { return false };
+    if !active_enums.insert(*id) {
+        return false;
+    }
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        active_enums.remove(id);
+        return false;
+    };
+    let mut name_chars = definition.path.name.chars();
+    if !matches!(name_chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+        || !name_chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        active_enums.remove(id);
+        return false;
+    }
+    if definition
+        .path
+        .module
+        .iter()
+        .any(|part| part.starts_with('\0'))
+    {
+        active_enums.remove(id);
+        return false;
+    }
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        active_enums.remove(id);
+        return false;
+    };
+    let supported = !variants.is_empty()
+        && variants.iter().all(|variant| {
+            variant.payload.iter().all(|field| match field {
+                Type::Primitive(primitive) => *primitive != Primitive::Unit,
+                Type::String => true,
+                Type::List(_) => component_list_supported(field),
+                Type::Array { .. } => {
+                    package_array_supported_inner(program, field, active_records, active_enums)
+                }
+                Type::Struct(_) => {
+                    package_record_supported_inner(program, field, active_records, active_enums)
+                }
+                Type::Enum(_) => {
+                    package_enum_supported_inner(program, field, active_records, active_enums)
+                }
+                _ => false,
+            })
+        });
+    active_enums.remove(id);
+    supported
+}
+
+fn package_array_supported(program: &Program, ty: &Type) -> bool {
+    package_array_supported_inner(program, ty, &mut HashSet::new(), &mut HashSet::new())
+}
+
+fn package_array_supported_inner(
+    program: &Program,
+    ty: &Type,
+    active_records: &mut HashSet<memobits_ir::TypeId>,
+    active_enums: &mut HashSet<memobits_ir::TypeId>,
+) -> bool {
+    match ty {
+        Type::Array { element, len } if *len > 0 => match element.as_ref() {
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
+            Type::List(_) => component_list_supported(element),
+            Type::Struct(_) => {
+                package_record_supported_inner(program, element, active_records, active_enums)
+            }
+            Type::Enum(_) => {
+                package_enum_supported_inner(program, element, active_records, active_enums)
+            }
+            Type::Array { .. } => {
+                package_array_supported_inner(program, element, active_records, active_enums)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn package_reference_supported(program: &Program, ty: &Type) -> bool {
+    match ty {
+        Type::Primitive(primitive) => *primitive != Primitive::Unit,
+        Type::String => true,
+        Type::List(_) => component_list_supported(ty),
+        Type::Struct(_) => package_record_supported(program, ty),
+        Type::Enum(_) => package_enum_supported(program, ty),
+        Type::Array { .. } => package_array_supported(program, ty),
+        _ => false,
+    }
+}
+
 fn scalar_option_offsets(
     layout: &FrameLayout,
     function: &Function,
@@ -1179,6 +1827,20 @@ fn scalar_option_offsets(
             .checked_add(*payload)
             .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
     ))
+}
+
+fn borrow_option_payload_offset(layout: &FrameLayout, ty: &Type) -> Result<u32, String> {
+    let Type::Enum(type_id) = ty else {
+        return Err("borrowed result is not an Option enum".into());
+    };
+    layout
+        .structs
+        .get(type_id.0 as usize)
+        .and_then(|ty| ty.enum_layout.as_ref())
+        .and_then(|ty| ty.variants.first())
+        .and_then(|some| some.offsets.first())
+        .copied()
+        .ok_or_else(|| "borrowed result Option has no String payload".into())
 }
 
 fn emit_string_boundary_test(
@@ -1450,6 +2112,12 @@ fn outcome_entry(
     mut static_layout: StaticLayout,
     application: bool,
 ) -> Result<Option<EntryAdapter>, String> {
+    if function.signature.borrowed_result_source.is_some() {
+        // The Component String adapter copies this view into caller-owned WIT
+        // storage before returning, so the internal borrowed view is never
+        // exposed across the ABI boundary.
+        return Ok(None);
+    }
     let Type::Enum(id) = function.signature.result.as_ref() else {
         return Ok(None);
     };
@@ -1492,7 +2160,7 @@ fn outcome_entry(
         Primitive::F32 => Some(entry_abi::Scalar::F32),
         Primitive::F64 => Some(entry_abi::Scalar::F64),
         Primitive::Char => Some(entry_abi::Scalar::Char),
-        Primitive::Unit => None,
+        Primitive::Unit => Some(entry_abi::Scalar::Unit),
     };
     if outcome == memobits_ir::EntryOutcome::Option {
         let layout = &layouts[id.0 as usize];
@@ -1509,30 +2177,64 @@ fn outcome_entry(
                 return Err("nested options are not supported in library exports".into());
             }
             [Type::Enum(inner)] => {
-                let inner_definition = &program.types[inner.0 as usize];
-                let TypeDefKind::Enum { variants: inner_variants } = &inner_definition.kind else {
-                    return Err("nested application entry option must be exactly `(i32?)?`".into());
+                let mut current = *inner;
+                let mut depth = 2u32;
+                let mut leaf_offset = payload_offset;
+                let inner_scalar = loop {
+                    let definition = &program.types[current.0 as usize];
+                    let TypeDefKind::Enum {
+                        variants: option_variants,
+                    } = &definition.kind
+                    else {
+                        return Err("nested application entry options require scalar payloads".into());
+                    };
+                    let [some, none] = option_variants.as_slice() else {
+                        return Err("nested application entry options require standard Some/None variants".into());
+                    };
+                    if definition.entry_outcome != Some(memobits_ir::EntryOutcome::Option)
+                        || definition.error_ancestry.is_some()
+                        || some.name != "Some"
+                        || none.name != "None"
+                        || !none.payload.is_empty()
+                    {
+                        return Err("nested application entry options require standard scalar options".into());
+                    }
+                    leaf_offset += layouts[current.0 as usize]
+                        .enum_layout
+                        .as_ref()
+                        .expect("laid out nested option")
+                        .variants[0]
+                        .offsets[0];
+                    match some.payload.as_slice() {
+                        [Type::Primitive(kind)] if *kind != Primitive::Unit => {
+                            break scalar(kind).expect("non-Unit primitive has a scalar ABI");
+                        }
+                        [Type::Enum(next)] if depth < entry_abi::MAX_NESTED_OPTION_DEPTH => {
+                            current = *next;
+                            depth += 1;
+                        }
+                        [Type::Enum(_)] => {
+                            return Err(format!(
+                                "nested application options support at most {} levels",
+                                entry_abi::MAX_NESTED_OPTION_DEPTH
+                            ));
+                        }
+                        _ => {
+                            return Err("nested application entry options require scalar payloads".into());
+                        }
+                    }
                 };
-                let supported = inner_definition.entry_outcome == Some(memobits_ir::EntryOutcome::Option)
-                    && inner_definition.error_ancestry.is_none()
-                    && matches!(inner_variants.as_slice(), [some, none]
-                        if some.name == "Some"
-                            && some.payload == [Type::Primitive(Primitive::I32)]
-                            && none.name == "None"
-                            && none.payload.is_empty());
-                if !supported {
-                    return Err("nested application entry option currently supports exactly `(i32?)?`".into());
+                if !application {
+                    return Err("nested options are not supported in library exports".into());
                 }
-                let inner_offset = layouts[inner.0 as usize]
-                    .enum_layout
-                    .as_ref()
-                    .expect("laid out inner option")
-                    .variants[0]
-                    .offsets[0];
-                (entry_abi::Scalar::I32, entry_abi::Family::NestedI32Option, inner_offset)
+                (
+                    inner_scalar,
+                    entry_abi::Family::NestedOption,
+                    leaf_offset - payload_offset,
+                )
             }
             _ => {
-                let extra = if application { " or exactly `(i32?)?`" } else { "" };
+                let extra = if application { " or exactly `(T?)?` for a scalar `T`" } else { "" };
                 return Err(format!("{boundary} option requires a primitive payload{extra}"));
             }
         };
@@ -1548,6 +2250,7 @@ fn outcome_entry(
             size,
             error_id: 0,
             error_name: "",
+            error_fields: "",
         }
         .encode()
         .ok_or_else(|| format!("{boundary} option does not fit the metadata format"))?;
@@ -1570,6 +2273,10 @@ fn outcome_entry(
     }
     // `T ! E` carries a primitive; `T ?! E` carries an optional primitive.
     let (success, inner_offset, family) = match variants[0].payload.as_slice() {
+        [] => (Some(entry_abi::Scalar::Unit), 0, entry_abi::Family::Result),
+        [Type::Struct(unit)] if matches!(&program.types[unit.0 as usize].kind, TypeDefKind::Struct { fields } if fields.is_empty()) => {
+            (Some(entry_abi::Scalar::Unit), 0, entry_abi::Family::Result)
+        }
         [Type::Primitive(kind)] => (scalar(kind), 0, entry_abi::Family::Result),
         [Type::Enum(option)] => {
             let definition = &program.types[option.0 as usize];
@@ -1608,17 +2315,20 @@ fn outcome_entry(
         _ => (None, 0, entry_abi::Family::Result),
     };
     let success = success.ok_or_else(|| {
-        format!("{boundary} outcomes require a primitive success payload (bool, char, integer, or float), or an optional one for `T ?! E`")
+        format!("{boundary} outcomes require a Unit or primitive success payload (bool, char, integer, or float), or an optional primitive for `T ?! E`")
     })?;
     let failure_variant = outcome.variants().len() - 1;
     let [Type::Struct(error)] = variants[failure_variant].payload.as_slice() else {
         unreachable!("validated outcome error payload");
     };
     let error_def = &program.types[error.0 as usize];
-    if !application && error_def.error_ancestry != Some(ErrorAncestry::Root) {
-        return Err("library outcome exports require the exact root Error type".into());
-    }
     let error_layout = &layouts[error.0 as usize];
+    let TypeDefKind::Struct {
+        fields: error_fields,
+    } = &error_def.kind
+    else {
+        unreachable!("validated error struct");
+    };
     let path = &error_def.path;
     let error_name = if error_def.error_ancestry == Some(ErrorAncestry::Root) {
         path.name.clone()
@@ -1633,10 +2343,46 @@ fn outcome_entry(
 
     let layout = &layouts[id.0 as usize];
     let variants = &layout.enum_layout.as_ref().expect("laid out enum").variants;
-    let payload_offset = variants[0].offsets[0];
-    debug_assert_eq!(payload_offset, variants[failure_variant].offsets[0]);
+    let payload_offset = variants[0]
+        .offsets
+        .first()
+        .copied()
+        .unwrap_or(variants[failure_variant].offsets[0]);
+    if success != entry_abi::Scalar::Unit {
+        debug_assert_eq!(payload_offset, variants[failure_variant].offsets[0]);
+    }
     debug_assert_eq!(error_layout.offsets[0], entry_abi::ERROR_ID_BYTES);
     let size = layout.size;
+    let mut canonical_field_offset = 0u32;
+    let mut error_field_schema = Vec::with_capacity(error_fields.len());
+    for (field, source_offset) in error_fields.iter().zip(&error_layout.offsets) {
+        let Type::Primitive(kind) = &field.ty else {
+            error_field_schema.clear();
+            break;
+        };
+        let Some(field_scalar) = scalar(kind) else {
+            error_field_schema.clear();
+            break;
+        };
+        let width = field_scalar.width();
+        if width == 0 {
+            error_field_schema.clear();
+            break;
+        }
+        canonical_field_offset = canonical_field_offset
+            .checked_add(width - 1)
+            .ok_or("error field layout overflow")?
+            / width
+            * width;
+        error_field_schema.push(format!(
+            "{},{},{},{}",
+            field.name, field_scalar as u8, source_offset, canonical_field_offset
+        ));
+        canonical_field_offset = canonical_field_offset
+            .checked_add(width)
+            .ok_or("error field layout overflow")?;
+    }
+    let error_field_schema = error_field_schema.join(";");
     let metadata = entry_abi::Metadata {
         family,
         success,
@@ -1649,6 +2395,7 @@ fn outcome_entry(
         size,
         error_id: error_layout.error_identity.expect("laid out Error"),
         error_name: &error_name,
+        error_fields: &error_field_schema,
     }
     .encode()
     .ok_or_else(|| format!("{boundary} outcome does not fit the metadata format"))?;
@@ -1678,6 +2425,8 @@ fn encode(
     library_adapters: Vec<LibraryAdapter>,
     calls: &[HashMap<u32, memobits_ir::Signature>],
     heap_strings: &[memobits_ir::HeapStrings],
+    component_abi: bool,
+    package_abi: bool,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
     let sizes = program
@@ -1694,11 +2443,13 @@ fn encode(
         exports,
         &sizes,
         false,
+        component_abi,
         stack_size,
         entry,
         library_adapters,
         calls,
         heap_strings,
+        package_abi,
     )
 }
 
@@ -1727,11 +2478,13 @@ fn encode_frames(
         exports,
         sizes,
         observe,
+        false,
         stack_size,
         None,
         Vec::new(),
         &[],
         &program.heap_strings(),
+        false,
     )
     .map(|(bytes, _)| bytes)
 }
@@ -1760,7 +2513,8 @@ impl<'a> StringData<'a> {
                         .iter()
                         .filter_map(|part| match part {
                             memobits_ir::InterpolationPart::Text(text) => Some(text),
-                            memobits_ir::InterpolationPart::Value(_) => None,
+                            memobits_ir::InterpolationPart::Value(_)
+                            | memobits_ir::InterpolationPart::FormattedValue(_, _) => None,
                         })
                         .collect(),
                     _ => continue,
@@ -1792,11 +2546,13 @@ fn encode_frames_traced(
     exports: &BTreeMap<String, FunctionId>,
     sizes: &[u32],
     observe: bool,
+    component_abi: bool,
     stack_size: u32,
     entry: Option<EntryAdapter>,
     library_adapters: Vec<LibraryAdapter>,
     calls: &[HashMap<u32, memobits_ir::Signature>],
     heap_strings: &[memobits_ir::HeapStrings],
+    package_abi: bool,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let mut reachable = BTreeSet::new();
     let mut pending = exports.values().copied().collect::<Vec<_>>();
@@ -1923,9 +2679,13 @@ fn encode_frames_traced(
     }
     let mut types = TypeSection::new();
     for signature in &signatures {
-        // An array result is written through a hidden trailing pointer
-        // parameter to caller-allocated storage; the Wasm result list is empty.
-        let hidden = is_aggregate(signature.result.as_ref()).then_some(ValType::I32);
+        // Aggregate results and returned String view descriptors are written
+        // through caller-owned hidden pointer parameters.
+        let hidden_result = is_aggregate(signature.result.as_ref()).then_some(ValType::I32);
+        let hidden_view = signature
+            .borrowed_result_source
+            .is_some()
+            .then_some(ValType::I32);
         let params = signature
             .parameters
             .iter()
@@ -1936,7 +2696,8 @@ fn encode_frames_traced(
                     ValType::I32
                 }
             })
-            .chain(hidden)
+            .chain(hidden_result)
+            .chain(hidden_view)
             .collect::<Vec<_>>();
         let results = if matches!(signature.result.as_ref(), Type::Primitive(Primitive::Unit))
             || is_aggregate(signature.result.as_ref())
@@ -1991,7 +2752,74 @@ fn encode_frames_traced(
         types.ty().function(params, [ValType::I32, ValType::I32]);
         functions.function(adapter_type_start + index as u32);
     }
-    if entry.is_some() || !library_adapters.is_empty() {
+    let component_owned_values = component_abi
+        && exports.values().any(|id| {
+            let signature = &program.functions[id.0 as usize].signature;
+            signature.parameters.iter().any(|parameter| {
+                parameter.ty == Type::String
+                    || component_list_supported(&parameter.ty)
+                    || component_array_supported(program, &parameter.ty)
+                    || matches!(parameter.ty, Type::Struct(_))
+                    || matches!(parameter.ty, Type::Enum(_))
+                        && component_enum_supported(program, &parameter.ty)
+            }) || *signature.result == Type::String
+                || component_list_supported(&signature.result)
+                || component_array_supported(program, &signature.result)
+                || matches!(signature.result.as_ref(), Type::Struct(_))
+                || matches!(signature.result.as_ref(), Type::Enum(_))
+                    && component_enum_supported(program, &signature.result)
+        });
+    const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
+    const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
+    const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
+    let package_owned_values = package_abi
+        && (exports.values().any(|id| {
+            let signature = &program.functions[id.0 as usize].signature;
+            signature.parameters.iter().any(|parameter| {
+                parameter.ty == Type::String
+                    || parameter.access != memobits_ir::Access::Owned
+                    || component_list_supported(&parameter.ty)
+                    || package_record_supported(program, &parameter.ty)
+                    || package_enum_supported(program, &parameter.ty)
+                    || package_array_supported(program, &parameter.ty)
+            }) || *signature.result == Type::String
+                || component_list_supported(&signature.result)
+                || package_record_supported(program, &signature.result)
+                || package_enum_supported(program, &signature.result)
+                || package_array_supported(program, &signature.result)
+        }) || program.functions.iter().any(|function| {
+            host_import(function).is_some_and(|(module, _)| module.starts_with("memobits:package:"))
+                && (function.signature.parameters.iter().any(|parameter| {
+                    parameter.ty == Type::String
+                        || parameter.access != memobits_ir::Access::Owned
+                        || component_list_supported(&parameter.ty)
+                        || package_record_supported(program, &parameter.ty)
+                        || package_enum_supported(program, &parameter.ty)
+                        || package_array_supported(program, &parameter.ty)
+                }) || *function.signature.result == Type::String
+                    || component_list_supported(&function.signature.result)
+                    || package_record_supported(program, &function.signature.result)
+                    || package_enum_supported(program, &function.signature.result)
+                    || package_array_supported(program, &function.signature.result))
+        }));
+    if package_owned_values {
+        for reserved in [
+            PACKAGE_MEMORY_EXPORT,
+            PACKAGE_RELEASE_EXPORT,
+            PACKAGE_RESERVE_EXPORT,
+        ] {
+            if exports.contains_key(reserved) {
+                return Err(format!(
+                    "export name '{reserved}' is reserved for package ABI adaptation"
+                ));
+            }
+        }
+    }
+    if entry.is_some()
+        || !library_adapters.is_empty()
+        || component_owned_values
+        || package_owned_values
+    {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
     let adapter_count = u32::from(entry.is_some()) + library_adapters.len() as u32;
@@ -2016,7 +2844,9 @@ fn encode_frames_traced(
             .flat_map(|block| &block.instructions)
             .any(|inst| matches!(inst.kind, InstructionKind::InitInterpolatedString { .. }))
     });
-    let use_heap = has_list_push
+    let use_heap = component_owned_values
+        || package_owned_values
+        || has_list_push
         || has_string_append
         || has_interpolation
         || reachable.iter().any(|id| {
@@ -2048,6 +2878,28 @@ fn encode_frames_traced(
         }
         selected.len() as u32 + adapter_count
     });
+    if package_owned_values {
+        let heap = heap_copy_index.expect("package String signatures require the guest allocator");
+        export_section.export(PACKAGE_MEMORY_EXPORT, ExportKind::Memory, 0);
+        export_section.export(PACKAGE_RELEASE_EXPORT, ExportKind::Func, heap + 1);
+        export_section.export(PACKAGE_RESERVE_EXPORT, ExportKind::Func, heap + 2);
+    }
+    if component_owned_values {
+        let heap =
+            heap_copy_index.expect("component String signatures require the guest allocator");
+        for name in [
+            "__memobits_component_release",
+            "__memobits_component_reserve",
+        ] {
+            if exports.contains_key(name) {
+                return Err(format!(
+                    "export name '{name}' is reserved for Component Model String adaptation"
+                ));
+            }
+        }
+        export_section.export("__memobits_component_release", ExportKind::Func, heap + 1);
+        export_section.export("__memobits_component_reserve", ExportKind::Func, heap + 2);
+    }
     let utf8 = reachable
         .iter()
         .any(|id| {
@@ -2079,6 +2931,7 @@ fn encode_frames_traced(
                     matches!(
                         part,
                         memobits_ir::InterpolationPart::Value(operand)
+                        | memobits_ir::InterpolationPart::FormattedValue(operand, _)
                             if matches!(
                                 value_type(function, operand),
                                 Ok(Type::Primitive(Primitive::F32 | Primitive::F64))
@@ -2116,13 +2969,15 @@ fn encode_frames_traced(
             + u32::from(utf8.is_some());
         types
             .ty()
-            .function([ValType::I64, ValType::I32], [ValType::I32]); // int_len
-        types
-            .ty()
-            .function([ValType::I32, ValType::I64, ValType::I32], [ValType::I32]); // int_write
+            .function([ValType::I64, ValType::I32, ValType::I32], [ValType::I32]); // int_len
+        types.ty().function(
+            [ValType::I32, ValType::I64, ValType::I32, ValType::I32],
+            [ValType::I32],
+        ); // int_write
         types
             .ty()
             .function([ValType::I32, ValType::I32], [ValType::I32]); // char_write
+        types.ty().function([ValType::I32; 3], []); // fill_write
         for offset in 0..interpolation::HELPER_COUNT {
             functions.function(signatures.len() as u32 + prior + offset);
         }
@@ -2136,9 +2991,10 @@ fn encode_frames_traced(
         }
         selected.len() as u32 + prior
     });
-    let has_frames = reachable.iter().any(|id| {
-        host_import(&program.functions[*id as usize]).is_none() && sizes[*id as usize] != 0
-    });
+    let has_frames = heap_copy_index.is_some()
+        || reachable.iter().any(|id| {
+            host_import(&program.functions[*id as usize]).is_none() && sizes[*id as usize] != 0
+        });
     if observe && has_frames {
         export_section.export("__test_memory", ExportKind::Memory, 0);
         export_section.export("__test_sp", ExportKind::Global, 0);
@@ -2184,13 +3040,17 @@ fn encode_frames_traced(
         if host_import(&program.functions[*id as usize]).is_some() {
             continue;
         }
+        let function = &program.functions[*id as usize];
+        let indirect_calls = calls.get(*id as usize).cloned().unwrap_or_default();
+        let borrowed_result_calls = borrowed_result_calls(program, function, &indirect_calls);
         code.function(&compile_function(
             program,
-            &program.functions[*id as usize],
+            function,
             &indices,
             &FunctionValues {
                 slots: &slots,
                 calls: &call_types[*id as usize],
+                borrowed_result_calls: &borrowed_result_calls,
             },
             sizes[*id as usize],
             observe,
@@ -2249,6 +3109,7 @@ fn encode_frames_traced(
         code.function(&interpolation::int_len());
         code.function(&interpolation::int_write());
         code.function(&interpolation::char_write());
+        code.function(&interpolation::fill_write());
         if let Some(scratch) = float_scratch {
             let first = fmt.ok_or("missing formatting helpers")? + interpolation::HELPER_COUNT;
             for function in float_format::functions(first, scratch) {
@@ -2260,6 +3121,7 @@ fn encode_frames_traced(
         let function = &program.functions[*target as usize];
         let declared = function.signature.parameters.len() - captures;
         let hidden = is_aggregate(function.signature.result.as_ref());
+        let hidden_view = function.signature.borrowed_result_source.is_some();
         let mut thunk = WasmFunction::new([]);
         for index in 0..declared as u32 {
             thunk.instruction(&WasmInstruction::LocalGet(index));
@@ -2291,6 +3153,11 @@ fn encode_frames_traced(
         }
         if hidden {
             thunk.instruction(&WasmInstruction::LocalGet(declared as u32 + 1));
+        }
+        if hidden_view {
+            thunk.instruction(&WasmInstruction::LocalGet(
+                declared as u32 + 1 + u32::from(hidden),
+            ));
         }
         thunk.instruction(&WasmInstruction::Call(indices[target]));
         thunk.instruction(&WasmInstruction::End);
@@ -2464,6 +3331,36 @@ fn encode_frames_traced(
 struct FunctionValues<'a> {
     slots: &'a BTreeMap<u32, u32>,
     calls: &'a HashMap<u32, u32>,
+    borrowed_result_calls: &'a HashSet<u32>,
+}
+
+fn borrowed_result_calls(
+    program: &Program,
+    function: &Function,
+    indirect: &HashMap<u32, memobits_ir::Signature>,
+) -> HashSet<u32> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| {
+            let (InstructionKind::Call { callee, .. }, Some(output)) =
+                (&instruction.kind, instruction.output)
+            else {
+                return None;
+            };
+            let returns_borrow = match callee.source {
+                Source::Function(target) => program
+                    .functions
+                    .get(target.0 as usize)
+                    .is_some_and(|target| target.signature.borrowed_result_source.is_some()),
+                _ => indirect
+                    .get(&output.0)
+                    .is_some_and(|signature| signature.borrowed_result_source.is_some()),
+            };
+            returns_borrow.then_some(output.0)
+        })
+        .collect()
 }
 
 fn compile_function(
@@ -2486,9 +3383,11 @@ fn compile_function(
     let layout = FrameLayout::for_function_in(structs, function, stack_size)
         .map_err(|error| error.message)?;
     let result_is_array = is_aggregate(function.signature.result.as_ref());
-    // Wasm parameters: the source parameters plus, for an array result, one
-    // hidden pointer to the caller-allocated result storage (last parameter).
-    let param_count = function.signature.parameters.len() as u32 + u32::from(result_is_array);
+    let returns_borrowed_view = function.signature.borrowed_result_source.is_some();
+    // Wasm parameters: source parameters plus hidden result and view storage.
+    let param_count = function.signature.parameters.len() as u32
+        + u32::from(result_is_array)
+        + u32::from(returns_borrowed_view);
     let mut local_types = function
         .locals
         .iter()
@@ -5879,7 +6778,7 @@ fn compile_instruction(
                 _ => {
                     return Err(
                         "String field replacement target is not an owner or share parameter".into(),
-                    )
+                    );
                 }
             }
             clear_moved_heap_source(
@@ -6127,6 +7026,17 @@ fn compile_instruction(
                 // callee frame), passed as the hidden trailing pointer.
                 let cell = array_cell_of(layout, Slot::Value(id.0))?;
                 emit_address(body, frame.ok_or("array cell requires frame")?, cell.offset);
+            }
+            if values.borrowed_result_calls.contains(&id.0) {
+                let descriptor = *layout
+                    .returned_views
+                    .get(&id.0)
+                    .ok_or("borrowed call result lacks caller-owned descriptor storage")?;
+                emit_address(
+                    body,
+                    frame.ok_or("borrowed call result requires frame")?,
+                    descriptor,
+                );
             }
             match (target, indirect_type) {
                 (Some(target), _) => {
@@ -6462,9 +7372,49 @@ fn compile_terminator(
             if let Some(value) = value {
                 let ty = value_type(function, value)?;
                 if is_aggregate(&ty) {
-                    // Write the result through the hidden pointer parameter
-                    // (the last Wasm parameter) before the frame is released.
-                    body.instruction(&WasmInstruction::LocalGet(param_count - 1));
+                    if function.signature.borrowed_result_source.is_some() {
+                        let payload = borrow_option_payload_offset(layout, &ty)?;
+                        let view_parameter = param_count - 1;
+                        // Some carries a pointer to the view-site descriptor in
+                        // this frame. Re-home the descriptor in caller storage
+                        // and retarget the Option before copying the aggregate.
+                        emit_operand(body, function, param_count, value, layout, frame)?;
+                        body.instruction(&WasmInstruction::I32Load8U(MemArg {
+                            offset: 0,
+                            align: 0,
+                            target: wasm_encoder::MemArgTarget::Memory(0),
+                            ordering: None,
+                        }));
+                        body.instruction(&WasmInstruction::I32Eqz);
+                        body.instruction(&WasmInstruction::If(BlockType::Empty));
+                        body.instruction(&WasmInstruction::LocalGet(view_parameter));
+                        emit_operand(body, function, param_count, value, layout, frame)?;
+                        body.instruction(&WasmInstruction::I32Load(MemArg {
+                            offset: u64::from(payload),
+                            align: 2,
+                            target: wasm_encoder::MemArgTarget::Memory(0),
+                            ordering: None,
+                        }));
+                        body.instruction(&WasmInstruction::I32Const(
+                            string_descriptor::SIZE as i32,
+                        ));
+                        body.instruction(&WasmInstruction::MemoryCopy {
+                            src_mem: 0,
+                            dst_mem: 0,
+                        });
+                        emit_operand(body, function, param_count, value, layout, frame)?;
+                        body.instruction(&WasmInstruction::I32Const(payload as i32));
+                        body.instruction(&WasmInstruction::I32Add);
+                        body.instruction(&WasmInstruction::LocalGet(view_parameter));
+                        emit_store(body, Primitive::U32);
+                        body.instruction(&WasmInstruction::End);
+                    }
+                    // The aggregate pointer precedes the optional descriptor
+                    // pointer in the Wasm ABI.
+                    let result_parameter = param_count
+                        - 1
+                        - u32::from(function.signature.borrowed_result_source.is_some());
+                    body.instruction(&WasmInstruction::LocalGet(result_parameter));
                     emit_operand(body, function, param_count, value, layout, frame)?;
                     body.instruction(&WasmInstruction::I32Const(aggregate_bytes(
                         &layout.structs,
@@ -6621,6 +7571,7 @@ mod frame_layout_tests {
             signature: Signature {
                 parameters: vec![],
                 result: Box::new(Type::Primitive(Primitive::Unit)),
+                borrowed_result_source: None,
             },
             parameter_locals: vec![],
             locals,
@@ -6883,7 +7834,9 @@ mod activation_tests {
 
     #[test]
     fn nested_recursive_and_early_returns_restore_each_activation() {
-        let program = lower("fn recurse(n: i32) -> i32 { if n == 0 { return 42; } recurse(n - 1) } fn main() -> i32 { recurse(3) }");
+        let program = lower(
+            "fn recurse(n: i32) -> i32 { if n == 0 { return 42; } recurse(n - 1) } fn main() -> i32 { recurse(3) }",
+        );
         let exports = BTreeMap::from([("main".into(), FunctionId(1))]);
         let wasm =
             encode_with_frame_sizes(&program, &exports, &[16, 32], DEFAULT_STACK_SIZE).unwrap();

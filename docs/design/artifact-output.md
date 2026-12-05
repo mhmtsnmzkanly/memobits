@@ -19,17 +19,16 @@ supports these library signatures with up to 16 scalar parameters; larger flat
 signatures are rejected. Boundary tests build and call exactly 16 parameters,
 and verify that 17 parameters are rejected without replacing an existing
 artifact. A zero-argument application
-entry returning primitive `T?`, exactly `(i32?)?`, `T ! E` or `T ?! E` with a primitive success payload uses
+entry returning primitive `T?`, two-level `(T?)?` for scalar `T`, `T ! E` or `T ?! E` with a primitive success payload uses
 the private [outcome entry adapter](outcome-implementation.md). Other aggregate
 application signatures and aggregate library exports are rejected with LE900.
 
 The default output is an experimental core Wasm module. `mb build --component`
 can also produce application and library components with scalar
-parameters and scalar or Unit results, as well as application `T?`, exactly
-`(i32?)?`, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms require
-exact root `Error`; see the [component contract](component-model-contract.md) for
-gates. Library option and outcome exports are limited to primitive payloads,
-exact root `Error`, and owned scalar parameters.
+parameters and scalar or Unit results, as well as application `T?`, scalar options nested through eight levels, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms support root or derived Error records with public primitive fields, with Unit success represented by `result<_, error>`; see the [component contract](component-model-contract.md) for
+gates. Library option exports are limited to primitive payloads; outcomes accept
+Unit or primitive success payloads and root or supported derived Error records,
+and owned scalar parameters.
 Neither form carries a stable Memobits ABI, dependency packaging, or a
 compatibility promise. Typed host imports are supported through the current
 experimental `extern` interface and the WIT console import. Other component host imports remain pending.

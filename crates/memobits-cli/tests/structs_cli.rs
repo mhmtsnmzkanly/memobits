@@ -154,7 +154,7 @@ fn private_field_writes_are_rejected_across_modules() {
 }
 
 #[test]
-fn structs_in_exported_signatures_are_rejected_with_le900() {
+fn local_struct_entries_stay_gated_and_package_structs_are_exportable() {
     let f = make_fixture();
     for source in [
         "type P { x: i32 } fn main(p: P) -> i32 { 0 }",
@@ -174,9 +174,7 @@ fn structs_in_exported_signatures_are_rejected_with_le900() {
         "pub type P { x: i32 } pub fn make() -> P { P { x: 1 } } fn main() -> i32 { 0 }",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    let text = String::from_utf8(output.stderr).unwrap();
-    assert!(text.contains("LE900") && text.contains("structs"), "{text}");
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

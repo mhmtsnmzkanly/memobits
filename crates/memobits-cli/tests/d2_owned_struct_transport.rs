@@ -233,7 +233,7 @@ fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
 }
 
 #[test]
-fn owned_string_struct_exported_signatures_and_plain_structs_are_unchanged() {
+fn owned_string_struct_exported_signatures_and_plain_structs_are_supported() {
     let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
@@ -244,17 +244,13 @@ fn owned_string_struct_exported_signatures_and_plain_structs_are_unchanged() {
         "pub type Label { text: string, n: u32 }\nfn main() {}\npub fn check(l: Label) -> u32 { 1 }\n",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("exported signatures cannot take structs or struct references"));
+    assert!(output.status.success(), "{output:?}");
     f.write(
         "src/main.mb",
         "pub type Label { text: string, n: u32 }\nfn main() {}\npub fn check() -> Label { Label { text: \"a\", n: 1 } }\n",
     );
     let output = f.run(&["build", "--lib"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("exported signatures cannot return structs"));
+    assert!(output.status.success(), "{output:?}");
 
     // A struct without String fields keeps its existing by-value behaviour.
     project(

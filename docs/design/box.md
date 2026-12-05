@@ -108,9 +108,11 @@ the free list per allocation.
   value through `Projection::Deref`; writes need a `var` box or a `share`
   parameter). `push_str` and `concat` do not, and a box returned by a call must
   be bound first.
-- A consuming `match` does not support nested refutable patterns on a box
-  payload (TE017): moving owned parts out of a box's content while the block
-  stays needs partial-move tracking inside the box. In-place matches do.
+- Consuming patterns may inspect and move values nested through a `Box`.
+  The box is emptied and freed before its payload is destructured; guards first
+  inspect through a borrow, and a failed guard leaves the box available to a
+  later arm. In-place matches continue to lend through boxes without consuming
+  them.
 - `Box` has no `[prelude]` mapping (the name collides with the virtual `alloc`
   module's own declaration, as for `List`).
 - Matching an owned `Box<Box<T>>` consumes one level only.

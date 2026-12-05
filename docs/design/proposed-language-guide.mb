@@ -198,9 +198,9 @@ let independent := scores[0];
 // 09. Borrowed return values and lifetimes
 // ---------------------------------------
 // ACCEPTED DIRECTION: named source relationships and independently owned results.
-// Exact StringView and 'from' syntax remain illustrative.
+// A borrowed substring result is explicitly tied to one input parameter.
 
-// fn first_word(text: borrow string) -> StringView from text
+// fn first_word(text: borrow string) -> (borrow string)? from text
 // fn owned_first_word(text: borrow string) -> string
 
 // The first result depends on text; the second owns its data independently.
@@ -226,7 +226,8 @@ let message := `Hello {name}`;
 // PROPOSED detail: interpolation reads values without consuming them.
 // ERROR: let letter := name[0];
 // ERROR in the initial revision: `First: {scores[0]}`;
-// Initial interpolation accepts identifiers only. Compute expressions separately.
+// Width/alignment forms include {name:>8}, {name:<8}, {name:^8} and {name:08}.
+// Expressions and field access are still written separately.
 // Byte/character API names and string literal ownership details remain open.
 
 // 11. Conditions and value-producing branches

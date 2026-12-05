@@ -1,15 +1,19 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, set_flag, take_project, take_value};
-use super::artifacts::{default_build_output, default_test_output, write_atomically};
+use super::artifacts::{
+    default_build_output, default_test_output, include_external_dependency_closures,
+    write_atomically, write_build_artifact_set_atomically,
+};
 use super::compiler::{
-    backend_options, build_exports, compile_tests, compile_with_locations, is_type_export,
+    backend_options, build_exports, compile_tests, compile_with_locations, package_interface,
 };
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
+use super::external_sources::ExternalSourceBuilds;
 use super::outcome::CommandOutcome;
 use super::{component, help, plural};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity};
-use memobits_project::{DependencyKind, Project};
-use memobits_resolve::{resolve, Target};
+use memobits_project::{DependencyKind, PackageGraph, Project};
+use memobits_resolve::{resolve_packages, Target};
 use std::{ffi::OsString, fmt::Write, path::PathBuf};
 
 pub(super) fn project_command(
@@ -17,6 +21,7 @@ pub(super) fn project_command(
     mut args: impl Iterator<Item = OsString>,
 ) -> CliResult<CommandOutcome> {
     if command != "project"
+        && command != "lock"
         && command != "resolve"
         && command != "analyze-project"
         && command != "ownership-project"
@@ -33,6 +38,8 @@ pub(super) fn project_command(
     let mut tests = false;
     let mut component_output = false;
     let mut output = None;
+    let mut lock_check = false;
+    let mut locked = false;
     while let Some(arg) = args.next() {
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
@@ -50,6 +57,14 @@ pub(super) fn project_command(
         }
         if arg == "--tests" && (command == "build" || command == "check") {
             set_flag(&mut tests, "--tests")?;
+            continue;
+        }
+        if arg == "--check" && command == "lock" {
+            set_flag(&mut lock_check, "--check")?;
+            continue;
+        }
+        if arg == "--locked" && (command == "build" || command == "check") {
+            set_flag(&mut locked, "--locked")?;
             continue;
         }
         if arg == "--component" && command == "build" {
@@ -78,9 +93,28 @@ pub(super) fn project_command(
             "--component cannot be combined with --tests",
         ));
     }
-    let project = Project::load(".", selected.as_deref()).map_err(project_error)?;
+    let root_project = Project::load(".", selected.as_deref()).map_err(project_error)?;
+    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
+    let graph = PackageGraph::load_with_external_source_artifacts(
+        root_project,
+        _external_source_builds.artifacts(),
+    )
+    .map_err(project_error)?;
+    if command == "lock" {
+        if lock_check {
+            super::lockfile::validate(&graph, true)?;
+            return Ok(CommandOutcome::success("Lock file is current\n".into()));
+        }
+        super::lockfile::write(&graph)?;
+        return Ok(CommandOutcome::success("Updated memobits.lock\n".into()));
+    }
+    if command == "build" || command == "check" {
+        super::lockfile::validate(&graph, locked)?;
+    }
+    let mut compilation = graph.compilation();
+    let project = &compilation.project;
     if tests {
-        let (bytes, count) = compile_tests(&project)?;
+        let (bytes, count) = compile_tests(&compilation)?;
         if command == "check" {
             let output = format!(
                 "Check passed: {}, {} bytes of Wasm validated; no artifact written\n",
@@ -99,6 +133,9 @@ pub(super) fn project_command(
         );
         return Ok(CommandOutcome::success(output));
     }
+    if command == "build" || command == "check" {
+        include_external_dependency_closures(&mut compilation.binary_artifacts)?;
+    }
     if command == "resolve"
         || command == "analyze-project"
         || command == "ownership-project"
@@ -110,20 +147,8 @@ pub(super) fn project_command(
         } else {
             Target::Application
         };
-        let mut result = resolve(&project, target);
+        let mut result = resolve_packages(&compilation, target);
         print_warnings(&result.warnings, &result);
-        if (command == "build" || command == "check") && result.diagnostics.is_empty() && library {
-            if let Some((alias, _target)) = project
-                .manifest
-                .export
-                .iter()
-                .find(|(_, target)| is_type_export(&result, target))
-            {
-                return Err(CliError::export(format!(
-                    "type export '{alias}' is unsupported by the Wasm backend"
-                )));
-            }
-        }
         if command == "analyze-project" && result.diagnostics.is_empty() {
             let mut diagnostics = memobits_analysis::check_resolved_types(&project, &result);
             for module in result.modules.values() {
@@ -143,8 +168,15 @@ pub(super) fn project_command(
                 .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(&project, &result, &program, library)?;
             let options = backend_options(&project);
-            let bytes = compile_with_locations(&program, &exports, &options, &result, library)?;
-            let (bytes, export_count) = if component_output {
+            let bytes = compile_with_locations(
+                &program,
+                &exports,
+                &options,
+                &result,
+                library,
+                component_output,
+            )?;
+            let (mut bytes, export_count) = if component_output {
                 let function = &program.functions[exports
                     .values()
                     .next()
@@ -162,15 +194,41 @@ pub(super) fn project_command(
                     }
                     source_error(vec![diag], &result)
                 };
-                component::encode(&bytes, &program, &exports, library).map_err(component_error)?
+                component::encode(&bytes, &program, &result, &exports, library)
+                    .map_err(component_error)?
             } else {
                 (bytes, exports.len())
             };
+            if !component_output {
+                for dependency in compilation
+                    .binary_artifacts
+                    .iter()
+                    .filter(|dependency| !dependency.external)
+                {
+                    bytes = memobits_package_abi::append_bundled_dependency(
+                        &bytes,
+                        &dependency.wasm_module,
+                        &dependency.selected_exports,
+                        &dependency.bytes,
+                    )
+                    .map_err(|error| CliError::export(error.to_string()))?;
+                }
+            }
+            if library && !component_output {
+                if let Some(interface) = package_interface(&project, &program, &exports)? {
+                    bytes = interface
+                        .append_to_wasm(&bytes)
+                        .map_err(|error| CliError::export(error.to_string()))?;
+                    interface
+                        .validate_wasm(&bytes)
+                        .map_err(|error| CliError::export(error.to_string()))?;
+                }
+            }
             if command == "check" {
                 // `check` covers the whole project: every module (reachable
                 // from the roots or not) and every test. `build` only
                 // compiles what the root reaches and ignores tests.
-                compile_tests(&project)?;
+                compile_tests(&compilation)?;
             }
             if command == "check" {
                 let output = format!(
@@ -183,7 +241,17 @@ pub(super) fn project_command(
             let output_path = output
                 .clone()
                 .unwrap_or_else(|| default_build_output(&project, library, component_output));
-            write_atomically(&output_path, &bytes)?;
+            let external_dependencies = if component_output {
+                Vec::new()
+            } else {
+                compilation
+                    .binary_artifacts
+                    .iter()
+                    .filter(|dependency| dependency.external)
+                    .cloned()
+                    .collect()
+            };
+            write_build_artifact_set_atomically(&output_path, &bytes, &external_dependencies)?;
             let output = format!(
                 "Built {}: {} export(s), {} bytes\n",
                 output_path.display(),
@@ -201,11 +269,17 @@ pub(super) fn project_command(
             "application entry"
         };
         if command == "analyze-project" {
-            let output = format!("Project analysis passed: {target_name} ({} reachable modules; ownership not checked)\n", result.modules.len());
+            let output = format!(
+                "Project analysis passed: {target_name} ({} reachable modules; ownership not checked)\n",
+                result.modules.len()
+            );
             return Ok(CommandOutcome::success(output));
         }
         if command == "ownership-project" {
-            let output = format!("Ownership project check passed: {target_name} ({} reachable modules; supported moves, loans and aggregate access checked; complete language safety not established)\n", result.modules.len());
+            let output = format!(
+                "Ownership project check passed: {target_name} ({} reachable modules; supported moves, loans and aggregate access checked; complete language safety not established)\n",
+                result.modules.len()
+            );
             return Ok(CommandOutcome::success(output));
         }
         let mut output = format!(

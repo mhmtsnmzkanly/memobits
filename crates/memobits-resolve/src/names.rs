@@ -526,16 +526,13 @@ impl Checker<'_> {
                 .any(|parameters| parameters.contains(&ty.path[0]))
             {
                 // Projection validity is resolved by type analysis against the
-                // unique selected generic interface evidence.
-                // `T::Name` and the qualified `T::Interface::Name` are allowed.
-                if ty.path.len() > 3 {
+                // selected generic evidence. Deeper paths continue as explicit
+                // `Interface::Name` pairs after the first projection.
+                if ty.path.len() > 3 && (ty.path.len() < 5 || ty.path.len() % 2 == 0) {
                     self.error(
                         8,
                         ty.span,
-                        format!(
-                            "nested associated type projection '{}' is not supported",
-                            ty.path.join("::")
-                        ),
+                        format!("nested associated type projection '{}' must continue with explicit `Interface::Name` pairs", ty.path.join("::")),
                     );
                 }
                 return;
@@ -755,12 +752,26 @@ impl Checker<'_> {
             PatternKind::Binding(name) => {
                 self.scopes.last_mut().unwrap().insert(name.clone());
             }
+            PatternKind::At { binding, pattern } => {
+                self.scopes.last_mut().unwrap().insert(binding.clone());
+                self.pattern(pattern);
+            }
+            PatternKind::Range { start, end, .. } => {
+                self.expr(start);
+                self.expr(end);
+            }
             PatternKind::Variant { path, slots } => {
                 if path.len() > 1 {
                     self.qualified_path(path, pattern.span);
                 }
                 for slot in slots {
                     self.pattern(slot);
+                }
+            }
+            PatternKind::Struct { ty, fields, .. } => {
+                self.ty(ty);
+                for field in fields {
+                    self.pattern(&field.pattern);
                 }
             }
             PatternKind::Tuple(elements) | PatternKind::Or(elements) => {
@@ -803,7 +814,9 @@ impl Checker<'_> {
             ExprKind::Path(path) => self.qualified_path(path, expr.span),
             ExprKind::Interpolation(parts) => {
                 for part in parts {
-                    if let InterpolationPart::Value(value) = part {
+                    if let InterpolationPart::Value(value)
+                    | InterpolationPart::FormattedValue(value, _) = part
+                    {
                         self.expr(value);
                     }
                 }
@@ -825,6 +838,7 @@ impl Checker<'_> {
             }
             ExprKind::Call {
                 callee,
+                type_arguments,
                 arguments,
                 interface,
             } => {
@@ -841,6 +855,14 @@ impl Checker<'_> {
                 }
                 for arg in arguments {
                     self.expr(arg);
+                }
+                for argument in type_arguments {
+                    match argument {
+                        TypeArgument::Type(ty) => self.ty(ty),
+                        TypeArgument::TupleField { ty, .. } => self.ty(ty),
+                        TypeArgument::Reference { referent, .. } => self.ty(referent),
+                        TypeArgument::Const(_) | TypeArgument::Integer(_) => {}
+                    }
                 }
                 if let Some(interface) = interface {
                     self.ty(interface);

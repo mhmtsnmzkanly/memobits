@@ -487,7 +487,7 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
         ("{n.len}", "only a plain identifier"),
         ("{n + 1}", "only a plain identifier"),
         ("{f(n)}", "only a plain identifier"),
-        ("{n:x}", "only a plain identifier"),
+        ("{n:q}", "format specifier"),
         ("{1}", "only a plain identifier"),
         ("{a b}", "only a plain identifier"),
         ("{n{m}}", "only a plain identifier"),
@@ -566,6 +566,12 @@ fn unsupported_and_unknown_values_are_clear_diagnostics() {
         "fn main() -> i32 { let s := \"[{missing}]\"; 0 }\n",
         "NE001",
         "unknown name 'missing'",
+    );
+    rejects(
+        &f,
+        "fn main() -> i32 { let value := true; let s := \"{value:x}\"; 0 }\n",
+        "TE017",
+        "interpolation require an integer",
     );
     // A function name is not a value.
     rejects(
@@ -792,4 +798,91 @@ fn allocation_failure_is_a_controlled_trap() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn interpolation_width_alignment_and_zero_fill_match_in_source_and_wasm() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let expected = "[    -7]|[-7    ]|[ -7  ]|[0000-7]|[  é]|[ 😀]|[   1.5]|[true   ]| 18446744073709551615|18446744073709551615| 100000000000000000000";
+    let check = expect(
+        "let n: i32 = -7; let b := true; let s := \"é\"; let c := '😀'; let f: f32 = 1.5; let d: f64 = 1e20; let wide: u64 = 18446744073709551615;",
+        "[{n:>6}]|[{n:<6}]|[{n:^5}]|[{n:06}]|[{s:>4}]|[{c:>5}]|[{f:>6}]|[{b:<7}]|{wide:>21}|{wide:>4}|{d:>22}",
+        expected,
+    );
+    project(
+        &f,
+        "alloc = true",
+        &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn integer_radix_interpolation_matches_in_source_and_wasm() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let check = expect(
+        "let n: i32 = 255; let negative: i32 = -255; let signed_min: i64 = -9223372036854775808; let wide: u64 = 18446744073709551615;",
+        "{n:x}|{n:b}|{n:o}|{negative:x}|{signed_min:x}|{wide:x}|{n:08x}|{n:>12b}",
+        "ff|11111111|377|-ff|-8000000000000000|ffffffffffffffff|000000ff|    11111111",
+    );
+    project(
+        &f,
+        "alloc = true",
+        &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn padded_interpolation_releases_each_result_under_capped_memory() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    project(
+        &f,
+        "alloc = true",
+        "fn main() -> u32 { var i: u32 = 0; var total: u32 = 0; loop { if i == 4096 { break; } let s := \"{i:>64}\"; total += s.len(); i += 1; } total }\n",
+    );
+    let source = f.run(&["run", "--no-fuel-limit"]);
+    assert!(
+        source.status.success(),
+        "{}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    assert_eq!(source.stdout, b"Result: u32(262144)\n");
+    let wasm_path = build_wasm(&f, "g4-padded-stress.wasm");
+    let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
+    fs::write(&wasm_path, capped).unwrap();
+    let wasm = f.run(&["run", "g4-padded-stress.wasm", "--no-fuel-limit"]);
+    assert!(
+        wasm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wasm.stderr)
+    );
+    assert_eq!(wasm.stdout, b"Result: i32(262144)\n");
+    assert_capped_memory(&wasm_path, initial, maximum);
+}
+
+#[test]
+fn constant_interpolation_values_keep_the_requested_padding() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let check = expect("", "{N:04}", "0007");
+    project(
+        &f,
+        "alloc = true",
+        &format!(
+            "{AT}const N: u32 = 7;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
+        ),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn constant_radix_interpolation_keeps_the_requested_padding() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let check = expect("", "{N:08x}", "000000ff");
+    project(
+        &f,
+        "alloc = true",
+        &format!("{AT}const N: u32 = 255;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+    );
+    run_source_and_wasm(&f, OK);
 }

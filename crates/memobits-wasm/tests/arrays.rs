@@ -518,6 +518,7 @@ fn array_function(name: &str, len: u32, zeroed: bool, index: i32) -> Function {
         signature: Signature {
             parameters: vec![],
             result: Box::new(i32_ty),
+            borrowed_result_source: None,
         },
         parameter_locals: vec![],
         locals: vec![Local {

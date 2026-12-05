@@ -236,15 +236,59 @@ fn embedded_test_sources_format_idempotently() {
 }
 
 /// Join the tokens with pseudo-random separators (space, newline, blank line).
+/// Keep the source-significant adjacency of explicit generic calls intact.
+fn generic_call_gaps(text: &str) -> Vec<bool> {
+    let lexed = memobits_syntax::lex(SourceId(0), text);
+    let tokens: Vec<_> = lexed
+        .tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
+        .collect();
+    let mut gaps = vec![false; tokens.len() + 1];
+    for open in 1..tokens.len() {
+        if !matches!(tokens[open - 1].kind, memobits_syntax::TokenKind::Word(_))
+            || !matches!(tokens[open].kind, memobits_syntax::TokenKind::Symbol(ref symbol) if symbol == "<")
+            || tokens[open - 1].span.end != tokens[open].span.start
+        {
+            continue;
+        }
+        let mut depth = 0usize;
+        for close in open..tokens.len() {
+            match &tokens[close].kind {
+                memobits_syntax::TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
+                memobits_syntax::TokenKind::Symbol(symbol) if symbol == ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if matches!(tokens.get(close + 1).map(|token| &token.kind), Some(memobits_syntax::TokenKind::Symbol(symbol)) if symbol == "(")
+                        {
+                            gaps[open] = true;
+                            gaps[close + 1] = true;
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    gaps
+}
+
 fn random_layout(text: &str, seed: u64) -> String {
     let lexed = memobits_syntax::lex(SourceId(0), text);
+    let tokens: Vec<_> = lexed
+        .tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
+        .collect();
+    let adjacent = generic_call_gaps(text);
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut out = String::new();
-    for token in lexed.tokens.iter() {
-        if matches!(token.kind, memobits_syntax::TokenKind::Eof) {
-            break;
-        }
+    for (index, token) in tokens.iter().enumerate() {
         out.push_str(&text[token.span.start..token.span.end]);
+        if adjacent[index + 1] {
+            continue;
+        }
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
@@ -259,13 +303,20 @@ fn random_layout(text: &str, seed: u64) -> String {
 
 fn relayout(text: &str, separator: &str) -> String {
     let lexed = memobits_syntax::lex(SourceId(0), text);
-    lexed
+    let tokens: Vec<_> = lexed
         .tokens
         .iter()
         .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
-        .map(|token| &text[token.span.start..token.span.end])
-        .collect::<Vec<_>>()
-        .join(separator)
+        .collect();
+    let adjacent = generic_call_gaps(text);
+    let mut out = String::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if index > 0 && !adjacent[index] {
+            out.push_str(separator);
+        }
+        out.push_str(&text[token.span.start..token.span.end]);
+    }
+    out
 }
 
 /// Re-flowing a program (one line, one token per line, or three pseudo-random
@@ -333,6 +384,7 @@ fn relaid_out_programs_format_idempotently() {
 /// the token instead).
 fn sprinkle(text: &str, every: usize, comment: &str, before: bool) -> String {
     let lexed = memobits_syntax::lex(SourceId(0), text);
+    let adjacent = generic_call_gaps(text);
     let mut out = String::new();
     let mut previous_end = 0;
     let mut count = 0;
@@ -343,11 +395,11 @@ fn sprinkle(text: &str, every: usize, comment: &str, before: bool) -> String {
         }
         count += 1;
         let hit = count % every == 0;
-        if hit && before {
+        if hit && before && !adjacent[count - 1] {
             out.push_str(comment);
         }
         out.push_str(&text[token.span.start..token.span.end]);
-        if hit && !before {
+        if hit && !before && !adjacent[count] {
             out.push_str(comment);
         }
         previous_end = token.span.end;

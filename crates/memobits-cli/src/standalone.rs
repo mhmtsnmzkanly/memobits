@@ -71,7 +71,10 @@ pub(super) fn source_command(
         return Ok(CommandOutcome::success(output));
     }
     if command == "analyze" {
-        let output = format!("Analysis passed: {} (standalone types and loop control checked; ownership not checked)\n", path.display());
+        let output = format!(
+            "Analysis passed: {} (standalone types and loop control checked; ownership not checked)\n",
+            path.display()
+        );
         return Ok(CommandOutcome::success(output));
     }
     let output = format!(

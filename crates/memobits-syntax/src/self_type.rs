@@ -285,6 +285,7 @@ impl Resolver {
             }
             ExprKind::Call {
                 callee,
+                type_arguments,
                 arguments,
                 interface,
             } => {
@@ -292,6 +293,14 @@ impl Resolver {
                 arguments
                     .iter_mut()
                     .for_each(|argument| self.expr(argument));
+                for argument in type_arguments {
+                    match argument {
+                        TypeArgument::Type(ty) => self.ty(ty),
+                        TypeArgument::TupleField { ty, .. } => self.ty(ty),
+                        TypeArgument::Reference { referent, .. } => self.ty(referent),
+                        TypeArgument::Const(_) | TypeArgument::Integer(_) => {}
+                    }
+                }
                 self.optional_type(interface);
             }
             ExprKind::Field { base, .. } => self.expr(base),
@@ -369,6 +378,17 @@ impl Resolver {
                     self.path(span, path);
                 }
                 slots.iter_mut().for_each(|slot| self.pattern(slot));
+            }
+            PatternKind::Struct { ty, fields, .. } => {
+                self.ty(ty);
+                fields
+                    .iter_mut()
+                    .for_each(|field| self.pattern(&mut field.pattern));
+            }
+            PatternKind::At { pattern, .. } => self.pattern(pattern),
+            PatternKind::Range { start, end, .. } => {
+                self.expr(start);
+                self.expr(end);
             }
             PatternKind::Tuple(items) | PatternKind::Or(items) => {
                 items.iter_mut().for_each(|item| self.pattern(item));

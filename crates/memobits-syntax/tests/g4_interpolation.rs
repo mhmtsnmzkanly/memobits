@@ -32,6 +32,20 @@ fn shape(literal: &str) -> Vec<String> {
                 ExprKind::Path(path) => format!("name:{}", path.join("::")),
                 other => panic!("{other:?}"),
             },
+            InterpolationPart::FormattedValue(value, format) => match &value.kind {
+                ExprKind::Path(path) => format!(
+                    "formatted:{}:{}:{}:{}",
+                    path.join("::"),
+                    format.width,
+                    format.fill as char,
+                    match format.alignment {
+                        memobits_syntax::InterpolationAlignment::Left => "left",
+                        memobits_syntax::InterpolationAlignment::Center => "center",
+                        memobits_syntax::InterpolationAlignment::Right => "right",
+                    }
+                ),
+                other => panic!("{other:?}"),
+            },
         })
         .collect()
 }
@@ -43,6 +57,81 @@ fn placeholders_split_text_and_keep_source_order() {
     assert_eq!(shape("{a}{b}{a}"), ["name:a", "name:b", "name:a"]);
     assert_eq!(shape("{{{a}}}"), ["text:{", "name:a", "text:}"]);
     assert_eq!(shape("é{größe}😀"), ["text:é", "name:größe", "text:😀"]);
+}
+
+#[test]
+fn width_specifiers_parse_alignment_fill_and_keep_identifier_spans() {
+    assert_eq!(
+        shape("[{name:>8}]"),
+        ["text:[", "formatted:name:8: :right", "text:]"]
+    );
+    assert_eq!(
+        shape("{name:<4}{name:^5}{name:06}"),
+        [
+            "formatted:name:4: :left",
+            "formatted:name:5: :center",
+            "formatted:name:6:0:right",
+        ]
+    );
+    assert_eq!(shape("{name:1024}"), ["formatted:name:1024: :right"]);
+    let source = "fn main() { let s := \"{name:>8}\"; }";
+    let parsed = parse(SourceId(7), source);
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!("function")
+    };
+    let StatementKind::Binding { value, .. } = &body.statements[0].kind else {
+        panic!("binding")
+    };
+    let ExprKind::Interpolation(parts) = &value.kind else {
+        panic!("interpolation")
+    };
+    let InterpolationPart::FormattedValue(name, _) = &parts[0] else {
+        panic!("formatted name")
+    };
+    assert_eq!(&source[name.span.start..name.span.end], "name");
+}
+
+#[test]
+fn integer_radix_specifiers_parse_without_changing_the_width_rules() {
+    assert_eq!(
+        shape("{value:x}{value:b}{value:o}{value:>8x}{value:08x}"),
+        [
+            "formatted:value:1: :right",
+            "formatted:value:1: :right",
+            "formatted:value:1: :right",
+            "formatted:value:8: :right",
+            "formatted:value:8:0:right",
+        ]
+    );
+    let parsed = parse(
+        SourceId(7),
+        "fn main() { let s := \"{value:x}{value:b}{value:o}\"; }",
+    );
+    assert!(parsed.diagnostics.is_empty());
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!("function")
+    };
+    let StatementKind::Binding { value, .. } = &body.statements[0].kind else {
+        panic!("binding")
+    };
+    let ExprKind::Interpolation(parts) = &value.kind else {
+        panic!("interpolation")
+    };
+    let radices = parts
+        .iter()
+        .map(|part| match part {
+            InterpolationPart::FormattedValue(_, format) => format.radix,
+            other => panic!("unexpected part: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        radices,
+        [
+            memobits_syntax::InterpolationRadix::HexLower,
+            memobits_syntax::InterpolationRadix::Binary,
+            memobits_syntax::InterpolationRadix::Octal,
+        ]
+    );
 }
 
 #[test]
@@ -93,5 +182,20 @@ fn malformed_braces_are_lexical_errors() {
         assert_eq!(messages.len(), 1, "{literal:?}: {messages:?}");
         assert!(messages[0].starts_with("SE001"), "{messages:?}");
         assert!(messages[0].contains(message), "{literal:?}: {messages:?}");
+    }
+    for literal in [
+        "{name:}",
+        "{name:foo}",
+        "{name:>0}",
+        "{name:1025}",
+        "{name::4}",
+    ] {
+        let (_, messages) = initializer(literal);
+        assert_eq!(messages.len(), 1, "{literal:?}: {messages:?}");
+        assert!(messages[0].starts_with("SE001"), "{messages:?}");
+        assert!(
+            messages[0].contains("format specifier"),
+            "{literal:?}: {messages:?}"
+        );
     }
 }

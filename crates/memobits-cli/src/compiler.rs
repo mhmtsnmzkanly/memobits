@@ -2,8 +2,8 @@ use super::diagnostics::{print_warnings, source_error};
 use super::errors::{CliError, CliResult};
 use memobits_diagnostics::Span;
 use memobits_ir::{FunctionId, Program};
-use memobits_project::Project;
-use memobits_resolve::{resolve, Target};
+use memobits_project::{PackageCompilation, Project};
+use memobits_resolve::{resolve_packages, Target};
 use std::collections::BTreeMap;
 
 pub(super) fn backend_options(project: &Project) -> memobits_wasm::CompileOptions {
@@ -26,12 +26,10 @@ fn canonical_function_id(program: &Program, target: &str) -> Option<FunctionId> 
 
 pub(super) fn is_type_export(resolution: &memobits_resolve::Resolution, target: &str) -> bool {
     let target = target.strip_prefix("self::").unwrap_or(target);
-    let Some((module, name)) = target.rsplit_once("::") else {
-        return false;
-    };
+    let (module, name) = target.rsplit_once("::").unwrap_or(("", target));
     resolution.modules.get(module).is_some_and(|source| {
         source.syntax.items.iter().any(|item| {
-            matches!(&item.kind, memobits_syntax::ItemKind::Type { name: type_name, .. } if type_name == name)
+        matches!(&item.kind, memobits_syntax::ItemKind::Type { public: true, name: type_name, .. } if type_name == name)
         })
     })
 }
@@ -47,9 +45,7 @@ pub(super) fn build_exports(
         for (alias, target) in &project.manifest.export {
             let Some(function) = canonical_function_id(program, target) else {
                 if is_type_export(resolution, target) {
-                    return Err(CliError::export(format!(
-                        "type export '{alias}' is unsupported by the Wasm backend"
-                    )));
+                    continue;
                 }
                 return Err(CliError::export(format!(
                     "library export '{alias}' does not identify a lowered function"
@@ -72,6 +68,392 @@ pub(super) fn build_exports(
         exports.insert("main".into(), function);
     }
     Ok(exports)
+}
+
+pub(super) fn package_interface(
+    project: &Project,
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+) -> CliResult<Option<memobits_package_abi::PackageInterface>> {
+    use memobits_ir::{Access, Primitive, Type, TypeDefKind, TypeId};
+    use memobits_package_abi::{
+        EnumField, FunctionSignature, PackageEnum, PackageEnumVariant, PackageExport,
+        PackageIdentity, PackageInterface, PackageType, PackageTypeExport, Parameter,
+        ParameterAccess, RecordField, ValueType,
+    };
+
+    fn value_type(program: &Program, ty: &Type, depth: usize) -> Option<ValueType> {
+        if depth > 16 {
+            return None;
+        }
+        if *ty == Type::String {
+            return Some(ValueType::String);
+        }
+        if let Type::List(element) = ty {
+            return Some(ValueType::List(Box::new(value_type(
+                program,
+                element,
+                depth + 1,
+            )?)));
+        }
+        if let Type::Array { element, len } = ty {
+            return Some(ValueType::Array {
+                element: Box::new(value_type(program, element, depth + 1)?),
+                length: *len,
+            });
+        }
+        if let Type::Struct(id) = ty {
+            let definition = program.types.get(id.0 as usize)?;
+            return match &definition.kind {
+                TypeDefKind::Struct { fields } if fields.is_empty() => Some(ValueType::Unit),
+                TypeDefKind::Struct { .. } => Some(ValueType::Record {
+                    module: definition.path.module.join("::"),
+                    name: definition.path.name.clone(),
+                }),
+                TypeDefKind::Enum { .. } => None,
+            };
+        }
+        if let Type::Enum(id) = ty {
+            let definition = program.types.get(id.0 as usize)?;
+            let mut name_chars = definition.path.name.chars();
+            if !matches!(name_chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+                || !name_chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                return None;
+            }
+            if definition
+                .path
+                .module
+                .iter()
+                .any(|part| part.starts_with('\0'))
+            {
+                return None;
+            }
+            return matches!(definition.kind, TypeDefKind::Enum { .. }).then(|| ValueType::Enum {
+                module: definition.path.module.join("::"),
+                name: definition.path.name.clone(),
+            });
+        }
+        let Type::Primitive(primitive) = ty else {
+            return None;
+        };
+        Some(match primitive {
+            Primitive::Bool => ValueType::Bool,
+            Primitive::Char => ValueType::Char,
+            Primitive::I8 => ValueType::I8,
+            Primitive::I16 => ValueType::I16,
+            Primitive::I32 => ValueType::I32,
+            Primitive::I64 => ValueType::I64,
+            Primitive::U8 => ValueType::U8,
+            Primitive::U16 => ValueType::U16,
+            Primitive::U32 => ValueType::U32,
+            Primitive::U64 => ValueType::U64,
+            Primitive::F32 => ValueType::F32,
+            Primitive::F64 => ValueType::F64,
+            Primitive::Unit => ValueType::Unit,
+        })
+    }
+
+    let mut metadata = Vec::with_capacity(exports.len());
+    for (alias, id) in exports {
+        let function = program.functions.get(id.0 as usize).ok_or_else(|| {
+            CliError::export(format!("export '{alias}' has an invalid function ID"))
+        })?;
+        let target =
+            project.manifest.export.get(alias).ok_or_else(|| {
+                CliError::export(format!("export '{alias}' has no manifest target"))
+            })?;
+        let mut parameters = Vec::with_capacity(function.signature.parameters.len());
+        for parameter in &function.signature.parameters {
+            let Some(ty) = value_type(program, &parameter.ty, 0) else {
+                return Ok(None);
+            };
+            let access = match parameter.access {
+                Access::Owned => ParameterAccess::Owned,
+                Access::Borrow => ParameterAccess::Borrow,
+                Access::Share => ParameterAccess::Share,
+            };
+            parameters.push(Parameter { access, ty });
+        }
+        let result = if function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit) {
+            None
+        } else if let Some(source_parameter) = function.signature.borrowed_result_source {
+            Some(memobits_package_abi::ValueType::BorrowedStringOption {
+                source_parameter: source_parameter as u32,
+            })
+        } else {
+            let Some(ty) = value_type(program, &function.signature.result, 0) else {
+                return Ok(None);
+            };
+            Some(ty)
+        };
+        metadata.push(PackageExport {
+            alias: alias.clone(),
+            target: target.clone(),
+            signature: FunctionSignature { parameters, result },
+        });
+    }
+
+    fn field_layout(program: &Program, ty: &Type, active: &mut Vec<u32>) -> Option<(u32, u32)> {
+        use memobits_ir::Primitive;
+        match ty {
+            Type::String | Type::List(_) => Some((12, 4)),
+            Type::Array { element, len } if *len > 0 => {
+                let (element_size, element_align) = field_layout(program, element, active)?;
+                let stride = element_size.checked_add(element_align - 1)? & !(element_align - 1);
+                Some((stride.checked_mul(*len)?, element_align))
+            }
+            Type::Primitive(primitive) => Some(match primitive {
+                Primitive::Bool | Primitive::I8 | Primitive::U8 => (1, 1),
+                Primitive::I16 | Primitive::U16 => (2, 2),
+                Primitive::Char | Primitive::I32 | Primitive::U32 | Primitive::F32 => (4, 4),
+                Primitive::I64 | Primitive::U64 | Primitive::F64 => (8, 8),
+                Primitive::Unit => return None,
+            }),
+            Type::Struct(id) => {
+                let definition = program.types.get(id.0 as usize)?;
+                let TypeDefKind::Struct { fields } = &definition.kind else {
+                    return None;
+                };
+                if fields.is_empty() || active.contains(&id.0) {
+                    return None;
+                }
+                active.push(id.0);
+                let mut offset = 0u32;
+                let mut align = 1u32;
+                for field in fields {
+                    let (size, field_align) = field_layout(program, &field.ty, active)?;
+                    offset = offset.checked_add(field_align - 1)? & !(field_align - 1);
+                    offset = offset.checked_add(size)?;
+                    align = align.max(field_align);
+                }
+                active.pop();
+                Some((offset.checked_add(align - 1)? & !(align - 1), align))
+            }
+            Type::Enum(id) => {
+                let schema = package_enum(program, *id, active)?;
+                Some((schema.size, schema.align))
+            }
+            _ => None,
+        }
+    }
+
+    fn package_enum(program: &Program, id: TypeId, active: &mut Vec<u32>) -> Option<PackageEnum> {
+        let definition = program.types.get(id.0 as usize)?;
+        let TypeDefKind::Enum { variants } = &definition.kind else {
+            return None;
+        };
+        if variants.is_empty() || active.contains(&id.0) {
+            return None;
+        }
+        active.push(id.0);
+        let tag_size: u32 = match variants.len() {
+            1..=256 => 1,
+            257..=65_536 => 2,
+            _ => 4,
+        };
+        let mut payload_align = 1u32;
+        for variant in variants {
+            for field in &variant.payload {
+                let (_, field_align) = field_layout(program, field, active)?;
+                payload_align = payload_align.max(field_align);
+            }
+        }
+        let payload_start = tag_size.checked_add(payload_align - 1)? & !(payload_align - 1);
+        let mut maximum_end = payload_start;
+        let mut enum_variants = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let mut offset = payload_start;
+            let mut enum_fields = Vec::with_capacity(variant.payload.len());
+            for field in &variant.payload {
+                let (size, field_align) = field_layout(program, field, active)?;
+                offset = offset.checked_add(field_align - 1)? & !(field_align - 1);
+                enum_fields.push(EnumField {
+                    offset,
+                    ty: value_type(program, field, 0)?,
+                });
+                offset = offset.checked_add(size)?;
+            }
+            maximum_end = maximum_end.max(offset);
+            enum_variants.push(PackageEnumVariant {
+                name: variant.name.clone(),
+                fields: enum_fields,
+            });
+        }
+        active.pop();
+        let align = payload_align.max(tag_size);
+        Some(PackageEnum {
+            module: definition.path.module.join("::"),
+            name: definition.path.name.clone(),
+            size: maximum_end.checked_add(align - 1)? & !(align - 1),
+            align,
+            tag_size,
+            variants: enum_variants,
+        })
+    }
+
+    fn package_record(program: &Program, id: TypeId, active: &mut Vec<u32>) -> Option<PackageType> {
+        let definition = program.types.get(id.0 as usize)?;
+        let TypeDefKind::Struct { fields } = &definition.kind else {
+            return None;
+        };
+        if fields.is_empty() || active.contains(&id.0) {
+            return None;
+        }
+        active.push(id.0);
+        let mut offset = 0u32;
+        let mut align = 1u32;
+        let mut record_fields = Vec::with_capacity(fields.len());
+        for field in fields {
+            let (size, field_align) = field_layout(program, &field.ty, active)?;
+            offset = offset.checked_add(field_align - 1)? & !(field_align - 1);
+            let field_offset = offset;
+            offset = offset.checked_add(size)?;
+            align = align.max(field_align);
+            record_fields.push(RecordField {
+                name: field.name.clone(),
+                public: field.public,
+                offset: field_offset,
+                ty: value_type(program, &field.ty, 0)?,
+            });
+        }
+        active.pop();
+        Some(PackageType {
+            module: definition.path.module.join("::"),
+            name: definition.path.name.clone(),
+            size: offset.checked_add(align - 1)? & !(align - 1),
+            align,
+            fields: record_fields,
+        })
+    }
+
+    fn collect_aggregates(
+        program: &Program,
+        ty: &Type,
+        seen: &mut std::collections::BTreeSet<u32>,
+        records: &mut Vec<PackageType>,
+        enums: &mut Vec<PackageEnum>,
+    ) -> bool {
+        match ty {
+            Type::List(element) => collect_aggregates(program, element, seen, records, enums),
+            Type::Array { element, .. } => {
+                collect_aggregates(program, element, seen, records, enums)
+            }
+            Type::Struct(id) => {
+                let Some(definition) = program.types.get(id.0 as usize) else {
+                    return false;
+                };
+                let TypeDefKind::Struct { fields } = &definition.kind else {
+                    return false;
+                };
+                if fields.is_empty() || !seen.insert(id.0) {
+                    return true;
+                }
+                let Some(record) = package_record(program, *id, &mut Vec::new()) else {
+                    return false;
+                };
+                records.push(record);
+                fields
+                    .iter()
+                    .all(|field| collect_aggregates(program, &field.ty, seen, records, enums))
+            }
+            Type::Enum(id) => {
+                let Some(definition) = program.types.get(id.0 as usize) else {
+                    return false;
+                };
+                let TypeDefKind::Enum { variants } = &definition.kind else {
+                    return false;
+                };
+                if !seen.insert(id.0) {
+                    return true;
+                }
+                let Some(enumeration) = package_enum(program, *id, &mut Vec::new()) else {
+                    return false;
+                };
+                enums.push(enumeration);
+                variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload)
+                    .all(|field| collect_aggregates(program, field, seen, records, enums))
+            }
+            _ => true,
+        }
+    }
+
+    let mut types = Vec::new();
+    let mut enums = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for export in &metadata {
+        let Some(function) = program.functions.get(exports[&export.alias].0 as usize) else {
+            return Ok(None);
+        };
+        for parameter in &function.signature.parameters {
+            if !collect_aggregates(program, &parameter.ty, &mut seen, &mut types, &mut enums) {
+                return Ok(None);
+            }
+        }
+        if function.signature.borrowed_result_source.is_none()
+            && !collect_aggregates(
+                program,
+                &function.signature.result,
+                &mut seen,
+                &mut types,
+                &mut enums,
+            )
+        {
+            return Ok(None);
+        }
+    }
+    let mut type_exports = Vec::new();
+    for (alias, target) in &project.manifest.export {
+        if exports.contains_key(alias) {
+            continue;
+        }
+        let target = target.strip_prefix("self::").unwrap_or(target);
+        let (module, name) = target.rsplit_once("::").unwrap_or(("", target));
+        let Some((id, definition)) = program.types.iter().enumerate().find(|(_, definition)| {
+            definition.path.module.join("::") == module && definition.path.name == name
+        }) else {
+            return Err(CliError::export(format!(
+                "type export '{alias}' has an unsupported ABI shape"
+            )));
+        };
+        if !matches!(
+            &definition.kind,
+            TypeDefKind::Struct { fields } if !fields.is_empty()
+        ) && !matches!(&definition.kind, TypeDefKind::Enum { .. })
+            || !collect_aggregates(
+                program,
+                &match definition.kind {
+                    TypeDefKind::Struct { .. } => Type::Struct(TypeId(id as u32)),
+                    TypeDefKind::Enum { .. } => Type::Enum(TypeId(id as u32)),
+                },
+                &mut seen,
+                &mut types,
+                &mut enums,
+            )
+        {
+            return Err(CliError::export(format!(
+                "type export '{alias}' has an unsupported ABI shape"
+            )));
+        }
+        type_exports.push(PackageTypeExport {
+            alias: alias.clone(),
+            target: target.to_owned(),
+        });
+    }
+    PackageInterface::new_with_aggregates(
+        PackageIdentity {
+            name: project.manifest.package.name.clone(),
+            version: project.manifest.package.version.clone(),
+        },
+        metadata,
+        types,
+        enums,
+        type_exports,
+    )
+    .map(Some)
+    .map_err(|error| CliError::export(error.to_string()))
 }
 
 /// Export-name prefix of a test in a test artifact; the rest is the qualified
@@ -103,8 +485,9 @@ fn build_test_exports(
 
 /// Resolve every project module, check it with its tests, and compile the test
 /// artifact. Returns the Wasm bytes and the number of tests it exports.
-pub(super) fn compile_tests(project: &Project) -> CliResult<(Vec<u8>, usize)> {
-    let resolution = resolve(project, Target::Test);
+pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<u8>, usize)> {
+    let project = &compilation.project;
+    let resolution = resolve_packages(compilation, Target::Test);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
@@ -113,7 +496,7 @@ pub(super) fn compile_tests(project: &Project) -> CliResult<(Vec<u8>, usize)> {
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project);
-    let bytes = compile_with_locations(&program, &exports, &options, &resolution, true)?;
+    let bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
     Ok((bytes, exports.len()))
 }
 
@@ -164,11 +547,18 @@ pub(super) fn compile_with_locations(
     options: &memobits_wasm::CompileOptions,
     resolution: &memobits_resolve::Resolution,
     library: bool,
+    component: bool,
 ) -> CliResult<Vec<u8>> {
-    let compiled = if library {
-        memobits_wasm::compile_traced(program, exports, options)
+    let compiled = if component {
+        if library {
+            memobits_wasm::compile_component_traced(program, exports, options)
+        } else {
+            memobits_wasm::compile_component_application_traced(program, exports["main"], options)
+        }
+    } else if library {
+        memobits_wasm::compile_package_traced(program, exports, options)
     } else {
-        memobits_wasm::compile_application_traced(program, exports["main"], options)
+        memobits_wasm::compile_package_application_traced(program, exports["main"], options)
     }
     .map_err(|diagnostics| source_error(diagnostics, resolution))?;
     if compiled.trap_sites.is_empty() {

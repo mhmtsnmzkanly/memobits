@@ -6,6 +6,95 @@ use wasmtime::component::{
 };
 use wasmtime::{Config, Engine, Store, Trap};
 
+const DERIVED_ERROR_TAG: &[u8] = b"root-derived-error-v1\0";
+
+fn derived_error_marker(tag: &[u8]) -> Option<(&str, &str)> {
+    let value = tag.strip_prefix(DERIVED_ERROR_TAG)?;
+    let split = value.iter().position(|byte| *byte == 0)?;
+    let name = std::str::from_utf8(&value[..split]).ok()?;
+    let fields = std::str::from_utf8(&value[split + 1..]).ok()?;
+    (!name.is_empty()
+        && memobits_entry_abi::parse_error_fields(fields).is_some_and(|fields| !fields.is_empty()))
+    .then_some((name, fields))
+}
+
+fn nested_option_marker_depth(tag: &[u8]) -> Option<u8> {
+    if tag == b"root-nested-option-v1" {
+        return Some(2);
+    }
+    let depth = tag.strip_prefix(b"root-nested-option-v2\0")?;
+    std::str::from_utf8(depth).ok()?.parse::<u8>().ok()
+}
+
+fn scalar_option_depth(ty: &Type) -> Option<u8> {
+    match ty {
+        Type::Option(inner) => scalar_option_depth(&inner.ty())?.checked_add(1),
+        Type::Bool
+        | Type::Char
+        | Type::S8
+        | Type::S16
+        | Type::S32
+        | Type::S64
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::U64
+        | Type::Float32
+        | Type::Float64 => Some(0),
+        _ => None,
+    }
+}
+
+fn flatten_component_option(
+    value: Val,
+    depth: u8,
+) -> Result<(u8, Option<entry::EntrySuccess>), RunError> {
+    let mut current = value;
+    let mut some_depth = 0;
+    for _ in 0..depth {
+        match current {
+            Val::Option(None) => return Ok((some_depth, None)),
+            Val::Option(Some(value)) => {
+                some_depth += 1;
+                current = *value;
+            }
+            _ => return Err(entry::invalid("invalid nested component option")),
+        }
+    }
+    Ok((some_depth, Some(component_success(current)?)))
+}
+
+fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
+    use memobits_entry_abi::Scalar;
+    match scalar {
+        Scalar::Bool => Type::Bool,
+        Scalar::Char => Type::Char,
+        Scalar::I8 => Type::S8,
+        Scalar::I16 => Type::S16,
+        Scalar::I32 => Type::S32,
+        Scalar::I64 => Type::S64,
+        Scalar::U8 => Type::U8,
+        Scalar::U16 => Type::U16,
+        Scalar::U32 => Type::U32,
+        Scalar::U64 => Type::U64,
+        Scalar::F32 => Type::Float32,
+        Scalar::F64 => Type::Float64,
+        Scalar::Unit => unreachable!("Error fields cannot be Unit"),
+    }
+}
+
+fn error_record_matches(record: &wasmtime::component::types::Record, fields: &str) -> bool {
+    let Some(fields) = memobits_entry_abi::parse_error_fields(fields) else {
+        return false;
+    };
+    record
+        .fields()
+        .map(|field| (field.name, field.ty))
+        .eq(fields
+            .iter()
+            .map(|field| (field.name, error_field_component_type(field.scalar))))
+}
+
 pub fn run(
     bytes: &[u8],
     export: &str,
@@ -20,12 +109,18 @@ pub fn run(
     let ty = component.component_type();
     for (name, item) in ty.imports(&engine) {
         let valid = name == "memobits:console/console"
-            && capabilities.contains(&HostCapability::ConsoleWriteI32)
-            && matches!(item, ComponentItem::ComponentInstance(ref interface)
-                if interface.exports(&engine).len() == 1
-                && matches!(interface.get_export(&engine, "write-i32"), Some(ComponentItem::ComponentFunc(ref function))
-                    if matches!(function.params().map(|(_, ty)| ty).collect::<Vec<_>>().as_slice(), [Type::S32])
-                    && function.results().len() == 0));
+            && matches!(item, ComponentItem::ComponentInstance(ref interface) if {
+                let exports = interface.exports(&engine).collect::<Vec<_>>();
+                !exports.is_empty() && exports.iter().all(|(name, item)| match *name {
+                    "write-i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+                        && component_func_matches(item, &[Type::S32], &[]),
+                    "read-scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+                        && component_func_matches(item, &[], &[Type::U32]),
+                    "write-scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+                        && component_func_matches(item, &[Type::U32], &[]),
+                    _ => false,
+                })
+            });
         if !valid {
             return Err(RunError::UnsupportedImport {
                 module: "component".into(),
@@ -65,8 +160,10 @@ pub fn run(
     let is_tag = |value: &[u8]| {
         value == b"root-error-v1"
             || value == b"root-optional-error-v1"
+            || value == b"root-unit-error-v1"
             || value == b"root-option-v1"
-            || value == b"root-nested-option-v1"
+            || nested_option_marker_depth(value).is_some()
+            || derived_error_marker(value).is_some()
     };
     let mut selected_library_marker = false;
     let marker = if outcome_sections.is_empty() {
@@ -106,26 +203,44 @@ pub fn run(
         selected
     };
     let optional_outcome = marker == Some(&b"root-optional-error-v1"[..]);
+    let unit_outcome = marker == Some(&b"root-unit-error-v1"[..]);
+    let derived_error = marker.and_then(derived_error_marker);
     let root_option = marker == Some(&b"root-option-v1"[..])
         && matches!(results.as_slice(), [Type::Option(option)] if scalar(&option.ty()));
-    let root_nested_option = marker == Some(&b"root-nested-option-v1"[..])
-        && matches!(results.as_slice(), [Type::Option(outer)]
-            if matches!(outer.ty(), Type::Option(ref inner) if matches!(inner.ty(), Type::S32)));
+    let root_nested_option_depth = marker.and_then(nested_option_marker_depth);
+    let component_nested_option_depth = match results.as_slice() {
+        [result] => scalar_option_depth(result),
+        _ => None,
+    };
+    let root_nested_option = root_nested_option_depth
+        .is_some_and(|depth| depth >= 2 && component_nested_option_depth == Some(depth));
     let root_outcome = match results.as_slice() {
         [Type::Result(result)] if marker.is_some() && marker != Some(&b"root-option-v1"[..]) => {
-            (if optional_outcome {
+            (if unit_outcome {
+                result.ok().is_none()
+            } else if optional_outcome {
                 matches!(result.ok(), Some(Type::Option(ref option)) if scalar(&option.ty()))
             } else {
                 matches!(result.ok(), Some(ref ty) if scalar(ty))
-            }) && matches!(result.err(), Some(Type::Record(ref record))
-                    if record.fields().map(|f| (f.name, f.ty)).collect::<Vec<_>>() == [("code", Type::U32)])
+            }) && match result.err() {
+                Some(Type::Record(ref record)) if derived_error.is_some() => {
+                    error_record_matches(record, derived_error.unwrap().1)
+                }
+                Some(Type::Record(ref record)) => {
+                    record.fields().map(|f| (f.name, f.ty)).collect::<Vec<_>>()
+                        == [("code", Type::U32)]
+                }
+                _ => false,
+            }
         }
         _ => false,
     };
     if selected_library_marker
-        && (marker == Some(&b"root-nested-option-v1"[..])
+        && (root_nested_option_depth.is_some()
             || !((marker == Some(&b"root-error-v1"[..])
-                || marker == Some(&b"root-optional-error-v1"[..]))
+                || marker == Some(&b"root-optional-error-v1"[..])
+                || marker == Some(&b"root-unit-error-v1"[..])
+                || derived_error.is_some())
                 && root_outcome
                 || marker == Some(&b"root-option-v1"[..]) && root_option))
     {
@@ -138,7 +253,7 @@ pub fn run(
             "component option metadata does not match its result",
         ));
     }
-    if marker == Some(&b"root-nested-option-v1"[..]) && !root_nested_option {
+    if root_nested_option_depth.is_some() && !root_nested_option {
         return Err(entry::invalid(
             "component nested option metadata does not match its result",
         ));
@@ -160,6 +275,7 @@ pub fn run(
                 | Type::U64
                 | Type::Float32
                 | Type::Float64]
+                | [Type::String]
         )
     {
         return Err(RunError::Signature(format!(
@@ -173,16 +289,32 @@ pub fn run(
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
+    let mut console = linker
+        .instance("memobits:console/console")
+        .map_err(|error| RunError::Instantiate(error.to_string()))?;
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
-        linker
-            .instance("memobits:console/console")
-            .and_then(|mut instance| {
-                instance.func_wrap("write-i32", |_, (value,): (i32,)| {
-                    let _ = writeln!(std::io::stdout().lock(), "Host i32: {value}");
-                    Ok(())
-                })
+        console
+            .func_wrap("write-i32", |_, (value,): (i32,)| {
+                let _ = writeln!(std::io::stdout().lock(), "Host i32: {value}");
+                Ok(())
             })
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadScalar) {
+        console
+            .func_wrap("read-scalar", |_, (): ()| {
+                read_console_scalar()
+                    .map(|scalar| (scalar,))
+                    .map_err(|error| wasmtime::Error::msg(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleWriteScalar) {
+        console
+            .func_wrap("write-scalar", |_, (value,): (u32,)| {
+                write_console_scalar(value).map_err(|error| wasmtime::Error::msg(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     let instance = linker.instantiate(&mut store, &component).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
@@ -194,7 +326,13 @@ pub fn run(
     let func = instance
         .get_func(&mut store, export)
         .ok_or_else(|| RunError::MissingExport(export.into()))?;
-    let mut result = vec![Val::Bool(false); results.len()];
+    let mut result = results
+        .iter()
+        .map(|ty| match ty {
+            Type::String => Val::String(String::new()),
+            _ => Val::Bool(false),
+        })
+        .collect::<Vec<_>>();
     func.call(&mut store, &[], &mut result).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
             RunError::FuelExhausted
@@ -223,18 +361,23 @@ pub fn run(
         Some(Val::U64(v)) => RunValue::I64(v as i64),
         Some(Val::Float32(v)) => RunValue::F32(v),
         Some(Val::Float64(v)) => RunValue::F64(v),
+        Some(Val::String(v)) => RunValue::String(v),
         Some(Val::Option(value)) if root_option => {
             RunValue::Option(value.map(|v| component_success(*v)).transpose()?)
         }
-        Some(Val::Option(value)) if root_nested_option => {
-            let nested = match value {
-                None => None,
-                Some(inner) => match *inner {
-                    Val::Option(value) => Some(value.map(|v| component_success(*v)).transpose()?),
-                    _ => return Err(entry::invalid("invalid inner component option")),
-                },
-            };
-            RunValue::NestedOption(nested)
+        Some(value @ Val::Option(_)) if root_nested_option => {
+            let depth = root_nested_option_depth.expect("validated nested option marker");
+            let (some_depth, value) = flatten_component_option(value, depth)?;
+            if depth == 2 {
+                RunValue::NestedOption(match (some_depth, value) {
+                    (0, None) => None,
+                    (1, None) => Some(None),
+                    (2, Some(value)) => Some(Some(value)),
+                    _ => return Err(entry::invalid("invalid two-level component option")),
+                })
+            } else {
+                RunValue::DeepOption { some_depth, value }
+            }
         }
         Some(Val::Result(Ok(Some(value)))) if root_outcome => {
             let outcome = if optional_outcome {
@@ -248,19 +391,51 @@ pub fn run(
             };
             RunValue::Outcome(outcome)
         }
+        Some(Val::Result(Ok(None))) if root_outcome && unit_outcome => {
+            RunValue::Outcome(EntryOutcome::Ok(EntrySuccess::Unit))
+        }
         Some(Val::Result(Err(Some(value)))) if root_outcome => {
             let Val::Record(fields) = *value else {
                 return Err(entry::invalid("invalid component Error payload"));
             };
-            let [(name, Val::U32(code))] = fields.as_slice() else {
-                return Err(entry::invalid("invalid component Error fields"));
+            let (type_name, expected_fields) = derived_error.unwrap_or(("Error", ""));
+            let descriptions = if expected_fields.is_empty() {
+                vec![memobits_entry_abi::ErrorField {
+                    name: "code",
+                    scalar: memobits_entry_abi::Scalar::U32,
+                    source_offset: 4,
+                    canonical_offset: 0,
+                }]
+            } else {
+                memobits_entry_abi::parse_error_fields(expected_fields)
+                    .ok_or_else(|| entry::invalid("invalid component Error field metadata"))?
             };
-            if name != "code" {
-                return Err(entry::invalid("invalid component Error field name"));
+            if fields.len() != descriptions.len() {
+                return Err(entry::invalid("invalid component Error fields"));
+            }
+            let mut code = None;
+            let mut returned_fields = Vec::with_capacity(descriptions.len().saturating_sub(1));
+            for ((name, value), description) in fields.iter().zip(descriptions) {
+                if name != description.name {
+                    return Err(entry::invalid("invalid component Error field name"));
+                }
+                let value = component_success(value.clone())?;
+                if description.name == "code" {
+                    let EntrySuccess::U32(value) = value else {
+                        return Err(entry::invalid("invalid component Error code field"));
+                    };
+                    code = Some(value);
+                } else {
+                    returned_fields.push(ReturnedErrorField {
+                        name: description.name.to_owned(),
+                        value,
+                    });
+                }
             }
             RunValue::Outcome(EntryOutcome::Err(ReturnedError {
-                type_name: "Error".into(),
-                code: *code,
+                type_name: type_name.to_owned(),
+                code: code.ok_or_else(|| entry::invalid("missing component Error code"))?,
+                fields: returned_fields,
             }))
         }
         _ if root_outcome || root_option || root_nested_option => {
@@ -268,6 +443,17 @@ pub fn run(
         }
         _ => unreachable!("validated scalar component result"),
     })
+}
+
+fn component_func_matches(item: &ComponentItem, params: &[Type], results: &[Type]) -> bool {
+    let ComponentItem::ComponentFunc(function) = item else {
+        return false;
+    };
+    function
+        .params()
+        .map(|(_, ty)| ty)
+        .eq(params.iter().cloned())
+        && function.results().eq(results.iter().cloned())
 }
 
 fn component_success(value: Val) -> Result<EntrySuccess, RunError> {

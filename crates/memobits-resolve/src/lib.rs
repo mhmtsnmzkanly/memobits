@@ -1,12 +1,13 @@
-//! Target-rooted local module loading and import visibility validation.
-//! Includes lexical expression-name checking; type checking is a later pass.
+//! Target-rooted module loading and import visibility validation.
+//! Includes alias-aware source package loading and lexical expression-name
+//! checking; type checking is a later pass.
 mod consts;
 mod names;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
-use memobits_project::Project;
+use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
-    templates, AssociatedTypeBinding, InterfaceMethod, ItemKind, Module, Type, TypeArgument,
-    TypeDefinition,
+    templates, AssociatedTypeBinding, GenericParameterKind, InterfaceMethod, ItemKind, Module,
+    Type, TypeArgument, TypeDefinition,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -25,12 +26,26 @@ pub struct SourceModule {
 }
 pub struct Resolution {
     pub package: String,
+    /// Canonical package identity for each loaded source module.
+    pub module_packages: BTreeMap<String, String>,
+    /// Dependency alias namespace removed when assigning canonical module paths.
+    pub module_namespaces: BTreeMap<String, String>,
+    /// Fully-qualified package-local prelude mappings for each module.
+    pub module_preludes: BTreeMap<String, BTreeMap<String, String>>,
+    /// Selected binary function targets mapped to their Wasm import module and
+    /// export name.
+    pub binary_imports: BTreeMap<String, BinaryFunctionImport>,
     pub modules: BTreeMap<String, SourceModule>,
     pub diagnostics: Vec<Diagnostic>,
     /// Non-failing warnings from every parsed module (never abort a command).
     pub warnings: Vec<Diagnostic>,
     /// Explicit direct module imports, kept separate from symbol imports and preludes.
     pub module_imports: BTreeMap<String, BTreeSet<String>>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinaryFunctionImport {
+    pub module: String,
+    pub name: String,
 }
 /// One extension declaration visible to a module under IFACE-04.
 #[derive(Clone, Debug)]
@@ -56,6 +71,13 @@ pub struct InherentExtensionCandidate {
     pub methods: Vec<InterfaceMethod>,
 }
 impl Resolution {
+    pub fn package_for_module(&self, module: &str) -> &str {
+        self.module_packages
+            .get(module)
+            .map(String::as_str)
+            .unwrap_or(&self.package)
+    }
+
     /// Return extension declarations from every loaded module. Callers still
     /// need to apply direct-edge and visibility rules.
     pub fn all_extension_candidates(&self) -> Vec<ExtensionCandidate> {
@@ -71,7 +93,11 @@ impl Resolution {
                 } = &item.kind
                 {
                     candidates.push(ExtensionCandidate {
-                        package: self.package.clone(),
+                        package: self
+                            .module_packages
+                            .get(declaring_module)
+                            .cloned()
+                            .unwrap_or_else(|| self.package.clone()),
                         module: declaring_module.clone(),
                         public: *public,
                         span: item.span,
@@ -117,7 +143,11 @@ impl Resolution {
                         return None;
                     };
                     Some(InherentExtensionCandidate {
-                        package: self.package.clone(),
+                        package: self
+                            .module_packages
+                            .get(module)
+                            .cloned()
+                            .unwrap_or_else(|| self.package.clone()),
                         module: module.clone(),
                         public: *public,
                         span: item.span,
@@ -191,6 +221,55 @@ fn split(path: &str, project: &Project) -> Option<(String, String)> {
     }
     let (module, name) = path.rsplit_once("::")?;
     Some((module.into(), name.into()))
+}
+
+fn expand_package_path(
+    module: &str,
+    path: &[String],
+    packages: &PackageCompilation,
+) -> Vec<String> {
+    let joined = path.join("::");
+    if joined == "core::ops"
+        || joined.starts_with("core::ops::")
+        || joined == "alloc"
+        || joined.starts_with("alloc::")
+        || joined.starts_with("self::")
+    {
+        return path.to_vec();
+    }
+    let namespace = packages
+        .namespace_for_module
+        .get(module)
+        .map(String::as_str)
+        .unwrap_or("");
+    let candidate = if namespace.is_empty() {
+        joined.clone()
+    } else {
+        format!("{namespace}::{joined}")
+    };
+    if let Some((export, target)) = packages
+        .exports
+        .iter()
+        .filter(|(export, _)| {
+            candidate == export.as_str() || candidate.starts_with(&format!("{export}::"))
+        })
+        .max_by_key(|(export, _)| export.len())
+    {
+        let suffix = candidate.strip_prefix(export).unwrap_or_default();
+        return format!("{target}{suffix}")
+            .split("::")
+            .map(str::to_owned)
+            .collect();
+    }
+    let should_prefix = !namespace.is_empty() && !joined.starts_with(&format!("{namespace}::"));
+    if should_prefix {
+        format!("{namespace}::{joined}")
+            .split("::")
+            .map(str::to_owned)
+            .collect()
+    } else {
+        path.to_vec()
+    }
 }
 const CORE_OPS_SOURCE: &str = "pub interface Add { type Rhs; type Output; fn add(self, rhs: Rhs) -> Output; }\npub interface Sub { type Rhs; type Output; fn sub(self, rhs: Rhs) -> Output; }\npub interface Mul { type Rhs; type Output; fn mul(self, rhs: Rhs) -> Output; }\npub interface Div { type Rhs; type Output; fn div(self, rhs: Rhs) -> Output; }\npub interface Rem { type Rhs; type Output; fn rem(self, rhs: Rhs) -> Output; }\npub interface BitAnd { type Rhs; type Output; fn bitand(self, rhs: Rhs) -> Output; }\npub interface BitOr { type Rhs; type Output; fn bitor(self, rhs: Rhs) -> Output; }\npub interface BitXor { type Rhs; type Output; fn bitxor(self, rhs: Rhs) -> Output; }\npub interface Shl { type Rhs; type Output; fn shl(self, rhs: Rhs) -> Output; }\npub interface Shr { type Rhs; type Output; fn shr(self, rhs: Rhs) -> Output; }\npub interface Neg { type Output; fn neg(self) -> Output; }\npub interface PartialEq { type Rhs; fn eq(borrow self, rhs: Rhs) -> bool; }\npub interface PartialOrd { type Rhs; fn lt(borrow self, rhs: Rhs) -> bool; fn le(borrow self, rhs: Rhs) -> bool; fn gt(borrow self, rhs: Rhs) -> bool; fn ge(borrow self, rhs: Rhs) -> bool; }\npub interface AddAssign { type Rhs; fn add_assign(share self, rhs: Rhs); }\npub interface SubAssign { type Rhs; fn sub_assign(share self, rhs: Rhs); }\npub interface MulAssign { type Rhs; fn mul_assign(share self, rhs: Rhs); }\npub interface DivAssign { type Rhs; fn div_assign(share self, rhs: Rhs); }\npub interface RemAssign { type Rhs; fn rem_assign(share self, rhs: Rhs); }\npub interface BitAndAssign { type Rhs; fn bitand_assign(share self, rhs: Rhs); }\npub interface BitOrAssign { type Rhs; fn bitor_assign(share self, rhs: Rhs); }\npub interface BitXorAssign { type Rhs; fn bitxor_assign(share self, rhs: Rhs); }\npub interface ShlAssign { type Rhs; fn shl_assign(share self, rhs: Rhs); }\npub interface ShrAssign { type Rhs; fn shr_assign(share self, rhs: Rhs); }";
 fn is_core_module(name: &str) -> bool {
@@ -286,11 +365,66 @@ pub fn fold_standalone_constants(module: &mut Module) -> Vec<Diagnostic> {
     consts::fold(&mut modules, &|_| None, &BTreeSet::new())
 }
 
-/// Resolve explicit imports from a target's modules. Binary/source dependency
-/// loading are not implemented by this pass yet.
+/// Resolve explicit imports from one package's modules.
 pub fn resolve(project: &Project, target: Target) -> Resolution {
+    resolve_with_packages(project, target, None, &BTreeMap::new())
+}
+
+/// Resolve a package graph using its alias-qualified source compilation view.
+pub fn resolve_packages(compilation: &PackageCompilation, target: Target) -> Resolution {
+    resolve_packages_with_source_overrides(compilation, target, &BTreeMap::new())
+}
+
+/// Resolve a package compilation using in-memory text for matching canonical
+/// source paths. Editor clients can analyze unsaved buffers without mutating
+/// workspace files.
+pub fn resolve_packages_with_source_overrides(
+    compilation: &PackageCompilation,
+    target: Target,
+    source_overrides: &BTreeMap<std::path::PathBuf, String>,
+) -> Resolution {
+    resolve_with_packages(
+        &compilation.project,
+        target,
+        Some(compilation),
+        source_overrides,
+    )
+}
+
+fn resolve_with_packages(
+    project: &Project,
+    target: Target,
+    packages: Option<&PackageCompilation>,
+    source_overrides: &BTreeMap<std::path::PathBuf, String>,
+) -> Resolution {
     let mut result = Resolution {
         package: project.manifest.package.name.clone(),
+        module_packages: packages
+            .map(|packages| packages.package_for_module.clone())
+            .unwrap_or_default(),
+        module_namespaces: packages
+            .map(|packages| packages.namespace_for_module.clone())
+            .unwrap_or_default(),
+        module_preludes: packages
+            .map(|packages| packages.preludes.clone())
+            .unwrap_or_default(),
+        binary_imports: packages
+            .map(|packages| {
+                packages
+                    .binary_exports
+                    .iter()
+                    .map(|export| {
+                        (
+                            export.path.clone(),
+                            BinaryFunctionImport {
+                                module: export.wasm_module.clone(),
+                                name: export.export_alias.clone(),
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         modules: BTreeMap::new(),
         diagnostics: vec![],
         warnings: vec![],
@@ -375,7 +509,10 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
     let mut imports = BTreeMap::new();
     while let Some(reference) = pending.pop() {
         let module = if reference.module_only {
-            if is_project_module(project, &reference.path) {
+            if is_project_module(project, &reference.path)
+                || packages
+                    .is_some_and(|packages| packages.package_namespaces.contains(&reference.path))
+            {
                 Some(reference.path.clone())
             } else {
                 None
@@ -401,30 +538,49 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
         }
         if reference.module_only {
             if let Some(from) = &reference.from {
-                result
-                    .module_imports
-                    .entry(from.clone())
-                    .or_default()
-                    .insert(module.clone());
+                let imports = result.module_imports.entry(from.clone()).or_default();
+                if packages.is_some_and(|packages| packages.package_namespaces.contains(&module)) {
+                    let prefix = format!("{module}::");
+                    imports.extend(
+                        project
+                            .modules
+                            .iter()
+                            .filter(|candidate| candidate.name.starts_with(&prefix))
+                            .map(|candidate| candidate.name.clone()),
+                    );
+                } else {
+                    imports.insert(module.clone());
+                }
             }
         } else {
             references.push(reference);
+        }
+        if packages.is_some_and(|packages| packages.package_namespaces.contains(&module)) {
+            continue;
         }
         if !visited.insert(module.clone()) {
             continue;
         }
         let text = if let Some(source) = virtual_source(&module) {
             source.to_owned()
+        } else if let Some(source) =
+            packages.and_then(|packages| packages.binary_module_sources.get(&module))
+        {
+            source.clone()
         } else if let Some(candidate) = project.modules.iter().find(|m| m.name == module) {
-            match std::fs::read_to_string(&candidate.path) {
-                Ok(text) => text,
-                Err(e) => {
-                    result.diagnostics.push(error(
-                        4,
-                        format!("{}: {e}", candidate.path.display()),
-                        None,
-                    ));
-                    continue;
+            if let Some(text) = source_overrides.get(&candidate.path) {
+                text.clone()
+            } else {
+                match std::fs::read_to_string(&candidate.path) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        result.diagnostics.push(error(
+                            4,
+                            format!("{}: {e}", candidate.path.display()),
+                            None,
+                        ));
+                        continue;
+                    }
                 }
             }
         } else {
@@ -457,11 +613,18 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
                 | ItemKind::Const { name, .. } => Some(name.clone()),
                 ItemKind::Extension { .. } | ItemKind::InherentExtension { .. } => None,
                 ItemKind::Use { path, alias, .. } => {
-                    let module_only = path.join("::") == "core::ops"
-                        || (path.len() == 1 && is_project_module(project, &path[0]));
+                    let expanded = packages
+                        .map(|packages| expand_package_path(&module, path, packages))
+                        .unwrap_or_else(|| path.clone())
+                        .join("::");
+                    let module_only = expanded == "core::ops"
+                        || is_project_module(project, &expanded)
+                        || packages.is_some_and(|packages| {
+                            packages.package_namespaces.contains(&expanded)
+                        });
                     pending.push(Reference {
                         from: Some(module.clone()),
-                        path: path.join("::"),
+                        path: expanded,
                         span: Some(item.span),
                         public: true,
                         requires_type: false,
@@ -483,7 +646,10 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
                 }
             }
         }
-        for (alias, path) in &project.manifest.prelude {
+        let module_prelude = packages
+            .and_then(|packages| packages.preludes.get(&module))
+            .unwrap_or(&project.manifest.prelude);
+        for (alias, path) in module_prelude {
             if !names.insert(alias.clone()) {
                 result.diagnostics.push(error(
                     5,
@@ -516,14 +682,21 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
                 _ => None,
             })
             .collect();
-        let mut type_imports = project.manifest.prelude.clone();
+        let mut type_imports = module_prelude.clone();
         for item in &parsed.module.items {
             if let ItemKind::Use { path, alias, .. } = &item.kind {
-                if path.len() == 1 && is_project_module(project, &path[0]) {
+                let expanded = packages
+                    .map(|packages| expand_package_path(&module, path, packages))
+                    .unwrap_or_else(|| path.clone())
+                    .join("::");
+                if is_project_module(project, &expanded)
+                    || packages
+                        .is_some_and(|packages| packages.package_namespaces.contains(&expanded))
+                {
                     continue;
                 }
                 if let Some(name) = alias.as_ref().or(path.last()) {
-                    type_imports.insert(name.clone(), path.join("::"));
+                    type_imports.insert(name.clone(), expanded);
                 }
             }
         }
@@ -637,11 +810,16 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
                 }
             }
         }
+        if let Some(packages) = packages {
+            for item in &mut parsed.module.items {
+                if let ItemKind::Use { path, .. } = &mut item.kind {
+                    *path = expand_package_path(&module, path, packages);
+                }
+            }
+        }
         let (diagnostics, qualified) = names::check(
             &parsed.module,
-            project
-                .manifest
-                .prelude
+            module_prelude
                 .iter()
                 .map(|(alias, path)| (alias.clone(), path.clone())),
             is_core_module(&module),
@@ -649,6 +827,14 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
         );
         result.diagnostics.extend(diagnostics);
         for (path, span, requires) in qualified {
+            let path = packages.map_or(path.clone(), |packages| {
+                expand_package_path(
+                    &module,
+                    &path.split("::").map(str::to_owned).collect::<Vec<_>>(),
+                    packages,
+                )
+                .join("::")
+            });
             pending.push(Reference {
                 from: Some(module.clone()),
                 path,
@@ -771,7 +957,15 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
         }
     }
     {
-        let prelude: BTreeSet<String> = project.manifest.prelude.keys().cloned().collect();
+        let prelude: BTreeSet<String> = packages
+            .map(|packages| {
+                packages
+                    .preludes
+                    .values()
+                    .flat_map(|prelude| prelude.keys().cloned())
+                    .collect()
+            })
+            .unwrap_or_else(|| project.manifest.prelude.keys().cloned().collect());
         let mut modules: Vec<(String, &mut Module)> = result
             .modules
             .iter_mut()
@@ -781,11 +975,15 @@ pub fn resolve(project: &Project, target: Target) -> Resolution {
         result.diagnostics.extend(diagnostics);
     }
     result.modules.remove(templates::ALLOC_MODULE);
-    check_extension_conformance(project, &mut result);
+    check_extension_conformance(project, &mut result, packages);
     result
 }
 
-fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
+fn check_extension_conformance(
+    project: &Project,
+    resolution: &mut Resolution,
+    packages: Option<&PackageCompilation>,
+) {
     for (module, source) in &resolution.modules {
         let imports = source
             .syntax
@@ -807,9 +1005,9 @@ fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
                 _ => None,
             })
             .chain(
-                project
-                    .manifest
-                    .prelude
+                packages
+                    .and_then(|packages| packages.preludes.get(module))
+                    .unwrap_or(&project.manifest.prelude)
                     .iter()
                     .map(|(alias, path)| (alias.clone(), path.clone())),
             )
@@ -968,19 +1166,29 @@ fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
                     )),
                     Some(actual)
                         if actual.receiver != required.receiver
+                            || !generic_method_parameters_match(
+                                project,
+                                resolution,
+                                module,
+                                &imports,
+                                actual,
+                                &interface_module,
+                                &interface_imports,
+                                required,
+                            )
                             || actual.parameters.len() != required.parameters.len()
                             || actual.parameters.iter().zip(&required.parameters).any(
                                 |(left, right)| {
                                     left.access != right.access
                                         || left.mutable != right.mutable
-                                        || canonical_type(
-                                            project, resolution, module, &imports, &left.ty,
+                                        || canonical_method_type(
+                                            project, resolution, module, &imports, &left.ty, actual,
                                         ) != canonical_interface_type(
                                             project,
                                             resolution,
                                             &interface_module,
                                             &interface_imports,
-                                            &right.ty,
+                                            &normalize_method_type(&right.ty, required),
                                             target,
                                             module,
                                             &imports,
@@ -993,18 +1201,19 @@ fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
                                 .as_ref()
                                 .zip(required.result.as_ref())
                                 .is_some_and(|(left, right)| {
-                                    canonical_type(project, resolution, module, &imports, left)
-                                        != canonical_interface_type(
-                                            project,
-                                            resolution,
-                                            &interface_module,
-                                            &interface_imports,
-                                            right,
-                                            target,
-                                            module,
-                                            &imports,
-                                            &associated_map,
-                                        )
+                                    canonical_method_type(
+                                        project, resolution, module, &imports, left, actual,
+                                    ) != canonical_interface_type(
+                                        project,
+                                        resolution,
+                                        &interface_module,
+                                        &interface_imports,
+                                        &normalize_method_type(right, required),
+                                        target,
+                                        module,
+                                        &imports,
+                                        &associated_map,
+                                    )
                                 })
                             || actual.result.is_some() != required.result.is_some() =>
                     {
@@ -1084,6 +1293,179 @@ fn canonical_interface_type(
     }
 }
 
+fn method_generic_maps(
+    method: &InterfaceMethod,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let mut types = BTreeMap::new();
+    let mut consts = BTreeMap::new();
+    for (index, parameter) in method.generic_parameters.iter().enumerate() {
+        match &parameter.kind {
+            GenericParameterKind::Type => {
+                let marker = format!("\0method-type-{index}");
+                types.insert(parameter.name.clone(), marker.clone());
+            }
+            GenericParameterKind::Const(_) => {
+                let marker = format!("\0method-const-{index}");
+                consts.insert(parameter.name.clone(), marker.clone());
+            }
+        }
+    }
+    (types, consts)
+}
+
+fn normalize_method_type(ty: &Type, method: &InterfaceMethod) -> Type {
+    let (types, consts) = method_generic_maps(method);
+    let mut normalized = ty.clone();
+    normalize_method_type_in_place(&mut normalized, &types, &consts);
+    normalized
+}
+
+fn normalize_method_type_in_place(
+    ty: &mut Type,
+    types: &BTreeMap<String, String>,
+    consts: &BTreeMap<String, String>,
+) {
+    if ty.path.len() == 1 {
+        if let Some(marker) = types.get(&ty.path[0]) {
+            ty.path[0] = marker.clone();
+        }
+    }
+    for argument in &mut ty.arguments {
+        match argument {
+            TypeArgument::Type(inner) => normalize_method_type_in_place(inner, types, consts),
+            TypeArgument::TupleField { ty, .. } => {
+                normalize_method_type_in_place(ty, types, consts)
+            }
+            TypeArgument::Reference { referent, .. } => {
+                normalize_method_type_in_place(referent, types, consts)
+            }
+            TypeArgument::Const(name) => {
+                if let Some(marker) = consts.get(name) {
+                    *name = marker.clone();
+                }
+            }
+            TypeArgument::Integer(_) => {}
+        }
+    }
+}
+
+fn canonical_method_type(
+    project: &Project,
+    resolution: &Resolution,
+    module: &str,
+    imports: &BTreeMap<String, String>,
+    ty: &Type,
+    method: &InterfaceMethod,
+) -> String {
+    let normalized = normalize_method_type(ty, method);
+    canonical_type(project, resolution, module, imports, &normalized)
+}
+
+fn generic_method_parameters_match(
+    project: &Project,
+    resolution: &Resolution,
+    actual_module: &str,
+    actual_imports: &BTreeMap<String, String>,
+    actual: &InterfaceMethod,
+    required_module: &str,
+    required_imports: &BTreeMap<String, String>,
+    required: &InterfaceMethod,
+) -> bool {
+    if actual.generic_parameters.len() != required.generic_parameters.len() {
+        return false;
+    }
+    for (actual_parameter, required_parameter) in actual
+        .generic_parameters
+        .iter()
+        .zip(&required.generic_parameters)
+    {
+        match (&actual_parameter.kind, &required_parameter.kind) {
+            (GenericParameterKind::Type, GenericParameterKind::Type) => {}
+            (GenericParameterKind::Const(actual_ty), GenericParameterKind::Const(required_ty)) => {
+                if canonical_method_type(
+                    project,
+                    resolution,
+                    actual_module,
+                    actual_imports,
+                    actual_ty,
+                    actual,
+                ) != canonical_method_type(
+                    project,
+                    resolution,
+                    required_module,
+                    required_imports,
+                    required_ty,
+                    required,
+                ) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    let mut actual_bounds = actual
+        .bounds
+        .iter()
+        .map(|bound| {
+            let (root, suffix) = bound
+                .parameter
+                .split_once("::")
+                .unwrap_or((&bound.parameter, ""));
+            let index = actual
+                .generic_parameters
+                .iter()
+                .position(|parameter| parameter.name == root);
+            let parameter = index.map_or_else(
+                || bound.parameter.clone(),
+                |index| format!("#{index}{suffix}"),
+            );
+            (
+                parameter,
+                canonical_method_type(
+                    project,
+                    resolution,
+                    actual_module,
+                    actual_imports,
+                    &bound.interface,
+                    actual,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut required_bounds = required
+        .bounds
+        .iter()
+        .map(|bound| {
+            let (root, suffix) = bound
+                .parameter
+                .split_once("::")
+                .unwrap_or((&bound.parameter, ""));
+            let index = required
+                .generic_parameters
+                .iter()
+                .position(|parameter| parameter.name == root);
+            let parameter = index.map_or_else(
+                || bound.parameter.clone(),
+                |index| format!("#{index}{suffix}"),
+            );
+            (
+                parameter,
+                canonical_method_type(
+                    project,
+                    resolution,
+                    required_module,
+                    required_imports,
+                    &bound.interface,
+                    required,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    actual_bounds.sort();
+    required_bounds.sort();
+    actual_bounds == required_bounds
+}
+
 fn canonical_type_inner(
     project: &Project,
     resolution: &Resolution,
@@ -1095,6 +1477,9 @@ fn canonical_type_inner(
 ) -> String {
     if ty.path.is_empty() {
         return "<invalid-type>".into();
+    }
+    if ty.path.len() == 1 && ty.path[0].starts_with("\0method-type-") {
+        return ty.path[0].clone();
     }
     if ty.path.as_slice() == ["\0tuple"] {
         let elements = ty

@@ -32,6 +32,7 @@ fn function() -> Function {
         signature: Signature {
             parameters: vec![],
             result: Box::new(i32_ty()),
+            borrowed_result_source: None,
         },
         parameter_locals: vec![],
         locals: vec![],
@@ -95,6 +96,62 @@ fn accepts_well_formed_function_and_join() {
         .validate(),
         Ok(())
     );
+}
+
+#[test]
+fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_bytes() {
+    for format in [
+        InterpolationFormat {
+            width: 0,
+            fill: b' ',
+            alignment: InterpolationAlignment::Right,
+            radix: InterpolationRadix::Decimal,
+        },
+        InterpolationFormat {
+            width: 1025,
+            fill: b' ',
+            alignment: InterpolationAlignment::Left,
+            radix: InterpolationRadix::Decimal,
+        },
+        InterpolationFormat {
+            width: 3,
+            fill: b'_',
+            alignment: InterpolationAlignment::Center,
+            radix: InterpolationRadix::Decimal,
+        },
+    ] {
+        let mut f = function();
+        f.locals.push(Local {
+            name: "formatted".into(),
+            ty: Type::String,
+            mutable: false,
+            kind: LocalKind::Ordinary,
+            span: span(),
+        });
+        f.blocks[0].instructions.push(Instruction {
+            span: Some(span()),
+            output: None,
+            kind: InstructionKind::InitInterpolatedString {
+                target: LocalId(0),
+                parts: vec![InterpolationPart::FormattedValue(
+                    operand(Source::Value(ValueId(0)), UseMode::Read),
+                    format,
+                )],
+            },
+        });
+        let errors = Program {
+            functions: vec![f],
+            ..Program::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("invalid interpolation width format")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -396,9 +453,11 @@ fn reference_types_reject_owned_access_and_reference_results() {
     assert!(errors
         .iter()
         .any(|error| error.message.contains("reference cannot use Owned access")));
-    assert!(errors.iter().any(|error| error
-        .message
-        .contains("function result type cannot be a reference")));
+    assert!(errors.iter().any(|error| {
+        error
+            .message
+            .contains("function result type cannot be a reference")
+    }));
 }
 
 #[test]
@@ -466,9 +525,11 @@ fn calls_require_reference_arguments_for_borrow_and_share_parameters() {
     }
     .validate()
     .unwrap_err();
-    assert!(errors.iter().any(|error| error
-        .message
-        .contains("call argument type or reference access")));
+    assert!(errors.iter().any(|error| {
+        error
+            .message
+            .contains("call argument type or reference access")
+    }));
 }
 
 #[test]
@@ -1184,6 +1245,7 @@ fn struct_def(name: &str, fields: Vec<(&str, Type)>) -> TypeDef {
                 .into_iter()
                 .map(|(name, ty)| FieldDef {
                     name: name.into(),
+                    public: false,
                     ty,
                 })
                 .collect(),
