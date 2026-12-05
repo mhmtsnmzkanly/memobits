@@ -310,6 +310,7 @@ fn lower_format(format: SyntaxFormat) -> IrFormat {
             SyntaxRadix::HexLower => IrRadix::HexLower,
             SyntaxRadix::HexUpper => IrRadix::HexUpper,
         },
+        prefix: format.prefix,
         precision: format.precision,
     }
 }

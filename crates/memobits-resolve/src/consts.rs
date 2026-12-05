@@ -1431,10 +1431,10 @@ impl Rewriter<'_, '_> {
                     {
                         value.and_then(|value| match &value.kind {
                             ExprKind::Path(path) => match self.lookup_path(path) {
-                                Lookup::Value((_, CVal::Int(v))) => Some(format_integer(
-                                    v,
-                                    format.expect("non-decimal format exists").radix,
-                                )),
+                                Lookup::Value((_, CVal::Int(v))) => {
+                                    let format = format.expect("non-decimal format exists");
+                                    Some(format_integer(v, format.radix, format.prefix))
+                                }
                                 _ => None,
                             },
                             _ => None,
@@ -1647,7 +1647,7 @@ fn pad_interpolation(text: &str, format: InterpolationFormat) -> String {
     result
 }
 
-fn format_integer(value: i128, radix: InterpolationRadix) -> String {
+fn format_integer(value: i128, radix: InterpolationRadix, with_prefix: bool) -> String {
     let (base, negative) = match radix {
         InterpolationRadix::Decimal => return value.to_string(),
         InterpolationRadix::Binary => (2, value < 0),
@@ -1661,11 +1661,17 @@ fn format_integer(value: i128, radix: InterpolationRadix) -> String {
         _ if radix == InterpolationRadix::HexUpper => format!("{:X}", value.unsigned_abs()),
         _ => format!("{:x}", value.unsigned_abs()),
     };
-    if negative {
-        format!("-{digits}")
+    let prefix = if with_prefix {
+        match radix {
+            InterpolationRadix::Binary => "0b",
+            InterpolationRadix::Octal => "0o",
+            InterpolationRadix::HexLower | InterpolationRadix::HexUpper => "0x",
+            InterpolationRadix::Decimal => "",
+        }
     } else {
-        digits
-    }
+        ""
+    };
+    format!("{}{prefix}{digits}", if negative { "-" } else { "" })
 }
 
 fn format_float(value: impl std::fmt::Display, format: Option<InterpolationFormat>) -> String {

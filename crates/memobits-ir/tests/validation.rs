@@ -106,6 +106,7 @@ fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_byte
             fill: b' ',
             alignment: InterpolationAlignment::Right,
             radix: InterpolationRadix::Decimal,
+            prefix: false,
             precision: None,
         },
         InterpolationFormat {
@@ -113,6 +114,7 @@ fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_byte
             fill: b' ',
             alignment: InterpolationAlignment::Left,
             radix: InterpolationRadix::Decimal,
+            prefix: false,
             precision: None,
         },
         InterpolationFormat {
@@ -120,6 +122,7 @@ fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_byte
             fill: b'_',
             alignment: InterpolationAlignment::Center,
             radix: InterpolationRadix::Decimal,
+            prefix: false,
             precision: None,
         },
         InterpolationFormat {
@@ -127,6 +130,15 @@ fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_byte
             fill: b' ',
             alignment: InterpolationAlignment::Right,
             radix: InterpolationRadix::Decimal,
+            prefix: true,
+            precision: None,
+        },
+        InterpolationFormat {
+            width: 3,
+            fill: b' ',
+            alignment: InterpolationAlignment::Right,
+            radix: InterpolationRadix::Decimal,
+            prefix: false,
             precision: Some(1025),
         },
     ] {

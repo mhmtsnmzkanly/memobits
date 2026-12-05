@@ -356,6 +356,7 @@ pub struct InterpolationFormat {
     pub fill: u8,
     pub alignment: InterpolationAlignment,
     pub radix: InterpolationRadix,
+    pub prefix: bool,
     pub precision: Option<u16>,
 }
 
@@ -761,7 +762,7 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
                     .map_err(|()| InterpolationError {
                         start: offset,
                         end: close + 1,
-                        message: "format specifier accepts alignment and width, `.PRECISION` from 0 to 1024, and integer radix `b`, `o`, `x`, or `X`",
+                        message: "format specifier accepts alignment and width, `.PRECISION` from 0 to 1024, integer radix `b`, `o`, `x`, or `X`, and `#` radix prefixes",
                     })?;
                 if !text.is_empty() {
                     parts.push(RawPart::Text(std::mem::take(&mut text)));
@@ -811,6 +812,13 @@ fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()
         Some(b'>') => (Right, &specifier[1..]),
         _ => (Right, specifier),
     };
+    let (prefix, rest) = match rest.strip_prefix('#') {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    if prefix && radix == InterpolationRadix::Decimal {
+        return Err(());
+    }
     let (width_text, precision) = match rest.split_once('.') {
         Some((width, precision))
             if !precision.is_empty()
@@ -848,6 +856,7 @@ fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()
         fill,
         alignment,
         radix,
+        prefix,
         precision,
     })
 }

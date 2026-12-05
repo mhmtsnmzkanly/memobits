@@ -31,15 +31,16 @@ fn byte_arg(offset: u64) -> MemArg {
     }
 }
 
-/// `(value: i64, signed: i32, radix: i32) -> i32`: the number of bytes of the
+/// `(value: i64, signed: i32, radix: i32, prefix: i32) -> i32`: the number of bytes of the
 /// text of `value`, read as an `i64` when `signed` and as a `u64` otherwise.
 pub(super) fn int_len() -> WasmFunction {
     const VALUE: u32 = 0;
     const SIGNED: u32 = 1;
     const RADIX: u32 = 2;
-    const MAGNITUDE: u32 = 3;
-    const LEN: u32 = 4;
-    let mut body = WasmFunction::new([(1, ValType::I64), (2, ValType::I32)]);
+    const PREFIX: u32 = 3;
+    const MAGNITUDE: u32 = 4;
+    const LEN: u32 = 5;
+    let mut body = WasmFunction::new([(1, ValType::I64), (1, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
         .local_set(MAGNITUDE)
@@ -71,12 +72,19 @@ pub(super) fn int_len() -> WasmFunction {
         .i64_ne()
         .br_if(0)
         .end()
+        .local_get(PREFIX)
+        .if_(BlockType::Empty)
+        .local_get(LEN)
+        .i32_const(2)
+        .i32_add()
+        .local_set(LEN)
+        .end()
         .local_get(LEN)
         .end();
     body
 }
 
-/// `(destination: i32, value: i64, signed: i32, radix: i32, uppercase: i32) -> i32`: write the
+/// `(destination: i32, value: i64, signed: i32, radix: i32, uppercase: i32, prefix: i32) -> i32`: write the
 /// text at `destination` and return its length (the same as `int_len`).
 pub(super) fn int_write() -> WasmFunction {
     const DESTINATION: u32 = 0;
@@ -84,12 +92,13 @@ pub(super) fn int_write() -> WasmFunction {
     const SIGNED: u32 = 2;
     const RADIX: u32 = 3;
     const UPPERCASE: u32 = 4;
-    const MAGNITUDE: u32 = 5;
-    const COUNTER: u32 = 6;
-    const LEN: u32 = 7;
-    const POSITION: u32 = 8;
-    const NEGATIVE: u32 = 9;
-    const DIGIT: u32 = 10;
+    const PREFIX: u32 = 5;
+    const MAGNITUDE: u32 = 6;
+    const COUNTER: u32 = 7;
+    const LEN: u32 = 8;
+    const POSITION: u32 = 9;
+    const NEGATIVE: u32 = 10;
+    const DIGIT: u32 = 11;
     let mut body = WasmFunction::new([(2, ValType::I64), (4, ValType::I32)]);
     body.instructions()
         .local_get(VALUE)
@@ -127,6 +136,13 @@ pub(super) fn int_write() -> WasmFunction {
         .local_get(NEGATIVE)
         .i32_add()
         .local_set(LEN)
+        .local_get(PREFIX)
+        .if_(BlockType::Empty)
+        .local_get(LEN)
+        .i32_const(2)
+        .i32_add()
+        .local_set(LEN)
+        .end()
         // Write the digits from the end.
         .local_get(DESTINATION)
         .local_get(LEN)
@@ -175,6 +191,35 @@ pub(super) fn int_write() -> WasmFunction {
         .if_(BlockType::Empty)
         .local_get(DESTINATION)
         .i32_const(ASCII_MINUS)
+        .i32_store8(byte_arg(0))
+        .end()
+        .local_get(PREFIX)
+        .if_(BlockType::Empty)
+        .local_get(DESTINATION)
+        .local_get(NEGATIVE)
+        .i32_add()
+        .i32_const(b'0' as i32)
+        .i32_store8(byte_arg(0))
+        .local_get(DESTINATION)
+        .local_get(NEGATIVE)
+        .i32_add()
+        .i32_const(1)
+        .i32_add()
+        .local_get(RADIX)
+        .i32_const(2)
+        .i32_eq()
+        .if_(BlockType::Result(ValType::I32))
+        .i32_const(b'b' as i32)
+        .else_()
+        .local_get(RADIX)
+        .i32_const(8)
+        .i32_eq()
+        .if_(BlockType::Result(ValType::I32))
+        .i32_const(b'o' as i32)
+        .else_()
+        .i32_const(b'x' as i32)
+        .end()
+        .end()
         .i32_store8(byte_arg(0))
         .end()
         .local_get(LEN)
@@ -355,6 +400,7 @@ fn emit_value_length(
     int_len: u32,
     float_text: u32,
     radix: u32,
+    prefix: i32,
     precision: i32,
 ) -> Result<(), String> {
     match kind_of(&value_type(function, operand)?)? {
@@ -391,6 +437,7 @@ fn emit_value_length(
                 wide,
             )?;
             body.instruction(&I::I32Const(radix as i32));
+            body.instruction(&I::I32Const(prefix));
             body.instruction(&I::Call(int_len));
             body.instruction(&I::I64ExtendI32U);
         }
@@ -483,6 +530,7 @@ fn emit_value_write(
     float_write: u32,
     radix: u32,
     uppercase: i32,
+    prefix: i32,
     precision: i32,
 ) -> Result<(), String> {
     match kind_of(&value_type(function, operand)?)? {
@@ -532,6 +580,7 @@ fn emit_value_write(
             )?;
             body.instruction(&I::I32Const(radix as i32));
             body.instruction(&I::I32Const(uppercase));
+            body.instruction(&I::I32Const(prefix));
             body.instruction(&I::Call(int_write));
             body.instruction(&I::Drop);
         }
@@ -623,6 +672,10 @@ pub(super) fn emit(
                     match part {
                         InterpolationPart::FormattedValue(_, format) => radix_value(format.radix),
                         _ => 10,
+                    },
+                    match part {
+                        InterpolationPart::FormattedValue(_, format) => i32::from(format.prefix),
+                        _ => 0,
                     },
                     match part {
                         InterpolationPart::FormattedValue(_, format) => {
@@ -759,6 +812,7 @@ pub(super) fn emit(
                     )?;
                     body.instruction(&I::I32Const(10));
                     body.instruction(&I::I32Const(0));
+                    body.instruction(&I::I32Const(0));
                     body.instruction(&I::Call(int_write));
                     advance(body);
                 }
@@ -781,6 +835,7 @@ pub(super) fn emit(
                     int_len,
                     float_text,
                     radix_value(format.radix),
+                    i32::from(format.prefix),
                     float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalSet(scratch64));
@@ -804,6 +859,7 @@ pub(super) fn emit(
                     float_write,
                     radix_value(format.radix),
                     radix_uppercase(format.radix),
+                    i32::from(format.prefix),
                     float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalGet(cursor));

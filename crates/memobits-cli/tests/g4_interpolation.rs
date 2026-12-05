@@ -828,8 +828,8 @@ fn integer_radix_interpolation_matches_in_source_and_wasm() {
     let f = Fixture::new("memobits-g4-interpolation");
     let check = expect(
         "let n: i32 = 255; let negative: i32 = -255; let signed_min: i64 = -9223372036854775808; let wide: u64 = 18446744073709551615;",
-        "{n:x}|{n:X}|{n:b}|{n:o}|{negative:x}|{negative:X}|{signed_min:x}|{wide:x}|{wide:X}|{n:08x}|{n:>12b}",
-        "ff|FF|11111111|377|-ff|-FF|-8000000000000000|ffffffffffffffff|FFFFFFFFFFFFFFFF|000000ff|    11111111",
+        "{n:x}|{n:X}|{n:b}|{n:o}|{n:#x}|{n:#X}|{n:#b}|{n:#o}|{negative:#x}|{signed_min:#x}|{wide:#X}|{n:>#10x}|{n:>12b}",
+        "ff|FF|11111111|377|0xff|0xFF|0b11111111|0o377|-0xff|-0x8000000000000000|0xFFFFFFFFFFFFFFFF|      0xff|    11111111",
     );
     project(
         &f,
@@ -904,7 +904,11 @@ fn constant_interpolation_values_keep_the_requested_padding() {
 #[test]
 fn constant_radix_interpolation_keeps_the_requested_padding() {
     let f = Fixture::new("memobits-g4-interpolation");
-    let check = expect("", "{N:08x}|{N:08X}", "000000ff|000000FF");
+    let check = expect(
+        "",
+        "{N:08x}|{N:08X}|{N:#x}|{N:#X}",
+        "000000ff|000000FF|0xff|0xFF",
+    );
     project(
         &f,
         "alloc = true",

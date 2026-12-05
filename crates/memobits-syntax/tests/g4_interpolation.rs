@@ -136,6 +136,40 @@ fn integer_radix_specifiers_parse_without_changing_the_width_rules() {
 }
 
 #[test]
+fn integer_radix_prefixes_parse_before_width_and_radix() {
+    let parsed = parse(
+        SourceId(7),
+        "fn main() { let s := \"{a:#x}|{b:#08X}|{c:>#8b}\"; }",
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!("function")
+    };
+    let StatementKind::Binding { value, .. } = &body.statements[0].kind else {
+        panic!("binding")
+    };
+    let ExprKind::Interpolation(parts) = &value.kind else {
+        panic!("interpolation")
+    };
+    let formats = parts
+        .iter()
+        .filter_map(|part| match part {
+            InterpolationPart::FormattedValue(_, format) => Some(*format),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(formats.len(), 3);
+    assert!(formats.iter().all(|format| format.prefix));
+    assert_eq!(
+        formats
+            .iter()
+            .map(|format| format.width)
+            .collect::<Vec<_>>(),
+        [1, 8, 8]
+    );
+}
+
+#[test]
 fn float_precision_specifiers_parse_with_optional_width_and_alignment() {
     let parsed = parse(
         SourceId(7),
