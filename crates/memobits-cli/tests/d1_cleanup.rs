@@ -163,16 +163,12 @@ const ITERATIONS: u32 = 4_096;
 const TEXT_BYTES: usize = 1_024;
 
 #[test]
-fn error_derived_types_report_a_dedicated_string_ownership_message() {
+fn error_derived_types_reject_nested_string_owners() {
     let f = Fixture::new("memobits-d1-cleanup");
     project(&f, "d1-error-ancestry", "fn main() -> u32 { 0 }");
     for (source, name) in [
         (
             "type Label { text: string } type Failure: Error { l: Label } fn main() {}",
-            "Failure",
-        ),
-        (
-            "type Failure: Error { text: string } fn main() {}",
             "Failure",
         ),
         (
@@ -184,7 +180,7 @@ fn error_derived_types_report_a_dedicated_string_ownership_message() {
             &f,
             source,
             "LE900",
-            &format!("Error-derived type '{name}' cannot own heap Strings yet"),
+            &format!("Error-derived type '{name}' can contain only primitive and String fields"),
         );
     }
 }

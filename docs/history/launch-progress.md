@@ -1675,3 +1675,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Application and Component scalar option results now support up to sixteen nested levels. Metadata v6 and its 8-bit payload offsets already represent this depth; the format version is unchanged. Seventeen levels still fail before replacing an existing artifact.
 - Coverage compares source, core Wasmi, core Wasmtime and Component results for outer `None`, a deepest-level `None`, and sixteen `Some` values; entry ABI and runtime tests pass.
 
+## S5-2b String error fields follow-up (2026-12-05)
+- Root and derived Error outcomes accept direct String fields alongside public primitive fields. Metadata v6 records guest descriptor and canonical record layouts; the Component adapter copies UTF-8 pointer/length pairs and keeps allocation pointers in result-cell cleanup space until post-return.
+- String-owning nested aggregate fields remain gated. The result cell reserves tail cleanup slots after the complete private source layout to prevent cleanup state from overwriting fields during in-place canonicalization.
+- Application and library Component tests exercise heap-backed Unicode strings across 256 calls on one instance, invoking post-return after each result. The Component CLI tests (59), Wasm backend tests, entry ABI tests, runtime tests and D1/D2 owner tests passed.
+

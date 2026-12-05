@@ -2099,6 +2099,32 @@ struct EntryAdapter {
     static_layout: StaticLayout,
 }
 
+fn component_outcome_has_string_error(program: &Program, ty: &Type) -> bool {
+    let Type::Enum(id) = ty else {
+        return false;
+    };
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        return false;
+    };
+    if definition.entry_outcome != Some(memobits_ir::EntryOutcome::Result) {
+        return false;
+    }
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return false;
+    };
+    let Some(error_ty) = variants.get(1).and_then(|variant| variant.payload.first()) else {
+        return false;
+    };
+    let Type::Struct(error_id) = error_ty else {
+        return false;
+    };
+    matches!(
+        program.types.get(error_id.0 as usize).map(|definition| &definition.kind),
+        Some(TypeDefKind::Struct { fields })
+            if fields.iter().any(|field| field.ty == Type::String)
+    )
+}
+
 struct LibraryAdapter {
     alias: String,
     function: FunctionId,
@@ -2352,37 +2378,73 @@ fn outcome_entry(
         debug_assert_eq!(payload_offset, variants[failure_variant].offsets[0]);
     }
     debug_assert_eq!(error_layout.offsets[0], entry_abi::ERROR_ID_BYTES);
-    let size = layout.size;
+    let mut size = layout.size;
     let mut canonical_field_offset = 0u32;
     let mut error_field_schema = Vec::with_capacity(error_fields.len());
     for (field, source_offset) in error_fields.iter().zip(&error_layout.offsets) {
-        let Type::Primitive(kind) = &field.ty else {
+        let field_scalar = match &field.ty {
+            Type::Primitive(kind) => scalar(kind),
+            Type::String => Some(entry_abi::Scalar::String),
+            _ => None,
+        };
+        let Some(field_scalar) = field_scalar else {
             error_field_schema.clear();
             break;
         };
-        let Some(field_scalar) = scalar(kind) else {
-            error_field_schema.clear();
-            break;
-        };
-        let width = field_scalar.width();
-        if width == 0 {
+        let align = field_scalar.align();
+        let canonical_width = field_scalar.canonical_width();
+        if field_scalar.width() == 0 {
             error_field_schema.clear();
             break;
         }
         canonical_field_offset = canonical_field_offset
-            .checked_add(width - 1)
+            .checked_add(align - 1)
             .ok_or("error field layout overflow")?
-            / width
-            * width;
+            / align
+            * align;
         error_field_schema.push(format!(
             "{},{},{},{}",
             field.name, field_scalar as u8, source_offset, canonical_field_offset
         ));
         canonical_field_offset = canonical_field_offset
-            .checked_add(width)
+            .checked_add(canonical_width)
             .ok_or("error field layout overflow")?;
     }
     let error_field_schema = error_field_schema.join(";");
+    if !error_field_schema.is_empty() {
+        let fields = entry_abi::parse_error_fields(&error_field_schema)
+            .ok_or("invalid generated Error field metadata")?;
+        let error_align = fields
+            .iter()
+            .map(|field| field.scalar.align())
+            .fold(success.align(), u32::max);
+        let canonical_error_size = fields
+            .iter()
+            .map(|field| field.canonical_offset + field.scalar.canonical_width())
+            .max()
+            .unwrap_or(0);
+        let canonical_result_size = align_up(
+            payload_offset
+                .checked_add(canonical_error_size.max(success.width()))
+                .ok_or("canonical outcome layout overflow")?,
+            error_align,
+        )
+        .ok_or("canonical outcome layout overflow")?;
+        let cleanup_base = size.max(canonical_result_size);
+        let string_cleanup_bytes = (fields
+            .iter()
+            .filter(|field| field.scalar == entry_abi::Scalar::String)
+            .count() as u32)
+            .checked_mul(4)
+            .ok_or("outcome cleanup layout overflow")?;
+        size = align_up(
+            cleanup_base
+                .checked_add(string_cleanup_bytes)
+                .ok_or("outcome cleanup layout overflow")?,
+            error_align,
+        )
+        .ok_or("outcome cleanup layout overflow")?;
+    }
     let metadata = entry_abi::Metadata {
         family,
         success,
@@ -2768,6 +2830,7 @@ fn encode_frames_traced(
                 || matches!(signature.result.as_ref(), Type::Struct(_))
                 || matches!(signature.result.as_ref(), Type::Enum(_))
                     && component_enum_supported(program, &signature.result)
+                || component_outcome_has_string_error(program, &signature.result)
         });
     const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
     const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
@@ -2861,20 +2924,22 @@ fn encode_frames_traced(
             !facts.locals.is_empty() || facts.returns_heap_ok
         });
     let heap_copy_index = use_heap.then(|| {
-        let first = signatures.len() as u32 + adapter_count;
+        // The helper's function index follows all selected functions and
+        // adapters. Its type index follows deduplicated signatures instead.
+        let first_type = signatures.len() as u32 + adapter_count;
         types.ty().function([ValType::I32; 5], [ValType::I32]); // String copy
         types.ty().function([ValType::I32], []); // block release
         types.ty().function([ValType::I32], [ValType::I32]); // block reservation
         for offset in 0..3 {
-            functions.function(first + offset);
+            functions.function(first_type + offset);
         }
         if has_list_push {
             types.ty().function([ValType::I32; 2], [ValType::I32]);
-            functions.function(first + 3);
+            functions.function(first_type + 3);
         }
         if has_string_append {
             types.ty().function([ValType::I32; 2], [ValType::I32]);
-            functions.function(first + 3 + u32::from(has_list_push));
+            functions.function(first_type + 3 + u32::from(has_list_push));
         }
         selected.len() as u32 + adapter_count
     });

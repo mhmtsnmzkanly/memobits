@@ -321,7 +321,7 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
         (
             "type Label { text: string } type Failure: Error { l: Label } fn main() {}".to_string(),
             "LE900",
-            "Error-derived type 'Failure' cannot own heap Strings yet",
+            "Error-derived type 'Failure' can contain only primitive and String fields",
         ),
         // A struct with a plain (non-owner) aggregate next to an owner stays rejected.
         (

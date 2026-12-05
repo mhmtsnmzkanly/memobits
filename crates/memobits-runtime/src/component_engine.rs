@@ -80,6 +80,7 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
         Scalar::F32 => Type::Float32,
         Scalar::F64 => Type::Float64,
         Scalar::Unit => unreachable!("Error fields cannot be Unit"),
+        Scalar::String => Type::String,
     }
 }
 
@@ -470,6 +471,7 @@ fn component_success(value: Val) -> Result<EntrySuccess, RunError> {
         Val::Float32(v) => EntrySuccess::F32(v),
         Val::Float64(v) => EntrySuccess::F64(v),
         Val::Char(v) => EntrySuccess::Char(v),
+        Val::String(v) => EntrySuccess::String(v),
         _ => return Err(entry::invalid("invalid component outcome success")),
     })
 }

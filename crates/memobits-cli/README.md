@@ -306,8 +306,9 @@ staged in a hidden local, so the callee receives a named owner and an early
 exit from a later argument releases it. `replace(place, value)` accepts an `if`
 or `match` expression of owners as `value`: each branch moves its value into the
 replacement slot. A struct literal may mix a String field with owner and
-owner-array fields. A type derived from `Error` cannot own heap Strings, directly or through a nested owner (LE900:
-"Error-derived type 'T' cannot own heap Strings yet"). A BE005 overlap
+owner-array fields. A type derived from `Error` may contain primitive and
+direct String fields; nested String-owning aggregates remain gated (LE900).
+A BE005 overlap
 reported for `swap(a, b)` notes that swap needs two disjoint places and that
 dynamic indices into one collection are not provably disjoint.
 A direct share parameter or a stored `var` share handle can also replace

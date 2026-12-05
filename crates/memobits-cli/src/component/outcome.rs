@@ -6,6 +6,11 @@ use wasm_encoder::{
     Instruction, MemArg, MemoryType, Module, TypeSection, ValType,
 };
 
+const MAIN_IMPORT: u32 = 0;
+const RELEASE_IMPORT: u32 = 1;
+const RELEASE_TYPE: u32 = 2;
+const MAIN_ADAPTER: u32 = 1;
+
 pub(super) struct ErrorField {
     pub name: String,
     pub scalar: Scalar,
@@ -21,6 +26,7 @@ pub(super) struct Adapter {
     pub error_type_name: String,
     pub error_wit_name: String,
     pub error_fields: Vec<ErrorField>,
+    pub has_string_fields: bool,
     pub module: Vec<u8>,
 }
 
@@ -122,11 +128,14 @@ fn classify(program: &Program, ty: &Type) -> Result<Option<(bool, Option<TypeId>
     };
     if error.error_ancestry.is_none()
         || fields.is_empty()
-        || fields.iter().any(
-            |field| !matches!(field.ty, Type::Primitive(primitive) if primitive != Primitive::Unit),
-        )
+        || fields.iter().any(|field| {
+            !matches!(field.ty, Type::String)
+                && !matches!(field.ty, Type::Primitive(primitive) if primitive != Primitive::Unit)
+        })
     {
-        return Err("component outcomes require Error types with primitive fields".into());
+        return Err(
+            "component outcomes require Error fields that are primitive scalars or String".into(),
+        );
     }
     Ok(Some((false, Some(*error_id))))
 }
@@ -150,6 +159,14 @@ fn primitive_scalar(ty: &Type) -> Option<Scalar> {
         Primitive::F64 => Scalar::F64,
         Primitive::Unit => return None,
     })
+}
+
+fn error_field_scalar(ty: &Type) -> Option<Scalar> {
+    if *ty == Type::String {
+        Some(Scalar::String)
+    } else {
+        primitive_scalar(ty)
+    }
 }
 
 fn prepare_from_metadata(
@@ -213,8 +230,11 @@ fn prepare_from_metadata(
             })
             .collect()
     };
+    let has_string_fields = error_fields
+        .iter()
+        .any(|field| field.scalar == Scalar::String);
     if !standalone && error_fields.is_empty() {
-        return Err("component outcomes require primitive Error fields".into());
+        return Err("component outcomes require supported Error fields".into());
     }
     if !standalone && error_type_name != "Error" && meta.error_fields.is_empty() {
         return Err("derived Error outcomes require field metadata".into());
@@ -225,7 +245,8 @@ fn prepare_from_metadata(
         };
         if fields.len() != error_fields.len()
             || fields.iter().zip(&error_fields).any(|(source, adapter)| {
-                source.name != adapter.name || primitive_scalar(&source.ty) != Some(adapter.scalar)
+                source.name != adapter.name
+                    || error_field_scalar(&source.ty) != Some(adapter.scalar)
             })
         {
             return Err("outcome metadata Error fields do not match its source type".into());
@@ -257,13 +278,14 @@ fn prepare_from_metadata(
         Scalar::F64 => (Some(wasm_encoder::PrimitiveValType::F64), 8),
         Scalar::Char => (Some(wasm_encoder::PrimitiveValType::Char), 4),
         Scalar::Unit => (None, 4),
+        Scalar::String => unreachable!("String is an Error field, not a success payload"),
     };
     let align = if standalone {
         meta.success.width().max(1)
     } else {
         error_fields
             .iter()
-            .map(|field| field.scalar.width().max(1))
+            .map(|field| field.scalar.align())
             .fold(align, u32::max)
     };
     if u32::from(meta.payload_offset) != align {
@@ -311,23 +333,75 @@ fn prepare_from_metadata(
     let address_local = parameters.len() as u32;
     let size_local = address_local + 1;
     let mut module = Module::new();
+    let canonical_error_size = error_fields
+        .iter()
+        .map(|field| field.canonical_offset + field.scalar.canonical_width())
+        .max()
+        .unwrap_or(0);
+    let canonical_result_size = align_up(
+        u32::from(meta.payload_offset)
+            .checked_add(canonical_error_size.max(meta.success.width()))
+            .ok_or("canonical outcome layout overflow")?,
+        align,
+    )?;
+    let string_fields = error_fields
+        .iter()
+        .filter(|field| field.scalar == Scalar::String)
+        .collect::<Vec<_>>();
+    let source_error_size = error_fields
+        .iter()
+        .map(|field| field.source_offset + field.scalar.width())
+        .max()
+        .unwrap_or(0);
+    let source_result_size = align_up(
+        u32::from(meta.payload_offset)
+            .checked_add(source_error_size.max(meta.success.width()))
+            .ok_or("source outcome layout overflow")?,
+        align,
+    )?;
+    let cleanup_base = source_result_size.max(canonical_result_size);
+    if has_string_fields
+        && cleanup_base
+            .checked_add((string_fields.len() as u32) * 4)
+            .is_none_or(|end| end > meta.size)
+    {
+        return Err("canonical outcome cleanup data does not fit the result cell".into());
+    }
+
     let mut types = TypeSection::new();
     types
         .ty()
         .function(core_parameters.clone(), [ValType::I32, ValType::I32]);
     types.ty().function(core_parameters.clone(), [ValType::I32]);
+    if has_string_fields {
+        types.ty().function([ValType::I32], []); // inner.release
+        types.ty().function([ValType::I32], []); // post-return
+    }
     let mut imports = ImportSection::new();
     imports.import("inner", "main", EntityType::Function(0));
     imports.import("inner", "memory", EntityType::Memory(memory));
+    if has_string_fields {
+        imports.import("inner", "release", EntityType::Function(RELEASE_TYPE));
+    }
     let mut functions = FunctionSection::new();
     functions.function(1);
+    if has_string_fields {
+        functions.function(3);
+    }
     let mut exports = ExportSection::new();
-    exports.export("main", ExportKind::Func, 1);
+    exports.export(
+        "main",
+        ExportKind::Func,
+        MAIN_ADAPTER + u32::from(has_string_fields),
+    );
+    if has_string_fields {
+        exports.export("post-return", ExportKind::Func, MAIN_ADAPTER + 2);
+    }
     let mut body = Function::new([(2, ValType::I32)]);
     for index in 0..parameters.len() {
         body.instruction(&Instruction::LocalGet(index as u32));
     }
-    body.instruction(&Instruction::Call(0));
+    body.instruction(&Instruction::Call(MAIN_IMPORT));
     body.instruction(&Instruction::LocalSet(size_local)); // size
     body.instruction(&Instruction::LocalSet(address_local)); // address
     body.instruction(&Instruction::LocalGet(size_local));
@@ -435,7 +509,47 @@ fn prepare_from_metadata(
         body.instruction(&Instruction::End);
         // Copy each typed Error field from the private struct layout into its
         // canonical WIT record offset, omitting the leading identity word.
+        let mut string_ordinal = 0u32;
         for field in &error_fields {
+            let source = payload + u64::from(field.source_offset);
+            let destination = payload + u64::from(field.canonical_offset);
+            if field.scalar == Scalar::String {
+                // Preserve the guest allocation pointer in hidden tail space
+                // until canonical post-return runs after the host reads it.
+                let cleanup = u64::from(cleanup_base + string_ordinal * 4);
+                body.instruction(&Instruction::LocalGet(address_local));
+                body.instruction(&Instruction::LocalGet(address_local));
+                body.instruction(&Instruction::I32Load(MemArg {
+                    offset: source + 8,
+                    align: 2,
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+                body.instruction(&Instruction::I32Store(MemArg {
+                    offset: cleanup,
+                    align: 2,
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+                for (src, dst) in [(source, destination), (source + 4, destination + 4)] {
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::I32Load(MemArg {
+                        offset: src,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    body.instruction(&Instruction::I32Store(MemArg {
+                        offset: dst,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                }
+                string_ordinal += 1;
+                continue;
+            }
             let (load, store, align): (
                 fn(MemArg) -> Instruction<'static>,
                 fn(MemArg) -> Instruction<'static>,
@@ -451,10 +565,10 @@ fn prepare_from_metadata(
                 Scalar::I64 | Scalar::U64 | Scalar::F64 => {
                     (Instruction::I64Load, Instruction::I64Store, 3)
                 }
-                Scalar::Unit => unreachable!("Error records cannot contain Unit fields"),
+                Scalar::Unit | Scalar::String => {
+                    unreachable!("handled non-primitive Error fields above")
+                }
             };
-            let source = payload + u64::from(field.source_offset);
-            let destination = payload + u64::from(field.canonical_offset);
             body.instruction(&Instruction::LocalGet(address_local));
             body.instruction(&Instruction::LocalGet(address_local));
             body.instruction(&load(MemArg {
@@ -500,12 +614,52 @@ fn prepare_from_metadata(
     body.instruction(&Instruction::End);
     let mut code = CodeSection::new();
     code.function(&body);
+    if has_string_fields {
+        let mut post_return = Function::new([]);
+        post_return.instruction(&Instruction::LocalGet(0));
+        post_return.instruction(&Instruction::I32Load8U(MemArg {
+            offset: 0,
+            align: 0,
+            target: wasm_encoder::MemArgTarget::Memory(0),
+            ordering: None,
+        }));
+        post_return.instruction(&Instruction::I32Const(1));
+        post_return.instruction(&Instruction::I32Eq);
+        post_return.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        for ordinal in 0..string_fields.len() as u32 {
+            let offset = cleanup_base + ordinal * 4;
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: u64::from(offset),
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: u64::from(offset),
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::Call(RELEASE_IMPORT));
+            post_return.instruction(&Instruction::End);
+        }
+        post_return.instruction(&Instruction::End);
+        post_return.instruction(&Instruction::End);
+        code.function(&post_return);
+    }
     module
         .section(&types)
         .section(&imports)
         .section(&functions)
         .section(&exports)
         .section(&code);
+    let module = module.finish();
+    wasmparser::Validator::new()
+        .validate_all(&module)
+        .map_err(|error| format!("invalid outcome adapter: {error}"))?;
     Ok(Some(Adapter {
         success,
         optional,
@@ -514,6 +668,14 @@ fn prepare_from_metadata(
         error_type_name,
         error_wit_name,
         error_fields,
-        module: module.finish(),
+        has_string_fields,
+        module,
     }))
+}
+
+fn align_up(value: u32, align: u32) -> Result<u32, String> {
+    value
+        .checked_add(align - 1)
+        .map(|value| value / align * align)
+        .ok_or_else(|| "canonical outcome layout overflow".into())
 }

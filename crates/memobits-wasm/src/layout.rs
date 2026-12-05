@@ -120,6 +120,9 @@ pub(super) fn member_layout(
             let layout_at = |id: u32| done.get(id as usize).and_then(Option::as_ref);
             if matches!(nested, Type::Struct(id) if layout_at(id.0).is_some_and(|layout| layout.has_string_fields())
                 && !(allow_nested_string_tuple && is_tuple_definition(types, id.0))
+                && !(types.get(id.0 as usize).is_some_and(|definition| definition.error_ancestry.is_some())
+                    && matches!(&types[id.0 as usize].kind, TypeDefKind::Struct { fields }
+                        if fields.iter().all(|field| field.ty == Type::String || matches!(field.ty, Type::Primitive(_)))))
                 && !(allow_flat_string_owner
                     && memobits_ir::is_string_owner_transport(types, nested)))
             {
@@ -167,24 +170,28 @@ pub(super) fn struct_layout_at(
                 .any(|field| matches!(field.ty, Type::String | Type::List(_) | Type::Box(_)));
             let is_tuple = definition.path.module.as_slice() == ["\0tuple"];
             if definition.error_ancestry.is_some()
-                && fields
-                    .iter()
-                    .any(|field| type_has_string_storage(types, &field.ty))
+                && fields.iter().any(|field| {
+                    type_has_string_storage(types, &field.ty)
+                        && field.ty != Type::String
+                        && !matches!(field.ty, Type::Primitive(_))
+                })
             {
                 return Err(format!(
-                    "Error-derived type '{}' cannot own heap Strings yet: a field holds a String directly or through a nested struct, array or enum",
+                    "Error-derived type '{}' can contain only primitive and String fields",
                     definition.path.name
                 ));
             }
             if has_string_fields
-                && (definition.error_ancestry.is_some()
-                    || (!is_tuple
-                        && !memobits_ir::is_string_owner_transport(
-                            types,
-                            &Type::Struct(memobits_ir::TypeId(index as u32)),
-                        )))
+                && definition.error_ancestry.is_none()
+                && (!is_tuple
+                    && !memobits_ir::is_string_owner_transport(
+                        types,
+                        &Type::Struct(memobits_ir::TypeId(index as u32)),
+                    ))
             {
-                return Err("structs with String fields support only String and primitive fields and cannot inherit from Error".into());
+                return Err(
+                    "structs with String fields support only String and primitive fields".into(),
+                );
             }
             let mut offset = if definition.error_ancestry == Some(ErrorAncestry::Root) {
                 entry_abi::ERROR_ID_BYTES

@@ -2709,7 +2709,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         ),
         (
             include_str!("../fixtures/cli/components/library/gates_derived_error.mb"),
-            "cannot own heap Strings",
+            "can contain only primitive and String fields",
         ),
         (
             include_str!("../fixtures/cli/components/library/gates_option_parameter.mb"),
@@ -2727,7 +2727,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             assert!(
                 diagnostic.replace('\\', "/").contains("src/main.mb")
                     || diagnostic.contains("main:")
-                    || expected == "cannot own heap Strings",
+                    || expected == "can contain only primitive and String fields",
                 "{source}: {diagnostic}"
             );
             assert_eq!(
@@ -3553,6 +3553,102 @@ fn component_outcomes_preserve_derived_error_fields_and_identity() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-string-error'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Derived: Error { pub message: string, pub context: string }\nfn main() -> i32 ! Derived { Err(Derived { code: 17, message: \"Zoë 東京 🌍\".concat(\"\"), context: \"context\".concat(\"\") }) }\n",
+    );
+    let expected = "Result: Err(component-string-error::main::Derived, code=17, message=string(\"Zoë 東京 🌍\"), context=string(\"context\"))\n";
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, expected.as_bytes());
+    for args in [
+        &["build", "--output", "string-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "string-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    for (command, artifact) in [
+        ("exec", "string-error-core.wasm"),
+        ("exec", "string-error-component.wasm"),
+    ] {
+        let output = f.run(&[command, artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("string-error-component.wasm")).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component");
+    };
+    let main = resolve.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "main" => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let Some(wit_parser::Type::Id(result_id)) = main.result else {
+        panic!("expected result type");
+    };
+    let wit_parser::TypeDefKind::Result(result) = &resolve.types[result_id].kind else {
+        panic!("expected WIT result");
+    };
+    let Some(wit_parser::Type::Id(error_id)) = result.err else {
+        panic!("expected named Error record");
+    };
+    let wit_parser::TypeDefKind::Record(error) = &resolve.types[error_id].kind else {
+        panic!("expected Error record");
+    };
+    assert!(matches!(error.fields.as_slice(),
+        [code, message, context]
+            if code.name == "code"
+                && message.name == "message"
+                && message.ty == wit_parser::Type::String
+                && context.name == "context"
+                && context.ty == wit_parser::Type::String));
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(17)),
+                    (message, Val::String(text)),
+                    (context, Val::String(context_text)),
+                ] if code == "code" && message == "message" && text == "Zoë 東京 🌍"
+                    && context == "context" && context_text == "context"))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
@@ -3561,7 +3657,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     );
     f.write(
         "src/main.mb",
-        "pub type Derived: Error { pub stage: u16, pub observed: i64 }\npub fn checked() -> i32 ! Derived { Err(Derived { code: 23, stage: 5, observed: 8589934593 }) }\nfn main() {}\n",
+        "pub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string }\npub fn checked() -> i32 ! Derived { Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\") }) }\nfn main() {}\n",
     );
     for args in [
         &["build", "--lib", "--output", "derived-core.wasm"][..],
@@ -3576,7 +3672,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
-    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593))\n";
+    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"))\n";
     for (artifact, entry) in [
         ("derived-core.wasm", "checked"),
         ("derived-component.wasm", "checked"),
@@ -3585,6 +3681,30 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         assert!(output.status.success(), "{artifact}: {output:?}");
         assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
         assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    use wasmtime::component::Val;
+    let bytes = fs::read(f.0.join("derived-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let checked = instance.get_func(&mut store, "checked").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        checked.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(23)),
+                    (stage, Val::U16(5)),
+                    (observed, Val::S64(8589934593)),
+                    (message, Val::String(text)),
+                ] if code == "code" && stage == "stage" && observed == "observed"
+                    && message == "message" && text == "checked 🌍"))));
+        checked.post_return(&mut store).unwrap();
     }
 }
 

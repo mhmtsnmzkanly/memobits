@@ -76,6 +76,7 @@ fn outcome_primitive(kind: memobits_entry_abi::Scalar) -> PrimitiveValType {
         Scalar::F32 => PrimitiveValType::F32,
         Scalar::F64 => PrimitiveValType::F64,
         Scalar::Unit => unreachable!("Error records cannot contain Unit fields"),
+        Scalar::String => PrimitiveValType::String,
     }
 }
 
@@ -1190,18 +1191,36 @@ pub fn encode(
                 memobits_entry_abi::MEMORY_EXPORT,
                 ExportKind::Memory,
             );
-            let imports = component.core_instantiate_exports(
-                None,
-                [
-                    ("main", ExportKind::Func, core_func),
-                    ("memory", ExportKind::Memory, memory),
-                ],
-            );
+            let mut core_exports = vec![
+                ("main", ExportKind::Func, core_func),
+                ("memory", ExportKind::Memory, memory),
+            ];
+            if adapter.has_string_fields {
+                let release = component.core_alias_export(
+                    None,
+                    instance,
+                    "__memobits_component_release",
+                    ExportKind::Func,
+                );
+                core_exports.push(("release", ExportKind::Func, release));
+            }
+            let imports = component.core_instantiate_exports(None, core_exports);
             let shim = component.core_module_raw(None, &adapter.module);
             let shim_instance =
                 component.core_instantiate(None, shim, [("inner", ModuleArg::Instance(imports))]);
             let shim_func =
                 component.core_alias_export(None, shim_instance, "main", ExportKind::Func);
+            let mut options = vec![wasm_encoder::CanonicalOption::Memory(memory)];
+            if adapter.has_string_fields {
+                options.push(wasm_encoder::CanonicalOption::UTF8);
+                let post_return = component.core_alias_export(
+                    None,
+                    shim_instance,
+                    "post-return",
+                    ExportKind::Func,
+                );
+                options.push(wasm_encoder::CanonicalOption::PostReturn(post_return));
+            }
             let result = if adapter.nested_option_depth > 1 {
                 let mut nested = None;
                 for _ in 0..adapter.nested_option_depth {
@@ -1241,11 +1260,7 @@ pub fn encode(
                 definition.result(success, Some(ComponentValType::Type(error)));
                 result
             };
-            (
-                shim_func,
-                Some(ComponentValType::Type(result)),
-                vec![wasm_encoder::CanonicalOption::Memory(memory)],
-            )
+            (shim_func, Some(ComponentValType::Type(result)), options)
         } else {
             (
                 core_func,

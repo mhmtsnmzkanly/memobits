@@ -1,1 +1,1 @@
-pub type Derived: Error { pub message: string } pub fn work() -> i32 ! Derived { Err(Derived { code: 4, message: "failure" }) }
+pub type Label { pub message: string } pub type Derived: Error { pub label: Label } pub fn work() -> i32 ! Derived { Err(Derived { code: 4, label: Label { message: "failure" } }) }

@@ -11,7 +11,7 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// added the optional payload offset. Version 3 adds one bounded nested-option
 /// entry family while continuing to decode version 2 metadata. Version 4 adds
 /// Unit result successes while preserving prior versions. Version 5 carries
-/// a bounded primitive-field description for returned Error values. Version 6
+/// a bounded primitive/String-field description for returned Error values. Version 6
 /// extends the scalar nested-option adapter to a bounded depth of sixteen.
 const VERSION: u8 = 6;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
@@ -48,6 +48,7 @@ pub enum Scalar {
     F64 = 11,
     Char = 12,
     Unit = 13,
+    String = 14,
 }
 
 impl Scalar {
@@ -66,6 +67,7 @@ impl Scalar {
             11 => Self::F64,
             12 => Self::Char,
             13 => Self::Unit,
+            14 => Self::String,
             _ => return None,
         })
     }
@@ -77,6 +79,26 @@ impl Scalar {
             Self::I32 | Self::U32 | Self::F32 | Self::Char => 4,
             Self::I64 | Self::U64 | Self::F64 => 8,
             Self::Unit => 0,
+            Self::String => 12,
+        }
+    }
+
+    /// Width of this field in the canonical WIT record representation.
+    pub fn canonical_width(self) -> u32 {
+        match self {
+            Self::String => 8,
+            _ => self.width(),
+        }
+    }
+
+    /// Alignment of this field in both the Memobits and canonical layouts.
+    pub fn align(self) -> u32 {
+        match self {
+            Self::Bool | Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I64 | Self::U64 | Self::F64 => 8,
+            Self::Unit => 1,
+            Self::I32 | Self::U32 | Self::F32 | Self::Char | Self::String => 4,
         }
     }
 }
@@ -93,7 +115,7 @@ pub struct Metadata<'a> {
     pub error_id: u32,
     pub error_name: &'a str,
     /// Optional semicolon-separated `name,scalar,source_offset,canonical_offset`
-    /// entries for primitive fields in the declared Error record.
+    /// entries for primitive or String fields in the declared Error record.
     pub error_fields: &'a str,
 }
 
@@ -298,20 +320,22 @@ fn valid_error_fields(fields: &str, result_size: u32) -> bool {
             return false;
         };
         let width = scalar.width();
+        let canonical_width = scalar.canonical_width();
+        let align = scalar.align();
         if name.is_empty()
             || name
                 .bytes()
                 .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
             || width == 0
-            || !source.is_multiple_of(width)
-            || !canonical.is_multiple_of(width)
+            || !source.is_multiple_of(align)
+            || !canonical.is_multiple_of(align)
             || source
                 .checked_add(width)
                 .is_none_or(|end| end > result_size)
             || source < previous_source_end
             || canonical < previous_canonical_end
             || canonical
-                .checked_add(width)
+                .checked_add(canonical_width)
                 .is_none_or(|end| end > canonical_limit)
             || !names.insert(*name)
         {
@@ -327,7 +351,7 @@ fn valid_error_fields(fields: &str, result_size: u32) -> bool {
             saw_code = true;
         }
         previous_source_end = source + width;
-        previous_canonical_end = canonical + width;
+        previous_canonical_end = canonical + canonical_width;
     }
     saw_code
 }
@@ -721,6 +745,21 @@ mod tests {
         assert!(Metadata {
             error_fields: "code,8,28,0",
             ..metadata
+        }
+        .encode()
+        .is_none());
+
+        let string_metadata = Metadata {
+            error_fields: "code,8,4,0;message,14,8,4",
+            ..metadata
+        };
+        assert_eq!(
+            Metadata::decode(&string_metadata.encode().unwrap()),
+            Some(string_metadata)
+        );
+        assert!(Metadata {
+            error_fields: "code,8,4,0;message,14,8,2",
+            ..string_metadata
         }
         .encode()
         .is_none());

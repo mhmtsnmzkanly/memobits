@@ -183,8 +183,10 @@ The application entry adapter above remains specific to zero-argument
 `main`. An explicitly selected manifest library export may take owned scalar
 parameters and return primitive `T?`, `T ! Error` or `T ?! Error`. Optional
 and success payloads support bool, char, integer and float types. Outcome
-errors support root `Error` and derived Error records with public primitive
-fields; the core runner preserves each field and concrete type identity.
+errors support root `Error` and derived Error records with public primitive or
+String fields; the core runner preserves each field and concrete type identity.
+Component adapters transfer returned String storage through canonical UTF-8 and
+release guest allocations in `post-return`.
 Aggregate success payloads and reference parameters are not part of this slice. `T ?! Error`
 preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`.
 

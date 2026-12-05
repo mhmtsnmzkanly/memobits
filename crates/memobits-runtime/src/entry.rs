@@ -3,8 +3,8 @@ use std::fmt;
 
 use crate::{RunError, RunValue};
 
-/// A primitive success payload decoded using its source type.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A scalar success payload or a String field decoded using its source type.
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntrySuccess {
     Unit,
     Bool(bool),
@@ -19,6 +19,7 @@ pub enum EntrySuccess {
     U64(u64),
     F32(f32),
     F64(f64),
+    String(String),
 }
 
 impl fmt::Display for EntrySuccess {
@@ -37,6 +38,7 @@ impl fmt::Display for EntrySuccess {
             Self::U64(value) => write!(f, "u64({value})"),
             Self::F32(value) => write!(f, "f32({value:?})"),
             Self::F64(value) => write!(f, "f64({value:?})"),
+            Self::String(value) => write!(f, "string({value:?})"),
         }
     }
 }
@@ -174,12 +176,26 @@ pub(crate) fn decode(
                     let end = start
                         .checked_add(field.scalar.width() as usize)
                         .ok_or_else(|| invalid("Error field range overflow"))?;
-                    let value = read_success(
-                        field.scalar,
-                        payload
-                            .get(start..end)
-                            .ok_or_else(|| invalid("Error field lies outside the result"))?,
-                    )?;
+                    let field_bytes = payload
+                        .get(start..end)
+                        .ok_or_else(|| invalid("Error field lies outside the result"))?;
+                    let value = if field.scalar == Scalar::String {
+                        let pointer = u32::from_le_bytes(field_bytes[..4].try_into().unwrap());
+                        let length = u32::from_le_bytes(field_bytes[4..8].try_into().unwrap());
+                        let end = pointer
+                            .checked_add(length)
+                            .ok_or_else(|| invalid("Error String range overflow"))?;
+                        let bytes = memory
+                            .get(pointer as usize..end as usize)
+                            .ok_or_else(|| invalid("Error String lies outside guest memory"))?;
+                        EntrySuccess::String(
+                            std::str::from_utf8(bytes)
+                                .map_err(|_| invalid("Error String is not valid UTF-8"))?
+                                .to_owned(),
+                        )
+                    } else {
+                        read_success(field.scalar, field_bytes)?
+                    };
                     if field.name == "code" {
                         let EntrySuccess::U32(value) = value else {
                             return Err(invalid("invalid Error code field metadata"));
@@ -233,6 +249,7 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
         Scalar::I64 => EntrySuccess::I64(i64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::U64 => EntrySuccess::U64(u64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::F64 => EntrySuccess::F64(f64::from_le_bytes(payload.try_into().unwrap())),
+        Scalar::String => unreachable!("String is only valid in a declared Error field"),
     })
 }
 
