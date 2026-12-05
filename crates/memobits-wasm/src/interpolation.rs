@@ -347,6 +347,7 @@ fn emit_value_length(
     int_len: u32,
     float_text: u32,
     radix: u32,
+    precision: i32,
 ) -> Result<(), String> {
     match kind_of(&value_type(function, operand)?)? {
         Kind::Text => {
@@ -387,6 +388,7 @@ fn emit_value_length(
         }
         Kind::Float { wide } => {
             push_float(body, function, param_count, operand, layout, frame, wide)?;
+            body.instruction(&I::I32Const(precision));
             body.instruction(&I::Call(float_text));
             body.instruction(&I::I64ExtendI32U);
         }
@@ -448,6 +450,12 @@ fn radix_value(radix: InterpolationRadix) -> u32 {
     }
 }
 
+fn float_precision(format: Option<InterpolationFormat>) -> i32 {
+    format
+        .and_then(|format| format.precision)
+        .map_or(-1, i32::from)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_value_write(
     body: &mut WasmFunction,
@@ -462,6 +470,7 @@ fn emit_value_write(
     char_write: u32,
     float_write: u32,
     radix: u32,
+    precision: i32,
 ) -> Result<(), String> {
     match kind_of(&value_type(function, operand)?)? {
         Kind::Text => {
@@ -515,6 +524,7 @@ fn emit_value_write(
         Kind::Float { wide } => {
             body.instruction(&I::LocalGet(cursor));
             push_float(body, function, param_count, operand, layout, frame, wide)?;
+            body.instruction(&I::I32Const(precision));
             body.instruction(&I::Call(float_write));
             body.instruction(&I::Drop);
         }
@@ -599,6 +609,12 @@ pub(super) fn emit(
                     match part {
                         InterpolationPart::FormattedValue(_, format) => radix_value(format.radix),
                         _ => 10,
+                    },
+                    match part {
+                        InterpolationPart::FormattedValue(_, format) => {
+                            float_precision(Some(*format))
+                        }
+                        _ => -1,
                     },
                 )?;
                 if let InterpolationPart::FormattedValue(_, format) = part {
@@ -734,6 +750,7 @@ pub(super) fn emit(
                 Kind::Float { wide } => {
                     body.instruction(&I::LocalGet(cursor));
                     push_float(body, function, param_count, operand, layout, frame, wide)?;
+                    body.instruction(&I::I32Const(-1));
                     body.instruction(&I::Call(float_write));
                     advance(body);
                 }
@@ -749,6 +766,7 @@ pub(super) fn emit(
                     int_len,
                     float_text,
                     radix_value(format.radix),
+                    float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalSet(scratch64));
                 body.instruction(&I::LocalGet(cursor));
@@ -770,6 +788,7 @@ pub(super) fn emit(
                     char_write,
                     float_write,
                     radix_value(format.radix),
+                    float_precision(Some(*format)),
                 )?;
                 body.instruction(&I::LocalGet(cursor));
                 body.instruction(&I::I32Const(i32::from(format.fill)));

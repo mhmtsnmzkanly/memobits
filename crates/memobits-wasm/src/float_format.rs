@@ -21,23 +21,24 @@ use wasm_encoder::{BlockType, Function as WasmFunction, Instruction as I, MemArg
 pub(super) const FUNCTION_COUNT: u32 = 8;
 const LIMBS: u32 = 40;
 const BIG_BYTES: u32 = LIMBS * 4;
+const DIGIT_BYTES: u32 = 2048;
 const DIGIT_OFFSET: u32 = 5 * BIG_BYTES;
-const TEXT_OFFSET: u32 = DIGIT_OFFSET + 32;
-const TEXT_BYTES: u32 = 336;
+const TEXT_OFFSET: u32 = DIGIT_OFFSET + DIGIT_BYTES;
+const TEXT_BYTES: u32 = 2048;
 pub(super) const SCRATCH_BYTES: u32 = TEXT_OFFSET + TEXT_BYTES;
 
 /// The function types, in the order of the functions.
 pub(super) fn signatures() -> Vec<(Vec<ValType>, Vec<ValType>)> {
     use ValType::{I32, I64};
     vec![
-        (vec![I32, I64, I32], vec![]),    // big_set
-        (vec![I32, I32], vec![]),         // big_mul
-        (vec![I32, I32], vec![I32]),      // big_cmp
-        (vec![I32, I32], vec![]),         // big_sub
-        (vec![I32, I32, I32], vec![]),    // big_add
-        (vec![I32, I32], vec![]),         // big_pow10
-        (vec![I64, I32], vec![I32]),      // float_text
-        (vec![I32, I64, I32], vec![I32]), // float_write
+        (vec![I32, I64, I32], vec![]),         // big_set
+        (vec![I32, I32], vec![]),              // big_mul
+        (vec![I32, I32], vec![I32]),           // big_cmp
+        (vec![I32, I32], vec![]),              // big_sub
+        (vec![I32, I32, I32], vec![]),         // big_add
+        (vec![I32, I32], vec![]),              // big_pow10
+        (vec![I64, I32, I32], vec![I32]),      // float_text
+        (vec![I32, I64, I32, I32], vec![I32]), // float_write
     ]
 }
 
@@ -202,12 +203,13 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
             ",
         ),
         assemble(
-            &[("bits", I64), ("is32", I32)],
+            &[("bits", I64), ("is32", I32), ("precision", I32)],
             &[
                 ("neg", I32), ("ex", I32), ("fr", I64), ("mbits", I32), ("bias", I32),
                 ("maxex", I32), ("f", I64), ("e", I32), ("asym", I32), ("incl", I32),
                 ("nonneg", I32), ("k", I32), ("n", I32), ("d", I32), ("c", I32), ("low", I32),
                 ("high", I32), ("pos", I32), ("ch", I32), ("i", I32),
+                ("target", I32), ("carrypos", I32), ("prev", I32),
             ],
             &callees,
             &format!(
@@ -237,7 +239,16 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                   i32.const 3 adv {finish} return
                 end
                 local.get $ex i32.eqz local.get $fr i64.eqz i32.and
-                if $zero i32.const 48 putc {finish} return end
+                if $zero
+                  i32.const 48 putc
+                  local.get $precision i32.const 0 i32.gt_s
+                  if $zero_fraction
+                    i32.const 46 putc
+                    local.get $pos i32.const 48 local.get $precision memory.fill
+                    local.get $precision adv
+                  end
+                  {finish} return
+                end
                 local.get $ex i32.eqz
                 if $subnormal
                   local.get $fr local.set $f
@@ -279,6 +290,27 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                   i32.const {s} i32.const 10 call $big_mul
                   local.get $k i32.const 1 i32.add local.set $k
                 end
+                block $digits_done
+                  local.get $precision i32.const 0 i32.ge_s
+                  if $fixed
+                    local.get $k local.get $precision i32.add local.set $target
+                    local.get $target i32.const 0 i32.le_s
+                    if $round_to_zero
+                      i32.const 48 local.set $d
+                      local.get $target i32.eqz
+                      if $halfway
+                        i32.const {t} i32.const {r} i32.const {r} call $big_add
+                        i32.const {t} i32.const {s} call $big_cmp i32.const 0 i32.gt_s
+                        if $round_up
+                          i32.const 49 local.set $d
+                        end
+                      end
+                      i32.const {digits} local.get $d i32.store8 0
+                      i32.const 1 local.set $n
+                      i32.const 1 local.get $precision i32.sub local.set $k
+                      br $digits_done
+                    end
+                  end
                 loop $digit
                   i32.const {r} i32.const 10 call $big_mul
                   i32.const {mp} i32.const 10 call $big_mul
@@ -291,6 +323,57 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                       local.get $d i32.const 1 i32.add local.set $d
                       br $count
                     end
+                  end
+                  local.get $precision i32.const 0 i32.ge_s
+                  if $fixed_digit
+                    local.get $n i32.const 1 i32.add local.get $target i32.eq
+                    if $last_digit
+                      i32.const {t} i32.const {r} i32.const {r} call $big_add
+                      i32.const {t} i32.const {s} call $big_cmp local.set $c
+                      local.get $c i32.const 0 i32.gt_s
+                      local.get $c i32.eqz local.get $d i32.const 1 i32.and i32.eqz i32.eqz i32.and
+                      i32.or
+                      if $round_decimal
+                        local.get $d i32.const 1 i32.add local.set $d
+                      end
+                      i32.const 0 local.set $c
+                      local.get $d i32.const 10 i32.eq
+                      if $carry
+                        i32.const 1 local.set $c
+                        i32.const 0 local.set $d
+                      end
+                      i32.const {digits} local.get $n i32.add local.get $d i32.const 48 i32.add i32.store8 0
+                      local.get $c
+                      if $carry_previous
+                        local.get $n i32.const 1 i32.sub local.set $carrypos
+                        block $carry_done
+                          loop $carry_loop
+                            local.get $carrypos i32.const 0 i32.lt_s br_if $carry_done
+                            i32.const {digits} local.get $carrypos i32.add i32.load8_u 0
+                            i32.const 48 i32.sub i32.const 1 i32.add local.tee $prev
+                            i32.const 10 i32.lt_u
+                            if $carry_stops
+                              i32.const {digits} local.get $carrypos i32.add
+                              local.get $prev i32.const 48 i32.add i32.store8 0
+                              br $carry_done
+                            end
+                            i32.const {digits} local.get $carrypos i32.add i32.const 48 i32.store8 0
+                            local.get $carrypos i32.const 1 i32.sub local.set $carrypos
+                            br $carry_loop
+                          end
+                        end
+                          local.get $carrypos i32.const 0 i32.lt_s
+                          if $carry_overflow
+                            i32.const {digits} i32.const 49 i32.store8 0
+                            local.get $k i32.const 1 i32.add local.set $k
+                          end
+                      end
+                      local.get $n i32.const 1 i32.add local.set $n
+                      br $digits_done
+                    end
+                    i32.const {digits} local.get $n i32.add local.get $d i32.const 48 i32.add i32.store8 0
+                    local.get $n i32.const 1 i32.add local.set $n
+                    br $digit
                   end
                   i32.const {r} i32.const {mm} call $big_cmp local.get $incl i32.lt_s local.set $low
                   i32.const {t} i32.const {r} i32.const {mp} call $big_add
@@ -315,6 +398,7 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                   i32.const {digits} local.get $n i32.add local.get $d i32.const 48 i32.add i32.store8 0
                   local.get $n i32.const 1 i32.add local.set $n
                 end
+                end
                 local.get $k i32.const 0 i32.le_s
                 if $small
                   i32.const 48 putc i32.const 46 putc
@@ -337,6 +421,22 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
                     local.get $n local.get $k i32.sub adv
                   end
                 end
+                local.get $precision i32.const 0 i32.gt_s
+                if $precision_tail
+                  local.get $n local.get $k i32.sub local.tee $c
+                  i32.const 0 i32.lt_s
+                  if $zero_fractional_count i32.const 0 local.set $c end
+                  local.get $c i32.eqz
+                  if $decimal_point i32.const 46 putc end
+                  block $tail_done
+                    loop $tail
+                      local.get $c local.get $precision i32.ge_s br_if $tail_done
+                      i32.const 48 putc
+                      local.get $c i32.const 1 i32.add local.set $c
+                      br $tail
+                    end
+                  end
+                end
                 {finish}
                 ",
                 finish = format!("local.get $pos i32.const {text} i32.sub"),
@@ -345,12 +445,12 @@ pub(super) fn functions(first: u32, scratch: u32) -> Vec<WasmFunction> {
             ),
         ),
         assemble(
-            &[("dest", I32), ("bits", I64), ("is32", I32)],
+            &[("dest", I32), ("bits", I64), ("is32", I32), ("precision", I32)],
             &[("len", I32)],
             &callees,
             &format!(
                 "
-                local.get $bits local.get $is32 call $float_text local.set $len
+                local.get $bits local.get $is32 local.get $precision call $float_text local.set $len
                 local.get $dest i32.const {text} local.get $len memory.copy
                 local.get $len
                 "
@@ -429,6 +529,7 @@ fn assemble(
             "return" => I::Return,
             "select" => I::Select,
             "i32.load" => I::I32Load(mem(next!().parse().unwrap())),
+            "i32.load8_u" => I::I32Load8U(mem(next!().parse().unwrap())),
             "i32.store" => I::I32Store(mem(next!().parse().unwrap())),
             "i32.store8" => I::I32Store8(mem(next!().parse().unwrap())),
             "memory.copy" => I::MemoryCopy {
@@ -508,7 +609,7 @@ mod tests {
         TypeSection,
     };
 
-    /// A module with the float functions only; `float_write(dest, bits, is32)`.
+    /// A module with the float functions only; `float_write(dest, bits, is32, precision)`.
     fn module() -> Vec<u8> {
         let mut types = TypeSection::new();
         let mut functions = FunctionSection::new();
@@ -561,12 +662,12 @@ mod tests {
             .instantiate_and_start(&mut store, &module)
             .unwrap();
         let write = instance
-            .get_typed_func::<(i32, i64, i32), i32>(&store, "float_write")
+            .get_typed_func::<(i32, i64, i32, i32), i32>(&store, "float_write")
             .unwrap();
         let memory = instance.get_memory(&store, "memory").unwrap();
-        let mut check = |bits: u64, is32: bool, expected: String| {
+        let mut check = |bits: u64, is32: bool, precision: i32, expected: String| {
             let len = write
-                .call(&mut store, (0, bits as i64, i32::from(is32)))
+                .call(&mut store, (0, bits as i64, i32::from(is32), precision))
                 .unwrap();
             let mut text = vec![0u8; len as usize];
             memory.read(&store, 0, &mut text).unwrap();
@@ -598,26 +699,70 @@ mod tests {
             0x3ff0_0000_0000_0000,
         ];
         for bits in edge64 {
-            check(bits, false, format!("{}", f64::from_bits(bits)));
+            check(bits, false, -1, format!("{}", f64::from_bits(bits)));
         }
         for _ in 0..2500 {
             let bits = next();
-            check(bits, false, format!("{}", f64::from_bits(bits)));
+            check(bits, false, -1, format!("{}", f64::from_bits(bits)));
         }
         for exponent in -323..=308 {
             let value: f64 = format!("1e{exponent}").parse().unwrap();
             for bits in [value.to_bits() - 1, value.to_bits(), value.to_bits() + 1] {
-                check(bits, false, format!("{}", f64::from_bits(bits)));
+                check(bits, false, -1, format!("{}", f64::from_bits(bits)));
             }
         }
         for _ in 0..2500 {
             let bits = next() as u32;
-            check(u64::from(bits), true, format!("{}", f32::from_bits(bits)));
+            check(
+                u64::from(bits),
+                true,
+                -1,
+                format!("{}", f32::from_bits(bits)),
+            );
         }
         for exponent in -45..=38 {
             let value: f32 = format!("1e{exponent}").parse().unwrap();
             for bits in [value.to_bits() - 1, value.to_bits(), value.to_bits() + 1] {
-                check(u64::from(bits), true, format!("{}", f32::from_bits(bits)));
+                check(
+                    u64::from(bits),
+                    true,
+                    -1,
+                    format!("{}", f32::from_bits(bits)),
+                );
+            }
+        }
+        let precision64 = [
+            0.0,
+            -0.0,
+            0.05,
+            0.5,
+            1.005,
+            2.675,
+            9.99,
+            99.95,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        for precision in [0usize, 1, 2, 3, 6, 17, 100, 1024] {
+            for value in precision64 {
+                check(
+                    value.to_bits(),
+                    false,
+                    precision as i32,
+                    format!("{value:.precision$}"),
+                );
+            }
+            for value in [0.0f32, -0.0, 0.05, 1.005, 9.99, f32::MIN_POSITIVE, f32::MAX] {
+                check(
+                    u64::from(value.to_bits()),
+                    true,
+                    precision as i32,
+                    format!("{value:.precision$}"),
+                );
             }
         }
     }

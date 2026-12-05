@@ -135,6 +135,36 @@ fn integer_radix_specifiers_parse_without_changing_the_width_rules() {
 }
 
 #[test]
+fn float_precision_specifiers_parse_with_optional_width_and_alignment() {
+    let parsed = parse(
+        SourceId(7),
+        "fn main() { let s := \"{a:.0}|{b:.2}|{c:>8.4}\"; }",
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!("function")
+    };
+    let StatementKind::Binding { value, .. } = &body.statements[0].kind else {
+        panic!("binding")
+    };
+    let ExprKind::Interpolation(parts) = &value.kind else {
+        panic!("interpolation")
+    };
+    let formats = parts
+        .iter()
+        .filter_map(|part| match part {
+            InterpolationPart::FormattedValue(_, format) => Some(format),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(formats.len(), 3);
+    assert_eq!(formats[0].precision, Some(0));
+    assert_eq!(formats[1].precision, Some(2));
+    assert_eq!(formats[2].precision, Some(4));
+    assert_eq!(formats[2].width, 8);
+}
+
+#[test]
 fn escaped_braces_alone_make_a_plain_literal_with_unescaped_text() {
     for (literal, text) in [
         ("{{}}", "{}"),
@@ -188,6 +218,8 @@ fn malformed_braces_are_lexical_errors() {
         "{name:foo}",
         "{name:>0}",
         "{name:1025}",
+        "{name:.1025}",
+        "{name:.}",
         "{name::4}",
     ] {
         let (_, messages) = initializer(literal);

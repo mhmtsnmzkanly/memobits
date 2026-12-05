@@ -356,6 +356,7 @@ pub struct InterpolationFormat {
     pub fill: u8,
     pub alignment: InterpolationAlignment,
     pub radix: InterpolationRadix,
+    pub precision: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -759,7 +760,7 @@ fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
                     .map_err(|()| InterpolationError {
                         start: offset,
                         end: close + 1,
-                        message: "format specifier must be `[<|>|^]WIDTH`, `WIDTH`, or `0WIDTH`, optionally followed by `b`, `o`, or `x`; WIDTH is from 1 to 1024",
+                        message: "format specifier accepts alignment and width, `.PRECISION` from 0 to 1024, and integer radix `b`, `o`, or `x`",
                     })?;
                 if !text.is_empty() {
                     parts.push(RawPart::Text(std::mem::take(&mut text)));
@@ -805,17 +806,31 @@ fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()
         Some(b'>') => (Right, &specifier[1..]),
         _ => (Right, specifier),
     };
-    let (fill, digits) = if let Some(digits) = rest.strip_prefix('0') {
+    let (width_text, precision) = match rest.split_once('.') {
+        Some((width, precision))
+            if !precision.is_empty()
+                && precision.bytes().all(|byte| byte.is_ascii_digit())
+                && !precision.contains('.') =>
+        {
+            (width, Some(precision.parse::<u16>().map_err(|_| ())?))
+        }
+        Some(_) => return Err(()),
+        None => (rest, None),
+    };
+    if precision.is_some_and(|precision| precision > 1024) {
+        return Err(());
+    }
+    let (fill, digits) = if let Some(digits) = width_text.strip_prefix('0') {
         (b'0', digits)
     } else {
-        (b' ', rest)
+        (b' ', width_text)
     };
-    if (digits.is_empty() && radix == InterpolationRadix::Decimal)
+    if (digits.is_empty() && precision.is_none() && radix == InterpolationRadix::Decimal)
         || !digits.bytes().all(|byte| byte.is_ascii_digit())
     {
         return Err(());
     }
-    let width = if digits.is_empty() && radix != InterpolationRadix::Decimal {
+    let width = if digits.is_empty() {
         1
     } else {
         digits.parse::<u16>().map_err(|_| ())?
@@ -828,6 +843,7 @@ fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()
         fill,
         alignment,
         radix,
+        precision,
     })
 }
 

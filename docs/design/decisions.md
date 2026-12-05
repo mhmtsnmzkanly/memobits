@@ -867,8 +867,8 @@ Facts about the shipped behavior; no new decisions.
   The three formatting helpers are added to the module only when an
   interpolation is reachable. Text pieces use the same static data table as
   string literals.
-- Limits: precision, radix, sign-aware numeric padding and other format
-  specifiers beyond G4-02; interpolating expressions or fields (bind a local first);
+- Limits: uppercase hex, prefixes, sign-aware numeric padding and other format
+  specifiers beyond G4-03; interpolating expressions or fields (bind a local first);
   interpolation in `const` initializers (a later step); raw literals.
 
 ### Shipped G4-02 details (2026-12-05)
@@ -883,7 +883,7 @@ Facts about the shipped behavior; no new decisions.
   lowercase hexadecimal (`x`), with optional alignment and width such as
   `{n:x}`, `{n:08x}` and `{n:>16b}`. Negative signed values keep a leading
   minus sign. Decimal remains the default; float precision, uppercase hex,
-  prefixes and sign-aware zero padding remain open.
+  prefixes and sign-aware zero padding remain open at this stage.
 - The resolved width and alignment are part of an interpolation's synthesized
   function shape. Wasm includes padding in its checked length pass, reserves
   once, then writes the fill bytes and value into the same allocation. Constant
@@ -892,6 +892,23 @@ Facts about the shipped behavior; no new decisions.
   categories, left/right/center alignment, zero fill, multibyte UTF-8 widths,
   source/Wasm output parity, IR rejection of invalid width/fill metadata, and
   4096 iterations under a one-page memory cap.
+
+### Shipped G4-03 details (2026-12-05)
+
+- Float precision syntax is `{value:.P}`, optionally combined with width and
+  alignment (`{value:>12.4}`). `P` is 0–1024 digits after the decimal point;
+  radix suffixes remain integer-only. Values use fixed decimal output, retain
+  exactly `P` fractional digits, and round to nearest with ties to even. The
+  formatter rounds from the exact IEEE value, so cases such as `1.005f64` agree
+  with Rust's `Display` precision rather than rounding its shortest decimal
+  spelling. Negative zero, subnormals, infinities and NaN are covered.
+- The guest float helper uses its exact big-integer ratio state to produce the
+  requested digits, handle decimal carry, and append precision zeros. Its
+  static digit/text buffers are sized for the 1024-digit bound. Constant float
+  interpolation folds with Rust formatting at the same precision.
+- Tests compare f32/f64 boundaries and precision from 0 through 1024 against
+  Rust, including ties, carry, subnormals and non-finite values; CLI tests
+  compare source and Wasm output and constant folding.
 
 ### Shipped G6 details (2026-11-24)
 

@@ -108,7 +108,7 @@ selected exports and bundled/sidecar choice.
 
 ## Known open items
 
-- interpolation float precision, uppercase hex, prefixes and sign-aware numeric formatting;
+- interpolation uppercase hex, prefixes and sign-aware numeric formatting;
   `overflowing_*`, `pow`, `abs`, rotates, bit counts.
 - `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an

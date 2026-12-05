@@ -364,6 +364,7 @@ pub struct InterpolationFormat {
     pub fill: u8,
     pub alignment: InterpolationAlignment,
     pub radix: InterpolationRadix,
+    pub precision: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1964,6 +1965,11 @@ fn validate_instruction(
                 }) || format.is_some_and(|format| {
                     format.radix != InterpolationRadix::Decimal
                         && !matches!(input, Some(Type::Primitive(kind)) if matches!(kind, Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64 | Primitive::U8 | Primitive::U16 | Primitive::U32 | Primitive::U64))
+                }) || format.is_some_and(|format| {
+                    format.precision.is_some_and(|precision| precision > 1024)
+                        || (format.precision.is_some()
+                            && (format.radix != InterpolationRadix::Decimal
+                                || !matches!(input, Some(Type::Primitive(Primitive::F32 | Primitive::F64)))))
                 }) {
                     push(
                         errors,

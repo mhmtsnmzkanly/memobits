@@ -421,9 +421,9 @@ test fn text_length_and_concat() {
 // binary, `{n:o}` octal and `{n:x}` lowercase hexadecimal, with width and
 // alignment such as `{n:08x}`. Negative values keep their minus sign. Supported
 // values are every integer width (decimal by default, `-` for a
-// negative number), floats (Rust's `Display` text: the shortest digits that
-// read back as the same value, never an exponent, `1` for 1.0, `-0`, `NaN`,
-// `inf`, `-inf`), `bool` (`true` / `false`), `char` (its UTF-8 bytes) and
+// negative number), floats (Rust's `Display` text by default; `{value:.2}`
+// requests two digits after the decimal point and rounds the exact f32/f64
+// value), `bool` (`true` / `false`), `char` (its UTF-8 bytes) and
 // `string` (its bytes). Structs, enums, lists and other types are
 // rejected with a diagnostic; only a plain identifier may appear between the
 // braces (no expressions, field access or calls). A literal with a

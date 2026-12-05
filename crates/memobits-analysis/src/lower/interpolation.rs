@@ -309,5 +309,6 @@ fn lower_format(format: SyntaxFormat) -> IrFormat {
             SyntaxRadix::Octal => IrRadix::Octal,
             SyntaxRadix::HexLower => IrRadix::HexLower,
         },
+        precision: format.precision,
     }
 }

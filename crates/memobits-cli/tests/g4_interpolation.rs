@@ -573,6 +573,12 @@ fn unsupported_and_unknown_values_are_clear_diagnostics() {
         "TE017",
         "interpolation require an integer",
     );
+    rejects(
+        &f,
+        "fn main() -> i32 { let value := 1; let s := \"{value:.2}\"; 0 }\n",
+        "TE017",
+        "precision requires an f32 or f64",
+    );
     // A function name is not a value.
     rejects(
         &f,
@@ -834,6 +840,26 @@ fn integer_radix_interpolation_matches_in_source_and_wasm() {
 }
 
 #[test]
+fn float_precision_interpolation_matches_rust_in_source_and_wasm() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let expected = format!(
+        "{:.2}|{:.1}|{:.2}|{:.1}|{:.2}|{:.0}|{:>8.4}",
+        0.1f32, 0.05f64, 1.005f64, 9.99f64, -0.0f64, 3.75f64, 12.3456f64,
+    );
+    let check = expect(
+        "let small: f32 = 0.1; let half: f64 = 0.05; let round: f64 = 1.005; let carry: f64 = 9.99; let negative_zero: f64 = -0.0; let whole: f64 = 3.75; let aligned: f64 = 12.3456;",
+        "{small:.2}|{half:.1}|{round:.2}|{carry:.1}|{negative_zero:.2}|{whole:.0}|{aligned:>8.4}",
+        &expected,
+    );
+    project(
+        &f,
+        "alloc = true",
+        &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
 fn padded_interpolation_releases_each_result_under_capped_memory() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
@@ -883,6 +909,20 @@ fn constant_radix_interpolation_keeps_the_requested_padding() {
         &f,
         "alloc = true",
         &format!("{AT}const N: u32 = 255;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn constant_float_precision_interpolation_matches_rust() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    let check = expect("", "{A:.2}|{B:.1}", "0.10|10.0");
+    project(
+        &f,
+        "alloc = true",
+        &format!(
+            "{AT}const A: f32 = 0.1;\nconst B: f64 = 9.99;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
+        ),
     );
     run_source_and_wasm(&f, OK);
 }

@@ -106,18 +106,28 @@ fn formatted_interpolation_rejects_out_of_range_widths_and_unsupported_fill_byte
             fill: b' ',
             alignment: InterpolationAlignment::Right,
             radix: InterpolationRadix::Decimal,
+            precision: None,
         },
         InterpolationFormat {
             width: 1025,
             fill: b' ',
             alignment: InterpolationAlignment::Left,
             radix: InterpolationRadix::Decimal,
+            precision: None,
         },
         InterpolationFormat {
             width: 3,
             fill: b'_',
             alignment: InterpolationAlignment::Center,
             radix: InterpolationRadix::Decimal,
+            precision: None,
+        },
+        InterpolationFormat {
+            width: 3,
+            fill: b' ',
+            alignment: InterpolationAlignment::Right,
+            radix: InterpolationRadix::Decimal,
+            precision: Some(1025),
         },
     ] {
         let mut f = function();

@@ -1448,9 +1448,9 @@ impl Rewriter<'_, '_> {
                                 Lookup::Value((_, CVal::Str(v))) => Some(v),
                                 // Rust's `Display`, the exact text the guest formatter produces.
                                 Lookup::Value((CTy::F32, CVal::Float(v))) => {
-                                    Some(format!("{}", v as f32))
+                                    Some(format_float(v as f32, format))
                                 }
-                                Lookup::Value((_, CVal::Float(v))) => Some(format!("{v}")),
+                                Lookup::Value((_, CVal::Float(v))) => Some(format_float(v, format)),
                                 _ => None,
                             },
                             _ => None,
@@ -1663,5 +1663,12 @@ fn format_integer(value: i128, radix: InterpolationRadix) -> String {
         format!("-{digits}")
     } else {
         digits
+    }
+}
+
+fn format_float(value: impl std::fmt::Display, format: Option<InterpolationFormat>) -> String {
+    match format.and_then(|format| format.precision) {
+        Some(precision) => format!("{value:.precision$}", precision = usize::from(precision)),
+        None => format!("{value}"),
     }
 }

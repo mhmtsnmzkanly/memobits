@@ -7455,6 +7455,15 @@ impl Checker {
                             "binary, octal and hexadecimal interpolation require an integer value",
                         );
                     }
+                    if format.is_some_and(|format| format.precision.is_some())
+                        && !matches!(&ty, Ty::Primitive("f32" | "f64"))
+                    {
+                        self.error(
+                            17,
+                            value.span,
+                            "interpolation precision requires an f32 or f64 value",
+                        );
+                    }
                 }
                 Ty::String
             }
