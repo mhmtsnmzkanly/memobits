@@ -1690,3 +1690,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Nested public records can contain these List fields. String-element and recursive Lists, enums and other non-scalar aggregates remain gated.
 - Coverage runs a nested `List<u32>` Error through core Wasm and Component, including 256 calls with post-return after each; entry ABI tests cover all primitive List tags and v7 rejection, and runtime tests validate element bounds.
 
+## S5-2b String-element List Error fields follow-up (2026-12-05)
+- Error metadata v9 adds `List<String>` descriptors while retaining v2–v8 decoding. The Component adapter reserves canonical 8-byte String descriptors, transfers UTF-8 pointer/length pairs, and keeps the source List, each owned String, and canonical descriptor allocation alive until post-return.
+- Core decoding validates String pointers, bounds and UTF-8. Component WIT validation checks the declared `list<string>` shape and the canonical UTF-8 adapter validates lifted strings. Recursive List Error fields remain gated.
+- Coverage compares core and Component values and runs 256 repeated Component calls with post-return; ABI v8 rejection and runtime String-list bounds/UTF-8 checks pass.
+

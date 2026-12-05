@@ -14,8 +14,8 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// a bounded primitive/String-field description for returned Error values. Version 6
 /// extends scalar nested options to sixteen levels. Version 7 allows dotted
 /// field paths for nested Error records. Version 8 describes primitive Lists
-/// in Error fields.
-const VERSION: u8 = 8;
+/// in Error fields. Version 9 adds `List<String>` Error fields.
+const VERSION: u8 = 9;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
@@ -63,6 +63,7 @@ pub enum Scalar {
     ListU64 = 24,
     ListF32 = 25,
     ListF64 = 26,
+    ListString = 27,
 }
 
 impl Scalar {
@@ -94,6 +95,7 @@ impl Scalar {
             24 => Self::ListU64,
             25 => Self::ListF32,
             26 => Self::ListF64,
+            27 => Self::ListString,
             _ => return None,
         })
     }
@@ -118,6 +120,7 @@ impl Scalar {
             | Self::ListU64
             | Self::ListF32
             | Self::ListF64 => 12,
+            Self::ListString => 12,
         }
     }
 
@@ -137,6 +140,7 @@ impl Scalar {
             | Self::ListU64
             | Self::ListF32
             | Self::ListF64 => 8,
+            Self::ListString => 8,
             _ => self.width(),
         }
     }
@@ -165,6 +169,7 @@ impl Scalar {
             | Self::ListU64
             | Self::ListF32
             | Self::ListF64 => 4,
+            Self::ListString => 4,
         }
     }
 
@@ -182,6 +187,7 @@ impl Scalar {
             Self::ListU64 => Self::U64,
             Self::ListF32 => Self::F32,
             Self::ListF64 => Self::F64,
+            Self::ListString => Self::String,
             _ => return None,
         })
     }
@@ -200,6 +206,7 @@ impl Scalar {
             Self::U64 => Self::ListU64,
             Self::F32 => Self::ListF32,
             Self::F64 => Self::ListF64,
+            Self::String => Self::ListString,
             _ => return None,
         })
     }
@@ -370,6 +377,7 @@ impl<'a> Metadata<'a> {
                     self.size - u32::from(self.payload_offset),
                     version >= 7,
                     version >= 8,
+                    version >= 9,
                 );
         }
         if self.family == Family::Option {
@@ -404,6 +412,7 @@ impl<'a> Metadata<'a> {
                 self.size - offset,
                 version >= 7,
                 version >= 8,
+                version >= 9,
             )
     }
 }
@@ -413,6 +422,7 @@ fn valid_error_fields(
     result_size: u32,
     allow_nested_paths: bool,
     allow_lists: bool,
+    allow_string_lists: bool,
 ) -> bool {
     if fields.is_empty() {
         return true;
@@ -434,6 +444,9 @@ fn valid_error_fields(
             return false;
         };
         if scalar.list_element().is_some() && !allow_lists {
+            return false;
+        }
+        if scalar == Scalar::ListString && !allow_string_lists {
             return false;
         }
         let (Ok(source), Ok(canonical)) = (source.parse::<u32>(), canonical.parse::<u32>()) else {
@@ -917,6 +930,14 @@ mod tests {
         let mut legacy_list = encoded_list;
         legacy_list[0] = 7;
         assert!(Metadata::decode(&legacy_list).is_none());
+        let string_list_metadata = Metadata {
+            error_fields: "code,8,4,0;values,27,8,4",
+            size: 32,
+            ..metadata
+        };
+        let mut legacy_string_list = string_list_metadata.encode().unwrap();
+        legacy_string_list[0] = 8;
+        assert!(Metadata::decode(&legacy_string_list).is_none());
         for list_scalar in [
             Scalar::ListBool,
             Scalar::ListChar,
@@ -930,6 +951,7 @@ mod tests {
             Scalar::ListU64,
             Scalar::ListF32,
             Scalar::ListF64,
+            Scalar::ListString,
         ] {
             let schema = format!("code,8,4,0;values,{},8,4", list_scalar as u8);
             let encoded = Metadata {

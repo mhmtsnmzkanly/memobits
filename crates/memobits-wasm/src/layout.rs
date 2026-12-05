@@ -68,6 +68,7 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
             Type::Primitive(_) | Type::String => true,
             Type::List(element) => {
                 matches!(element.as_ref(), Type::Primitive(primitive) if *primitive != Primitive::Unit)
+                    || **element == Type::String
             }
             Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
             Type::Struct(id) => {

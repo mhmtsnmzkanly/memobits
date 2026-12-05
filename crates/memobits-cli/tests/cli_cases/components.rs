@@ -2708,10 +2708,6 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             "primitive payload",
         ),
         (
-            "use alloc::List; pub type Derived: Error { pub labels: List<string> } pub fn work() -> i32 ! Derived { let labels: List<string> = []; Err(Derived { code: 4, labels: labels }) }",
-            "supports primitive, String, or nested record fields only",
-        ),
-        (
             "use alloc::List; pub type Derived: Error { pub labels: List<List<u32>> } pub fn work() -> i32 ! Derived { let labels: List<List<u32>> = []; Err(Derived { code: 4, labels: labels }) }",
             "supports primitive, String, or nested record fields only",
         ),
@@ -3834,15 +3830,79 @@ fn component_outcomes_transfer_primitive_list_error_fields_and_clean_them_in_pos
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_outcomes_transfer_string_list_error_fields_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-string-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List;\npub type Detail { pub labels: List<string> }\npub type Derived: Error { pub detail: Detail }\nfn make_labels() -> List<string> { var labels: List<string> = []; labels.push(\"Zoë 東京 🌍\"); labels.push(\"second\"); labels }\nfn main() -> i32 ! Derived { let labels := make_labels(); let detail := Detail { labels: labels }; Err(Derived { code: 19, detail: detail }) }\n",
+    );
+    for args in [
+        &["build", "--output", "string-list-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "string-list-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(component-string-list-error::main::Derived, code=19, detail.labels=list([string(\"Zoë 東京 🌍\"), string(\"second\")]))\n";
+    for artifact in [
+        "string-list-error-core.wasm",
+        "string-list-error-component.wasm",
+    ] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("string-list-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(19)),
+                    (detail_name, Val::Record(detail)),
+                ] if code == "code" && detail_name == "detail"
+                    && matches!(detail.as_slice(), [
+                        (labels_name, Val::List(labels)),
+                    ] if labels_name == "labels"
+                        && matches!(labels.as_slice(), [
+                            Val::String(first), Val::String(second),
+                        ] if first == "Zoë 東京 🌍" && second == "second"))))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='library-derived-error'\nentry='main::main'\n[export]\nchecked='main::checked'\n",
+        "[package]\nname='library-derived-error'\nentry='main::main'\n[build]\nalloc=true\n[export]\nchecked='main::checked'\n",
     );
     f.write(
         "src/main.mb",
-        "pub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string }\npub fn checked() -> i32 ! Derived { Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\") }) }\nfn main() {}\n",
+        "use alloc::List;\npub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string, pub labels: List<string> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\"), labels: labels }) }\nfn main() {}\n",
     );
     for args in [
         &["build", "--lib", "--output", "derived-core.wasm"][..],
@@ -3857,7 +3917,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
-    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"))\n";
+    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"), labels=list([string(\"library 🌍\")]))\n";
     for (artifact, entry) in [
         ("derived-core.wasm", "checked"),
         ("derived-component.wasm", "checked"),
@@ -3887,8 +3947,10 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
                     (stage, Val::U16(5)),
                     (observed, Val::S64(8589934593)),
                     (message, Val::String(text)),
+                    (labels, Val::List(labels_value)),
                 ] if code == "code" && stage == "stage" && observed == "observed"
-                    && message == "message" && text == "checked 🌍"))));
+                    && message == "message" && text == "checked 🌍" && labels == "labels"
+                    && matches!(labels_value.as_slice(), [Val::String(label)] if label == "library 🌍")))));
         checked.post_return(&mut store).unwrap();
     }
 }

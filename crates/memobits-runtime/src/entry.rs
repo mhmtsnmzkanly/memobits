@@ -191,19 +191,7 @@ pub(crate) fn decode(
                         .get(start..end)
                         .ok_or_else(|| invalid("Error field lies outside the result"))?;
                     let value = if field.scalar == Scalar::String {
-                        let pointer = u32::from_le_bytes(field_bytes[..4].try_into().unwrap());
-                        let length = u32::from_le_bytes(field_bytes[4..8].try_into().unwrap());
-                        let end = pointer
-                            .checked_add(length)
-                            .ok_or_else(|| invalid("Error String range overflow"))?;
-                        let bytes = memory
-                            .get(pointer as usize..end as usize)
-                            .ok_or_else(|| invalid("Error String lies outside guest memory"))?;
-                        EntrySuccess::String(
-                            std::str::from_utf8(bytes)
-                                .map_err(|_| invalid("Error String is not valid UTF-8"))?
-                                .to_owned(),
-                        )
+                        EntrySuccess::String(read_error_string(memory, field_bytes)?)
                     } else if let Some(element) = field.scalar.list_element() {
                         read_error_list(memory, field_bytes, element)?
                     } else {
@@ -275,6 +263,7 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
         | Scalar::ListU64
         | Scalar::ListF32
         | Scalar::ListF64 => unreachable!("List is only valid in a declared Error field"),
+        Scalar::ListString => unreachable!("List is only valid in a declared Error field"),
     })
 }
 
@@ -299,11 +288,35 @@ fn read_error_list(
         .get(pointer as usize..end as usize)
         .ok_or_else(|| invalid("Error List lies outside guest memory"))?;
     let width = element.width() as usize;
-    let values = bytes
-        .chunks_exact(width)
-        .map(|item| read_success(element, item))
-        .collect::<Result<Vec<_>, _>>()?;
+    let values = if element == Scalar::String {
+        bytes
+            .chunks_exact(width)
+            .map(|item| read_error_string(memory, item).map(EntrySuccess::String))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        bytes
+            .chunks_exact(width)
+            .map(|item| read_success(element, item))
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(EntrySuccess::List(values))
+}
+
+fn read_error_string(memory: &[u8], descriptor: &[u8]) -> Result<String, RunError> {
+    let pointer = u32::from_le_bytes(descriptor[..4].try_into().unwrap());
+    let length = u32::from_le_bytes(descriptor[4..8].try_into().unwrap());
+    if length != 0 && pointer == 0 {
+        return Err(invalid("Error String has an invalid pointer"));
+    }
+    let end = pointer
+        .checked_add(length)
+        .ok_or_else(|| invalid("Error String range overflow"))?;
+    let bytes = memory
+        .get(pointer as usize..end as usize)
+        .ok_or_else(|| invalid("Error String lies outside guest memory"))?;
+    Ok(std::str::from_utf8(bytes)
+        .map_err(|_| invalid("Error String is not valid UTF-8"))?
+        .to_owned())
 }
 
 pub(crate) fn invalid(message: &str) -> RunError {
@@ -384,6 +397,25 @@ mod tests {
         descriptor[..4].copy_from_slice(&24u32.to_le_bytes());
         descriptor[4..8].copy_from_slice(&20u32.to_le_bytes());
         assert!(read_error_list(&memory, &descriptor, Scalar::U32).is_err());
+
+        let mut string_memory = vec![0; 64];
+        string_memory[24..28].copy_from_slice(&48u32.to_le_bytes());
+        string_memory[28..32].copy_from_slice(&5u32.to_le_bytes());
+        string_memory[32..36].copy_from_slice(&40u32.to_le_bytes());
+        string_memory[48..53].copy_from_slice("hello".as_bytes());
+        let mut string_list = Vec::new();
+        string_list.extend(24u32.to_le_bytes());
+        string_list.extend(1u32.to_le_bytes());
+        string_list.extend(36u32.to_le_bytes());
+        assert!(matches!(
+            read_error_list(&string_memory, &string_list, Scalar::String),
+            Ok(EntrySuccess::List(items)) if items == vec![EntrySuccess::String("hello".into())]
+        ));
+        string_memory[28..32].copy_from_slice(&32u32.to_le_bytes());
+        assert!(read_error_list(&string_memory, &string_list, Scalar::String).is_err());
+        string_memory[28..32].copy_from_slice(&1u32.to_le_bytes());
+        string_memory[48] = 0xff;
+        assert!(read_error_list(&string_memory, &string_list, Scalar::String).is_err());
     }
 
     fn metadata() -> Vec<u8> {

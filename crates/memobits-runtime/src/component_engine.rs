@@ -92,7 +92,8 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
         | Scalar::ListU32
         | Scalar::ListU64
         | Scalar::ListF32
-        | Scalar::ListF64 => unreachable!("List types are checked separately"),
+        | Scalar::ListF64
+        | Scalar::ListString => unreachable!("List types are checked separately"),
     }
 }
 

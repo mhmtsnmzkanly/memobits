@@ -1194,6 +1194,15 @@ pub fn encode(
                 );
                 core_exports.push(("release", ExportKind::Func, release));
             }
+            if adapter.has_list_string_fields {
+                let reserve = component.core_alias_export(
+                    None,
+                    instance,
+                    "__memobits_component_reserve",
+                    ExportKind::Func,
+                );
+                core_exports.push(("reserve", ExportKind::Func, reserve));
+            }
             let imports = component.core_instantiate_exports(None, core_exports);
             let shim = component.core_module_raw(None, &adapter.module);
             let shim_instance =
@@ -1201,7 +1210,7 @@ pub fn encode(
             let shim_func =
                 component.core_alias_export(None, shim_instance, "main", ExportKind::Func);
             let mut options = vec![wasm_encoder::CanonicalOption::Memory(memory)];
-            if adapter.has_string_fields {
+            if adapter.has_string_fields || adapter.has_list_string_fields {
                 options.push(wasm_encoder::CanonicalOption::UTF8);
             }
             if adapter.has_owned_fields {
