@@ -1671,3 +1671,7 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Long member chains now break before each `.` selector, one indentation level beyond the start of the expression; short chains remain inline. String literal tokens remain byte-for-byte unchanged and can exceed the 100-column width by design.
 - Verification: the full `memobits-syntax` test suite passed, including formatter corpus idempotence/syntax preservation, and all 8 `memobits-cli/tests/s5_fmt.rs` tests passed.
 
+## S5-2b nested scalar options follow-up (2026-12-05)
+- Application and Component scalar option results now support up to sixteen nested levels. Metadata v6 and its 8-bit payload offsets already represent this depth; the format version is unchanged. Seventeen levels still fail before replacing an existing artifact.
+- Coverage compares source, core Wasmi, core Wasmtime and Component results for outer `None`, a deepest-level `None`, and sixteen `Some` values; entry ABI and runtime tests pass.
+

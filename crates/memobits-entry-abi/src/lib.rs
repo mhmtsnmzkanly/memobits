@@ -12,9 +12,9 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// entry family while continuing to decode version 2 metadata. Version 4 adds
 /// Unit result successes while preserving prior versions. Version 5 carries
 /// a bounded primitive-field description for returned Error values. Version 6
-/// extends the scalar nested-option adapter to a bounded depth of eight.
+/// extends the scalar nested-option adapter to a bounded depth of sixteen.
 const VERSION: u8 = 6;
-pub const MAX_NESTED_OPTION_DEPTH: u32 = 8;
+pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
 const LIBRARY_VERSION: u8 = 1;

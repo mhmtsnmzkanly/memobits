@@ -2,7 +2,7 @@
 
 Status: implementation in progress, updated 2026-12-04. An experimental
 scalar/Unit application component, application components returning
-primitive `T?`, scalar options through eight levels, or `T ! Error` / `T ?! Error` for bool, char,
+primitive `T?`, scalar options through sixteen levels, or `T ! Error` / `T ?! Error` for bool, char,
 integer or float `T` with root or supported derived `Error`, and a scalar library component
 can be built; this is not yet the complete S5-2b contract. Recognized
 compiler-generated checked traps and stack exhaustion use
@@ -17,7 +17,7 @@ language or package decisions to accepted contracts.
 
 `mb build` emits a core module. Application `main` is a zero-argument export;
 scalar library functions are exported under manifest `[export]` aliases. A
-primitive application option or outcome, including one-to-eight-level nested scalar options,
+primitive application option or outcome, including one-to-sixteen-level nested scalar options,
 uses a private entry adapter and metadata. Direct WIT `string` values use a
 canonical ABI adapter and allocator ownership rules. Public record exports use
 canonical adapters for primitive, String, nested List, and nested public-record
@@ -40,7 +40,7 @@ implementation slice.
 | Unit function result | No WIT result | Unit parameters or stored Unit values require an explicit representation decision; reject them initially. |
 | `string` | `string` | Supported for direct application results and library parameters/results, and as the element of nested lists through depth sixteen. Wasmtime's canonical UTF-8 lowering validates host strings; adapters copy inputs into owned Memobits strings, release canonical input buffers after the call, and release returned allocations through `post-return`. A borrowed String parameter is also supported when it is the declared source of a library `(borrow string)?` result; the result view is copied to owned WIT storage before return. Nesting beyond sixteen list levels remains gated. |
 | `List<T>` | `list<T>` | Supported for primitive scalar `T` and `String` leaves through sixteen nested list levels. Inputs use recursive guest-owned copies and release canonical allocations after transfer; results use recursive canonical post-return cleanup. Nesting beyond sixteen levels and other owned element types remain gated. |
-| `T?` | `option<T>` | Application results and explicitly exported library results support bool, char, integer and float `T` and preserve `Some`/`None`. Library parameters may be owned scalar values. Application results with one through eight nested scalar options map to the same depth of WIT `option`, preserving each `Some`/`None` state. Library exports also support `(borrow string)? from parameter` as `option<string>` when the named source is a String parameter; the adapter copies a valid view into owned canonical result storage and releases it in `post-return`. Other aggregate payloads and borrowed-result shapes remain gated. Internal tags and payloads are converted to the canonical ABI. |
+| `T?` | `option<T>` | Application results and explicitly exported library results support bool, char, integer and float `T` and preserve `Some`/`None`. Library parameters may be owned scalar values. Application results with one through sixteen nested scalar options map to the same depth of WIT `option`, preserving each `Some`/`None` state. Library exports also support `(borrow string)? from parameter` as `option<string>` when the named source is a String parameter; the adapter copies a valid view into owned canonical result storage and releases it in `post-return`. Other aggregate payloads and borrowed-result shapes remain gated. Internal tags and payloads are converted to the canonical ABI. |
 | `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application results and explicitly exported library results support Unit or bool, char, integer or float `T` and root or derived `Error` records whose fields are public primitive scalars; Unit maps to `result<_, error>`. Derived error records preserve declared fields and full type identity. Unsupported/private or non-primitive fields remain gated. Returned `Err` is not a trap. |
 | Tuple | `tuple<...>` | Preserve element order. Source tuple labels do not create WIT fields. |
 | Public nominal struct | Named WIT `record` | Shipped for non-empty, non-generic records with all fields public and primitive, `String`, List fields with primitive/String leaves through 16 levels, or nested public non-generic records. Nested WIT records preserve each nominal type. Flattened canonical fields are copied into inline guest record layouts; normalized field-name collisions, private nested types and unsupported shapes are rejected. Core inputs are copied into guest-owned storage and released after the call; canonical String/List inputs are released after transfer. Core results are copied to 8-byte-aligned canonical storage; nested String/List allocations and the result block are released by `post-return`. Other owned fields and structural anonymous records remain gated. |
@@ -71,7 +71,7 @@ world application {
 ```
 
 The experimental executable vertical slice covers zero-argument application
-entries with scalar, Unit, supported primitive `T?`, scalar options through eight levels, or supported `T ! Error` / `T ?! Error` results. A component validator and an
+entries with scalar, Unit, supported primitive `T?`, scalar options through sixteen levels, or supported `T ! Error` / `T ?! Error` results. A component validator and an
 independent WIT decoder check the actual export and type, and `mb exec` invokes
 it for comparison with core Wasm.
 `mb run` and `mb test` continue to use Wasmi; `mb exec` uses Wasmtime. A

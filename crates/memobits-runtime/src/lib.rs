@@ -152,7 +152,7 @@ pub enum RunValue {
     Option(Option<EntrySuccess>),
     /// A two-level scalar option application entry.
     NestedOption(Option<Option<EntrySuccess>>),
-    /// A three-to-eight-level scalar option entry. `some_depth` counts the
+    /// A three-to-sixteen-level scalar option entry. `some_depth` counts the
     /// leading `Some` variants; `value` is absent when the terminal variant is
     /// `None`.
     DeepOption {
