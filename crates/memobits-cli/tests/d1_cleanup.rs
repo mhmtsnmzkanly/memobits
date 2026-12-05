@@ -163,24 +163,18 @@ const ITERATIONS: u32 = 4_096;
 const TEXT_BYTES: usize = 1_024;
 
 #[test]
-fn error_derived_types_reject_nested_string_owners() {
+fn error_derived_types_reject_array_string_owners() {
     let f = Fixture::new("memobits-d1-cleanup");
     project(&f, "d1-error-ancestry", "fn main() -> u32 { 0 }");
-    for (source, name) in [
-        (
-            "type Label { text: string } type Failure: Error { l: Label } fn main() {}",
-            "Failure",
-        ),
-        (
-            "type Label { text: string } type Failure: Error { items: array<Label, 2> } fn main() {}",
-            "Failure",
-        ),
-    ] {
+    for (source, name) in [(
+        "type Label { text: string } type Failure: Error { items: array<Label, 2> } fn main() {}",
+        "Failure",
+    )] {
         rejects(
             &f,
             source,
             "LE900",
-            &format!("Error-derived type '{name}' can contain only primitive and String fields"),
+            &format!("Error-derived type '{name}' supports primitive, String, or nested record fields only"),
         );
     }
 }

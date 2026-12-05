@@ -144,7 +144,7 @@ fn main() -> i32 {
   header; standalone option families use error ID 0 and an empty name. Version
   2 replaced the three-state family of version 1 with `T ?! E`; version 3 adds
   the nested-option family; version 4 adds Unit result successes. Unit uses the
-  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through sixteen levels while retaining v2–v5 decoding. Outcome metadata records
+  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through sixteen levels; version 7 adds dotted primitive/String leaf paths for nested Error records. Both remain backward-compatible with v2–v6 decoding. Outcome metadata records
   only the declared `E`.
   Owning a concrete error through an ancestor type
   requires a separate conversion feature. The host checks the stored error

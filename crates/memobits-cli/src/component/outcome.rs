@@ -131,10 +131,13 @@ fn classify(program: &Program, ty: &Type) -> Result<Option<(bool, Option<TypeId>
         || fields.iter().any(|field| {
             !matches!(field.ty, Type::String)
                 && !matches!(field.ty, Type::Primitive(primitive) if primitive != Primitive::Unit)
+                && (!matches!(field.ty, Type::Struct(_))
+                    || super::record_adapter::record(&field.ty, program).is_err())
         })
     {
         return Err(
-            "component outcomes require Error fields that are primitive scalars or String".into(),
+            "component outcomes require primitive, String, or supported nested record Error fields"
+                .into(),
         );
     }
     Ok(Some((false, Some(*error_id))))
@@ -167,6 +170,41 @@ fn error_field_scalar(ty: &Type) -> Option<Scalar> {
     } else {
         primitive_scalar(ty)
     }
+}
+
+fn expected_error_fields(
+    program: &Program,
+    error_id: TypeId,
+) -> Result<Vec<(String, Scalar, u32)>, String> {
+    fn walk(
+        fields: &[super::record_adapter::Field],
+        prefix: &str,
+        canonical_base: u32,
+        output: &mut Vec<(String, Scalar, u32)>,
+    ) -> Result<(), String> {
+        for field in fields {
+            let path = if prefix.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{prefix}.{}", field.name)
+            };
+            let canonical_offset = canonical_base
+                .checked_add(field.canonical_offset)
+                .ok_or("canonical Error field offset overflow")?;
+            if field.children.is_empty() {
+                let scalar =
+                    error_field_scalar(&field.ty).ok_or("unsupported nested Error field type")?;
+                output.push((path, scalar, canonical_offset));
+            } else {
+                walk(&field.children, &path, canonical_offset, output)?;
+            }
+        }
+        Ok(())
+    }
+    let record = super::record_adapter::record(&Type::Struct(error_id), program)?;
+    let mut fields = Vec::new();
+    walk(&record.fields, "", 0, &mut fields)?;
+    Ok(fields)
 }
 
 fn prepare_from_metadata(
@@ -240,13 +278,12 @@ fn prepare_from_metadata(
         return Err("derived Error outcomes require field metadata".into());
     }
     if let Some(error_id) = error_type {
-        let TypeDefKind::Struct { fields } = &program.types[error_id.0 as usize].kind else {
-            return Err("outcome Error identity is not a struct".into());
-        };
-        if fields.len() != error_fields.len()
-            || fields.iter().zip(&error_fields).any(|(source, adapter)| {
-                source.name != adapter.name
-                    || error_field_scalar(&source.ty) != Some(adapter.scalar)
+        let expected = expected_error_fields(program, error_id)?;
+        if expected.len() != error_fields.len()
+            || expected.iter().zip(&error_fields).any(|(source, adapter)| {
+                source.0 != adapter.name
+                    || source.1 != adapter.scalar
+                    || source.2 != adapter.canonical_offset
             })
         {
             return Err("outcome metadata Error fields do not match its source type".into());

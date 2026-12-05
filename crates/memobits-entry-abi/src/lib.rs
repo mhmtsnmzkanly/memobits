@@ -12,8 +12,9 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// entry family while continuing to decode version 2 metadata. Version 4 adds
 /// Unit result successes while preserving prior versions. Version 5 carries
 /// a bounded primitive/String-field description for returned Error values. Version 6
-/// extends the scalar nested-option adapter to a bounded depth of sixteen.
-const VERSION: u8 = 6;
+/// extends scalar nested options to sixteen levels. Version 7 allows dotted
+/// field paths for scalar leaves nested in supported Error records.
+const VERSION: u8 = 7;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
@@ -323,9 +324,12 @@ fn valid_error_fields(fields: &str, result_size: u32) -> bool {
         let canonical_width = scalar.canonical_width();
         let align = scalar.align();
         if name.is_empty()
-            || name
-                .bytes()
-                .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
+            || name.split('.').any(|part| {
+                part.is_empty()
+                    || part
+                        .bytes()
+                        .any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
+            })
             || width == 0
             || !source.is_multiple_of(align)
             || !canonical.is_multiple_of(align)
@@ -763,6 +767,28 @@ mod tests {
         }
         .encode()
         .is_none());
+
+        let nested_metadata = Metadata {
+            error_fields: "code,8,4,0;detail.message,14,8,4;detail.count,3,20,12",
+            size: 32,
+            ..metadata
+        };
+        assert_eq!(
+            Metadata::decode(&nested_metadata.encode().unwrap()),
+            Some(nested_metadata)
+        );
+        for invalid_path in [".message", "detail.", "detail..message"] {
+            assert!(Metadata {
+                error_fields: match invalid_path {
+                    ".message" => "code,8,4,0;.message,14,8,4",
+                    "detail." => "code,8,4,0;detail.,14,8,4",
+                    _ => "code,8,4,0;detail..message,14,8,4",
+                },
+                ..nested_metadata
+            }
+            .encode()
+            .is_none());
+        }
     }
 
     #[test]

@@ -60,26 +60,6 @@ fn scalar(ty: &Type, unit_result: bool) -> Result<Option<PrimitiveValType>, Stri
     }))
 }
 
-fn outcome_primitive(kind: memobits_entry_abi::Scalar) -> PrimitiveValType {
-    use memobits_entry_abi::Scalar;
-    match kind {
-        Scalar::Bool => PrimitiveValType::Bool,
-        Scalar::Char => PrimitiveValType::Char,
-        Scalar::I8 => PrimitiveValType::S8,
-        Scalar::I16 => PrimitiveValType::S16,
-        Scalar::I32 => PrimitiveValType::S32,
-        Scalar::I64 => PrimitiveValType::S64,
-        Scalar::U8 => PrimitiveValType::U8,
-        Scalar::U16 => PrimitiveValType::U16,
-        Scalar::U32 => PrimitiveValType::U32,
-        Scalar::U64 => PrimitiveValType::U64,
-        Scalar::F32 => PrimitiveValType::F32,
-        Scalar::F64 => PrimitiveValType::F64,
-        Scalar::Unit => unreachable!("Error records cannot contain Unit fields"),
-        Scalar::String => PrimitiveValType::String,
-    }
-}
-
 fn outcome_error_type(program: &Program, result: &Type) -> Option<TypeId> {
     let Type::Enum(id) = result else { return None };
     let definition = program.types.get(id.0 as usize)?;
@@ -748,25 +728,40 @@ pub fn encode(
     } else {
         component.core_instantiate(None, module, [])
     };
-    let mut error_type_shapes: HashMap<
-        String,
-        (String, Vec<(String, memobits_entry_abi::Scalar)>, u32),
-    > = HashMap::new();
+    let mut nominal_types = HashMap::new();
+    let mut error_type_shapes: HashMap<String, (String, Vec<(String, ComponentValType)>, u32)> =
+        HashMap::new();
     if needs_error_type {
         let mut type_exports = Vec::new();
         for item in &items {
             let Some(adapter) = item.3.as_ref().filter(|adapter| !adapter.standalone) else {
                 continue;
             };
-            let mut shape = Vec::with_capacity(adapter.error_fields.len());
-            for field in &adapter.error_fields {
+            let error_id = outcome_error_type(program, item.4).ok_or_else(|| {
+                ComponentError::from("component outcome Error type is missing".to_owned())
+            })?;
+            let TypeDefKind::Struct { fields } = &program.types[error_id.0 as usize].kind else {
+                return Err(ComponentError::from(
+                    "component outcome Error identity is not a struct".to_owned(),
+                ));
+            };
+            let mut shape = Vec::with_capacity(fields.len());
+            for field in fields {
                 let name = wit_name(&field.name).map_err(ComponentError::from)?;
                 if shape.iter().any(|(previous, _)| previous == &name) {
                     return Err(ComponentError::from(format!(
                         "Error fields normalize to duplicate Component name '{name}'"
                     )));
                 }
-                shape.push((name, field.scalar));
+                let field_type = component_value_type(
+                    &field.ty,
+                    &mut component,
+                    program,
+                    resolution,
+                    &mut nominal_types,
+                )
+                .map_err(ComponentError::from)?;
+                shape.push((name, field_type));
             }
             if let Some((previous_name, previous_shape, _)) =
                 error_type_shapes.get(&adapter.error_wit_name)
@@ -780,11 +775,7 @@ pub fn encode(
                 continue;
             }
             let (error_type, definition) = component.type_defined(None);
-            definition.record(
-                shape
-                    .iter()
-                    .map(|(name, scalar)| (name.as_str(), outcome_primitive(*scalar))),
-            );
+            definition.record(shape.iter().map(|(name, ty)| (name.as_str(), *ty)));
             error_type_shapes.insert(
                 adapter.error_wit_name.clone(),
                 (adapter.error_type_name.clone(), shape, error_type),
@@ -809,7 +800,6 @@ pub fn encode(
             }
         }
     }
-    let mut nominal_types = HashMap::new();
     for (alias, name, params, outcome, result) in items {
         let core_func = component.core_alias_export(None, instance, alias, ExportKind::Func);
         let source_function = &program.functions[exports[alias].0 as usize];

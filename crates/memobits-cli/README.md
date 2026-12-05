@@ -307,8 +307,8 @@ exit from a later argument releases it. `replace(place, value)` accepts an `if`
 or `match` expression of owners as `value`: each branch moves its value into the
 replacement slot. A struct literal may mix a String field with owner and
 owner-array fields. A type derived from `Error` may contain primitive and
-direct String fields; nested String-owning aggregates remain gated (LE900).
-A BE005 overlap
+String fields, or nested records whose leaves are primitive and String; other
+aggregate fields remain gated (LE900). A BE005 overlap
 reported for `swap(a, b)` notes that swap needs two disjoint places and that
 dynamic indices into one collection are not provably disjoint.
 A direct share parameter or a stored `var` share handle can also replace
@@ -379,11 +379,13 @@ return primitive `T?`, `T ! Error` or `T ?! Error`; their private `(ptr, size)`
 result wrapper uses exact alias metadata and a separate 16-byte-aligned return
 cell for each export. A host should copy or finish reading the result before
 calling that same export again, because its cell is reused. Option and success
-payloads must be bool, char, integer or float; outcomes require the exact root
-`Error`. Component library exports support the same signatures with at most 16
-scalar parameters because indirect canonical parameter lowering is not yet
-implemented. The CLI runner invokes zero-argument exports only, so call
-parameterized library exports from an external host.
+payloads must be bool, char, integer or float; outcomes support the root
+`Error` or a derived Error with public primitive/String fields or nested public
+records with primitive/String leaves. Component library exports support the
+same signatures with at most 16 scalar parameters because indirect canonical
+parameter lowering is not yet implemented. The CLI runner invokes
+zero-argument exports only, so call parameterized library exports from an
+external host.
 The CLI host profile supports the single typed declaration
 `extern fn write_i32(value: i32);`, backed by the matching manifest capability.
 Other source-declared imports and type exports remain unsupported. The output is replaced atomically only after resolution, checking,
@@ -419,7 +421,8 @@ Option and outcome entries display the same result in both modes, such as
 `Result: Some(None)` or `Result: Some(Some(i32(42)))` for `(i32?)?`,
 `Result: Ok(u32(7))` for `T ! E`, and `Result: Ok(Some(bool(true)))`,
 `Result: Ok(None)` or `Result: Err(pkg::parser::ParseError, code=5)` for
-`T ?! E`. `Err` returns the concrete error type and its `u32` code. The builtin root is printed
+`T ?! E`. `Err` returns the concrete error type and its `u32` code; nested
+record leaves are displayed by dotted field path. The builtin root is printed
 as `Error`. Guest traps and other runtime failures use RE diagnostics and exit
 nonzero. Without a project profile, the runtime accepts zero-argument exports
 from modules without host imports.

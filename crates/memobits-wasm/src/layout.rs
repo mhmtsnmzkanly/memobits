@@ -57,6 +57,46 @@ pub(super) struct VariantLayout {
 }
 
 pub(super) const STRUCT_LAYOUT_OVERFLOW: &str = "struct layout overflows the 32-bit address space";
+
+/// Error records can recursively contain plain records whose leaves are
+/// primitive scalars or Strings. Other owner shapes remain outside the
+/// outcome ABI contract.
+pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool {
+    fn supported(types: &[TypeDef], ty: &Type, visiting: &mut HashSet<u32>) -> bool {
+        match ty {
+            Type::Primitive(Primitive::Unit) => false,
+            Type::Primitive(_) | Type::String => true,
+            Type::Struct(id) => {
+                if !visiting.insert(id.0) {
+                    return false;
+                }
+                let result = types.get(id.0 as usize).is_some_and(|definition| {
+                    definition.error_ancestry.is_none()
+                        && matches!(&definition.kind, TypeDefKind::Struct { fields }
+                            if !fields.is_empty()
+                                && fields.iter().all(|field| supported(types, &field.ty, visiting)))
+                });
+                visiting.remove(&id.0);
+                result
+            }
+            _ => false,
+        }
+    }
+    supported(types, ty, &mut HashSet::new())
+}
+
+fn error_record_type_supported(types: &[TypeDef], ty: &Type) -> bool {
+    let Type::Struct(id) = ty else {
+        return false;
+    };
+    types.get(id.0 as usize).is_some_and(|definition| {
+        definition.error_ancestry.is_some()
+            && matches!(&definition.kind, TypeDefKind::Struct { fields }
+                if !fields.is_empty()
+                    && fields.iter().all(|field| error_record_field_supported(types, &field.ty)))
+    })
+}
+
 pub(super) fn type_has_string_storage(types: &[TypeDef], ty: &Type) -> bool {
     pub(super) fn has(types: &[TypeDef], ty: &Type, visited: &mut HashSet<u32>) -> bool {
         match ty {
@@ -104,6 +144,7 @@ pub(super) fn member_layout(
     active: &mut Vec<usize>,
     allow_nested_string_tuple: bool,
     allow_flat_string_owner: bool,
+    allow_nested_error_record: bool,
 ) -> Result<Option<(u32, u32, FieldStorage)>, String> {
     Ok(match ty {
         Type::Primitive(kind) => {
@@ -120,13 +161,22 @@ pub(super) fn member_layout(
             let layout_at = |id: u32| done.get(id as usize).and_then(Option::as_ref);
             if matches!(nested, Type::Struct(id) if layout_at(id.0).is_some_and(|layout| layout.has_string_fields())
                 && !(allow_nested_string_tuple && is_tuple_definition(types, id.0))
-                && !(types.get(id.0 as usize).is_some_and(|definition| definition.error_ancestry.is_some())
-                    && matches!(&types[id.0 as usize].kind, TypeDefKind::Struct { fields }
-                        if fields.iter().all(|field| field.ty == Type::String || matches!(field.ty, Type::Primitive(_)))))
+                && !(allow_nested_error_record
+                    && (error_record_field_supported(types, nested)
+                        || error_record_type_supported(types, nested)))
                 && !(allow_flat_string_owner
                     && memobits_ir::is_string_owner_transport(types, nested)))
             {
-                return Err("Wasm does not yet support nesting structs with String fields".into());
+                let name = match nested {
+                    Type::Struct(id) => types
+                        .get(id.0 as usize)
+                        .map(|definition| definition.path.name.as_str())
+                        .unwrap_or("<unknown>"),
+                    _ => "<aggregate>",
+                };
+                return Err(format!(
+                    "Wasm does not yet support nesting structs with String fields (nested type '{name}')"
+                ));
             }
             let (size, align) = type_layout(&layout_at, nested)?;
             Some((size, align, FieldStorage::Aggregate(size)))
@@ -167,17 +217,16 @@ pub(super) fn struct_layout_at(
         TypeDefKind::Struct { fields } => {
             let has_string_fields = fields
                 .iter()
-                .any(|field| matches!(field.ty, Type::String | Type::List(_) | Type::Box(_)));
+                .any(|field| type_has_string_storage(types, &field.ty));
             let is_tuple = definition.path.module.as_slice() == ["\0tuple"];
-            if definition.error_ancestry.is_some()
-                && fields.iter().any(|field| {
-                    type_has_string_storage(types, &field.ty)
-                        && field.ty != Type::String
-                        && !matches!(field.ty, Type::Primitive(_))
-                })
+            if has_string_fields
+                && definition.error_ancestry.is_some()
+                && fields
+                    .iter()
+                    .any(|field| !error_record_field_supported(types, &field.ty))
             {
                 return Err(format!(
-                    "Error-derived type '{}' can contain only primitive and String fields",
+                    "Error-derived type '{}' supports primitive, String, or nested record fields only",
                     definition.path.name
                 ));
             }
@@ -239,10 +288,12 @@ pub(super) fn struct_layout_at(
                         active,
                         true,
                         is_tuple
+                            || definition.error_ancestry.is_some()
                             || memobits_ir::is_string_owner_transport(
                                 types,
                                 &Type::Struct(memobits_ir::TypeId(index as u32)),
                             ),
+                        definition.error_ancestry.is_some(),
                     )?
                 };
                 let Some((size, field_align, kind)) = member else {
@@ -308,7 +359,7 @@ pub(super) fn struct_layout_at(
                             FieldStorage::Aggregate(box_cell::SIZE),
                         ))
                     } else {
-                        member_layout(types, ty, done, active, true, true)?
+                        member_layout(types, ty, done, active, true, true, true)?
                     };
                     let Some(member) = member else {
                         return Err(format!(

@@ -4592,13 +4592,14 @@ fn validate_operand_escapes(
                     });
                     // Tuples and admitted nominal owners may hold owners moved in
                     // from named locals (nested structs, arrays of owners).
-                    let enclosing_owner = scoped_string::is_string_owner_transport(
-                        &program.types,
-                        &Type::Struct(*ty),
-                    ) || program
-                        .types
-                        .get(ty.0 as usize)
-                        .is_some_and(|definition| definition.path.module.as_slice() == ["\0tuple"]);
+                    let enclosing_owner =
+                        scoped_string::is_string_owner_transport(
+                            &program.types,
+                            &Type::Struct(*ty),
+                        ) || program.types.get(ty.0 as usize).is_some_and(|definition| {
+                            definition.path.module.as_slice() == ["\0tuple"]
+                                || definition.error_ancestry.is_some()
+                        });
                     for (index, field) in fields.iter().enumerate() {
                         let direct_string_move = field.mode == UseMode::Consume
                             && matches!(field.source, Source::Local(local)

@@ -88,12 +88,85 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
     let Some(fields) = memobits_entry_abi::parse_error_fields(fields) else {
         return false;
     };
-    record
-        .fields()
-        .map(|field| (field.name, field.ty))
-        .eq(fields
+    struct FieldShape {
+        name: String,
+        scalar: Option<memobits_entry_abi::Scalar>,
+        children: Vec<FieldShape>,
+    }
+    fn insert(
+        shapes: &mut Vec<FieldShape>,
+        path: &[&str],
+        scalar: memobits_entry_abi::Scalar,
+    ) -> bool {
+        let Some((name, rest)) = path.split_first() else {
+            return false;
+        };
+        let index = if let Some(index) = shapes.iter().position(|shape| shape.name == *name) {
+            index
+        } else {
+            shapes.push(FieldShape {
+                name: (*name).to_owned(),
+                scalar: None,
+                children: Vec::new(),
+            });
+            shapes.len() - 1
+        };
+        if rest.is_empty() {
+            if shapes[index].scalar.is_some() || !shapes[index].children.is_empty() {
+                return false;
+            }
+            shapes[index].scalar = Some(scalar);
+            true
+        } else if shapes[index].scalar.is_some() {
+            false
+        } else {
+            insert(&mut shapes[index].children, rest, scalar)
+        }
+    }
+    fn matches(record: &wasmtime::component::types::Record, shapes: &[FieldShape]) -> bool {
+        let actual = record.fields().collect::<Vec<_>>();
+        actual.len() == shapes.len()
+            && actual.iter().zip(shapes).all(|(actual, expected)| {
+                if actual.name != expected.name {
+                    return false;
+                }
+                if let Some(scalar) = expected.scalar {
+                    expected.children.is_empty() && actual.ty == error_field_component_type(scalar)
+                } else if !expected.children.is_empty() {
+                    let Type::Record(nested) = &actual.ty else {
+                        return false;
+                    };
+                    matches(nested, &expected.children)
+                } else {
+                    false
+                }
+            })
+    }
+    let mut shapes = Vec::new();
+    for field in fields {
+        if !insert(
+            &mut shapes,
+            &field.name.split('.').collect::<Vec<_>>(),
+            field.scalar,
+        ) {
+            return false;
+        }
+    }
+    matches(record, &shapes)
+}
+
+fn component_record_path<'a>(fields: &'a [(String, Val)], path: &str) -> Option<&'a Val> {
+    let Some((name, rest)) = path.split_once('.') else {
+        return fields
             .iter()
-            .map(|field| (field.name, error_field_component_type(field.scalar))))
+            .find(|(field, _)| field == path)
+            .map(|(_, value)| value);
+    };
+    let value = &fields.iter().find(|(field, _)| field == name)?.1;
+    let Val::Record(nested) = value else {
+        return None;
+    };
+    component_record_path(nested, rest)
 }
 
 pub fn run(
@@ -411,15 +484,11 @@ pub fn run(
                 memobits_entry_abi::parse_error_fields(expected_fields)
                     .ok_or_else(|| entry::invalid("invalid component Error field metadata"))?
             };
-            if fields.len() != descriptions.len() {
-                return Err(entry::invalid("invalid component Error fields"));
-            }
             let mut code = None;
             let mut returned_fields = Vec::with_capacity(descriptions.len().saturating_sub(1));
-            for ((name, value), description) in fields.iter().zip(descriptions) {
-                if name != description.name {
-                    return Err(entry::invalid("invalid component Error field name"));
-                }
+            for description in descriptions {
+                let value = component_record_path(&fields, description.name)
+                    .ok_or_else(|| entry::invalid("invalid component Error field path"))?;
                 let value = component_success(value.clone())?;
                 if description.name == "code" {
                     let EntrySuccess::U32(value) = value else {

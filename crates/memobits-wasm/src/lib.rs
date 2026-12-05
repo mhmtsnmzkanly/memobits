@@ -2121,8 +2121,151 @@ fn component_outcome_has_string_error(program: &Program, ty: &Type) -> bool {
     matches!(
         program.types.get(error_id.0 as usize).map(|definition| &definition.kind),
         Some(TypeDefKind::Struct { fields })
-            if fields.iter().any(|field| field.ty == Type::String)
+            if fields
+                .iter()
+                .any(|field| type_has_string_storage(&program.types, &field.ty))
     )
+}
+
+fn outcome_field_scalar(ty: &Type) -> Option<entry_abi::Scalar> {
+    use entry_abi::Scalar;
+    let Type::Primitive(primitive) = ty else {
+        return (*ty == Type::String).then_some(Scalar::String);
+    };
+    Some(match primitive {
+        Primitive::Bool => Scalar::Bool,
+        Primitive::Char => Scalar::Char,
+        Primitive::I8 => Scalar::I8,
+        Primitive::I16 => Scalar::I16,
+        Primitive::I32 => Scalar::I32,
+        Primitive::I64 => Scalar::I64,
+        Primitive::U8 => Scalar::U8,
+        Primitive::U16 => Scalar::U16,
+        Primitive::U32 => Scalar::U32,
+        Primitive::U64 => Scalar::U64,
+        Primitive::F32 => Scalar::F32,
+        Primitive::F64 => Scalar::F64,
+        Primitive::Unit => return None,
+    })
+}
+
+fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, u32), String> {
+    match ty {
+        Type::String => Ok((8, 4)),
+        Type::Primitive(primitive) if *primitive != Primitive::Unit => storage_layout(*primitive),
+        Type::Struct(id) => {
+            let TypeDefKind::Struct { fields } = &types
+                .get(id.0 as usize)
+                .ok_or("Error field type ID is out of range")?
+                .kind
+            else {
+                return Err("nested Error record is not a struct".into());
+            };
+            let mut size = 0u32;
+            let mut align = 1u32;
+            for field in fields {
+                let (field_size, field_align) = canonical_outcome_field_layout(types, &field.ty)?;
+                size = align_up(size, field_align)
+                    .and_then(|offset| offset.checked_add(field_size))
+                    .ok_or("canonical Error record layout overflow")?;
+                align = align.max(field_align);
+            }
+            Ok((
+                align_up(size, align).ok_or("canonical Error record layout overflow")?,
+                align,
+            ))
+        }
+        _ => Err("Error records support primitive, String, or nested record fields only".into()),
+    }
+}
+
+fn append_canonical_outcome_leaves(
+    types: &[TypeDef],
+    ty: &Type,
+    base: u32,
+    path: &str,
+    output: &mut Vec<(String, entry_abi::Scalar, u32)>,
+) -> Result<(u32, u32), String> {
+    if let Some(scalar) = outcome_field_scalar(ty) {
+        output.push((path.to_owned(), scalar, base));
+        return Ok((scalar.canonical_width(), scalar.align()));
+    }
+    let Type::Struct(id) = ty else {
+        return Err("Error records support primitive, String, or nested record fields only".into());
+    };
+    let TypeDefKind::Struct { fields } = &types
+        .get(id.0 as usize)
+        .ok_or("Error field type ID is out of range")?
+        .kind
+    else {
+        return Err("nested Error record is not a struct".into());
+    };
+    let mut offset = 0u32;
+    let mut align = 1u32;
+    for field in fields {
+        let (field_size, field_align) = canonical_outcome_field_layout(types, &field.ty)?;
+        offset = align_up(offset, field_align).ok_or("canonical Error record layout overflow")?;
+        let field_path = format!("{path}.{}", field.name);
+        append_canonical_outcome_leaves(
+            types,
+            &field.ty,
+            base.checked_add(offset)
+                .ok_or("canonical Error field offset overflow")?,
+            &field_path,
+            output,
+        )?;
+        offset = offset
+            .checked_add(field_size)
+            .ok_or("canonical Error record layout overflow")?;
+        align = align.max(field_align);
+    }
+    Ok((
+        align_up(offset, align).ok_or("canonical Error record layout overflow")?,
+        align,
+    ))
+}
+
+fn append_source_outcome_leaves(
+    types: &[TypeDef],
+    layouts: &[StructLayout],
+    ty: &Type,
+    base: u32,
+    path: &str,
+    output: &mut Vec<(String, entry_abi::Scalar, u32)>,
+) -> Result<(), String> {
+    if let Some(scalar) = outcome_field_scalar(ty) {
+        output.push((path.to_owned(), scalar, base));
+        return Ok(());
+    }
+    let Type::Struct(id) = ty else {
+        return Err("Error records support primitive, String, or nested record fields only".into());
+    };
+    let TypeDefKind::Struct { fields } = &types
+        .get(id.0 as usize)
+        .ok_or("Error field type ID is out of range")?
+        .kind
+    else {
+        return Err("nested Error record is not a struct".into());
+    };
+    let layout = layouts
+        .get(id.0 as usize)
+        .ok_or("nested Error record layout is missing")?;
+    if fields.len() != layout.offsets.len() {
+        return Err("nested Error record layout does not match its fields".into());
+    }
+    for (field, offset) in fields.iter().zip(&layout.offsets) {
+        let field_path = format!("{path}.{}", field.name);
+        append_source_outcome_leaves(
+            types,
+            layouts,
+            &field.ty,
+            base.checked_add(*offset)
+                .ok_or("source Error field offset overflow")?,
+            &field_path,
+            output,
+        )?;
+    }
+    Ok(())
 }
 
 struct LibraryAdapter {
@@ -2379,38 +2522,54 @@ fn outcome_entry(
     }
     debug_assert_eq!(error_layout.offsets[0], entry_abi::ERROR_ID_BYTES);
     let mut size = layout.size;
+    let mut source_leaves = Vec::new();
+    let mut canonical_leaves = Vec::new();
     let mut canonical_field_offset = 0u32;
-    let mut error_field_schema = Vec::with_capacity(error_fields.len());
     for (field, source_offset) in error_fields.iter().zip(&error_layout.offsets) {
-        let field_scalar = match &field.ty {
-            Type::Primitive(kind) => scalar(kind),
-            Type::String => Some(entry_abi::Scalar::String),
-            _ => None,
-        };
-        let Some(field_scalar) = field_scalar else {
-            error_field_schema.clear();
-            break;
-        };
-        let align = field_scalar.align();
-        let canonical_width = field_scalar.canonical_width();
-        if field_scalar.width() == 0 {
-            error_field_schema.clear();
-            break;
-        }
+        append_source_outcome_leaves(
+            &program.types,
+            layouts,
+            &field.ty,
+            *source_offset,
+            &field.name,
+            &mut source_leaves,
+        )?;
+        let (field_size, align) = canonical_outcome_field_layout(&program.types, &field.ty)?;
         canonical_field_offset = canonical_field_offset
             .checked_add(align - 1)
             .ok_or("error field layout overflow")?
             / align
             * align;
-        error_field_schema.push(format!(
-            "{},{},{},{}",
-            field.name, field_scalar as u8, source_offset, canonical_field_offset
-        ));
+        append_canonical_outcome_leaves(
+            &program.types,
+            &field.ty,
+            canonical_field_offset,
+            &field.name,
+            &mut canonical_leaves,
+        )?;
         canonical_field_offset = canonical_field_offset
-            .checked_add(canonical_width)
+            .checked_add(field_size)
             .ok_or("error field layout overflow")?;
     }
-    let error_field_schema = error_field_schema.join(";");
+    if source_leaves.len() != canonical_leaves.len()
+        || source_leaves
+            .iter()
+            .zip(&canonical_leaves)
+            .any(|(source, canonical)| source.0 != canonical.0 || source.1 != canonical.1)
+    {
+        return Err("source and canonical Error field shapes do not match".into());
+    }
+    let error_field_schema = source_leaves
+        .iter()
+        .zip(&canonical_leaves)
+        .map(|(source, canonical)| {
+            format!(
+                "{},{},{},{}",
+                source.0, source.1 as u8, source.2, canonical.2
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";");
     if !error_field_schema.is_empty() {
         let fields = entry_abi::parse_error_fields(&error_field_schema)
             .ok_or("invalid generated Error field metadata")?;

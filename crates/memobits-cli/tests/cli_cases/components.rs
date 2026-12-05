@@ -2709,7 +2709,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         ),
         (
             include_str!("../fixtures/cli/components/library/gates_derived_error.mb"),
-            "can contain only primitive and String fields",
+            "supports primitive, String, or nested record fields only",
         ),
         (
             include_str!("../fixtures/cli/components/library/gates_option_parameter.mb"),
@@ -2727,7 +2727,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             assert!(
                 diagnostic.replace('\\', "/").contains("src/main.mb")
                     || diagnostic.contains("main:")
-                    || expected == "can contain only primitive and String fields",
+                    || expected == "supports primitive, String, or nested record fields only",
                 "{source}: {diagnostic}"
             );
             assert_eq!(
@@ -3643,6 +3643,66 @@ fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return
                     (context, Val::String(context_text)),
                 ] if code == "code" && message == "message" && text == "Zoë 東京 🌍"
                     && context == "context" && context_text == "context"))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_outcomes_transfer_nested_record_error_fields_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-nested-error'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Detail { pub label: string, pub count: u16 }\npub type Derived: Error { pub detail: Detail, pub context: string }\nfn main() -> i32 ! Derived { let detail := Detail { label: \"Zoë 東京 🌍\".concat(\"\"), count: 4 }; Err(Derived { code: 17, detail: detail, context: \"context\".concat(\"\") }) }\n",
+    );
+    for args in [
+        &["build", "--output", "nested-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "nested-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(component-nested-error::main::Derived, code=17, detail.label=string(\"Zoë 東京 🌍\"), detail.count=u16(4), context=string(\"context\"))\n";
+    for artifact in ["nested-error-core.wasm", "nested-error-component.wasm"] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("nested-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(17)),
+                    (detail, Val::Record(detail_fields)),
+                    (context, Val::String(context_text)),
+                ] if code == "code" && context == "context" && context_text == "context"
+                    && matches!(detail_fields.as_slice(), [
+                        (label, Val::String(text)),
+                        (count, Val::U16(4)),
+                    ] if label == "label" && text == "Zoë 東京 🌍" && count == "count")))));
         main.post_return(&mut store).unwrap();
     }
 }
