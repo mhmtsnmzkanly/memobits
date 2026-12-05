@@ -318,6 +318,9 @@ pub enum BinaryOp {
     MultiplyOverflowed,
     /// Integer exponentiation by a `u32` exponent, trapping on overflow.
     Power,
+    /// Rotate an integer left or right by a `u32` count modulo its width.
+    RotateLeft,
+    RotateRight,
     BitwiseAnd,
     BitwiseXor,
     BitwiseOr,
@@ -3615,6 +3618,9 @@ fn validate_instruction(
                     }
                     BinaryOp::MultiplyOverflowed => both && is_integer(&lhs) && output == &bool_ty,
                     BinaryOp::Power => {
+                        is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
+                    }
+                    BinaryOp::RotateLeft | BinaryOp::RotateRight => {
                         is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
                     }
                     BinaryOp::Remainder => both && is_integer(&lhs) && output == &lhs,

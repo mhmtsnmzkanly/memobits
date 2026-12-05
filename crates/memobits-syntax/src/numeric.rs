@@ -165,6 +165,26 @@ pub fn checked_abs(kind: IntKind, value: i128) -> Option<i128> {
     }
 }
 
+/// `rotate_left` and `rotate_right` with the count reduced modulo the width.
+pub fn rotate(kind: IntKind, value: i128, count: u32, left: bool) -> i128 {
+    let width = kind.bits;
+    let shift = count % width;
+    let mask = (1u128 << width) - 1;
+    let value = (value as u128) & mask;
+    let rotated = if shift == 0 {
+        value
+    } else if left {
+        ((value << shift) | (value >> (width - shift))) & mask
+    } else {
+        ((value >> shift) | (value << (width - shift))) & mask
+    };
+    if kind.signed && rotated > kind.max() as u128 {
+        rotated as i128 - (1i128 << width)
+    } else {
+        rotated as i128
+    }
+}
+
 /// `pow` with the language's build-mode-independent checked overflow policy.
 pub fn checked_pow(kind: IntKind, mut base: i128, mut exponent: u32) -> Option<i128> {
     let mut result = 1i128;

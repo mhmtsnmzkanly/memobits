@@ -5611,6 +5611,8 @@ fn integer_method_op(name: &str) -> Option<BinaryOp> {
         "wrapping_mul" => BinaryOp::WrappingMultiply,
         "wrapping_shl" => BinaryOp::WrappingShiftLeft,
         "wrapping_shr" => BinaryOp::WrappingShiftRight,
+        "rotate_left" => BinaryOp::RotateLeft,
+        "rotate_right" => BinaryOp::RotateRight,
         "saturating_add" => BinaryOp::SaturatingAdd,
         "saturating_sub" => BinaryOp::SaturatingSubtract,
         "saturating_mul" => BinaryOp::SaturatingMultiply,

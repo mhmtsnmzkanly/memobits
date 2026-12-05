@@ -134,6 +134,8 @@ pub(super) fn handles(op: BinaryOp) -> bool {
             | BinaryOp::SaturatingMultiply
             | BinaryOp::MultiplyOverflowed
             | BinaryOp::Power
+            | BinaryOp::RotateLeft
+            | BinaryOp::RotateRight
             | BinaryOp::BitwiseAnd
             | BinaryOp::BitwiseXor
             | BinaryOp::BitwiseOr
@@ -426,6 +428,45 @@ fn emit_power_loop(
     body.instruction(&I::End);
 }
 
+fn emit_rotate(body: &mut WasmFunction, kind: Kind, value: u32, count: u32, left: bool) {
+    if kind.bits == 64 {
+        body.instruction(&I::LocalGet(value));
+        body.instruction(&I::LocalGet(count));
+        body.instruction(&I::I64ExtendI32U);
+        body.instruction(if left { &I::I64Rotl } else { &I::I64Rotr });
+        return;
+    }
+    if kind.bits == 32 {
+        body.instruction(&I::LocalGet(value));
+        body.instruction(&I::LocalGet(count));
+        body.instruction(if left { &I::I32Rotl } else { &I::I32Rotr });
+        return;
+    }
+
+    let mask = (1u32 << kind.bits) - 1;
+    let shift_op = if left { &I::I32Shl } else { &I::I32ShrU };
+    let reverse_op = if left { &I::I32ShrU } else { &I::I32Shl };
+    body.instruction(&I::LocalGet(value));
+    body.instruction(&I::I32Const(mask as i32));
+    body.instruction(&I::I32And);
+    body.instruction(&I::LocalGet(count));
+    body.instruction(&I::I32Const(kind.bits as i32 - 1));
+    body.instruction(&I::I32And);
+    body.instruction(shift_op);
+
+    body.instruction(&I::LocalGet(value));
+    body.instruction(&I::I32Const(mask as i32));
+    body.instruction(&I::I32And);
+    body.instruction(&I::I32Const(kind.bits as i32));
+    body.instruction(&I::LocalGet(count));
+    body.instruction(&I::I32Const(kind.bits as i32 - 1));
+    body.instruction(&I::I32And);
+    body.instruction(&I::I32Sub);
+    body.instruction(reverse_op);
+    body.instruction(&I::I32Or);
+    normalize(body, kind);
+}
+
 /// Push the result in `scratch` as the value of `kind` (wrap narrow types).
 fn push_payload(body: &mut WasmFunction, kind: Kind, scratch: u32) {
     body.instruction(&I::LocalGet(scratch));
@@ -453,6 +494,9 @@ pub(super) fn emit(
             emit_arith_flag(body, Arith::Mul, kind, left, right, scratch);
         }
         BinaryOp::Power => emit_power(body, kind, left, right, output, scratch, power_count, site),
+        BinaryOp::RotateLeft | BinaryOp::RotateRight => {
+            emit_rotate(body, kind, left, right, op == BinaryOp::RotateLeft)
+        }
         BinaryOp::BitwiseAnd | BinaryOp::BitwiseXor | BinaryOp::BitwiseOr => {
             body.instruction(&I::LocalGet(left));
             body.instruction(&I::LocalGet(right));

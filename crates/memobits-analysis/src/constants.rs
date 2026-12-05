@@ -233,6 +233,20 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
                     .map(Value::Integer)
                     .unwrap_or(Value::Overflow);
             }
+            if matches!(name, "rotate_left" | "rotate_right") {
+                if arguments.len() != 1 {
+                    return Value::Unknown;
+                }
+                let Value::Integer(count) = evaluate(&arguments[0], types) else {
+                    return Value::Unknown;
+                };
+                return Value::Integer(numeric::rotate(
+                    kind,
+                    left,
+                    count as u32,
+                    name == "rotate_left",
+                ));
+            }
             if name == "pow" {
                 if arguments.len() != 1 {
                     return Value::Unknown;

@@ -932,6 +932,16 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "abs() expects 0 arguments",
         ),
         (
+            "fn main() -> i32 { let a: i8 = 1; let n: i8 = 1; let c := a.rotate_left(n); 0 }",
+            "TE002",
+            "expected u32, found i8",
+        ),
+        (
+            "fn main() -> i32 { let a: f32 = 1.0; let c := a.rotate_right(1); 0 }",
+            "TE007",
+            "rotate_right() requires an integer receiver",
+        ),
+        (
             "fn main() -> i32 { let a: i8 = 1; let b: u8 = 1; let c := a.checked_add(b); 0 }",
             "TE002",
             "expected i8, found u8",
@@ -1294,6 +1304,59 @@ fn main() -> i32 {
         "{}",
         text(&artifact_run.stderr)
     );
+}
+
+#[test]
+fn integer_rotations_match_rust_for_every_width_and_large_counts() {
+    let source = r#"
+fn main() -> i32 {
+    let count: u32 = 1;
+    let same_width: u32 = 8;
+    let huge: u32 = 4294967295;
+    let signed8: i8 = -127;
+    let unsigned8: u8 = 129;
+    let signed16: i16 = -32767;
+    let unsigned16: u16 = 32769;
+    let signed32: i32 = -2147483647;
+    let unsigned32: u32 = 2147483649;
+    let signed64: i64 = -9223372036854775807;
+    let unsigned64: u64 = 9223372036854775809;
+    if signed8.rotate_left(count) == 3
+        && signed8.rotate_right(count) == -64
+        && unsigned8.rotate_left(count) == 3
+        && unsigned8.rotate_right(count) == 192
+        && unsigned8.rotate_left(same_width) == unsigned8
+        && unsigned8.rotate_left(huge) == 192
+        && signed16.rotate_left(count) == 3
+        && signed16.rotate_right(count) == -16384
+        && unsigned16.rotate_left(count) == 3
+        && unsigned16.rotate_right(count) == 49152
+        && signed32.rotate_left(count) == 3
+        && signed32.rotate_right(count) == -1073741824
+        && unsigned32.rotate_left(count) == 3
+        && unsigned32.rotate_right(count) == 3221225472
+        && signed64.rotate_left(count) == 3
+        && signed64.rotate_right(count) == -4611686018427387904
+        && unsigned64.rotate_left(count) == 3
+        && unsigned64.rotate_right(count) == 13835058055282163712
+    { 42 } else { 1 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "rotations.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let exec = f.run(&["exec", "rotations.wasm"]);
+    assert!(exec.status.success(), "{}", text(&exec.stderr));
+    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    let wasm_run = f.run(&["run", "rotations.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+    accepts("fn main() -> i32 { (129 as u8).rotate_right(1) as i32 }");
 }
 
 #[test]

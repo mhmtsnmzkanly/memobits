@@ -111,8 +111,8 @@ selected exports and bundled/sidecar choice.
 - Integer APIs now include `overflowing_add`, `overflowing_sub`,
   `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
   overflow flag, plus `pow(u32)` with checked overflow and signed-integer
-  `abs()` with minimum-value overflow checks. Remaining numeric methods are
-  rotates and bit counts.
+  `abs()` with minimum-value overflow checks, and modulo-width `rotate_left`
+  and `rotate_right`. Remaining numeric methods are bit counts.
 - `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.

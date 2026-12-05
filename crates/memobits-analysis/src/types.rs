@@ -211,6 +211,8 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "overflowing_neg"
             | "pow"
             | "abs"
+            | "rotate_left"
+            | "rotate_right"
     )
 }
 
@@ -4701,7 +4703,7 @@ impl Checker {
             return Ty::Error;
         }
         if let Some(argument) = arguments.first() {
-            let want = if shift || name == "pow" {
+            let want = if shift || name == "pow" || name.starts_with("rotate_") {
                 U32
             } else {
                 receiver.clone()
