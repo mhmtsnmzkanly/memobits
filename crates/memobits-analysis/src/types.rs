@@ -205,6 +205,9 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "checked_neg"
             | "checked_shl"
             | "checked_shr"
+            | "overflowing_add"
+            | "overflowing_sub"
+            | "overflowing_neg"
     )
 }
 
@@ -4644,9 +4647,8 @@ impl Checker {
         }
     }
 
-    /// Typing for the integer methods: `bit_*`, `wrapping_*`, `saturating_*`
-    /// and `checked_*`. The receiver is any integer type; the argument has the
-    /// receiver's type (a `u32` count for the shift methods).
+    /// Typing for integer bit, wrapping, saturating, checked and overflowing
+    /// methods. Binary arithmetic takes the receiver type; shifts take `u32`.
     fn integer_method(
         &mut self,
         expr: &Expr,
@@ -4655,7 +4657,7 @@ impl Checker {
         arguments: &[Expr],
         expected: Option<&Ty>,
     ) -> Ty {
-        let unary = matches!(name, "wrapping_neg" | "checked_neg");
+        let unary = matches!(name, "wrapping_neg" | "checked_neg" | "overflowing_neg");
         let shift = name.ends_with("_shl") || name.ends_with("_shr");
         if arguments.len() != usize::from(!unary) {
             self.error(
@@ -4669,7 +4671,7 @@ impl Checker {
             );
             return Ty::Error;
         }
-        let hint = if name.starts_with("checked_") {
+        let hint = if name.starts_with("checked_") || name.starts_with("overflowing_") {
             None
         } else {
             expected.filter(|ty| integer(ty))
@@ -4699,6 +4701,17 @@ impl Checker {
                 vec![ResolvedArgument::Type(receiver)],
                 expr.span,
             )
+        } else if name.starts_with("overflowing_") {
+            match self
+                .table
+                .instantiate_tuple(vec![(None, receiver), (None, BOOL)], expr.span)
+            {
+                Ok(tuple) => tuple,
+                Err(failure) => {
+                    self.error(failure.code, failure.span, failure.message);
+                    Ty::Error
+                }
+            }
         } else {
             receiver
         }

@@ -966,6 +966,78 @@ fn checked_results_are_optionals_of_the_receiver_type() {
 }
 
 #[test]
+fn overflowing_add_sub_and_neg_match_rust_boundaries() {
+    let source = r#"
+fn check_i8() -> bool {
+    let high: i8 = 127;
+    let low: i8 = -128;
+    let (sum, sum_overflow) := high.overflowing_add(1);
+    let (difference, sub_overflow) := low.overflowing_sub(1);
+    let (negative, neg_overflow) := low.overflowing_neg();
+    let (negated_one, one_overflow) := 1.overflowing_neg();
+    let (negated_zero, zero_overflow) := 0.overflowing_neg();
+    sum == -128 && sum_overflow
+        && difference == 127 && sub_overflow
+        && negative == -128 && neg_overflow
+        && negated_one == -1 && !one_overflow
+        && negated_zero == 0 && !zero_overflow
+}
+fn check_u8() -> bool {
+    let high: u8 = 255;
+    let zero: u8 = 0;
+    let one: u8 = 1;
+    let (sum, sum_overflow) := high.overflowing_add(1);
+    let (difference, sub_overflow) := zero.overflowing_sub(1);
+    let (negative, neg_overflow) := one.overflowing_neg();
+    let (zero_negative, zero_overflow) := zero.overflowing_neg();
+    sum == 0 && sum_overflow
+        && difference == 255 && sub_overflow
+        && negative == 255 && neg_overflow
+        && zero_negative == 0 && !zero_overflow
+}
+fn check_i64() -> bool {
+    let high: i64 = 9223372036854775807;
+    let low: i64 = -9223372036854775808;
+    let (sum, sum_overflow) := high.overflowing_add(1);
+    let (difference, sub_overflow) := low.overflowing_sub(1);
+    let (negative, neg_overflow) := low.overflowing_neg();
+    sum == low && sum_overflow
+        && difference == high && sub_overflow
+        && negative == low && neg_overflow
+}
+fn check_u64() -> bool {
+    let high: u64 = 18446744073709551615;
+    let zero: u64 = 0;
+    let one: u64 = 1;
+    let (sum, sum_overflow) := high.overflowing_add(1);
+    let (difference, sub_overflow) := zero.overflowing_sub(1);
+    let (negative, neg_overflow) := one.overflowing_neg();
+    sum == 0 && sum_overflow
+        && difference == high && sub_overflow
+        && negative == high && neg_overflow
+}
+fn main() -> i32 {
+    if !check_i8() { 1 }
+    else if !check_u8() { 2 }
+    else if !check_i64() { 3 }
+    else if !check_u64() { 4 }
+    else { 42 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "overflowing.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let wasm_run = f.run(&["run", "overflowing.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+}
+
+#[test]
 fn untyped_literal_operands_take_their_context_type() {
     let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
     let f = make_fixture(source);

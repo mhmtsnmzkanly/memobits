@@ -3422,6 +3422,163 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    fn lower_overflowing_method(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        name: &str,
+        arguments: &[Expr],
+    ) -> Option<Operand> {
+        let Type::Struct(tuple_id) = self.ty(expr)? else {
+            return None;
+        };
+        let fields = &self.types.get(tuple_id.0 as usize)?.fields;
+        if fields.len() != 2 || fields[1].ty != Type::Primitive(Primitive::Bool) {
+            return None;
+        }
+
+        let left = self.lower_expr(base)?;
+        let left = self.scalar(left)?;
+        let int_ty = self.operand_type(left.clone())?;
+        let signed = matches!(
+            int_ty,
+            Type::Primitive(Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64)
+        );
+        let (op, left, right) = if name == "overflowing_neg" {
+            let left = self.capture(left)?;
+            let zero = self.constant(expr.span, Constant::Integer("0".into()), int_ty.clone())?;
+            (BinaryOp::WrappingSubtract, zero, left)
+        } else {
+            let op = if name == "overflowing_add" {
+                BinaryOp::WrappingAdd
+            } else {
+                BinaryOp::WrappingSubtract
+            };
+            let left = self.capture(left)?;
+            let right = self.lower_expr(arguments.first()?)?;
+            let right = self.scalar(right)?;
+            (op, left, right)
+        };
+        let result = self.emit(
+            expr.span,
+            InstructionKind::Binary {
+                op,
+                left: read(left.clone()),
+                right: read(right.clone()),
+            },
+            Some(int_ty.clone()),
+        )?;
+
+        let overflow = if name == "overflowing_neg" {
+            if signed {
+                let minimum = match int_ty {
+                    Type::Primitive(Primitive::I8) => "-128",
+                    Type::Primitive(Primitive::I16) => "-32768",
+                    Type::Primitive(Primitive::I32) => "-2147483648",
+                    Type::Primitive(Primitive::I64) => "-9223372036854775808",
+                    _ => unreachable!("signed integer type"),
+                };
+                let min =
+                    self.constant(expr.span, Constant::Integer(minimum.into()), int_ty.clone())?;
+                self.emit(
+                    expr.span,
+                    InstructionKind::Binary {
+                        op: BinaryOp::Equal,
+                        left: read(result.clone()),
+                        right: read(min),
+                    },
+                    Some(Type::Primitive(Primitive::Bool)),
+                )?
+            } else {
+                let zero = self.constant(expr.span, Constant::Integer("0".into()), int_ty)?;
+                self.emit(
+                    expr.span,
+                    InstructionKind::Binary {
+                        op: BinaryOp::NotEqual,
+                        left: read(result.clone()),
+                        right: read(zero),
+                    },
+                    Some(Type::Primitive(Primitive::Bool)),
+                )?
+            }
+        } else if signed {
+            let lhs_xor = self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::BitwiseXor,
+                    left: read(left.clone()),
+                    right: read(if name == "overflowing_add" {
+                        result.clone()
+                    } else {
+                        right.clone()
+                    }),
+                },
+                Some(int_ty.clone()),
+            )?;
+            let rhs_xor = self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::BitwiseXor,
+                    left: read(if name == "overflowing_add" {
+                        right.clone()
+                    } else {
+                        left.clone()
+                    }),
+                    right: read(result.clone()),
+                },
+                Some(int_ty.clone()),
+            )?;
+            let sign_bits = self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::BitwiseAnd,
+                    left: read(lhs_xor),
+                    right: read(rhs_xor),
+                },
+                Some(int_ty.clone()),
+            )?;
+            let zero = self.constant(expr.span, Constant::Integer("0".into()), int_ty)?;
+            self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::Less,
+                    left: read(sign_bits),
+                    right: read(zero),
+                },
+                Some(Type::Primitive(Primitive::Bool)),
+            )?
+        } else if name == "overflowing_add" {
+            self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::Less,
+                    left: read(result.clone()),
+                    right: read(left.clone()),
+                },
+                Some(Type::Primitive(Primitive::Bool)),
+            )?
+        } else {
+            self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::Less,
+                    left: read(left),
+                    right: read(right),
+                },
+                Some(Type::Primitive(Primitive::Bool)),
+            )?
+        };
+
+        self.emit(
+            expr.span,
+            InstructionKind::StructNew {
+                ty: tuple_id,
+                fields: vec![consume(result), consume(overflow)],
+            },
+            Some(Type::Struct(tuple_id)),
+        )
+    }
+
     fn lower_expr(&mut self, expr: &Expr) -> Option<Operand> {
         self.current?;
         match &expr.kind {
@@ -3737,6 +3894,12 @@ impl<'a> Builder<'a> {
                             },
                             self.ty(expr),
                         );
+                    }
+                    if matches!(
+                        name.as_str(),
+                        "overflowing_add" | "overflowing_sub" | "overflowing_neg"
+                    ) {
+                        return self.lower_overflowing_method(expr, base, name, arguments);
                     }
                     if let Some(op) = integer_method_op(name) {
                         let left = self.lower_expr(base)?;
