@@ -3449,10 +3449,10 @@ impl<'a> Builder<'a> {
             let zero = self.constant(expr.span, Constant::Integer("0".into()), int_ty.clone())?;
             (BinaryOp::WrappingSubtract, zero, left)
         } else {
-            let op = if name == "overflowing_add" {
-                BinaryOp::WrappingAdd
-            } else {
-                BinaryOp::WrappingSubtract
+            let op = match name {
+                "overflowing_add" => BinaryOp::WrappingAdd,
+                "overflowing_mul" => BinaryOp::WrappingMultiply,
+                _ => BinaryOp::WrappingSubtract,
             };
             let left = self.capture(left)?;
             let right = self.lower_expr(arguments.first()?)?;
@@ -3501,6 +3501,16 @@ impl<'a> Builder<'a> {
                     Some(Type::Primitive(Primitive::Bool)),
                 )?
             }
+        } else if name == "overflowing_mul" {
+            self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::MultiplyOverflowed,
+                    left: read(left),
+                    right: read(right),
+                },
+                Some(Type::Primitive(Primitive::Bool)),
+            )?
         } else if signed {
             let lhs_xor = self.emit(
                 expr.span,
@@ -3897,7 +3907,10 @@ impl<'a> Builder<'a> {
                     }
                     if matches!(
                         name.as_str(),
-                        "overflowing_add" | "overflowing_sub" | "overflowing_neg"
+                        "overflowing_add"
+                            | "overflowing_sub"
+                            | "overflowing_mul"
+                            | "overflowing_neg"
                     ) {
                         return self.lower_overflowing_method(expr, base, name, arguments);
                     }

@@ -312,6 +312,8 @@ pub enum BinaryOp {
     CheckedRemainder,
     CheckedShiftLeft,
     CheckedShiftRight,
+    /// Whether a wrapping integer multiplication overflows its operand type.
+    MultiplyOverflowed,
     BitwiseAnd,
     BitwiseXor,
     BitwiseOr,
@@ -3606,6 +3608,7 @@ fn validate_instruction(
                     | BinaryOp::CheckedRemainder => {
                         both && is_integer(&lhs) && is_checked_option(program, &lhs, output)
                     }
+                    BinaryOp::MultiplyOverflowed => both && is_integer(&lhs) && output == &bool_ty,
                     BinaryOp::Remainder => both && is_integer(&lhs) && output == &lhs,
                     BinaryOp::Less
                     | BinaryOp::LessEqual

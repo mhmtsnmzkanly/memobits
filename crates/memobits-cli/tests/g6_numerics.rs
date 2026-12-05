@@ -1038,6 +1038,98 @@ fn main() -> i32 {
 }
 
 #[test]
+fn overflowing_mul_matches_rust_boundaries_and_non_overflowing_products() {
+    let source = r#"
+fn check_i8() -> i32 {
+    let high: i8 = 100;
+    let low: i8 = -128;
+    let small: i8 = -7;
+    let (product, overflow) := high.overflowing_mul(2);
+    let (minimum, min_overflow) := low.overflowing_mul(-1);
+    let (ordinary, ordinary_overflow) := small.overflowing_mul(3);
+    if product != -56 { 11 } else {
+        if !overflow { 12 } else {
+            if minimum != -128 { 13 } else {
+                if !min_overflow { 14 } else {
+                    if ordinary != -21 { 15 } else {
+                        if ordinary_overflow { 16 } else { 42 }
+                    }
+                }
+            }
+        }
+    }
+}
+fn check_u8() -> bool {
+    let high: u8 = 255;
+    let zero: u8 = 0;
+    let dozen: u8 = 12;
+    let (product, overflow) := high.overflowing_mul(2);
+    let (zero_product, zero_overflow) := zero.overflowing_mul(255);
+    let (ordinary, ordinary_overflow) := dozen.overflowing_mul(10);
+    product == 254 && overflow
+        && zero_product == 0 && !zero_overflow
+        && ordinary == 120 && !ordinary_overflow
+}
+fn check_i64() -> bool {
+    let high: i64 = 9223372036854775807;
+    let low: i64 = -9223372036854775808;
+    let (product, overflow) := high.overflowing_mul(2);
+    let (minimum, min_overflow) := low.overflowing_mul(-1);
+    product == -2 && overflow && minimum == low && min_overflow
+}
+fn check_i16() -> bool {
+    let high: i16 = 32767;
+    let (product, overflow) := high.overflowing_mul(2);
+    product == -2 && overflow
+}
+fn check_i32() -> bool {
+    let high: i32 = 2147483647;
+    let low: i32 = -2147483648;
+    let (product, overflow) := high.overflowing_mul(2);
+    let (minimum, min_overflow) := low.overflowing_mul(-1);
+    product == -2 && overflow && minimum == low && min_overflow
+}
+fn check_u64() -> bool {
+    let high: u64 = 18446744073709551615;
+    let (product, overflow) := high.overflowing_mul(2);
+    product == 18446744073709551614 && overflow
+}
+fn check_u16() -> bool {
+    let high: u16 = 65535;
+    let (product, overflow) := high.overflowing_mul(2);
+    product == 65534 && overflow
+}
+fn check_u32() -> bool {
+    let high: u32 = 4294967295;
+    let (product, overflow) := high.overflowing_mul(2);
+    product == 4294967294 && overflow
+}
+fn main() -> i32 {
+    if check_i8() != 42 { check_i8() }
+    else if !check_u8() { 2 }
+    else if !check_i64() { 3 }
+    else if !check_u64() { 4 }
+    else if !check_i16() { 5 }
+    else if !check_i32() { 6 }
+    else if !check_u16() { 7 }
+    else if !check_u32() { 8 }
+    else { 42 }
+}
+"#;
+    let f = make_fixture(source);
+    let check = f.run(&["check"]);
+    assert!(check.status.success(), "{}", text(&check.stderr));
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "overflowing-mul.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let wasm_run = f.run(&["run", "overflowing-mul.wasm"]);
+    assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
+    assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
+}
+
+#[test]
 fn untyped_literal_operands_take_their_context_type() {
     let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
     let f = make_fixture(source);

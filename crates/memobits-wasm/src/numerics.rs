@@ -132,6 +132,7 @@ pub(super) fn handles(op: BinaryOp) -> bool {
             | BinaryOp::SaturatingAdd
             | BinaryOp::SaturatingSubtract
             | BinaryOp::SaturatingMultiply
+            | BinaryOp::MultiplyOverflowed
             | BinaryOp::BitwiseAnd
             | BinaryOp::BitwiseXor
             | BinaryOp::BitwiseOr
@@ -342,6 +343,9 @@ pub(super) fn emit(
 ) -> Result<(), String> {
     let kind = Kind::of(primitive)?;
     match op {
+        BinaryOp::MultiplyOverflowed => {
+            emit_arith_flag(body, Arith::Mul, kind, left, right, scratch);
+        }
         BinaryOp::BitwiseAnd | BinaryOp::BitwiseXor | BinaryOp::BitwiseOr => {
             body.instruction(&I::LocalGet(left));
             body.instruction(&I::LocalGet(right));

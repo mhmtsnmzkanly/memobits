@@ -207,6 +207,7 @@ pub(crate) fn is_integer_method(name: &str) -> bool {
             | "checked_shr"
             | "overflowing_add"
             | "overflowing_sub"
+            | "overflowing_mul"
             | "overflowing_neg"
     )
 }

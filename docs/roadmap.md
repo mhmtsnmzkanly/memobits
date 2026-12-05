@@ -108,7 +108,10 @@ selected exports and bundled/sidecar choice.
 
 ## Known open items
 
-- interpolation `overflowing_*`, `pow`, `abs`, rotates, bit counts.
+- Integer APIs now include `overflowing_add`, `overflowing_sub`,
+  `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
+  overflow flag. Remaining numeric methods are `pow`, `abs`, rotates and bit
+  counts.
 - `mb fmt` does not break method chains or long string literals.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.
