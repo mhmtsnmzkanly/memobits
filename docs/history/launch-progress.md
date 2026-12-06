@@ -1695,3 +1695,9 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Core decoding validates String pointers, bounds and UTF-8. Component WIT validation checks the declared `list<string>` shape and the canonical UTF-8 adapter validates lifted strings. Recursive List Error fields remain gated.
 - Coverage compares core and Component values and runs 256 repeated Component calls with post-return; ABI v8 rejection and runtime String-list bounds/UTF-8 checks pass.
 
+
+
+## S5-2b recursive List Error fields follow-up (2026-12-06)
+- Error metadata v10 assigns bounded tags to recursive List element type and depth, through sixteen nested Lists with primitive or String leaves. It continues decoding v2–v9 metadata and rejects recursive-list tags in v9 and earlier.
+- Core decoding recursively checks each list descriptor, element bounds and String UTF-8. Component adapters recursively copy 12-byte source descriptors into canonical 8-byte descriptors; post-return walks both trees and releases nested strings and list buffers.
+- Tests cover `List<List<String>>` in application and library errors, core/Component parity, 256 repeated calls at depth two, 64 repeated calls at depth sixteen, ABI tags for every leaf/depth pair, v9 rejection and depth-17 rejection.

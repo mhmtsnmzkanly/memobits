@@ -66,10 +66,7 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
         match ty {
             Type::Primitive(Primitive::Unit) => false,
             Type::Primitive(_) | Type::String => true,
-            Type::List(element) => {
-                matches!(element.as_ref(), Type::Primitive(primitive) if *primitive != Primitive::Unit)
-                    || **element == Type::String
-            }
+            Type::List(_) => list_supported(ty, 0),
             Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
             Type::Struct(id) => {
                 if !visiting.insert(id.0) {
@@ -84,6 +81,14 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
                 visiting.remove(&id.0);
                 result
             }
+            _ => false,
+        }
+    }
+    fn list_supported(ty: &Type, depth: u8) -> bool {
+        match ty {
+            Type::List(element) if depth < 16 => list_supported(element, depth + 1),
+            Type::Primitive(primitive) => *primitive != Primitive::Unit,
+            Type::String => true,
             _ => false,
         }
     }

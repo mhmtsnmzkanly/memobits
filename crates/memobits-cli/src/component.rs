@@ -1194,7 +1194,7 @@ pub fn encode(
                 );
                 core_exports.push(("release", ExportKind::Func, release));
             }
-            if adapter.has_list_string_fields {
+            if adapter.has_reserve_fields {
                 let reserve = component.core_alias_export(
                     None,
                     instance,

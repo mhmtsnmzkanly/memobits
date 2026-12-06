@@ -2698,6 +2698,13 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         "project.toml",
         "[package]\nname='library-outcomes'\n[build]\nalloc=true\n[export]\nwork='main::work'\n",
     );
+    let mut deep_list_type = "u32".to_owned();
+    for _ in 0..17 {
+        deep_list_type = format!("List<{deep_list_type}>");
+    }
+    let deep_list_source = format!(
+        "use alloc::List; pub type Derived: Error {{ pub labels: {deep_list_type} }} pub fn work() -> i32 ! Derived {{ let labels: {deep_list_type} = []; Err(Derived {{ code: 4, labels: labels }}) }}"
+    );
     for (source, expected) in [
         (
             include_str!("../fixtures/cli/components/library/gates_nested_option.mb"),
@@ -2708,7 +2715,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
             "primitive payload",
         ),
         (
-            "use alloc::List; pub type Derived: Error { pub labels: List<List<u32>> } pub fn work() -> i32 ! Derived { let labels: List<List<u32>> = []; Err(Derived { code: 4, labels: labels }) }",
+            deep_list_source.as_str(),
             "supports primitive, String, or nested record fields only",
         ),
         (
@@ -3894,6 +3901,140 @@ fn component_outcomes_transfer_string_list_error_fields_and_clean_them_in_post_r
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_outcomes_transfer_nested_string_lists_and_clean_them_in_post_return() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-nested-string-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use alloc::List;\npub type Detail { pub rows: List<List<string>> }\npub type Derived: Error { pub detail: Detail }\nfn make_rows() -> List<List<string>> { var row: List<string> = []; row.push(\"nested 🌍\"); var rows: List<List<string>> = []; rows.push(row); rows }\nfn main() -> i32 ! Derived { let rows := make_rows(); let detail := Detail { rows: rows }; Err(Derived { code: 29, detail: detail }) }\n",
+    );
+    for args in [
+        &["build", "--output", "nested-list-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "nested-list-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    let expected = "Result: Err(component-nested-string-list-error::main::Derived, code=29, detail.rows=list([list([string(\"nested 🌍\")])]))\n";
+    for artifact in [
+        "nested-list-error-core.wasm",
+        "nested-list-error-component.wasm",
+    ] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("nested-list-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..256 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        assert!(matches!(&results[0], Val::Result(Err(Some(error)))
+            if matches!(error.as_ref(), Val::Record(fields)
+                if matches!(fields.as_slice(), [
+                    (code, Val::U32(29)),
+                    (detail_name, Val::Record(detail)),
+                ] if code == "code" && detail_name == "detail"
+                    && matches!(detail.as_slice(), [
+                        (rows_name, Val::List(rows)),
+                    ] if rows_name == "rows"
+                        && matches!(rows.as_slice(), [Val::List(row)]
+                            if matches!(row.as_slice(), [Val::String(text)] if text == "nested 🌍")))))));
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
+fn component_error_lists_support_sixteen_levels_and_clean_recursive_storage() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-deep-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+    );
+    let mut list_type = "List<string>".to_owned();
+    let mut body =
+        "var values_1: List<string> = []; values_1.push(\"depth sixteen 🌍\"); ".to_owned();
+    let mut variable = "values_1".to_owned();
+    for depth in 2..=16 {
+        list_type = format!("List<{list_type}>");
+        let next = format!("values_{depth}");
+        body.push_str(&format!(
+            "var {next}: {list_type} = []; {next}.push({variable}); "
+        ));
+        variable = next;
+    }
+    let source = format!(
+        "use alloc::List; pub type Detail {{ pub values: {list_type} }} pub type Derived: Error {{ pub detail: Detail }} fn make_values() -> {list_type} {{ {body} {variable} }} fn main() -> i32 ! Derived {{ let values := make_values(); let detail := Detail {{ values: values }}; Err(Derived {{ code: 31, detail: detail }}) }}"
+    );
+    f.write("src/main.mb", &source);
+    for args in [
+        &["build", "--output", "deep-list-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "deep-list-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+
+    let mut expected_value = "string(\"depth sixteen 🌍\")".to_owned();
+    for _ in 0..16 {
+        expected_value = format!("list([{expected_value}])");
+    }
+    let expected = format!(
+        "Result: Err(component-deep-list-error::main::Derived, code=31, detail.values={expected_value})\n"
+    );
+    for artifact in [
+        "deep-list-error-core.wasm",
+        "deep-list-error-component.wasm",
+    ] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("deep-list-error-component.wasm")).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let main = instance.get_func(&mut store, "main").unwrap();
+    for _ in 0..64 {
+        let mut results = [Val::Bool(false)];
+        main.call(&mut store, &[], &mut results).unwrap();
+        main.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
@@ -3902,7 +4043,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     );
     f.write(
         "src/main.mb",
-        "use alloc::List;\npub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string, pub labels: List<string> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\"), labels: labels }) }\nfn main() {}\n",
+        "use alloc::List;\npub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string, pub labels: List<string>, pub nested: List<List<string>> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); var row: List<string> = []; row.push(\"nested library\"); var nested: List<List<string>> = []; nested.push(row); Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\"), labels: labels, nested: nested }) }\nfn main() {}\n",
     );
     for args in [
         &["build", "--lib", "--output", "derived-core.wasm"][..],
@@ -3917,7 +4058,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
-    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"), labels=list([string(\"library 🌍\")]))\n";
+    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"), labels=list([string(\"library 🌍\")]), nested=list([list([string(\"nested library\")])]))\n";
     for (artifact, entry) in [
         ("derived-core.wasm", "checked"),
         ("derived-component.wasm", "checked"),
@@ -3948,9 +4089,13 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
                     (observed, Val::S64(8589934593)),
                     (message, Val::String(text)),
                     (labels, Val::List(labels_value)),
+                    (nested, Val::List(nested_value)),
                 ] if code == "code" && stage == "stage" && observed == "observed"
                     && message == "message" && text == "checked 🌍" && labels == "labels"
-                    && matches!(labels_value.as_slice(), [Val::String(label)] if label == "library 🌍")))));
+                    && matches!(labels_value.as_slice(), [Val::String(label)] if label == "library 🌍")
+                    && nested == "nested"
+                    && matches!(nested_value.as_slice(), [Val::List(row)]
+                        if matches!(row.as_slice(), [Val::String(label)] if label == "nested library"))))));
         checked.post_return(&mut store).unwrap();
     }
 }

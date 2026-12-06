@@ -2678,11 +2678,18 @@ fn outcome_entry(
             .count() as u32)
             .checked_mul(4)
             .ok_or("outcome cleanup layout overflow")?;
+        let recursive_list_cleanup_bytes = (fields
+            .iter()
+            .filter(|field| field.scalar.list_depth() > 1)
+            .count() as u32)
+            .checked_mul(8)
+            .ok_or("outcome cleanup layout overflow")?;
         size = align_up(
             cleanup_base
                 .checked_add(string_cleanup_bytes)
                 .and_then(|size| size.checked_add(list_cleanup_bytes))
                 .and_then(|size| size.checked_add(list_string_cleanup_bytes))
+                .and_then(|size| size.checked_add(recursive_list_cleanup_bytes))
                 .ok_or("outcome cleanup layout overflow")?,
             error_align,
         )

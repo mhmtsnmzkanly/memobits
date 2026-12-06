@@ -192,8 +192,8 @@ pub(crate) fn decode(
                         .ok_or_else(|| invalid("Error field lies outside the result"))?;
                     let value = if field.scalar == Scalar::String {
                         EntrySuccess::String(read_error_string(memory, field_bytes)?)
-                    } else if let Some(element) = field.scalar.list_element() {
-                        read_error_list(memory, field_bytes, element)?
+                    } else if field.scalar.list_element().is_some() {
+                        read_error_list(memory, field_bytes, field.scalar)?
                     } else {
                         read_success(field.scalar, field_bytes)?
                     };
@@ -251,27 +251,18 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
         Scalar::U64 => EntrySuccess::U64(u64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::F64 => EntrySuccess::F64(f64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::String => unreachable!("String is only valid in a declared Error field"),
-        Scalar::ListBool
-        | Scalar::ListChar
-        | Scalar::ListI8
-        | Scalar::ListI16
-        | Scalar::ListI32
-        | Scalar::ListI64
-        | Scalar::ListU8
-        | Scalar::ListU16
-        | Scalar::ListU32
-        | Scalar::ListU64
-        | Scalar::ListF32
-        | Scalar::ListF64 => unreachable!("List is only valid in a declared Error field"),
-        Scalar::ListString => unreachable!("List is only valid in a declared Error field"),
+        _ => unreachable!("List is only valid in a declared Error field"),
     })
 }
 
 fn read_error_list(
     memory: &[u8],
     descriptor: &[u8],
-    element: Scalar,
+    list: Scalar,
 ) -> Result<EntrySuccess, RunError> {
+    let element = list
+        .list_element()
+        .ok_or_else(|| invalid("Error List metadata has no element type"))?;
     let pointer = u32::from_le_bytes(descriptor[..4].try_into().unwrap());
     let length = u32::from_le_bytes(descriptor[4..8].try_into().unwrap());
     let allocation = u32::from_le_bytes(descriptor[8..12].try_into().unwrap());
@@ -288,7 +279,12 @@ fn read_error_list(
         .get(pointer as usize..end as usize)
         .ok_or_else(|| invalid("Error List lies outside guest memory"))?;
     let width = element.width() as usize;
-    let values = if element == Scalar::String {
+    let values = if element.list_depth() > 0 {
+        bytes
+            .chunks_exact(width)
+            .map(|item| read_error_list(memory, item, element))
+            .collect::<Result<Vec<_>, _>>()?
+    } else if element == Scalar::String {
         bytes
             .chunks_exact(width)
             .map(|item| read_error_string(memory, item).map(EntrySuccess::String))
@@ -384,7 +380,7 @@ mod tests {
         descriptor.extend(3u32.to_le_bytes());
         descriptor.extend(8u32.to_le_bytes());
         assert!(matches!(
-            read_error_list(&memory, &descriptor, Scalar::U32),
+            read_error_list(&memory, &descriptor, Scalar::ListU32),
             Ok(EntrySuccess::List(items)) if items == vec![
                 EntrySuccess::U32(2),
                 EntrySuccess::U32(3),
@@ -393,10 +389,10 @@ mod tests {
         ));
 
         descriptor[..4].copy_from_slice(&60u32.to_le_bytes());
-        assert!(read_error_list(&memory, &descriptor, Scalar::U32).is_err());
+        assert!(read_error_list(&memory, &descriptor, Scalar::ListU32).is_err());
         descriptor[..4].copy_from_slice(&24u32.to_le_bytes());
         descriptor[4..8].copy_from_slice(&20u32.to_le_bytes());
-        assert!(read_error_list(&memory, &descriptor, Scalar::U32).is_err());
+        assert!(read_error_list(&memory, &descriptor, Scalar::ListU32).is_err());
 
         let mut string_memory = vec![0; 64];
         string_memory[24..28].copy_from_slice(&48u32.to_le_bytes());
@@ -408,14 +404,42 @@ mod tests {
         string_list.extend(1u32.to_le_bytes());
         string_list.extend(36u32.to_le_bytes());
         assert!(matches!(
-            read_error_list(&string_memory, &string_list, Scalar::String),
+            read_error_list(&string_memory, &string_list, Scalar::ListString),
             Ok(EntrySuccess::List(items)) if items == vec![EntrySuccess::String("hello".into())]
         ));
         string_memory[28..32].copy_from_slice(&32u32.to_le_bytes());
-        assert!(read_error_list(&string_memory, &string_list, Scalar::String).is_err());
+        assert!(read_error_list(&string_memory, &string_list, Scalar::ListString).is_err());
         string_memory[28..32].copy_from_slice(&1u32.to_le_bytes());
         string_memory[48] = 0xff;
-        assert!(read_error_list(&string_memory, &string_list, Scalar::String).is_err());
+        assert!(read_error_list(&string_memory, &string_list, Scalar::ListString).is_err());
+
+        let mut nested_memory = vec![0; 96];
+        for (offset, value) in [
+            (24, 56),
+            (28, 2),
+            (32, 80),
+            (36, 64),
+            (40, 1),
+            (44, 84),
+            (56, 7),
+            (60, 8),
+            (64, 9),
+        ] {
+            nested_memory[offset..offset + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        }
+        let mut nested_list = Vec::new();
+        nested_list.extend(24u32.to_le_bytes());
+        nested_list.extend(2u32.to_le_bytes());
+        nested_list.extend(88u32.to_le_bytes());
+        assert!(matches!(
+            read_error_list(&nested_memory, &nested_list, Scalar::List2U32),
+            Ok(EntrySuccess::List(rows)) if rows == vec![
+                EntrySuccess::List(vec![EntrySuccess::U32(7), EntrySuccess::U32(8)]),
+                EntrySuccess::List(vec![EntrySuccess::U32(9)]),
+            ]
+        ));
+        nested_memory[40..44].copy_from_slice(&20u32.to_le_bytes());
+        assert!(read_error_list(&nested_memory, &nested_list, Scalar::List2U32).is_err());
     }
 
     fn metadata() -> Vec<u8> {

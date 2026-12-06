@@ -81,19 +81,7 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
         Scalar::F64 => Type::Float64,
         Scalar::Unit => unreachable!("Error fields cannot be Unit"),
         Scalar::String => Type::String,
-        Scalar::ListBool
-        | Scalar::ListChar
-        | Scalar::ListI8
-        | Scalar::ListI16
-        | Scalar::ListI32
-        | Scalar::ListI64
-        | Scalar::ListU8
-        | Scalar::ListU16
-        | Scalar::ListU32
-        | Scalar::ListU64
-        | Scalar::ListF32
-        | Scalar::ListF64
-        | Scalar::ListString => unreachable!("List types are checked separately"),
+        _ => unreachable!("List types are checked recursively"),
     }
 }
 
@@ -138,12 +126,18 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
     }
     fn matches_type(actual: &Type, expected: &FieldShape) -> bool {
         if let Some(scalar) = expected.scalar {
-            if let Some(element) = scalar.list_element() {
-                let Type::List(list) = actual else {
-                    return false;
-                };
-                return expected.children.is_empty()
-                    && list.ty() == error_field_component_type(element);
+            fn matches_scalar(actual: &Type, scalar: memobits_entry_abi::Scalar) -> bool {
+                if let Some(element) = scalar.list_element() {
+                    let Type::List(list) = actual else {
+                        return false;
+                    };
+                    matches_scalar(&list.ty(), element)
+                } else {
+                    *actual == error_field_component_type(scalar)
+                }
+            }
+            if scalar.list_depth() > 0 {
+                return expected.children.is_empty() && matches_scalar(actual, scalar);
             }
             return expected.children.is_empty() && *actual == error_field_component_type(scalar);
         }

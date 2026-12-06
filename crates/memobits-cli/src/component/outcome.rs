@@ -32,6 +32,7 @@ pub(super) struct Adapter {
     pub has_string_fields: bool,
     pub has_owned_fields: bool,
     pub has_list_string_fields: bool,
+    pub has_reserve_fields: bool,
     pub module: Vec<u8>,
 }
 
@@ -149,7 +150,7 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     match ty {
         Type::String => true,
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
-        Type::List(element) => primitive_scalar(element).is_some() || **element == Type::String,
+        Type::List(_) => error_field_scalar(ty).is_some(),
         Type::Array { element, len } => {
             *len != 0 && supported_error_field(program, element, visiting)
         }
@@ -194,11 +195,7 @@ fn primitive_scalar(ty: &Type) -> Option<Scalar> {
 
 fn error_field_scalar(ty: &Type) -> Option<Scalar> {
     if let Type::List(element) = ty {
-        if **element == Type::String {
-            Some(Scalar::ListString)
-        } else {
-            primitive_scalar(element)?.as_list()
-        }
+        error_field_scalar(element)?.as_list()
     } else if *ty == Type::String {
         Some(Scalar::String)
     } else {
@@ -313,7 +310,20 @@ fn prepare_from_metadata(
         .iter()
         .filter(|field| field.scalar == Scalar::ListString)
         .collect::<Vec<_>>();
-    let has_list_string_fields = !list_string_fields.is_empty();
+    let recursive_list_fields = list_fields
+        .iter()
+        .copied()
+        .filter(|field| field.scalar.list_depth() > 1)
+        .collect::<Vec<_>>();
+    let recursive_list_depth = recursive_list_fields
+        .iter()
+        .map(|field| field.scalar.list_depth())
+        .max()
+        .unwrap_or(0);
+    let has_list_string_fields = list_fields
+        .iter()
+        .any(|field| field.scalar.list_leaf() == Some(Scalar::String));
+    let has_reserve_fields = has_list_string_fields || recursive_list_depth > 0;
     let has_owned_fields = has_string_fields || !list_fields.is_empty();
     if !standalone && error_fields.is_empty() {
         return Err("component outcomes require supported Error fields".into());
@@ -360,19 +370,7 @@ fn prepare_from_metadata(
         Scalar::Char => (Some(wasm_encoder::PrimitiveValType::Char), 4),
         Scalar::Unit => (None, 4),
         Scalar::String => unreachable!("String is an Error field, not a success payload"),
-        Scalar::ListBool
-        | Scalar::ListChar
-        | Scalar::ListI8
-        | Scalar::ListI16
-        | Scalar::ListI32
-        | Scalar::ListI64
-        | Scalar::ListU8
-        | Scalar::ListU16
-        | Scalar::ListU32
-        | Scalar::ListU64
-        | Scalar::ListF32
-        | Scalar::ListF64
-        | Scalar::ListString => unreachable!("List is an Error field, not a success payload"),
+        _ => unreachable!("List is an Error field, not a success payload"),
     };
     let align = if standalone {
         meta.success.width().max(1)
@@ -464,7 +462,8 @@ fn prepare_from_metadata(
     if has_owned_fields
         && cleanup_base
             .checked_add(
-                ((string_fields.len() + list_fields.len() + list_string_fields.len()) as u32) * 4,
+                ((string_fields.len() + list_fields.len() + list_string_fields.len()) as u32) * 4
+                    + recursive_list_fields.len() as u32 * 8,
             )
             .is_none_or(|end| end > meta.size)
     {
@@ -480,16 +479,29 @@ fn prepare_from_metadata(
         types.ty().function([ValType::I32], []); // inner.release
         types.ty().function([ValType::I32], []); // post-return
     }
-    if has_list_string_fields {
+    if has_reserve_fields {
         types.ty().function([ValType::I32], [ValType::I32]); // inner.reserve
     }
+    let copy_list_type = if recursive_list_depth > 0 {
+        let index = types.len();
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32], [ValType::I32]);
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32, ValType::I32], []);
+        types.ty().function([ValType::I32, ValType::I32], []);
+        Some(index)
+    } else {
+        None
+    };
     let mut imports = ImportSection::new();
     imports.import("inner", "main", EntityType::Function(0));
     imports.import("inner", "memory", EntityType::Memory(memory));
     if has_owned_fields {
         imports.import("inner", "release", EntityType::Function(RELEASE_TYPE));
     }
-    if has_list_string_fields {
+    if has_reserve_fields {
         imports.import("inner", "reserve", EntityType::Function(RESERVE_TYPE));
     }
     let mut functions = FunctionSection::new();
@@ -497,17 +509,24 @@ fn prepare_from_metadata(
     if has_owned_fields {
         functions.function(3);
     }
+    if let Some(copy_list_type) = copy_list_type {
+        for _ in 1..=recursive_list_depth {
+            functions.function(copy_list_type);
+            functions.function(copy_list_type + 1);
+            functions.function(copy_list_type + 2);
+        }
+    }
     let mut exports = ExportSection::new();
     exports.export(
         "main",
         ExportKind::Func,
-        MAIN_ADAPTER + u32::from(has_owned_fields) + u32::from(has_list_string_fields),
+        MAIN_ADAPTER + u32::from(has_owned_fields) + u32::from(has_reserve_fields),
     );
     if has_owned_fields {
         exports.export(
             "post-return",
             ExportKind::Func,
-            MAIN_ADAPTER + 1 + u32::from(has_owned_fields) + u32::from(has_list_string_fields),
+            MAIN_ADAPTER + 1 + u32::from(has_owned_fields) + u32::from(has_reserve_fields),
         );
     }
     let mut body = Function::new([(6, ValType::I32)]);
@@ -515,6 +534,9 @@ fn prepare_from_metadata(
     let list_length_local = size_local + 2;
     let list_index_local = size_local + 3;
     let list_block_local = size_local + 4;
+    let main_adapter_index =
+        MAIN_ADAPTER + u32::from(has_owned_fields) + u32::from(has_reserve_fields);
+    let list_helpers_start = main_adapter_index + 1 + u32::from(has_owned_fields);
     for index in 0..parameters.len() {
         body.instruction(&Instruction::LocalGet(index as u32));
     }
@@ -688,6 +710,70 @@ fn prepare_from_metadata(
                 continue;
             }
             if field.scalar.list_element().is_some() {
+                if field.scalar.list_depth() > 1 {
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::I32Load(MemArg {
+                        offset: source,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    body.instruction(&Instruction::LocalSet(list_pointer_local));
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::I32Load(MemArg {
+                        offset: source + 4,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    body.instruction(&Instruction::LocalSet(list_length_local));
+                    let recursive_ordinal = recursive_list_fields
+                        .iter()
+                        .position(|candidate| candidate.name == field.name)
+                        .expect("recursive list field was classified")
+                        as u32;
+                    let preserved = cleanup_base
+                        + ((string_fields.len() + list_fields.len() + list_string_fields.len())
+                            as u32)
+                            * 4
+                        + recursive_ordinal * 8;
+                    for (local, tail) in [
+                        (list_pointer_local, preserved),
+                        (list_length_local, preserved + 4),
+                    ] {
+                        body.instruction(&Instruction::LocalGet(address_local));
+                        body.instruction(&Instruction::LocalGet(local));
+                        body.instruction(&Instruction::I32Store(MemArg {
+                            offset: u64::from(tail),
+                            align: 2,
+                            target: wasm_encoder::MemArgTarget::Memory(0),
+                            ordering: None,
+                        }));
+                    }
+                    let helper =
+                        list_helpers_start + (u32::from(field.scalar.list_depth()) - 1) * 3;
+                    body.instruction(&Instruction::LocalGet(list_pointer_local));
+                    body.instruction(&Instruction::LocalGet(list_length_local));
+                    body.instruction(&Instruction::Call(helper));
+                    body.instruction(&Instruction::LocalSet(list_block_local));
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::LocalGet(list_block_local));
+                    body.instruction(&Instruction::I32Store(MemArg {
+                        offset: destination,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    body.instruction(&Instruction::LocalGet(address_local));
+                    body.instruction(&Instruction::LocalGet(list_length_local));
+                    body.instruction(&Instruction::I32Store(MemArg {
+                        offset: destination + 4,
+                        align: 2,
+                        target: wasm_encoder::MemArgTarget::Memory(0),
+                        ordering: None,
+                    }));
+                    continue;
+                }
                 if field.scalar == Scalar::ListString {
                     body.instruction(&Instruction::LocalGet(address_local));
                     body.instruction(&Instruction::I32Load(MemArg {
@@ -849,21 +935,7 @@ fn prepare_from_metadata(
                 Scalar::I64 | Scalar::U64 | Scalar::F64 => {
                     (Instruction::I64Load, Instruction::I64Store, 3)
                 }
-                Scalar::Unit
-                | Scalar::String
-                | Scalar::ListBool
-                | Scalar::ListChar
-                | Scalar::ListI8
-                | Scalar::ListI16
-                | Scalar::ListI32
-                | Scalar::ListI64
-                | Scalar::ListU8
-                | Scalar::ListU16
-                | Scalar::ListU32
-                | Scalar::ListU64
-                | Scalar::ListF32
-                | Scalar::ListF64
-                | Scalar::ListString => {
+                _ => {
                     unreachable!("handled non-primitive Error fields above")
                 }
             };
@@ -943,6 +1015,45 @@ fn prepare_from_metadata(
             }));
             post_return.instruction(&Instruction::Call(RELEASE_IMPORT));
             post_return.instruction(&Instruction::End);
+        }
+        for (recursive_ordinal, field) in recursive_list_fields.iter().enumerate() {
+            let field_ordinal = list_fields
+                .iter()
+                .position(|candidate| candidate.name == field.name)
+                .expect("recursive List field has a cleanup slot")
+                as u32;
+            let source_allocation = cleanup_base + (string_fields.len() as u32 + field_ordinal) * 4;
+            let preserved = cleanup_base
+                + ((string_fields.len() + list_fields.len() + list_string_fields.len()) as u32) * 4
+                + recursive_ordinal as u32 * 8;
+            let helper = list_helpers_start + (u32::from(field.scalar.list_depth()) - 1) * 3;
+            for offset in [preserved, preserved + 4, source_allocation] {
+                post_return.instruction(&Instruction::LocalGet(0));
+                post_return.instruction(&Instruction::I32Load(MemArg {
+                    offset: u64::from(offset),
+                    align: 2,
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+            }
+            post_return.instruction(&Instruction::Call(helper + 1));
+
+            let canonical = u64::from(meta.payload_offset) + u64::from(field.canonical_offset);
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: canonical,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::LocalGet(0));
+            post_return.instruction(&Instruction::I32Load(MemArg {
+                offset: canonical + 4,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+            post_return.instruction(&Instruction::Call(helper + 2));
         }
         for (ordinal, field) in list_string_fields.iter().enumerate() {
             let source = u64::from(meta.payload_offset) + u64::from(field.source_offset);
@@ -1025,8 +1136,11 @@ fn prepare_from_metadata(
             post_return.instruction(&Instruction::Call(RELEASE_IMPORT));
             post_return.instruction(&Instruction::End);
         }
-        for ordinal in 0..list_fields.len() as u32 {
-            let offset = cleanup_base + (string_fields.len() as u32 + ordinal) * 4;
+        for (ordinal, field) in list_fields.iter().enumerate() {
+            if field.scalar.list_depth() > 1 {
+                continue;
+            }
+            let offset = cleanup_base + (string_fields.len() as u32 + ordinal as u32) * 4;
             post_return.instruction(&Instruction::LocalGet(0));
             post_return.instruction(&Instruction::I32Load(MemArg {
                 offset: u64::from(offset),
@@ -1049,6 +1163,13 @@ fn prepare_from_metadata(
         post_return.instruction(&Instruction::End);
         code.function(&post_return);
     }
+    if recursive_list_depth > 0 {
+        for depth in 1..=recursive_list_depth {
+            code.function(&copy_error_list(depth, list_helpers_start));
+            code.function(&cleanup_source_error_list(depth, list_helpers_start));
+            code.function(&cleanup_canonical_error_list(depth, list_helpers_start));
+        }
+    }
     module
         .section(&types)
         .section(&imports)
@@ -1070,6 +1191,7 @@ fn prepare_from_metadata(
         has_string_fields,
         has_owned_fields,
         has_list_string_fields,
+        has_reserve_fields,
         module,
     }))
 }
@@ -1079,4 +1201,220 @@ fn align_up(value: u32, align: u32) -> Result<u32, String> {
         .checked_add(align - 1)
         .map(|value| value / align * align)
         .ok_or_else(|| "canonical outcome layout overflow".into())
+}
+
+fn list_memarg(offset: u64) -> MemArg {
+    MemArg {
+        offset,
+        align: 2,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    }
+}
+
+fn copy_error_list(depth: u8, helper_start: u32) -> Function {
+    let index = 2;
+    let block = 3;
+    let mut body = Function::new([(2, ValType::I32)]);
+    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::I32Eqz);
+    body.instruction(&Instruction::If(wasm_encoder::BlockType::Result(
+        ValType::I32,
+    )));
+    body.instruction(&Instruction::I32Const(0));
+    body.instruction(&Instruction::Else);
+    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::I32Const(0x1fff_ffff));
+    body.instruction(&Instruction::I32GtU);
+    body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::Unreachable);
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::I32Const(8));
+    body.instruction(&Instruction::I32Mul);
+    body.instruction(&Instruction::Call(RESERVE_IMPORT));
+    body.instruction(&Instruction::LocalTee(block));
+    body.instruction(&Instruction::I32Eqz);
+    body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::Unreachable);
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::I32Const(0));
+    body.instruction(&Instruction::LocalSet(index));
+    body.instruction(&Instruction::Block(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::Loop(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::LocalGet(index));
+    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::I32GeU);
+    body.instruction(&Instruction::BrIf(1));
+    let helper = helper_start + u32::from(depth.saturating_sub(2)) * 3;
+    if depth == 1 {
+        for word in [0u64, 4] {
+            body.instruction(&Instruction::LocalGet(block));
+            body.instruction(&Instruction::I32Const(8));
+            body.instruction(&Instruction::I32Add);
+            body.instruction(&Instruction::LocalGet(index));
+            body.instruction(&Instruction::I32Const(8));
+            body.instruction(&Instruction::I32Mul);
+            body.instruction(&Instruction::I32Add);
+            body.instruction(&Instruction::LocalGet(0));
+            body.instruction(&Instruction::LocalGet(index));
+            body.instruction(&Instruction::I32Const(12));
+            body.instruction(&Instruction::I32Mul);
+            body.instruction(&Instruction::I32Add);
+            body.instruction(&Instruction::I32Load(list_memarg(word)));
+            body.instruction(&Instruction::I32Store(list_memarg(word)));
+        }
+    } else {
+        body.instruction(&Instruction::LocalGet(block));
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(12));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Load(list_memarg(0)));
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(12));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Load(list_memarg(4)));
+        body.instruction(&Instruction::Call(helper));
+        body.instruction(&Instruction::I32Store(list_memarg(0)));
+        body.instruction(&Instruction::LocalGet(block));
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalGet(0));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(12));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Load(list_memarg(4)));
+        body.instruction(&Instruction::I32Store(list_memarg(4)));
+    }
+    body.instruction(&Instruction::LocalGet(index));
+    body.instruction(&Instruction::I32Const(1));
+    body.instruction(&Instruction::I32Add);
+    body.instruction(&Instruction::LocalSet(index));
+    body.instruction(&Instruction::Br(0));
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::LocalGet(block));
+    body.instruction(&Instruction::I32Const(8));
+    body.instruction(&Instruction::I32Add);
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::End);
+    body
+}
+
+fn cleanup_source_error_list(depth: u8, helper_start: u32) -> Function {
+    let index = 3;
+    let mut body = Function::new([(1, ValType::I32)]);
+    body.instruction(&Instruction::I32Const(0));
+    body.instruction(&Instruction::LocalSet(index));
+    body.instruction(&Instruction::Block(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::Loop(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::LocalGet(index));
+    body.instruction(&Instruction::LocalGet(1));
+    body.instruction(&Instruction::I32GeU);
+    body.instruction(&Instruction::BrIf(1));
+    let element_base = (|| {
+        let mut instructions = Vec::new();
+        instructions.extend([
+            Instruction::LocalGet(0),
+            Instruction::LocalGet(index),
+            Instruction::I32Const(12),
+            Instruction::I32Mul,
+            Instruction::I32Add,
+        ]);
+        instructions
+    })();
+    if depth == 1 {
+        for instruction in element_base.clone() {
+            body.instruction(&instruction);
+        }
+        body.instruction(&Instruction::I32Load(list_memarg(8)));
+        body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        for instruction in element_base {
+            body.instruction(&instruction);
+        }
+        body.instruction(&Instruction::I32Load(list_memarg(8)));
+        body.instruction(&Instruction::Call(RELEASE_IMPORT));
+        body.instruction(&Instruction::End);
+    } else {
+        let helper = helper_start + u32::from(depth - 2) * 3 + 1;
+        for offset in [0u64, 4, 8] {
+            for instruction in element_base.iter().cloned() {
+                body.instruction(&instruction);
+            }
+            body.instruction(&Instruction::I32Load(list_memarg(offset)));
+        }
+        body.instruction(&Instruction::Call(helper));
+    }
+    body.instruction(&Instruction::LocalGet(index));
+    body.instruction(&Instruction::I32Const(1));
+    body.instruction(&Instruction::I32Add);
+    body.instruction(&Instruction::LocalSet(index));
+    body.instruction(&Instruction::Br(0));
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::LocalGet(2));
+    body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::LocalGet(2));
+    body.instruction(&Instruction::Call(RELEASE_IMPORT));
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::End);
+    body
+}
+
+fn cleanup_canonical_error_list(depth: u8, helper_start: u32) -> Function {
+    let index = 2;
+    let mut body = Function::new([(1, ValType::I32)]);
+    body.instruction(&Instruction::LocalGet(0));
+    body.instruction(&Instruction::I32Eqz);
+    body.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+    body.instruction(&Instruction::Else);
+    if depth > 1 {
+        body.instruction(&Instruction::I32Const(0));
+        body.instruction(&Instruction::LocalSet(index));
+        body.instruction(&Instruction::Block(wasm_encoder::BlockType::Empty));
+        body.instruction(&Instruction::Loop(wasm_encoder::BlockType::Empty));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::LocalGet(1));
+        body.instruction(&Instruction::I32GeU);
+        body.instruction(&Instruction::BrIf(1));
+        let helper = helper_start + u32::from(depth - 2) * 3 + 2;
+        for (local, offset) in [(0, 0u64), (0, 4)] {
+            body.instruction(&Instruction::LocalGet(local));
+            body.instruction(&Instruction::LocalGet(index));
+            body.instruction(&Instruction::I32Const(8));
+            body.instruction(&Instruction::I32Mul);
+            body.instruction(&Instruction::I32Add);
+            body.instruction(&Instruction::I32Load(list_memarg(offset)));
+        }
+        body.instruction(&Instruction::Call(helper));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalSet(index));
+        body.instruction(&Instruction::Br(0));
+        body.instruction(&Instruction::End);
+        body.instruction(&Instruction::End);
+    }
+    body.instruction(&Instruction::LocalGet(0));
+    body.instruction(&Instruction::I32Const(8));
+    body.instruction(&Instruction::I32Sub);
+    body.instruction(&Instruction::Call(RELEASE_IMPORT));
+    body.instruction(&Instruction::End);
+    body.instruction(&Instruction::End);
+    body
 }
