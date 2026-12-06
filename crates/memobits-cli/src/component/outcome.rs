@@ -19,6 +19,7 @@ pub(super) struct ErrorField {
     pub scalar: Scalar,
     pub source_offset: u32,
     pub canonical_offset: u32,
+    pub enum_cases: Option<String>,
 }
 
 pub(super) struct Adapter {
@@ -53,10 +54,14 @@ pub(super) fn marker_tag(adapter: &Adapter) -> Vec<u8> {
             .error_fields
             .iter()
             .map(|field| {
-                format!(
+                let prefix = format!(
                     "{},{},{},{}",
                     field.name, field.scalar as u8, field.source_offset, field.canonical_offset
-                )
+                );
+                match field.enum_cases.as_deref() {
+                    Some(cases) => format!("{prefix},{cases}"),
+                    None => prefix,
+                }
             })
             .collect::<Vec<_>>()
             .join(";");
@@ -150,7 +155,11 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     match ty {
         Type::String => true,
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
-        Type::List(_) => error_field_scalar(ty).is_some(),
+        Type::Enum(id) => program.types.get(id.0 as usize).is_some_and(|definition| {
+            matches!(&definition.kind, TypeDefKind::Enum { variants }
+                if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty()))
+        }),
+        Type::List(_) => error_field_scalar(program, ty).is_some(),
         Type::Array { element, len } => {
             *len != 0 && supported_error_field(program, element, visiting)
         }
@@ -193,11 +202,22 @@ fn primitive_scalar(ty: &Type) -> Option<Scalar> {
     })
 }
 
-fn error_field_scalar(ty: &Type) -> Option<Scalar> {
+fn error_field_scalar(program: &Program, ty: &Type) -> Option<Scalar> {
     if let Type::List(element) = ty {
-        error_field_scalar(element)?.as_list()
+        error_field_scalar(program, element)?.as_list()
     } else if *ty == Type::String {
         Some(Scalar::String)
+    } else if let Type::Enum(id) = ty {
+        matches!(
+            &program.types.get(id.0 as usize)?.kind,
+            TypeDefKind::Enum { variants } if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
+        )
+        .then(|| match &program.types[id.0 as usize].kind {
+            TypeDefKind::Enum { variants } if variants.len() <= 256 => Scalar::Enum8,
+            TypeDefKind::Enum { variants } if variants.len() <= 65_536 => Scalar::Enum16,
+            TypeDefKind::Enum { .. } => Scalar::Enum32,
+            TypeDefKind::Struct { .. } => unreachable!(),
+        })
     } else {
         primitive_scalar(ty)
     }
@@ -206,12 +226,13 @@ fn error_field_scalar(ty: &Type) -> Option<Scalar> {
 fn expected_error_fields(
     program: &Program,
     error_id: TypeId,
-) -> Result<Vec<(String, Scalar, u32)>, String> {
+) -> Result<Vec<(String, Scalar, u32, Option<Vec<String>>)>, String> {
     fn walk(
+        program: &Program,
         fields: &[super::record_adapter::Field],
         prefix: &str,
         canonical_base: u32,
-        output: &mut Vec<(String, Scalar, u32)>,
+        output: &mut Vec<(String, Scalar, u32, Option<Vec<String>>)>,
     ) -> Result<(), String> {
         for field in fields {
             let path = if prefix.is_empty() {
@@ -223,18 +244,30 @@ fn expected_error_fields(
                 .checked_add(field.canonical_offset)
                 .ok_or("canonical Error field offset overflow")?;
             if field.children.is_empty() {
-                let scalar =
-                    error_field_scalar(&field.ty).ok_or("unsupported nested Error field type")?;
-                output.push((path, scalar, canonical_offset));
+                let scalar = error_field_scalar(program, &field.ty)
+                    .ok_or("unsupported nested Error field type")?;
+                let cases = match &field.ty {
+                    Type::Enum(id) => match &program.types[id.0 as usize].kind {
+                        TypeDefKind::Enum { variants } => Some(
+                            variants
+                                .iter()
+                                .map(|variant| variant.name.clone())
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                output.push((path, scalar, canonical_offset, cases));
             } else {
-                walk(&field.children, &path, canonical_offset, output)?;
+                walk(program, &field.children, &path, canonical_offset, output)?;
             }
         }
         Ok(())
     }
-    let record = super::record_adapter::record(&Type::Struct(error_id), program)?;
+    let record = super::record_adapter::error_record(&Type::Struct(error_id), program)?;
     let mut fields = Vec::new();
-    walk(&record.fields, "", 0, &mut fields)?;
+    walk(program, &record.fields, "", 0, &mut fields)?;
     Ok(fields)
 }
 
@@ -286,6 +319,7 @@ fn prepare_from_metadata(
             scalar: Scalar::U32,
             source_offset: 4,
             canonical_offset: 0,
+            enum_cases: None,
         }]
     } else {
         memobits_entry_abi::parse_error_fields(meta.error_fields)
@@ -296,6 +330,7 @@ fn prepare_from_metadata(
                 scalar: field.scalar,
                 source_offset: field.source_offset,
                 canonical_offset: field.canonical_offset,
+                enum_cases: field.enum_cases.map(str::to_owned),
             })
             .collect()
     };
@@ -338,6 +373,7 @@ fn prepare_from_metadata(
                 source.0 != adapter.name
                     || source.1 != adapter.scalar
                     || source.2 != adapter.canonical_offset
+                    || source.3.as_ref().map(|cases| cases.join("|")) != adapter.enum_cases
             })
         {
             return Err("outcome metadata Error fields do not match its source type".into());
@@ -929,9 +965,11 @@ fn prepare_from_metadata(
                     (Instruction::I32Load8U, Instruction::I32Store8, 0)
                 }
                 Scalar::I16 | Scalar::U16 => (Instruction::I32Load16U, Instruction::I32Store16, 1),
-                Scalar::I32 | Scalar::U32 | Scalar::F32 | Scalar::Char => {
+                Scalar::I32 | Scalar::U32 | Scalar::F32 | Scalar::Char | Scalar::Enum32 => {
                     (Instruction::I32Load, Instruction::I32Store, 2)
                 }
+                Scalar::Enum8 => (Instruction::I32Load8U, Instruction::I32Store8, 0),
+                Scalar::Enum16 => (Instruction::I32Load16U, Instruction::I32Store16, 1),
                 Scalar::I64 | Scalar::U64 | Scalar::F64 => {
                     (Instruction::I64Load, Instruction::I64Store, 3)
                 }

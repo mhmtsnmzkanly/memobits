@@ -167,9 +167,9 @@ preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`. Unit success is repres
 with one `code: u32` field. The WIT result is `result<T, error>` or
 `result<option<T>, error>` for supported primitive `T`. The adapter checks the private concrete identity before removing
 that internal word and presenting the error record; it rejects a mismatched
-identity. ABI metadata v10 carries bounded nested-option depth, flattened
+identity. ABI metadata v11 carries bounded nested-option depth, unit-enum Error fields and case names, flattened
 primitive or String leaf paths, recursive List element types and depth, and
-offsets for supported nested Error records; it reads v2–v9. Each leaf's internal and
+offsets for supported nested Error records; it reads v2–v10. Each leaf's internal and
 canonical offsets. Derived errors are exported under their full declared type
 name in the `types` interface; fields retain their normalized names and WIT
 types. The adapter uses the canonical result layout and does not allocate.

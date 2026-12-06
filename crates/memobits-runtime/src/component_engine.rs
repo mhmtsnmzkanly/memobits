@@ -69,6 +69,9 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
     match scalar {
         Scalar::Bool => Type::Bool,
         Scalar::Char => Type::Char,
+        Scalar::Enum8 | Scalar::Enum16 | Scalar::Enum32 => {
+            unreachable!("unit-enum shapes carry their own case names")
+        }
         Scalar::I8 => Type::S8,
         Scalar::I16 => Type::S16,
         Scalar::I32 => Type::S32,
@@ -92,12 +95,14 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
     struct FieldShape {
         name: String,
         scalar: Option<memobits_entry_abi::Scalar>,
+        enum_cases: Option<String>,
         children: Vec<FieldShape>,
     }
     fn insert(
         shapes: &mut Vec<FieldShape>,
         path: &[&str],
         scalar: memobits_entry_abi::Scalar,
+        enum_cases: Option<&str>,
     ) -> bool {
         let Some((name, rest)) = path.split_first() else {
             return false;
@@ -108,6 +113,7 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
             shapes.push(FieldShape {
                 name: (*name).to_owned(),
                 scalar: None,
+                enum_cases: None,
                 children: Vec::new(),
             });
             shapes.len() - 1
@@ -117,15 +123,31 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
                 return false;
             }
             shapes[index].scalar = Some(scalar);
+            shapes[index].enum_cases = enum_cases.map(str::to_owned);
             true
         } else if shapes[index].scalar.is_some() {
             false
         } else {
-            insert(&mut shapes[index].children, rest, scalar)
+            insert(&mut shapes[index].children, rest, scalar, enum_cases)
         }
     }
     fn matches_type(actual: &Type, expected: &FieldShape) -> bool {
         if let Some(scalar) = expected.scalar {
+            if scalar.is_unit_enum() {
+                let Type::Enum(actual) = actual else {
+                    return false;
+                };
+                let Some(expected) = expected.enum_cases.as_deref() else {
+                    return false;
+                };
+                let actual = actual.names().collect::<Vec<_>>();
+                let expected = expected.split('|').map(wit_case_name).collect::<Vec<_>>();
+                return actual
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>()
+                    == expected;
+            }
             fn matches_scalar(actual: &Type, scalar: memobits_entry_abi::Scalar) -> bool {
                 if let Some(element) = scalar.list_element() {
                     let Type::List(list) = actual else {
@@ -179,11 +201,39 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
             &mut shapes,
             &field.name.split('.').collect::<Vec<_>>(),
             field.scalar,
+            field.enum_cases,
         ) {
             return false;
         }
     }
     matches_record(record, &shapes)
+}
+
+fn wit_case_name(name: &str) -> String {
+    let chars = name.chars().collect::<Vec<_>>();
+    let mut result = String::new();
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if ch == '_' || ch == '-' {
+            if !result.is_empty() && !result.ends_with('-') {
+                result.push('-');
+            }
+            continue;
+        }
+        let previous = index.checked_sub(1).and_then(|i| chars.get(i)).copied();
+        let next = chars.get(index + 1).copied();
+        let boundary = ch.is_ascii_uppercase()
+            && (previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+                || (previous.is_some_and(|p| p.is_ascii_uppercase())
+                    && next.is_some_and(|n| n.is_ascii_lowercase())));
+        if boundary && !result.is_empty() && !result.ends_with('-') {
+            result.push('-');
+        }
+        result.push(ch.to_ascii_lowercase());
+    }
+    while result.ends_with('-') {
+        result.pop();
+    }
+    result
 }
 
 fn component_value_path<'a>(value: &'a Val, path: &str) -> Option<&'a Val> {
@@ -516,6 +566,7 @@ pub fn run(
                     scalar: memobits_entry_abi::Scalar::U32,
                     source_offset: 4,
                     canonical_offset: 0,
+                    enum_cases: None,
                 }]
             } else {
                 memobits_entry_abi::parse_error_fields(expected_fields)
@@ -526,7 +577,21 @@ pub fn run(
             for description in descriptions {
                 let value = component_value_path(&error_value, description.name)
                     .ok_or_else(|| entry::invalid("invalid component Error field path"))?;
-                let value = component_success(value.clone())?;
+                let value = if description.scalar.is_unit_enum() {
+                    let Val::Enum(case) = value else {
+                        return Err(entry::invalid("invalid component Error enum field"));
+                    };
+                    let cases = description
+                        .enum_cases
+                        .ok_or_else(|| entry::invalid("missing component Error enum cases"))?;
+                    let source_case = cases
+                        .split('|')
+                        .find(|source| wit_case_name(source) == *case)
+                        .ok_or_else(|| entry::invalid("unknown component Error enum case"))?;
+                    EntrySuccess::Enum(source_case.to_owned())
+                } else {
+                    component_success(value.clone())?
+                };
                 if description.name == "code" {
                     let EntrySuccess::U32(value) = value else {
                         return Err(entry::invalid("invalid component Error code field"));

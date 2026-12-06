@@ -1701,3 +1701,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Error metadata v10 assigns bounded tags to recursive List element type and depth, through sixteen nested Lists with primitive or String leaves. It continues decoding v2–v9 metadata and rejects recursive-list tags in v9 and earlier.
 - Core decoding recursively checks each list descriptor, element bounds and String UTF-8. Component adapters recursively copy 12-byte source descriptors into canonical 8-byte descriptors; post-return walks both trees and releases nested strings and list buffers.
 - Tests cover `List<List<String>>` in application and library errors, core/Component parity, 256 repeated calls at depth two, 64 repeated calls at depth sixteen, ABI tags for every leaf/depth pair, v9 rejection and depth-17 rejection.
+
+## S5-2b unit-enum Error fields follow-up (2026-12-06)
+- Error metadata v11 adds nominal unit-enum fields, the case names and 1/2/4-byte discriminant width; older v2–v10 artifacts remain readable. WIT Error records preserve named enum fields, while core and Component outcome decoders report the same source case name.
+- Unit-enum Error fields work in application and library outcomes, including alongside nested records, Lists and owned Strings. Payload-enum Error fields remain gated. The shared owner analysis now treats heap-owning enums/tuples inside nominal structs as owner fields, so the guide's recursive `Links` cleanup case passes after a clean rebuild.
+- Verification: ABI (9), runtime (22), IR (60 total), all Component CLI tests (66), and all guide tests (184) passed. Source, standalone Wasm and Component guide runs each return `Result: Ok(i32(42))`.

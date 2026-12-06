@@ -3560,6 +3560,89 @@ fn component_outcomes_preserve_derived_error_fields_and_identity() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn component_outcomes_preserve_unit_enum_error_fields() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='component-enum-error'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        "pub type Stage [ Queued, InFlight, Done ]\npub type Derived: Error { pub stage: Stage }\nfn main() -> i32 ! Derived { Err(Derived { code: 17, stage: Stage::InFlight }) }\n",
+    );
+    let expected =
+        "Result: Err(component-enum-error::main::Derived, code=17, stage=enum(InFlight))\n";
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, expected.as_bytes());
+    for args in [
+        &["build", "--output", "enum-error-core.wasm"][..],
+        &[
+            "build",
+            "--component",
+            "--output",
+            "enum-error-component.wasm",
+        ][..],
+    ] {
+        let build = f.run(args);
+        assert!(build.status.success(), "{args:?}: {build:?}");
+    }
+    for artifact in ["enum-error-core.wasm", "enum-error-component.wasm"] {
+        let output = f.run(&["exec", artifact]);
+        assert!(output.status.success(), "{artifact}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{artifact}");
+        assert!(output.stderr.is_empty(), "{artifact}: {output:?}");
+    }
+
+    let bytes = fs::read(f.0.join("enum-error-component.wasm")).unwrap();
+    let wit_parser::decoding::DecodedWasm::Component(resolve, world) =
+        wit_parser::decoding::decode(&bytes).unwrap()
+    else {
+        panic!("expected component");
+    };
+    let main = resolve.worlds[world]
+        .exports
+        .values()
+        .find_map(|item| match item {
+            wit_parser::WorldItem::Function(function) if function.name == "main" => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let Some(wit_parser::Type::Id(result)) = main.result else {
+        panic!("expected named result");
+    };
+    let wit_parser::TypeDefKind::Result(result) = &resolve.types[result].kind else {
+        panic!("expected result");
+    };
+    let Some(wit_parser::Type::Id(error)) = result.err else {
+        panic!("expected named Error record");
+    };
+    let wit_parser::TypeDefKind::Record(fields) = &resolve.types[error].kind else {
+        panic!("expected Error record");
+    };
+    let stage = fields
+        .fields
+        .iter()
+        .find(|field| field.name == "stage")
+        .unwrap();
+    let wit_parser::Type::Id(stage) = stage.ty else {
+        panic!("expected named WIT enum");
+    };
+    let wit_parser::TypeDefKind::Enum(cases) = &resolve.types[stage].kind else {
+        panic!("expected WIT enum field");
+    };
+    assert_eq!(
+        cases
+            .cases
+            .iter()
+            .map(|case| case.name.as_str())
+            .collect::<Vec<_>>(),
+        ["queued", "in-flight", "done"]
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return() {
     use wasmtime::component::Val;
 
@@ -4043,7 +4126,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     );
     f.write(
         "src/main.mb",
-        "use alloc::List;\npub type Derived: Error { pub stage: u16, pub observed: i64, pub message: string, pub labels: List<string>, pub nested: List<List<string>> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); var row: List<string> = []; row.push(\"nested library\"); var nested: List<List<string>> = []; nested.push(row); Err(Derived { code: 23, stage: 5, observed: 8589934593, message: \"checked 🌍\".concat(\"\"), labels: labels, nested: nested }) }\nfn main() {}\n",
+        "use alloc::List;\npub type Phase [ Waiting, Running, Finished ]\npub type Derived: Error { pub stage: u16, pub observed: i64, pub phase: Phase, pub message: string, pub labels: List<string>, pub nested: List<List<string>> }\npub fn checked() -> i32 ! Derived { var labels: List<string> = []; labels.push(\"library 🌍\"); var row: List<string> = []; row.push(\"nested library\"); var nested: List<List<string>> = []; nested.push(row); Err(Derived { code: 23, stage: 5, observed: 8589934593, phase: Phase::Running, message: \"checked 🌍\".concat(\"\"), labels: labels, nested: nested }) }\nfn main() {}\n",
     );
     for args in [
         &["build", "--lib", "--output", "derived-core.wasm"][..],
@@ -4058,7 +4141,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
         let build = f.run(args);
         assert!(build.status.success(), "{args:?}: {build:?}");
     }
-    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), message=string(\"checked 🌍\"), labels=list([string(\"library 🌍\")]), nested=list([list([string(\"nested library\")])]))\n";
+    let expected = "Result: Err(library-derived-error::main::Derived, code=23, stage=u16(5), observed=i64(8589934593), phase=enum(Running), message=string(\"checked 🌍\"), labels=list([string(\"library 🌍\")]), nested=list([list([string(\"nested library\")])]))\n";
     for (artifact, entry) in [
         ("derived-core.wasm", "checked"),
         ("derived-component.wasm", "checked"),
@@ -4087,10 +4170,12 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
                     (code, Val::U32(23)),
                     (stage, Val::U16(5)),
                     (observed, Val::S64(8589934593)),
+                    (phase, Val::Enum(phase_value)),
                     (message, Val::String(text)),
                     (labels, Val::List(labels_value)),
                     (nested, Val::List(nested_value)),
                 ] if code == "code" && stage == "stage" && observed == "observed"
+                    && phase == "phase" && phase_value == "running"
                     && message == "message" && text == "checked 🌍" && labels == "labels"
                     && matches!(labels_value.as_slice(), [Val::String(label)] if label == "library 🌍")
                     && nested == "nested"

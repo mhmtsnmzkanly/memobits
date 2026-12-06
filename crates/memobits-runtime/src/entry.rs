@@ -20,6 +20,7 @@ pub enum EntrySuccess {
     F32(f32),
     F64(f64),
     String(String),
+    Enum(String),
     List(Vec<EntrySuccess>),
 }
 
@@ -40,6 +41,7 @@ impl fmt::Display for EntrySuccess {
             Self::F32(value) => write!(f, "f32({value:?})"),
             Self::F64(value) => write!(f, "f64({value:?})"),
             Self::String(value) => write!(f, "string({value:?})"),
+            Self::Enum(value) => write!(f, "enum({value})"),
             Self::List(values) => {
                 f.write_str("list([")?;
                 for (index, value) in values.iter().enumerate() {
@@ -192,6 +194,26 @@ pub(crate) fn decode(
                         .ok_or_else(|| invalid("Error field lies outside the result"))?;
                     let value = if field.scalar == Scalar::String {
                         EntrySuccess::String(read_error_string(memory, field_bytes)?)
+                    } else if field.scalar.is_unit_enum() {
+                        let tag = match field.scalar.width() {
+                            1 => field_bytes[0] as usize,
+                            2 => u16::from_le_bytes(field_bytes.try_into().expect("enum tag"))
+                                as usize,
+                            4 => u32::from_le_bytes(field_bytes.try_into().expect("enum tag"))
+                                as usize,
+                            _ => unreachable!("enum discriminants are 1, 2, or 4 bytes"),
+                        };
+                        let cases = field
+                            .enum_cases
+                            .expect("validated enum cases")
+                            .split('|')
+                            .collect::<Vec<_>>();
+                        EntrySuccess::Enum(
+                            cases
+                                .get(tag)
+                                .ok_or_else(|| invalid("Error enum tag is out of range"))?
+                                .to_string(),
+                        )
                     } else if field.scalar.list_element().is_some() {
                         read_error_list(memory, field_bytes, field.scalar)?
                     } else {
@@ -251,6 +273,9 @@ fn read_success(kind: Scalar, payload: &[u8]) -> Result<EntrySuccess, RunError> 
         Scalar::U64 => EntrySuccess::U64(u64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::F64 => EntrySuccess::F64(f64::from_le_bytes(payload.try_into().unwrap())),
         Scalar::String => unreachable!("String is only valid in a declared Error field"),
+        Scalar::Enum8 | Scalar::Enum16 | Scalar::Enum32 => {
+            unreachable!("unit enums are decoded with their case metadata")
+        }
         _ => unreachable!("List is only valid in a declared Error field"),
     })
 }

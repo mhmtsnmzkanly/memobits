@@ -879,7 +879,7 @@ impl memobits_ir::OwnerTypeModel for FactOwnerModel<'_> {
         match ty {
             Type::String | Type::List(_) | Type::Box(_) => View::String,
             Type::Primitive(_) | Type::Function(_) => View::Primitive,
-            Type::Enum(_) if is_string_owner_aggregate_type(self.0, ty) => View::Heap,
+            Type::Enum(_) if is_string_owner_aggregate_type(self.0, ty) => View::HeapEnum,
             Type::Enum(_) => View::Primitive,
             Type::Struct(id)
                 if self

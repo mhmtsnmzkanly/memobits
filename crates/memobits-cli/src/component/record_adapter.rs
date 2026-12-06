@@ -64,7 +64,11 @@ pub(super) fn supports(ty: &Type) -> bool {
 }
 
 pub(super) fn record(ty: &Type, program: &Program) -> Result<Record, String> {
-    record_inner(ty, program, None)
+    record_inner(ty, program, None, false)
+}
+
+pub(super) fn error_record(ty: &Type, program: &Program) -> Result<Record, String> {
+    record_inner(ty, program, None, true)
 }
 
 pub(super) fn record_with_resolution(
@@ -72,13 +76,14 @@ pub(super) fn record_with_resolution(
     program: &Program,
     resolution: &Resolution,
 ) -> Result<Record, String> {
-    record_inner(ty, program, Some(resolution))
+    record_inner(ty, program, Some(resolution), false)
 }
 
 fn record_inner(
     ty: &Type,
     program: &Program,
     resolution: Option<&Resolution>,
+    allow_unit_enums: bool,
 ) -> Result<Record, String> {
     if let Type::Array { element, len } = ty {
         if *len == 0 {
@@ -95,6 +100,10 @@ fn record_inner(
                     if is_supported_list_element(list_element) && list_depth(element) <= 16 =>
                 {
                     (12, 4, 8, 4, 2, Vec::new(), None)
+                }
+                Type::Enum(id) if allow_unit_enums && is_unit_enum(program, *id) => {
+                    let width = enum_tag_width(program, *id);
+                    (width, width, width, width, 1, Vec::new(), None)
                 }
                 Type::Enum(_) => {
                     let resolution = resolution.ok_or(
@@ -123,7 +132,7 @@ fn record_inner(
                     )
                 }
                 Type::Struct(_) => {
-                    let nested = record_inner(element, program, resolution)?;
+                    let nested = record_inner(element, program, resolution, allow_unit_enums)?;
                     (
                         nested.size,
                         nested.align,
@@ -135,7 +144,7 @@ fn record_inner(
                     )
                 }
                 Type::Array { .. } => {
-                    let nested = record_inner(element, program, resolution)?;
+                    let nested = record_inner(element, program, resolution, allow_unit_enums)?;
                     (
                         nested.size,
                         nested.align,
@@ -231,8 +240,12 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
+                Type::Enum(id) if allow_unit_enums && is_unit_enum(program, *id) => {
+                    let width = enum_tag_width(program, *id);
+                    (width, width, width, width, 1, Vec::new())
+                }
                 Type::Struct(_) | Type::Array { .. } => {
-                    let nested = record(&field.ty, program)?;
+                    let nested = record_inner(&field.ty, program, resolution, allow_unit_enums)?;
                     (
                         nested.size,
                         nested.align,
@@ -2955,6 +2968,25 @@ fn align_up(value: u32, align: u32) -> Option<u32> {
     value
         .checked_add(align - 1)
         .map(|value| value & !(align - 1))
+}
+
+fn is_unit_enum(program: &Program, id: memobits_ir::TypeId) -> bool {
+    matches!(
+        program.types.get(id.0 as usize).map(|definition| &definition.kind),
+        Some(TypeDefKind::Enum { variants })
+            if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
+    )
+}
+
+fn enum_tag_width(program: &Program, id: memobits_ir::TypeId) -> u32 {
+    let TypeDefKind::Enum { variants } = &program.types[id.0 as usize].kind else {
+        unreachable!("validated enum type")
+    };
+    match variants.len() {
+        0..=256 => 1,
+        257..=65_536 => 2,
+        _ => 4,
+    }
 }
 
 fn core_type(primitive: Primitive) -> ValType {

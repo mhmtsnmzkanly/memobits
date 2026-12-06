@@ -2127,10 +2127,22 @@ fn component_outcome_has_string_error(program: &Program, ty: &Type) -> bool {
     )
 }
 
-fn outcome_field_scalar(ty: &Type) -> Option<entry_abi::Scalar> {
+fn outcome_field_scalar(types: &[TypeDef], ty: &Type) -> Option<entry_abi::Scalar> {
     use entry_abi::Scalar;
     if let Type::List(element) = ty {
-        return outcome_field_scalar(element)?.as_list();
+        return outcome_field_scalar(types, element)?.as_list();
+    }
+    if let Type::Enum(id) = ty {
+        return matches!(
+            &types.get(id.0 as usize)?.kind,
+            TypeDefKind::Enum { variants } if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
+        )
+        .then(|| match &types[id.0 as usize].kind {
+            TypeDefKind::Enum { variants } if variants.len() <= 256 => Scalar::Enum8,
+            TypeDefKind::Enum { variants } if variants.len() <= 65_536 => Scalar::Enum16,
+            TypeDefKind::Enum { .. } => Scalar::Enum32,
+            TypeDefKind::Struct { .. } => unreachable!(),
+        });
     }
     let Type::Primitive(primitive) = ty else {
         return (*ty == Type::String).then_some(Scalar::String);
@@ -2152,10 +2164,31 @@ fn outcome_field_scalar(ty: &Type) -> Option<entry_abi::Scalar> {
     })
 }
 
+fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
+    let Type::Enum(id) = ty else { return None };
+    let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
+        return None;
+    };
+    variants
+        .iter()
+        .all(|variant| variant.payload.is_empty())
+        .then(|| {
+            variants
+                .iter()
+                .map(|variant| variant.name.as_str())
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+}
+
 fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, u32), String> {
     match ty {
         Type::String => Ok((8, 4)),
-        Type::List(element) if outcome_field_scalar(element).is_some() => Ok((8, 4)),
+        Type::List(element) if outcome_field_scalar(types, element).is_some() => Ok((8, 4)),
+        Type::Enum(_) if outcome_field_scalar(types, ty).is_some() => {
+            let scalar = outcome_field_scalar(types, ty).unwrap();
+            Ok((scalar.width(), scalar.align()))
+        }
         Type::Primitive(primitive) if *primitive != Primitive::Unit => storage_layout(*primitive),
         Type::Struct(id) => {
             let TypeDefKind::Struct { fields } = &types
@@ -2200,10 +2233,10 @@ fn append_canonical_outcome_leaves(
     ty: &Type,
     base: u32,
     path: &str,
-    output: &mut Vec<(String, entry_abi::Scalar, u32)>,
+    output: &mut Vec<(String, entry_abi::Scalar, u32, Option<String>)>,
 ) -> Result<(u32, u32), String> {
-    if let Some(scalar) = outcome_field_scalar(ty) {
-        output.push((path.to_owned(), scalar, base));
+    if let Some(scalar) = outcome_field_scalar(types, ty) {
+        output.push((path.to_owned(), scalar, base, outcome_enum_cases(types, ty)));
         return Ok((scalar.canonical_width(), scalar.align()));
     }
     if let Type::Array { element, len } = ty {
@@ -2275,10 +2308,10 @@ fn append_source_outcome_leaves(
     ty: &Type,
     base: u32,
     path: &str,
-    output: &mut Vec<(String, entry_abi::Scalar, u32)>,
+    output: &mut Vec<(String, entry_abi::Scalar, u32, Option<String>)>,
 ) -> Result<(), String> {
-    if let Some(scalar) = outcome_field_scalar(ty) {
-        output.push((path.to_owned(), scalar, base));
+    if let Some(scalar) = outcome_field_scalar(types, ty) {
+        output.push((path.to_owned(), scalar, base, outcome_enum_cases(types, ty)));
         return Ok(());
     }
     if let Type::Array { element, len } = ty {
@@ -2625,7 +2658,9 @@ fn outcome_entry(
         || source_leaves
             .iter()
             .zip(&canonical_leaves)
-            .any(|(source, canonical)| source.0 != canonical.0 || source.1 != canonical.1)
+            .any(|(source, canonical)| {
+                source.0 != canonical.0 || source.1 != canonical.1 || source.3 != canonical.3
+            })
     {
         return Err("source and canonical Error field shapes do not match".into());
     }
@@ -2634,8 +2669,16 @@ fn outcome_entry(
         .zip(&canonical_leaves)
         .map(|(source, canonical)| {
             format!(
-                "{},{},{},{}",
-                source.0, source.1 as u8, source.2, canonical.2
+                "{},{},{},{}{}",
+                source.0,
+                source.1 as u8,
+                source.2,
+                canonical.2,
+                source
+                    .3
+                    .as_ref()
+                    .map(|cases| format!(",{}", cases.replace(',', "")))
+                    .unwrap_or_default()
             )
         })
         .collect::<Vec<_>>()

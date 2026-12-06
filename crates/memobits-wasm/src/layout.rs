@@ -66,6 +66,10 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
         match ty {
             Type::Primitive(Primitive::Unit) => false,
             Type::Primitive(_) | Type::String => true,
+            Type::Enum(id) => types.get(id.0 as usize).is_some_and(|definition| {
+                matches!(&definition.kind, TypeDefKind::Enum { variants }
+                    if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty()))
+            }),
             Type::List(_) => list_supported(ty, 0),
             Type::Array { element, len } => *len != 0 && supported(types, element, visiting),
             Type::Struct(id) => {
@@ -246,7 +250,18 @@ pub(super) fn struct_layout_at(
                     && !memobits_ir::is_string_owner_transport(
                         types,
                         &Type::Struct(memobits_ir::TypeId(index as u32)),
-                    ))
+                    )
+                    && !fields.iter().all(|field| {
+                        !type_has_string_storage(types, &field.ty)
+                            || matches!(
+                                field.ty,
+                                Type::Struct(id)
+                                    if types.get(id.0 as usize).is_some_and(|field_type| {
+                                        field_type.path.module.as_slice() == ["\0tuple"]
+                                    })
+                                        && memobits_ir::is_string_owner_transport(types, &field.ty)
+                            )
+                    }))
             {
                 return Err(
                     "structs with String fields support only String and primitive fields".into(),

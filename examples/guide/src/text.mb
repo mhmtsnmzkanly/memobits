@@ -310,7 +310,9 @@ test fn text_concat() {
     joined.concat("?");
     add_suffix(joined.borrow());
     // A read-only method can use an owned call result for just that read.
-    let temporary_reads := "é".concat("!").len() == 3
+    let temporary_reads := "é"
+        .concat("!")
+        .len() == 3
         && byte_is(add_suffix(joined.borrow()).byte_at(9), 33);
     // An explicit borrow keeps the temporary alive through the direct call.
     let temporary_borrows := byte_length("é".concat("!").borrow()) == 3

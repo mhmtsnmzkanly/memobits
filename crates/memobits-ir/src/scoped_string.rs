@@ -1085,9 +1085,10 @@ enum OwnerFieldShape {
     /// A nominal struct (or non-empty fixed array of them) that is itself
     /// admitted by the predicate.
     Owner,
-    /// An enum or tuple that owns heap storage. It is cleaned up type-directed
-    /// like any aggregate, but never makes a struct an owner by itself.
+    /// A tuple that owns heap storage but is not an admitted nominal owner.
     Heap,
+    /// An enum that owns heap storage and is cleaned up type-directed.
+    HeapEnum,
     Other,
 }
 
@@ -1097,9 +1098,10 @@ enum OwnerFieldShape {
 pub enum OwnerTyView<'a, T> {
     String,
     Primitive,
-    /// An enum or tuple that owns heap storage (a String or List somewhere
-    /// inside); the adapter decides, the rule only admits it as a field.
+    /// A tuple that owns heap storage (a String or List somewhere inside).
     Heap,
+    /// An enum that owns heap storage (a String or List somewhere inside).
+    HeapEnum,
     /// A nominal struct id (never a tuple or enum).
     Struct(u32),
     /// A fixed array; `nonempty` is false for zero-length arrays.
@@ -1147,7 +1149,9 @@ fn admitted<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -
         let mut admitted_fields = true;
         for field in &definition.fields {
             match field_shape(model, field, visited) {
-                OwnerFieldShape::String | OwnerFieldShape::Owner => owns = true,
+                OwnerFieldShape::String | OwnerFieldShape::Owner | OwnerFieldShape::HeapEnum => {
+                    owns = true
+                }
                 OwnerFieldShape::Primitive | OwnerFieldShape::Heap => {}
                 OwnerFieldShape::Other => {
                     admitted_fields = false;
@@ -1170,6 +1174,7 @@ fn field_shape<M: OwnerTypeModel>(
         OwnerTyView::String => OwnerFieldShape::String,
         OwnerTyView::Primitive => OwnerFieldShape::Primitive,
         OwnerTyView::Heap => OwnerFieldShape::Heap,
+        OwnerTyView::HeapEnum => OwnerFieldShape::HeapEnum,
         OwnerTyView::Struct(child) if admitted(model, child, visited) => OwnerFieldShape::Owner,
         OwnerTyView::Array {
             element,
@@ -1191,7 +1196,7 @@ impl OwnerTypeModel for IrOwnerModel<'_> {
         match ty {
             Type::String | Type::List(_) | Type::Box(_) => OwnerTyView::String,
             Type::Primitive(_) => OwnerTyView::Primitive,
-            Type::Enum(_) if owns_string_aggregate_in(self.0, ty) => OwnerTyView::Heap,
+            Type::Enum(_) if owns_string_aggregate_in(self.0, ty) => OwnerTyView::HeapEnum,
             Type::Enum(_) => OwnerTyView::Primitive,
             Type::Struct(id) if tuple_owns_string_in(self.0, id.0) => OwnerTyView::Heap,
             Type::Struct(id)

@@ -66,6 +66,26 @@ test fn component_nested_option_entry_facts() {
     assert(match component_nested_option_value(2) { Some(Some(value)) => value == 42, _ => false });
 }
 
+// Derived Component outcome errors preserve public unit-enum fields as named
+// WIT enums. End-to-end setup and execution-mode checks live in the Component
+// topic and its CLI integration test.
+pub type ErrorStage [Queued, InFlight, Done]
+pub type StagedError: Error { pub stage: ErrorStage }
+
+fn staged_failure() -> i32 ! StagedError {
+    Err(StagedError { code: 17, stage: ErrorStage::InFlight })
+}
+
+test fn derived_error_unit_enum_field() {
+    assert(match staged_failure() {
+        Err(error) => match error.stage {
+            ErrorStage::InFlight => error.code == 17,
+            _ => false,
+        }
+        Ok(_) => false,
+    });
+}
+
 // A `string ! E` may be stored in a struct field or a fixed-array element
 // while its Ok payload is a String literal. Heap Ok payloads are rejected
 // there (TE018); they must be matched immediately as shown above.

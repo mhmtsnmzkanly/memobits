@@ -14,8 +14,9 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// a bounded primitive/String-field description for returned Error values. Version 6
 /// extends scalar nested options to sixteen levels. Version 7 allows dotted
 /// field paths for nested Error records. Version 8 describes primitive Lists,
-/// version 9 adds `List<String>`, and version 10 adds recursive Lists in Error fields.
-const VERSION: u8 = 10;
+/// version 9 adds `List<String>`, version 10 adds recursive Lists in Error
+/// fields, and version 11 adds unit-enum Error fields.
+const VERSION: u8 = 11;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
@@ -259,6 +260,9 @@ pub enum Scalar {
     List16F32 = 220,
     List16F64 = 221,
     List16String = 222,
+    Enum8 = 223,
+    Enum16 = 224,
+    Enum32 = 225,
 }
 
 impl Scalar {
@@ -278,6 +282,9 @@ impl Scalar {
             12 => Self::Char,
             13 => Self::Unit,
             14 => Self::String,
+            223 => Self::Enum8,
+            224 => Self::Enum16,
+            225 => Self::Enum32,
             _ => return Self::from_list_tag(tag),
         })
     }
@@ -501,6 +508,9 @@ impl Scalar {
             return 12;
         }
         match self {
+            Self::Enum8 => 1,
+            Self::Enum16 => 2,
+            Self::Enum32 => 4,
             Self::Bool | Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
             Self::I32 | Self::U32 | Self::F32 | Self::Char => 4,
@@ -526,6 +536,9 @@ impl Scalar {
             return 4;
         }
         match self {
+            Self::Enum8 => 1,
+            Self::Enum16 => 2,
+            Self::Enum32 => 4,
             Self::Bool | Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
             Self::I64 | Self::U64 | Self::F64 => 8,
@@ -546,6 +559,23 @@ impl Scalar {
             Some(leaf)
         } else {
             Self::list_variant(depth - 1, leaf)
+        }
+    }
+
+    pub fn is_unit_enum(self) -> bool {
+        matches!(self, Self::Enum8 | Self::Enum16 | Self::Enum32)
+    }
+
+    pub fn enum_cases_match_width(self, cases: &str) -> bool {
+        if !self.is_unit_enum() {
+            return false;
+        }
+        let count = cases.split('|').count();
+        match self {
+            Self::Enum8 => (1..=256).contains(&count),
+            Self::Enum16 => (257..=65_536).contains(&count),
+            Self::Enum32 => count > 65_536,
+            _ => false,
         }
     }
 
@@ -634,6 +664,7 @@ pub struct ErrorField<'a> {
     pub scalar: Scalar,
     pub source_offset: u32,
     pub canonical_offset: u32,
+    pub enum_cases: Option<&'a str>,
 }
 
 pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
@@ -644,14 +675,32 @@ pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
         .split(';')
         .map(|field| {
             let parts = field.split(',').collect::<Vec<_>>();
-            let [name, scalar, source_offset, canonical_offset] = parts.as_slice() else {
-                return None;
+            let (name, scalar, source_offset, canonical_offset, enum_cases) = match parts.as_slice()
+            {
+                [name, scalar, source_offset, canonical_offset] => {
+                    (*name, *scalar, *source_offset, *canonical_offset, None)
+                }
+                [name, scalar, source_offset, canonical_offset, cases] => (
+                    *name,
+                    *scalar,
+                    *source_offset,
+                    *canonical_offset,
+                    Some(*cases),
+                ),
+                _ => return None,
             };
+            let scalar = Scalar::from_tag(scalar.parse().ok()?)?;
+            if scalar.is_unit_enum() != enum_cases.is_some()
+                || enum_cases.is_some_and(|cases| !scalar.enum_cases_match_width(cases))
+            {
+                return None;
+            }
             Some(ErrorField {
                 name,
-                scalar: Scalar::from_tag(scalar.parse().ok()?)?,
+                scalar,
                 source_offset: source_offset.parse().ok()?,
                 canonical_offset: canonical_offset.parse().ok()?,
+                enum_cases,
             })
         })
         .collect()
@@ -779,6 +828,7 @@ impl<'a> Metadata<'a> {
                     version >= 8,
                     version >= 9,
                     version >= 10,
+                    version >= 11,
                 );
         }
         if self.family == Family::Option {
@@ -815,6 +865,7 @@ impl<'a> Metadata<'a> {
                 version >= 8,
                 version >= 9,
                 version >= 10,
+                version >= 11,
             )
     }
 }
@@ -826,6 +877,7 @@ fn valid_error_fields(
     allow_lists: bool,
     allow_string_lists: bool,
     allow_recursive_lists: bool,
+    allow_unit_enums: bool,
 ) -> bool {
     if fields.is_empty() {
         return true;
@@ -833,19 +885,47 @@ fn valid_error_fields(
     if fields.len() > MAX_NAME_BYTES {
         return false;
     }
-    let mut names = std::collections::HashSet::new();
+    let mut names: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut saw_code = false;
     let mut previous_source_end = ERROR_ID_BYTES;
     let mut previous_canonical_end = 0;
     let canonical_limit = result_size.saturating_sub(ERROR_ID_BYTES);
     for field in fields.split(';') {
         let parts = field.split(',').collect::<Vec<_>>();
-        let [name, scalar, source, canonical] = parts.as_slice() else {
-            return false;
+        let (name, scalar, source, canonical, enum_cases) = match parts.as_slice() {
+            [name, scalar, source, canonical] => (*name, *scalar, *source, *canonical, None),
+            [name, scalar, source, canonical, cases] => {
+                (*name, *scalar, *source, *canonical, Some(*cases))
+            }
+            _ => return false,
         };
         let Some(scalar) = scalar.parse::<u8>().ok().and_then(Scalar::from_tag) else {
             return false;
         };
+        if scalar.is_unit_enum() != enum_cases.is_some()
+            || enum_cases.is_some_and(|cases| !scalar.enum_cases_match_width(cases))
+            || (scalar.is_unit_enum()
+                && (!allow_unit_enums
+                    || enum_cases.is_some_and(|cases| {
+                        cases.is_empty()
+                            || cases.split('|').any(|case| {
+                                case.is_empty()
+                                    || case.chars().any(|ch| {
+                                        !(ch.is_ascii_alphanumeric()
+                                            || ch.is_ascii_digit()
+                                            || ch == '-'
+                                            || ch == '_')
+                                    })
+                            })
+                            || cases
+                                .split('|')
+                                .collect::<std::collections::HashSet<_>>()
+                                .len()
+                                != cases.split('|').count()
+                    })))
+        {
+            return false;
+        }
         if scalar.list_element().is_some() && !allow_lists {
             return false;
         }
@@ -880,14 +960,14 @@ fn valid_error_fields(
             || canonical
                 .checked_add(canonical_width)
                 .is_none_or(|end| end > canonical_limit)
-            || !names.insert(*name)
+            || !names.insert(name)
         {
             return false;
         }
-        if names.len() == 1 && *name != "code" {
+        if names.len() == 1 && name != "code" {
             return false;
         }
-        if *name == "code" {
+        if name == "code" {
             if scalar != Scalar::U32 || source != ERROR_ID_BYTES || canonical != 0 {
                 return false;
             }
@@ -1258,18 +1338,21 @@ mod tests {
                     scalar: Scalar::U32,
                     source_offset: 4,
                     canonical_offset: 0,
+                    enum_cases: None,
                 },
                 ErrorField {
                     name: "stage",
                     scalar: Scalar::I16,
                     source_offset: 8,
                     canonical_offset: 4,
+                    enum_cases: None,
                 },
                 ErrorField {
                     name: "observed",
                     scalar: Scalar::I64,
                     source_offset: 16,
                     canonical_offset: 8,
+                    enum_cases: None,
                 },
             ]
         );
@@ -1447,6 +1530,31 @@ mod tests {
             .encode()
             .is_none());
         }
+    }
+
+    #[test]
+    fn unit_enum_error_fields_require_v11_and_preserve_case_names() {
+        let schema = "code,8,4,0;stage,223,8,4,Queued|InFlight|Done";
+        let metadata = Metadata {
+            family: Family::Result,
+            success: Scalar::I32,
+            payload_offset: 4,
+            inner_offset: 0,
+            size: 16,
+            error_id: 7,
+            error_name: "pkg::mod::Derived",
+            error_fields: schema,
+        };
+        let encoded = metadata.encode().unwrap();
+        assert_eq!(encoded[0], 11);
+        assert_eq!(Metadata::decode(&encoded), Some(metadata));
+        let fields = parse_error_fields(schema).unwrap();
+        assert_eq!(fields[1].scalar, Scalar::Enum8);
+        assert_eq!(fields[1].enum_cases, Some("Queued|InFlight|Done"));
+
+        let mut old = encoded;
+        old[0] = 10;
+        assert!(Metadata::decode(&old).is_none());
     }
 
     #[test]

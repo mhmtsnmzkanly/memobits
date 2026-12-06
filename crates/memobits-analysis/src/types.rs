@@ -11058,9 +11058,8 @@ impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
         match ty {
             Ty::String | Ty::List(_) | Ty::Box(_) => View::String,
             Ty::Primitive(_) => View::Primitive,
-            Ty::Enum(..) | Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => {
-                View::Heap
-            }
+            Ty::Enum(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::HeapEnum,
+            Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::Heap,
             Ty::Enum(..) | Ty::Tuple(..) => View::Primitive,
             Ty::Struct(id, _) => View::Struct(*id),
             Ty::Array(element, len) => View::Array {
