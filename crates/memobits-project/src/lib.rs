@@ -647,6 +647,11 @@ impl PackageGraph {
                                     .borrowed_string_record()
                                     .map(|(source_parameter, _, _, _, _)| source_parameter)
                             })
+                            .or_else(|| {
+                                result
+                                    .borrowed_string_enum()
+                                    .map(|(source_parameter, _, _, _, _, _)| source_parameter)
+                            })
                             .map(|source_parameter| format!(" from arg{source_parameter}"))
                             .unwrap_or_default();
                         format!(
@@ -781,7 +786,8 @@ fn package_abi_type_name(ty: &memobits_package_abi::ValueType, namespace: &str) 
                 format!("{namespace}::{module}::{name}")
             }
         }
-        ValueType::Enum { module, name } => {
+        ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => {
             if module.is_empty() {
                 format!("{namespace}::{name}")
             } else {
@@ -1708,6 +1714,8 @@ mod tests {
             | ValueType::BorrowedStringOptionChain { .. }
             | ValueType::BorrowedStringOptionField { .. }
             | ValueType::BorrowedStringOptionRecord { .. }
+            | ValueType::BorrowedStringOptionArray { .. }
+            | ValueType::BorrowedStringOptionEnum { .. }
             | ValueType::Bool
             | ValueType::Char
             | ValueType::I8
@@ -1737,7 +1745,10 @@ mod tests {
         {
             parameters.push(ValType::I32);
             if result_type.as_ref().is_some_and(|ty| {
-                ty.borrowed_string_option().is_some() || ty.borrowed_string_record().is_some()
+                ty.borrowed_string_option().is_some()
+                    || ty.borrowed_string_record().is_some()
+                    || ty.borrowed_string_array().is_some()
+                    || ty.borrowed_string_enum().is_some()
             }) {
                 parameters.push(ValType::I32);
             }

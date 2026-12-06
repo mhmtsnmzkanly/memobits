@@ -7,7 +7,7 @@ pub const BUNDLED_DEPENDENCY_SECTION: &str = "memobits.package.dependency";
 pub const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
 pub const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
 pub const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
-pub const FORMAT_VERSION: u16 = 11;
+pub const FORMAT_VERSION: u16 = 12;
 const OLDEST_FORMAT_VERSION: u16 = 1;
 const BUNDLE_FORMAT_VERSION: u16 = 1;
 
@@ -187,6 +187,15 @@ pub enum ValueType {
         depth: u32,
         length: u32,
     },
+    /// Enum result with one borrowed Option chain in a declared variant payload.
+    BorrowedStringOptionEnum {
+        source_parameter: u32,
+        depth: u32,
+        module: String,
+        name: String,
+        variant_index: u32,
+        field_index: u32,
+    },
     Bool,
     Char,
     I8,
@@ -234,7 +243,8 @@ fn value_references_exist(ty: &ValueType, type_ids: &BTreeSet<(&str, &str)>) -> 
     match ty {
         ValueType::Record { module, name }
         | ValueType::Enum { module, name }
-        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
+        | ValueType::BorrowedStringOptionRecord { module, name, .. }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => {
             type_ids.contains(&(module, name))
         }
         ValueType::List(element) => {
@@ -260,7 +270,8 @@ fn contains_borrowed_option_field(
 ) -> bool {
     match ty {
         ValueType::BorrowedStringOptionField { .. }
-        | ValueType::BorrowedStringOptionRecord { .. } => true,
+        | ValueType::BorrowedStringOptionRecord { .. }
+        | ValueType::BorrowedStringOptionEnum { .. } => true,
         ValueType::List(element) | ValueType::Array { element, .. } => {
             contains_borrowed_option_field(element, types, enums, active)
         }
@@ -330,6 +341,16 @@ fn storage_layout_for(
                 .ok_or_else(|| Error::Invalid("borrowed option field size overflow".into()))?,
             4,
         ),
+        ValueType::BorrowedStringOptionEnum { module, name, .. } => {
+            let enumeration = interface
+                .enums
+                .iter()
+                .find(|enumeration| enumeration.module == *module && enumeration.name == *name)
+                .ok_or_else(|| {
+                    Error::Invalid(format!("unresolved package enum '{module}::{name}'"))
+                })?;
+            (enumeration.size, enumeration.align)
+        }
         ValueType::BorrowedStringOptionArray { depth, length, .. } => {
             let element_size = depth
                 .checked_add(1)
@@ -681,6 +702,19 @@ impl PackageInterface {
                 "borrowed String array results require package interface version 11".into(),
             ));
         }
+        if self.format_version < 12
+            && self.exports.iter().any(|export| {
+                export
+                    .signature
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionEnum { .. }))
+            })
+        {
+            return Err(Error::Invalid(
+                "borrowed String enum results require package interface version 12".into(),
+            ));
+        }
         if self
             .package
             .version
@@ -812,6 +846,7 @@ impl PackageInterface {
             }) || export.signature.result.as_ref().is_some_and(|ty| {
                 ty.borrowed_string_record().is_none()
                     && ty.borrowed_string_array().is_none()
+                    && ty.borrowed_string_enum().is_none()
                     && contains_borrowed_option_field(
                         ty,
                         &self.types,
@@ -906,6 +941,59 @@ impl PackageInterface {
                         "borrowed String array result of '{}' requires a borrowed/shared String source and a non-empty supported shape",
                         export.alias
                     )));
+                }
+            }
+            if let Some((source_parameter, depth, module, name, variant_index, field_index)) =
+                export
+                    .signature
+                    .result
+                    .as_ref()
+                    .and_then(ValueType::borrowed_string_enum)
+            {
+                let Some(source) = export.signature.parameters.get(source_parameter as usize)
+                else {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String enum result of '{}' names a missing source parameter",
+                        export.alias
+                    )));
+                };
+                if source.ty != ValueType::String
+                    || source.access == ParameterAccess::Owned
+                    || !(1..=32).contains(&depth)
+                    || export
+                        .signature
+                        .parameters
+                        .iter()
+                        .any(|parameter| parameter.ty.borrowed_string_option().is_some())
+                {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String enum result of '{}' requires a borrowed/shared String source and a supported Option depth",
+                        export.alias
+                    )));
+                }
+                let enumeration = self
+                    .enums
+                    .iter()
+                    .find(|enumeration| enumeration.module == module && enumeration.name == name)
+                    .ok_or_else(|| {
+                        Error::Invalid(format!(
+                            "borrowed String enum result of '{}' names an unknown enum",
+                            export.alias
+                        ))
+                    })?;
+                let field = enumeration
+                    .variants
+                    .get(variant_index as usize)
+                    .and_then(|variant| variant.fields.get(field_index as usize))
+                    .ok_or_else(|| {
+                        Error::Invalid(format!(
+                            "borrowed String enum result of '{}' names an invalid variant payload",
+                            export.alias
+                        ))
+                    })?;
+                if !matches!(field.ty, ValueType::BorrowedStringOptionField { depth: field_depth } if field_depth == depth)
+                {
+                    return Err(Error::Invalid(format!("borrowed String enum result of '{}' has an invalid Option payload or depth", export.alias)));
                 }
             }
         }
@@ -1311,6 +1399,7 @@ impl PackageInterface {
                         ty.borrowed_string_option().is_some()
                             || ty.borrowed_string_record().is_some()
                             || ty.borrowed_string_array().is_some()
+                            || ty.borrowed_string_enum().is_some()
                     })
                 {
                     expected_parameters.push(wasmparser::ValType::I32);
@@ -1586,6 +1675,27 @@ impl ValueType {
         }
     }
 
+    pub fn borrowed_string_enum(&self) -> Option<(u32, u32, &str, &str, u32, u32)> {
+        match self {
+            Self::BorrowedStringOptionEnum {
+                source_parameter,
+                depth,
+                module,
+                name,
+                variant_index,
+                field_index,
+            } => Some((
+                *source_parameter,
+                *depth,
+                module,
+                name,
+                *variant_index,
+                *field_index,
+            )),
+            _ => None,
+        }
+    }
+
     pub fn contains_string(&self) -> bool {
         matches!(
             self,
@@ -1595,6 +1705,7 @@ impl ValueType {
                 | Self::BorrowedStringOptionField { .. }
                 | Self::BorrowedStringOptionRecord { .. }
                 | Self::BorrowedStringOptionArray { .. }
+                | Self::BorrowedStringOptionEnum { .. }
         ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_string())
     }
 
@@ -1619,8 +1730,10 @@ impl ValueType {
     }
 
     pub fn contains_enum(&self) -> bool {
-        matches!(self, Self::Enum { .. })
-            || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_enum())
+        matches!(
+            self,
+            Self::Enum { .. } | Self::BorrowedStringOptionEnum { .. }
+        ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_enum())
     }
 
     pub fn is_owned_aggregate(&self) -> bool {
@@ -1635,6 +1748,7 @@ impl ValueType {
                 | Self::BorrowedStringOptionChain { .. }
                 | Self::BorrowedStringOptionRecord { .. }
                 | Self::BorrowedStringOptionArray { .. }
+                | Self::BorrowedStringOptionEnum { .. }
         )
     }
 
@@ -1687,6 +1801,9 @@ impl ValueType {
             } => {
                 depth == 0 && (1..=32).contains(array_depth) && (1..=u32::MAX / 12).contains(length)
             }
+            Self::BorrowedStringOptionEnum {
+                depth: enum_depth, ..
+            } => depth == 0 && (1..=32).contains(enum_depth),
             Self::List(element) => {
                 depth < 16
                     && !matches!(element.as_ref(), Self::Unit)
@@ -1936,7 +2053,9 @@ pub fn release_owned_value_with_aggregates<G: GuestMemory>(
         ValueType::Record { .. } | ValueType::BorrowedStringOptionRecord { .. } => {
             release_record(guest, memory, pointer, release, ty, types, enums)
         }
-        ValueType::Enum { .. } => release_enum(guest, memory, pointer, release, ty, types, enums),
+        ValueType::Enum { .. } | ValueType::BorrowedStringOptionEnum { .. } => {
+            release_enum(guest, memory, pointer, release, ty, types, enums)
+        }
         _ => Err("package ABI cleanup expected an owned aggregate".into()),
     }
 }
@@ -2175,6 +2294,63 @@ pub fn rehome_borrowed_string_record_option_chain<G: GuestMemory>(
     )
 }
 
+pub fn rehome_borrowed_string_enum_option_chain<G: GuestMemory>(
+    guest: &mut G,
+    callee_memory: G::Memory,
+    callee_enum: u32,
+    callee_view: u32,
+    callee_source: u32,
+    caller_memory: G::Memory,
+    caller_enum: u32,
+    caller_view: u32,
+    caller_source: u32,
+    enums: &[PackageEnum],
+    module: &str,
+    name: &str,
+    variant_index: u32,
+    field_index: u32,
+    depth: u32,
+) -> Result<(), String> {
+    let enumeration = package_enum(enums, module, name)?;
+    let field = enumeration
+        .variants
+        .get(variant_index as usize)
+        .and_then(|variant| variant.fields.get(field_index as usize))
+        .ok_or("borrowed String enum result payload is missing")?;
+    if !matches!(field.ty, ValueType::BorrowedStringOptionField { depth: field_depth } if field_depth == depth)
+    {
+        return Err("borrowed String enum result payload has an invalid Option depth".into());
+    }
+    validate_range(guest, callee_memory, callee_enum, enumeration.size)?;
+    validate_range(guest, caller_memory, caller_enum, enumeration.size)?;
+    let (callee_tag, _) = enum_tag(guest, callee_memory, callee_enum, enumeration)?;
+    let (caller_tag, _) = enum_tag(guest, caller_memory, caller_enum, enumeration)?;
+    if callee_tag != caller_tag {
+        return Err("borrowed String enum result copy changed its active variant".into());
+    }
+    if callee_tag != variant_index {
+        return Ok(());
+    }
+    let callee_field = callee_enum
+        .checked_add(field.offset)
+        .ok_or("callee borrowed enum payload address overflow")?;
+    let caller_field = caller_enum
+        .checked_add(field.offset)
+        .ok_or("caller borrowed enum payload address overflow")?;
+    rehome_borrowed_string_option_chain(
+        guest,
+        callee_memory,
+        callee_field,
+        callee_view,
+        callee_source,
+        caller_memory,
+        caller_field,
+        caller_view,
+        caller_source,
+        depth,
+    )
+}
+
 fn read_u32_at<G: GuestMemory>(
     guest: &mut G,
     memory: G::Memory,
@@ -2353,7 +2529,7 @@ fn copy_value_inner<G: GuestMemory>(
             enums,
             allocations,
         ),
-        ValueType::Enum { .. } => copy_enum(
+        ValueType::Enum { .. } | ValueType::BorrowedStringOptionEnum { .. } => copy_enum(
             guest,
             source_memory,
             source,
@@ -2501,6 +2677,9 @@ fn element_stride(
         }
         ValueType::BorrowedStringOptionArray { .. } => {
             return Err("borrowed String option arrays cannot be List elements".into());
+        }
+        ValueType::BorrowedStringOptionEnum { .. } => {
+            return Err("borrowed String option enum results cannot be List elements".into());
         }
         ValueType::Array { .. } => value_storage_size(ty, types, enums)?,
         ValueType::Record { module, name }
@@ -2679,7 +2858,10 @@ pub fn value_storage_size(
         | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
             package_record(types, module, name)?.size
         }
-        ValueType::Enum { module, name } => package_enum(enums, module, name)?.size,
+        ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => {
+            package_enum(enums, module, name)?.size
+        }
         ValueType::Unit => return Err("Unit has no package storage size".into()),
     })
 }
@@ -2728,7 +2910,8 @@ fn value_storage_layout(
             let record = package_record(types, module, name)?;
             (record.size, record.align)
         }
-        ValueType::Enum { module, name } => {
+        ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => {
             let enumeration = package_enum(enums, module, name)?;
             (enumeration.size, enumeration.align)
         }
@@ -2848,8 +3031,10 @@ fn copy_enum<G: GuestMemory>(
     enums: &[PackageEnum],
     allocations: &mut Vec<u32>,
 ) -> Result<(), String> {
-    let ValueType::Enum { module, name } = ty else {
-        return Err("enum copy requires an enum type".into());
+    let (module, name) = match ty {
+        ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => (module, name),
+        _ => return Err("enum copy requires an enum type".into()),
     };
     let enumeration = package_enum(enums, module, name)?;
     validate_range(guest, source_memory, source, enumeration.size)?;
@@ -2897,8 +3082,10 @@ fn release_enum<G: GuestMemory>(
     types: &[PackageType],
     enums: &[PackageEnum],
 ) -> Result<(), String> {
-    let ValueType::Enum { module, name } = ty else {
-        return Err("enum cleanup requires an enum type".into());
+    let (module, name) = match ty {
+        ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionEnum { module, name, .. } => (module, name),
+        _ => return Err("enum cleanup requires an enum type".into()),
     };
     let enumeration = package_enum(enums, module, name)?;
     validate_range(guest, memory, pointer, enumeration.size)?;
@@ -2928,6 +3115,7 @@ fn wasm_type(ty: ValueType) -> wasmparser::ValType {
         | ValueType::BorrowedStringOptionField { .. }
         | ValueType::BorrowedStringOptionRecord { .. }
         | ValueType::BorrowedStringOptionArray { .. }
+        | ValueType::BorrowedStringOptionEnum { .. }
         | ValueType::Bool
         | ValueType::Char
         | ValueType::I8
@@ -3317,7 +3505,7 @@ mod tests {
 
     #[test]
     fn borrowed_string_record_results_require_v10_and_validate_the_field_path() {
-        let interface = PackageInterface::new_with_types(
+        let mut interface = PackageInterface::new_with_types(
             PackageIdentity {
                 name: "borrowed_text".into(),
                 version: None,
@@ -3362,6 +3550,8 @@ mod tests {
             vec![],
         )
         .unwrap();
+        interface.format_version = 10;
+        interface.validate().unwrap();
         assert_eq!(interface.format_version, 10);
         assert_eq!(
             PackageInterface::decode(&interface.encode().unwrap()).unwrap(),

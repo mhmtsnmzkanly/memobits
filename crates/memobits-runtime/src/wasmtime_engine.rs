@@ -794,6 +794,7 @@ fn string_package_bridge(
                 let borrowed_view = if result_type.borrowed_string_option().is_some()
                     || result_type.borrowed_string_record().is_some()
                     || result_type.borrowed_string_array().is_some()
+                    || result_type.borrowed_string_enum().is_some()
                 {
                     let caller_view = match parameters.get(parameter_count + 1) {
                         Some(Val::I32(pointer)) => *pointer as u32,
@@ -895,6 +896,7 @@ fn string_package_bridge(
                 ty.borrowed_string_option().is_some()
                     || ty.borrowed_string_record().is_some()
                     || ty.borrowed_string_array().is_some()
+                    || ty.borrowed_string_enum().is_some()
             });
             if !borrowed_result {
                 release_borrowed_package_inputs(
@@ -1017,6 +1019,101 @@ fn string_package_bridge(
                                 &module,
                                 &name,
                                 &field_path,
+                                depth,
+                            )
+                        } else {
+                            Ok(())
+                        };
+                        let cleanup = {
+                            let mut access = WasmtimePackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::release_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                release,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        release_package(&mut caller, release, block)?;
+                        release_package(&mut caller, release, view_block)?;
+                        release_borrowed_package_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        copied.map_err(wasmtime::Error::msg)?;
+                        rehomed.map_err(wasmtime::Error::msg)?;
+                        cleanup.map_err(wasmtime::Error::msg)?;
+                    }
+                    ValueType::BorrowedStringOptionEnum {
+                        source_parameter,
+                        depth,
+                        ref module,
+                        ref name,
+                        variant_index,
+                        field_index,
+                    } => {
+                        let (view_descriptor, view_block, caller_view) =
+                            borrowed_view.expect("borrowed enum result has a view cell");
+                        let caller_source = match parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(wasmtime::Error::msg(
+                                    "borrowed String result source is not an i32 descriptor",
+                                ))
+                            }
+                        };
+                        let callee_source = match target_parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(wasmtime::Error::msg(
+                                    "callee borrowed String source is not an i32 descriptor",
+                                ))
+                            }
+                        };
+                        let copied = {
+                            let mut access = WasmtimePackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::copy_owned_value_with_aggregates(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                caller_memory,
+                                caller_reserve,
+                                caller_release,
+                                output,
+                                &result_type,
+                                &package_types,
+                                &package_enums,
+                            )
+                        };
+                        let rehomed = if copied.is_ok() {
+                            let mut access = WasmtimePackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::rehome_borrowed_string_enum_option_chain(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                view_descriptor,
+                                callee_source,
+                                caller_memory,
+                                output,
+                                caller_view,
+                                caller_source,
+                                &package_enums,
+                                &module,
+                                &name,
+                                variant_index,
+                                field_index,
                                 depth,
                             )
                         } else {

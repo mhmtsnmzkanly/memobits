@@ -212,6 +212,17 @@ pub(super) fn package_interface(
                     depth,
                     length,
                 })
+            } else if let Some((module, name, variant_index, field_index, depth)) =
+                borrowed_string_enum_path(program, &function.signature.result)
+            {
+                Some(memobits_package_abi::ValueType::BorrowedStringOptionEnum {
+                    source_parameter: source_parameter as u32,
+                    depth,
+                    module,
+                    name,
+                    variant_index,
+                    field_index,
+                })
             } else {
                 return Ok(None);
             }
@@ -434,7 +445,10 @@ pub(super) fn package_interface(
             }
         }
         let result_has_aggregate = function.signature.borrowed_result_source.is_none()
-            || matches!(function.signature.result.as_ref(), Type::Struct(_));
+            || matches!(
+                function.signature.result.as_ref(),
+                Type::Struct(_) | Type::Enum(_)
+            );
         if result_has_aggregate
             && !collect_aggregates(
                 program,
@@ -530,6 +544,37 @@ fn borrowed_string_array_shape(program: &Program, ty: &Type) -> Option<(u32, u32
         return None;
     };
     Some((borrowed_string_option_depth(program, element)?, *len))
+}
+
+fn borrowed_string_enum_path(
+    program: &Program,
+    ty: &Type,
+) -> Option<(String, String, u32, u32, u32)> {
+    let Type::Enum(id) = ty else {
+        return None;
+    };
+    let definition = program.types.get(id.0 as usize)?;
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return None;
+    };
+    let mut matches = Vec::new();
+    for (variant_index, variant) in variants.iter().enumerate() {
+        for (field_index, field) in variant.payload.iter().enumerate() {
+            if let Some(depth) = borrowed_string_option_depth(program, field) {
+                matches.push((variant_index as u32, field_index as u32, depth));
+            }
+        }
+    }
+    let [(variant_index, field_index, depth)] = matches.as_slice() else {
+        return None;
+    };
+    Some((
+        definition.path.module.join("::"),
+        definition.path.name.clone(),
+        *variant_index,
+        *field_index,
+        *depth,
+    ))
 }
 
 fn borrowed_string_record_path(

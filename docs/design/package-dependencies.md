@@ -73,8 +73,11 @@ temporary source. Interface v11 adds fixed arrays of borrowed Option chains,
 recording the source parameter, Option depth and array length. Wasmi and
 Wasmtime rehome each array element into its matching caller descriptor slot
 before cleaning the callee copy. WIT supports the same shape as fixed-length
-tuples with canonical `post-return` cleanup. Custom enum branches and untyped
-raw Wasm conventions remain unsupported.
+tuples with canonical `post-return` cleanup. Interface v12 adds one borrowed
+Option payload path for a custom enum result. Wasmi and Wasmtime first copy the
+enum and owned sibling payloads, then rehome the view only when that variant is
+active, and finally clean the callee enum and temporary source. Untyped raw
+Wasm conventions remain unsupported.
 
 ### Owned aggregate ABI requirements
 
