@@ -9,7 +9,7 @@ Owned `T?`, `T ! E`, and `T ?! E` execute inside Memobits
 functions. `T ?! E` is exactly `T? ! E` (that is, `T? ! E`); there is no
 separate three-state type, and values are built and matched as `Ok(Some(v))`,
 `Ok(None)` and `Err(e)` with nested patterns. Zero-argument application entries
-support primitive `T?`, scalar nested options through sixteen levels, and `T ! E` / `T ?! E` with primitive
+support primitive `T?`, scalar nested options through thirty-two levels, and `T ! E` / `T ?! E` with primitive
 success payloads. The full B4 contract is in
 [decisions.md](decisions.md).
 
@@ -126,7 +126,7 @@ fn main() -> i32 {
 
 - The supported success payloads are Unit, `bool`, `char`, integers through 64 bits,
   and `f32` and `f64`. The application adapter accepts zero-argument
-  `T?`, scalar options through sixteen levels, `T ! E` and `T ?! E` entries, including aliases
+  `T?`, scalar options through thirty-two levels, `T ! E` and `T ?! E` entries, including aliases
   where their shapes match the supported forms. Deeper options,
   outcomes with aggregate success payloads, other aggregate application
   signatures, and aggregate library exports get LE900.
@@ -140,11 +140,11 @@ fn main() -> i32 {
   `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell;
   for nested options the scalar offset relative to the outer option payload),
   the little-endian result size and declared Error ID. Option tags are 0 for
-  `Some` and 1 for `None`. The nested-option family accepts up to sixteen scalar option levels, with tag offsets derived from the scalar width and a result cell sized for all tags plus the scalar. A bounded UTF-8 error name follows the
+  `Some` and 1 for `None`. The nested-option family accepts up to thirty-two scalar option levels in v12 metadata, with tag offsets derived from the scalar width and a result cell sized for all tags plus the scalar. A bounded UTF-8 error name follows the
   header; standalone option families use error ID 0 and an empty name. Version
   2 replaced the three-state family of version 1 with `T ?! E`; version 3 adds
   the nested-option family; version 4 adds Unit result successes. Unit uses the
-  zero-width success tag and is valid only for `T ! E`. Version 6 supports nested scalar options through sixteen levels; version 7 adds dotted primitive/String leaf paths for nested Error records and tuple-index paths for fixed arrays; version 8 adds primitive-element List descriptors, version 9 adds String-element List descriptors, and version 10 adds recursive List descriptors through depth sixteen. Metadata remains backward-compatible with v2–v9 decoding. Outcome metadata records
+  zero-width success tag and is valid only for `T ! E`. Version 6 permits nested scalar options through sixteen levels; version 7 adds dotted primitive/String leaf paths for nested Error records and tuple-index paths for fixed arrays; version 8 adds primitive-element List descriptors, version 9 adds String-element List descriptors, and version 10 adds recursive List descriptors through depth sixteen. Version 12 adds primitive-payload-enum Error fields and extends nested options to thirty-two levels while preserving the depth limit for v2–v11 metadata. Metadata v12 remains backward-compatible with v2–v11 decoding. Outcome metadata records
   only the declared `E`.
   Owning a concrete error through an ancestor type
   requires a separate conversion feature. The host checks the stored error

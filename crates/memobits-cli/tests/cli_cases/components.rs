@@ -3278,7 +3278,7 @@ fn component_three_level_scalar_options_match_all_execution_modes() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn component_nested_scalar_options_support_sixteen_levels_and_reject_seventeen() {
+fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_three() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -3286,16 +3286,16 @@ fn component_nested_scalar_options_support_sixteen_levels_and_reject_seventeen()
     );
     let nested_type = |depth: usize| (0..depth).fold("i64".to_owned(), |ty, _| format!("({ty})?"));
 
-    let full_some = (0..16).fold("42".to_owned(), |value, _| format!("Some({value})"));
-    let inner_none = (0..15).fold("None".to_owned(), |value, _| format!("Some({value})"));
-    let expected_full_some = format!("Result: {}i64(42){}\n", "Some(".repeat(16), ")".repeat(16));
-    let expected_inner_none = format!("Result: {}None{}\n", "Some(".repeat(15), ")".repeat(15));
+    let full_some = (0..32).fold("42".to_owned(), |value, _| format!("Some({value})"));
+    let inner_none = (0..31).fold("None".to_owned(), |value, _| format!("Some({value})"));
+    let expected_full_some = format!("Result: {}i64(42){}\n", "Some(".repeat(32), ")".repeat(32));
+    let expected_inner_none = format!("Result: {}None{}\n", "Some(".repeat(31), ")".repeat(31));
     for (value, expected) in [
         ("None".to_owned(), "Result: None\n".to_owned()),
         (inner_none, expected_inner_none),
         (full_some, expected_full_some),
     ] {
-        let accepted = format!("fn main() -> {} {{ {value} }}", nested_type(16));
+        let accepted = format!("fn main() -> {} {{ {value} }}", nested_type(32));
         f.write("src/main.mb", &accepted);
         for arguments in [
             &["build", "--output", "accepted-core.wasm"][..],
@@ -3323,14 +3323,14 @@ fn component_nested_scalar_options_support_sixteen_levels_and_reject_seventeen()
 
     f.write(
         "src/main.mb",
-        &format!("fn main() -> {} {{ None }}", nested_type(17)),
+        &format!("fn main() -> {} {{ None }}", nested_type(33)),
     );
     f.write("rejected.wasm", "existing artifact");
     let diagnostic = err(
         f.run(&["build", "--component", "--output", "rejected.wasm"]),
         "LE900",
     );
-    assert!(diagnostic.contains("at most 16 levels"), "{diagnostic}");
+    assert!(diagnostic.contains("at most 32 levels"), "{diagnostic}");
     assert_eq!(
         fs::read(f.0.join("rejected.wasm")).unwrap(),
         b"existing artifact"
@@ -4580,14 +4580,14 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
             b"preserve this artifact"
         );
     }
-    let over_depth = (0..17).fold("i32".to_owned(), |ty, _| format!("({ty})?"));
+    let over_depth = (0..33).fold("i32".to_owned(), |ty, _| format!("({ty})?"));
     let source = format!("fn main() -> {over_depth} {{ None }}");
     f.write("src/main.mb", &source);
     f.write("component.wasm", "preserve this artifact");
     let result = f.run(&["build", "--component", "--output", "component.wasm"]);
     assert!(!result.status.success(), "{source}: {result:?}");
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("at most 16 levels"), "{stderr}");
+    assert!(stderr.contains("at most 32 levels"), "{stderr}");
     assert!(
         stderr.replace('\\', "/").contains("src/main.mb:1:"),
         "{stderr}"

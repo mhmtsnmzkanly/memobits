@@ -125,7 +125,7 @@ Owned `T?`, `T ! E`, and `T ?! E` use the enum pipeline
 for construction, internal calls, and `match`. The compiler-known `Error`
 root has a public `code: u32` field. Derived error types inherit fields in
 ancestor-first order and carry a hidden concrete type tag. Zero-argument
-  application entries can return primitive `T?`, scalar options through sixteen levels, `T ! E`
+  application entries can return primitive `T?`, scalar options through thirty-two levels, `T ! E`
   or `T ?! E` with primitive success payloads. The runtime reports the same
   result in source and artifact runs.
 The [outcome implementation plan](outcome-implementation.md) describes the

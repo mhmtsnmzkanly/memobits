@@ -38,7 +38,7 @@ test fn optional_sugar() {
 // For the Component setup, see ../topics/component/README.md and use
 // `mb build --component`; a primitive entry option is WIT `option<T>`. The
 // application entry `(i32?)?` is also supported as `option<option<s32>>`;
-// other nested options and aggregate payloads remain gated. Library option
+// options deeper than thirty-two levels and aggregate payloads remain gated. Library option
 // and outcome exports with owned scalar parameters are checked below.
 fn component_option_value(present: bool) -> i32? {
     if present { Some(42) } else { None }

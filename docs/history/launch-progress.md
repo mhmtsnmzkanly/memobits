@@ -1711,3 +1711,7 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Error metadata v12 adds nominal enum descriptors for unit cases and shared primitive payload types, with source and canonical tag/payload layouts. Versions v2–v11 remain decodable.
 - Application and library Error outcomes preserve active primitive payloads as WIT variants. Canonical conversion widens the private discriminant as needed and copies the payload into the WIT variant payload area; String/List ownership cleanup continues through the existing post-return path.
 - Integration coverage exercises source, core Wasm and Component parity. Library coverage repeats calls with String/List fields and post-return cleanup while carrying a payload variant.
+
+## S5-2b nested scalar options follow-up (2026-12-06)
+- ABI metadata v12 extends nested application options from sixteen to thirty-two levels using the existing bounded offsets. v2–v11 decoding retains the original sixteen-level limit.
+- Source, core Wasm and Component accept thirty-two nested `option` values, including outer `None`, a deepest `None`, and all `Some` values; thirty-three levels fail before replacing an existing artifact.

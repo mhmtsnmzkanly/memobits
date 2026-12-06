@@ -12,7 +12,7 @@
 // `--lib --component` exposes selected scalar library functions. This guide's
 // `i32 ! Error` entry also supports components; primitive `T?`, exactly
 // `(i32?)?`, and `bool ?! Error` are supported application results too.
-// Deeper or other nested options, derived errors and Unit outcome payloads
+// Options deeper than thirty-two levels, derived errors and Unit outcome payloads
 // remain gated. The console host
 // import is supported via WIT; see ../topics/host-capability/README.md.
 //

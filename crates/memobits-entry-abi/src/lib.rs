@@ -12,13 +12,14 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// entry family while continuing to decode version 2 metadata. Version 4 adds
 /// Unit result successes while preserving prior versions. Version 5 carries
 /// a bounded primitive/String-field description for returned Error values. Version 6
-/// extends scalar nested options to sixteen levels. Version 7 allows dotted
+/// extends scalar nested options to sixteen levels; the same offset encoding
+/// now permits thirty-two. Version 7 allows dotted
 /// field paths for nested Error records. Version 8 describes primitive Lists,
 /// version 9 adds `List<String>`, version 10 adds recursive Lists in Error
 /// fields, version 11 adds unit-enum Error fields, and version 12 adds primitive
 /// payload-enum Error fields.
 const VERSION: u8 = 12;
-pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
+pub const MAX_NESTED_OPTION_DEPTH: u32 = 32;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
 const LIBRARY_VERSION: u8 = 1;
@@ -946,11 +947,16 @@ impl<'a> Metadata<'a> {
             let width = self.success.width();
             let nested_payload_offset = u32::from(self.inner_offset);
             let depth = (offset + nested_payload_offset) / width.max(1);
+            let max_depth = if version >= 12 {
+                MAX_NESTED_OPTION_DEPTH
+            } else {
+                16
+            };
             return width != 0
                 && u32::from(self.payload_offset) == width
                 && nested_payload_offset >= width
                 && nested_payload_offset.is_multiple_of(width)
-                && (2..=MAX_NESTED_OPTION_DEPTH).contains(&depth)
+                && (2..=max_depth).contains(&depth)
                 && self.size == width * (depth + 1)
                 && self.error_id == 0
                 && self.error_name.is_empty()
@@ -1349,6 +1355,11 @@ mod tests {
             };
             let encoded = metadata.encode().unwrap();
             assert_eq!(Metadata::decode(&encoded), Some(metadata));
+            if depth > 16 {
+                let mut v11 = encoded.clone();
+                v11[0] = 11;
+                assert!(Metadata::decode(&v11).is_none());
+            }
             if depth > 2 {
                 for old_version in [3, 4, 5] {
                     let mut legacy = encoded.clone();
@@ -1361,13 +1372,24 @@ mod tests {
             family: Family::NestedOption,
             success,
             payload_offset: width as u8,
-            inner_offset: (MAX_NESTED_OPTION_DEPTH * width) as u8,
-            size: (MAX_NESTED_OPTION_DEPTH + 2) * width,
+            inner_offset: u8::MAX,
+            size: (MAX_NESTED_OPTION_DEPTH + 3) * width,
             error_id: 0,
             error_name: "",
             error_fields: "",
         };
         assert!(too_deep.encode().is_none());
+        let too_deep_i32 = Metadata {
+            family: Family::NestedOption,
+            success: Scalar::I32,
+            payload_offset: 4,
+            inner_offset: (MAX_NESTED_OPTION_DEPTH * 4) as u8,
+            size: (MAX_NESTED_OPTION_DEPTH + 2) * 4,
+            error_id: 0,
+            error_name: "",
+            error_fields: "",
+        };
+        assert!(too_deep_i32.encode().is_none());
     }
 
     #[test]

@@ -63,7 +63,7 @@ Result: Ok(i32(42))
 
 For the currently supported component setup and its limits, see the
 [component example](../topics/component/README.md). Application entries support
-primitive `T?`, scalar options through eight levels, and `T ! Error` / `T ?! Error`
+primitive `T?`, scalar options through thirty-two levels, and `T ! Error` / `T ?! Error`
 with bool, char, integer or float success payloads, Unit success, and root or
 supported derived errors. Library exports cover primitive option and outcome
 results with owned scalar parameters. Direct WIT strings, lists through 16

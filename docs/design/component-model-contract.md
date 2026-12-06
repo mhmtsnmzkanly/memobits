@@ -1,23 +1,23 @@
 # Component Model interface contract for S5-2b
 
-Status: implementation in progress, updated 2026-12-04. An experimental
-scalar/Unit application component, application components returning
-primitive `T?`, scalar options through sixteen levels, or `T ! Error` / `T ?! Error` for bool, char,
-integer or float `T` with root or supported derived `Error`, and a scalar library component
-can be built; this is not yet the complete S5-2b contract. Recognized
+Status: bounded S5-2b slices shipped, updated 2026-12-06. Experimental
+application components support scalar/Unit results, primitive `T?` through
+thirty-two nested levels, and `T ! Error` / `T ?! Error` for bool, char,
+integer or float `T` with root or supported derived `Error`. Scalar library
+components are also supported; this is not the complete Component Model
+contract. Recognized
 compiler-generated checked traps and stack exhaustion use
 the faulting core module's trap metadata and instruction; ambiguous or nested
 component traps retain the generic engine diagnostic. The
 [engine decision](decisions.md#execution-engines-and-the-component-model-2026-11-26-user-decision-not-implemented-yet)
-selects WIT and the overall type mappings. This document proposes the boundaries
-and defaults needed to implement them; it does not silently promote unresolved
-language or package decisions to accepted contracts.
+selects WIT and the overall type mappings. The limits below describe shipped
+behavior; they do not define a stable external ABI.
 
 ## Current boundary
 
 `mb build` emits a core module. Application `main` is a zero-argument export;
 scalar library functions are exported under manifest `[export]` aliases. A
-primitive application option or outcome, including one-to-sixteen-level nested scalar options,
+primitive application option or outcome, including one-to-thirty-two-level nested scalar options,
 uses a private entry adapter and metadata. Direct WIT `string` values use a
 canonical ABI adapter and allocator ownership rules. Public record exports use
 canonical adapters for primitive, String, nested List, and nested public-record
@@ -71,7 +71,7 @@ world application {
 ```
 
 The experimental executable vertical slice covers zero-argument application
-entries with scalar, Unit, supported primitive `T?`, scalar options through sixteen levels, or supported `T ! Error` / `T ?! Error` results. A component validator and an
+entries with scalar, Unit, supported primitive `T?`, scalar options through thirty-two levels, or supported `T ! Error` / `T ?! Error` results. A component validator and an
 independent WIT decoder check the actual export and type, and `mb exec` invokes
 it for comparison with core Wasm.
 `mb run` and `mb test` continue to use Wasmi; `mb exec` uses Wasmtime. A
