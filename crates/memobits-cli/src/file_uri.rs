@@ -14,9 +14,9 @@ pub(crate) fn path_to_uri(path: &Path) -> io::Result<String> {
         let name = path.file_name().ok_or(error)?;
         Ok::<_, io::Error>(parent.canonicalize()?.join(name))
     })?;
-    let text = path.to_str().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "file path is not UTF-8")
-    })?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file path is not UTF-8"))?;
     #[cfg(windows)]
     let text = {
         // canonicalize uses extended-length Windows paths. File URIs use
