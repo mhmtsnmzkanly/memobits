@@ -1612,6 +1612,126 @@ fn library_component_round_trips_public_primitive_records_with_cleanup() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn library_component_copies_borrowed_string_fields_in_record_results() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli-borrowed-wit-record");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-wit-record'\n[export]\nview='text::view'\n",
+    );
+    f.write(
+        "src/text.mb",
+        r#"
+        pub type ViewRecord {
+            pub view: ((borrow string)?)?,
+            pub code: u32,
+        }
+        pub fn view(text: borrow string, end: u32, include: bool) -> ViewRecord from text {
+            ViewRecord {
+                view: if include { Some(text.view(0, end)) } else { None },
+                code: text.len(),
+            }
+        }
+        "#,
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "view.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("view.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let view = instance.get_func(&mut store, "view").unwrap();
+    for _ in 0..128 {
+        let mut output = [Val::Bool(false)];
+        view.call(
+            &mut store,
+            &[
+                Val::String("hello, 世界".into()),
+                Val::U32(2),
+                Val::Bool(true),
+            ],
+            &mut output,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &output[0],
+                Val::Record(fields)
+                    if matches!(fields.as_slice(),
+                    [(name, Val::Option(Some(value))), (code, Val::U32(13))]
+                        if name == "view" && matches!(value.as_ref(), Val::Option(Some(value)) if matches!(value.as_ref(), Val::String(text) if text == "he")) && code == "code")
+            ),
+            "{output:?}"
+        );
+        view.post_return(&mut store).unwrap();
+
+        let mut output = [Val::Bool(false)];
+        view.call(
+            &mut store,
+            &[Val::String("hello".into()), Val::U32(0), Val::Bool(true)],
+            &mut output,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &output[0],
+                Val::Record(fields)
+                    if matches!(fields.as_slice(),
+                    [(name, Val::Option(Some(value))), (code, Val::U32(5))]
+                        if name == "view" && matches!(value.as_ref(), Val::Option(Some(value)) if matches!(value.as_ref(), Val::String(text) if text.is_empty())) && code == "code")
+            ),
+            "{output:?}"
+        );
+        view.post_return(&mut store).unwrap();
+
+        let mut output = [Val::Bool(false)];
+        view.call(
+            &mut store,
+            &[Val::String("hello".into()), Val::U32(99), Val::Bool(true)],
+            &mut output,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &output[0],
+                Val::Record(fields)
+                    if matches!(fields.as_slice(),
+                    [(name, Val::Option(Some(value))), (code, Val::U32(5))]
+                        if name == "view" && matches!(value.as_ref(), Val::Option(None)) && code == "code")
+            ),
+            "{output:?}"
+        );
+        view.post_return(&mut store).unwrap();
+
+        let mut output = [Val::Bool(false)];
+        view.call(
+            &mut store,
+            &[Val::String("hello".into()), Val::U32(2), Val::Bool(false)],
+            &mut output,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &output[0],
+                Val::Record(fields)
+                    if matches!(fields.as_slice(),
+                    [(name, Val::Option(None)), (code, Val::U32(5))]
+                        if name == "view" && code == "code")
+            ),
+            "{output:?}"
+        );
+        view.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_round_trips_public_string_records_with_cleanup() {
     use wasmtime::component::Val;
 

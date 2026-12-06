@@ -40,6 +40,7 @@ pub(super) struct Field {
     pub flat_offset: u32,
     pub(super) children: Vec<Field>,
     pub(super) enum_layout: Option<Box<super::variant_adapter::Enum>>,
+    pub(super) borrowed_option_depth: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -190,6 +191,7 @@ fn record_inner(
                         .ok_or("fixed array flattening exceeds the canonical ABI limit")?,
                     children: children.clone(),
                     enum_layout: enum_layout.clone(),
+                    borrowed_option_depth: None,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -241,6 +243,17 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
+                Type::Enum(_) if borrowed_string_option_depth(program, &field.ty).is_some() => {
+                    let depth = borrowed_string_option_depth(program, &field.ty).unwrap();
+                    (
+                        depth * 4 + 4,
+                        4,
+                        depth * 4 + 8,
+                        4,
+                        depth + 2,
+                        Vec::new(),
+                    )
+                }
                 Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
                     let (size, align, canonical_size, canonical_align) =
                         error_enum_layout(program, *id)?;
@@ -273,6 +286,7 @@ fn record_inner(
             flat_offset,
             children,
             enum_layout: None,
+            borrowed_option_depth: borrowed_string_option_depth(program, &field.ty),
         });
         offset = offset
             .checked_add(guest_size)
@@ -320,6 +334,7 @@ pub(super) fn flattened_fields(record: &Record) -> Vec<Field> {
                     flat_offset,
                     children: Vec::new(),
                     enum_layout: field.enum_layout.clone(),
+                    borrowed_option_depth: field.borrowed_option_depth,
                 });
             } else {
                 walk(
@@ -431,6 +446,32 @@ fn field_has_string(field: &Field) -> bool {
             .any(|nested| nested.ty == Type::String)
 }
 
+fn field_has_borrowed_option(field: &Field) -> bool {
+    field.borrowed_option_depth.is_some()
+}
+
+fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
+    let Type::Enum(id) = ty else { return None };
+    let definition = program.types.get(id.0 as usize)?;
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return None;
+    };
+    let [some, none] = variants.as_slice() else {
+        return None;
+    };
+    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
+        return None;
+    }
+    match some.payload.as_slice() {
+        [Type::Reference {
+            access: Access::Borrow,
+            inner,
+        }] if **inner == Type::String => Some(1),
+        [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
+        _ => None,
+    }
+}
+
 fn field_has_list(field: &Field) -> bool {
     field_list_type(field).is_some()
         || enum_record_fields(field)
@@ -491,11 +532,16 @@ pub(super) fn encode(
     resolution: &Resolution,
     memory: MemoryType,
 ) -> Result<Adapter, String> {
+    let borrowed_result_source = function.signature.borrowed_result_source;
     if function
         .signature
         .parameters
         .iter()
-        .any(|parameter| parameter.access != Access::Owned)
+        .enumerate()
+        .any(|(index, parameter)| {
+            parameter.access != Access::Owned
+                && !(borrowed_result_source == Some(index) && parameter.ty == Type::String)
+        })
     {
         return Err("Component record parameters must be owned".into());
     }
@@ -517,6 +563,7 @@ pub(super) fn encode(
             Type::Primitive(primitive) if primitive == Primitive::Unit => {
                 Err("Component parameters cannot use Unit".into())
             }
+            Type::String => Ok(None),
             Type::Primitive(_) => Ok(None),
             _ => {
                 Err("Component record adapters support primitive and record signatures only".into())
@@ -555,13 +602,26 @@ pub(super) fn encode(
         .as_ref()
         .map(flattened_fields)
         .unwrap_or_default();
-    let result_has_strings = result_fields.iter().any(field_has_string);
+    let borrowed_option_count = result_fields
+        .iter()
+        .filter(|field| field_has_borrowed_option(field))
+        .count();
+    if borrowed_option_count > 0 && (borrowed_option_count != 1 || borrowed_result_source.is_none())
+    {
+        return Err("a borrowed String result in a Component record requires exactly one field and an explicit source parameter".into());
+    }
+    if borrowed_result_source.is_some() && borrowed_option_count != 1 {
+        return Err("a borrowed String Component result must be nested in exactly one supported record field".into());
+    }
+    let result_has_strings = result_fields
+        .iter()
+        .any(|field| field_has_string(field) || field_has_borrowed_option(field));
     let result_has_lists = result_fields.iter().any(field_has_list);
     let has_owned_parameters = parameter_fields
         .iter()
         .flatten()
         .any(|field| field_has_string(field) || field_has_list(field));
-    let has_realloc = has_owned_parameters || result_has_lists;
+    let has_realloc = has_owned_parameters || result_has_lists || borrowed_option_count != 0;
     let all_fields = parameter_fields
         .iter()
         .flatten()
@@ -581,12 +641,15 @@ pub(super) fn encode(
         .parameters
         .iter()
         .map(|parameter| match parameter.ty {
-            Type::Struct(_) | Type::Array { .. } => Ok(ValType::I32),
+            Type::Struct(_) | Type::Array { .. } | Type::String => Ok(ValType::I32),
             Type::Primitive(primitive) => Ok(core_type(primitive)),
             _ => Err("unsupported Component record parameter".into()),
         })
         .collect::<Result<Vec<_>, String>>()?;
     if result_record.is_some() {
+        core_parameters.push(ValType::I32);
+    }
+    if borrowed_result_source.is_some() {
         core_parameters.push(ValType::I32);
     }
     let core_results = match function.signature.result.as_ref() {
@@ -611,6 +674,8 @@ pub(super) fn encode(
                     ));
                 }
             }
+        } else if parameter.ty == Type::String {
+            flat_parameters.extend([ValType::I32; 2]);
         } else if let Type::Primitive(primitive) = parameter.ty {
             flat_parameters.push(core_type(primitive));
         }
@@ -739,10 +804,34 @@ pub(super) fn encode(
     if indirect_result {
         let mut post = WasmFunction::new([]);
         if result_has_strings || result_has_lists {
-            for field in result_fields
-                .iter()
-                .filter(|field| field.ty == Type::String || matches!(field.ty, Type::List(_)))
-            {
+            for field in result_fields.iter().filter(|field| {
+                field.ty == Type::String
+                    || matches!(field.ty, Type::List(_))
+                    || field_has_borrowed_option(field)
+            }) {
+                if let Some(depth) = field.borrowed_option_depth {
+                    for level in 0..depth {
+                        post.instructions()
+                            .local_get(0)
+                            .i32_load8_u(memarg(field.canonical_offset + level * 4))
+                            .if_(BlockType::Empty);
+                    }
+                    post.instructions()
+                        .local_get(0)
+                        .i32_load(memarg(field.canonical_offset + depth * 4))
+                        .if_(BlockType::Empty)
+                        .local_get(0)
+                        .i32_load(memarg(field.canonical_offset + depth * 4))
+                        .i32_const(4)
+                        .i32_sub()
+                        .i32_load(memarg(0))
+                        .call(RELEASE)
+                        .end();
+                    for _ in 0..depth {
+                        post.instruction(&I::End);
+                    }
+                    continue;
+                }
                 if is_string_list(&field.ty) {
                     let helpers = string_list_helpers.expect("List<String> result helpers");
                     post.instructions()
@@ -1461,14 +1550,24 @@ fn body(
         .iter()
         .enumerate()
         .map(|(index, _)| {
-            parameters[index]
-                .as_ref()
-                .map_or(1, |record| record.flat_count)
+            parameters[index].as_ref().map_or_else(
+                || {
+                    if function.signature.parameters[index].ty == Type::String {
+                        2
+                    } else {
+                        1
+                    }
+                },
+                |record| record.flat_count,
+            )
         })
         .sum::<u32>();
     let parameter_blocks = parameters.iter().filter(|record| record.is_some()).count() as u32;
     let indirect_result = result_record.is_some_and(|record| record.flat_count > 1);
-    let has_string_parameters = parameter_fields.iter().flatten().any(field_has_string);
+    let borrowed_result_source = function.signature.borrowed_result_source;
+    let has_source_string = borrowed_result_source.is_some();
+    let has_string_parameters =
+        parameter_fields.iter().flatten().any(field_has_string) || has_source_string;
     let has_list_parameters = parameter_fields.iter().flatten().any(field_has_list);
     let has_list_results = result_fields.iter().any(field_has_list);
     let has_enum_payloads = parameter_fields
@@ -1484,6 +1583,14 @@ fn body(
     let mut next_local = flat_count;
     let parameter_block_base = next_local;
     next_local += parameter_blocks;
+    let source_descriptor_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
+    let view_descriptor_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
     let result_block_local = next_local;
     if result_record.is_some() {
         next_local += 1;
@@ -1517,10 +1624,29 @@ fn body(
     if has_enum_payloads {
         next_local += 1;
     }
+    let borrowed_source_pointer_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
+    let borrowed_source_length_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
+    let borrowed_tag_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
+    let borrowed_string_pointer_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
     let _local_count = next_local;
     let mut locals = Vec::new();
     if parameter_blocks > 0 {
         locals.push((parameter_blocks, ValType::I32));
+    }
+    if has_source_string {
+        locals.push((2, ValType::I32));
     }
     if result_record.is_some() {
         locals.push((1, ValType::I32));
@@ -1548,7 +1674,80 @@ fn body(
     if has_enum_payloads {
         locals.push((1, ValType::I32));
     }
+    if has_source_string {
+        locals.push((4, ValType::I32));
+    }
     let mut output = WasmFunction::new(locals);
+    if let Some(source_index) = borrowed_result_source {
+        reserve(&mut output, source_descriptor_local, 12);
+        let source_pointer = flat_starts[source_index];
+        output
+            .instructions()
+            .local_get(source_pointer)
+            .local_set(borrowed_source_pointer_local)
+            .local_get(source_pointer + 1)
+            .local_set(borrowed_source_length_local)
+            .local_get(borrowed_source_length_local)
+            .if_(BlockType::Result(ValType::I32))
+            .local_get(borrowed_source_length_local)
+            .call(RESERVE)
+            .else_()
+            .i32_const(0)
+            .end()
+            .local_set(owned_block_local)
+            .local_get(borrowed_source_length_local)
+            .i32_eqz()
+            .i32_eqz()
+            .local_get(owned_block_local)
+            .i32_eqz()
+            .i32_and()
+            .if_(BlockType::Empty)
+            .unreachable()
+            .end()
+            .local_get(borrowed_source_length_local)
+            .if_(BlockType::Empty)
+            .local_get(owned_block_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .local_get(borrowed_source_pointer_local)
+            .local_get(borrowed_source_length_local)
+            .memory_copy(0, 0)
+            .end();
+        output
+            .instructions()
+            .local_get(source_descriptor_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .local_get(owned_block_local)
+            .if_(BlockType::Result(ValType::I32))
+            .local_get(owned_block_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .else_()
+            .i32_const(0)
+            .end()
+            .i32_store(memarg(0))
+            .local_get(source_descriptor_local)
+            .i32_const(HEADER + 4)
+            .i32_add()
+            .local_get(borrowed_source_length_local)
+            .i32_store(memarg(0))
+            .local_get(source_descriptor_local)
+            .i32_const(HEADER + 8)
+            .i32_add()
+            .local_get(owned_block_local)
+            .i32_store(memarg(0));
+        reserve(&mut output, view_descriptor_local, 12);
+        for offset in [0, 4, 8] {
+            output
+                .instructions()
+                .local_get(view_descriptor_local)
+                .i32_const(HEADER + offset)
+                .i32_add()
+                .i32_const(0)
+                .i32_store(memarg(0));
+        }
+    }
     let mut ordinal = 0u32;
     for (index, record) in parameters.iter().enumerate() {
         let Some(record) = record else { continue };
@@ -2131,6 +2330,12 @@ fn body(
                 .i32_const(HEADER)
                 .i32_add();
             ordinal += 1;
+        } else if function.signature.parameters[index].ty == Type::String {
+            output
+                .instructions()
+                .local_get(source_descriptor_local)
+                .i32_const(HEADER)
+                .i32_add();
         } else {
             output.instruction(&I::LocalGet(flat_starts[index]));
         }
@@ -2139,6 +2344,13 @@ fn body(
         output
             .instructions()
             .local_get(result_block_local)
+            .i32_const(HEADER)
+            .i32_add();
+    }
+    if has_source_string {
+        output
+            .instructions()
+            .local_get(view_descriptor_local)
             .i32_const(HEADER)
             .i32_add();
     }
@@ -2195,6 +2407,71 @@ fn body(
                         .i32_add();
                     load(&mut output, primitive, field.guest_offset);
                     store(&mut output, primitive, field.canonical_offset);
+                } else if let Some(depth) = field.borrowed_option_depth {
+                    for offset in (0..depth + 2).map(|slot| slot * 4) {
+                        output
+                            .instructions()
+                            .local_get(output_data_local)
+                            .i32_const((field.canonical_offset + offset) as i32)
+                            .i32_add()
+                            .i32_const(0)
+                            .i32_store(memarg(0));
+                    }
+                    for level in 0..depth {
+                        output
+                            .instructions()
+                            .local_get(result_block_local)
+                            .i32_const((HEADER as u32 + field.guest_offset + level * 4) as i32)
+                            .i32_add()
+                            .i32_load8_u(memarg(0))
+                            .i32_eqz()
+                            .local_set(borrowed_tag_local)
+                            .local_get(output_data_local)
+                            .i32_const((field.canonical_offset + level * 4) as i32)
+                            .i32_add()
+                            .local_get(borrowed_tag_local)
+                            .i32_store(memarg(0))
+                            .local_get(borrowed_tag_local)
+                            .if_(BlockType::Empty);
+                    }
+                    output
+                        .instructions()
+                        .local_get(view_descriptor_local)
+                        .i32_const(HEADER)
+                        .i32_add()
+                        .i32_load(memarg(0))
+                        .local_set(borrowed_source_pointer_local)
+                        .local_get(view_descriptor_local)
+                        .i32_const(HEADER + 4)
+                        .i32_add()
+                        .i32_load(memarg(0))
+                        .local_set(borrowed_source_length_local)
+                        .i32_const(0)
+                        .i32_const(0)
+                        .i32_const(1)
+                        .local_get(borrowed_source_length_local)
+                        .call(REALLOC)
+                        .local_set(borrowed_string_pointer_local)
+                        .local_get(borrowed_source_length_local)
+                        .if_(BlockType::Empty)
+                        .local_get(borrowed_string_pointer_local)
+                        .local_get(borrowed_source_pointer_local)
+                        .local_get(borrowed_source_length_local)
+                        .memory_copy(0, 0)
+                        .end()
+                        .local_get(output_data_local)
+                        .i32_const((field.canonical_offset + depth * 4) as i32)
+                        .i32_add()
+                        .local_get(borrowed_string_pointer_local)
+                        .i32_store(memarg(0))
+                        .local_get(output_data_local)
+                        .i32_const((field.canonical_offset + (depth + 1) * 4) as i32)
+                        .i32_add()
+                        .local_get(borrowed_source_length_local)
+                        .i32_store(memarg(0));
+                    for _ in 0..depth {
+                        output.instruction(&I::End);
+                    }
                 } else if let Type::Enum(id) = field.ty {
                     let enumeration = field.enum_layout.as_deref().unwrap_or_else(|| {
                         let _ = id;
@@ -2925,6 +3202,19 @@ fn body(
                 .call(RELEASE);
             ordinal += 1;
         }
+    }
+    if has_source_string {
+        output
+            .instructions()
+            .local_get(owned_block_local)
+            .if_(BlockType::Empty)
+            .local_get(owned_block_local)
+            .call(RELEASE)
+            .end()
+            .local_get(source_descriptor_local)
+            .call(RELEASE)
+            .local_get(view_descriptor_local)
+            .call(RELEASE);
     }
     if result_record.is_some() {
         output
