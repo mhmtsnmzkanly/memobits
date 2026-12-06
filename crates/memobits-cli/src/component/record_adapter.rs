@@ -101,9 +101,10 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new(), None)
                 }
-                Type::Enum(id) if allow_unit_enums && is_unit_enum(program, *id) => {
-                    let width = enum_tag_width(program, *id);
-                    (width, width, width, width, 1, Vec::new(), None)
+                Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
+                    let (size, align, canonical_size, canonical_align) =
+                        error_enum_layout(program, *id)?;
+                    (size, align, canonical_size, canonical_align, 1, Vec::new(), None)
                 }
                 Type::Enum(_) => {
                     let resolution = resolution.ok_or(
@@ -240,9 +241,10 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
-                Type::Enum(id) if allow_unit_enums && is_unit_enum(program, *id) => {
-                    let width = enum_tag_width(program, *id);
-                    (width, width, width, width, 1, Vec::new())
+                Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
+                    let (size, align, canonical_size, canonical_align) =
+                        error_enum_layout(program, *id)?;
+                    (size, align, canonical_size, canonical_align, 1, Vec::new())
                 }
                 Type::Struct(_) | Type::Array { .. } => {
                     let nested = record_inner(&field.ty, program, resolution, allow_unit_enums)?;
@@ -2970,12 +2972,68 @@ fn align_up(value: u32, align: u32) -> Option<u32> {
         .map(|value| value & !(align - 1))
 }
 
-fn is_unit_enum(program: &Program, id: memobits_ir::TypeId) -> bool {
-    matches!(
-        program.types.get(id.0 as usize).map(|definition| &definition.kind),
-        Some(TypeDefKind::Enum { variants })
-            if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
+fn is_error_enum(program: &Program, id: memobits_ir::TypeId) -> bool {
+    let Some(TypeDefKind::Enum { variants }) = program.types.get(id.0 as usize).map(|d| &d.kind)
+    else {
+        return false;
+    };
+    if variants.is_empty() {
+        return false;
+    }
+    let mut payload = None;
+    variants
+        .iter()
+        .all(|variant| match variant.payload.as_slice() {
+            [] => true,
+            [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
+                if payload.is_some_and(|known| known != *primitive) {
+                    return false;
+                }
+                payload = Some(*primitive);
+                true
+            }
+            _ => false,
+        })
+}
+
+fn error_enum_layout(
+    program: &Program,
+    id: memobits_ir::TypeId,
+) -> Result<(u32, u32, u32, u32), String> {
+    let TypeDefKind::Enum { variants } = &program.types[id.0 as usize].kind else {
+        return Err("expected an Error enum field".into());
+    };
+    let tag = enum_tag_width(program, id);
+    let payload = variants
+        .iter()
+        .find_map(|variant| match variant.payload.as_slice() {
+            [Type::Primitive(primitive)] => Some(*primitive),
+            _ => None,
+        });
+    let Some(payload) = payload else {
+        return Ok((tag, tag, tag, tag));
+    };
+    let (payload_size, payload_align) = layout(payload);
+    let payload_offset = align_up(tag, payload_align).ok_or("Error enum layout overflow")?;
+    let align = tag.max(payload_align);
+    let size = align_up(
+        payload_offset
+            .checked_add(payload_size)
+            .ok_or("Error enum layout overflow")?,
+        align,
     )
+    .ok_or("Error enum layout overflow")?;
+    let canonical_payload_offset =
+        align_up(4, payload_align).ok_or("canonical Error enum layout overflow")?;
+    let canonical_align = 4.max(payload_align);
+    let canonical_size = align_up(
+        canonical_payload_offset
+            .checked_add(payload_size)
+            .ok_or("canonical Error enum layout overflow")?,
+        canonical_align,
+    )
+    .ok_or("canonical Error enum layout overflow")?;
+    Ok((size, align, canonical_size, canonical_align))
 }
 
 fn enum_tag_width(program: &Program, id: memobits_ir::TypeId) -> u32 {

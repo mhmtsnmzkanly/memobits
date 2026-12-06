@@ -86,6 +86,30 @@ test fn derived_error_unit_enum_field() {
     });
 }
 
+// Derived outcome errors also preserve public enum cases with one shared
+// primitive payload type as named WIT variants. See the Component topic for
+// the source/core/Component round trip.
+pub type ErrorStageValue [Queued, InFlight(i32), Done(i32)]
+pub type PayloadStageError: Error { pub stage: ErrorStageValue }
+
+fn payload_stage_failure() -> i32 ! PayloadStageError {
+    Err(PayloadStageError { code: 23, stage: ErrorStageValue::InFlight(42) })
+}
+
+test fn derived_error_payload_enum_field() {
+    assert(match payload_stage_failure() {
+        Err(error) => error.code == 23,
+        Ok(_) => false,
+    });
+    assert(match payload_stage_failure() {
+        Err(error) => match error.stage {
+            ErrorStageValue::InFlight(value) => value == 42,
+            _ => false,
+        }
+        Ok(_) => false,
+    });
+}
+
 // A `string ! E` may be stored in a struct field or a fixed-array element
 // while its Ok payload is a String literal. Heap Ok payloads are rejected
 // there (TE018); they must be matched immediately as shown above.

@@ -21,6 +21,7 @@ pub enum EntrySuccess {
     F64(f64),
     String(String),
     Enum(String),
+    Variant(String, Option<Box<EntrySuccess>>),
     List(Vec<EntrySuccess>),
 }
 
@@ -42,6 +43,10 @@ impl fmt::Display for EntrySuccess {
             Self::F64(value) => write!(f, "f64({value:?})"),
             Self::String(value) => write!(f, "string({value:?})"),
             Self::Enum(value) => write!(f, "enum({value})"),
+            Self::Variant(name, payload) => match payload {
+                Some(payload) => write!(f, "variant({name}, {payload})"),
+                None => write!(f, "variant({name})"),
+            },
             Self::List(values) => {
                 f.write_str("list([")?;
                 for (index, value) in values.iter().enumerate() {
@@ -187,7 +192,7 @@ pub(crate) fn decode(
                 for field in descriptions {
                     let start = field.source_offset as usize;
                     let end = start
-                        .checked_add(field.scalar.width() as usize)
+                        .checked_add(field.source_width() as usize)
                         .ok_or_else(|| invalid("Error field range overflow"))?;
                     let field_bytes = payload
                         .get(start..end)
@@ -214,6 +219,52 @@ pub(crate) fn decode(
                                 .ok_or_else(|| invalid("Error enum tag is out of range"))?
                                 .to_string(),
                         )
+                    } else if field.scalar.is_payload_enum() {
+                        let tag = match field.scalar.width() {
+                            1 => field_bytes[0] as usize,
+                            2 => u16::from_le_bytes(
+                                field_bytes[..2].try_into().expect("variant tag"),
+                            ) as usize,
+                            4 => u32::from_le_bytes(
+                                field_bytes[..4].try_into().expect("variant tag"),
+                            ) as usize,
+                            _ => unreachable!("variant discriminants are 1, 2, or 4 bytes"),
+                        };
+                        let cases = field
+                            .enum_cases
+                            .expect("validated variant cases")
+                            .split('|')
+                            .collect::<Vec<_>>();
+                        let case = cases
+                            .get(tag)
+                            .ok_or_else(|| invalid("Error variant tag is out of range"))?;
+                        let (name, payload_scalar) = match case.split_once(':') {
+                            Some((name, scalar)) => (
+                                name,
+                                Some(
+                                    Scalar::from_tag(scalar.parse().unwrap())
+                                        .expect("validated scalar"),
+                                ),
+                            ),
+                            None => (*case, None),
+                        };
+                        let payload = payload_scalar
+                            .map(|scalar| {
+                                let layout = field
+                                    .scalar
+                                    .variant_layout(
+                                        field.enum_cases.expect("validated variant cases"),
+                                    )
+                                    .expect("validated variant layout");
+                                let offset = layout.payload_offset as usize;
+                                read_success(
+                                    scalar,
+                                    &field_bytes[offset..offset + scalar.width() as usize],
+                                )
+                                .map(Box::new)
+                            })
+                            .transpose()?;
+                        EntrySuccess::Variant(name.to_owned(), payload)
                     } else if field.scalar.list_element().is_some() {
                         read_error_list(memory, field_bytes, field.scalar)?
                     } else {

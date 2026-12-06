@@ -67,8 +67,26 @@ pub(super) fn error_record_field_supported(types: &[TypeDef], ty: &Type) -> bool
             Type::Primitive(Primitive::Unit) => false,
             Type::Primitive(_) | Type::String => true,
             Type::Enum(id) => types.get(id.0 as usize).is_some_and(|definition| {
-                matches!(&definition.kind, TypeDefKind::Enum { variants }
-                    if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty()))
+                let TypeDefKind::Enum { variants } = &definition.kind else {
+                    return false;
+                };
+                if variants.is_empty() || variants.iter().any(|variant| variant.payload.len() > 1) {
+                    return false;
+                }
+                let mut payload = None;
+                variants
+                    .iter()
+                    .all(|variant| match variant.payload.as_slice() {
+                        [] => true,
+                        [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
+                            if payload.is_some_and(|known| known != *primitive) {
+                                return false;
+                            }
+                            payload = Some(*primitive);
+                            true
+                        }
+                        _ => false,
+                    })
             }),
             Type::List(_) => list_supported(ty, 0),
             Type::Array { element, len } => *len != 0 && supported(types, element, visiting),

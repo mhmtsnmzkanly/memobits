@@ -15,8 +15,9 @@ pub const ERROR_ID_BYTES: u32 = 4;
 /// extends scalar nested options to sixteen levels. Version 7 allows dotted
 /// field paths for nested Error records. Version 8 describes primitive Lists,
 /// version 9 adds `List<String>`, version 10 adds recursive Lists in Error
-/// fields, and version 11 adds unit-enum Error fields.
-const VERSION: u8 = 11;
+/// fields, version 11 adds unit-enum Error fields, and version 12 adds primitive
+/// payload-enum Error fields.
+const VERSION: u8 = 12;
 pub const MAX_NESTED_OPTION_DEPTH: u32 = 16;
 const HEADER_BYTES: usize = 13;
 const MAX_NAME_BYTES: usize = 4096;
@@ -263,10 +264,13 @@ pub enum Scalar {
     Enum8 = 223,
     Enum16 = 224,
     Enum32 = 225,
+    Variant8 = 226,
+    Variant16 = 227,
+    Variant32 = 228,
 }
 
 impl Scalar {
-    fn from_tag(tag: u8) -> Option<Self> {
+    pub fn from_tag(tag: u8) -> Option<Self> {
         Some(match tag {
             1 => Self::Bool,
             2 => Self::I8,
@@ -285,6 +289,9 @@ impl Scalar {
             223 => Self::Enum8,
             224 => Self::Enum16,
             225 => Self::Enum32,
+            226 => Self::Variant8,
+            227 => Self::Variant16,
+            228 => Self::Variant32,
             _ => return Self::from_list_tag(tag),
         })
     }
@@ -508,9 +515,9 @@ impl Scalar {
             return 12;
         }
         match self {
-            Self::Enum8 => 1,
-            Self::Enum16 => 2,
-            Self::Enum32 => 4,
+            Self::Enum8 | Self::Variant8 => 1,
+            Self::Enum16 | Self::Variant16 => 2,
+            Self::Enum32 | Self::Variant32 => 4,
             Self::Bool | Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
             Self::I32 | Self::U32 | Self::F32 | Self::Char => 4,
@@ -536,9 +543,9 @@ impl Scalar {
             return 4;
         }
         match self {
-            Self::Enum8 => 1,
-            Self::Enum16 => 2,
-            Self::Enum32 => 4,
+            Self::Enum8 | Self::Variant8 => 1,
+            Self::Enum16 | Self::Variant16 => 2,
+            Self::Enum32 | Self::Variant32 => 4,
             Self::Bool | Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
             Self::I64 | Self::U64 | Self::F64 => 8,
@@ -566,6 +573,14 @@ impl Scalar {
         matches!(self, Self::Enum8 | Self::Enum16 | Self::Enum32)
     }
 
+    pub fn is_payload_enum(self) -> bool {
+        matches!(self, Self::Variant8 | Self::Variant16 | Self::Variant32)
+    }
+
+    pub fn is_enum(self) -> bool {
+        self.is_unit_enum() || self.is_payload_enum()
+    }
+
     pub fn enum_cases_match_width(self, cases: &str) -> bool {
         if !self.is_unit_enum() {
             return false;
@@ -577,6 +592,78 @@ impl Scalar {
             Self::Enum32 => count > 65_536,
             _ => false,
         }
+    }
+
+    pub fn variant_cases_match_width(self, cases: &str) -> bool {
+        if !self.is_payload_enum() {
+            return false;
+        }
+        let count = cases.split('|').count();
+        match self {
+            Self::Variant8 => (1..=256).contains(&count),
+            Self::Variant16 => (257..=65_536).contains(&count),
+            Self::Variant32 => count > 65_536,
+            _ => false,
+        }
+    }
+
+    /// Payload descriptor grammar: `Case|Other:4|Final`, where `4` is the
+    /// metadata scalar tag for `i32`.
+    pub fn variant_layout(self, cases: &str) -> Option<VariantLayout> {
+        if !self.variant_cases_match_width(cases) {
+            return None;
+        }
+        let mut payload = None;
+        let mut names = std::collections::HashSet::new();
+        for case in cases.split('|') {
+            let (name, scalar) = match case.split_once(':') {
+                Some((name, tag)) => (name, Some(Self::from_tag(tag.parse().ok()?)?)),
+                None => (case, None),
+            };
+            if !valid_case_name(name)
+                || !names.insert(name)
+                || scalar.is_some_and(|scalar| {
+                    scalar == Self::Unit
+                        || scalar == Self::String
+                        || scalar.is_enum()
+                        || scalar.list_element().is_some()
+                })
+            {
+                return None;
+            }
+            if let Some(scalar) = scalar {
+                if payload.is_some_and(|known| known != scalar) {
+                    return None;
+                }
+                payload = Some(scalar);
+            }
+        }
+        if payload.is_none() {
+            return None;
+        }
+        let tag_size = self.width();
+        let payload_align = payload.map_or(1, Self::align);
+        let payload_offset = align_up(tag_size, payload_align)?;
+        let align = payload_align.max(tag_size);
+        let size = align_up(
+            payload_offset.checked_add(payload.map_or(0, Self::width))?,
+            align,
+        )?;
+        let canonical_payload_offset = align_up(4, payload_align)?;
+        let canonical_align = payload_align.max(4);
+        let canonical_size = align_up(
+            canonical_payload_offset.checked_add(payload.map_or(0, Self::width))?,
+            canonical_align,
+        )?;
+        Some(VariantLayout {
+            payload,
+            payload_offset,
+            size,
+            align,
+            canonical_payload_offset,
+            canonical_size,
+            canonical_align,
+        })
     }
 
     pub fn as_list(self) -> Option<Self> {
@@ -643,6 +730,31 @@ impl Scalar {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VariantLayout {
+    pub payload: Option<Scalar>,
+    pub payload_offset: u32,
+    pub size: u32,
+    pub align: u32,
+    pub canonical_payload_offset: u32,
+    pub canonical_size: u32,
+    pub canonical_align: u32,
+}
+
+fn align_up(value: u32, align: u32) -> Option<u32> {
+    value
+        .checked_add(align.checked_sub(1)?)?
+        .checked_div(align)?
+        .checked_mul(align)
+}
+
+fn valid_case_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metadata<'a> {
     pub family: Family,
     pub success: Scalar,
@@ -665,6 +777,35 @@ pub struct ErrorField<'a> {
     pub source_offset: u32,
     pub canonical_offset: u32,
     pub enum_cases: Option<&'a str>,
+}
+
+impl ErrorField<'_> {
+    pub fn source_width(self) -> u32 {
+        self.enum_cases
+            .and_then(|cases| self.scalar.variant_layout(cases))
+            .map_or_else(|| self.scalar.width(), |layout| layout.size)
+    }
+
+    pub fn source_align(self) -> u32 {
+        self.enum_cases
+            .and_then(|cases| self.scalar.variant_layout(cases))
+            .map_or_else(|| self.scalar.align(), |layout| layout.align)
+    }
+
+    pub fn canonical_width(self) -> u32 {
+        self.enum_cases
+            .and_then(|cases| self.scalar.variant_layout(cases))
+            .map_or_else(
+                || self.scalar.canonical_width(),
+                |layout| layout.canonical_size,
+            )
+    }
+
+    pub fn canonical_align(self) -> u32 {
+        self.enum_cases
+            .and_then(|cases| self.scalar.variant_layout(cases))
+            .map_or_else(|| self.scalar.align(), |layout| layout.canonical_align)
+    }
 }
 
 pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
@@ -690,8 +831,14 @@ pub fn parse_error_fields(fields: &str) -> Option<Vec<ErrorField<'_>>> {
                 _ => return None,
             };
             let scalar = Scalar::from_tag(scalar.parse().ok()?)?;
-            if scalar.is_unit_enum() != enum_cases.is_some()
-                || enum_cases.is_some_and(|cases| !scalar.enum_cases_match_width(cases))
+            if (scalar.is_unit_enum() || scalar.is_payload_enum()) != enum_cases.is_some()
+                || enum_cases.is_some_and(|cases| {
+                    if scalar.is_unit_enum() {
+                        !scalar.enum_cases_match_width(cases) || !valid_case_list(cases)
+                    } else {
+                        scalar.variant_layout(cases).is_none()
+                    }
+                })
             {
                 return None;
             }
@@ -829,6 +976,7 @@ impl<'a> Metadata<'a> {
                     version >= 9,
                     version >= 10,
                     version >= 11,
+                    version >= 12,
                 );
         }
         if self.family == Family::Option {
@@ -866,6 +1014,7 @@ impl<'a> Metadata<'a> {
                 version >= 9,
                 version >= 10,
                 version >= 11,
+                version >= 12,
             )
     }
 }
@@ -878,6 +1027,7 @@ fn valid_error_fields(
     allow_string_lists: bool,
     allow_recursive_lists: bool,
     allow_unit_enums: bool,
+    allow_payload_enums: bool,
 ) -> bool {
     if fields.is_empty() {
         return true;
@@ -902,27 +1052,16 @@ fn valid_error_fields(
         let Some(scalar) = scalar.parse::<u8>().ok().and_then(Scalar::from_tag) else {
             return false;
         };
-        if scalar.is_unit_enum() != enum_cases.is_some()
-            || enum_cases.is_some_and(|cases| !scalar.enum_cases_match_width(cases))
-            || (scalar.is_unit_enum()
-                && (!allow_unit_enums
-                    || enum_cases.is_some_and(|cases| {
-                        cases.is_empty()
-                            || cases.split('|').any(|case| {
-                                case.is_empty()
-                                    || case.chars().any(|ch| {
-                                        !(ch.is_ascii_alphanumeric()
-                                            || ch.is_ascii_digit()
-                                            || ch == '-'
-                                            || ch == '_')
-                                    })
-                            })
-                            || cases
-                                .split('|')
-                                .collect::<std::collections::HashSet<_>>()
-                                .len()
-                                != cases.split('|').count()
-                    })))
+        if (scalar.is_unit_enum() || scalar.is_payload_enum()) != enum_cases.is_some()
+            || enum_cases.is_some_and(|cases| {
+                if scalar.is_unit_enum() {
+                    !scalar.enum_cases_match_width(cases) || !valid_case_list(cases)
+                } else {
+                    scalar.variant_layout(cases).is_none()
+                }
+            })
+            || (scalar.is_unit_enum() && !allow_unit_enums)
+            || (scalar.is_payload_enum() && !allow_payload_enums)
         {
             return false;
         }
@@ -938,9 +1077,13 @@ fn valid_error_fields(
         let (Ok(source), Ok(canonical)) = (source.parse::<u32>(), canonical.parse::<u32>()) else {
             return false;
         };
-        let width = scalar.width();
-        let canonical_width = scalar.canonical_width();
-        let align = scalar.align();
+        let variant_layout = enum_cases.and_then(|cases| scalar.variant_layout(cases));
+        let width = variant_layout.map_or_else(|| scalar.width(), |layout| layout.size);
+        let canonical_width =
+            variant_layout.map_or_else(|| scalar.canonical_width(), |layout| layout.canonical_size);
+        let align = variant_layout.map_or_else(|| scalar.align(), |layout| layout.align);
+        let canonical_align =
+            variant_layout.map_or_else(|| scalar.align(), |layout| layout.canonical_align);
         if name.is_empty()
             || (!allow_nested_paths && name.contains('.'))
             || name.split('.').any(|part| {
@@ -951,7 +1094,7 @@ fn valid_error_fields(
             })
             || width == 0
             || !source.is_multiple_of(align)
-            || !canonical.is_multiple_of(align)
+            || !canonical.is_multiple_of(canonical_align)
             || source
                 .checked_add(width)
                 .is_none_or(|end| end > result_size)
@@ -977,6 +1120,14 @@ fn valid_error_fields(
         previous_canonical_end = canonical + canonical_width;
     }
     saw_code
+}
+
+fn valid_case_list(cases: &str) -> bool {
+    let mut names = std::collections::HashSet::new();
+    !cases.is_empty()
+        && cases
+            .split('|')
+            .all(|case| valid_case_name(case) && names.insert(case))
 }
 
 /// Outcome adapter metadata bound to one exact core Wasm export alias.
@@ -1546,15 +1697,70 @@ mod tests {
             error_fields: schema,
         };
         let encoded = metadata.encode().unwrap();
-        assert_eq!(encoded[0], 11);
+        assert_eq!(encoded[0], 12);
         assert_eq!(Metadata::decode(&encoded), Some(metadata));
         let fields = parse_error_fields(schema).unwrap();
         assert_eq!(fields[1].scalar, Scalar::Enum8);
         assert_eq!(fields[1].enum_cases, Some("Queued|InFlight|Done"));
 
+        let mut v11 = encoded.clone();
+        v11[0] = 11;
+        assert_eq!(Metadata::decode(&v11), Some(metadata));
         let mut old = encoded;
         old[0] = 10;
         assert!(Metadata::decode(&old).is_none());
+    }
+
+    #[test]
+    fn payload_enum_error_fields_require_v12_and_validate_layout() {
+        let schema = "code,8,4,0;stage,226,8,4,Queued|InFlight:4|Done";
+        let metadata = Metadata {
+            family: Family::Result,
+            success: Scalar::I32,
+            payload_offset: 4,
+            inner_offset: 0,
+            size: 20,
+            error_id: 7,
+            error_name: "pkg::mod::Derived",
+            error_fields: schema,
+        };
+        let encoded = metadata.encode().unwrap();
+        assert_eq!(encoded[0], 12);
+        assert_eq!(Metadata::decode(&encoded), Some(metadata));
+        let fields = parse_error_fields(schema).unwrap();
+        assert_eq!(fields[1].scalar, Scalar::Variant8);
+        assert_eq!(fields[1].source_width(), 8);
+        assert_eq!(fields[1].canonical_width(), 8);
+        assert_eq!(
+            fields[1]
+                .scalar
+                .variant_layout(fields[1].enum_cases.unwrap()),
+            Some(VariantLayout {
+                payload: Some(Scalar::I32),
+                payload_offset: 4,
+                size: 8,
+                align: 4,
+                canonical_payload_offset: 4,
+                canonical_size: 8,
+                canonical_align: 4,
+            })
+        );
+
+        let mut v11 = encoded.clone();
+        v11[0] = 11;
+        assert!(Metadata::decode(&v11).is_none());
+        for invalid in [
+            "code,8,4,0;stage,226,8,4,Queued|InFlight:4|Done:8",
+            "code,8,4,0;stage,226,8,4,Queued|InFlight:13|Done",
+            "code,8,4,0;stage,226,8,4,Queued|Queued:4",
+        ] {
+            assert!(Metadata {
+                error_fields: invalid,
+                ..metadata
+            }
+            .encode()
+            .is_none());
+        }
     }
 
     #[test]

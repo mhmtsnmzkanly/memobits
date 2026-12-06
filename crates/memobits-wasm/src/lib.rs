@@ -2133,15 +2133,23 @@ fn outcome_field_scalar(types: &[TypeDef], ty: &Type) -> Option<entry_abi::Scala
         return outcome_field_scalar(types, element)?.as_list();
     }
     if let Type::Enum(id) = ty {
-        return matches!(
-            &types.get(id.0 as usize)?.kind,
-            TypeDefKind::Enum { variants } if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
-        )
-        .then(|| match &types[id.0 as usize].kind {
-            TypeDefKind::Enum { variants } if variants.len() <= 256 => Scalar::Enum8,
-            TypeDefKind::Enum { variants } if variants.len() <= 65_536 => Scalar::Enum16,
-            TypeDefKind::Enum { .. } => Scalar::Enum32,
-            TypeDefKind::Struct { .. } => unreachable!(),
+        let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
+            return None;
+        };
+        if variants.is_empty() {
+            return None;
+        }
+        let has_payload = variants.iter().any(|variant| !variant.payload.is_empty());
+        if has_payload && outcome_enum_cases(types, ty).is_none() {
+            return None;
+        }
+        return Some(match (has_payload, variants.len()) {
+            (false, 0..=256) => Scalar::Enum8,
+            (false, 257..=65_536) => Scalar::Enum16,
+            (false, _) => Scalar::Enum32,
+            (true, 0..=256) => Scalar::Variant8,
+            (true, 257..=65_536) => Scalar::Variant16,
+            (true, _) => Scalar::Variant32,
         });
     }
     let Type::Primitive(primitive) = ty else {
@@ -2169,16 +2177,56 @@ fn outcome_enum_cases(types: &[TypeDef], ty: &Type) -> Option<String> {
     let TypeDefKind::Enum { variants } = &types.get(id.0 as usize)?.kind else {
         return None;
     };
-    variants
-        .iter()
-        .all(|variant| variant.payload.is_empty())
-        .then(|| {
-            variants
+    if variants.is_empty() {
+        return None;
+    }
+    let mut shared_payload = None;
+    let mut has_payload = false;
+    let mut cases = Vec::with_capacity(variants.len());
+    for variant in variants {
+        let descriptor = match variant.payload.as_slice() {
+            [] => variant.name.clone(),
+            [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
+                let scalar = primitive_outcome_scalar(*primitive)?;
+                if shared_payload.is_some_and(|known| known != scalar) {
+                    return None;
+                }
+                shared_payload = Some(scalar);
+                has_payload = true;
+                format!("{}:{}", variant.name, scalar as u8)
+            }
+            _ => return None,
+        };
+        cases.push(descriptor);
+    }
+    has_payload.then(|| cases.join("|")).or_else(|| {
+        Some(
+            cases
                 .iter()
-                .map(|variant| variant.name.as_str())
+                .map(|case| case.split(':').next().unwrap())
                 .collect::<Vec<_>>()
-                .join("|")
-        })
+                .join("|"),
+        )
+    })
+}
+
+fn primitive_outcome_scalar(primitive: Primitive) -> Option<entry_abi::Scalar> {
+    use entry_abi::Scalar;
+    Some(match primitive {
+        Primitive::Bool => Scalar::Bool,
+        Primitive::Char => Scalar::Char,
+        Primitive::I8 => Scalar::I8,
+        Primitive::I16 => Scalar::I16,
+        Primitive::I32 => Scalar::I32,
+        Primitive::I64 => Scalar::I64,
+        Primitive::U8 => Scalar::U8,
+        Primitive::U16 => Scalar::U16,
+        Primitive::U32 => Scalar::U32,
+        Primitive::U64 => Scalar::U64,
+        Primitive::F32 => Scalar::F32,
+        Primitive::F64 => Scalar::F64,
+        Primitive::Unit => return None,
+    })
 }
 
 fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, u32), String> {
@@ -2187,7 +2235,16 @@ fn canonical_outcome_field_layout(types: &[TypeDef], ty: &Type) -> Result<(u32, 
         Type::List(element) if outcome_field_scalar(types, element).is_some() => Ok((8, 4)),
         Type::Enum(_) if outcome_field_scalar(types, ty).is_some() => {
             let scalar = outcome_field_scalar(types, ty).unwrap();
-            Ok((scalar.width(), scalar.align()))
+            if scalar.is_payload_enum() {
+                let cases =
+                    outcome_enum_cases(types, ty).ok_or("invalid payload enum Error field")?;
+                let variant = scalar
+                    .variant_layout(&cases)
+                    .ok_or("invalid payload enum Error layout")?;
+                Ok((variant.canonical_size, variant.canonical_align))
+            } else {
+                Ok((scalar.width(), scalar.align()))
+            }
         }
         Type::Primitive(primitive) if *primitive != Primitive::Unit => storage_layout(*primitive),
         Type::Struct(id) => {
@@ -2236,7 +2293,14 @@ fn append_canonical_outcome_leaves(
     output: &mut Vec<(String, entry_abi::Scalar, u32, Option<String>)>,
 ) -> Result<(u32, u32), String> {
     if let Some(scalar) = outcome_field_scalar(types, ty) {
-        output.push((path.to_owned(), scalar, base, outcome_enum_cases(types, ty)));
+        let cases = outcome_enum_cases(types, ty);
+        output.push((path.to_owned(), scalar, base, cases.clone()));
+        if scalar.is_payload_enum() {
+            let layout = scalar
+                .variant_layout(cases.as_deref().ok_or("missing payload enum Error cases")?)
+                .ok_or("invalid payload enum Error layout")?;
+            return Ok((layout.canonical_size, layout.canonical_align));
+        }
         return Ok((scalar.canonical_width(), scalar.align()));
     }
     if let Type::Array { element, len } = ty {
@@ -2688,11 +2752,11 @@ fn outcome_entry(
             .ok_or("invalid generated Error field metadata")?;
         let error_align = fields
             .iter()
-            .map(|field| field.scalar.align())
+            .map(|field| field.source_align())
             .fold(success.align(), u32::max);
         let canonical_error_size = fields
             .iter()
-            .map(|field| field.canonical_offset + field.scalar.canonical_width())
+            .map(|field| field.canonical_offset + field.canonical_width())
             .max()
             .unwrap_or(0);
         let canonical_result_size = align_up(

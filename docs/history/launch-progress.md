@@ -1706,3 +1706,8 @@ Created wasm `validation.rs`, `layout.rs`, analysis `lower/calls.rs`, `types/int
 - Error metadata v11 adds nominal unit-enum fields, the case names and 1/2/4-byte discriminant width; older v2–v10 artifacts remain readable. WIT Error records preserve named enum fields, while core and Component outcome decoders report the same source case name.
 - Unit-enum Error fields work in application and library outcomes, including alongside nested records, Lists and owned Strings. Payload-enum Error fields remain gated. The shared owner analysis now treats heap-owning enums/tuples inside nominal structs as owner fields, so the guide's recursive `Links` cleanup case passes after a clean rebuild.
 - Verification: ABI (9), runtime (22), IR (60 total), all Component CLI tests (66), and all guide tests (184) passed. Source, standalone Wasm and Component guide runs each return `Result: Ok(i32(42))`.
+
+## S5-2b primitive-payload-enum Error fields follow-up (2026-12-06)
+- Error metadata v12 adds nominal enum descriptors for unit cases and shared primitive payload types, with source and canonical tag/payload layouts. Versions v2–v11 remain decodable.
+- Application and library Error outcomes preserve active primitive payloads as WIT variants. Canonical conversion widens the private discriminant as needed and copies the payload into the WIT variant payload area; String/List ownership cleanup continues through the existing post-return path.
+- Integration coverage exercises source, core Wasm and Component parity. Library coverage repeats calls with String/List fields and post-return cleanup while carrying a payload variant.

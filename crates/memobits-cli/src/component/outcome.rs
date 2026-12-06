@@ -22,6 +22,31 @@ pub(super) struct ErrorField {
     pub enum_cases: Option<String>,
 }
 
+impl ErrorField {
+    fn variant_layout(&self) -> Option<memobits_entry_abi::VariantLayout> {
+        self.enum_cases
+            .as_deref()
+            .and_then(|cases| self.scalar.variant_layout(cases))
+    }
+
+    fn source_width(&self) -> u32 {
+        self.variant_layout()
+            .map_or_else(|| self.scalar.width(), |layout| layout.size)
+    }
+
+    fn source_align(&self) -> u32 {
+        self.variant_layout()
+            .map_or_else(|| self.scalar.align(), |layout| layout.align)
+    }
+
+    fn canonical_width(&self) -> u32 {
+        self.variant_layout().map_or_else(
+            || self.scalar.canonical_width(),
+            |layout| layout.canonical_size,
+        )
+    }
+}
+
 pub(super) struct Adapter {
     pub success: Option<wasm_encoder::PrimitiveValType>,
     pub optional: bool,
@@ -155,10 +180,7 @@ fn supported_error_field(program: &Program, ty: &Type, visiting: &mut HashSet<Ty
     match ty {
         Type::String => true,
         Type::Primitive(primitive) => *primitive != Primitive::Unit,
-        Type::Enum(id) => program.types.get(id.0 as usize).is_some_and(|definition| {
-            matches!(&definition.kind, TypeDefKind::Enum { variants }
-                if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty()))
-        }),
+        Type::Enum(_) => error_field_scalar(program, ty).is_some(),
         Type::List(_) => error_field_scalar(program, ty).is_some(),
         Type::Array { element, len } => {
             *len != 0 && supported_error_field(program, element, visiting)
@@ -208,15 +230,41 @@ fn error_field_scalar(program: &Program, ty: &Type) -> Option<Scalar> {
     } else if *ty == Type::String {
         Some(Scalar::String)
     } else if let Type::Enum(id) = ty {
-        matches!(
-            &program.types.get(id.0 as usize)?.kind,
-            TypeDefKind::Enum { variants } if !variants.is_empty() && variants.iter().all(|variant| variant.payload.is_empty())
-        )
-        .then(|| match &program.types[id.0 as usize].kind {
-            TypeDefKind::Enum { variants } if variants.len() <= 256 => Scalar::Enum8,
-            TypeDefKind::Enum { variants } if variants.len() <= 65_536 => Scalar::Enum16,
-            TypeDefKind::Enum { .. } => Scalar::Enum32,
-            TypeDefKind::Struct { .. } => unreachable!(),
+        let TypeDefKind::Enum { variants } = &program.types.get(id.0 as usize)?.kind else {
+            return None;
+        };
+        if variants.is_empty() {
+            return None;
+        }
+        let has_payload = variants.iter().any(|variant| !variant.payload.is_empty());
+        let mut payload = None;
+        if has_payload
+            && !variants
+                .iter()
+                .all(|variant| match variant.payload.as_slice() {
+                    [] => true,
+                    [Type::Primitive(primitive)] if *primitive != Primitive::Unit => {
+                        let Some(scalar) = primitive_scalar(&Type::Primitive(*primitive)) else {
+                            return false;
+                        };
+                        if payload.is_some_and(|known| known != scalar) {
+                            return false;
+                        }
+                        payload = Some(scalar);
+                        true
+                    }
+                    _ => false,
+                })
+        {
+            return None;
+        }
+        Some(match (has_payload, variants.len()) {
+            (false, 0..=256) => Scalar::Enum8,
+            (false, 257..=65_536) => Scalar::Enum16,
+            (false, _) => Scalar::Enum32,
+            (true, 0..=256) => Scalar::Variant8,
+            (true, 257..=65_536) => Scalar::Variant16,
+            (true, _) => Scalar::Variant32,
         })
     } else {
         primitive_scalar(ty)
@@ -251,7 +299,15 @@ fn expected_error_fields(
                         TypeDefKind::Enum { variants } => Some(
                             variants
                                 .iter()
-                                .map(|variant| variant.name.clone())
+                                .map(|variant| match variant.payload.as_slice() {
+                                    [Type::Primitive(primitive)] => format!(
+                                        "{}:{}",
+                                        variant.name,
+                                        primitive_scalar(&Type::Primitive(*primitive)).unwrap()
+                                            as u8
+                                    ),
+                                    _ => variant.name.clone(),
+                                })
                                 .collect::<Vec<_>>(),
                         ),
                         _ => None,
@@ -413,7 +469,7 @@ fn prepare_from_metadata(
     } else {
         error_fields
             .iter()
-            .map(|field| field.scalar.align())
+            .map(ErrorField::source_align)
             .fold(align, u32::max)
     };
     if u32::from(meta.payload_offset) != align {
@@ -463,7 +519,7 @@ fn prepare_from_metadata(
     let mut module = Module::new();
     let canonical_error_size = error_fields
         .iter()
-        .map(|field| field.canonical_offset + field.scalar.canonical_width())
+        .map(|field| field.canonical_offset + field.canonical_width())
         .max()
         .unwrap_or(0);
     let canonical_result_size = align_up(
@@ -478,7 +534,7 @@ fn prepare_from_metadata(
         .collect::<Vec<_>>();
     let source_error_size = error_fields
         .iter()
-        .map(|field| field.source_offset + field.scalar.width())
+        .map(|field| field.source_offset + field.source_width())
         .max()
         .unwrap_or(0);
     let source_result_size = align_up(
@@ -956,6 +1012,41 @@ fn prepare_from_metadata(
                 }
                 continue;
             }
+            if field.scalar.is_payload_enum() {
+                let layout = field
+                    .variant_layout()
+                    .ok_or("invalid payload-enum Error field layout")?;
+                let tag_load = match field.scalar.width() {
+                    1 => Instruction::I32Load8U,
+                    2 => Instruction::I32Load16U,
+                    4 => Instruction::I32Load,
+                    _ => unreachable!("variant tags are 1, 2, or 4 bytes"),
+                };
+                body.instruction(&Instruction::LocalGet(address_local));
+                body.instruction(&Instruction::LocalGet(address_local));
+                body.instruction(&tag_load(MemArg {
+                    offset: source,
+                    align: field.scalar.width().trailing_zeros(),
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+                body.instruction(&Instruction::I32Store(MemArg {
+                    offset: destination,
+                    align: 2,
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+                if let Some(payload_scalar) = layout.payload {
+                    emit_scalar_copy(
+                        &mut body,
+                        address_local,
+                        source + u64::from(layout.payload_offset),
+                        destination + u64::from(layout.canonical_payload_offset),
+                        payload_scalar,
+                    );
+                }
+                continue;
+            }
             let (load, store, align): (
                 fn(MemArg) -> Instruction<'static>,
                 fn(MemArg) -> Instruction<'static>,
@@ -1232,6 +1323,44 @@ fn prepare_from_metadata(
         has_reserve_fields,
         module,
     }))
+}
+
+fn emit_scalar_copy(
+    body: &mut Function,
+    address_local: u32,
+    source: u64,
+    destination: u64,
+    scalar: Scalar,
+) {
+    let (load, store, align): (
+        fn(MemArg) -> Instruction<'static>,
+        fn(MemArg) -> Instruction<'static>,
+        u32,
+    ) = match scalar {
+        Scalar::Bool | Scalar::I8 | Scalar::U8 => {
+            (Instruction::I32Load8U, Instruction::I32Store8, 0)
+        }
+        Scalar::I16 | Scalar::U16 => (Instruction::I32Load16U, Instruction::I32Store16, 1),
+        Scalar::I32 | Scalar::U32 | Scalar::F32 | Scalar::Char => {
+            (Instruction::I32Load, Instruction::I32Store, 2)
+        }
+        Scalar::I64 | Scalar::U64 | Scalar::F64 => (Instruction::I64Load, Instruction::I64Store, 3),
+        _ => unreachable!("payload enum cases must carry primitive scalars"),
+    };
+    body.instruction(&Instruction::LocalGet(address_local));
+    body.instruction(&Instruction::LocalGet(address_local));
+    body.instruction(&load(MemArg {
+        offset: source,
+        align,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    }));
+    body.instruction(&store(MemArg {
+        offset: destination,
+        align,
+        target: wasm_encoder::MemArgTarget::Memory(0),
+        ordering: None,
+    }));
 }
 
 fn align_up(value: u32, align: u32) -> Result<u32, String> {

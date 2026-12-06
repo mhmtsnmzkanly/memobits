@@ -72,6 +72,9 @@ fn error_field_component_type(scalar: memobits_entry_abi::Scalar) -> Type {
         Scalar::Enum8 | Scalar::Enum16 | Scalar::Enum32 => {
             unreachable!("unit-enum shapes carry their own case names")
         }
+        Scalar::Variant8 | Scalar::Variant16 | Scalar::Variant32 => {
+            unreachable!("payload-enum shapes carry their own case descriptors")
+        }
         Scalar::I8 => Type::S8,
         Scalar::I16 => Type::S16,
         Scalar::I32 => Type::S32,
@@ -147,6 +150,42 @@ fn error_record_matches(record: &wasmtime::component::types::Record, fields: &st
                     .map(|name| name.to_string())
                     .collect::<Vec<_>>()
                     == expected;
+            }
+            if scalar.is_payload_enum() {
+                let Type::Variant(actual) = actual else {
+                    return false;
+                };
+                let Some(descriptor) = expected.enum_cases.as_deref() else {
+                    return false;
+                };
+                let expected_cases = descriptor
+                    .split('|')
+                    .map(|case| {
+                        let (name, payload) = case.split_once(':').unwrap_or((case, ""));
+                        (
+                            wit_case_name(name),
+                            payload
+                                .parse::<u8>()
+                                .ok()
+                                .and_then(memobits_entry_abi::Scalar::from_tag),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let actual_cases = actual.cases().collect::<Vec<_>>();
+                return actual_cases.len() == expected_cases.len()
+                    && actual_cases
+                        .iter()
+                        .zip(expected_cases)
+                        .all(|(actual, (name, scalar))| {
+                            actual.name == name
+                                && match (&actual.ty, scalar) {
+                                    (None, None) => true,
+                                    (Some(actual), Some(scalar)) => {
+                                        *actual == error_field_component_type(scalar)
+                                    }
+                                    _ => false,
+                                }
+                        });
             }
             fn matches_scalar(actual: &Type, scalar: memobits_entry_abi::Scalar) -> bool {
                 if let Some(element) = scalar.list_element() {
@@ -589,6 +628,47 @@ pub fn run(
                         .find(|source| wit_case_name(source) == *case)
                         .ok_or_else(|| entry::invalid("unknown component Error enum case"))?;
                     EntrySuccess::Enum(source_case.to_owned())
+                } else if description.scalar.is_payload_enum() {
+                    let Val::Variant(case, payload) = value else {
+                        return Err(entry::invalid("invalid component Error variant field"));
+                    };
+                    let cases = description
+                        .enum_cases
+                        .ok_or_else(|| entry::invalid("missing component Error variant cases"))?;
+                    let source_case = cases
+                        .split('|')
+                        .find(|source| {
+                            wit_case_name(source.split(':').next().unwrap_or(source)) == *case
+                        })
+                        .ok_or_else(|| entry::invalid("unknown component Error variant case"))?;
+                    let (source_name, payload_scalar) = match source_case.split_once(':') {
+                        Some((name, scalar)) => (
+                            name,
+                            Some(
+                                memobits_entry_abi::Scalar::from_tag(scalar.parse().map_err(
+                                    |_| {
+                                        entry::invalid(
+                                            "invalid component Error variant payload type",
+                                        )
+                                    },
+                                )?)
+                                .ok_or_else(|| {
+                                    entry::invalid("invalid component Error variant payload type")
+                                })?,
+                            ),
+                        ),
+                        None => (source_case, None),
+                    };
+                    let payload = match (payload_scalar, payload) {
+                        (Some(_), Some(value)) => {
+                            Some(Box::new(component_success((**value).clone())?))
+                        }
+                        (None, None) => None,
+                        _ => {
+                            return Err(entry::invalid("component Error variant payload mismatch"))
+                        }
+                    };
+                    EntrySuccess::Variant(source_name.to_owned(), payload)
                 } else {
                     component_success(value.clone())?
                 };
