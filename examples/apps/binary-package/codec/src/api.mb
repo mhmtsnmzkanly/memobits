@@ -15,6 +15,16 @@ pub fn prefix(text: borrow string, end: u32) -> (borrow string)? from text {
     text.view(0, end)
 }
 
+pub fn nested_prefix(text: borrow string, end: u32, mode: u32) -> ((borrow string)?)? from text {
+    if mode == 0 {
+        None
+    } else if mode == 1 {
+        Some(None)
+    } else {
+        Some(text.view(0, end))
+    }
+}
+
 pub fn has_prefix(value: string) -> bool {
     value.starts_with("é")
 }

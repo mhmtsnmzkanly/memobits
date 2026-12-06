@@ -1,4 +1,4 @@
-use codec::{echo, prefix, has_prefix, roundtrip, Point};
+use codec::{echo, prefix, nested_prefix, has_prefix, roundtrip, Point};
 
 fn run() -> i32 {
     let first: string = echo("Aé🙂");
@@ -13,25 +13,52 @@ fn run() -> i32 {
                 if value.len() == 3 && value.starts_with("Aé") {
                     valid_prefix_calls += 1;
                 }
-            },
-            None => {},
+            }
+            None => {}
         }
     }
-    let invalid_prefix = match prefix(prefix_source.borrow(), 2) {
+    let invalid_prefix := match prefix(prefix_source.borrow(), 2) {
         Some(_) => false,
         None => true,
     };
+    let nested_none := match nested_prefix(prefix_source.borrow(), 3, 0) {
+        None => true,
+        Some(_) => false,
+    };
+    let nested_some_none := match nested_prefix(prefix_source.borrow(), 3, 1) {
+        None => false,
+        Some(value) => match value {
+            None => true,
+            Some(_) => false,
+        }
+    };
+    let nested_some_some := match nested_prefix(prefix_source.borrow(), 3, 2) {
+        None => false,
+        Some(value) => match value {
+            None => false,
+            Some(view) => view.len() == 3 && view.starts_with("Aé"),
+        }
+    };
     let point: Point = roundtrip(Point { x: 40, label: "from binary" });
-    if first.starts_with("Aé🙂")
-        && second.starts_with("β")
-        && empty.starts_with("")
-        && moved.starts_with("Aé")
+    if first
+        .starts_with("Aé🙂")
+        && second
+        .starts_with("β")
+        && empty
+        .starts_with("")
+        && moved
+        .starts_with("Aé")
         && valid_prefix_calls == 100
         && invalid_prefix
+        && nested_none
+        && nested_some_none
+        && nested_some_some
         && has_prefix("é🙂")
-        && point.x == 40
-        && point.label.starts_with("from binary")
-    {
+        && point
+        .x == 40
+        && point
+        .label
+        .starts_with("from binary") {
         42
     } else {
         0

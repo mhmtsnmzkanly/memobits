@@ -23,9 +23,12 @@ validates it and bundles the selected binary exports into its Wasm artifact.
 The same dependency can be marked `external = true` to use a hash-checked
 sidecar instead.
 
-The codec's `prefix(borrow string, u32) -> (borrow string)? from text` export
-checks a borrowed range. Package interface v8 records the source parameter,
-and the package bridge retargets the view into the caller's original String
-before releasing the callee's temporary copy. The app checks a valid
-multibyte prefix and an endpoint inside a UTF-8 scalar under source, bundled
-Wasm and external sidecar execution.
+The codec's `prefix(borrow string, u32) -> (borrow string)? from text` and
+`nested_prefix(borrow string, u32, u32) -> ((borrow string)?)? from text`
+exports check borrowed ranges. Package interface v9 records the source and
+Option depth. The package bridge retargets a returned view into the caller's
+original String before releasing the callee's temporary copy. The app checks a
+valid multibyte prefix, an endpoint inside a UTF-8 scalar, and all three nested
+Option states (`None`, `Some(None)`, and `Some(Some(view))`) under source,
+and bundled Wasm execution. The CLI integration test also checks the same
+borrowed-result contract through an external sidecar.

@@ -233,9 +233,9 @@ The local optional and any reference extracted from it keep a read loan
 on the source. While the loan is live, the source cannot be moved or
 mutated. The loan can end at the last use, after which a mutable source
 can be changed again. A declaration can hold the optional in an
-immutable local and consume it in a match. Function signatures allow this
-single borrowed String Option result shape when it declares a `from` source;
-other borrowed result types remain unsupported.
+immutable local and consume it in a match. Function signatures allow borrowed
+String Option chains when they declare a `from` source; other borrowed result
+types remain unsupported.
 
 ### Returned view contract
 
@@ -268,8 +268,9 @@ adapter copies the view into owned canonical result storage before returning,
 then releases that storage through `post-return`. See the
 [Component example](../../examples/topics/component/README.md) for the
 manifest and the boundary test. Binary package core Wasm calls preserve this
-shape with versioned source metadata and rehome the descriptor into the
-caller's original String before cleaning callee temporaries; see the
+shape, including nested Option chains, with versioned source and depth metadata
+and rehome the descriptor into the caller's original String before cleaning
+callee temporaries; see the
 [binary package example](../../examples/apps/binary-package/README.md).
 Borrowed results nested in other aggregates and untyped raw Wasm borrowed-result
 conventions remain unsupported.

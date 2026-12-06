@@ -5,4 +5,4 @@ entry = "main::run"
 [dependencies.codec]
 type = "binary"
 src = "codec.wasm"
-import = ["api::echo", "api::prefix", "api::has_prefix", "api::roundtrip", "api::Point"]
+import = ["api::echo", "api::prefix", "api::nested_prefix", "api::has_prefix", "api::roundtrip", "api::Point"]
