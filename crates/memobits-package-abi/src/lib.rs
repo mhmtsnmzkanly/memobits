@@ -7,7 +7,7 @@ pub const BUNDLED_DEPENDENCY_SECTION: &str = "memobits.package.dependency";
 pub const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
 pub const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
 pub const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
-pub const FORMAT_VERSION: u16 = 8;
+pub const FORMAT_VERSION: u16 = 9;
 const OLDEST_FORMAT_VERSION: u16 = 1;
 const BUNDLE_FORMAT_VERSION: u16 = 1;
 
@@ -161,6 +161,12 @@ pub enum ValueType {
     BorrowedStringOption {
         source_parameter: u32,
     },
+    /// A nested `Option` chain whose Some leaf contains the borrowed String
+    /// descriptor. `depth` is at least two; depth one uses the legacy variant.
+    BorrowedStringOptionChain {
+        source_parameter: u32,
+        depth: u32,
+    },
     Bool,
     Char,
     I8,
@@ -236,6 +242,13 @@ fn storage_layout_for(
         ValueType::I64 | ValueType::U64 | ValueType::F64 => (8, 8),
         ValueType::String | ValueType::List(_) => (12, 4),
         ValueType::BorrowedStringOption { .. } => (8, 4),
+        ValueType::BorrowedStringOptionChain { depth, .. } => (
+            depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or_else(|| Error::Invalid("borrowed option size overflow".into()))?,
+            4,
+        ),
         ValueType::Array { element, length } => {
             if *length == 0 {
                 return Err(Error::Invalid("package arrays cannot be empty".into()));
@@ -523,6 +536,19 @@ impl PackageInterface {
                 "borrowed String results require package interface version 8".into(),
             ));
         }
+        if self.format_version < 9
+            && self.exports.iter().any(|export| {
+                export
+                    .signature
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionChain { .. }))
+            })
+        {
+            return Err(Error::Invalid(
+                "nested borrowed String results require package interface version 9".into(),
+            ));
+        }
         if self
             .package
             .version
@@ -638,16 +664,19 @@ impl PackageInterface {
                 .signature
                 .parameters
                 .iter()
-                .any(|parameter| matches!(parameter.ty, ValueType::BorrowedStringOption { .. }))
+                .any(|parameter| parameter.ty.borrowed_string_option().is_some())
             {
                 return Err(Error::Invalid(
                     "borrowed String options are supported only as function results".into(),
                 ));
             }
-            if let Some(ValueType::BorrowedStringOption { source_parameter }) =
-                export.signature.result.as_ref()
+            if let Some((source_parameter, _depth)) = export
+                .signature
+                .result
+                .as_ref()
+                .and_then(ValueType::borrowed_string_option)
             {
-                let Some(source) = export.signature.parameters.get(*source_parameter as usize)
+                let Some(source) = export.signature.parameters.get(source_parameter as usize)
                 else {
                     return Err(Error::Invalid(format!(
                         "borrowed String result of '{}' names a missing source parameter",
@@ -656,9 +685,11 @@ impl PackageInterface {
                 };
                 if source.ty != ValueType::String
                     || source.access == ParameterAccess::Owned
-                    || export.signature.parameters.iter().any(|parameter| {
-                        matches!(parameter.ty, ValueType::BorrowedStringOption { .. })
-                    })
+                    || export
+                        .signature
+                        .parameters
+                        .iter()
+                        .any(|parameter| parameter.ty.borrowed_string_option().is_some())
                 {
                     return Err(Error::Invalid(format!(
                         "borrowed String result of '{}' requires a borrowed or shared String source parameter",
@@ -1044,10 +1075,12 @@ impl PackageInterface {
             if owned_result {
                 // Memobits aggregate results use a caller-provided output cell.
                 expected_parameters.push(wasmparser::ValType::I32);
-                if matches!(
-                    interface_export.signature.result,
-                    Some(ValueType::BorrowedStringOption { .. })
-                ) {
+                if interface_export
+                    .signature
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| ty.borrowed_string_option().is_some())
+                {
                     expected_parameters.push(wasmparser::ValType::I32);
                 }
             }
@@ -1286,9 +1319,24 @@ fn package_module_name(package: &PackageIdentity) -> String {
 }
 
 impl ValueType {
+    pub fn borrowed_string_option(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::BorrowedStringOption { source_parameter } => Some((*source_parameter, 1)),
+            Self::BorrowedStringOptionChain {
+                source_parameter,
+                depth,
+            } => Some((*source_parameter, *depth)),
+            _ => None,
+        }
+    }
+
     pub fn contains_string(&self) -> bool {
-        matches!(self, Self::String | Self::BorrowedStringOption { .. })
-            || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_string())
+        matches!(
+            self,
+            Self::String
+                | Self::BorrowedStringOption { .. }
+                | Self::BorrowedStringOptionChain { .. }
+        ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_string())
     }
 
     pub fn contains_list(&self) -> bool {
@@ -1321,6 +1369,7 @@ impl ValueType {
                 | Self::Record { .. }
                 | Self::Enum { .. }
                 | Self::BorrowedStringOption { .. }
+                | Self::BorrowedStringOptionChain { .. }
         )
     }
 
@@ -1347,6 +1396,9 @@ impl ValueType {
             Self::Record { module, name } => module_path(module) && identifier(name),
             Self::Enum { module, name } => module_path(module) && identifier(name),
             Self::BorrowedStringOption { .. } => depth == 0,
+            Self::BorrowedStringOptionChain { depth: chain, .. } => {
+                depth == 0 && (2..=32).contains(chain)
+            }
             Self::List(element) => {
                 depth < 16
                     && !matches!(element.as_ref(), Self::Unit)
@@ -1616,67 +1668,116 @@ pub fn rehome_borrowed_string_option<G: GuestMemory>(
     caller_view: u32,
     caller_source: u32,
 ) -> Result<(), String> {
-    validate_range(guest, callee_memory, callee_option, 8)?;
+    rehome_borrowed_string_option_chain(
+        guest,
+        callee_memory,
+        callee_option,
+        callee_view,
+        callee_source,
+        caller_memory,
+        caller_option,
+        caller_view,
+        caller_source,
+        1,
+    )
+}
+
+pub fn rehome_borrowed_string_option_chain<G: GuestMemory>(
+    guest: &mut G,
+    callee_memory: G::Memory,
+    callee_option: u32,
+    callee_view: u32,
+    callee_source: u32,
+    caller_memory: G::Memory,
+    caller_option: u32,
+    caller_view: u32,
+    caller_source: u32,
+    depth: u32,
+) -> Result<(), String> {
+    if !(1..=32).contains(&depth) {
+        return Err("borrowed String option depth must be between 1 and 32".into());
+    }
+    let option_size = depth
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(4))
+        .ok_or("borrowed option size overflow")?;
+    validate_range(guest, callee_memory, callee_option, option_size)?;
     validate_range(guest, callee_memory, callee_view, 12)?;
     validate_range(guest, callee_memory, callee_source, 12)?;
-    validate_range(guest, caller_memory, caller_option, 8)?;
+    validate_range(guest, caller_memory, caller_option, option_size)?;
     validate_range(guest, caller_memory, caller_view, 12)?;
     validate_range(guest, caller_memory, caller_source, 12)?;
-    let mut tag = [0; 1];
-    guest.read(callee_memory, callee_option, &mut tag)?;
-    let mut option = [0; 8];
-    match tag[0] {
-        0 => {
-            let callee_address = read_u32_at(guest, callee_memory, callee_source)?;
-            let callee_length = read_u32_at(
-                guest,
-                callee_memory,
-                callee_source
-                    .checked_add(4)
-                    .ok_or("source descriptor overflow")?,
-            )?;
-            let view_address = read_u32_at(guest, callee_memory, callee_view)?;
-            let view_length = read_u32_at(
-                guest,
-                callee_memory,
-                callee_view
-                    .checked_add(4)
-                    .ok_or("view descriptor overflow")?,
-            )?;
-            let caller_address = read_u32_at(guest, caller_memory, caller_source)?;
-            let caller_length = read_u32_at(
-                guest,
-                caller_memory,
-                caller_source
-                    .checked_add(4)
-                    .ok_or("source descriptor overflow")?,
-            )?;
-            let offset = view_address
-                .checked_sub(callee_address)
-                .ok_or("borrowed String view precedes its source")?;
-            if offset > callee_length
-                || view_length > callee_length - offset
-                || offset > caller_length
-                || view_length > caller_length - offset
-                || offset > u32::MAX - caller_address
-            {
-                return Err("borrowed String view exceeds its source range".into());
+    let mut option = zeroed_bytes(option_size)?;
+    for level in 0..depth {
+        let offset = level
+            .checked_mul(4)
+            .ok_or("borrowed option offset overflow")?;
+        let mut tag = [0; 1];
+        guest.read(
+            callee_memory,
+            callee_option
+                .checked_add(offset)
+                .ok_or("borrowed option address overflow")?,
+            &mut tag,
+        )?;
+        match tag[0] {
+            0 => option[offset as usize] = 0,
+            1 => {
+                option[offset as usize] = 1;
+                guest.write(caller_memory, caller_view, &[0; 12])?;
+                return guest.write(caller_memory, caller_option, &option);
             }
-            let caller_address = caller_address + offset;
-            validate_range(guest, callee_memory, callee_address, callee_length)?;
-            validate_range(guest, caller_memory, caller_address, view_length)?;
-            let mut descriptor = [0; 12];
-            descriptor[0..4].copy_from_slice(&caller_address.to_le_bytes());
-            descriptor[4..8].copy_from_slice(&view_length.to_le_bytes());
-            guest.write(caller_memory, caller_view, &descriptor)?;
-            option[0] = 0;
-            option[4..8].copy_from_slice(&caller_view.to_le_bytes());
+            _ => return Err("callee returned an invalid borrowed String option tag".into()),
         }
-        1 => {
-            option[0] = 1;
-            guest.write(caller_memory, caller_view, &[0; 12])?;
+    }
+    {
+        let callee_address = read_u32_at(guest, callee_memory, callee_source)?;
+        let callee_length = read_u32_at(
+            guest,
+            callee_memory,
+            callee_source
+                .checked_add(4)
+                .ok_or("source descriptor overflow")?,
+        )?;
+        let view_address = read_u32_at(guest, callee_memory, callee_view)?;
+        let view_length = read_u32_at(
+            guest,
+            callee_memory,
+            callee_view
+                .checked_add(4)
+                .ok_or("view descriptor overflow")?,
+        )?;
+        let caller_address = read_u32_at(guest, caller_memory, caller_source)?;
+        let caller_length = read_u32_at(
+            guest,
+            caller_memory,
+            caller_source
+                .checked_add(4)
+                .ok_or("source descriptor overflow")?,
+        )?;
+        let offset = view_address
+            .checked_sub(callee_address)
+            .ok_or("borrowed String view precedes its source")?;
+        if offset > callee_length
+            || view_length > callee_length - offset
+            || offset > caller_length
+            || view_length > caller_length - offset
+            || offset > u32::MAX - caller_address
+        {
+            return Err("borrowed String view exceeds its source range".into());
         }
-        _ => return Err("callee returned an invalid borrowed String option tag".into()),
+        let caller_address = caller_address + offset;
+        validate_range(guest, callee_memory, callee_address, callee_length)?;
+        validate_range(guest, caller_memory, caller_address, view_length)?;
+        let mut descriptor = [0; 12];
+        descriptor[0..4].copy_from_slice(&caller_address.to_le_bytes());
+        descriptor[4..8].copy_from_slice(&view_length.to_le_bytes());
+        guest.write(caller_memory, caller_view, &descriptor)?;
+        let descriptor_offset = depth
+            .checked_mul(4)
+            .ok_or("borrowed option descriptor offset overflow")?;
+        option[descriptor_offset as usize..descriptor_offset as usize + 4]
+            .copy_from_slice(&caller_view.to_le_bytes());
     }
     guest.write(caller_memory, caller_option, &option)
 }
@@ -1999,7 +2100,7 @@ fn element_stride(
         ValueType::Char | ValueType::I32 | ValueType::U32 | ValueType::F32 => 4,
         ValueType::I64 | ValueType::U64 | ValueType::F64 => 8,
         ValueType::String | ValueType::List(_) => 12,
-        ValueType::BorrowedStringOption { .. } => {
+        ValueType::BorrowedStringOption { .. } | ValueType::BorrowedStringOptionChain { .. } => {
             return Err("borrowed String options cannot be List elements".into());
         }
         ValueType::Array { .. } => value_storage_size(ty, types, enums)?,
@@ -2043,6 +2144,10 @@ pub fn value_storage_size(
         ValueType::I64 | ValueType::U64 | ValueType::F64 => 8,
         ValueType::String | ValueType::List(_) => 12,
         ValueType::BorrowedStringOption { .. } => 8,
+        ValueType::BorrowedStringOptionChain { depth, .. } => depth
+            .checked_add(1)
+            .and_then(|slots| slots.checked_mul(4))
+            .ok_or("borrowed option size overflow")?,
         ValueType::Array { element, length } => {
             let (element_size, element_align) = value_storage_layout(element, types, enums)?;
             align_up(element_size, element_align)
@@ -2068,6 +2173,13 @@ fn value_storage_layout(
         ValueType::I64 | ValueType::U64 | ValueType::F64 => (8, 8),
         ValueType::String | ValueType::List(_) => (12, 4),
         ValueType::BorrowedStringOption { .. } => (8, 4),
+        ValueType::BorrowedStringOptionChain { depth, .. } => (
+            depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or("borrowed option size overflow")?,
+            4,
+        ),
         ValueType::Array { .. } => {
             let size = value_storage_size(ty, types, enums)?;
             let (_, align) = value_storage_layout(
@@ -2276,6 +2388,7 @@ fn wasm_type(ty: ValueType) -> wasmparser::ValType {
         | ValueType::Record { .. }
         | ValueType::Enum { .. }
         | ValueType::BorrowedStringOption { .. }
+        | ValueType::BorrowedStringOptionChain { .. }
         | ValueType::Bool
         | ValueType::Char
         | ValueType::I8
@@ -2485,6 +2598,48 @@ mod tests {
         assert_eq!(&guest.0[1][96..108], &[0; 12]);
     }
 
+    #[test]
+    fn nested_borrowed_string_option_rehomes_each_option_tag() {
+        let mut guest = Guest([vec![0; 128], vec![0; 128]]);
+        let put_u32 = |memory: &mut [u8], address: usize, value: u32| {
+            memory[address..address + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put_u32(&mut guest.0[0], 16, 80);
+        put_u32(&mut guest.0[0], 20, 10);
+        put_u32(&mut guest.0[0], 32, 84);
+        put_u32(&mut guest.0[0], 36, 3);
+        guest.0[0][48] = 0;
+        guest.0[0][52] = 0;
+        put_u32(&mut guest.0[0], 56, 32);
+        put_u32(&mut guest.0[1], 16, 90);
+        put_u32(&mut guest.0[1], 20, 10);
+
+        rehome_borrowed_string_option_chain(&mut guest, 0, 48, 32, 16, 1, 48, 64, 16, 2).unwrap();
+        assert_eq!(&guest.0[1][48..56], &[0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            u32::from_le_bytes(guest.0[1][56..60].try_into().unwrap()),
+            64
+        );
+        assert_eq!(
+            u32::from_le_bytes(guest.0[1][64..68].try_into().unwrap()),
+            94
+        );
+        assert_eq!(
+            u32::from_le_bytes(guest.0[1][68..72].try_into().unwrap()),
+            3
+        );
+
+        guest.0[0][52] = 1;
+        rehome_borrowed_string_option_chain(&mut guest, 0, 48, 32, 16, 1, 80, 96, 16, 2).unwrap();
+        assert_eq!(&guest.0[1][80..88], &[0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(&guest.0[1][96..108], &[0; 12]);
+
+        guest.0[0][48] = 1;
+        rehome_borrowed_string_option_chain(&mut guest, 0, 48, 32, 16, 1, 48, 64, 16, 2).unwrap();
+        assert_eq!(&guest.0[1][48..56], &[1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&guest.0[1][64..76], &[0; 12]);
+    }
+
     fn sample() -> PackageInterface {
         PackageInterface::new(
             PackageIdentity {
@@ -2564,6 +2719,61 @@ mod tests {
             *source_parameter = 1;
         }
         assert!(invalid_source.validate().is_err());
+    }
+
+    #[test]
+    fn nested_borrowed_string_results_require_v9_and_have_depth_sized_storage() {
+        let interface = PackageInterface::new(
+            PackageIdentity {
+                name: "borrowed_text".into(),
+                version: None,
+            },
+            vec![PackageExport {
+                alias: "prefix".into(),
+                target: "api::prefix".into(),
+                signature: FunctionSignature {
+                    parameters: vec![Parameter {
+                        access: ParameterAccess::Borrow,
+                        ty: ValueType::String,
+                    }],
+                    result: Some(ValueType::BorrowedStringOptionChain {
+                        source_parameter: 0,
+                        depth: 2,
+                    }),
+                },
+            }],
+        )
+        .unwrap();
+        assert_eq!(interface.format_version, 9);
+        assert_eq!(
+            value_storage_size(
+                interface.exports[0].signature.result.as_ref().unwrap(),
+                &[],
+                &[]
+            )
+            .unwrap(),
+            12
+        );
+        assert_eq!(
+            PackageInterface::decode(&interface.encode().unwrap()).unwrap(),
+            interface
+        );
+
+        let mut legacy = interface.clone();
+        legacy.format_version = 8;
+        assert!(legacy
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("version 9"));
+
+        let mut excessive = interface;
+        if let Some(ValueType::BorrowedStringOptionChain { depth, .. }) =
+            excessive.exports[0].signature.result.as_mut()
+        {
+            *depth = 33;
+        }
+        assert!(excessive.validate().is_err());
     }
 
     #[test]

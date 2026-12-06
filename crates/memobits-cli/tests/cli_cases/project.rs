@@ -495,7 +495,10 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     let package_wasm = fs::read(f.0.join("codec.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&package_wasm).unwrap();
     interface.validate_wasm(&package_wasm).unwrap();
-    assert_eq!(interface.format_version, 8);
+    assert_eq!(
+        interface.format_version,
+        memobits_package_abi::FORMAT_VERSION
+    );
     assert!(matches!(
         interface
             .exports
@@ -990,6 +993,80 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     f.write(
         "src/main.mb",
         "use codec::prefix;\nfn run() -> i32 { let ascii := \"hello\"; let unicode := \"éclair\"; let good_ascii := match prefix(ascii.borrow(), 2) { Some(value) => value.len() == 2 && value.starts_with(\"he\"), None => false }; let good_unicode := match prefix(unicode.borrow(), 2) { Some(value) => value.len() == 2 && value.starts_with(\"é\"), None => false }; let invalid_boundary := match prefix(unicode.borrow(), 1) { Some(_) => false, None => true }; if good_ascii && good_unicode && invalid_boundary { 42 } else { 0 } }\n",
+    );
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{source_run:?}");
+    assert_eq!(source_run.stdout, b"Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bundled_run = f.run(&["run", "bundled.wasm"]);
+    assert!(bundled_run.status.success(), "{bundled_run:?}");
+    assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        assert!(bundled_exec.status.success(), "{bundled_exec:?}");
+        assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
+    }
+
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\nexternal=true\n",
+    );
+    let external_run = f.run(&["run"]);
+    assert!(external_run.status.success(), "{external_run:?}");
+    assert_eq!(external_run.stdout, b"Result: i32(42)\n");
+    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    assert!(external_build.status.success(), "{external_build:?}");
+    let external_wasm_run = f.run(&["run", "external.wasm"]);
+    assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
+    assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let external_exec = f.run(&["exec", "external.wasm"]);
+        assert!(external_exec.status.success(), "{external_exec:?}");
+        assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive() {
+    let f = Fixture::new("memobits-cli-nested-borrowed-package-result");
+    f.write(
+        "codec/project.toml",
+        "[package]\nname='codec'\nversion='1'\n[export]\nprefix='api::prefix'\n",
+    );
+    f.write(
+        "codec/src/api.mb",
+        "pub fn prefix(text: borrow string, end: u32, mode: u32) -> ((borrow string)?)? from text { if mode == 0 { None } else if mode == 1 { Some(None) } else { Some(text.view(0, end)) } }\n",
+    );
+    let package_build = f.run(&[
+        "build",
+        "--lib",
+        "--project",
+        "codec/project.toml",
+        "--output",
+        "codec.wasm",
+    ]);
+    assert!(package_build.status.success(), "{package_build:?}");
+    let package_wasm = fs::read(f.0.join("codec.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&package_wasm).unwrap();
+    interface.validate_wasm(&package_wasm).unwrap();
+    assert_eq!(
+        interface.exports[0].signature.result,
+        Some(memobits_package_abi::ValueType::BorrowedStringOptionChain {
+            source_parameter: 0,
+            depth: 2,
+        })
+    );
+
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\n",
+    );
+    f.write(
+        "src/main.mb",
+        "use codec::prefix;\nfn run() -> i32 { let text := \"éclair\"; let none := match prefix(text.borrow(), 2, 0) { None => true, Some(_) => false }; let some_none := match prefix(text.borrow(), 2, 1) { None => false, Some(value) => match value { None => true, Some(_) => false } }; let some_some := match prefix(text.borrow(), 2, 2) { None => false, Some(value) => match value { None => false, Some(view) => view.len() == 2 && view.starts_with(\"é\") } }; if none && some_none && some_some { 42 } else { 0 } }\n",
     );
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");

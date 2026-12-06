@@ -57,15 +57,15 @@ its value. Returned owned values are copied into caller-owned storage and callee
 allocations and temporary descriptors are released. These rules apply to
 source, bundled and external binary calls in both Wasmi and Wasmtime.
 
-Package interface v8 also represents the exact result shape
-`(borrow string)? from parameter`. The result metadata names the borrowed or
-shared String parameter. After the package call, the bridge reads the returned
-view descriptor while the callee's copied source is still alive, computes the
-view's byte offset, and writes a caller-owned descriptor that points into the
-caller source. It copies the `Some`/`None` tag and releases the callee's result
-and temporary source only after rehoming. The caller's existing loan analysis
-then controls how long that view can be used. Nested borrowed results and
-untyped raw Wasm borrowed-result conventions remain unsupported.
+Package interface v8 represents the result shape `(borrow string)? from
+parameter`; interface v9 adds nested Option chains ending in the same borrowed
+String view. The result metadata records the source parameter and Option depth.
+After the package call, the bridge reads each nested tag while the callee's
+copied source is still alive, computes the returned view's byte offset, and
+writes a caller-owned descriptor that points into the caller source. It then
+releases the callee's result and temporary source. The caller's existing loan
+analysis controls how long that view can be used. Borrowed results in
+user-defined aggregates and untyped raw Wasm conventions remain unsupported.
 
 ### Owned aggregate ABI requirements
 

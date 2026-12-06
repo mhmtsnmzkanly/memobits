@@ -791,10 +791,7 @@ fn string_package_bridge(
                     }
                 };
                 target_parameters[parameter_count] = Val::I32(descriptor as i32);
-                let borrowed_view = if let ValueType::BorrowedStringOption {
-                    source_parameter: _,
-                } = result_type
-                {
+                let borrowed_view = if result_type.borrowed_string_option().is_some() {
                     let caller_view = match parameters.get(parameter_count + 1) {
                         Some(Val::I32(pointer)) => *pointer as u32,
                         _ => {
@@ -887,9 +884,9 @@ fn string_package_bridge(
             for (_, cell_block) in temporary_allocations {
                 release_package(&mut caller, release, cell_block)?;
             }
-            let borrowed_result = result_cell.as_ref().is_some_and(|(_, _, _, ty, _)| {
-                matches!(ty, ValueType::BorrowedStringOption { .. })
-            });
+            let borrowed_result = result_cell
+                .as_ref()
+                .is_some_and(|(_, _, _, ty, _)| ty.borrowed_string_option().is_some());
             if !borrowed_result {
                 release_borrowed_package_inputs(
                     &mut caller,
@@ -987,7 +984,8 @@ fn string_package_bridge(
                         copied.map_err(wasmtime::Error::msg)?;
                         cleanup.map_err(wasmtime::Error::msg)?;
                     }
-                    ValueType::BorrowedStringOption { source_parameter } => {
+                    ty if ty.borrowed_string_option().is_some() => {
+                        let (source_parameter, depth) = ty.borrowed_string_option().unwrap();
                         let (view_descriptor, view_block, caller_view) =
                             borrowed_view.expect("borrowed option has a view cell");
                         let caller_source = match parameters.get(source_parameter as usize) {
@@ -1010,7 +1008,7 @@ fn string_package_bridge(
                             let mut access = WasmtimePackageAccess {
                                 caller: &mut caller,
                             };
-                            memobits_package_abi::rehome_borrowed_string_option(
+                            memobits_package_abi::rehome_borrowed_string_option_chain(
                                 &mut access,
                                 memory,
                                 descriptor,
@@ -1020,6 +1018,7 @@ fn string_package_bridge(
                                 output,
                                 caller_view,
                                 caller_source,
+                                depth,
                             )
                         };
                         release_package(&mut caller, release, block)?;

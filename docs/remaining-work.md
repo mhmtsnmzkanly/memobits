@@ -19,8 +19,9 @@ The current core Wasm and Component library boundaries support scalar
 functions and library functions with owned scalar and `string` parameters;
 Components also support direct `string` results through the canonical ABI and
 library `(borrow string)? from parameter` results lifted as owned
-`option<string>` values. Binary package core Wasm calls also support this
-borrowed result with source-aware descriptor rehoming.
+`option<string>` values, including nested Option chains. Binary package core
+Wasm calls preserve these borrowed results through source-aware descriptor
+rehoming in both supported engines.
 Components also map direct `List<T>` parameters and results to WIT `list<T>` for
 primitive `T` and `String`, recursively through 16 nested list levels. Inputs
 are copied into guest-owned storage, canonical input buffers are released at

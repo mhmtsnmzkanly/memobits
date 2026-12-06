@@ -95,8 +95,10 @@ Binary package core Wasm calls now also support this result shape through
 versioned package metadata; the bridge retargets the descriptor to the caller's
 source before cleaning its temporary copy. Nested Option chains of borrowed
 String results now cross source, core Wasm and Component boundaries, with
-canonical WIT option nesting and post-return cleanup. Nested borrowed results
-in user-defined aggregates and untyped raw Wasm conventions remain open.
+canonical WIT option nesting and post-return cleanup. Binary package interface
+v9 records the Option depth and preserves the source relation in both Wasmi and
+Wasmtime. Borrowed results in user-defined aggregates and untyped raw Wasm
+conventions remain open.
 
 Local package reproducibility now has `memobits.lock` v1. `mb lock` refreshes
 it atomically, `mb lock --check` verifies it, and build/check/source run/test

@@ -634,12 +634,10 @@ impl PackageGraph {
                     .result
                     .as_ref()
                     .map(|result| {
-                        let source = match result {
-                            memobits_package_abi::ValueType::BorrowedStringOption {
-                                source_parameter,
-                            } => format!(" from arg{source_parameter}"),
-                            _ => String::new(),
-                        };
+                        let source = result
+                            .borrowed_string_option()
+                            .map(|(source_parameter, _)| format!(" from arg{source_parameter}"))
+                            .unwrap_or_default();
                         format!(
                             " -> {}{source}",
                             package_abi_type_name(result, &export.dependency_alias)
@@ -779,6 +777,13 @@ fn package_abi_type_name(ty: &memobits_package_abi::ValueType, namespace: &str) 
             }
         }
         ValueType::BorrowedStringOption { .. } => "(borrow string)?".into(),
+        ValueType::BorrowedStringOptionChain { depth, .. } => {
+            format!(
+                "{}(borrow string)?{}",
+                "(".repeat(*depth as usize - 1),
+                ")?".repeat(*depth as usize - 1)
+            )
+        }
         ValueType::Bool => "bool".into(),
         ValueType::Char => "char".into(),
         ValueType::I8 => "i8".into(),
@@ -1676,6 +1681,7 @@ mod tests {
             | ValueType::Record { .. }
             | ValueType::Enum { .. }
             | ValueType::BorrowedStringOption { .. }
+            | ValueType::BorrowedStringOptionChain { .. }
             | ValueType::Bool
             | ValueType::Char
             | ValueType::I8

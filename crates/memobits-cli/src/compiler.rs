@@ -178,11 +178,19 @@ pub(super) fn package_interface(
         let result = if function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit) {
             None
         } else if let Some(source_parameter) = function.signature.borrowed_result_source {
-            if !is_direct_borrowed_string_option(program, &function.signature.result) {
+            let Some(depth) = borrowed_string_option_depth(program, &function.signature.result)
+            else {
                 return Ok(None);
-            }
-            Some(memobits_package_abi::ValueType::BorrowedStringOption {
-                source_parameter: source_parameter as u32,
+            };
+            Some(if depth == 1 {
+                memobits_package_abi::ValueType::BorrowedStringOption {
+                    source_parameter: source_parameter as u32,
+                }
+            } else {
+                memobits_package_abi::ValueType::BorrowedStringOptionChain {
+                    source_parameter: source_parameter as u32,
+                    depth,
+                }
             })
         } else {
             let Some(ty) = value_type(program, &function.signature.result, 0) else {
@@ -459,24 +467,30 @@ pub(super) fn package_interface(
     .map_err(|error| CliError::export(error.to_string()))
 }
 
-fn is_direct_borrowed_string_option(program: &Program, ty: &Type) -> bool {
+fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
     let Type::Enum(id) = ty else {
-        return false;
+        return None;
     };
     let Some(definition) = program.types.get(id.0 as usize) else {
-        return false;
+        return None;
     };
     let TypeDefKind::Enum { variants } = &definition.kind else {
-        return false;
+        return None;
     };
-    matches!(
-        variants.as_slice(),
-        [some, none]
-            if some.name == "Some"
-                && none.name == "None"
-                && none.payload.is_empty()
-                && matches!(some.payload.as_slice(), [Type::Reference { access: Access::Borrow, inner }] if **inner == Type::String)
-    )
+    let [some, none] = variants.as_slice() else {
+        return None;
+    };
+    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
+        return None;
+    }
+    match some.payload.as_slice() {
+        [Type::Reference {
+            access: Access::Borrow,
+            inner,
+        }] if **inner == Type::String => Some(1),
+        [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
+        _ => None,
+    }
 }
 
 /// Export-name prefix of a test in a test artifact; the rest is the qualified
