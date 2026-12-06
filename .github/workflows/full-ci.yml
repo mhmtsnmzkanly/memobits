@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_compiler:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,9 +21,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  validate:
-    # Use draft PRs for fast iteration; ready PRs must pass the full matrix.
+  scope:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    outputs:
+      compiler: ${{ steps.scope.outputs.compiler }}
+      examples: ${{ steps.scope.outputs.examples }}
+      projects: ${{ steps.scope.outputs.projects }}
+      analysis: ${{ steps.scope.outputs.analysis }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test CI routing
+        run: python .github/scripts/test_ci_scope.py
+      - name: Classify changes and check changed Markdown
+        id: scope
+        env:
+          FORCE_COMPILER: ${{ inputs.force_compiler == true }}
+        run: python .github/scripts/ci_scope.py
+  validate:
+    needs: scope
+    # Use draft PRs for fast iteration; ready PRs must pass the full matrix.
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: ${{ matrix.os }} / ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -36,42 +64,69 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
+      - name: Require successful routing
+        if: ${{ needs.scope.result != 'success' }}
+        run: exit 1
       - uses: actions/checkout@v5
+        if: ${{ needs.scope.outputs.compiler == 'true' || needs.scope.outputs.examples == 'true' }}
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ needs.scope.outputs.compiler == 'true' || needs.scope.outputs.examples == 'true' }}
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: ${{ needs.scope.outputs.compiler == 'true' || needs.scope.outputs.examples == 'true' }}
         with:
           key: ${{ matrix.target }}-full
           cache-all-crates: true
       - name: Record toolchain
+        if: ${{ needs.scope.outputs.compiler == 'true' }}
         run: rustc --version --verbose && cargo --version
       - name: Format
+        if: ${{ needs.scope.outputs.compiler == 'true' }}
         run: cargo fmt --all -- --check
       - name: Workspace check
+        if: ${{ needs.scope.outputs.compiler == 'true' }}
         run: cargo check --locked --workspace
       - name: Clippy
+        if: ${{ needs.scope.outputs.compiler == 'true' }}
         run: cargo clippy --locked --workspace --all-targets
       - name: Workspace tests (default features)
+        if: ${{ needs.scope.outputs.compiler == 'true' }}
         run: cargo test --locked --workspace --no-fail-fast
       - name: CLI build (default features)
         id: default_build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
         run: cargo build --locked -p memobits-cli
       - name: CLI smoke tests (default features)
-        if: ${{ !cancelled() && steps.default_build.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' && steps.default_build.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/cli-smoke.sh debug default
       - name: CLI tests (no default features)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
         run: cargo test --locked -p memobits-cli --no-default-features --no-fail-fast
       - name: CLI build (no default features)
         id: light_build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
         run: cargo build --locked -p memobits-cli --no-default-features
       - name: CLI smoke tests (no default features)
-        if: ${{ !cancelled() && steps.light_build.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' && steps.light_build.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/cli-smoke.sh debug light
+      - uses: actions/setup-python@v5
+        if: ${{ needs.scope.outputs.compiler != 'true' && needs.scope.outputs.examples == 'true' }}
+        with:
+          python-version: '3.12'
+      - name: Build CLI for changed examples
+        if: ${{ needs.scope.outputs.compiler != 'true' && needs.scope.outputs.examples == 'true' }}
+        run: cargo build --locked -p memobits-cli
+      - name: Validate changed examples
+        if: ${{ needs.scope.outputs.compiler != 'true' && needs.scope.outputs.examples == 'true' }}
+        env:
+          CI_EXAMPLE_PROJECTS: ${{ needs.scope.outputs.projects }}
+          CI_ANALYSIS_EXAMPLES: ${{ needs.scope.outputs.analysis }}
+        run: python .github/scripts/example-ci.py
+      - name: Documentation-only result
+        if: ${{ needs.scope.result == 'success' && needs.scope.outputs.compiler == 'false' && needs.scope.outputs.examples == 'false' }}
+        run: echo "No compiler or example changes; Markdown checked in scope job."

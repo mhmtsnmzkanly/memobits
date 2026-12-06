@@ -27,20 +27,45 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test CI routing
+        run: python .github/scripts/test_ci_scope.py
+      - name: Classify changes and check changed Markdown
+        id: scope
+        run: python .github/scripts/ci_scope.py
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ steps.scope.outputs.compiler == 'true' || steps.scope.outputs.examples == 'true' }}
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: ${{ steps.scope.outputs.compiler == 'true' || steps.scope.outputs.examples == 'true' }}
         with:
           key: fast-linux-x64
           cache-all-crates: true
       - name: Format
+        if: ${{ steps.scope.outputs.compiler == 'true' }}
         run: cargo fmt --all -- --check
       - name: Workspace check (lightweight)
+        if: ${{ steps.scope.outputs.compiler == 'true' }}
         run: cargo check --locked --workspace --no-default-features
       - name: Clippy (libraries and binaries)
+        if: ${{ steps.scope.outputs.compiler == 'true' }}
         run: cargo clippy --locked --workspace --no-default-features --lib --bins
       - name: Quick library tests
+        if: ${{ steps.scope.outputs.compiler == 'true' }}
         run: cargo test --locked -p memobits-project -p memobits-syntax --lib
       - name: Quick CLI integration tests
+        if: ${{ steps.scope.outputs.compiler == 'true' }}
         run: cargo test --locked -p memobits-cli --no-default-features --test check_cli
+      - name: Build CLI for changed examples
+        if: ${{ steps.scope.outputs.examples == 'true' }}
+        run: cargo build --locked -p memobits-cli
+      - name: Validate changed examples
+        if: ${{ steps.scope.outputs.examples == 'true' }}
+        env:
+          CI_EXAMPLE_PROJECTS: ${{ steps.scope.outputs.projects }}
+          CI_ANALYSIS_EXAMPLES: ${{ steps.scope.outputs.analysis }}
+        run: python .github/scripts/example-ci.py
