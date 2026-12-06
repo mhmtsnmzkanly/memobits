@@ -1064,7 +1064,10 @@ impl FrameLayout {
             else {
                 continue;
             };
-            if !matches!(function.values.get(output.0 as usize), Some(Type::Enum(_))) {
+            if !matches!(
+                function.values.get(output.0 as usize),
+                Some(Type::Enum(_) | Type::Struct(_))
+            ) {
                 continue;
             }
             offset =
@@ -1865,7 +1868,55 @@ fn borrowed_string_option_path(
         path: &mut Vec<(u32, u32, u32)>,
     ) -> Result<(), String> {
         let Type::Enum(type_id) = ty else {
-            return Err("borrowed result is not an Option chain".into());
+            if let Type::Struct(type_id) = ty {
+                if !active.insert(type_id.0) {
+                    return Err("borrowed result aggregate is recursive".into());
+                }
+                let definition = types
+                    .get(type_id.0 as usize)
+                    .ok_or("borrowed result struct type is out of range")?;
+                let TypeDefKind::Struct { fields } = &definition.kind else {
+                    return Err("borrowed result struct is not a record".into());
+                };
+                let record_layout = layout
+                    .structs
+                    .get(type_id.0 as usize)
+                    .ok_or("borrowed result struct has no layout")?;
+                let mut matching = None;
+                for (index, field) in fields.iter().enumerate() {
+                    let mut candidate = Vec::new();
+                    let mut candidate_active = active.clone();
+                    let result = visit(
+                        types,
+                        layout,
+                        &field.ty,
+                        base.checked_add(
+                            *record_layout
+                                .offsets
+                                .get(index)
+                                .ok_or("borrowed result struct field has no offset")?,
+                        )
+                        .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
+                        &mut candidate_active,
+                        &mut candidate,
+                    );
+                    if result.is_ok() {
+                        if matching.is_some() {
+                            return Err(
+                                "borrowed result aggregate has more than one borrowed Option"
+                                    .into(),
+                            );
+                        }
+                        matching = Some(candidate);
+                    }
+                }
+                active.remove(&type_id.0);
+                let mut found =
+                    matching.ok_or("borrowed result aggregate has no borrowed Option")?;
+                path.append(&mut found);
+                return Ok(());
+            }
+            return Err("borrowed result is not an Option chain or record".into());
         };
         if !active.insert(type_id.0) {
             return Err("borrowed result Option chain is recursive".into());
@@ -4268,6 +4319,7 @@ fn reference_primitive(function: &Function, operand: &Operand) -> Result<Primiti
     match value_type(function, operand)? {
         Type::Reference { inner, .. } => match *inner {
             Type::Primitive(kind) if kind != Primitive::Unit => Ok(kind),
+            Type::Reference { .. } => Ok(Primitive::U32),
             _ => Err("unsupported reference pointee".into()),
         },
         _ => Err("expected primitive reference".into()),

@@ -42,6 +42,88 @@ fn nested_borrowed_string_option_results_keep_the_source_alive() {
 }
 
 #[test]
+fn borrowed_string_option_results_inside_records_keep_the_source_alive() {
+    let f = Fixture::new("memobits-cli-borrowed-result-record");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-result-record'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+        type ViewResult { view: (borrow string)? }
+        fn make(text: borrow string) -> ViewResult from text {
+            ViewResult { view: text.view(0, 2) }
+        }
+        fn main() -> i32 {
+            var text := "hello";
+            let result := make(text.borrow());
+            let answer := match result.view {
+                Some(view) => if view.starts_with("he") { 42 } else { 1 },
+                None => 0,
+            };
+            text.push_str("!");
+            answer
+        }
+        "#,
+    );
+
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = f.run(&["build", "--output", "record.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "record.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+
+    f.write(
+        "src/main.mb",
+        r#"
+        type ViewResult { view: (borrow string)? }
+        fn make(text: borrow string) -> ViewResult from text {
+            ViewResult { view: text.view(0, 2) }
+        }
+        fn main() -> i32 {
+            var text := "hello";
+            let result := make(text.borrow());
+            text.push_str("!");
+            match result.view {
+                Some(view) => view.len() as i32,
+                None => 0,
+            }
+        }
+        "#,
+    );
+    let rejected = f.run(&["check"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("while it is borrowed"),
+        "{rejected:?}"
+    );
+
+    f.write(
+        "src/main.mb",
+        r#"
+        type ViewResult { view: (borrow string)? }
+        fn make(text: borrow string) -> ViewResult {
+            ViewResult { view: text.view(0, 2) }
+        }
+        fn main() -> i32 { 0 }
+        "#,
+    );
+    let missing_source = f.run(&["check"]);
+    assert!(!missing_source.status.success(), "{missing_source:?}");
+    assert!(
+        String::from_utf8_lossy(&missing_source.stderr).contains(
+            "borrowed String aggregate results require an explicit `from parameter` source"
+        ),
+        "{missing_source:?}"
+    );
+}
+
+#[test]
 fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     let f = Fixture::new("memobits-cli");
     f.write(

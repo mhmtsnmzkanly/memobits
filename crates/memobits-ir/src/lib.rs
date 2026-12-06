@@ -860,7 +860,7 @@ impl Program {
                             && parameter.ty == Type::String
                     });
                 if !source_is_borrowed_string
-                    || !self.is_borrow_string_option(&function.signature.result)
+                    || self.borrowed_string_option_count(&function.signature.result) != 1
                 {
                     push(
                         &mut errors,
@@ -896,6 +896,8 @@ impl Program {
                 if self.contains_borrow_option(ty)
                     && !self.is_borrow_option(ty)
                     && !borrowed_string_option
+                    && (self.borrowed_string_option_count(ty) != 1
+                        || matches!(ty, Type::Reference { .. }))
                 {
                     push(
                         &mut errors,
@@ -1113,24 +1115,77 @@ impl Program {
             .is_some_and(|payload| self.is_borrow_string_option(payload))
     }
 
+    fn borrowed_string_option_count(&self, ty: &Type) -> usize {
+        self.borrowed_string_option_count_inner(ty, &mut HashSet::new())
+    }
+
+    fn borrowed_string_option_count_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> usize {
+        if self.is_borrow_string_option(ty) {
+            return 1;
+        }
+        match ty {
+            Type::Struct(id) => {
+                if !active.insert(*id) {
+                    return 0;
+                }
+                let count = self.types.get(id.0 as usize).map_or(0, |definition| {
+                    let payloads = match &definition.kind {
+                        TypeDefKind::Struct { fields } => {
+                            fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
+                        }
+                        TypeDefKind::Enum { .. } => Vec::new(),
+                    };
+                    payloads
+                        .into_iter()
+                        .map(|payload| self.borrowed_string_option_count_inner(payload, active))
+                        .fold(0usize, usize::saturating_add)
+                });
+                active.remove(id);
+                count
+            }
+            _ => 0,
+        }
+    }
+
     fn contains_borrow_option(&self, ty: &Type) -> bool {
+        self.contains_borrow_option_inner(ty, &mut HashSet::new())
+    }
+
+    fn contains_borrow_option_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> bool {
         match ty {
             Type::Array { element, .. } | Type::Reference { inner: element, .. } => {
-                self.contains_borrow_option(element)
+                self.contains_borrow_option_inner(element, active)
             }
             Type::Function(signature) => self.signature_contains_borrow_option(signature),
-            Type::Enum(id) => self.types.get(id.0 as usize).is_some_and(|definition| {
-                definition.borrow_option_referent().is_some()
-                    || definition
-                        .option_payload()
-                        .is_some_and(|payload| self.contains_borrow_option(payload))
-            }),
+            Type::Struct(id) | Type::Enum(id) => {
+                if !active.insert(*id) {
+                    return false;
+                }
+                let contains = self.types.get(id.0 as usize).is_some_and(|definition| {
+                    match &definition.kind {
+                        TypeDefKind::Struct { fields } => fields
+                            .iter()
+                            .any(|field| self.contains_borrow_option_inner(&field.ty, active)),
+                        TypeDefKind::Enum { variants } => {
+                            definition.borrow_option_referent().is_some()
+                                || variants.iter().any(|variant| {
+                                    variant.payload.iter().any(|payload| {
+                                        self.contains_borrow_option_inner(payload, active)
+                                    })
+                                })
+                        }
+                    }
+                });
+                active.remove(id);
+                contains
+            }
             _ => false,
         }
     }
 
     fn signature_contains_borrow_option(&self, signature: &Signature) -> bool {
-        let borrowed_result = self.is_borrow_string_option(&signature.result);
+        let borrowed_result = self.borrowed_string_option_count(&signature.result) == 1
+            && self.contains_borrow_option(&signature.result);
         let source_is_valid = signature
             .borrowed_result_source
             .and_then(|source| signature.parameters.get(source))
@@ -1148,7 +1203,8 @@ impl Program {
     }
 
     fn valid_field_type(&self, ty: &Type) -> bool {
-        field_type_is_valid(ty, self.types.len()) && !self.contains_borrow_option(ty)
+        field_type_is_valid(ty, self.types.len())
+            && (!self.contains_borrow_option(ty) || self.borrowed_string_option_count(ty) == 1)
     }
 
     fn has_error_ancestor(&self, actual: &Type, expected: &Type) -> bool {
@@ -1297,7 +1353,7 @@ impl Program {
                             self.valid_field_type(inner)
                         } else if let Some(payload) = definition.option_payload() {
                             if self.contains_borrow_option(payload) {
-                                self.is_borrow_string_option(payload)
+                                self.borrowed_string_option_count(payload) == 1
                             } else {
                                 variants.iter().all(|variant| {
                                     variant.payload.iter().all(|ty| self.valid_field_type(ty))
@@ -1513,7 +1569,7 @@ fn validate_type_shape(
                     format!("{context} reference cannot use Owned access"),
                 );
             }
-            if !matches!(
+            if !(matches!(
                 inner.as_ref(),
                 Type::Primitive(_)
                     | Type::Function(_)
@@ -1523,7 +1579,13 @@ fn validate_type_shape(
                     | Type::Array { .. }
                     | Type::Struct(_)
                     | Type::Enum(_)
-            ) {
+            ) || matches!(
+                inner.as_ref(),
+                Type::Reference {
+                    access: Access::Borrow,
+                    inner,
+                } if **inner == Type::String
+            )) {
                 push(
                     errors,
                     id,
@@ -4277,6 +4339,54 @@ fn validate_operand_escapes(
     }
 
     let heap_locals = &heap_strings[id.0 as usize].locals;
+    let borrowed_payload_load = |operand: &Operand| {
+        let Source::Value(loaded) = operand.source else {
+            return false;
+        };
+        let load_reference = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find(|instruction| instruction.output == Some(loaded))
+            .and_then(|instruction| match &instruction.kind {
+                InstructionKind::Load { reference } => Some(reference),
+                _ => None,
+            });
+        let Some(Source::Value(address)) = load_reference.map(|reference| reference.source) else {
+            return false;
+        };
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find(|instruction| instruction.output == Some(address))
+            .is_some_and(|instruction| {
+                let InstructionKind::VariantAddr { base, variant, .. } = &instruction.kind else {
+                    return false;
+                };
+                let base_ty = match base.source {
+                    Source::Value(value) => function.values.get(value.0 as usize),
+                    Source::Local(local) => {
+                        function.locals.get(local.0 as usize).map(|local| &local.ty)
+                    }
+                    Source::Function(_) => None,
+                };
+                let enum_id = match base_ty {
+                    Some(Type::Reference { inner, .. }) => match inner.as_ref() {
+                        Type::Enum(id) => *id,
+                        _ => return false,
+                    },
+                    Some(Type::Enum(id)) => *id,
+                    _ => return false,
+                };
+                program
+                    .types
+                    .get(enum_id.0 as usize)
+                    .is_some_and(|definition| {
+                        definition.borrow_option_referent().is_some() && *variant == 0
+                    })
+            })
+    };
     let mut report = |block: BlockId, operand: &Operand, escape: bool, captures: bool| {
         if matches!(operand.source, Source::Local(local) if heap_locals.contains(&local))
             && (escape || captures || !matches!(operand.mode, UseMode::Read | UseMode::Borrow))
@@ -4296,7 +4406,10 @@ fn validate_operand_escapes(
                 },
             );
         }
-        if operand_is_read_only(operand, &read_only) && (escape || operand.mode != UseMode::Read) {
+        if operand_is_read_only(operand, &read_only)
+            && (escape || operand.mode != UseMode::Read)
+            && !borrowed_payload_load(operand)
+        {
             push(
                 errors,
                 id,
@@ -4868,7 +4981,7 @@ fn validate_operand_escapes(
                         })
                         .is_none()
                     {
-                        report(block_id, value, true, false);
+                        report(block_id, value, !borrowed_payload_load(value), false);
                     }
                 }
                 InstructionKind::InitConcatString { strings, .. }

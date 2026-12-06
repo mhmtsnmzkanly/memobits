@@ -598,6 +598,19 @@ pub(super) fn supported_type(ty: &Type) -> bool {
             inner,
         } if matches!(inner.as_ref(), Type::List(_) | Type::Box(_)) => supported_type(inner),
         Type::Reference {
+            access: memobits_ir::Access::Borrow,
+            inner,
+        } if matches!(
+            inner.as_ref(),
+            Type::Reference {
+                access: memobits_ir::Access::Borrow,
+                inner,
+            } if **inner == Type::String
+        ) =>
+        {
+            true
+        }
+        Type::Reference {
             access: memobits_ir::Access::Borrow | memobits_ir::Access::Share,
             inner,
         } => match inner.as_ref() {

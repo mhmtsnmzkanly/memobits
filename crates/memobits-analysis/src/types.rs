@@ -1993,7 +1993,7 @@ impl Checker {
 
         let result_valid = result
             .map(|result| self.type_path(result))
-            .is_some_and(|result| self.is_borrow_string_option(&result));
+            .is_some_and(|result| self.table.borrowed_string_option_count(&result) == 1);
         if !result_valid {
             self.error(
                 17,
@@ -9327,14 +9327,15 @@ fn check_standalone_once(
                     );
                 } else if let Some(result) = result.as_ref() {
                     let result_ty = c.type_path(result);
-                    if c.table.is_borrow_option(&result_ty) {
+                    let borrowed_view_count = c.table.borrowed_string_option_count(&result_ty);
+                    if c.table.is_borrow_option(&result_ty) || borrowed_view_count > 0 {
                         if c.is_borrow_string_option(&result_ty) {
                             c.error(
                                 17,
                                 item.span,
                                 "borrowed String results require an explicit `from parameter` source",
                             );
-                        } else {
+                        } else if c.table.is_borrow_option(&result_ty) {
                             let span = result
                                 .arguments
                                 .iter()
@@ -9349,6 +9350,12 @@ fn check_standalone_once(
                                 17,
                                 span,
                                 "borrowed type results require embedded-loan tracking",
+                            );
+                        } else {
+                            c.error(
+                                17,
+                                item.span,
+                                "borrowed String aggregate results require an explicit `from parameter` source",
                             );
                         }
                     }
@@ -9841,14 +9848,15 @@ fn check_resolved_mode_once(
                         );
                     } else if let Some(result) = result.as_ref() {
                         let result_ty = c.type_path(result);
-                        if c.table.is_borrow_option(&result_ty) {
+                        let borrowed_view_count = c.table.borrowed_string_option_count(&result_ty);
+                        if c.table.is_borrow_option(&result_ty) || borrowed_view_count > 0 {
                             if c.is_borrow_string_option(&result_ty) {
                                 c.error(
                                     17,
                                     item.span,
                                     "borrowed String results require an explicit `from parameter` source",
                                 );
-                            } else {
+                            } else if c.table.is_borrow_option(&result_ty) {
                                 let span = result
                                     .arguments
                                     .iter()
@@ -9863,6 +9871,12 @@ fn check_resolved_mode_once(
                                     17,
                                     span,
                                     "borrowed type results require embedded-loan tracking",
+                                );
+                            } else {
+                                c.error(
+                                    17,
+                                    item.span,
+                                    "borrowed String aggregate results require an explicit `from parameter` source",
                                 );
                             }
                         }

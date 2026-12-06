@@ -621,23 +621,61 @@ fn is_reference(ty: &Type) -> bool {
 }
 
 fn is_borrow_option(program: &Program, ty: &Type) -> bool {
-    let Type::Enum(id) = ty else { return false };
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        return false;
-    };
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return false;
-    };
-    matches!(
-        variants.as_slice(),
-        [some, none]
-            if definition.path.name.starts_with("(borrow ")
-                && definition.path.name.ends_with(")?")
-                && some.name == "Some"
-                && matches!(some.payload.as_slice(), [Type::Reference { access: Access::Borrow, inner }] if **inner == Type::String)
-                && none.name == "None"
-                && none.payload.is_empty()
-    )
+    fn count(program: &Program, ty: &Type, active: &mut BTreeSet<u32>) -> usize {
+        match ty {
+            Type::Struct(id) => {
+                if !active.insert(id.0) {
+                    return 0;
+                }
+                let result = program
+                    .types
+                    .get(id.0 as usize)
+                    .and_then(|definition| match &definition.kind {
+                        TypeDefKind::Struct { fields } => Some(
+                            fields
+                                .iter()
+                                .map(|field| count(program, &field.ty, active))
+                                .sum(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                active.remove(&id.0);
+                result
+            }
+            Type::Enum(id) => {
+                if !active.insert(id.0) {
+                    return 0;
+                }
+                let result = program
+                    .types
+                    .get(id.0 as usize)
+                    .and_then(|definition| match &definition.kind {
+                        TypeDefKind::Enum { variants }
+                            if definition.path.name.ends_with(")?")
+                                && matches!(variants.as_slice(), [some, none]
+                                    if some.name == "Some" && none.name == "None" && none.payload.is_empty()) =>
+                        {
+                            Some(variants[0].payload.first().map_or(0, |payload| match payload {
+                                Type::Reference {
+                                    access: Access::Borrow,
+                                    inner,
+                                } if **inner == Type::String => 1,
+                                other => count(program, other, active),
+                            }))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                active.remove(&id.0);
+                result
+            }
+            Type::Array { element, .. } => count(program, element, active),
+            _ => 0,
+        }
+    }
+
+    count(program, ty, &mut BTreeSet::new()) == 1
 }
 
 /// A function value may be a closure that holds loans on its captures. Its
@@ -1236,14 +1274,22 @@ fn transfer_provenance(
             }
             held
         }
-        // A local borrow Option is the only validated enum with a reference
-        // payload. Its Some variant transports one handle; None carries none.
-        InstructionKind::EnumNew { payload, .. } => payload
-            .first()
-            .filter(|operand| type_at(function, operand.source).is_some_and(is_reference))
-            .map_or_else(Provenance::default, |operand| {
-                operand_provenance(function, state, operand)
-            }),
+        // Borrowed Option payloads carry the source loan through nested
+        // Option chains and records that contain one such payload.
+        InstructionKind::EnumNew { payload, .. } => {
+            let mut held = Provenance::default();
+            for operand in payload {
+                if type_at(function, operand.source)
+                    .is_some_and(|ty| is_reference(ty) || is_borrow_option(program, ty))
+                {
+                    let provenance = operand_provenance(function, state, operand);
+                    held.roots.extend(provenance.roots);
+                    held.loans.extend(provenance.loans);
+                    held.own.extend(provenance.own);
+                }
+            }
+            held
+        }
         InstructionKind::VariantExtract { base, .. }
             if is_reference(&function.values[output.0 as usize]) =>
         {

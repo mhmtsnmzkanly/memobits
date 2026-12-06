@@ -766,6 +766,43 @@ impl TypeTable {
         }
     }
 
+    pub(super) fn borrowed_string_option_count(&self, ty: &Ty) -> usize {
+        self.borrowed_string_option_count_inner(ty, &mut HashSet::new())
+    }
+
+    fn borrowed_string_option_count_inner(&self, ty: &Ty, active: &mut HashSet<u32>) -> usize {
+        if self.borrowed_string_option_depth(ty).is_some() {
+            return 1;
+        }
+        match ty {
+            Ty::Struct(id, _) => {
+                if !active.insert(*id) {
+                    return 0;
+                }
+                let info = if (*id as usize) < self.types.len() {
+                    self.types.get(*id as usize).cloned()
+                } else {
+                    self.instances
+                        .borrow()
+                        .get((*id as usize).saturating_sub(self.types.len()))
+                        .map(|(_, _, info)| info.clone())
+                };
+                let count = info.map_or(0, |info| {
+                    let mut count = 0usize;
+                    for field in &info.fields {
+                        count = count.saturating_add(
+                            self.borrowed_string_option_count_inner(&field.ty, active),
+                        );
+                    }
+                    count
+                });
+                active.remove(id);
+                count
+            }
+            _ => 0,
+        }
+    }
+
     pub(super) fn resolve_local(&self, module: &str, ty: &Type) -> Result<Ty, TypeFailure> {
         if let (
             Some(template),

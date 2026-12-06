@@ -272,8 +272,10 @@ shape, including nested Option chains, with versioned source and depth metadata
 and rehome the descriptor into the caller's original String before cleaning
 callee temporaries; see the
 [binary package example](../../examples/apps/binary-package/README.md).
-Borrowed results nested in other aggregates and untyped raw Wasm borrowed-result
-conventions remain unsupported.
+One borrowed Option can be nested through user-defined record fields in source
+and core Wasm. WIT Component and binary package ABI adapters still support only
+top-level borrowed Option results. Arrays, custom enum branches, and untyped raw
+Wasm borrowed-result conventions remain unsupported.
 
 [Runnable text guide](../../examples/guide/src/text.mb) ·
 [Core-only example](../../examples/topics/core-only/README.md)

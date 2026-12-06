@@ -4999,6 +4999,12 @@ impl<'a> Builder<'a> {
                 let value = if ty.is_scalar() {
                     let loaded = self.load_element(reference, span)?;
                     self.owned(loaded)?
+                } else if matches!(ty, Type::Reference { .. }) {
+                    // A borrowed reference payload is stored as a pointer in
+                    // the matched aggregate. Load that pointer from the
+                    // payload cell instead of binding a reference to the
+                    // pointer cell itself.
+                    consume(self.load_element(reference, span)?)
                 } else if matches!(reference.source, Source::Local(_)) {
                     // The matched place itself (a whole-value binding): lend
                     // it again so later arms can still test it.

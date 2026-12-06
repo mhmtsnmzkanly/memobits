@@ -633,6 +633,12 @@ fn nested_returned_view(text: borrow string, include: bool, end: u32) -> (
     if include { Some(text.view(0, end)) } else { None }
 }
 
+type ViewRecord { view: (borrow string)? }
+
+fn record_returned_view(text: borrow string) -> ViewRecord from text {
+    ViewRecord { view: text.view(0, 2) }
+}
+
 // A returned view is tied to a named borrowed input. The caller-owned frame
 // keeps its descriptor alive after the callee returns. Function values and
 // if/match result joins preserve the same source loan. A library Component
@@ -640,8 +646,9 @@ fn nested_returned_view(text: borrow string, include: bool, end: u32) -> (
 // Option chains also cross source, core Wasm and Component calls; see
 // examples/topics/component for its manifest and host-boundary example.
 // The same result crosses binary package calls when its source is explicit;
-// see examples/apps/binary-package for the two-package setup. Borrowed results
-// nested in structs, arrays or user-defined records remain unsupported.
+// see examples/apps/binary-package for the two-package setup. A single
+// borrowed Option can also be returned inside a record through source and core
+// Wasm; WIT Components and package metadata still require top-level results.
 test fn returned_string_views() {
     let text := "héo";
     let get := returned_view;
@@ -657,6 +664,15 @@ test fn returned_string_views() {
         Some(part) => assert(part.len() == 3),
         None => assert(false),
     }
+}
+
+test fn returned_string_view_in_record() {
+    let text := "hello";
+    let result := record_returned_view(text.borrow());
+    assert(match result.view {
+        Some(part) => part.starts_with("he"),
+        None => false,
+    });
 }
 
 test fn nested_returned_string_views() {
