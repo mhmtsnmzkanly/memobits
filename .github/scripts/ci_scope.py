@@ -70,7 +70,7 @@ def classify(paths, manifests, has_dependencies=False):
                 # Removed or moved project: check the surviving corpus.
                 all_examples = True
         elif p.suffix.lower() == ".md" and (
-            name in {"README.md", "AGENTS.md", ".github/README.md"}
+            name in {"README.md", "AGENTS.md", ".github/README.md", ".github/CI.md"}
             or name.startswith("docs/")
             or (len(p.parts) == 3 and p.parts[0] == "crates" and p.name == "README.md")
         ):

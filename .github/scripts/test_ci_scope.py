@@ -9,8 +9,8 @@ class ScopeTests(unittest.TestCase):
 
     def test_docs_only(self):
         self.assertEqual(
-            classify(["docs/language/decisions.md", "README.md"], self.projects),
-            (False, [], False, ["README.md", "docs/language/decisions.md"]),
+            classify(["docs/language/decisions.md", "README.md", ".github/README.md", ".github/CI.md"], self.projects),
+            (False, [], False, [".github/CI.md", ".github/README.md", "README.md", "docs/language/decisions.md"]),
         )
 
     def test_example_source_and_readme(self):
