@@ -1998,7 +1998,7 @@ impl Checker {
             self.error(
                 17,
                 span,
-                "a borrowed String result source requires an Option chain ending in `(borrow string)?`",
+                "a borrowed String result source requires exactly one Option chain ending in `(borrow string)?`",
             );
         }
     }

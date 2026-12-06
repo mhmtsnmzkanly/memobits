@@ -1493,6 +1493,7 @@ fn component_array_supported(program: &Program, ty: &Type) -> bool {
             Type::String => true,
             Type::List(_) => component_list_supported(element),
             Type::Struct(_) => component_record_supported(program, element),
+            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => *len == 1,
             Type::Enum(_) => component_array_enum_supported(program, element),
             Type::Array { .. } => component_array_supported(program, element),
             _ => false,
@@ -1869,6 +1870,37 @@ fn borrowed_string_option_path(
         path: &mut Vec<(u32, u32, u32)>,
     ) -> Result<(), String> {
         let Type::Enum(type_id) = ty else {
+            if let Type::Array { element, len } = ty {
+                if *len == 0 {
+                    return Err("borrowed result array must be non-empty".into());
+                }
+                let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
+                let mut matching = None;
+                for index in 0..*len {
+                    let offset = index.checked_mul(stride).ok_or(STRUCT_LAYOUT_OVERFLOW)?;
+                    let mut candidate = Vec::new();
+                    let result = visit(
+                        types,
+                        layout,
+                        element,
+                        base.checked_add(offset).ok_or(STRUCT_LAYOUT_OVERFLOW)?,
+                        active,
+                        &mut candidate,
+                    );
+                    if result.is_ok() {
+                        if matching.is_some() {
+                            return Err(
+                                "borrowed result aggregate has more than one borrowed Option"
+                                    .into(),
+                            );
+                        }
+                        matching = Some(candidate);
+                    }
+                }
+                let mut found = matching.ok_or("borrowed result array has no borrowed Option")?;
+                path.append(&mut found);
+                return Ok(());
+            }
             if let Type::Struct(type_id) = ty {
                 if !active.insert(type_id.0) {
                     return Err("borrowed result aggregate is recursive".into());

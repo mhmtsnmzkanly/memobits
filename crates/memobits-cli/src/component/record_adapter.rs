@@ -102,6 +102,18 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new(), None)
                 }
+                Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => {
+                    let depth = borrowed_string_option_depth(program, element).unwrap();
+                    (
+                        depth * 4 + 4,
+                        4,
+                        depth * 4 + 8,
+                        4,
+                        depth + 2,
+                        Vec::new(),
+                        None,
+                    )
+                }
                 Type::Enum(id) if allow_unit_enums && is_error_enum(program, *id) => {
                     let (size, align, canonical_size, canonical_align) =
                         error_enum_layout(program, *id)?;
@@ -191,7 +203,7 @@ fn record_inner(
                         .ok_or("fixed array flattening exceeds the canonical ABI limit")?,
                     children: children.clone(),
                     enum_layout: enum_layout.clone(),
-                    borrowed_option_depth: None,
+                    borrowed_option_depth: borrowed_string_option_depth(program, element),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

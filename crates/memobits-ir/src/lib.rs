@@ -1143,6 +1143,9 @@ impl Program {
                 active.remove(id);
                 count
             }
+            Type::Array { element, len } => self
+                .borrowed_string_option_count_inner(element, active)
+                .saturating_mul(*len as usize),
             _ => 0,
         }
     }

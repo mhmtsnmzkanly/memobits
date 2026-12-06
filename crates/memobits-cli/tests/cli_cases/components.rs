@@ -1732,6 +1732,72 @@ fn library_component_copies_borrowed_string_fields_in_record_results() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn library_component_copies_borrowed_string_in_single_element_array_result() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli-borrowed-wit-array");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-wit-array'\n[export]\nview='text::view'\n",
+    );
+    f.write(
+        "src/text.mb",
+        r#"
+        pub fn view(text: borrow string, end: u32) -> array<(borrow string)?, 1> from text {
+            [text.view(0, end)]
+        }
+        "#,
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "view.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("view.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let view = instance.get_func(&mut store, "view").unwrap();
+    for (end, expected) in [(2, "he"), (0, "")] {
+        let mut output = [Val::Bool(false)];
+        view.call(
+            &mut store,
+            &[Val::String("hello".into()), Val::U32(end)],
+            &mut output,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                &output[0],
+                Val::Tuple(values)
+                    if matches!(values.as_slice(), [Val::Option(Some(value))]
+                        if matches!(value.as_ref(), Val::String(text) if text == expected))
+            ),
+            "{output:?}"
+        );
+        view.post_return(&mut store).unwrap();
+    }
+
+    f.write(
+        "src/text.mb",
+        r#"
+        pub fn view(text: borrow string, end: u32) -> array<(borrow string)?, 2> from text {
+            [text.view(0, end), text.view(end, text.len())]
+        }
+        "#,
+    );
+    let unsupported = f.run(&["build", "--lib", "--component", "--output", "many.wasm"]);
+    assert!(!unsupported.status.success(), "{unsupported:?}");
+    assert!(
+        String::from_utf8_lossy(&unsupported.stderr).contains("exactly one Option chain"),
+        "{unsupported:?}"
+    );
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_round_trips_public_string_records_with_cleanup() {
     use wasmtime::component::Val;
 

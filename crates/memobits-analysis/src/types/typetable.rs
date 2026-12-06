@@ -775,6 +775,9 @@ impl TypeTable {
             return 1;
         }
         match ty {
+            Ty::Array(element, len) => self
+                .borrowed_string_option_count_inner(element, active)
+                .saturating_mul(*len as usize),
             Ty::Struct(id, _) => {
                 if !active.insert(*id) {
                     return 0;
@@ -852,7 +855,7 @@ impl TypeTable {
         span: Span,
     ) -> Result<(), TypeFailure> {
         if self.is_borrow_option(ty)
-            && !(template.id == TemplateId::Option
+            && !(matches!(template.id, TemplateId::Option | TemplateId::Array)
                 && self.borrowed_string_option_depth(ty).is_some())
         {
             return Err(super::templates::unsupported_reference_argument(

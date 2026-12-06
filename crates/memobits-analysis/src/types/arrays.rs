@@ -33,7 +33,9 @@ impl Checker {
     /// Executable arrays hold non-Unit primitive, struct/tuple, enum or nested
     /// array elements. String-owning aggregates remain subject to backend gates.
     pub(super) fn check_element_support(&mut self, element: &Ty, span: Span) {
-        if self.table.is_borrow_option(element) {
+        if self.table.is_borrow_option(element)
+            && self.table.borrowed_string_option_depth(element).is_none()
+        {
             self.error(17, span, "(borrow T)? cannot be stored in an array");
         } else if self.lowering
             && !matches!(

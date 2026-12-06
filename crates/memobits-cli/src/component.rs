@@ -522,7 +522,10 @@ pub fn encode(
         }
         if has_record {
             let borrowed_record_result = function.signature.borrowed_result_source.is_some()
-                && matches!(function.signature.result.as_ref(), Type::Struct(_));
+                && matches!(
+                    function.signature.result.as_ref(),
+                    Type::Struct(_) | Type::Array { .. }
+                );
             if has_list || (has_string && !borrowed_record_result) {
                 return Err(at(
                     "Component records cannot yet be combined with String or List values".into(),
