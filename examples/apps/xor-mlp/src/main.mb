@@ -1,0 +1,77 @@
+use prng;
+use self::prng::make_prng;
+use vec;
+use self::vec::{Vec2, Vec3, vec2_splat, vec3_splat};
+
+use self::mlp::{
+    Mlp,
+    count_xor_correct,
+    dsigmoid,
+    init_mlp,
+    predict,
+    sigmoid,
+    train_xor,
+};
+
+fn main() -> i32 ! Error {
+    var rng := make_prng(42);
+    var net: Mlp = init_mlp(rng.share());
+    train_xor(net.share(), 4000, 0.8);
+    let correct := count_xor_correct(net.borrow());
+    if correct == 4 {
+        Ok(correct)
+    } else {
+        Err(Error { code: 1 })
+    }
+}
+
+test fn prng_produces_deterministic_unit_floats() {
+    var a := make_prng(12345);
+    var b := make_prng(12345);
+    loop _ in 0..16 {
+        let ua := a.next_u32();
+        let ub := b.next_u32();
+        assert(ua == ub);
+    }
+    var zero_seeded := make_prng(0);
+    let u := zero_seeded.next_f64();
+    assert(u >= 0.0 && u < 1.0);
+}
+
+test fn vec_operators_and_helpers() {
+    let a := Vec2 { x: 2.0, y: 3.0 };
+    let b := vec2_splat(4.0);
+    let c := (a + b.dup()) * Vec2 { x: 0.5, y: 2.0 } - b;
+    assert(c.x == -1.0);
+    assert(c.y == 10.0);
+    let d := c.dup();
+    assert(d.sum() == 9.0);
+
+    let v := Vec3 { x: 1.0, y: 2.0, z: 3.0 };
+    let s := vec3_splat(2.0);
+    let prod := v * s;
+    assert(prod.sum() == 12.0);
+}
+
+test fn sigmoid_and_derivative_values() {
+    assert(sigmoid(0.0) == 0.5);
+    assert(dsigmoid(0.5) == 0.25);
+    assert(sigmoid(10.0) > 0.9999);
+    assert(sigmoid(-10.0) < 0.0001);
+}
+
+test fn xor_mlp_converges_on_all_four_cases() {
+    var rng := make_prng(42);
+    var net := init_mlp(rng.share());
+    train_xor(net.share(), 4000, 0.8);
+
+    assert(count_xor_correct(net.borrow()) == 4);
+    let x00 := Vec2 { x: 0.0, y: 0.0 };
+    let x01 := Vec2 { x: 0.0, y: 1.0 };
+    let x10 := Vec2 { x: 1.0, y: 0.0 };
+    let x11 := Vec2 { x: 1.0, y: 1.0 };
+    assert(predict(net.borrow(), x00.borrow()) < 0.15);
+    assert(predict(net.borrow(), x01.borrow()) > 0.85);
+    assert(predict(net.borrow(), x10.borrow()) > 0.85);
+    assert(predict(net.borrow(), x11.borrow()) < 0.15);
+}

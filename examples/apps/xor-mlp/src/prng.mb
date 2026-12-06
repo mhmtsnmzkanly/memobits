@@ -1,0 +1,30 @@
+// Deterministic 32-bit Xorshift PRNG for weight initialization.
+
+pub type Xorshift32 {
+    pub state: u32,
+} extend {
+    pub fn next_u32(share self) -> u32 {
+        var x := self.state;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 17);
+        x = x ^ (x << 5);
+        self.state = x;
+        x
+    }
+
+    // Returns a float uniformly distributed in [0.0, 1.0).
+    pub fn next_f64(share self) -> f64 {
+        let bits := self.next_u32();
+        (bits as f64) / 4294967296.0
+    }
+
+    // Returns a float uniformly distributed in [-scale, scale).
+    pub fn next_signed(share self, scale: f64) -> f64 {
+        (self.next_f64() * 2.0 - 1.0) * scale
+    }
+}
+
+pub fn make_prng(seed: u32) -> Xorshift32 {
+    let safe_seed: u32 = if seed == 0 { 0x9E37_79B9 } else { seed };
+    Xorshift32 { state: safe_seed }
+}

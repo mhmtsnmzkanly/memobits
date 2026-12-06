@@ -1,0 +1,167 @@
+// 2 -> 3 -> 1 multilayer perceptron trained on XOR with backpropagation.
+
+use prng;
+use self::prng::Xorshift32;
+use vec;
+use self::vec::{Vec2, Vec3, vec2_splat, vec3_splat};
+
+const LN2: f64 = 0.6931471805599453;
+
+// Computes exp(x) using range reduction x = k * ln(2) + r and a 12-term Taylor series.
+pub fn exp_f64(x: f64) -> f64 {
+    if x > 709.0 {
+        return 1e308;
+    }
+    if x < -745.0 {
+        return 0.0;
+    }
+
+    let scaled := x / LN2;
+    let k := if scaled >= 0.0 {
+        (scaled + 0.5) as i32
+    } else {
+        (scaled - 0.5) as i32
+    };
+    let r := x - (k as f64) * LN2;
+
+    var term := 1.0;
+    var sum := 1.0;
+    loop n in 1..=12 {
+        term = term * r / (n as f64);
+        sum += term;
+    }
+
+    var pow2 := 1.0;
+    if k > 0 {
+        loop _ in 0..k {
+            pow2 *= 2.0;
+        }
+    } else if k < 0 {
+        let neg_k := -k;
+        loop _ in 0..neg_k {
+            pow2 *= 0.5;
+        }
+    }
+    sum * pow2
+}
+
+pub fn sigmoid(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + exp_f64(-x))
+    } else {
+        let e := exp_f64(x);
+        e / (1.0 + e)
+    }
+}
+
+// Derivative of sigmoid expressed in terms of its output y = sigmoid(x).
+pub fn dsigmoid(y: f64) -> f64 {
+    y * (1.0 - y)
+}
+
+fn map_vec3(v: Vec3, act: borrow fn(f64) -> f64) -> Vec3 {
+    Vec3 {
+        x: act(v.x),
+        y: act(v.y),
+        z: act(v.z),
+    }
+}
+
+pub type Mlp {
+    pub h0_w: Vec2,
+    pub h1_w: Vec2,
+    pub h2_w: Vec2,
+    pub h_bias: Vec3,
+    pub out_w: Vec3,
+    pub out_bias: f64,
+}
+
+pub fn init_mlp(rng: share Xorshift32) -> Mlp {
+    let scale := 1.5;
+    Mlp {
+        h0_w: Vec2 { x: rng.next_signed(scale), y: rng.next_signed(scale) },
+        h1_w: Vec2 { x: rng.next_signed(scale), y: rng.next_signed(scale) },
+        h2_w: Vec2 { x: rng.next_signed(scale), y: rng.next_signed(scale) },
+        h_bias: Vec3 {
+            x: rng.next_signed(scale),
+            y: rng.next_signed(scale),
+            z: rng.next_signed(scale),
+        },
+        out_w: Vec3 {
+            x: rng.next_signed(scale),
+            y: rng.next_signed(scale),
+            z: rng.next_signed(scale),
+        },
+        out_bias: rng.next_signed(scale),
+    }
+}
+
+fn dot2(a: Vec2, b: Vec2) -> f64 {
+    let prod := a * b;
+    prod.sum()
+}
+
+fn dot3(a: Vec3, b: Vec3) -> f64 {
+    let prod := a * b;
+    prod.sum()
+}
+
+fn forward_hidden(mlp: borrow Mlp, input: borrow Vec2) -> Vec3 {
+    let z0 := dot2(mlp.h0_w.dup(), input.dup()) + mlp.h_bias.x;
+    let z1 := dot2(mlp.h1_w.dup(), input.dup()) + mlp.h_bias.y;
+    let z2 := dot2(mlp.h2_w.dup(), input.dup()) + mlp.h_bias.z;
+    map_vec3(Vec3 { x: z0, y: z1, z: z2 }, sigmoid)
+}
+
+pub fn predict(mlp: borrow Mlp, input: borrow Vec2) -> f64 {
+    let hidden := forward_hidden(mlp, input);
+    let out_z := dot3(mlp.out_w.dup(), hidden) + mlp.out_bias;
+    sigmoid(out_z)
+}
+
+fn train_sample(mlp: share Mlp, input: borrow Vec2, target: f64, lr: f64) {
+    let hidden := forward_hidden(mlp.borrow(), input);
+    let out_z := dot3(mlp.out_w.dup(), hidden.dup()) + mlp.out_bias;
+    let output := sigmoid(out_z);
+
+    let delta_out := (output - target) * dsigmoid(output);
+    let d_hidden := map_vec3(hidden.dup(), dsigmoid);
+    let delta_hidden := (mlp.out_w.dup() * vec3_splat(delta_out)) * d_hidden;
+
+    mlp.out_w = mlp.out_w.dup() - hidden * vec3_splat(lr * delta_out);
+    mlp.out_bias = mlp.out_bias - lr * delta_out;
+
+    mlp.h0_w = mlp.h0_w.dup() - input.dup() * vec2_splat(lr * delta_hidden.x);
+    mlp.h1_w = mlp.h1_w.dup() - input.dup() * vec2_splat(lr * delta_hidden.y);
+    mlp.h2_w = mlp.h2_w.dup() - input.dup() * vec2_splat(lr * delta_hidden.z);
+    mlp.h_bias = mlp.h_bias.dup() - delta_hidden * vec3_splat(lr);
+}
+
+pub fn train_xor(mlp: share Mlp, epochs: i32, lr: f64) {
+    let x00 := Vec2 { x: 0.0, y: 0.0 };
+    let x01 := Vec2 { x: 0.0, y: 1.0 };
+    let x10 := Vec2 { x: 1.0, y: 0.0 };
+    let x11 := Vec2 { x: 1.0, y: 1.0 };
+
+    loop epoch in 0..epochs {
+        let _ := epoch;
+        train_sample(mlp, x00.borrow(), 0.0, lr);
+        train_sample(mlp, x01.borrow(), 1.0, lr);
+        train_sample(mlp, x10.borrow(), 1.0, lr);
+        train_sample(mlp, x11.borrow(), 0.0, lr);
+    }
+}
+
+pub fn count_xor_correct(mlp: borrow Mlp) -> i32 {
+    var correct := 0;
+    let x00 := Vec2 { x: 0.0, y: 0.0 };
+    let x01 := Vec2 { x: 0.0, y: 1.0 };
+    let x10 := Vec2 { x: 1.0, y: 0.0 };
+    let x11 := Vec2 { x: 1.0, y: 1.0 };
+
+    if predict(mlp, x00.borrow()) < 0.5 { correct += 1; }
+    if predict(mlp, x01.borrow()) >= 0.5 { correct += 1; }
+    if predict(mlp, x10.borrow()) >= 0.5 { correct += 1; }
+    if predict(mlp, x11.borrow()) < 0.5 { correct += 1; }
+    correct
+}

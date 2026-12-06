@@ -1,0 +1,90 @@
+// Fixed 2D and 3D f64 vector types with elementwise core::ops operators.
+
+use core::ops::{Add, Sub, Mul};
+
+pub type Vec2 {
+    pub x: f64,
+    pub y: f64,
+}
+
+pub type Vec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+pub fn vec2_splat(value: f64) -> Vec2 {
+    Vec2 { x: value, y: value }
+}
+
+pub fn vec3_splat(value: f64) -> Vec3 {
+    Vec3 { x: value, y: value, z: value }
+}
+
+pub extend Vec2 {
+    pub fn sum(borrow self) -> f64 {
+        self.x + self.y
+    }
+
+    pub fn dup(borrow self) -> Vec2 {
+        Vec2 { x: self.x, y: self.y }
+    }
+}
+
+pub extend Vec2 of Add {
+    type Rhs = Vec2;
+    type Output = Vec2;
+    fn add(self, rhs: Vec2) -> Vec2 {
+        Vec2 { x: self.x + rhs.x, y: self.y + rhs.y }
+    }
+}
+
+pub extend Vec2 of Sub {
+    type Rhs = Vec2;
+    type Output = Vec2;
+    fn sub(self, rhs: Vec2) -> Vec2 {
+        Vec2 { x: self.x - rhs.x, y: self.y - rhs.y }
+    }
+}
+
+pub extend Vec2 of Mul {
+    type Rhs = Vec2;
+    type Output = Vec2;
+    fn mul(self, rhs: Vec2) -> Vec2 {
+        Vec2 { x: self.x * rhs.x, y: self.y * rhs.y }
+    }
+}
+
+pub extend Vec3 {
+    pub fn sum(borrow self) -> f64 {
+        self.x + self.y + self.z
+    }
+
+    pub fn dup(borrow self) -> Vec3 {
+        Vec3 { x: self.x, y: self.y, z: self.z }
+    }
+}
+
+pub extend Vec3 of Add {
+    type Rhs = Vec3;
+    type Output = Vec3;
+    fn add(self, rhs: Vec3) -> Vec3 {
+        Vec3 { x: self.x + rhs.x, y: self.y + rhs.y, z: self.z + rhs.z }
+    }
+}
+
+pub extend Vec3 of Sub {
+    type Rhs = Vec3;
+    type Output = Vec3;
+    fn sub(self, rhs: Vec3) -> Vec3 {
+        Vec3 { x: self.x - rhs.x, y: self.y - rhs.y, z: self.z - rhs.z }
+    }
+}
+
+pub extend Vec3 of Mul {
+    type Rhs = Vec3;
+    type Output = Vec3;
+    fn mul(self, rhs: Vec3) -> Vec3 {
+        Vec3 { x: self.x * rhs.x, y: self.y * rhs.y, z: self.z * rhs.z }
+    }
+}
