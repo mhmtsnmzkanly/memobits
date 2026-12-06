@@ -101,7 +101,9 @@ v9 records the Option depth and preserves the source relation in both Wasmi and
 Wasmtime. v10 records one borrowed Option field path and depth for record
 results; v11 records borrowed Option array depth and length. The bridge rehomes
 each result view into the caller source before cleaning callee temporaries.
-Custom enum branches and untyped raw Wasm conventions remain open.
+Source and core Wasm now preserve borrowed Options in custom enum variant
+payloads; Component and package mappings for those enum results and untyped raw
+Wasm conventions remain open.
 
 Local package reproducibility now has `memobits.lock` v1. `mb lock` refreshes
 it atomically, `mb lock --check` verifies it, and build/check/source run/test
