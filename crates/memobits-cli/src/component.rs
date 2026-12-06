@@ -166,6 +166,14 @@ fn component_value_type(
                 Some(component_value_type(
                     record_ty, component, program, resolution, records,
                 )?)
+            } else if let Some(depth) = variant.borrowed_option_depth {
+                let mut value = ComponentValType::Primitive(PrimitiveValType::String);
+                for _ in 0..depth {
+                    let (option_type, definition) = component.type_defined(None);
+                    definition.option(value);
+                    value = ComponentValType::Type(option_type);
+                }
+                Some(value)
             } else {
                 variant
                     .payload
@@ -238,7 +246,7 @@ fn is_borrowed_string_option(program: &Program, ty: &Type) -> bool {
     borrowed_string_option_depth(program, ty).is_some()
 }
 
-fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
+pub(super) fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
     let Type::Enum(id) = ty else { return None };
     let definition = program.types.get(id.0 as usize)?;
     if definition.error_ancestry.is_some() {

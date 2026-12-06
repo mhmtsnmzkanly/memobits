@@ -2447,6 +2447,85 @@ fn library_component_round_trips_string_enum_payloads_with_cleanup() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn library_component_returns_borrowed_options_in_custom_enum_branches() {
+    use wasmtime::component::Val;
+
+    let f = Fixture::new("memobits-cli-borrowed-enum-component");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-enum-component'\n[export]\nmake='text::make'\n",
+    );
+    f.write(
+        "src/text.mb",
+        r#"
+        pub type ViewResult [ Snippet((borrow string)?), Missing ]
+        pub fn make(text: borrow string, mode: u32) -> ViewResult from text {
+            if mode == 0 {
+                ViewResult::Snippet(text.view(0, 2))
+            } else if mode == 1 {
+                ViewResult::Snippet(None)
+            } else if mode == 2 {
+                ViewResult::Missing
+            } else {
+                ViewResult::Snippet(text.view(0, 0))
+            }
+        }
+        "#,
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "enum.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("enum.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let make = instance.get_func(&mut store, "make").unwrap();
+    for (mode, expected) in [
+        (
+            0,
+            Val::Variant(
+                "snippet".into(),
+                Some(Box::new(Val::Option(Some(Box::new(Val::String(
+                    "he".into(),
+                )))))),
+            ),
+        ),
+        (
+            1,
+            Val::Variant("snippet".into(), Some(Box::new(Val::Option(None)))),
+        ),
+        (2, Val::Variant("missing".into(), None)),
+        (
+            3,
+            Val::Variant(
+                "snippet".into(),
+                Some(Box::new(Val::Option(Some(Box::new(Val::String(
+                    String::new(),
+                )))))),
+            ),
+        ),
+    ]
+    .into_iter()
+    .cycle()
+    .take(100)
+    {
+        let mut output = [Val::Bool(false)];
+        make.call(
+            &mut store,
+            &[Val::String("hello".into()), Val::U32(mode)],
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(output[0], expected);
+        make.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn library_component_round_trips_owned_list_enum_payloads_with_cleanup() {
     use wasmtime::component::Val;
 

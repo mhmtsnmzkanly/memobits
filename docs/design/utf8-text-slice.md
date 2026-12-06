@@ -276,9 +276,9 @@ One borrowed Option can be nested through user-defined record fields and
 custom enum variant payloads in source and core Wasm. WIT Components support
 record fields and fixed arrays with multiple borrowed Options. Binary package
 ABI v11 carries record results and fixed arrays of borrowed Option chains
-through Wasmi and Wasmtime. Custom enum mappings at the Component and binary
-package boundaries, and untyped raw Wasm borrowed-result conventions, remain
-unsupported.
+through Wasmi and Wasmtime. Component enum results can carry borrowed Option
+chains in variant payloads; binary package enum mappings and untyped raw Wasm
+borrowed-result conventions remain unsupported.
 
 [Runnable text guide](../../examples/guide/src/text.mb) ·
 [Core-only example](../../examples/topics/core-only/README.md)

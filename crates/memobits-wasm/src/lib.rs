@@ -1627,6 +1627,15 @@ fn component_enum_supported(program: &Program, ty: &Type) -> bool {
                 flat_type = Some(ValType::I32);
                 true
             }
+            Some(borrow_ty @ Type::Enum(_))
+                if borrowed_string_option_depth(program, borrow_ty).is_some() =>
+            {
+                if payload_shape.is_some_and(|previous| previous != 5) {
+                    return false;
+                }
+                payload_shape = Some(5);
+                true
+            }
             Some(record_ty @ Type::Struct(_)) => {
                 if payload_shape.is_some_and(|previous| previous != 4)
                     || record_payload_type.is_some_and(|previous| previous != record_ty)

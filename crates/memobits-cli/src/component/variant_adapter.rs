@@ -20,6 +20,7 @@ pub(super) struct Case {
     pub list_type: Option<Type>,
     pub record_type: Option<Type>,
     pub string_payload: bool,
+    pub borrowed_option_depth: Option<u32>,
     pub offset: u32,
 }
 
@@ -34,6 +35,7 @@ pub(super) struct Enum {
     pub list_payload: bool,
     pub list_type: Option<Type>,
     pub record_payload: bool,
+    pub borrowed_option_payload: bool,
     pub record_layout: Option<super::record_adapter::Record>,
     pub has_payload: bool,
     pub canonical_payload_offset: u32,
@@ -107,12 +109,16 @@ pub(super) fn enumeration(
     let mut list_payload = false;
     let mut common_list_type: Option<Type> = None;
     let mut record_payload = false;
+    let mut borrowed_option_payload = false;
     let mut common_record_type: Option<Type> = None;
     let mut record_layout = None;
-    let mut payload_shape: Option<(bool, bool, bool, Option<ValType>)> = None;
+    let mut payload_shape: Option<(bool, bool, bool, bool, Option<ValType>)> = None;
     let mut payload_align = 1u32;
     for variant in variants {
         let payload_ty = variant.payload.first();
+        let borrowed_option_depth =
+            payload_ty.and_then(|ty| super::borrowed_string_option_depth(program, ty));
+        let is_borrowed_option_payload = borrowed_option_depth.is_some();
         let is_string_payload = payload_ty == Some(&Type::String);
         let case_list_type = payload_ty
             .filter(|ty| matches!(ty, Type::List(_)))
@@ -159,6 +165,7 @@ pub(super) fn enumeration(
             .filter(|_| !is_list_payload && !is_record_payload)
             .map(|ty| match ty {
                 Type::Primitive(primitive) if *primitive != Primitive::Unit => Ok(*primitive),
+                Type::String | Type::Enum(_) if is_borrowed_option_payload => Ok(Primitive::U32),
                 Type::String => Ok(Primitive::U32),
                 _ => Err("Component enum payloads currently support primitive values, String, or primitive Lists".to_string()),
             })
@@ -168,12 +175,18 @@ pub(super) fn enumeration(
         {
             let flat = if is_record_payload {
                 None
-            } else if is_string_payload || is_list_payload {
+            } else if is_string_payload || is_list_payload || is_borrowed_option_payload {
                 Some(ValType::I32)
             } else {
                 Some(core_type(primitive))
             };
-            let shape = (is_string_payload, is_list_payload, is_record_payload, flat);
+            let shape = (
+                is_string_payload,
+                is_list_payload,
+                is_record_payload,
+                is_borrowed_option_payload,
+                flat,
+            );
             if payload_shape.is_some_and(|known| known != shape) {
                 return Err(
                     "Component enum payloads must use the same canonical value shape".into(),
@@ -184,7 +197,10 @@ pub(super) fn enumeration(
             string_payload = is_string_payload;
             list_payload = is_list_payload;
             record_payload = is_record_payload;
-            let (size, align) = if is_string_payload || is_list_payload {
+            borrowed_option_payload = is_borrowed_option_payload;
+            let (size, align) = if is_borrowed_option_payload {
+                (borrowed_option_depth.unwrap() * 4 + 4, 4)
+            } else if is_string_payload || is_list_payload {
                 (12, 4)
             } else {
                 layout(primitive)
@@ -197,6 +213,7 @@ pub(super) fn enumeration(
                 list_type: case_list_type,
                 record_type: case_record_type,
                 string_payload: is_string_payload,
+                borrowed_option_depth,
                 offset: size,
             });
         } else {
@@ -206,6 +223,7 @@ pub(super) fn enumeration(
                 list_type: None,
                 record_type: None,
                 string_payload: false,
+                borrowed_option_depth: None,
                 offset: 0,
             });
         }
@@ -225,12 +243,15 @@ pub(super) fn enumeration(
             || case.string_payload
             || case.list_type.is_some()
             || case.record_type.is_some()
+            || case.borrowed_option_depth.is_some()
         {
             case.offset = payload_offset;
             size = size.max(
                 payload_offset
                     .checked_add(if case.string_payload || case.list_type.is_some() {
                         12
+                    } else if let Some(depth) = case.borrowed_option_depth {
+                        depth * 4 + 4
                     } else if case.record_type.is_some() {
                         let record = record_layout.as_ref().unwrap();
                         record.size
@@ -276,11 +297,14 @@ pub(super) fn enumeration(
                 (case.payload.is_some()
                     || case.string_payload
                     || case.list_type.is_some()
-                    || case.record_type.is_some())
+                    || case.record_type.is_some()
+                    || case.borrowed_option_depth.is_some())
                 .then(|| {
                     canonical_payload_offset
                         + if case.string_payload || case.list_type.is_some() {
                             8
+                        } else if let Some(depth) = case.borrowed_option_depth {
+                            depth * 4 + 8
                         } else if case.record_type.is_some() {
                             let record = record_layout.as_ref().unwrap();
                             record.canonical_size
@@ -311,6 +335,7 @@ pub(super) fn enumeration(
         list_payload,
         list_type: common_list_type,
         record_payload,
+        borrowed_option_payload,
         record_layout,
         has_payload,
         canonical_payload_offset,
@@ -326,23 +351,30 @@ pub(super) fn encode(
     resolution: &Resolution,
     memory: MemoryType,
 ) -> Result<Adapter, String> {
+    let borrowed_result_source = function.signature.borrowed_result_source;
     if function
         .signature
         .parameters
         .iter()
-        .any(|parameter| parameter.access != Access::Owned)
+        .enumerate()
+        .any(|(index, parameter)| {
+            parameter.access != Access::Owned
+                && !(borrowed_result_source == Some(index) && parameter.ty == Type::String)
+        })
     {
-        return Err("Component enum parameters must be owned".into());
+        return Err("Component enum parameters must be owned, except for the declared borrowed String result source".into());
     }
     let parameters = function
         .signature
         .parameters
         .iter()
-        .map(|parameter| match &parameter.ty {
+        .enumerate()
+        .map(|(index, parameter)| match &parameter.ty {
             Type::Enum(_) => enumeration(&parameter.ty, program, resolution).map(Some),
             Type::Primitive(Primitive::Unit) => Err("Component parameters cannot use Unit".into()),
             Type::Primitive(_) => Ok(None),
-            _ => Err("Component enum adapters support primitive and enum signatures only".into()),
+            Type::String if borrowed_result_source == Some(index) => Ok(None),
+            _ => Err("Component enum adapters support primitive, enum, and the borrowed result source String parameter".into()),
         })
         .collect::<Result<Vec<_>, _>>()?;
     let result_enum = match function.signature.result.as_ref() {
@@ -354,12 +386,14 @@ pub(super) fn encode(
         Type::Primitive(_) => None,
         _ => return Err("Component enum adapters support primitive and enum results only".into()),
     };
-    let realloc = parameters.iter().flatten().any(|enumeration| {
-        enumeration.string_payload
-            || enumeration.list_payload
-            || (enumeration.record_payload
-                && (record_has_string(enumeration) || record_has_lists(enumeration)))
-    });
+    let has_source_string = borrowed_result_source.is_some();
+    let realloc = has_source_string
+        || parameters.iter().flatten().any(|enumeration| {
+            enumeration.string_payload
+                || enumeration.list_payload
+                || (enumeration.record_payload
+                    && (record_has_string(enumeration) || record_has_lists(enumeration)))
+        });
     let has_recursive_lists = parameters.iter().flatten().any(|enumeration| {
         enumeration.list_payload || (enumeration.record_payload && record_has_lists(enumeration))
     }) || result_enum.as_ref().is_some_and(|enumeration| {
@@ -370,12 +404,15 @@ pub(super) fn encode(
         .parameters
         .iter()
         .map(|parameter| match parameter.ty {
-            Type::Enum(_) => Ok(ValType::I32),
+            Type::Enum(_) | Type::String => Ok(ValType::I32),
             Type::Primitive(primitive) => Ok(core_type(primitive)),
             _ => Err("unsupported Component enum parameter".into()),
         })
         .collect::<Result<Vec<_>, String>>()?;
     if result_enum.is_some() {
+        inner_parameters.push(ValType::I32);
+    }
+    if has_source_string {
         inner_parameters.push(ValType::I32);
     }
     let inner_results = match function.signature.result.as_ref() {
@@ -406,6 +443,8 @@ pub(super) fn encode(
                     flat_parameters.push(ValType::I32);
                 }
             }
+        } else if parameter.ty == Type::String {
+            flat_parameters.extend([ValType::I32; 2]);
         } else if let Type::Primitive(primitive) = parameter.ty {
             flat_parameters.push(core_type(primitive));
         }
@@ -475,12 +514,15 @@ pub(super) fn encode(
     }
     if post_return {
         let mut release_result = WasmFunction::new([(1, ValType::I32)]);
-        if let Some(enumeration) = result_enum
-            .as_ref()
-            .filter(|e| e.string_payload || e.list_payload || e.record_payload)
-        {
+        if let Some(enumeration) = result_enum.as_ref().filter(|e| {
+            e.string_payload || e.list_payload || e.record_payload || e.borrowed_option_payload
+        }) {
             for (index, case) in enumeration.variants.iter().enumerate() {
-                if !case.string_payload && case.list_type.is_none() && case.record_type.is_none() {
+                if !case.string_payload
+                    && case.list_type.is_none()
+                    && case.record_type.is_none()
+                    && case.borrowed_option_depth.is_none()
+                {
                     continue;
                 }
                 release_result
@@ -526,6 +568,40 @@ pub(super) fn encode(
                             }
                             _ => {}
                         }
+                    }
+                    release_result.instruction(&I::End);
+                    continue;
+                }
+                if let Some(depth) = case.borrowed_option_depth {
+                    for level in 0..depth {
+                        release_result
+                            .instructions()
+                            .local_get(0)
+                            .i32_load8_u(memarg(
+                                u64::from(enumeration.canonical_payload_offset + level * 4),
+                                0,
+                            ))
+                            .if_(BlockType::Empty);
+                    }
+                    release_result
+                        .instructions()
+                        .local_get(0)
+                        .i32_load(memarg(
+                            u64::from(enumeration.canonical_payload_offset + depth * 4),
+                            2,
+                        ))
+                        .if_(BlockType::Empty)
+                        .local_get(0)
+                        .i32_load(memarg(
+                            u64::from(enumeration.canonical_payload_offset + depth * 4),
+                            2,
+                        ))
+                        .i32_const(HEADER)
+                        .i32_sub()
+                        .call(RELEASE)
+                        .end();
+                    for _ in 0..depth {
+                        release_result.instruction(&I::End);
                     }
                     release_result.instruction(&I::End);
                     continue;
@@ -605,18 +681,23 @@ fn body(
     result_enum: Option<&Enum>,
     helpers: Option<ListHelpers>,
 ) -> Result<WasmFunction, String> {
+    let borrowed_result_source = function.signature.borrowed_result_source;
+    let has_source_string = borrowed_result_source.is_some();
     let mut flat_starts = Vec::with_capacity(parameters.len());
     let mut flat_count = 0u32;
-    for parameter in parameters {
+    for (index, parameter) in parameters.iter().enumerate() {
         flat_starts.push(flat_count);
-        flat_count += parameter.as_ref().map_or(1, |enumeration| {
-            if enumeration.record_payload {
-                1 + enumeration.record_layout.as_ref().unwrap().flat_count
-            } else {
-                1 + u32::from(enumeration.payload_type.is_some())
-                    + u32::from(enumeration.string_payload || enumeration.list_payload)
-            }
-        });
+        flat_count += parameter.as_ref().map_or_else(
+            || u32::from(function.signature.parameters[index].ty == Type::String) + 1,
+            |enumeration| {
+                if enumeration.record_payload {
+                    1 + enumeration.record_layout.as_ref().unwrap().flat_count
+                } else {
+                    1 + u32::from(enumeration.payload_type.is_some())
+                        + u32::from(enumeration.string_payload || enumeration.list_payload)
+                }
+            },
+        );
     }
     let enum_count = parameters
         .iter()
@@ -632,18 +713,28 @@ fn body(
     let result_payload_local = next_local;
     if result_enum
         .and_then(|enumeration| enumeration.payload_type)
-        .is_some_and(|_| !result_enum.unwrap().string_payload && !result_enum.unwrap().list_payload)
+        .is_some_and(|_| {
+            !result_enum.unwrap().string_payload
+                && !result_enum.unwrap().list_payload
+                && !result_enum.unwrap().borrowed_option_payload
+        })
     {
         next_local += 1;
     }
     let result_string_pointer_local = next_local;
-    if result_enum.is_some_and(|enumeration| enumeration.string_payload || enumeration.list_payload)
-    {
+    if result_enum.is_some_and(|enumeration| {
+        enumeration.string_payload
+            || enumeration.list_payload
+            || enumeration.borrowed_option_payload
+    }) {
         next_local += 1;
     }
     let result_string_length_local = next_local;
-    if result_enum.is_some_and(|enumeration| enumeration.string_payload || enumeration.list_payload)
-    {
+    if result_enum.is_some_and(|enumeration| {
+        enumeration.string_payload
+            || enumeration.list_payload
+            || enumeration.borrowed_option_payload
+    }) {
         next_local += 1;
     }
     let result_area_local = next_local;
@@ -652,10 +743,27 @@ fn body(
         next_local += 1;
     }
     let string_block_local = next_local;
-    let has_string_parameters = parameters.iter().flatten().any(|enumeration| {
-        enumeration.string_payload || (enumeration.record_payload && record_has_string(enumeration))
-    });
+    let has_string_parameters = has_source_string
+        || parameters.iter().flatten().any(|enumeration| {
+            enumeration.string_payload
+                || (enumeration.record_payload && record_has_string(enumeration))
+        });
     if has_string_parameters {
+        next_local += 1;
+    }
+    let source_descriptor_block_local = next_local;
+    if has_source_string {
+        next_local += 1;
+    }
+    let view_descriptor_block_local = next_local;
+    let borrowed_option_count = result_enum.as_ref().map_or(0, |enumeration| {
+        enumeration
+            .variants
+            .iter()
+            .filter(|case| case.borrowed_option_depth.is_some())
+            .count() as u32
+    });
+    if has_source_string {
         next_local += 1;
     }
     let scalar_result = result_enum.is_none()
@@ -676,12 +784,19 @@ fn body(
     }
     if result_enum
         .and_then(|enumeration| enumeration.payload_type)
-        .is_some_and(|_| !result_enum.unwrap().string_payload && !result_enum.unwrap().list_payload)
+        .is_some_and(|_| {
+            !result_enum.unwrap().string_payload
+                && !result_enum.unwrap().list_payload
+                && !result_enum.unwrap().borrowed_option_payload
+        })
     {
         locals.push((1, result_enum.unwrap().payload_type.unwrap()));
     }
-    if result_enum.is_some_and(|enumeration| enumeration.string_payload || enumeration.list_payload)
-    {
+    if result_enum.is_some_and(|enumeration| {
+        enumeration.string_payload
+            || enumeration.list_payload
+            || enumeration.borrowed_option_payload
+    }) {
         locals.push((2, ValType::I32));
     }
     if indirect_enum_result {
@@ -690,6 +805,9 @@ fn body(
     if has_string_parameters {
         locals.push((1, ValType::I32));
     }
+    if has_source_string {
+        locals.push((2, ValType::I32));
+    }
     if scalar_result {
         let Type::Primitive(primitive) = function.signature.result.as_ref() else {
             unreachable!()
@@ -697,6 +815,63 @@ fn body(
         locals.push((1, core_type(*primitive)));
     }
     let mut output = WasmFunction::new(locals);
+    if let Some(source_index) = borrowed_result_source {
+        if borrowed_option_count == 0 {
+            return Err(
+                "a borrowed String Component enum result must contain a borrowed Option payload"
+                    .into(),
+            );
+        }
+        reserve(&mut output, source_descriptor_block_local, 12);
+        let source_flat = flat_starts[source_index];
+        output
+            .instructions()
+            .local_get(source_flat + 1)
+            .if_(BlockType::Result(ValType::I32))
+            .local_get(source_flat + 1)
+            .call(RESERVE)
+            .else_()
+            .i32_const(0)
+            .end()
+            .local_set(string_block_local)
+            .local_get(source_descriptor_block_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .local_get(string_block_local)
+            .if_(BlockType::Result(ValType::I32))
+            .local_get(string_block_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .else_()
+            .i32_const(0)
+            .end()
+            .i32_store(memarg(0, 2))
+            .local_get(source_descriptor_block_local)
+            .i32_const(HEADER + 4)
+            .i32_add()
+            .local_get(source_flat + 1)
+            .i32_store(memarg(0, 2))
+            .local_get(source_descriptor_block_local)
+            .i32_const(HEADER + 8)
+            .i32_add()
+            .local_get(string_block_local)
+            .i32_store(memarg(0, 2))
+            .local_get(source_flat + 1)
+            .if_(BlockType::Empty)
+            .local_get(string_block_local)
+            .i32_const(HEADER)
+            .i32_add()
+            .local_get(source_flat)
+            .local_get(source_flat + 1)
+            .memory_copy(0, 0)
+            .end();
+        reserve(
+            &mut output,
+            view_descriptor_block_local,
+            i32::try_from(borrowed_option_count * 12)
+                .map_err(|_| "borrowed view descriptor storage exceeds the Component limit")?,
+        );
+    }
     let mut ordinal = 0;
     for (parameter_index, enumeration) in parameters.iter().enumerate() {
         let Some(enumeration) = enumeration else {
@@ -938,6 +1113,12 @@ fn body(
                 .i32_const(HEADER)
                 .i32_add();
             ordinal += 1;
+        } else if function.signature.parameters[index].ty == Type::String {
+            output
+                .instructions()
+                .local_get(source_descriptor_block_local)
+                .i32_const(HEADER)
+                .i32_add();
         } else {
             output.instruction(&I::LocalGet(flat_starts[index]));
         }
@@ -946,6 +1127,13 @@ fn body(
         output
             .instructions()
             .local_get(result_block)
+            .i32_const(HEADER)
+            .i32_add();
+    }
+    if has_source_string {
+        output
+            .instructions()
+            .local_get(view_descriptor_block_local)
             .i32_const(HEADER)
             .i32_add();
     }
@@ -983,27 +1171,29 @@ fn body(
                     .local_set(result_string_length_local);
                 output.instruction(&I::End);
             }
-        } else if let Some(payload_type) = enumeration.payload_type {
-            zero(&mut output, payload_type);
-            output.instruction(&I::LocalSet(result_payload_local));
-            for (case_index, case) in enumeration.variants.iter().enumerate() {
-                let Some(primitive) = case.payload else {
-                    continue;
-                };
-                output
-                    .instructions()
-                    .local_get(result_tag_local)
-                    .i32_const(case_index as i32);
-                output.instruction(&I::I32Eq);
-                output.instruction(&I::If(BlockType::Empty));
-                output
-                    .instructions()
-                    .local_get(result_block)
-                    .i32_const(HEADER + case.offset as i32)
-                    .i32_add();
-                load_primitive(&mut output, primitive);
+        } else if !enumeration.borrowed_option_payload {
+            if let Some(payload_type) = enumeration.payload_type {
+                zero(&mut output, payload_type);
                 output.instruction(&I::LocalSet(result_payload_local));
-                output.instruction(&I::End);
+                for (case_index, case) in enumeration.variants.iter().enumerate() {
+                    let Some(primitive) = case.payload else {
+                        continue;
+                    };
+                    output
+                        .instructions()
+                        .local_get(result_tag_local)
+                        .i32_const(case_index as i32);
+                    output.instruction(&I::I32Eq);
+                    output.instruction(&I::If(BlockType::Empty));
+                    output
+                        .instructions()
+                        .local_get(result_block)
+                        .i32_const(HEADER + case.offset as i32)
+                        .i32_add();
+                    load_primitive(&mut output, primitive);
+                    output.instruction(&I::LocalSet(result_payload_local));
+                    output.instruction(&I::End);
+                }
             }
         }
     } else if scalar_result {
@@ -1166,9 +1356,11 @@ fn body(
             .call(RELEASE);
         ordinal += 1;
     }
-    if result_enum
-        .is_some_and(|enumeration| !enumeration.list_payload && !enumeration.record_payload)
-    {
+    if result_enum.is_some_and(|enumeration| {
+        !enumeration.list_payload
+            && !enumeration.record_payload
+            && !enumeration.borrowed_option_payload
+    }) {
         output.instructions().local_get(result_block).call(RELEASE);
     }
     if result_enum.is_some() {
@@ -1185,7 +1377,108 @@ fn body(
                 .i32_add();
             output.instruction(&I::LocalGet(result_tag_local));
             output.instruction(&I::I32Store(memarg(0, 2)));
-            if enumeration.record_payload {
+            if enumeration.borrowed_option_payload {
+                let mut view_ordinal = 0u32;
+                for (case_index, case) in enumeration.variants.iter().enumerate() {
+                    let Some(depth) = case.borrowed_option_depth else {
+                        continue;
+                    };
+                    output
+                        .instructions()
+                        .local_get(result_tag_local)
+                        .i32_const(case_index as i32)
+                        .i32_eq()
+                        .if_(BlockType::Empty);
+                    let guest_option = HEADER + case.offset as i32;
+                    let canonical_option = HEADER + enumeration.canonical_payload_offset as i32;
+                    output
+                        .instructions()
+                        .local_get(result_area_local)
+                        .i32_const(canonical_option + (depth * 4) as i32)
+                        .i32_add()
+                        .i32_const(0)
+                        .i32_store(memarg(0, 2))
+                        .local_get(result_area_local)
+                        .i32_const(canonical_option + (depth * 4) as i32 + 4)
+                        .i32_add()
+                        .i32_const(0)
+                        .i32_store(memarg(0, 2));
+                    for level in 0..depth {
+                        let offset = (level * 4) as i32;
+                        output
+                            .instructions()
+                            .local_get(result_block)
+                            .i32_const(guest_option + offset)
+                            .i32_add()
+                            .i32_load8_u(memarg(0, 0))
+                            .i32_eqz()
+                            .local_set(result_tag_local)
+                            .local_get(result_area_local)
+                            .i32_const(canonical_option + offset)
+                            .i32_add()
+                            .local_get(result_tag_local)
+                            .i32_store8(memarg(0, 0))
+                            .local_get(result_tag_local)
+                            .if_(BlockType::Empty);
+                    }
+                    let descriptor_offset = (depth * 4) as i32;
+                    output
+                        .instructions()
+                        .local_get(result_block)
+                        .i32_const(guest_option + descriptor_offset)
+                        .i32_add()
+                        .i32_load(memarg(0, 2))
+                        .local_tee(result_string_pointer_local)
+                        .i32_load(memarg(0, 2))
+                        .local_set(result_string_pointer_local)
+                        .local_get(result_block)
+                        .i32_const(guest_option + descriptor_offset)
+                        .i32_add()
+                        .i32_load(memarg(0, 2))
+                        .i32_load(memarg(4, 2))
+                        .local_set(result_string_length_local)
+                        .local_get(result_string_length_local)
+                        .if_(BlockType::Result(ValType::I32))
+                        .local_get(result_string_length_local)
+                        .call(RESERVE)
+                        .else_()
+                        .i32_const(0)
+                        .end()
+                        .local_set(string_block_local)
+                        .local_get(result_string_length_local)
+                        .if_(BlockType::Empty)
+                        .local_get(string_block_local)
+                        .i32_const(HEADER)
+                        .i32_add()
+                        .local_get(result_string_pointer_local)
+                        .local_get(result_string_length_local)
+                        .memory_copy(0, 0)
+                        .end()
+                        .local_get(result_area_local)
+                        .i32_const(canonical_option + descriptor_offset)
+                        .i32_add()
+                        .local_get(string_block_local)
+                        .if_(BlockType::Result(ValType::I32))
+                        .local_get(string_block_local)
+                        .i32_const(HEADER)
+                        .i32_add()
+                        .else_()
+                        .i32_const(0)
+                        .end()
+                        .i32_store(memarg(0, 2))
+                        .local_get(result_area_local)
+                        .i32_const(canonical_option + descriptor_offset + 4)
+                        .i32_add()
+                        .local_get(result_string_length_local)
+                        .i32_store(memarg(0, 2));
+                    for _ in 0..depth {
+                        output.instruction(&I::End);
+                    }
+                    output.instruction(&I::End);
+                    view_ordinal += 1;
+                }
+                let _ = view_ordinal;
+            } else if enumeration.record_payload {
                 let fields = super::record_adapter::flattened_fields(
                     enumeration.record_layout.as_ref().unwrap(),
                 );
@@ -1324,6 +1617,27 @@ fn body(
                     store_primitive(&mut output, primitive);
                     output.instruction(&I::End);
                 }
+            }
+            if enumeration.borrowed_option_payload {
+                output
+                    .instructions()
+                    .local_get(result_block)
+                    .call(RELEASE)
+                    .local_get(view_descriptor_block_local)
+                    .call(RELEASE)
+                    .local_get(source_descriptor_block_local)
+                    .i32_const(HEADER + 8)
+                    .i32_add()
+                    .i32_load(memarg(0, 2))
+                    .if_(BlockType::Empty)
+                    .local_get(source_descriptor_block_local)
+                    .i32_const(HEADER + 8)
+                    .i32_add()
+                    .i32_load(memarg(0, 2))
+                    .call(RELEASE)
+                    .end()
+                    .local_get(source_descriptor_block_local)
+                    .call(RELEASE);
             }
             output
                 .instructions()
