@@ -15,3 +15,8 @@ Verify the guide with `mb test --project examples/guide/project.toml`, update
 the expected test count in `examples/guide/README.md`, and verify the
 documented source and standalone Wasm runs. Check any changed documentation
 links and commands.
+
+For compiler architecture modernization tasks, start with
+[the modernization execution plan](docs/architecture-modernization/README.md)
+and its progress ledger. Follow the existing language decisions and the
+package-specific acceptance and CI gates; do not treat proposals as shipped.

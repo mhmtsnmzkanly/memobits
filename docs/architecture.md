@@ -1,5 +1,9 @@
 # Memobits Architecture and Developer Guide
 
+For the proposed incremental compiler refactoring program, see the
+[modernization execution plan](architecture-modernization/README.md).
+This guide describes the current implementation, not the target architecture.
+
 ## A first example
 
 ```memobits
