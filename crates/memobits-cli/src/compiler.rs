@@ -204,6 +204,14 @@ pub(super) fn package_interface(
                         field_path,
                     },
                 )
+            } else if let Some((depth, length)) =
+                borrowed_string_array_shape(program, &function.signature.result)
+            {
+                Some(memobits_package_abi::ValueType::BorrowedStringOptionArray {
+                    source_parameter: source_parameter as u32,
+                    depth,
+                    length,
+                })
             } else {
                 return Ok(None);
             }
@@ -515,6 +523,13 @@ fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
         [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
         _ => None,
     }
+}
+
+fn borrowed_string_array_shape(program: &Program, ty: &Type) -> Option<(u32, u32)> {
+    let Type::Array { element, len } = ty else {
+        return None;
+    };
+    Some((borrowed_string_option_depth(program, element)?, *len))
 }
 
 fn borrowed_string_record_path(

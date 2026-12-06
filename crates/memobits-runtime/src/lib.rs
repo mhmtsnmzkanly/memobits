@@ -1022,6 +1022,7 @@ fn string_package_bridge(
                 target_parameters[parameter_count] = Val::I32(descriptor as i32);
                 let borrowed_view = if result_type.borrowed_string_option().is_some()
                     || result_type.borrowed_string_record().is_some()
+                    || result_type.borrowed_string_array().is_some()
                 {
                     let caller_view = match parameters.get(parameter_count + 1) {
                         Some(Val::I32(pointer)) => *pointer as u32,
@@ -1045,7 +1046,11 @@ fn string_package_bridge(
                             ));
                         }
                     };
-                    let view_block = match reserve_package(&mut caller, reserve, 12) {
+                    let view_size = result_type
+                        .borrowed_string_array()
+                        .map(|(_, _, length)| length.saturating_mul(12))
+                        .unwrap_or(12);
+                    let view_block = match reserve_package(&mut caller, reserve, view_size) {
                         Ok(block) => block,
                         Err(error) => {
                             release_package(&mut caller, release, block)?;
@@ -1114,7 +1119,9 @@ fn string_package_bridge(
                 release_package(&mut caller, release, cell_block)?;
             }
             let borrowed_result = result_cell.as_ref().is_some_and(|(_, _, _, ty, _)| {
-                ty.borrowed_string_option().is_some() || ty.borrowed_string_record().is_some()
+                ty.borrowed_string_option().is_some()
+                    || ty.borrowed_string_record().is_some()
+                    || ty.borrowed_string_array().is_some()
             });
             if !borrowed_result {
                 release_borrowed_package_inputs(
@@ -1269,6 +1276,59 @@ fn string_package_bridge(
                         copied.map_err(WasmiError::new)?;
                         rehomed.map_err(WasmiError::new)?;
                         cleanup.map_err(WasmiError::new)?;
+                    }
+                    ValueType::BorrowedStringOptionArray {
+                        source_parameter,
+                        depth,
+                        length,
+                    } => {
+                        let (view_descriptor, view_block, caller_view) =
+                            borrowed_view.expect("borrowed array result has a view cell");
+                        let caller_source = match parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(WasmiError::new(
+                                    "borrowed String result source is not an i32 descriptor",
+                                ))
+                            }
+                        };
+                        let callee_source = match target_parameters.get(source_parameter as usize) {
+                            Some(Val::I32(pointer)) => *pointer as u32,
+                            _ => {
+                                return Err(WasmiError::new(
+                                    "callee borrowed String source is not an i32 descriptor",
+                                ))
+                            }
+                        };
+                        let rehomed = {
+                            let mut access = WasmiPackageAccess {
+                                caller: &mut caller,
+                            };
+                            memobits_package_abi::rehome_borrowed_string_option_array(
+                                &mut access,
+                                memory,
+                                descriptor,
+                                view_descriptor,
+                                callee_source,
+                                caller_memory,
+                                output,
+                                caller_view,
+                                caller_source,
+                                depth,
+                                length,
+                            )
+                        };
+                        release_package(&mut caller, release, block)?;
+                        release_package(&mut caller, release, view_block)?;
+                        release_borrowed_package_inputs(
+                            &mut caller,
+                            memory,
+                            release,
+                            &mut temporary_lists,
+                            &package_types,
+                            &package_enums,
+                        )?;
+                        rehomed.map_err(WasmiError::new)?;
                     }
                     ValueType::Record { .. } | ValueType::Enum { .. } | ValueType::Array { .. } => {
                         let copied = {

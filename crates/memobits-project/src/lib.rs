@@ -639,6 +639,11 @@ impl PackageGraph {
                             .map(|(source_parameter, _)| source_parameter)
                             .or_else(|| {
                                 result
+                                    .borrowed_string_array()
+                                    .map(|(source_parameter, _, _)| source_parameter)
+                            })
+                            .or_else(|| {
+                                result
                                     .borrowed_string_record()
                                     .map(|(source_parameter, _, _, _, _)| source_parameter)
                             })
@@ -790,6 +795,13 @@ fn package_abi_type_name(ty: &memobits_package_abi::ValueType, namespace: &str) 
                 "(".repeat(*depth as usize - 1),
                 ")?".repeat(*depth as usize - 1)
             )
+        }
+        ValueType::BorrowedStringOptionArray { depth, length, .. } => {
+            let mut element = "(borrow string)?".to_owned();
+            for _ in 1..*depth {
+                element = format!("({element})?");
+            }
+            format!("array<{element}, {length}>")
         }
         ValueType::BorrowedStringOptionField { depth } => format!(
             "{}borrow string{}",

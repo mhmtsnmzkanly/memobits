@@ -7,7 +7,7 @@ pub const BUNDLED_DEPENDENCY_SECTION: &str = "memobits.package.dependency";
 pub const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
 pub const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
 pub const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
-pub const FORMAT_VERSION: u16 = 10;
+pub const FORMAT_VERSION: u16 = 11;
 const OLDEST_FORMAT_VERSION: u16 = 1;
 const BUNDLE_FORMAT_VERSION: u16 = 1;
 
@@ -180,6 +180,13 @@ pub enum ValueType {
         name: String,
         field_path: Vec<u32>,
     },
+    /// Fixed array result whose elements are borrowed String Option chains.
+    /// Each element gets a caller-owned descriptor slot when rehomed.
+    BorrowedStringOptionArray {
+        source_parameter: u32,
+        depth: u32,
+        length: u32,
+    },
     Bool,
     Char,
     I8,
@@ -323,6 +330,22 @@ fn storage_layout_for(
                 .ok_or_else(|| Error::Invalid("borrowed option field size overflow".into()))?,
             4,
         ),
+        ValueType::BorrowedStringOptionArray { depth, length, .. } => {
+            let element_size = depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or_else(|| {
+                    Error::Invalid("borrowed option array element size overflow".into())
+                })?;
+            let stride = align_up(element_size, 4)
+                .ok_or_else(|| Error::Invalid("borrowed option array stride overflow".into()))?;
+            (
+                stride.checked_mul(*length).ok_or_else(|| {
+                    Error::Invalid("borrowed option array layout exceeds 32-bit size".into())
+                })?,
+                4,
+            )
+        }
         ValueType::Array { element, length } => {
             if *length == 0 {
                 return Err(Error::Invalid("package arrays cannot be empty".into()));
@@ -645,6 +668,19 @@ impl PackageInterface {
                 "borrowed String record results require package interface version 10".into(),
             ));
         }
+        if self.format_version < 11
+            && self.exports.iter().any(|export| {
+                export
+                    .signature
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionArray { .. }))
+            })
+        {
+            return Err(Error::Invalid(
+                "borrowed String array results require package interface version 11".into(),
+            ));
+        }
         if self
             .package
             .version
@@ -775,6 +811,7 @@ impl PackageInterface {
                 )
             }) || export.signature.result.as_ref().is_some_and(|ty| {
                 ty.borrowed_string_record().is_none()
+                    && ty.borrowed_string_array().is_none()
                     && contains_borrowed_option_field(
                         ty,
                         &self.types,
@@ -838,6 +875,35 @@ impl PackageInterface {
                 {
                     return Err(Error::Invalid(format!(
                         "borrowed String record result of '{}' has an invalid field path or Option depth",
+                        export.alias
+                    )));
+                }
+            }
+            if let Some((source_parameter, depth, length)) = export
+                .signature
+                .result
+                .as_ref()
+                .and_then(ValueType::borrowed_string_array)
+            {
+                let Some(source) = export.signature.parameters.get(source_parameter as usize)
+                else {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String array result of '{}' names a missing source parameter",
+                        export.alias
+                    )));
+                };
+                if source.ty != ValueType::String
+                    || source.access == ParameterAccess::Owned
+                    || !(1..=32).contains(&depth)
+                    || !(1..=u32::MAX / 12).contains(&length)
+                    || export
+                        .signature
+                        .parameters
+                        .iter()
+                        .any(|parameter| parameter.ty.borrowed_string_option().is_some())
+                {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String array result of '{}' requires a borrowed/shared String source and a non-empty supported shape",
                         export.alias
                     )));
                 }
@@ -1244,6 +1310,7 @@ impl PackageInterface {
                     .is_some_and(|ty| {
                         ty.borrowed_string_option().is_some()
                             || ty.borrowed_string_record().is_some()
+                            || ty.borrowed_string_array().is_some()
                     })
                 {
                     expected_parameters.push(wasmparser::ValType::I32);
@@ -1508,6 +1575,17 @@ impl ValueType {
         }
     }
 
+    pub fn borrowed_string_array(&self) -> Option<(u32, u32, u32)> {
+        match self {
+            Self::BorrowedStringOptionArray {
+                source_parameter,
+                depth,
+                length,
+            } => Some((*source_parameter, *depth, *length)),
+            _ => None,
+        }
+    }
+
     pub fn contains_string(&self) -> bool {
         matches!(
             self,
@@ -1516,6 +1594,7 @@ impl ValueType {
                 | Self::BorrowedStringOptionChain { .. }
                 | Self::BorrowedStringOptionField { .. }
                 | Self::BorrowedStringOptionRecord { .. }
+                | Self::BorrowedStringOptionArray { .. }
         ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_string())
     }
 
@@ -1525,8 +1604,10 @@ impl ValueType {
     }
 
     pub fn contains_array(&self) -> bool {
-        matches!(self, Self::Array { .. })
-            || matches!(self, Self::List(element) if element.contains_array())
+        matches!(
+            self,
+            Self::Array { .. } | Self::BorrowedStringOptionArray { .. }
+        ) || matches!(self, Self::List(element) if element.contains_array())
             || matches!(self, Self::Array { element, .. } if element.contains_array())
     }
 
@@ -1553,6 +1634,7 @@ impl ValueType {
                 | Self::BorrowedStringOption { .. }
                 | Self::BorrowedStringOptionChain { .. }
                 | Self::BorrowedStringOptionRecord { .. }
+                | Self::BorrowedStringOptionArray { .. }
         )
     }
 
@@ -1597,6 +1679,13 @@ impl ValueType {
                     && field_path.len() == 1
                     && module_path(module)
                     && identifier(name)
+            }
+            Self::BorrowedStringOptionArray {
+                depth: array_depth,
+                length,
+                ..
+            } => {
+                depth == 0 && (1..=32).contains(array_depth) && (1..=u32::MAX / 12).contains(length)
             }
             Self::List(element) => {
                 depth < 16
@@ -1981,6 +2070,75 @@ pub fn rehome_borrowed_string_option_chain<G: GuestMemory>(
     guest.write(caller_memory, caller_option, &option)
 }
 
+/// Re-home every Option element of a fixed borrowed-view array. The result
+/// array and view-descriptor blocks use element order, so each view is copied
+/// into the matching caller descriptor slot before the callee is cleaned up.
+pub fn rehome_borrowed_string_option_array<G: GuestMemory>(
+    guest: &mut G,
+    callee_memory: G::Memory,
+    callee_array: u32,
+    callee_views: u32,
+    callee_source: u32,
+    caller_memory: G::Memory,
+    caller_array: u32,
+    caller_views: u32,
+    caller_source: u32,
+    depth: u32,
+    length: u32,
+) -> Result<(), String> {
+    if !(1..=32).contains(&depth) || length == 0 {
+        return Err(
+            "borrowed String option arrays require a supported depth and non-zero length".into(),
+        );
+    }
+    let element_size = depth
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(4))
+        .ok_or("borrowed option array element size overflow")?;
+    let stride = align_up(element_size, 4).ok_or("borrowed option array stride overflow")?;
+    let array_size = stride
+        .checked_mul(length)
+        .ok_or("borrowed option array size overflow")?;
+    let views_size = length
+        .checked_mul(12)
+        .ok_or("borrowed view descriptor array size overflow")?;
+    validate_range(guest, callee_memory, callee_array, array_size)?;
+    validate_range(guest, callee_memory, callee_views, views_size)?;
+    validate_range(guest, callee_memory, callee_source, 12)?;
+    validate_range(guest, caller_memory, caller_array, array_size)?;
+    validate_range(guest, caller_memory, caller_views, views_size)?;
+    validate_range(guest, caller_memory, caller_source, 12)?;
+    for index in 0..length {
+        let element_offset = index
+            .checked_mul(stride)
+            .ok_or("borrowed option array element offset overflow")?;
+        let view_offset = index
+            .checked_mul(12)
+            .ok_or("borrowed view descriptor offset overflow")?;
+        rehome_borrowed_string_option_chain(
+            guest,
+            callee_memory,
+            callee_array
+                .checked_add(element_offset)
+                .ok_or("callee borrowed option array address overflow")?,
+            callee_views
+                .checked_add(view_offset)
+                .ok_or("callee borrowed view descriptor address overflow")?,
+            callee_source,
+            caller_memory,
+            caller_array
+                .checked_add(element_offset)
+                .ok_or("caller borrowed option array address overflow")?,
+            caller_views
+                .checked_add(view_offset)
+                .ok_or("caller borrowed view descriptor address overflow")?,
+            caller_source,
+            depth,
+        )?;
+    }
+    Ok(())
+}
+
 pub fn rehome_borrowed_string_record_option_chain<G: GuestMemory>(
     guest: &mut G,
     callee_memory: G::Memory,
@@ -2341,6 +2499,9 @@ fn element_stride(
         ValueType::BorrowedStringOptionField { .. } => {
             return Err("borrowed String option fields cannot be List elements".into());
         }
+        ValueType::BorrowedStringOptionArray { .. } => {
+            return Err("borrowed String option arrays cannot be List elements".into());
+        }
         ValueType::Array { .. } => value_storage_size(ty, types, enums)?,
         ValueType::Record { module, name }
         | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
@@ -2497,6 +2658,16 @@ pub fn value_storage_size(
             .checked_add(1)
             .and_then(|slots| slots.checked_mul(4))
             .ok_or("borrowed option field size overflow")?,
+        ValueType::BorrowedStringOptionArray { depth, length, .. } => {
+            let element_size = depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or("borrowed option array element size overflow")?;
+            align_up(element_size, 4)
+                .ok_or("borrowed option array stride overflow")?
+                .checked_mul(*length)
+                .ok_or("borrowed option array size overflow")?
+        }
         ValueType::Array { element, length } => {
             let (element_size, element_align) = value_storage_layout(element, types, enums)?;
             align_up(element_size, element_align)
@@ -2539,6 +2710,7 @@ fn value_storage_layout(
                 .ok_or("borrowed option field size overflow")?,
             4,
         ),
+        ValueType::BorrowedStringOptionArray { .. } => (value_storage_size(ty, types, enums)?, 4),
         ValueType::Array { .. } => {
             let size = value_storage_size(ty, types, enums)?;
             let (_, align) = value_storage_layout(
@@ -2755,6 +2927,7 @@ fn wasm_type(ty: ValueType) -> wasmparser::ValType {
         | ValueType::BorrowedStringOptionChain { .. }
         | ValueType::BorrowedStringOptionField { .. }
         | ValueType::BorrowedStringOptionRecord { .. }
+        | ValueType::BorrowedStringOptionArray { .. }
         | ValueType::Bool
         | ValueType::Char
         | ValueType::I8

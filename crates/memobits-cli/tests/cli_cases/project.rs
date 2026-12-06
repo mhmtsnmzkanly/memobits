@@ -1062,7 +1062,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     let package_wasm = fs::read(f.0.join("codec.wasm")).unwrap();
     let interface = memobits_package_abi::PackageInterface::from_wasm(&package_wasm).unwrap();
     interface.validate_wasm(&package_wasm).unwrap();
-    assert_eq!(interface.format_version, 10);
+    assert_eq!(interface.format_version, 11);
     assert!(matches!(
         interface.exports[0].signature.result.as_ref(),
         Some(memobits_package_abi::ValueType::BorrowedStringOptionRecord {

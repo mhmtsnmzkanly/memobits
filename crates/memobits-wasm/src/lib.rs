@@ -1861,6 +1861,7 @@ fn package_array_supported_inner(
             Type::Struct(_) => {
                 package_record_supported_inner(program, element, active_records, active_enums)
             }
+            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => true,
             Type::Enum(_) => {
                 package_enum_supported_inner(program, element, active_records, active_enums)
             }
