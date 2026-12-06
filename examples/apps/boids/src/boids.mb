@@ -1,0 +1,188 @@
+// Boids flocking rules on a bounded integer grid.
+// Positions and velocities are i32 cells. Each step, every boid steers by
+// three rules computed from the other boids within a radius:
+//   separation: move away from boids that are too close,
+//   alignment:  match the average velocity of neighbors,
+//   cohesion:   move toward the average position of neighbors.
+// Positions wrap around the grid edges (a torus). Distances are measured on
+// the plane, so boids on opposite edges do not see each other.
+
+use alloc;
+use alloc::List;
+
+pub const WIDTH: i32 = 40;
+pub const HEIGHT: i32 = 16;
+const NEIGHBOR_RADIUS_SQ: i32 = 64;
+const SEPARATION_RADIUS_SQ: i32 = 9;
+const MAX_SPEED: i32 = 2;
+
+pub type Vector2 {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub type Boid {
+    pub pos: Vector2,
+    pub vel: Vector2,
+}
+
+// Builds a deterministic flock of twelve boids spread over the grid.
+pub fn new_flock() -> List<Boid> {
+    var boids: List<Boid> = [];
+    loop i in 0..12 {
+        let pos := Vector2 { x: (i * 7) % WIDTH, y: (i * 5) % HEIGHT };
+        let vel := Vector2 { x: i % 3 - 1, y: i % 2 };
+        boids.push(Boid { pos: pos, vel: vel });
+    }
+    boids
+}
+
+// Maps a coordinate back into [0, size). Input may be one step outside.
+pub fn wrap(value: i32, size: i32) -> i32 {
+    if value < 0 {
+        value + size
+    } else if value >= size {
+        value - size
+    } else {
+        value
+    }
+}
+
+// Clamps one velocity component to [-MAX_SPEED, MAX_SPEED].
+fn clamp_speed(value: i32) -> i32 {
+    if value > MAX_SPEED {
+        MAX_SPEED
+    } else if value < -MAX_SPEED {
+        -MAX_SPEED
+    } else {
+        value
+    }
+}
+
+// Squared plane distance between two points.
+fn distance_sq(a: borrow Vector2, b: borrow Vector2) -> i32 {
+    let dx := a.x - b.x;
+    let dy := a.y - b.y;
+    dx * dx + dy * dy
+}
+
+// Sums the offsets away from every other boid closer than the separation
+// radius. A zero distance is skipped, so the boid never repels itself.
+pub fn compute_separation(boid: borrow Boid, others: borrow List<Boid>) -> Vector2 {
+    var sum := Vector2 { x: 0, y: 0 };
+    loop other in others {
+        let d := distance_sq(boid.pos.borrow(), other.pos.borrow());
+        if d > 0 && d < SEPARATION_RADIUS_SQ {
+            sum.x += boid.pos.x - other.pos.x;
+            sum.y += boid.pos.y - other.pos.y;
+        }
+    }
+    sum
+}
+
+test fn test_separation_force() {
+    var boids: List<Boid> = [];
+    boids.push(Boid { pos: Vector2 { x: 5, y: 5 }, vel: Vector2 { x: 0, y: 0 } });
+    boids.push(Boid { pos: Vector2 { x: 6, y: 5 }, vel: Vector2 { x: 0, y: 0 } });
+    let force := compute_separation(boids[0].borrow(), boids.borrow());
+    assert(force.x == -1);
+    assert(force.y == 0);
+}
+
+// Returns the wrapped position after moving by velocity.
+pub fn advance(pos: borrow Vector2, vel: borrow Vector2) -> Vector2 {
+    Vector2 {
+        x: wrap(pos.x + vel.x, WIDTH),
+        y: wrap(pos.y + vel.y, HEIGHT),
+    }
+}
+
+test fn test_boundary_wrap() {
+    let pos := Vector2 { x: WIDTH - 1, y: 0 };
+    let vel := Vector2 { x: 2, y: -1 };
+    let next := advance(pos.borrow(), vel.borrow());
+    assert(next.x == 1);
+    assert(next.y == HEIGHT - 1);
+}
+
+// Computes the new velocity of boid `index` from the old state of the flock.
+// Neighbors are the other boids within NEIGHBOR_RADIUS_SQ. Alignment pulls
+// toward their average velocity, cohesion toward their average position.
+fn next_velocity(flock: borrow List<Boid>, index: u32) -> Vector2 {
+    let px := flock[index].pos.x;
+    let py := flock[index].pos.y;
+    let vx := flock[index].vel.x;
+    let vy := flock[index].vel.y;
+    var count: i32 = 0;
+    var sum_vx: i32 = 0;
+    var sum_vy: i32 = 0;
+    var sum_px: i32 = 0;
+    var sum_py: i32 = 0;
+    loop other in flock {
+        let dx := px - other.pos.x;
+        let dy := py - other.pos.y;
+        let d := dx * dx + dy * dy;
+        if d > 0 && d < NEIGHBOR_RADIUS_SQ {
+            count += 1;
+            sum_vx += other.vel.x;
+            sum_vy += other.vel.y;
+            sum_px += other.pos.x;
+            sum_py += other.pos.y;
+        }
+    }
+    let sep := compute_separation(flock[index].borrow(), flock.borrow());
+    var ax: i32 = 0;
+    var ay: i32 = 0;
+    var cx: i32 = 0;
+    var cy: i32 = 0;
+    if count > 0 {
+        ax = (sum_vx / count - vx) / 2;
+        ay = (sum_vy / count - vy) / 2;
+        cx = (sum_px / count - px) / 8;
+        cy = (sum_py / count - py) / 8;
+    }
+    Vector2 {
+        x: clamp_speed(vx + sep.x + ax + cx),
+        y: clamp_speed(vy + sep.y + ay + cy),
+    }
+}
+
+// Advances the whole flock by one step. Every velocity is computed from the
+// old positions first, then velocities and positions are written back.
+pub fn update_boids(flock: share List<Boid>) {
+    var next: List<Vector2> = [];
+    let n := flock.len();
+    loop i in 0..n {
+        next.push(next_velocity(flock.borrow(), i));
+    }
+    loop i in 0..n {
+        flock[i].vel.x = next[i].x;
+        flock[i].vel.y = next[i].y;
+        let moved := advance(flock[i].pos.borrow(), flock[i].vel.borrow());
+        flock[i].pos.x = moved.x;
+        flock[i].pos.y = moved.y;
+    }
+}
+
+// True when every boid lies inside the grid.
+fn all_in_bounds(flock: borrow List<Boid>) -> bool {
+    var inside := true;
+    loop boid in flock {
+        if boid.pos.x < 0 || boid.pos.x >= WIDTH {
+            inside = false;
+        }
+        if boid.pos.y < 0 || boid.pos.y >= HEIGHT {
+            inside = false;
+        }
+    }
+    inside
+}
+
+test fn test_flock_stays_in_bounds() {
+    var flock := new_flock();
+    loop _ in 0..60 {
+        update_boids(flock.share());
+    }
+    assert(all_in_bounds(flock.borrow()));
+    assert(flock.len() == 12);
+}

@@ -1,0 +1,135 @@
+// Evaluator for the Mini LISP expression tree produced by parser.mb.
+// Operators: + (sum), * (product), - (negate one operand, or subtract the
+// rest from the first), and / (integer division of the first operand by each
+// following one).
+
+use alloc;
+use alloc::List;
+use alloc::Box;
+use parser;
+use self::parser::{Cursor, Expr, parse_expr};
+
+// Folds the operands of a call. Returns an error for an unknown operator, a
+// missing operand, or division by zero.
+fn eval_call(op: u32, args: borrow List<Box<Expr>>) -> i32 ! Error {
+    if op != 43 && op != 42 && op != 45 && op != 47 {
+        return Err(Error { code: 4 });
+    }
+    var values: List<i32> = [];
+    loop child in args {
+        let value := try eval_expr(child.borrow()) else {
+            return Err(Error { code: 1 });
+        };
+        values.push(value);
+    }
+    let count := values.len();
+    if count == 0 {
+        if op == 42 {
+            return Ok(1);
+        }
+        if op == 43 {
+            return Ok(0);
+        }
+        return Err(Error { code: 2 });
+    }
+    // The fold runs in i64 so that one i32 operation cannot wrap; every step
+    // is range-checked against i32 and reported as an error instead of trapping.
+    var acc: i64 = values[0] as i64;
+    loop k in 1..count {
+        let value := values[k] as i64;
+        if op == 43 {
+            acc += value;
+        } else if op == 42 {
+            acc *= value;
+        } else if op == 45 {
+            acc -= value;
+        } else {
+            if value == 0 {
+                return Err(Error { code: 3 });
+            }
+            acc = acc / value;
+        }
+        if acc > 2147483647 || acc < -2147483648 {
+            return Err(Error { code: 5 });
+        }
+    }
+    if op == 45 && count == 1 {
+        acc = 0 - acc;
+    }
+    Ok(acc as i32)
+}
+
+// Evaluates an expression tree. Integers evaluate to themselves.
+pub fn eval_expr(expr: borrow Expr) -> i32 ! Error {
+    match expr {
+        Int(value) => Ok(value),
+        Call(op, args) => eval_call(op, args.borrow()),
+    }
+}
+
+// Parses and evaluates a complete source line. Returns None when the text is
+// a syntax error or an evaluation error.
+fn evaluate_text(text: string) -> i32? {
+    var src: List<u32> = [];
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => src.push(byte as u32),
+            None => {}
+        }
+    }
+    var cur := Cursor { pos: 0 };
+    match parse_expr(src.borrow(), cur.share()) {
+        Ok(expr) => match eval_expr(expr.borrow()) {
+            Ok(value) => Some(value),
+            Err(_) => None,
+        }
+        Err(_) => None,
+    }
+}
+
+test fn test_eval_addition() {
+    assert(match evaluate_text("(+ 3 4)") { Some(v) => v == 7, None => false });
+}
+
+test fn test_nested_expr() {
+    assert(match evaluate_text("(* (+ 2 3) 4)") { Some(v) => v == 20, None => false });
+}
+
+test fn test_bare_integers() {
+    assert(match evaluate_text("42") { Some(v) => v == 42, None => false });
+    assert(match evaluate_text("-5") { Some(v) => v == -5, None => false });
+}
+
+test fn test_subtraction_and_division() {
+    assert(match evaluate_text("(- 10 3 2)") { Some(v) => v == 5, None => false });
+    assert(match evaluate_text("(- 7)") { Some(v) => v == -7, None => false });
+    assert(match evaluate_text("(/ 20 2 5)") { Some(v) => v == 2, None => false });
+}
+
+test fn test_empty_operators() {
+    assert(match evaluate_text("(+)") { Some(v) => v == 0, None => false });
+    assert(match evaluate_text("(*)") { Some(v) => v == 1, None => false });
+}
+
+test fn test_division_by_zero_is_an_error() {
+    assert(match evaluate_text("(/ 1 0)") { Some(_) => false, None => true });
+}
+
+test fn test_overflow_is_an_error() {
+    assert(match evaluate_text("(* 100000 100000)") { Some(_) => false, None => true });
+    assert(match evaluate_text("(+ 2000000000 1000000000)") { Some(_) => false, None => true });
+    assert(match evaluate_text("(+ 200000000 200000000 200000000 200000000)") {
+        Some(v) => v == 800000000,
+        None => false,
+    });
+}
+
+test fn test_unknown_operator_is_an_error() {
+    assert(match evaluate_text("(% 1 2)") { Some(_) => false, None => true });
+}
+
+test fn test_syntax_errors() {
+    assert(match evaluate_text("(+ 1") { Some(_) => false, None => true });
+    assert(match evaluate_text(")") { Some(_) => false, None => true });
+    assert(match evaluate_text("12ab") { Some(_) => false, None => true });
+}

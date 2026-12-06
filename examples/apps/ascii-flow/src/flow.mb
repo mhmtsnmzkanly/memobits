@@ -1,0 +1,306 @@
+// Mermaid-like flowchart parsing and ASCII box rendering, independent of
+// terminal I/O. Text is stored as Unicode scalars (u32) so that input read
+// with read_scalar can be compared and drawn directly.
+//
+// Accepted line forms (ASCII only, ids contain no spaces):
+//   A[Start]                    a standalone node definition
+//   A[Start] --> B[Process]     a node pair joined by one edge
+
+use alloc;
+use alloc::List;
+
+pub type Node {
+    pub id: List<u32>,
+    pub label: List<u32>,
+}
+
+pub type Edge {
+    pub from_id: List<u32>,
+    pub to_id: List<u32>,
+}
+
+pub type FlowGraph {
+    pub nodes: List<Node>,
+    pub edges: List<Edge>,
+}
+
+pub type ParseKind [Empty, InvalidId, MissingBracket, MissingArrow]
+
+// Parse failures are Error values so that they can be used with `T ! E`.
+pub type ParseError: Error { pub kind: ParseKind }
+
+fn fail(kind: ParseKind) -> ParseError {
+    ParseError { code: 1, kind: kind }
+}
+
+pub fn empty_graph() -> FlowGraph {
+    var nodes: List<Node> = [];
+    var edges: List<Edge> = [];
+    FlowGraph { nodes: nodes, edges: edges }
+}
+
+// Returns a new list holding the same scalars as `items`.
+fn copy_list(items: borrow List<u32>) -> List<u32> {
+    var out: List<u32> = [];
+    loop value in items {
+        out.push(value);
+    }
+    out
+}
+
+// True when both lists hold the same scalars in the same order.
+pub fn same_scalars(a: borrow List<u32>, b: borrow List<u32>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    loop i in 0..a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    true
+}
+
+// True when the scalars equal the ASCII text. Used by tests and by the
+// terminal loop to compare commands such as `exit`.
+pub fn matches_text(items: borrow List<u32>, expected: string) -> bool {
+    if items.len() != expected.len() {
+        return false;
+    }
+    loop i in 0..expected.len() {
+        match expected.byte_at(i) {
+            Some(byte) => {
+                if items[i] != byte as u32 {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+// Builds a scalar list from ASCII text.
+pub fn scalars_of(text: string) -> List<u32> {
+    var out: List<u32> = [];
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => out.push(byte as u32),
+            None => out.push(0),
+        }
+    }
+    out
+}
+
+fn is_space(value: u32) -> bool {
+    value == 32 || value == 9 || value == 13
+}
+
+// Index of the first non-blank scalar at or after `start`, or line.len().
+fn skip_spaces(line: borrow List<u32>, start: u32) -> u32 {
+    var i := start;
+    loop {
+        if i >= line.len() {
+            break;
+        }
+        if !is_space(line[i]) {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+// Index of the first `target` at or after `start`, or line.len().
+fn find_scalar(line: borrow List<u32>, start: u32, target: u32) -> u32 {
+    var i := start;
+    loop {
+        if i >= line.len() {
+            break;
+        }
+        if line[i] == target {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+// Parses `ID[Label]` starting at `start`. The id must be non-empty and free of
+// spaces, and the label ends at the first `]`.
+fn parse_node(line: borrow List<u32>, start: u32) -> Node ! ParseError {
+    let open := find_scalar(line, start, 91 /* '[' */);
+    if open >= line.len() {
+        return Err(fail(ParseKind::MissingBracket));
+    }
+    if open == start {
+        return Err(fail(ParseKind::InvalidId));
+    }
+    loop i in start..open {
+        if is_space(line[i]) {
+            return Err(fail(ParseKind::InvalidId));
+        }
+    }
+    let close := find_scalar(line, open, 93 /* ']' */);
+    if close >= line.len() {
+        return Err(fail(ParseKind::MissingBracket));
+    }
+    var id: List<u32> = [];
+    loop i in start..open {
+        id.push(line[i]);
+    }
+    var label: List<u32> = [];
+    loop i in open + 1..close {
+        label.push(line[i]);
+    }
+    Ok(Node { id: id, label: label })
+}
+
+// True when a node with this id already exists.
+fn has_node(nodes: borrow List<Node>, id: borrow List<u32>) -> bool {
+    loop i in 0..nodes.len() {
+        if same_scalars(nodes[i].id.borrow(), id) {
+            return true;
+        }
+    }
+    false
+}
+
+// Index of the node with this id, or nodes.len() when it is missing.
+fn find_node(nodes: borrow List<Node>, id: borrow List<u32>) -> u32 {
+    loop i in 0..nodes.len() {
+        if same_scalars(nodes[i].id.borrow(), id) {
+            return i;
+        }
+    }
+    nodes.len()
+}
+
+// Parses one input line into the graph. A line is either a standalone node
+// or `from --> to`. Nodes are added once per id, and each arrow adds an edge.
+pub fn parse_mermaid_line(line: borrow List<u32>, graph: share FlowGraph) -> bool ! ParseError {
+    let start := skip_spaces(line, 0);
+    if start >= line.len() {
+        return Err(fail(ParseKind::Empty));
+    }
+    let from_node := try parse_node(line, start) else error { return Err(error); };
+    let from_close := find_scalar(line, start, 93 /* ']' */);
+    let arrow := skip_spaces(line, from_close + 1);
+    if arrow >= line.len() {
+        let standalone_id := copy_list(from_node.id.borrow());
+        if !has_node(graph.nodes.borrow(), standalone_id.borrow()) {
+            graph.nodes.push(from_node);
+        }
+        return Ok(true);
+    }
+    if arrow + 2 >= line.len() {
+        return Err(fail(ParseKind::MissingArrow));
+    }
+    if line[arrow] != 45 || line[arrow + 1] != 45 || line[arrow + 2] != 62 {
+        return Err(fail(ParseKind::MissingArrow));
+    }
+    let to_start := skip_spaces(line, arrow + 3);
+    let to_node := try parse_node(line, to_start) else error { return Err(error); };
+    let from_id := copy_list(from_node.id.borrow());
+    let to_id := copy_list(to_node.id.borrow());
+    if !has_node(graph.nodes.borrow(), from_id.borrow()) {
+        graph.nodes.push(from_node);
+    }
+    if !has_node(graph.nodes.borrow(), to_id.borrow()) {
+        graph.nodes.push(to_node);
+    }
+    graph.edges.push(Edge { from_id: from_id, to_id: to_id });
+    Ok(true)
+}
+
+// True when a parse outcome is Ok.
+fn parsed_ok(outcome: bool ! ParseError) -> bool {
+    match outcome {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn push_repeat(out: share List<u32>, value: u32, count: u32) {
+    loop _ in 0..count {
+        out.push(value);
+    }
+}
+
+// Draws `+---+`, `| label |`, `+---+` and returns the box width.
+fn draw_box(out: share List<u32>, label: borrow List<u32>) -> u32 {
+    let width := label.len() + 4;
+    out.push(43 /* '+' */);
+    push_repeat(out.share(), 45 /* '-' */, width - 2);
+    out.push(43);
+    out.push(10);
+    out.push(124 /* '|' */);
+    out.push(32);
+    loop value in label {
+        out.push(value);
+    }
+    out.push(32);
+    out.push(124);
+    out.push(10);
+    out.push(43);
+    push_repeat(out.share(), 45, width - 2);
+    out.push(43);
+    out.push(10);
+    width
+}
+
+// Draws the edge from `from_label`'s box to `to_label`'s box below it. The
+// arrow sits at the centre column of the source box.
+fn draw_edge(out: share List<u32>, from_label: borrow List<u32>, to_label: borrow List<u32>) {
+    let width := draw_box(out.share(), from_label);
+    let column := width / 2;
+    push_repeat(out.share(), 32, column);
+    out.push(124 /* '|' */);
+    out.push(10);
+    push_repeat(out.share(), 32, column);
+    out.push(118 /* 'v' */);
+    out.push(10);
+    let _to_width := draw_box(out.share(), to_label);
+    out.push(10);
+}
+
+// Renders every edge as a box, an arrow and a box, separated by a blank line.
+// Each node appears once per edge it takes part in.
+pub fn render_ascii_box(graph: borrow FlowGraph) -> List<u32> {
+    var out: List<u32> = [];
+    loop edge in graph.edges {
+        let from_index := find_node(graph.nodes.borrow(), edge.from_id.borrow());
+        let to_index := find_node(graph.nodes.borrow(), edge.to_id.borrow());
+        draw_edge(
+            out.share(),
+            graph.nodes[from_index].label.borrow(),
+            graph.nodes[to_index].label.borrow(),
+        );
+    }
+    out
+}
+
+test fn test_node_parsing() {
+    var graph := empty_graph();
+    let parsed := parse_mermaid_line(scalars_of("A[Start]").borrow(), graph.share());
+    assert(parsed_ok(parsed));
+    assert(graph.nodes.len() == 1);
+    assert(graph.edges.len() == 0);
+    assert(same_scalars(graph.nodes[0].id.borrow(), scalars_of("A").borrow()));
+    assert(matches_text(graph.nodes[0].label.borrow(), "Start"));
+}
+
+test fn test_simple_edge_render() {
+    var graph := empty_graph();
+    let parsed := parse_mermaid_line(scalars_of("A[Start] --> B[Process]").borrow(), graph.share());
+    assert(parsed_ok(parsed));
+    assert(graph.nodes.len() == 2);
+    assert(graph.edges.len() == 1);
+    let canvas := render_ascii_box(graph.borrow());
+    assert(
+        matches_text(
+            canvas.borrow(),
+            "+-------+\n| Start |\n+-------+\n    |\n    v\n+---------+\n| Process |\n+---------+\n\n",
+        ),
+    );
+}

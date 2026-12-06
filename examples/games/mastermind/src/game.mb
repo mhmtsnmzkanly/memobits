@@ -1,0 +1,80 @@
+// Mastermind rules: four colors drawn from 1 through 6 and a two-number score.
+
+// A code holds four colors; each color is a digit from 1 through 6.
+pub type ColorCode = array<u8, 4>;
+
+// Bulls are exact position matches; cows are colors present elsewhere.
+pub type Feedback {
+    pub bulls: u8,
+    pub cows: u8,
+}
+
+// Returns the color 1..6 for an ASCII digit scalar, or 0 for any other scalar.
+pub fn color_from_scalar(value: u32) -> u8 {
+    if value >= 0x31 && value <= 0x36 {
+        (value - 0x30) as u8
+    } else {
+        0
+    }
+}
+
+// Scores a guess against the secret. Each secret and guess position takes part
+// in at most one match: exact matches are counted first, then cows.
+pub fn score_guess(secret: borrow ColorCode, guess: borrow ColorCode) -> Feedback {
+    var bulls: u8 = 0;
+    var cows: u8 = 0;
+    var secret_used: array<bool, 4> = [false; 4];
+    var guess_used: array<bool, 4> = [false; 4];
+    loop i in 0..4 {
+        if secret[i] == guess[i] {
+            bulls += 1;
+            secret_used[i] = true;
+            guess_used[i] = true;
+        }
+    }
+    loop i in 0..4 {
+        if !guess_used[i] {
+            loop j in 0..4 {
+                if !secret_used[j] && secret[j] == guess[i] {
+                    cows += 1;
+                    secret_used[j] = true;
+                    break;
+                }
+            }
+        }
+    }
+    Feedback { bulls: bulls, cows: cows }
+}
+
+test fn test_bulls_and_cows() {
+    let secret: ColorCode = [1, 2, 3, 4];
+    let guess: ColorCode = [1, 3, 2, 5];
+    let feedback := score_guess(secret.borrow(), guess.borrow());
+    assert(feedback.bulls == 1);
+    assert(feedback.cows == 2);
+}
+
+test fn test_exact_win() {
+    let secret: ColorCode = [1, 2, 3, 4];
+    let guess: ColorCode = [1, 2, 3, 4];
+    let feedback := score_guess(secret.borrow(), guess.borrow());
+    assert(feedback.bulls == 4);
+    assert(feedback.cows == 0);
+}
+
+// Only one secret 2 may be matched: the third guess 2 is an exact bull and the
+// first guess 2 takes the single unmatched secret 2.
+test fn test_repeated_colors_are_counted_once() {
+    let secret: ColorCode = [1, 1, 2, 2];
+    let guess: ColorCode = [2, 2, 2, 6];
+    let feedback := score_guess(secret.borrow(), guess.borrow());
+    assert(feedback.bulls == 1);
+    assert(feedback.cows == 1);
+}
+
+test fn test_color_from_scalar() {
+    assert(color_from_scalar(0x31) == 1);
+    assert(color_from_scalar(0x36) == 6);
+    assert(color_from_scalar(0x37) == 0);
+    assert(color_from_scalar(0x20) == 0);
+}

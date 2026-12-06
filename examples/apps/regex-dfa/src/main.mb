@@ -1,0 +1,170 @@
+// Interactive regex compiler over standard input and output.
+// "pattern: <regex>" compiles a pattern (letters a-z, `|`, `*`, `()` and
+// concatenation) and reports the AST, NFA, DFA and minimized DFA sizes.
+// "text: <word>" matches the word against the last compiled pattern and
+// prints MATCH or NO MATCH. End of input stops the session.
+use alloc;
+use alloc::List;
+use regex;
+use dfa;
+use self::dfa::Compiled;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Pattern and text lines are capped so the automata stay bounded.
+const MAX_LINE: u32 = 256;
+
+// Writes an ASCII string one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Writes a non-negative integer in decimal.
+fn write_number(value: u32) {
+    if value >= 10 {
+        write_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Reads one line into `line`. Returns false only when input ended before any
+// scalar of the line was read.
+fn read_line(line: share List<u32>) -> bool {
+    var seen := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return seen;
+        }
+        seen = true;
+        if value == 10 {
+            return true;
+        }
+        line.push(value);
+    }
+}
+
+fn is_blank_scalar(value: u32) -> bool {
+    value == 32 || value == 9 || value == 13
+}
+
+// True when `line` begins with the ASCII word `prefix`.
+fn has_prefix(line: borrow List<u32>, prefix: string) -> bool {
+    if line.len() < prefix.len() {
+        return false;
+    }
+    var same := true;
+    loop i in 0..prefix.len() {
+        match prefix.byte_at(i) {
+            Some(byte) => {
+                if line[i] != byte as u32 { same = false; }
+            }
+            None => { same = false; }
+        }
+    }
+    same
+}
+
+// Copies line[start..] without leading or trailing blanks.
+fn trimmed(line: borrow List<u32>, start: u32) -> List<u32> {
+    var first := start;
+    loop {
+        if first >= line.len() || !is_blank_scalar(line[first]) { break; }
+        first += 1;
+    }
+    var last := line.len();
+    loop {
+        if last <= first || !is_blank_scalar(line[last - 1]) { break; }
+        last -= 1;
+    }
+    var out: List<u32> = [];
+    var i := first;
+    loop {
+        if i >= last { break; }
+        out.push(line[i]);
+        i += 1;
+    }
+    out
+}
+
+fn all_letters(text: borrow List<u32>) -> bool {
+    loop value in text {
+        if value < 97 || value > 122 { return false; }
+    }
+    true
+}
+
+fn report_compiled(machine: borrow Compiled) {
+    write_text("ast nodes: ");
+    write_number(machine.ast_nodes);
+    write_text("\nnfa states: ");
+    write_number(machine.nfa_states);
+    write_text("\ndfa states: ");
+    write_number(machine.dfa_states);
+    write_text("\nminimized dfa states: ");
+    write_number(machine.min_states);
+    write_text("\n");
+}
+
+fn main() -> i32 {
+    var machine := dfa::empty_machine();
+    var have_pattern := false;
+    loop {
+        write_text("regex> ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_scalar(10);
+            break;
+        }
+        if line.len() > MAX_LINE {
+            write_text("error: line too long\n");
+            continue;
+        }
+        if has_prefix(line.borrow(), "pattern:") {
+            let pattern := trimmed(line.borrow(), 8);
+            match dfa::compile(pattern.borrow()) {
+                Ok(compiled) => {
+                    machine = compiled;
+                    have_pattern = true;
+                    report_compiled(machine.borrow());
+                }
+                Err(error) => {
+                    have_pattern = false;
+                    if error.code == 1 {
+                        write_text("error: syntax error at offset ");
+                        write_number(error.offset);
+                        write_text("\n");
+                    } else {
+                        write_text("error: automaton exceeds the state limit\n");
+                    }
+                }
+            }
+        } else if has_prefix(line.borrow(), "text:") {
+            if !have_pattern {
+                write_text("error: no pattern compiled yet\n");
+                continue;
+            }
+            let text := trimmed(line.borrow(), 5);
+            if !all_letters(text.borrow()) {
+                write_text("error: text may contain only the letters a-z\n");
+                continue;
+            }
+            if dfa::run(machine.trans.borrow(), machine.accepting.borrow(), text.borrow()) {
+                write_text("MATCH\n");
+            } else {
+                write_text("NO MATCH\n");
+            }
+        } else if trimmed(line.borrow(), 0).len() == 0 {
+            continue;
+        } else {
+            write_text("error: expected 'pattern: <regex>' or 'text: <word>'\n");
+        }
+    }
+    0
+}

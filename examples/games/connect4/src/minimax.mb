@@ -1,0 +1,79 @@
+// Depth-limited minimax for the computer player (PlayerO).
+// Scores are from PlayerO's point of view. Wins are scaled by the remaining
+// depth so that faster wins and slower losses are preferred.
+
+use board;
+
+use self::board::{
+    Board,
+    COLUMNS,
+    COMPUTER,
+    HUMAN,
+    new_board,
+    drop_piece,
+    undo_drop,
+    column_full,
+    board_full,
+    has_four,
+    set_cell,
+};
+
+const WIN_SCORE: i32 = 1000000;
+const SEARCH_DEPTH: u32 = 4;
+
+pub fn minimax(board: share Board, depth: u32, is_maximizing: bool) -> i32 {
+    if has_four(board.borrow(), COMPUTER) {
+        return WIN_SCORE + depth as i32;
+    }
+    if has_four(board.borrow(), HUMAN) {
+        return 0 - WIN_SCORE - depth as i32;
+    }
+    if depth == 0 || board_full(board.borrow()) {
+        return 0;
+    }
+    var best: i32 = if is_maximizing { 0 - WIN_SCORE * 2 } else { WIN_SCORE * 2 };
+    let who := if is_maximizing { COMPUTER } else { HUMAN };
+    loop col in 0..COLUMNS {
+        if !column_full(board.borrow(), col) {
+            let _row := drop_piece(board.share(), col, who);
+            let score := minimax(board.share(), depth - 1, !is_maximizing);
+            undo_drop(board.share(), col);
+            if is_maximizing && score > best {
+                best = score;
+            }
+            if !is_maximizing && score < best {
+                best = score;
+            }
+        }
+    }
+    best
+}
+
+// Picks the computer's column. Columns are tried centre-first so that equal
+// scores favour the middle of the board.
+pub fn find_best_move(board: share Board) -> u32 {
+    let order: array<u32, 7> = [3, 2, 4, 1, 5, 0, 6];
+    var best_col: u32 = 3;
+    var best_score: i32 = 0 - WIN_SCORE * 2;
+    loop k in 0..COLUMNS {
+        let col := order[k];
+        if !column_full(board.borrow(), col) {
+            let _row := drop_piece(board.share(), col, COMPUTER);
+            let score := minimax(board.share(), SEARCH_DEPTH - 1, false);
+            undo_drop(board.share(), col);
+            if score > best_score {
+                best_score = score;
+                best_col = col;
+            }
+        }
+    }
+    best_col
+}
+
+test fn test_ai_block() {
+    var board := new_board();
+    set_cell(board.share(), 0, 0, HUMAN);
+    set_cell(board.share(), 0, 1, HUMAN);
+    set_cell(board.share(), 0, 2, HUMAN);
+    assert(find_best_move(board.share()) == 3);
+}

@@ -1,0 +1,69 @@
+// Interactive ASCII flowchart renderer over standard input and output.
+// Each input line is parsed as Mermaid-like text and the whole graph is
+// redrawn. read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+use alloc;
+use alloc::List;
+use flow;
+use self::flow::{empty_graph, parse_mermaid_line, render_ascii_box, matches_text};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+fn write_list(items: borrow List<u32>) {
+    loop value in items {
+        write_scalar(value);
+    }
+}
+
+// Appends scalars to `line` up to a newline. Returns false when EOF was hit.
+fn read_line(line: share List<u32>) -> bool {
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return false;
+        }
+        if value == 10 {
+            return true;
+        }
+        line.push(value);
+    }
+}
+
+fn main() -> i32 {
+    var graph := empty_graph();
+    loop {
+        write_text("flow> ");
+        var line: List<u32> = [];
+        let got_newline := read_line(line.share());
+        if !got_newline && line.len() == 0 {
+            write_text("\nInput ended.\n");
+            return 0;
+        }
+        if matches_text(line.borrow(), "exit") {
+            break;
+        }
+        match parse_mermaid_line(line.borrow(), graph.share()) {
+            Ok(_) => {
+                let canvas := render_ascii_box(graph.borrow());
+                write_list(canvas.borrow());
+            }
+            Err(_) => write_text("Could not parse: use A[Label] or A[Label] --> B[Label]\n"),
+        }
+        if !got_newline {
+            write_text("\nInput ended.\n");
+            return 0;
+        }
+    }
+    write_text("Bye.\n");
+    0
+}

@@ -1,0 +1,94 @@
+// Interactive 2048 on standard input and output.
+// Keys: w, a, s, d move the board; q quits; EOF ends the game.
+// Other input is ignored, so line endings are harmless.
+
+use logic;
+use self::logic::{Grid2048, new_grid, apply_move, spawn_random_tile, tile_sum};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF_SCALAR: u32 = 0x11_0000;
+
+// Writes an unsigned integer in decimal, without a line ending.
+fn write_u32(value: u32) {
+    var divisor: u32 = 1;
+    loop {
+        if value / divisor >= 10 {
+            divisor = divisor * 10;
+        } else {
+            break;
+        }
+    }
+    var rest := value;
+    loop {
+        write_scalar(48 + rest / divisor);
+        rest = rest % divisor;
+        if divisor == 1 {
+            break;
+        }
+        divisor = divisor / 10;
+    }
+}
+
+// Writes ASCII text byte by byte; every byte is one Unicode scalar.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        let byte := match text.byte_at(i) {
+            Some(value) => value as u32,
+            None => 63,
+        };
+        write_scalar(byte);
+    }
+}
+
+fn write_board(grid: borrow Grid2048) {
+    loop r in 0..4 {
+        loop c in 0..4 {
+            let value := grid.tiles[r * 4 + c];
+            if value == 0 {
+                write_scalar(46);
+            } else {
+                write_u32(value);
+            }
+            write_scalar(32);
+        }
+        write_scalar(10);
+    }
+    write_text("Score: ");
+    write_u32(grid.score);
+    write_scalar(10);
+}
+
+fn is_move_key(key: u32) -> bool {
+    key == 119 || key == 97 || key == 115 || key == 100
+}
+
+fn main() -> i32 ! Error {
+    var grid := new_grid(2048);
+    spawn_random_tile(grid.share());
+    spawn_random_tile(grid.share());
+    var moves: u32 = 0;
+    write_board(grid.borrow());
+    write_text("Move (w/a/s/d): ");
+    loop {
+        let key := read_scalar();
+        if key == EOF_SCALAR || key == 113 {
+            break;
+        }
+        if is_move_key(key) {
+            if apply_move(grid.share(), key) {
+                spawn_random_tile(grid.share());
+                moves += 1;
+                write_board(grid.borrow());
+            } else {
+                write_text("No tile moved.\n");
+            }
+            write_text("Move (w/a/s/d): ");
+        }
+    }
+    write_text("\nGame over. Moves: ");
+    write_u32(moves);
+    write_scalar(10);
+    Ok(moves as i32)
+}

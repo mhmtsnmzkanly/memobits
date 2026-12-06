@@ -1,0 +1,200 @@
+// 2048 board logic on a 4x4 grid stored row-major in a fixed u32 array.
+// Only slide_left is written by hand; the other directions rotate the board
+// so that the requested edge becomes the left edge, slide, and rotate back.
+
+pub type Grid2048 {
+    pub tiles: array<u32, 16>,
+    pub score: u32,
+    pub seed: u32,
+}
+
+// Xorshift32 state; a zero seed would stay zero forever, so it is replaced.
+pub fn new_grid(seed: u32) -> Grid2048 {
+    let safe_seed: u32 = if seed == 0 { 0x9E37_79B9 } else { seed };
+    Grid2048 { tiles: [0; 16], score: 0, seed: safe_seed }
+}
+
+fn next_random(grid: share Grid2048) -> u32 {
+    var x := grid.seed;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 17);
+    x = x ^ (x << 5);
+    grid.seed = x;
+    x
+}
+
+// Merges one row (cells base .. base + 3) toward index 0. A tile produced by a
+// merge cannot merge again in the same move. Returns true if any cell changed.
+fn slide_row(grid: share Grid2048, base: i32) -> bool {
+    var out: array<u32, 4> = [0; 4];
+    var len: i32 = 0;
+    var merged_last := false;
+    loop c in 0..4 {
+        let value := grid.tiles[base + c];
+        if value != 0 {
+            if len > 0 && !merged_last && out[len - 1] == value {
+                out[len - 1] = value * 2;
+                grid.score += value * 2;
+                merged_last = true;
+            } else {
+                out[len] = value;
+                len += 1;
+                merged_last = false;
+            }
+        }
+    }
+    var changed := false;
+    loop c in 0..4 {
+        if grid.tiles[base + c] != out[c] {
+            changed = true;
+        }
+        grid.tiles[base + c] = out[c];
+    }
+    changed
+}
+
+// Slides and merges every row toward the left edge. Returns true if the board changed.
+pub fn slide_left(grid: share Grid2048) -> bool {
+    var changed := false;
+    loop row in 0..4 {
+        if slide_row(grid, row * 4) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+// Rotates the board 90 degrees clockwise: new[r][c] = old[3 - c][r].
+pub fn rotate_cw(grid: share Grid2048) {
+    var old: array<u32, 16> = [0; 16];
+    loop i in 0..16 {
+        old[i] = grid.tiles[i];
+    }
+    loop r in 0..4 {
+        loop c in 0..4 {
+            grid.tiles[r * 4 + c] = old[(3 - c) * 4 + r];
+        }
+    }
+}
+
+pub fn rotate_times(grid: share Grid2048, times: i32) {
+    loop _ in 0..times {
+        rotate_cw(grid);
+    }
+}
+
+// Applies one move for a key code: 'w' (119), 'a' (97), 's' (115) or 'd' (100).
+// Returns true if the board changed. Other keys leave the board unchanged.
+pub fn apply_move(grid: share Grid2048, key: u32) -> bool {
+    if key == 97 {
+        return slide_left(grid);
+    }
+    if key == 100 {
+        // Right edge -> left edge takes two clockwise turns.
+        rotate_times(grid, 2);
+        let moved := slide_left(grid);
+        rotate_times(grid, 2);
+        return moved;
+    }
+    if key == 119 {
+        // Top edge -> left edge takes three clockwise turns (one counter-clockwise).
+        rotate_times(grid, 3);
+        let moved := slide_left(grid);
+        rotate_times(grid, 1);
+        return moved;
+    }
+    if key == 115 {
+        // Bottom edge -> left edge takes one clockwise turn.
+        rotate_times(grid, 1);
+        let moved := slide_left(grid);
+        rotate_times(grid, 3);
+        return moved;
+    }
+    false
+}
+
+// Places one new tile (2 with 90% chance, 4 otherwise) on a random empty cell.
+// Returns false when the board is full.
+pub fn spawn_random_tile(grid: share Grid2048) -> bool {
+    var empties: u32 = 0;
+    loop i in 0..16 {
+        if grid.tiles[i] == 0 {
+            empties += 1;
+        }
+    }
+    if empties == 0 {
+        return false;
+    }
+    let pick := next_random(grid) % empties;
+    let value: u32 = if next_random(grid) % 10 == 0 { 4 } else { 2 };
+    var seen: u32 = 0;
+    loop i in 0..16 {
+        if grid.tiles[i] == 0 {
+            if seen == pick {
+                grid.tiles[i] = value;
+                return true;
+            }
+            seen += 1;
+        }
+    }
+    false
+}
+
+pub fn tile_sum(grid: borrow Grid2048) -> u32 {
+    var total: u32 = 0;
+    loop i in 0..16 {
+        total += grid.tiles[i];
+    }
+    total
+}
+
+test fn test_tile_merge() {
+    var grid := new_grid(1);
+    grid.tiles[0] = 2;
+    grid.tiles[1] = 2;
+    assert(slide_left(grid.share()));
+    assert(grid.tiles[0] == 4);
+    assert(grid.tiles[1] == 0);
+    assert(grid.tiles[2] == 0);
+    assert(grid.tiles[3] == 0);
+}
+
+test fn test_score_increment() {
+    var grid := new_grid(1);
+    grid.tiles[0] = 2;
+    grid.tiles[1] = 2;
+    grid.tiles[2] = 2;
+    grid.tiles[3] = 2;
+    assert(slide_left(grid.share()));
+    assert(grid.score == 8);
+    assert(grid.tiles[0] == 4);
+    assert(grid.tiles[1] == 4);
+    assert(grid.tiles[2] == 0);
+}
+
+test fn test_moves_use_rotation() {
+    var up := new_grid(1);
+    up.tiles[4] = 2;
+    assert(apply_move(up.share(), 119));
+    assert(up.tiles[0] == 2);
+    assert(up.tiles[4] == 0);
+
+    var right := new_grid(1);
+    right.tiles[0] = 2;
+    assert(apply_move(right.share(), 100));
+    assert(right.tiles[3] == 2);
+    assert(right.tiles[0] == 0);
+
+    var down := new_grid(1);
+    down.tiles[1] = 2;
+    assert(apply_move(down.share(), 115));
+    assert(down.tiles[13] == 2);
+    assert(down.tiles[1] == 0);
+}
+
+test fn test_spawn_adds_one_tile() {
+    var grid := new_grid(7);
+    assert(spawn_random_tile(grid.share()));
+    let sum := tile_sum(grid.borrow());
+    assert(sum == 2 || sum == 4);
+}

@@ -1,0 +1,111 @@
+// Interactive Mini LISP REPL over standard input and output.
+// Each line is parsed and evaluated: "mlisp> " prompts, "=> N" shows the
+// result, and "exit" or end of input stops the session.
+use alloc;
+use alloc::List;
+use parser;
+use self::parser::{Cursor, parse_expr};
+use eval;
+use self::eval::eval_expr;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes a non-negative integer in decimal.
+fn write_unsigned(value: u32) {
+    if value >= 10 {
+        write_unsigned(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+fn write_int(value: i32) {
+    if value < 0 {
+        write_scalar(45);
+        write_unsigned((0 - value) as u32);
+    } else {
+        write_unsigned(value as u32);
+    }
+}
+
+// Reads one line into `line`. Returns false only when input ended before any
+// scalar of the line was read.
+fn read_line(line: share List<u32>) -> bool {
+    var seen := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return seen;
+        }
+        seen = true;
+        if value == 10 {
+            return true;
+        }
+        line.push(value);
+    }
+}
+
+// True when the line holds only spaces, tabs or carriage returns.
+fn is_blank(line: borrow List<u32>) -> bool {
+    var blank := true;
+    loop value in line {
+        if value != 32 && value != 9 && value != 13 {
+            blank = false;
+        }
+    }
+    blank
+}
+
+// True when the line is exactly "exit", ignoring surrounding spaces.
+fn is_exit(line: borrow List<u32>) -> bool {
+    var cur := Cursor { pos: 0 };
+    parser::skip_spaces(line, cur.share());
+    let rest := line.len() - cur.pos;
+    if rest != 4 {
+        return false;
+    }
+    line[cur.pos] == 101
+        && line[cur.pos + 1] == 120
+        && line[cur.pos + 2] == 105
+        && line[cur.pos + 3] == 116
+}
+
+fn main() -> i32 {
+    loop {
+        write_text("mlisp> ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_scalar(10);
+            break;
+        }
+        if is_blank(line.borrow()) {
+            continue;
+        }
+        if is_exit(line.borrow()) {
+            break;
+        }
+        var cur := Cursor { pos: 0 };
+        match parse_expr(line.borrow(), cur.share()) {
+            Ok(expr) => match eval_expr(expr.borrow()) {
+                Ok(value) => {
+                    write_text("=> ");
+                    write_int(value);
+                    write_scalar(10);
+                }
+                Err(_) => write_text("error: evaluation failed\n"),
+            }
+            Err(_) => write_text("error: syntax\n"),
+        }
+    }
+    0
+}

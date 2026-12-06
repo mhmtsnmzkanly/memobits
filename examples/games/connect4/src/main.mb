@@ -1,0 +1,118 @@
+// Interactive Connect-4 against a minimax computer player over standard
+// input and output. The human plays X (PlayerX) and moves first; the
+// computer plays O (PlayerO). read_scalar returns 0x110000 at EOF.
+use board;
+use minimax;
+
+use self::board::{
+    Board,
+    ROWS,
+    COLUMNS,
+    HUMAN,
+    COMPUTER,
+    new_board,
+    drop_piece,
+    has_four,
+    board_full,
+    column_full,
+    cell_scalar_at,
+};
+
+use self::minimax::find_best_move;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Prints the board top row first, followed by the column numbers.
+fn draw(game: borrow Board) {
+    loop row in 0..ROWS {
+        loop col in 0..COLUMNS {
+            let index := (ROWS - 1 - row) * COLUMNS + col;
+            if col > 0 {
+                write_scalar(32);
+            }
+            write_scalar(cell_scalar_at(game, index));
+        }
+        write_scalar(10);
+    }
+    write_text("0 1 2 3 4 5 6\n");
+}
+
+// Reads one line and returns its first non-blank scalar, or 10 for a blank line
+// and 0x110000 at EOF.
+fn read_choice() -> u32 {
+    var choice: u32 = 10;
+    var found := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return value;
+        }
+        if value == 10 {
+            break;
+        }
+        if !found && value != 32 && value != 13 && value != 9 {
+            choice = value;
+            found = true;
+        }
+    }
+    choice
+}
+
+fn main() -> i32 {
+    var game := new_board();
+    loop {
+        draw(game.borrow());
+        write_text("Column (0-6): ");
+        let choice := read_choice();
+        if choice == 0x11_0000 {
+            write_text("\nInput ended before the game finished.\n");
+            return 0;
+        }
+        if choice < 48 || choice > 54 {
+            write_text("Please enter a column from 0 to 6.\n");
+            continue;
+        }
+        let col := choice - 48;
+        if column_full(game.borrow(), col) {
+            write_text("That column is full.\n");
+            continue;
+        }
+        let _human := drop_piece(game.share(), col, HUMAN);
+        if has_four(game.borrow(), HUMAN) {
+            draw(game.borrow());
+            write_text("You win!\n");
+            return 1;
+        }
+        if board_full(game.borrow()) {
+            draw(game.borrow());
+            write_text("It is a draw.\n");
+            return 0;
+        }
+        let ai_col := find_best_move(game.share());
+        let _ai := drop_piece(game.share(), ai_col, COMPUTER);
+        write_text("Computer plays column ");
+        write_scalar(48 + ai_col);
+        write_text(".\n");
+        if has_four(game.borrow(), COMPUTER) {
+            draw(game.borrow());
+            write_text("The computer wins.\n");
+            return 2;
+        }
+        if board_full(game.borrow()) {
+            draw(game.borrow());
+            write_text("It is a draw.\n");
+            return 0;
+        }
+    }
+}

@@ -1,0 +1,112 @@
+// Interactive roguelike over standard input and output.
+// Keys: w/a/s/d move the player, q quits, and EOF ends the session.
+// read_scalar returns 0x110000 at end of input.
+
+use dungeon;
+use self::dungeon::{Tile, Dungeon, SIZE, cell_index, starting_dungeon, move_player, remaining_gold};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+
+// Writes ASCII text byte by byte; the messages in this program are ASCII.
+fn put_text(text: string) {
+    var offset: u32 = 0;
+    loop {
+        if offset == text.len() { break; }
+        match text.byte_at(offset) {
+            Some(byte) => write_scalar(byte as u32),
+            None => { return; }
+        }
+        offset += 1;
+    }
+}
+
+// Writes a decimal number with its digits as ASCII scalars.
+fn put_number(value: u32) {
+    if value >= 10 {
+        put_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Glyph for one cell: '@' for the player, otherwise the tile symbol.
+fn glyph(dungeon: borrow Dungeon, x: i32, y: i32) -> u32 {
+    if dungeon.player.x == x && dungeon.player.y == y {
+        return 64; // '@'
+    }
+    match dungeon.tiles[cell_index(x, y)] {
+        Tile::Floor => 46, // '.'
+        Tile::Wall => 35, // '#'
+        Tile::Gold => 36, // '$'
+        Tile::Monster => 77, // 'M'
+    }
+}
+
+fn render(dungeon: borrow Dungeon) {
+    loop y in 0..SIZE {
+        loop x in 0..SIZE {
+            write_scalar(glyph(dungeon, x, y));
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+fn put_status(dungeon: borrow Dungeon) {
+    put_text("HP: ");
+    put_number(dungeon.player.hp as u32);
+    put_text("  Gold: ");
+    put_number(dungeon.player.gold as u32);
+    put_text("\n");
+}
+
+// Returns the next scalar that is not a line break, or EOF.
+fn read_command() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value != NEWLINE { return value; }
+    }
+}
+
+fn main() -> i32 {
+    var dungeon := starting_dungeon();
+    put_text("Roguelike: collect the gold and avoid the monsters (M).\n");
+    render(dungeon.borrow());
+    put_status(dungeon.borrow());
+    loop {
+        if remaining_gold(dungeon.borrow()) == 0 {
+            put_text("You collected all the gold.\n");
+            break;
+        }
+        if dungeon.player.hp <= 0 {
+            put_text("You died.\n");
+            break;
+        }
+        put_text("Move (w/a/s/d, q quits): ");
+        let command := read_command();
+        if command == EOF || command == 113 {
+            put_text("\nStopped.\n");
+            break;
+        }
+        var dx := 0;
+        var dy := 0;
+        if command == 119 { dy = -1; }
+        if command == 115 { dy = 1; }
+        if command == 97 { dx = -1; }
+        if command == 100 { dx = 1; }
+        if dx == 0 && dy == 0 {
+            put_text("Use w, a, s, d or q.\n");
+            continue;
+        }
+        if !move_player(dungeon.share(), dx, dy) {
+            put_text("Blocked.\n");
+            continue;
+        }
+        put_text("\n");
+        render(dungeon.borrow());
+        put_status(dungeon.borrow());
+    }
+    dungeon.player.gold
+}

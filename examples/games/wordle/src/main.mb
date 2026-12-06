@@ -1,0 +1,99 @@
+// Interactive Wordle: read guesses from standard input, one per line.
+// Win prints the attempt count; a loss or end of input stops the game.
+use wordle;
+use self::wordle::{GuessResult, all_exact, evaluate_guess, parse_guess};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Fixed target word; the game is deterministic so output can be checked.
+const MAX_ATTEMPTS: u32 = 6;
+const LINE_CAPACITY: u32 = 16;
+
+// Writes an ASCII string one scalar at a time.
+fn write_text(value: string) {
+    let end := value.len();
+    var offset: u32 = 0;
+    loop {
+        if offset == end { break; }
+        let scalar := match value.scalar_at(offset) {
+            Some(decoded) => decoded,
+            None => { return; }
+        };
+        write_scalar(scalar);
+        offset += 1;
+    }
+}
+
+// Reads one line into `line`. Returns the scalar count, or -1 at EOF with no
+// input. Scalars past the buffer capacity are counted but not stored.
+fn read_line(line: share array<u32, 16>) -> i32 {
+    var count: u32 = 0;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            if count == 0 { return -1; }
+            break;
+        }
+        if value == 10 { break; }
+        if value == 13 { continue; }
+        if count < LINE_CAPACITY {
+            line[count] = value;
+        }
+        count += 1;
+    }
+    count as i32
+}
+
+// Prints the guess letters followed by one mark per letter: G exact, Y present, - absent.
+fn write_feedback(guess: borrow array<u32, 5>, result: borrow array<GuessResult, 5>) {
+    write_text("  ");
+    loop i in 0..5 {
+        write_scalar(guess[i]);
+        write_scalar(32);
+    }
+    write_text("-> ");
+    loop i in 0..5 {
+        match result[i] {
+            GuessResult::Exact => write_scalar(71),
+            GuessResult::Present => write_scalar(89),
+            GuessResult::Absent => write_scalar(45),
+        }
+    }
+    write_scalar(10);
+}
+
+fn main() -> i32 {
+    let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
+    var attempts_left: u32 = MAX_ATTEMPTS;
+    var line: array<u32, 16> = [0; 16];
+    loop {
+        write_text("Enter 5-letter guess: ");
+        let read := read_line(line.share());
+        if read < 0 {
+            write_text("EOF: game stopped.\n");
+            return 0;
+        }
+        match parse_guess(line.borrow(), read as u32) {
+            Some(guess) => {
+                let result := evaluate_guess(target.borrow(), guess.borrow());
+                write_feedback(guess.borrow(), result.borrow());
+                if all_exact(result.borrow()) {
+                    write_text("WIN in ");
+                    let used := MAX_ATTEMPTS - attempts_left + 1;
+                    write_scalar(48 + used);
+                    write_text(" attempt(s).\n");
+                    return used as i32;
+                }
+                attempts_left -= 1;
+                if attempts_left == 0 {
+                    write_text("LOSS: the word was CRANE.\n");
+                    return -1;
+                }
+            }
+            None => {
+                write_text("Invalid guess: enter exactly 5 letters A-Z.\n");
+            }
+        }
+    }
+}

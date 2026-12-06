@@ -1,0 +1,121 @@
+// Roguelike dungeon rules, independent of terminal I/O.
+// The map is a fixed 10 x 10 row-major grid; cell (x, y) has index y * 10 + x.
+// Walls form the border. Walking onto gold collects it. Walking onto a
+// monster costs one hit point, and the monster is removed.
+
+pub const SIZE: i32 = 10;
+pub const START_HP: i32 = 3;
+
+pub type Tile [Floor, Wall, Gold, Monster]
+
+pub type Player {
+    pub x: i32,
+    pub y: i32,
+    pub hp: i32,
+    pub gold: i32,
+}
+
+pub type Dungeon {
+    pub tiles: array<Tile, 100>,
+    pub player: Player,
+}
+
+pub fn cell_index(x: i32, y: i32) -> i32 {
+    y * SIZE + x
+}
+
+// Builds the fixed level: a walled room with one pillar, two gold piles and
+// two monsters. The player starts at (1, 1).
+pub fn starting_dungeon() -> Dungeon {
+    var tiles := [Tile::Floor; 100];
+    var index := 0;
+    loop {
+        if index == SIZE * SIZE { break; }
+        let x := index % SIZE;
+        let y := index / SIZE;
+        if x == 0 || x == SIZE - 1 || y == 0 || y == SIZE - 1 {
+            tiles[index] = Tile::Wall;
+        }
+        index += 1;
+    }
+    tiles[cell_index(4, 4)] = Tile::Wall;
+    tiles[cell_index(2, 1)] = Tile::Gold;
+    tiles[cell_index(8, 8)] = Tile::Gold;
+    tiles[cell_index(3, 6)] = Tile::Monster;
+    tiles[cell_index(8, 4)] = Tile::Monster;
+    Dungeon {
+        tiles: tiles,
+        player: Player { x: 1, y: 1, hp: START_HP, gold: 0 },
+    }
+}
+
+// Number of gold piles still lying on the map.
+pub fn remaining_gold(dungeon: borrow Dungeon) -> i32 {
+    var count := 0;
+    loop index in 0..SIZE * SIZE {
+        match dungeon.tiles[index] {
+            Tile::Gold => { count += 1; }
+            _ => {}
+        }
+    }
+    count
+}
+
+// Tries to move the player by (dx, dy). Walls and the map edge block the
+// move and leave the state unchanged. Returns true when the player moved.
+pub fn move_player(dungeon: share Dungeon, dx: i32, dy: i32) -> bool {
+    let nx := dungeon.player.x + dx;
+    let ny := dungeon.player.y + dy;
+    if nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE {
+        return false;
+    }
+    let index := cell_index(nx, ny);
+    match dungeon.tiles[index] {
+        Tile::Wall => { return false; }
+        Tile::Gold => {
+            dungeon.player.gold += 1;
+            dungeon.tiles[index] = Tile::Floor;
+        }
+        Tile::Monster => {
+            dungeon.player.hp -= 1;
+            dungeon.tiles[index] = Tile::Floor;
+        }
+        Tile::Floor => {}
+    }
+    dungeon.player.x = nx;
+    dungeon.player.y = ny;
+    true
+}
+
+test fn test_player_movement() {
+    var dungeon := starting_dungeon();
+    let up := move_player(dungeon.share(), 0, -1);
+    assert(!up);
+    assert(dungeon.player.x == 1);
+    assert(dungeon.player.y == 1);
+    let left := move_player(dungeon.share(), -1, 0);
+    assert(!left);
+    assert(dungeon.player.x == 1);
+    let right := move_player(dungeon.share(), 1, 0);
+    assert(right);
+    assert(dungeon.player.x == 2);
+    assert(dungeon.player.y == 1);
+}
+
+test fn test_gold_collection() {
+    var dungeon := starting_dungeon();
+    assert(remaining_gold(dungeon.borrow()) == 2);
+    let moved := move_player(dungeon.share(), 1, 0);
+    assert(moved);
+    assert(dungeon.player.gold == 1);
+    assert(remaining_gold(dungeon.borrow()) == 1);
+}
+
+test fn test_monster_costs_hit_point() {
+    var dungeon := starting_dungeon();
+    dungeon.tiles[cell_index(2, 1)] = Tile::Monster;
+    let moved := move_player(dungeon.share(), 1, 0);
+    assert(moved);
+    assert(dungeon.player.hp == START_HP - 1);
+    assert(dungeon.player.gold == 0);
+}

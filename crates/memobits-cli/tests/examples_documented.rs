@@ -1,4 +1,4 @@
-//! Every `examples/{guide,topics/*,apps/*}` project documents its exact stdout in its
+//! Every `examples/{guide,topics/*,apps/*,games/*}` project documents its exact stdout in its
 //! README under `## Expected output`, in the first ```text block after that
 //! heading. This test runs each project from source and as a standalone Wasm
 //! artifact and compares stdout to that block. The README's `## Tests` heading
@@ -83,7 +83,7 @@ fn passed_count(summary: &str) -> usize {
 fn every_example_project_documents_and_matches_its_output() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut manifests: Vec<PathBuf> = vec![examples.join("guide/project.toml")];
-    for group in ["topics", "apps"] {
+    for group in ["topics", "apps", "games"] {
         manifests.extend(
             fs::read_dir(examples.join(group))
                 .unwrap()
@@ -165,7 +165,7 @@ fn every_example_project_documents_and_matches_its_output() {
 fn every_example_is_formatted() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut manifests: Vec<PathBuf> = vec![examples.join("guide/project.toml")];
-    for group in ["topics", "apps"] {
+    for group in ["topics", "apps", "games"] {
         manifests.extend(
             fs::read_dir(examples.join(group))
                 .unwrap()

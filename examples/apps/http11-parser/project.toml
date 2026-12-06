@@ -1,0 +1,24 @@
+[package]
+name = "http11-parser"
+version = "0.1.0"
+entry = "main::main"
+
+# Core-only build: no guest allocator and no heap in the artifact. The
+# parser works on a fixed byte array, so no List or owned string is needed.
+[build]
+alloc = false
+
+[host]
+profile = "cli"
+
+[[host.imports]]
+module = "memobits:console"
+name = "read_scalar"
+params = []
+result = "u32"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_scalar"
+params = ["u32"]
+result = "unit"

@@ -1,0 +1,238 @@
+// Tokenizer and statement parser for the mini SQL REPL.
+// A line is split into words at spaces, tabs, carriage returns and commas.
+// Keywords and column names are matched case-insensitively. Numbers are
+// unsigned decimal integers of at most nine digits.
+
+use alloc;
+use alloc::List;
+use table;
+use self::table::{Row, Filter, COL_ID, COL_AGE, COL_SCORE, OP_EQ, OP_LT, OP_GT};
+
+// Parsed statements.
+pub type Statement [Insert(Row), SelectAll, SelectWhere(Filter), Exit]
+
+// Error codes carried in Error.code.
+pub const ERR_SYNTAX: u32 = 1;
+pub const ERR_COLUMN: u32 = 2;
+pub const ERR_NUMBER: u32 = 3;
+pub const ERR_OPERATOR: u32 = 4;
+pub const ERR_COMMAND: u32 = 5;
+
+fn is_separator(c: u32) -> bool {
+    c == 32 || c == 44 || c == 9 || c == 13
+}
+
+// Splits a line of Unicode scalars into words.
+pub fn tokenize(line: borrow List<u32>) -> List<List<u32>> {
+    var words: List<List<u32>> = [];
+    var current: List<u32> = [];
+    loop i in 0..line.len() {
+        let c := line[i];
+        if is_separator(c) {
+            if current.len() > 0 {
+                words.push(current);
+                current = [];
+            }
+        } else {
+            current.push(c);
+        }
+    }
+    if current.len() > 0 {
+        words.push(current);
+    }
+    words
+}
+
+// Maps ASCII lowercase letters to uppercase; other scalars are unchanged.
+fn fold_case(c: u32) -> u32 {
+    if c >= 97 && c <= 122 { c - 32 } else { c }
+}
+
+// Compares a word with an uppercase ASCII keyword, ignoring ASCII case.
+fn word_is(word: borrow List<u32>, keyword: string) -> bool {
+    if word.len() != keyword.len() {
+        return false;
+    }
+    var same := true;
+    loop i in 0..word.len() {
+        let expected := match keyword.byte_at(i) {
+            Some(byte) => byte as u32,
+            None => 0,
+        };
+        if fold_case(word[i]) != expected {
+            same = false;
+        }
+    }
+    same
+}
+
+// True when the word is exactly one scalar equal to `expected`.
+fn is_char(word: borrow List<u32>, expected: u32) -> bool {
+    word.len() == 1 && word[0] == expected
+}
+
+// Parses a run of one to nine ASCII digits. Returns None otherwise.
+fn parse_number(word: borrow List<u32>) -> u32? {
+    if word.len() == 0 || word.len() > 9 {
+        return None;
+    }
+    var value: u32 = 0;
+    loop i in 0..word.len() {
+        let c := word[i];
+        if c < 48 || c > 57 {
+            return None;
+        }
+        value = value * 10 + (c - 48);
+    }
+    Some(value)
+}
+
+// Maps a column keyword (ID, AGE, SCORE) to its code.
+fn parse_column(word: borrow List<u32>) -> u32? {
+    if word_is(word, "ID") {
+        Some(COL_ID)
+    } else if word_is(word, "AGE") {
+        Some(COL_AGE)
+    } else if word_is(word, "SCORE") {
+        Some(COL_SCORE)
+    } else {
+        None
+    }
+}
+
+// Maps a comparison operator (=, <, >) to its code.
+fn parse_op(word: borrow List<u32>) -> u32? {
+    if is_char(word, 61) {
+        Some(OP_EQ)
+    } else if is_char(word, 60) {
+        Some(OP_LT)
+    } else if is_char(word, 62) {
+        Some(OP_GT)
+    } else {
+        None
+    }
+}
+
+// INSERT <id>, <age>, <score>
+fn parse_insert(words: borrow List<List<u32>>) -> Statement ! Error {
+    if words.len() != 4 {
+        return Err(Error { code: ERR_SYNTAX });
+    }
+    let id := parse_number(words[1].borrow());
+    let age := parse_number(words[2].borrow());
+    let score := parse_number(words[3].borrow());
+    match id {
+        Some(id_value) => match age {
+            Some(age_value) => match score {
+                Some(score_value) => Ok(
+                    Statement::Insert(
+                        Row {
+                            id: id_value,
+                            age: age_value,
+                            score: score_value,
+                        },
+                    ),
+                ),
+                None => Err(Error { code: ERR_NUMBER }),
+            }
+            None => Err(Error { code: ERR_NUMBER }),
+        }
+        None => Err(Error { code: ERR_NUMBER }),
+    }
+}
+
+// SELECT * [WHERE <column> <op> <number>]
+fn parse_select(words: borrow List<List<u32>>) -> Statement ! Error {
+    if words.len() < 2 || !is_char(words[1].borrow(), 42) {
+        return Err(Error { code: ERR_SYNTAX });
+    }
+    if words.len() == 2 {
+        return Ok(Statement::SelectAll);
+    }
+    if words.len() != 6 || !word_is(words[2].borrow(), "WHERE") {
+        return Err(Error { code: ERR_SYNTAX });
+    }
+    let column := parse_column(words[3].borrow());
+    let op := parse_op(words[4].borrow());
+    let value := parse_number(words[5].borrow());
+    match column {
+        Some(column_code) => match op {
+            Some(op_code) => match value {
+                Some(value_number) => Ok(
+                    Statement::SelectWhere(
+                        Filter {
+                            column: column_code,
+                            op: op_code,
+                            value: value_number,
+                        },
+                    ),
+                ),
+                None => Err(Error { code: ERR_NUMBER }),
+            }
+            None => Err(Error { code: ERR_OPERATOR }),
+        }
+        None => Err(Error { code: ERR_COLUMN }),
+    }
+}
+
+// Parses one tokenized, non-empty line into a statement.
+pub fn parse_statement(words: borrow List<List<u32>>) -> Statement ! Error {
+    if words.len() == 0 {
+        return Err(Error { code: ERR_SYNTAX });
+    }
+    if word_is(words[0].borrow(), "INSERT") {
+        parse_insert(words)
+    } else if word_is(words[0].borrow(), "SELECT") {
+        parse_select(words)
+    } else if word_is(words[0].borrow(), "EXIT") {
+        Ok(Statement::Exit)
+    } else {
+        Err(Error { code: ERR_COMMAND })
+    }
+}
+
+// Builds a list of scalars from ASCII text, for tests.
+fn ascii_list(text: string) -> List<u32> {
+    var out: List<u32> = [];
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => out.push(byte as u32),
+            None => out.push(0),
+        }
+    }
+    out
+}
+
+test fn test_tokenize_splits_on_spaces_and_commas() {
+    let line := ascii_list("INSERT 1, 30");
+    let words := tokenize(line.borrow());
+    assert(words.len() == 3);
+    assert(words[0].len() == 6);
+    assert(words[1].len() == 1);
+    assert(words[2].len() == 2);
+}
+
+test fn test_parse_insert_row() {
+    let line := ascii_list("INSERT 1, 30, 95");
+    let words := tokenize(line.borrow());
+    match parse_statement(words.borrow()) {
+        Ok(statement) => match statement {
+            Statement::Insert(row) => {
+                assert(row.id == 1);
+                assert(row.age == 30);
+                assert(row.score == 95);
+            }
+            _ => assert(false),
+        }
+        Err(_) => assert(false),
+    }
+}
+
+test fn test_parse_bad_command_is_error() {
+    let line := ascii_list("FOO");
+    let words := tokenize(line.borrow());
+    match parse_statement(words.borrow()) {
+        Ok(_) => assert(false),
+        Err(error) => assert(error.code == ERR_COMMAND),
+    }
+}

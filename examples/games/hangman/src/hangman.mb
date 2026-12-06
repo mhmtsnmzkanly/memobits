@@ -1,0 +1,127 @@
+// Hangman game state and rules, independent of terminal I/O.
+// Letters are stored as Unicode scalars (u32) so that input read with
+// read_scalar can be compared directly. The secret word is fixed so that the
+// game is deterministic and easy to test.
+
+use alloc;
+use alloc::List;
+
+pub type HangmanGame {
+    pub secret_word: List<u32>,
+    pub guessed_mask: List<bool>,
+    pub tried: List<u32>,
+    pub mistakes_left: u32,
+    pub max_mistakes: u32,
+}
+
+// Builds a game for the fixed word "memobits" with six allowed mistakes.
+pub fn new_game() -> HangmanGame {
+    var word: List<u32> = [];
+    word.push(109 /* 'm' */);
+    word.push(101 /* 'e' */);
+    word.push(109 /* 'm' */);
+    word.push(111 /* 'o' */);
+    word.push(98 /* 'b' */);
+    word.push(105 /* 'i' */);
+    word.push(116 /* 't' */);
+    word.push(115 /* 's' */);
+    var mask: List<bool> = [];
+    loop _ in 0..8 {
+        mask.push(false);
+    }
+    var tried: List<u32> = [];
+    HangmanGame {
+        secret_word: word,
+        guessed_mask: mask,
+        tried: tried,
+        mistakes_left: 6,
+        max_mistakes: 6,
+    }
+}
+
+// Returns true when the letter was already guessed (hit or miss).
+pub fn has_tried(game: borrow HangmanGame, letter: u32) -> bool {
+    var found := false;
+    loop value in game.tried {
+        if value == letter {
+            found = true;
+        }
+    }
+    found
+}
+
+// Reveals every position holding `letter`. Returns true on a hit. A miss
+// costs one of the remaining mistakes. The letter is always recorded.
+pub fn guess_letter(game: share HangmanGame, letter: u32) -> bool {
+    game.tried.push(letter);
+    var hit := false;
+    loop i in 0..game.secret_word.len() {
+        if game.secret_word[i] == letter {
+            game.guessed_mask[i] = true;
+            hit = true;
+        }
+    }
+    if !hit {
+        game.mistakes_left -= 1;
+    }
+    hit
+}
+
+// True when every position of the secret word has been revealed.
+pub fn is_game_won(game: borrow HangmanGame) -> bool {
+    var won := true;
+    loop revealed in game.guessed_mask {
+        if !revealed {
+            won = false;
+        }
+    }
+    won
+}
+
+// True when no mistakes remain.
+pub fn is_game_lost(game: borrow HangmanGame) -> bool {
+    game.mistakes_left == 0
+}
+
+test fn test_correct_guess() {
+    var game := new_game();
+    let hit := guess_letter(game.share(), 109 /* 'm' */);
+    assert(hit);
+    assert(game.guessed_mask[0]);
+    assert(game.guessed_mask[2]);
+    assert(!game.guessed_mask[1]);
+    assert(game.mistakes_left == 6);
+}
+
+test fn test_mistake_penalty() {
+    var game := new_game();
+    let hit := guess_letter(game.share(), 122 /* 'z' */);
+    assert(!hit);
+    assert(game.mistakes_left == 5);
+    assert(has_tried(game.borrow(), 122 /* 'z' */));
+    assert(!game.guessed_mask[0]);
+}
+
+test fn test_win_state_after_all_letters() {
+    var game := new_game();
+    assert(!is_game_won(game.borrow()));
+    let _a := guess_letter(game.share(), 109 /* 'm' */);
+    let _b := guess_letter(game.share(), 101 /* 'e' */);
+    let _c := guess_letter(game.share(), 111 /* 'o' */);
+    let _d := guess_letter(game.share(), 98 /* 'b' */);
+    let _e := guess_letter(game.share(), 105 /* 'i' */);
+    let _f := guess_letter(game.share(), 116 /* 't' */);
+    assert(!is_game_won(game.borrow()));
+    let _g := guess_letter(game.share(), 115 /* 's' */);
+    assert(is_game_won(game.borrow()));
+    assert(!is_game_lost(game.borrow()));
+}
+
+test fn test_loss_after_six_misses() {
+    var game := new_game();
+    loop _ in 0..6 {
+        let _miss := guess_letter(game.share(), 122 /* 'z' */);
+    }
+    assert(is_game_lost(game.borrow()));
+    assert(!is_game_won(game.borrow()));
+}

@@ -1,0 +1,447 @@
+// Subset construction (NFA to DFA), Hopcroft minimization and matching.
+//
+// The DFA is total: transitions form one List<u32> indexed
+// `state * ALPHABET + symbol`, where symbol 0 is 'a' and 25 is 'z'. The empty
+// NFA set is an ordinary state, so every symbol has a target. Accepting flags
+// are one 0/1 slot per state. State 0 is the start state in both the subset
+// DFA and the minimized DFA.
+use alloc;
+use alloc::List;
+use regex;
+use nfa;
+
+pub const ALPHABET: u32 = 26;
+
+// The automaton size cap. Subset construction stops with error code 2 when
+// the number of DFA states would exceed it.
+const MAX_DFA_STATES: u32 = 512;
+
+// Everything the REPL reports about one pattern. Plain struct fields are used
+// for the sizes and the minimized DFA tables.
+pub type Compiled {
+    pub ast_nodes: u32,
+    pub nfa_states: u32,
+    pub dfa_states: u32,
+    pub min_states: u32,
+    pub trans: List<u32>,
+    pub accepting: List<u32>,
+}
+
+fn zeros(n: u32) -> List<u32> {
+    var out: List<u32> = [];
+    var i: u32 = 0;
+    loop {
+        if i >= n { break; }
+        out.push(0);
+        i += 1;
+    }
+    out
+}
+
+// Copies `count` entries of `items` starting at `from`.
+fn slice(items: borrow List<u32>, from: u32, count: u32) -> List<u32> {
+    var out: List<u32> = [];
+    var i: u32 = 0;
+    loop {
+        if i >= count { break; }
+        out.push(items[from + i]);
+        i += 1;
+    }
+    out
+}
+
+// Successor set of `members` on `symbol`, epsilon-closed. The result is
+// sorted because it is read off a 0/1 mark array in state order.
+fn successor(
+    edges: borrow List<u32>,
+    nfa_count: u32,
+    members: borrow List<u32>,
+    symbol: u32,
+) -> List<u32> {
+    var inside := zeros(nfa_count);
+    loop value in members {
+        inside[value] = 1;
+    }
+    var mark := zeros(nfa_count);
+    var e: u32 = 0;
+    loop {
+        if e >= edges.len() { break; }
+        if edges[e + 1] == symbol && inside[edges[e]] == 1 {
+            mark[edges[e + 2]] = 1;
+        }
+        e += 3;
+    }
+    nfa::epsilon_closure(edges, mark.share());
+    var out: List<u32> = [];
+    var i: u32 = 0;
+    loop {
+        if i >= nfa_count { break; }
+        if mark[i] == 1 { out.push(i); }
+        i += 1;
+    }
+    out
+}
+
+// Index of the DFA set equal to `members`, or starts.len() when none exists.
+fn find_set(
+    items: borrow List<u32>,
+    starts: borrow List<u32>,
+    lens: borrow List<u32>,
+    members: borrow List<u32>,
+) -> u32 {
+    var found: u32 = starts.len();
+    var k: u32 = 0;
+    loop {
+        if k >= starts.len() { break; }
+        if lens[k] == members.len() {
+            var same := true;
+            var j: u32 = 0;
+            loop {
+                if j >= members.len() { break; }
+                if items[starts[k] + j] != members[j] {
+                    same = false;
+                    break;
+                }
+                j += 1;
+            }
+            if same {
+                found = k;
+                break;
+            }
+        }
+        k += 1;
+    }
+    found
+}
+
+// Appends a new DFA set and records whether it contains the NFA accept state.
+fn append_set(
+    items: share List<u32>,
+    starts: share List<u32>,
+    lens: share List<u32>,
+    accepting: share List<u32>,
+    members: borrow List<u32>,
+    accept: u32,
+) {
+    starts.push(items.len());
+    lens.push(members.len());
+    var is_accepting: u32 = 0;
+    loop value in members {
+        if value == accept { is_accepting = 1; }
+    }
+    accepting.push(is_accepting);
+    loop value in members {
+        items.push(value);
+    }
+}
+
+// Powerset construction. Returns (state_count, transitions, accepting).
+pub fn subset_construction(edges: borrow List<u32>, nfa_count: u32, start: u32, accept: u32) -> (
+    u32,
+    List<u32>,
+    List<u32>,
+) ! regex::RegexError {
+    var items: List<u32> = [];
+    var starts: List<u32> = [];
+    var lens: List<u32> = [];
+    var accepting: List<u32> = [];
+    var trans: List<u32> = [];
+
+    var seed := zeros(nfa_count);
+    seed[start] = 1;
+    nfa::epsilon_closure(edges, seed.share());
+    var first: List<u32> = [];
+    var i: u32 = 0;
+    loop {
+        if i >= nfa_count { break; }
+        if seed[i] == 1 { first.push(i); }
+        i += 1;
+    }
+    append_set(
+        items.share(),
+        starts.share(),
+        lens.share(),
+        accepting.share(),
+        first.borrow(),
+        accept,
+    );
+
+    // Sets are processed in creation order; each set gets one row of
+    // ALPHABET transitions, pushed in order, so trans[k * ALPHABET + s] is
+    // the target of set k on symbol s.
+    var k: u32 = 0;
+    loop {
+        if k >= starts.len() { break; }
+        let current := slice(items.borrow(), starts[k], lens[k]);
+        var symbol: u32 = 0;
+        loop {
+            if symbol >= ALPHABET { break; }
+            let target := successor(edges, nfa_count, current.borrow(), symbol);
+            let found := find_set(items.borrow(), starts.borrow(), lens.borrow(), target.borrow());
+            if found < starts.len() {
+                trans.push(found);
+            } else {
+                if starts.len() >= MAX_DFA_STATES {
+                    return Err(regex::RegexError { code: 2, offset: 0 });
+                }
+                trans.push(starts.len());
+                append_set(
+                    items.share(),
+                    starts.share(),
+                    lens.share(),
+                    accepting.share(),
+                    target.borrow(),
+                    accept,
+                );
+            }
+            symbol += 1;
+        }
+        k += 1;
+    }
+    Ok((starts.len(), trans, accepting))
+}
+
+// Hopcroft partition refinement. Blocks start as {non-accepting} (id 0) and
+// {accepting} (id 1). A waiting splitter block A splits every block Y into
+// the states that reach A on some symbol and the rest. A split block that is
+// not waiting contributes its smaller half to the worklist, as in Hopcroft.
+// Returns (state_count, transitions, accepting) of the minimal DFA, renumbered
+// so that the start state is 0.
+pub fn minimize(count: u32, trans: borrow List<u32>, accepting: borrow List<u32>) -> (
+    u32,
+    List<u32>,
+    List<u32>,
+) {
+    var block_of: List<u32> = [];
+    var block_size: List<u32> = zeros(2);
+    var s: u32 = 0;
+    loop {
+        if s >= count { break; }
+        if accepting[s] == 1 {
+            block_of.push(1);
+            block_size[1] += 1;
+        } else {
+            block_of.push(0);
+            block_size[0] += 1;
+        }
+        s += 1;
+    }
+
+    var work: List<u32> = [];
+    work.push(0);
+    work.push(1);
+    var in_work: List<u32> = [];
+    in_work.push(1);
+    in_work.push(1);
+
+    loop {
+        if work.len() == 0 { break; }
+        let splitter := work[work.len() - 1];
+        work.pop();
+        in_work[splitter] = 0;
+
+        var symbol: u32 = 0;
+        loop {
+            if symbol >= ALPHABET { break; }
+            // X = states whose `symbol` successor is in the splitter block.
+            let blocks := block_size.len();
+            var in_x := zeros(count);
+            var hits := zeros(blocks);
+            s = 0;
+            loop {
+                if s >= count { break; }
+                if block_of[trans[s * ALPHABET + symbol]] == splitter {
+                    in_x[s] = 1;
+                    hits[block_of[s]] += 1;
+                }
+                s += 1;
+            }
+            var y: u32 = 0;
+            loop {
+                if y >= blocks { break; }
+                if hits[y] > 0 && hits[y] < block_size[y] {
+                    let fresh := block_size.len();
+                    var t: u32 = 0;
+                    loop {
+                        if t >= count { break; }
+                        if in_x[t] == 1 && block_of[t] == y {
+                            block_of[t] = fresh;
+                        }
+                        t += 1;
+                    }
+                    block_size[y] -= hits[y];
+                    block_size.push(hits[y]);
+                    in_work.push(0);
+                    if in_work[y] == 1 {
+                        work.push(fresh);
+                        in_work[fresh] = 1;
+                    } else if block_size[y] <= block_size[fresh] {
+                        work.push(y);
+                        in_work[y] = 1;
+                    } else {
+                        work.push(fresh);
+                        in_work[fresh] = 1;
+                    }
+                }
+                y += 1;
+            }
+            symbol += 1;
+        }
+    }
+
+    // Renumber blocks in order of their first state; state 0 becomes block 0.
+    let blocks := block_size.len();
+    var renum := zeros(blocks);
+    var b: u32 = 0;
+    loop {
+        if b >= blocks { break; }
+        renum[b] = blocks;
+        b += 1;
+    }
+    var rep: List<u32> = [];
+    var next: u32 = 0;
+    s = 0;
+    loop {
+        if s >= count { break; }
+        let block := block_of[s];
+        if renum[block] == blocks {
+            renum[block] = next;
+            rep.push(s);
+            next += 1;
+        }
+        s += 1;
+    }
+
+    var min_trans: List<u32> = [];
+    var min_accepting: List<u32> = [];
+    var m: u32 = 0;
+    loop {
+        if m >= next { break; }
+        let r := rep[m];
+        min_accepting.push(accepting[r]);
+        var symbol: u32 = 0;
+        loop {
+            if symbol >= ALPHABET { break; }
+            min_trans.push(renum[block_of[trans[r * ALPHABET + symbol]]]);
+            symbol += 1;
+        }
+        m += 1;
+    }
+    (next, min_trans, min_accepting)
+}
+
+// Runs a total DFA from state 0 over `text`. The text must contain only the
+// letters a-z; any other scalar rejects the text.
+pub fn run(trans: borrow List<u32>, accepting: borrow List<u32>, text: borrow List<u32>) -> bool {
+    var state: u32 = 0;
+    loop value in text {
+        if value < 97 || value > 122 { return false; }
+        state = trans[state * ALPHABET + value - 97];
+    }
+    accepting[state] == 1
+}
+
+pub fn empty_machine() -> Compiled {
+    Compiled { ast_nodes: 0, nfa_states: 0, dfa_states: 0, min_states: 0, trans: [], accepting: [] }
+}
+
+// Full pipeline: parse, Thompson construction, subset construction, Hopcroft.
+pub fn compile(pattern: borrow List<u32>) -> Compiled ! regex::RegexError {
+    var nodes: List<u32> = [];
+    let root := try regex::parse_regex(pattern, nodes.share()) else error {
+        return Err(error);
+    };
+    var edges: List<u32> = [];
+    let (nfa_states, start, accept) := nfa::build_nfa(nodes.borrow(), root, edges.share());
+    let subset := try subset_construction(edges.borrow(), nfa_states, start, accept) else error {
+        return Err(error);
+    };
+    let (dfa_states, trans, accepting) := subset;
+    let minimal := minimize(dfa_states, trans.borrow(), accepting.borrow());
+    let (min_states, min_trans, min_accepting) := minimal;
+    Ok(
+        Compiled {
+            ast_nodes: nodes.len() / 4,
+            nfa_states: nfa_states,
+            dfa_states: dfa_states,
+            min_states: min_states,
+            trans: min_trans,
+            accepting: min_accepting,
+        },
+    )
+}
+
+// Test helper: compiles a literal pattern, or returns an empty machine.
+fn machine_for(text: string) -> Compiled {
+    let pattern := regex::codes(text);
+    match compile(pattern.borrow()) {
+        Ok(machine) => machine,
+        Err(_) => empty_machine(),
+    }
+}
+
+fn targets_in_range(trans: borrow List<u32>, count: u32) -> bool {
+    loop value in trans {
+        if value >= count { return false; }
+    }
+    true
+}
+
+// "ab" through the raw subset construction: {0} -a-> {1,2} -b-> {3}, and every
+// unmatched symbol leads to the empty set, state 2 here.
+test fn test_subset_construction() {
+    let pattern := regex::codes("ab");
+    var nodes: List<u32> = [];
+    let root := match regex::parse_regex(pattern.borrow(), nodes.share()) {
+        Ok(id) => id,
+        Err(_) => 99,
+    };
+    var edges: List<u32> = [];
+    let (nfa_count, start, accept) := nfa::build_nfa(nodes.borrow(), root, edges.share());
+    let built := match subset_construction(edges.borrow(), nfa_count, start, accept) {
+        Ok(result) => result,
+        Err(_) => (0, zeros(0), zeros(0)),
+    };
+    let (count, trans, accepting) := built;
+    assert(count == 4);
+    assert(trans.len() == count * ALPHABET);
+    assert(targets_in_range(trans.borrow(), count));
+    assert(trans[0] == 1);
+    assert(trans[1] == 2);
+    assert(trans[1 * ALPHABET + 1] == 3);
+    assert(accepting[3] == 1);
+    assert(accepting[0] == 0);
+    assert(accepting[1] == 0);
+    assert(accepting[2] == 0);
+}
+
+// "a*" has three subset states: the start (accepting), the loop state (also
+// accepting, with identical behavior) and the empty set. Hopcroft merges the
+// two accepting states, leaving two.
+test fn test_hopcroft_minimization() {
+    let star := machine_for("a*");
+    assert(star.dfa_states == 3);
+    assert(star.min_states == 2);
+    assert(star.trans.len() == star.min_states * ALPHABET);
+    // "ab" has four distinguishable states, so minimization keeps them all.
+    let pair := machine_for("ab");
+    assert(pair.dfa_states == 4);
+    assert(pair.min_states == 4);
+}
+
+// The minimized DFA accepts exactly the strings the pattern describes.
+test fn test_dfa_matching() {
+    let machine := machine_for("(a|b)*c");
+    assert(
+        run(machine.trans.borrow(), machine.accepting.borrow(), regex::codes("aababc").borrow()),
+    );
+    assert(run(machine.trans.borrow(), machine.accepting.borrow(), regex::codes("c").borrow()));
+    assert(!run(machine.trans.borrow(), machine.accepting.borrow(), regex::codes("").borrow()));
+    assert(
+        !run(machine.trans.borrow(), machine.accepting.borrow(), regex::codes("aababcx").borrow()),
+    );
+    assert(!run(machine.trans.borrow(), machine.accepting.borrow(), regex::codes("abd").borrow()));
+    let abb := machine_for("(a|b)*abb");
+    assert(run(abb.trans.borrow(), abb.accepting.borrow(), regex::codes("aabb").borrow()));
+    assert(!run(abb.trans.borrow(), abb.accepting.borrow(), regex::codes("abab").borrow()));
+}

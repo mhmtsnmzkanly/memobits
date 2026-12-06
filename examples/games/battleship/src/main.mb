@@ -1,0 +1,224 @@
+// Battleship against a hunting AI over standard input and standard output.
+// Fire by typing a cell such as A5 (columns A-J, rows 1-10). After each shot
+// the AI fires back. EOF ends the session. Board rules live in ai.mb.
+use ai;
+
+use self::ai::{
+    FleetBoard,
+    Shots,
+    TargetState,
+    ai_fleet,
+    ai_next_shot,
+    is_unknown_at,
+    player_fleet,
+    take_shot,
+};
+
+use alloc;
+use alloc::List;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF_SCALAR: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+const SPACE: u32 = 32;
+const TAB: u32 = 9;
+const CARRIAGE_RETURN: u32 = 13;
+
+// A zero-based board cell: col 0 is column A, row 0 is row 1.
+pub type Coord {
+    pub col: u32,
+    pub row: u32,
+}
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+fn is_blank(value: u32) -> bool {
+    value == SPACE || value == TAB || value == CARRIAGE_RETURN
+}
+
+// Reads one line into `line`, keeping only non-blank scalars. Returns false
+// when end of input arrives before any scalar of a new line.
+fn read_line(line: share List<u32>) -> bool {
+    var seen := false;
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR {
+            return seen;
+        }
+        if value == NEWLINE {
+            return true;
+        }
+        seen = true;
+        if !is_blank(value) {
+            line.push(value);
+        }
+    }
+}
+
+// Parses a cell such as "A5", "j10" or "B1" from non-blank scalars.
+// Returns None for anything else.
+pub fn parse_coordinate(line: borrow List<u32>) -> Coord? {
+    if line.len() < 2 || line.len() > 3 {
+        return None;
+    }
+    let letter := line[0];
+    var col: u32 = 0;
+    if letter >= 65 && letter <= 74 {
+        col = letter - 65;
+    } else if letter >= 97 && letter <= 106 {
+        col = letter - 97;
+    } else {
+        return None;
+    }
+    var row: u32 = 0;
+    if line.len() == 2 {
+        let digit := line[1];
+        if digit < 49 || digit > 57 {
+            return None;
+        }
+        row = digit - 49;
+    } else {
+        if line[1] != 49 || line[2] != 48 {
+            return None;
+        }
+        row = 9;
+    }
+    Some(Coord { col: col, row: row })
+}
+
+// Writes a cell index (0..99) as a coordinate such as A5 or J10.
+fn write_cell(idx: u32) {
+    write_scalar(65 + idx % 10);
+    let row := idx / 10;
+    if row == 9 {
+        write_text("10");
+    } else {
+        write_scalar(49 + row);
+    }
+}
+
+// Returns the scalar drawn for one cell. Shots take priority over ships, and
+// ships are shown only on the player's own board.
+fn cell_char(fleet: borrow FleetBoard, shots: borrow Shots, idx: u32, show_ships: bool) -> u32 {
+    match shots[idx] {
+        TargetState::Hit => 88,
+        TargetState::Miss => 111,
+        _ => {
+            if show_ships && fleet.grid[idx] == 1 {
+                83
+            } else {
+                46
+            }
+        }
+    }
+}
+
+// Draws a titled 10 x 10 board with column letters and row numbers.
+fn draw_board(title: string, fleet: borrow FleetBoard, shots: borrow Shots, show_ships: bool) {
+    write_text(title);
+    write_text("\n   A B C D E F G H I J\n");
+    loop r in 0..10 {
+        let row := r as u32;
+        if row == 9 {
+            write_text("10 ");
+        } else {
+            write_text(" ");
+            write_scalar(49 + row);
+            write_text(" ");
+        }
+        loop c in 0..10 {
+            let col := c as u32;
+            write_scalar(cell_char(fleet, shots, row * 10 + col, show_ships));
+            write_scalar(SPACE);
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+fn main() -> i32 {
+    var player := player_fleet();
+    var enemy := ai_fleet();
+    var my_shots: Shots = [TargetState::Unknown; 100];
+    var ai_shots: Shots = [TargetState::Unknown; 100];
+    write_text("Battleship vs AI. Sink all 14 enemy ship cells to win.\n");
+    loop {
+        draw_board("Enemy waters", enemy.borrow(), my_shots.borrow(), false);
+        draw_board("Your fleet", player.borrow(), ai_shots.borrow(), true);
+        write_text("Fire coordinate (e.g. A5): ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_text("\nInput ended before the battle finished.\n");
+            return 0;
+        }
+        let idx := match parse_coordinate(line.borrow()) {
+            Some(coord) => coord.row * 10 + coord.col,
+            None => 100,
+        };
+        if idx == 100 {
+            write_text("Enter a cell from A1 to J10.\n");
+            continue;
+        }
+        if !is_unknown_at(my_shots.borrow(), idx) {
+            write_text("You already fired there.\n");
+            continue;
+        }
+        write_text("You fire at ");
+        write_cell(idx);
+        write_text(": ");
+        let mine := take_shot(enemy.share(), my_shots.share(), idx);
+        match mine {
+            TargetState::Hit => write_text("Hit!\n"),
+            _ => write_text("Miss.\n"),
+        }
+        if enemy.ships_remaining == 0 {
+            write_text("You sank the whole enemy fleet. You win!\n");
+            return 1;
+        }
+        let target := ai_next_shot(ai_shots.borrow());
+        write_text("The AI fires at ");
+        write_cell(target);
+        write_text(": ");
+        let theirs := take_shot(player.share(), ai_shots.share(), target);
+        match theirs {
+            TargetState::Hit => write_text("Hit!\n"),
+            _ => write_text("Miss.\n"),
+        }
+        if player.ships_remaining == 0 {
+            write_text("The AI sank your fleet. You lose.\n");
+            return 0;
+        }
+    }
+}
+
+test fn test_coordinate_parsing() {
+    var line: List<u32> = [];
+    line.push(65);
+    line.push(53);
+    let coord := match parse_coordinate(line.borrow()) {
+        Some(found) => found,
+        None => Coord { col: 99, row: 99 },
+    };
+    assert(coord.col == 0);
+    assert(coord.row == 4);
+    assert(coord.row * 10 + coord.col == 40);
+}
+
+test fn test_coordinate_rejects_bad_input() {
+    var off_board: List<u32> = [];
+    off_board.push(75);
+    off_board.push(49);
+    assert(match parse_coordinate(off_board.borrow()) { Some(_) => false, None => true });
+    var no_digits: List<u32> = [];
+    no_digits.push(65);
+    assert(match parse_coordinate(no_digits.borrow()) { Some(_) => false, None => true });
+}

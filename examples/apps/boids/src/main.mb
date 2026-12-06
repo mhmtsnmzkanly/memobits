@@ -1,0 +1,118 @@
+// Interactive boids flocking simulation over standard input and output.
+// Enter a number of steps, press enter for one step, or type q to quit.
+use alloc;
+use alloc::List;
+use boids;
+use self::boids::{Boid, WIDTH, HEIGHT, new_flock, update_boids};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+const STEP_QUIT: i32 = -1;
+const STEP_INVALID: i32 = -2;
+const STEP_EOF: i32 = -3;
+const MAX_STEPS: i32 = 200;
+
+fn put_text(text: string) {
+    var offset: u32 = 0;
+    loop {
+        if offset == text.len() { break; }
+        match text.byte_at(offset) {
+            Some(byte) => write_scalar(byte as u32),
+            None => { return; }
+        }
+        offset += 1;
+    }
+}
+
+fn put_number(value: u32) {
+    if value >= 10 {
+        put_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Draws the grid with '*' for each boid, inside a '|' and '-' frame.
+fn render(flock: borrow List<Boid>) {
+    write_scalar(43);
+    loop _ in 0..WIDTH { write_scalar(45); }
+    write_scalar(43);
+    write_scalar(NEWLINE);
+    loop y in 0..HEIGHT {
+        write_scalar(124);
+        loop x in 0..WIDTH {
+            var occupied := false;
+            loop boid in flock {
+                if boid.pos.x == x && boid.pos.y == y {
+                    occupied = true;
+                }
+            }
+            if occupied { write_scalar(42); } else { write_scalar(32); }
+        }
+        write_scalar(124);
+        write_scalar(NEWLINE);
+    }
+    write_scalar(43);
+    loop _ in 0..WIDTH { write_scalar(45); }
+    write_scalar(43);
+    write_scalar(NEWLINE);
+}
+
+// Reads one line. Blank means one step; digits give a step count; q quits.
+// Returns the step count, or STEP_QUIT, STEP_INVALID, or STEP_EOF.
+fn read_steps() -> i32 {
+    var count: i32 = 0;
+    var digits := 0;
+    var quit := false;
+    var invalid := false;
+    loop {
+        let value := read_scalar();
+        if value == EOF { return STEP_EOF; }
+        if value == NEWLINE { break; }
+        if value == 32 || value == 13 || value == 9 {
+            continue;
+        }
+        if value >= 48 && value <= 57 {
+            count = count * 10 + (value - 48) as i32;
+            digits += 1;
+        } else if value == 113 || value == 81 {
+            quit = true;
+        } else {
+            invalid = true;
+        }
+    }
+    if quit { return STEP_QUIT; }
+    if invalid { return STEP_INVALID; }
+    if digits == 0 { return 1; }
+    if count > MAX_STEPS { MAX_STEPS } else { count }
+}
+
+fn main() -> i32 {
+    var flock := new_flock();
+    var generation: u32 = 0;
+    render(flock.borrow());
+    loop {
+        put_text("Steps (or press enter for 1 step): ");
+        let steps := read_steps();
+        if steps == STEP_EOF {
+            put_text("\nInput ended.\n");
+            break;
+        }
+        if steps == STEP_QUIT { break; }
+        if steps == STEP_INVALID {
+            put_text("Please enter a number of steps, or q to quit.\n");
+            continue;
+        }
+        loop _ in 0..steps {
+            update_boids(flock.share());
+            generation += 1;
+        }
+        render(flock.borrow());
+    }
+    put_text("Generations simulated: ");
+    put_number(generation);
+    put_text("\n");
+    0
+}

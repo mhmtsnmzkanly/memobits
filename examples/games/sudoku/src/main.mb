@@ -1,0 +1,159 @@
+// Interactive Sudoku over standard input and output.
+// Each line is `row col value` with 0-based row and column (0-8) and a value
+// of 0-9 (0 clears an unlocked cell). Enter `h` for a hint or `q` to quit.
+// read_scalar returns 0x110000 at end of input; write_scalar writes one scalar.
+use alloc;
+use alloc::List;
+
+use self::sudoku::{
+    SudokuBoard,
+    SIZE,
+    BOX,
+    cell_index,
+    new_board,
+    set_cell,
+    validate_board,
+    is_full,
+    find_hint,
+};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Writes a digit from 0 to 9 as one ASCII character.
+fn write_digit(value: u32) {
+    write_scalar(value + 0x30);
+}
+
+// Draws the board: '.' for empty cells, digits otherwise, with box borders.
+fn write_board(board: borrow SudokuBoard) {
+    loop row in 0..SIZE {
+        if row == BOX || row == BOX * 2 {
+            write_text("------+-------+------\n");
+        }
+        loop col in 0..SIZE {
+            if col == BOX || col == BOX * 2 {
+                write_text("| ");
+            }
+            let value := board.cells[cell_index(row, col)];
+            if value == 0 {
+                write_scalar(46 /* '.' */);
+            } else {
+                write_digit(value as u32);
+            }
+            if col + 1 < SIZE {
+                write_scalar(32 /* ' ' */);
+            }
+        }
+        write_scalar(10);
+    }
+}
+
+// Reads one line into `line` (newline excluded). Returns false only when the
+// input ended before any scalar of the line was read.
+fn read_line(line: share List<u32>) -> bool {
+    var ended := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            ended = true;
+            break;
+        }
+        if value == 10 {
+            break;
+        }
+        line.push(value);
+    }
+    !(ended && line.len() == 0)
+}
+
+// Parses a line into a command code and, for moves, the first three digits
+// in `fields`. Codes: 0 unrecognized, 1 move, 2 hint, 3 quit. Digits past the
+// third are ignored, so only single-digit values are accepted.
+fn parse_line(line: borrow List<u32>, fields: share array<u32, 3>) -> u32 {
+    var first: u32 = 0;
+    var count: u32 = 0;
+    loop value in line {
+        if first == 0 && value != 32 && value != 13 && value != 9 {
+            first = value;
+        }
+        if value >= 48 && value <= 57 && count < 3 {
+            fields[count] = value - 48;
+            count += 1;
+        }
+    }
+    if first == 104 {
+        2
+    } else if first == 113 {
+        3
+    } else if count == 3 {
+        1
+    } else {
+        0
+    }
+}
+
+fn main() -> i32 {
+    var board := new_board();
+    var solved: i32 = 0;
+    write_text("Sudoku: enter `row col value` (0-8, 0-8, 0-9; 0 clears).\n");
+    write_text("Type h for a hint or q to quit.\n");
+    loop {
+        write_board(board.borrow());
+        if is_full(board.borrow()) {
+            if validate_board(board.borrow()) {
+                write_text("Solved! The board is valid.\n");
+                solved = 1;
+            } else {
+                write_text("The board is full but invalid.\n");
+            }
+            break;
+        }
+        write_text("Enter row, col, value: ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_text("\nInput ended.\n");
+            break;
+        }
+        var fields: array<u32, 3> = [0; 3];
+        let command := parse_line(line.borrow(), fields.share());
+        if command == 3 {
+            write_text("Bye.\n");
+            break;
+        } else if command == 2 {
+            let hint := find_hint(board.borrow());
+            if hint.found {
+                let index := hint.index;
+                write_text("Hint: row ");
+                write_digit(index / SIZE);
+                write_text(", col ");
+                write_digit(index % SIZE);
+                write_text(" can only be ");
+                write_digit(hint.value as u32);
+                write_text(".\n");
+            } else {
+                write_text("No single-candidate hint available.\n");
+            }
+        } else if command == 1 {
+            let placed := set_cell(board.share(), fields[0], fields[1], fields[2] as u8);
+            if placed {
+                write_text("Placed.\n");
+            } else {
+                write_text("Rejected: locked, out of range, or conflicting digit.\n");
+            }
+        } else {
+            write_text("Unrecognized input.\n");
+        }
+    }
+    solved
+}

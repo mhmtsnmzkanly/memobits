@@ -1,0 +1,97 @@
+// Blackjack rules that do not depend on terminal I/O.
+// Hands are lists of ranks as produced by deck.mb.
+
+use alloc;
+use alloc::List;
+
+// Scores a hand. Aces count as 1, or as 11 when that does not bust the hand.
+pub fn hand_value(hand: borrow List<u8>) -> u32 {
+    var total: u32 = 0;
+    var aces: u32 = 0;
+    loop card in hand {
+        if card == 1 {
+            aces += 1;
+            total += 1;
+        } else if card >= 10 {
+            total += 10;
+        } else {
+            total += card as u32;
+        }
+    }
+    if aces > 0 && total + 10 <= 21 {
+        total + 10
+    } else {
+        total
+    }
+}
+
+// True when the hand scores above 21.
+pub fn is_bust(hand: borrow List<u8>) -> bool {
+    hand_value(hand) > 21
+}
+
+// Decides the round from the player's and dealer's hands. Returns 2 when the
+// player wins, 1 for a push, and 0 when the dealer wins.
+pub fn settle(player: borrow List<u8>, dealer: borrow List<u8>) -> u32 {
+    let player_total := hand_value(player);
+    let dealer_total := hand_value(dealer);
+    if player_total > 21 {
+        0
+    } else if dealer_total > 21 {
+        2
+    } else if player_total > dealer_total {
+        2
+    } else if player_total < dealer_total {
+        0
+    } else {
+        1
+    }
+}
+
+fn two_cards(first: u8, second: u8) -> List<u8> {
+    var hand: List<u8> = [];
+    hand.push(first);
+    hand.push(second);
+    hand
+}
+
+fn three_cards(first: u8, second: u8, third: u8) -> List<u8> {
+    var hand: List<u8> = [];
+    hand.push(first);
+    hand.push(second);
+    hand.push(third);
+    hand
+}
+
+test fn test_hand_value_aces() {
+    let soft := two_cards(1, 9);
+    assert(hand_value(soft.borrow()) == 20);
+    let hard := three_cards(1, 9, 5);
+    assert(hand_value(hard.borrow()) == 15);
+    let two_aces := two_cards(1, 1);
+    assert(hand_value(two_aces.borrow()) == 12);
+    let blackjack := two_cards(1, 13);
+    assert(hand_value(blackjack.borrow()) == 21);
+}
+
+test fn test_face_cards_count_as_ten() {
+    let faces := two_cards(12, 13);
+    assert(hand_value(faces.borrow()) == 20);
+}
+
+test fn test_bust_detection() {
+    let bust := three_cards(10, 6, 9);
+    assert(is_bust(bust.borrow()));
+    let safe := two_cards(10, 11);
+    assert(!is_bust(safe.borrow()));
+}
+
+test fn test_settle_outcomes() {
+    let twenty := two_cards(10, 10);
+    let eighteen := two_cards(10, 8);
+    let busted := three_cards(10, 6, 9);
+    assert(settle(twenty.borrow(), eighteen.borrow()) == 2);
+    assert(settle(eighteen.borrow(), twenty.borrow()) == 0);
+    assert(settle(twenty.borrow(), twenty.borrow()) == 1);
+    assert(settle(busted.borrow(), eighteen.borrow()) == 0);
+}

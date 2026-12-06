@@ -1,0 +1,59 @@
+// Request types for the zero-copy parser. Every field is a fixed-size value
+// or a byte offset into the caller's buffer, so no type owns heap storage.
+pub type Method [GET, POST, PUT, DELETE, HEAD]
+
+pub type HttpErrorKind [
+    InvalidMethod,
+    InvalidUri,
+    MalformedHeaders,
+    MissingHost,
+    InvalidContentLength,
+    ChunkedNotSupported,
+]
+
+// Derived error: `code` is always 1; `kind` says which rule failed.
+pub type HttpError: Error {
+    pub kind: HttpErrorKind,
+}
+
+pub fn fail(kind: HttpErrorKind) -> HttpError {
+    HttpError { code: 1, kind: kind }
+}
+
+// Stable number for each kind, used by the tests.
+pub fn kind_number(kind: borrow HttpErrorKind) -> u32 {
+    match kind {
+        HttpErrorKind::InvalidMethod => 1,
+        HttpErrorKind::InvalidUri => 2,
+        HttpErrorKind::MalformedHeaders => 3,
+        HttpErrorKind::MissingHost => 4,
+        HttpErrorKind::InvalidContentLength => 5,
+        HttpErrorKind::ChunkedNotSupported => 6,
+    }
+}
+
+// Byte offsets of one header line inside the request buffer.
+pub type HeaderSpan {
+    pub name_start: u32,
+    pub name_len: u32,
+    pub val_start: u32,
+    pub val_len: u32,
+}
+
+// A byte range inside the request buffer, returned by header_value.
+pub type ByteSpan {
+    pub start: u32,
+    pub len: u32,
+}
+
+pub type RequestBytes = array<u8, 512>;
+
+pub type HttpRequest {
+    pub method: Method,
+    pub path_start: u32,
+    pub path_len: u32,
+    pub header_count: u32,
+    pub headers: array<HeaderSpan, 16>,
+    pub body_start: u32,
+    pub body_len: u32,
+}

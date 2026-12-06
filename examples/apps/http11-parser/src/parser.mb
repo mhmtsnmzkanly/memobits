@@ -1,0 +1,346 @@
+use types::{
+    Method,
+    HttpError,
+    HttpErrorKind,
+    HeaderSpan,
+    HttpRequest,
+    ByteSpan,
+    RequestBytes,
+    fail,
+    kind_number,
+};
+
+// Kind numbers from types::kind_number: 4 = MissingHost, 5 = InvalidContentLength.
+
+// Byte value returned past the end of the input.
+const END_OF_INPUT: u32 = 256;
+
+fn byte_at(raw: borrow RequestBytes, index: u32, len: u32) -> u32 {
+    if index >= len { return END_OF_INPUT; }
+    raw[index] as u32
+}
+
+// Position of the first `wanted` byte at or after `from`, or `len` if absent.
+fn find_byte(raw: borrow RequestBytes, from: u32, len: u32, wanted: u32) -> u32 {
+    var index := from;
+    loop {
+        if index >= len { break; }
+        if byte_at(raw, index, len) == wanted { return index; }
+        index += 1;
+    }
+    len
+}
+
+fn fold_case(value: u32) -> u32 {
+    if value >= 65 && value <= 90 { value + 32 } else { value }
+}
+
+// Compares raw[start..start+len] with a string literal or owned word.
+fn span_is(raw: borrow RequestBytes, start: u32, len: u32, word: string, fold: bool) -> bool {
+    span_match(raw, start, len, word.borrow(), fold)
+}
+
+// Compares raw[start..start+len] with word. Header names fold ASCII case.
+fn span_match(
+    raw: borrow RequestBytes,
+    start: u32,
+    len: u32,
+    word: borrow string,
+    fold: bool,
+) -> bool {
+    if len != word.len() as u32 { return false; }
+    loop i in 0..len {
+        let found := byte_at(raw, start + i, start + len);
+        let expected := match word.byte_at(i) {
+            Some(value) => value as u32,
+            None => END_OF_INPUT,
+        };
+        if fold {
+            if fold_case(found) != fold_case(expected) { return false; }
+        } else if found != expected {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_blank(value: u32) -> bool {
+    value == 32 || value == 9
+}
+
+// Value of a header line: OWS (space and tab) is trimmed from both ends.
+fn trim_start(raw: borrow RequestBytes, start: u32, end: u32) -> u32 {
+    var index := start;
+    loop {
+        if index >= end { break; }
+        if !is_blank(byte_at(raw, index, end)) { break; }
+        index += 1;
+    }
+    index
+}
+
+// Trailing OWS and a CR left by a CRLF line ending.
+fn trim_end(raw: borrow RequestBytes, start: u32, end: u32) -> u32 {
+    var index := end;
+    loop {
+        if index <= start { break; }
+        let last := byte_at(raw, index - 1, end);
+        if !is_blank(last) && last != 13 { break; }
+        index -= 1;
+    }
+    index
+}
+
+// Decimal Content-Length value: digits only, at most nine of them.
+fn parse_length(raw: borrow RequestBytes, start: u32, end: u32) -> u32 ! HttpError {
+    if end <= start || end - start > 9 { return Err(fail(HttpErrorKind::InvalidContentLength)); }
+    var value: u32 = 0;
+    loop i in start..end {
+        let digit := byte_at(raw, i, end);
+        if digit < 48 || digit > 57 { return Err(fail(HttpErrorKind::InvalidContentLength)); }
+        value = value * 10 + (digit - 48);
+    }
+    Ok(value)
+}
+
+// Hex chunk size for chunked framing. Not used by parse_request yet, because
+// chunked bodies are rejected; kept so the framing rule is tested.
+pub fn parse_chunk_size(raw: borrow RequestBytes, start: u32, end: u32) -> u32 ! HttpError {
+    if end <= start || end - start > 8 { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+    var value: u32 = 0;
+    loop i in start..end {
+        let digit := byte_at(raw, i, end);
+        var nibble: u32 = 0;
+        if digit >= 48 && digit <= 57 {
+            nibble = digit - 48;
+        } else if fold_case(digit) >= 97 && fold_case(digit) <= 102 {
+            nibble = fold_case(digit) - 87;
+        } else {
+            return Err(fail(HttpErrorKind::MalformedHeaders));
+        }
+        value = value * 16 + nibble;
+    }
+    Ok(value)
+}
+
+// Index of the header named `name`, or `count` when there is none.
+fn find_header(
+    raw: borrow RequestBytes,
+    headers: borrow array<HeaderSpan, 16>,
+    count: u32,
+    name: string,
+) -> u32 {
+    loop i in 0..count {
+        if span_match(raw, headers[i].name_start, headers[i].name_len, name.borrow(), true) {
+            return i;
+        }
+    }
+    count
+}
+
+// Parses an HTTP/1.1 request head from raw[0..len]. Lines may end in LF or
+// CRLF. The head ends at the first empty line; the body span starts after it.
+// Only the head is validated here. body_len is reported from the header, and
+// the caller reads that many bytes after the head.
+pub fn parse_request(raw: borrow RequestBytes, len: u32) -> HttpRequest ! HttpError {
+    let method_end := find_byte(raw, 0, len, 32);
+    if method_end == len { return Err(fail(HttpErrorKind::InvalidMethod)); }
+    var method := Method::GET;
+    if span_is(raw, 0, method_end, "GET", false) {
+        method = Method::GET;
+    } else if span_is(raw, 0, method_end, "POST", false) {
+        method = Method::POST;
+    } else if span_is(raw, 0, method_end, "PUT", false) {
+        method = Method::PUT;
+    } else if span_is(raw, 0, method_end, "DELETE", false) {
+        method = Method::DELETE;
+    } else if span_is(raw, 0, method_end, "HEAD", false) {
+        method = Method::HEAD;
+    } else {
+        return Err(fail(HttpErrorKind::InvalidMethod));
+    }
+
+    let path_start := method_end + 1;
+    let path_end := find_byte(raw, path_start, len, 32);
+    if path_end == len { return Err(fail(HttpErrorKind::InvalidUri)); }
+    if byte_at(raw, path_start, len) != 47 { return Err(fail(HttpErrorKind::InvalidUri)); }
+
+    let line_end := find_byte(raw, path_end + 1, len, 10);
+    if line_end == len { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+    let version_end := trim_end(raw, path_end + 1, line_end);
+    if !span_is(raw, path_end + 1, version_end - (path_end + 1), "HTTP/1.1", false) {
+        return Err(fail(HttpErrorKind::MalformedHeaders));
+    }
+
+    var headers: array<HeaderSpan, 16> = [
+        HeaderSpan { name_start: 0, name_len: 0, val_start: 0, val_len: 0 }; 16
+    ];
+    var count: u32 = 0;
+    var position := line_end + 1;
+    var body_start := len;
+    loop {
+        if position >= len {
+            body_start = len;
+            break;
+        }
+        let end_of_line := find_byte(raw, position, len, 10);
+        let content_end := trim_end(raw, position, end_of_line);
+        if content_end == position {
+            if end_of_line < len { body_start = end_of_line + 1; }
+            break;
+        }
+        let colon := find_byte(raw, position, content_end, 58);
+        if colon == content_end { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+        let name_end := trim_end(raw, position, colon);
+        if name_end == position { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+        if name_end != colon { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+        if count >= 16 { return Err(fail(HttpErrorKind::MalformedHeaders)); }
+        let value_start := trim_start(raw, colon + 1, content_end);
+        let value_end := trim_end(raw, value_start, content_end);
+        headers[count] = HeaderSpan {
+            name_start: position,
+            name_len: name_end - position,
+            val_start: value_start,
+            val_len: value_end - value_start,
+        };
+        count += 1;
+        position = end_of_line + 1;
+    }
+
+    let host := find_header(raw, headers.borrow(), count, "host");
+    if host == count { return Err(fail(HttpErrorKind::MissingHost)); }
+
+    var body_len: u32 = 0;
+    let length_index := find_header(raw, headers.borrow(), count, "content-length");
+    if length_index < count {
+        let length_start := headers[length_index].val_start;
+        let length_end := length_start + headers[length_index].val_len;
+        body_len = try parse_length(raw, length_start, length_end) else error {
+            return Err(error);
+        };
+    }
+
+    let encoding := find_header(raw, headers.borrow(), count, "transfer-encoding");
+    if encoding < count {
+        return Err(fail(HttpErrorKind::ChunkedNotSupported));
+    }
+
+    Ok(
+        HttpRequest {
+            method: method,
+            path_start: path_start,
+            path_len: path_end - path_start,
+            header_count: count,
+            headers: headers,
+            body_start: body_start,
+            body_len: body_len,
+        },
+    )
+}
+
+// Zero-copy lookup: returns the value span of the first header named `name`.
+pub fn header_value(raw: borrow RequestBytes, req: borrow HttpRequest, name: string) -> ByteSpan? {
+    let index := find_header(raw, req.headers.borrow(), req.header_count, name);
+    if index == req.header_count { return None; }
+    Some(ByteSpan { start: req.headers[index].val_start, len: req.headers[index].val_len })
+}
+
+// Copies ASCII text into the buffer and returns its length (test helper).
+fn load(text: string, buf: share RequestBytes) -> u32 {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(value) => { buf[i] = value; }
+            None => { buf[i] = 0; }
+        }
+    }
+    text.len() as u32
+}
+
+test fn test_parse_get_and_post() {
+    var buf: RequestBytes = [0; 512];
+    let get_len := load("GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n", buf.share());
+    match parse_request(buf.borrow(), get_len) {
+        Ok(req) => {
+            assert(req.header_count == 1);
+            assert(req.path_len == 11);
+            assert(req.body_len == 0);
+        }
+        Err(_) => assert(false),
+    }
+    let post_len := load("POST /api HTTP/1.1\nHost: a\nContent-Length: 4\n\n", buf.share());
+    match parse_request(buf.borrow(), post_len) {
+        Ok(req) => {
+            assert(req.path_len == 4);
+            assert(req.body_len == 4);
+        }
+        Err(_) => assert(false),
+    }
+}
+
+test fn test_ows_trimming() {
+    var buf: RequestBytes = [0; 512];
+    let n := load("GET / HTTP/1.1\r\nHost:  \texample.com \t \r\n\r\n", buf.share());
+    match parse_request(buf.borrow(), n) {
+        Ok(req) => {
+            match header_value(buf.borrow(), req.borrow(), "host") {
+                Some(span) => {
+                    assert(span.len == 11);
+                    assert(buf[span.start] == 101);
+                }
+                None => assert(false),
+            }
+        }
+        Err(_) => assert(false),
+    }
+}
+
+test fn test_missing_host_error() {
+    var buf: RequestBytes = [0; 512];
+    let n := load("GET / HTTP/1.1\r\nAccept: */*\r\n\r\n", buf.share());
+    match parse_request(buf.borrow(), n) {
+        Ok(_) => assert(false),
+        Err(error) => assert(kind_number(error.kind.borrow()) == 4),
+    }
+}
+
+test fn test_bad_content_length() {
+    var buf: RequestBytes = [0; 512];
+    let n := load("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 12x\r\n\r\n", buf.share());
+    match parse_request(buf.borrow(), n) {
+        Ok(_) => assert(false),
+        Err(error) => assert(kind_number(error.kind.borrow()) == 5),
+    }
+}
+
+test fn test_chunked_hex_length() {
+    var buf: RequestBytes = [0; 512];
+    let n := load("1aF", buf.share());
+    match parse_chunk_size(buf.borrow(), 0, n) {
+        Ok(size) => assert(size == 431),
+        Err(_) => assert(false),
+    }
+    let bad := load("1g", buf.share());
+    match parse_chunk_size(buf.borrow(), 0, bad) {
+        Ok(_) => assert(false),
+        Err(_) => assert(true),
+    }
+}
+
+test fn test_zero_copy_view_lookup() {
+    var buf: RequestBytes = [0; 512];
+    let n := load("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", buf.share());
+    match parse_request(buf.borrow(), n) {
+        Ok(req) => {
+            match header_value(buf.borrow(), req.borrow(), "HOST") {
+                Some(span) => {
+                    assert(span.len == 11);
+                    assert(span.start + span.len <= n);
+                    assert(buf[span.start] == 101);
+                    assert(buf[span.start + 10] == 109);
+                }
+                None => assert(false),
+            }
+        }
+        Err(_) => assert(false),
+    }
+}

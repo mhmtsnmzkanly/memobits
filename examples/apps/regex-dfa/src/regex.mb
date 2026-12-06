@@ -1,0 +1,243 @@
+// Regex syntax for the DFA compiler: a recursive-descent parser over the
+// alphabet a-z with the operators `|`, `*`, `()` and implicit concatenation.
+//
+// The syntax tree lives in a flat node arena instead of a Box tree. Node `i`
+// occupies four slots of one List<u32>: kind, left child, right child and
+// value. Children are node indices; unused slots are 0. The arena keeps the
+// parser, the Thompson construction and the tests on plain indexing.
+use alloc;
+use alloc::List;
+
+pub const NODE_LITERAL: u32 = 0;
+pub const NODE_CONCAT: u32 = 1;
+pub const NODE_ALTERNATE: u32 = 2;
+pub const NODE_STAR: u32 = 3;
+pub const NODE_EPSILON: u32 = 4;
+
+// Sentinel returned by peek past the end of the pattern (outside the scalar
+// range of any pattern character, so it never collides with input).
+const END_OF_PATTERN: u32 = 0x11_0000;
+
+// Compile failures. code 1: the pattern is malformed and offset is the
+// zero-based scalar index where parsing stopped. code 2: the automaton grew
+// beyond the state limit (offset is 0).
+pub type RegexError: Error { pub offset: u32 }
+
+pub fn node_kind(nodes: borrow List<u32>, id: u32) -> u32 {
+    nodes[id * 4]
+}
+
+pub fn node_left(nodes: borrow List<u32>, id: u32) -> u32 {
+    nodes[id * 4 + 1]
+}
+
+pub fn node_right(nodes: borrow List<u32>, id: u32) -> u32 {
+    nodes[id * 4 + 2]
+}
+
+pub fn node_value(nodes: borrow List<u32>, id: u32) -> u32 {
+    nodes[id * 4 + 3]
+}
+
+fn add_node(nodes: share List<u32>, kind: u32, left: u32, right: u32, value: u32) -> u32 {
+    let id := nodes.len() / 4;
+    nodes.push(kind);
+    nodes.push(left);
+    nodes.push(right);
+    nodes.push(value);
+    id
+}
+
+// Converts an ASCII test string into scalar codes, one per byte.
+pub fn codes(text: string) -> List<u32> {
+    var out: List<u32> = [];
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => out.push(byte as u32),
+            None => {}
+        }
+    }
+    out
+}
+
+fn peek(pattern: borrow List<u32>, pos: u32) -> u32 {
+    if pos < pattern.len() { pattern[pos] } else { END_OF_PATTERN }
+}
+
+// The recursive parser returns (ok, node, offset) tuples instead of `T ! E`.
+// A Result that a share argument flows into keeps that share alive, which
+// rejects the next arena update in a loop with BE005 (see the findings file).
+// `offset` is the scalar index of the failure when `ok` is false.
+
+// atom := letter | '(' alternation ')'
+fn parse_atom(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
+    bool,
+    u32,
+    u32,
+) {
+    let current := peek(pattern, pos.copy());
+    if current == 40 {
+        pos += 1;
+        let (ok, inner, bad) := parse_alternation(pattern, pos.share(), nodes.share());
+        if !ok {
+            return (false, 0, bad);
+        }
+        if peek(pattern, pos.copy()) != 41 {
+            return (false, 0, pos.copy());
+        }
+        pos += 1;
+        return (true, inner, 0);
+    }
+    if current >= 97 && current <= 122 {
+        pos += 1;
+        let literal := add_node(nodes.share(), NODE_LITERAL, 0, 0, current - 97);
+        return (true, literal, 0);
+    }
+    (false, 0, pos.copy())
+}
+
+// star := atom '*'*
+fn parse_star(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
+    bool,
+    u32,
+    u32,
+) {
+    let (ok, atom, bad) := parse_atom(pattern, pos.share(), nodes.share());
+    if !ok {
+        return (false, 0, bad);
+    }
+    var node := atom;
+    loop {
+        if peek(pattern, pos.copy()) != 42 { break; }
+        pos += 1;
+        let parent := add_node(nodes.share(), NODE_STAR, node, 0, 0);
+        node = parent;
+    }
+    (true, node, 0)
+}
+
+// concatenation := star+ ; an empty branch is a syntax error.
+fn parse_concatenation(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
+    bool,
+    u32,
+    u32,
+) {
+    let (ok, first, bad) := parse_star(pattern, pos.share(), nodes.share());
+    if !ok {
+        return (false, 0, bad);
+    }
+    var node := first;
+    loop {
+        let current := peek(pattern, pos.copy());
+        if current == 124 || current == 41 || current == END_OF_PATTERN { break; }
+        let (right_ok, right, right_bad) := parse_star(pattern, pos.share(), nodes.share());
+        if !right_ok {
+            return (false, 0, right_bad);
+        }
+        let parent := add_node(nodes.share(), NODE_CONCAT, node, right, 0);
+        node = parent;
+    }
+    (true, node, 0)
+}
+
+// alternation := concatenation ('|' concatenation)*, left associative.
+fn parse_alternation(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
+    bool,
+    u32,
+    u32,
+) {
+    let (ok, first, bad) := parse_concatenation(pattern, pos.share(), nodes.share());
+    if !ok {
+        return (false, 0, bad);
+    }
+    var node := first;
+    loop {
+        if peek(pattern, pos.copy()) != 124 { break; }
+        pos += 1;
+        let (right_ok, right, right_bad) := parse_concatenation(
+            pattern,
+            pos.share(),
+            nodes.share(),
+        );
+        if !right_ok {
+            return (false, 0, right_bad);
+        }
+        let parent := add_node(nodes.share(), NODE_ALTERNATE, node, right, 0);
+        node = parent;
+    }
+    (true, node, 0)
+}
+
+// Parses the whole pattern into `nodes` and returns the root node index. The
+// empty pattern is a single epsilon node, so it matches only the empty text.
+pub fn parse_regex(pattern: borrow List<u32>, nodes: share List<u32>) -> u32 ! RegexError {
+    if pattern.len() == 0 {
+        return Ok(add_node(nodes.share(), NODE_EPSILON, 0, 0, 0));
+    }
+    var pos: u32 = 0;
+    let (ok, root, bad) := parse_alternation(pattern, pos.share(), nodes.share());
+    if !ok {
+        return Err(RegexError { code: 1, offset: bad });
+    }
+    // A leftover character can only be an unmatched ')'.
+    if pos.copy() < pattern.len() {
+        return Err(RegexError { code: 1, offset: pos.copy() });
+    }
+    Ok(root)
+}
+
+// Pattern codes for a test: "ab|c*" parses into the 6-node tree checked below.
+test fn test_regex_parser() {
+    let pattern := codes("ab|c*");
+    var nodes: List<u32> = [];
+    let root := match parse_regex(pattern.borrow(), nodes.share()) {
+        Ok(id) => id,
+        Err(_) => 99,
+    };
+    assert(root == 5);
+    assert(nodes.len() == 24);
+    assert(node_kind(nodes.borrow(), root) == NODE_ALTERNATE);
+    let left := node_left(nodes.borrow(), root);
+    let right := node_right(nodes.borrow(), root);
+    assert(node_kind(nodes.borrow(), left) == NODE_CONCAT);
+    assert(node_kind(nodes.borrow(), right) == NODE_STAR);
+    assert(node_value(nodes.borrow(), node_left(nodes.borrow(), left)) == 0);
+    assert(node_value(nodes.borrow(), node_right(nodes.borrow(), left)) == 1);
+    assert(node_value(nodes.borrow(), node_left(nodes.borrow(), right)) == 2);
+}
+
+// Grouping and repetition: "(a|b)*c" puts the star over the group, and the
+// concatenation with `c` on the outside.
+test fn test_regex_grouping() {
+    let pattern := codes("(a|b)*c");
+    var nodes: List<u32> = [];
+    let root := match parse_regex(pattern.borrow(), nodes.share()) {
+        Ok(id) => id,
+        Err(_) => 99,
+    };
+    assert(node_kind(nodes.borrow(), root) == NODE_CONCAT);
+    let star := node_left(nodes.borrow(), root);
+    assert(node_kind(nodes.borrow(), star) == NODE_STAR);
+    let group := node_left(nodes.borrow(), star);
+    assert(node_kind(nodes.borrow(), group) == NODE_ALTERNATE);
+    assert(node_value(nodes.borrow(), node_right(nodes.borrow(), root)) == 2);
+}
+
+// Offset of the first syntax failure plus one, or 0 when the pattern parses.
+fn failure_offset(text: string) -> u32 {
+    var nodes: List<u32> = [];
+    match parse_regex(codes(text).borrow(), nodes.share()) {
+        Ok(_) => 0,
+        Err(error) => error.offset + 1,
+    }
+}
+
+// Malformed patterns report the offset where the parser stopped.
+test fn test_regex_syntax_errors() {
+    assert(failure_offset("a|") == 3);
+    assert(failure_offset("()") == 2);
+    assert(failure_offset("a)") == 2);
+    assert(failure_offset("a+") == 2);
+    assert(failure_offset("(ab") == 4);
+    assert(failure_offset("ab|c*") == 0);
+}

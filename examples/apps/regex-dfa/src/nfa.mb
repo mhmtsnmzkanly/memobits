@@ -1,0 +1,166 @@
+// Thompson construction over the flat syntax arena from regex.mb.
+//
+// The NFA is a flat edge list: every edge is three consecutive entries
+// (from, symbol, to) of one List<u32>. Symbols 0..25 are the letters a..z and
+// EPSILON_SYMBOL marks an epsilon edge. States are numbered from 0 in creation
+// order.
+use alloc;
+use alloc::List;
+use regex;
+
+pub const EPSILON_SYMBOL: u32 = 26;
+
+fn new_state(states: share u32) -> u32 {
+    let id := states.copy();
+    states += 1;
+    id
+}
+
+fn add_edge(edges: share List<u32>, from: u32, symbol: u32, to: u32) {
+    edges.push(from);
+    edges.push(symbol);
+    edges.push(to);
+}
+
+// Builds the fragment for `node` and returns its (start, accept) states.
+// Each fragment has one start and one accept state, and no edge enters the
+// start or leaves the accept state except through its own construction.
+fn build_fragment(ast: borrow List<u32>, node: u32, edges: share List<u32>, states: share u32) -> (
+    u32,
+    u32,
+) {
+    let kind := regex::node_kind(ast, node);
+    if kind == regex::NODE_LITERAL {
+        let start := new_state(states.share());
+        let accept := new_state(states.share());
+        add_edge(edges.share(), start, regex::node_value(ast, node), accept);
+        return (start, accept);
+    }
+    if kind == regex::NODE_EPSILON {
+        let start := new_state(states.share());
+        let accept := new_state(states.share());
+        add_edge(edges.share(), start, EPSILON_SYMBOL, accept);
+        return (start, accept);
+    }
+    let left := regex::node_left(ast, node);
+    if kind == regex::NODE_STAR {
+        let (child_start, child_accept) := build_fragment(ast, left, edges.share(), states.share());
+        let start := new_state(states.share());
+        let accept := new_state(states.share());
+        add_edge(edges.share(), start, EPSILON_SYMBOL, child_start);
+        add_edge(edges.share(), start, EPSILON_SYMBOL, accept);
+        add_edge(edges.share(), child_accept, EPSILON_SYMBOL, child_start);
+        add_edge(edges.share(), child_accept, EPSILON_SYMBOL, accept);
+        return (start, accept);
+    }
+    let right := regex::node_right(ast, node);
+    let (left_start, left_accept) := build_fragment(ast, left, edges.share(), states.share());
+    let (right_start, right_accept) := build_fragment(ast, right, edges.share(), states.share());
+    if kind == regex::NODE_CONCAT {
+        add_edge(edges.share(), left_accept, EPSILON_SYMBOL, right_start);
+        return (left_start, right_accept);
+    }
+    // Alternation: a fresh start branches into both sides, which join at a
+    // fresh accept state.
+    let start := new_state(states.share());
+    let accept := new_state(states.share());
+    add_edge(edges.share(), start, EPSILON_SYMBOL, left_start);
+    add_edge(edges.share(), start, EPSILON_SYMBOL, right_start);
+    add_edge(edges.share(), left_accept, EPSILON_SYMBOL, accept);
+    add_edge(edges.share(), right_accept, EPSILON_SYMBOL, accept);
+    (start, accept)
+}
+
+// Builds the NFA rooted at `root`. Returns (state_count, start, accept) and
+// fills `edges` with the triples.
+pub fn build_nfa(ast: borrow List<u32>, root: u32, edges: share List<u32>) -> (u32, u32, u32) {
+    var states: u32 = 0;
+    let (start, accept) := build_fragment(ast, root, edges.share(), states.share());
+    (states, start, accept)
+}
+
+// Adds to `mark` every state reachable from a marked state by epsilon edges.
+// `mark` holds one 0/1 slot per NFA state. The fixpoint loop is quadratic at
+// worst, which is acceptable for the bounded automata built here.
+pub fn epsilon_closure(edges: borrow List<u32>, mark: share List<u32>) {
+    var changed := true;
+    loop {
+        if !changed { break; }
+        changed = false;
+        var e: u32 = 0;
+        loop {
+            if e >= edges.len() { break; }
+            let from := edges[e];
+            let symbol := edges[e + 1];
+            let to := edges[e + 2];
+            if symbol == EPSILON_SYMBOL && mark[from] == 1 && mark[to] == 0 {
+                mark[to] = 1;
+                changed = true;
+            }
+            e += 3;
+        }
+    }
+}
+
+fn count_epsilon(edges: borrow List<u32>) -> u32 {
+    var total: u32 = 0;
+    var e: u32 = 0;
+    loop {
+        if e >= edges.len() { break; }
+        if edges[e + 1] == EPSILON_SYMBOL { total += 1; }
+        e += 3;
+    }
+    total
+}
+
+// Literal a|b: two literal edges plus four epsilon edges around the branch.
+test fn test_thompson_nfa() {
+    let pattern := regex::codes("a|b");
+    var nodes: List<u32> = [];
+    let root := match regex::parse_regex(pattern.borrow(), nodes.share()) {
+        Ok(id) => id,
+        Err(_) => 99,
+    };
+    var edges: List<u32> = [];
+    let (count, start, accept) := build_nfa(nodes.borrow(), root, edges.share());
+    assert(count == 6);
+    assert(start == 4);
+    assert(accept == 5);
+    assert(edges.len() == 18);
+    assert(count_epsilon(edges.borrow()) == 4);
+    // The fresh start state has epsilon edges to both branch starts.
+    assert(edges[3 * 2] == 4 && edges[3 * 2 + 1] == EPSILON_SYMBOL && edges[3 * 2 + 2] == 0);
+    assert(edges[3 * 3] == 4 && edges[3 * 3 + 1] == EPSILON_SYMBOL && edges[3 * 3 + 2] == 2);
+    // Closure from the start reaches both literal starts and nothing else.
+    var mark: List<u32> = [];
+    var i: u32 = 0;
+    loop {
+        if i >= count { break; }
+        mark.push(0);
+        i += 1;
+    }
+    mark[start] = 1;
+    epsilon_closure(edges.borrow(), mark.share());
+    assert(mark[0] == 1);
+    assert(mark[2] == 1);
+    assert(mark[1] == 0);
+    assert(mark[accept] == 0);
+}
+
+// Star over a literal: a loop with an epsilon back edge and a skip edge.
+test fn test_thompson_star() {
+    let pattern := regex::codes("a*");
+    var nodes: List<u32> = [];
+    let root := match regex::parse_regex(pattern.borrow(), nodes.share()) {
+        Ok(id) => id,
+        Err(_) => 99,
+    };
+    var edges: List<u32> = [];
+    let (count, start, accept) := build_nfa(nodes.borrow(), root, edges.share());
+    assert(count == 4);
+    assert(start == 2);
+    assert(accept == 3);
+    assert(count_epsilon(edges.borrow()) == 4);
+    // The loop edge from the child accept state goes back to the child start.
+    assert(edges[3 * 3] == 1 && edges[3 * 3 + 1] == EPSILON_SYMBOL && edges[3 * 3 + 2] == 0);
+}

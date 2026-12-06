@@ -1,0 +1,205 @@
+// Genetic algorithm that evolves printable ASCII byte strings toward a target.
+// Randomness comes from a fixed-seed xorshift32 generator, so every run with
+// the same target produces the same generations.
+
+use alloc;
+use alloc::List;
+
+// Genes are printable ASCII bytes (32 through 126).
+pub const GENE_MIN: u32 = 32;
+pub const GENE_COUNT: u32 = 95;
+
+pub type Individual {
+    pub genes: List<u8>,
+    pub fitness: u32,
+}
+
+pub type Population {
+    pub individuals: List<Individual>,
+    pub generation: u32,
+}
+
+pub type Xorshift32 {
+    pub state: u32,
+} extend {
+    pub fn next_u32(share self) -> u32 {
+        var x := self.state;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 17);
+        x = x ^ (x << 5);
+        self.state = x;
+        x
+    }
+}
+
+pub fn make_rng(seed: u32) -> Xorshift32 {
+    let safe_seed: u32 = if seed == 0 { 0x9E37_79B9 } else { seed };
+    Xorshift32 { state: safe_seed }
+}
+
+// Returns a value in 0..n. The caller must pass n > 0.
+pub fn rand_below(rng: share Xorshift32, n: u32) -> u32 {
+    rng.next_u32() % n
+}
+
+// Returns a random printable ASCII gene.
+pub fn random_gene(rng: share Xorshift32) -> u8 {
+    (GENE_MIN + rand_below(rng, GENE_COUNT)) as u8
+}
+
+// Builds a random gene sequence of the given length.
+pub fn random_genes(rng: share Xorshift32, length: u32) -> List<u8> {
+    var genes: List<u8> = [];
+    loop _ in 0..length {
+        genes.push(random_gene(rng));
+    }
+    genes
+}
+
+// Counts positions where the genes match the target. The maximum is the
+// target length.
+pub fn count_matches(genes: borrow List<u8>, target: borrow List<u8>) -> u32 {
+    var score: u32 = 0;
+    loop i in 0..target.len() {
+        if genes[i] == target[i] {
+            score += 1;
+        }
+    }
+    score
+}
+
+// Fitness of an individual: the number of matching positions.
+pub fn evaluate_fitness(ind: borrow Individual, target: borrow List<u8>) -> u32 {
+    count_matches(ind.genes.borrow(), target)
+}
+
+// Returns the number of positions where two gene sequences differ.
+pub fn hamming(a: borrow List<u8>, b: borrow List<u8>) -> u32 {
+    var diff: u32 = 0;
+    loop i in 0..a.len() {
+        if a[i] != b[i] {
+            diff += 1;
+        }
+    }
+    diff
+}
+
+// Each gene mutates with probability rate_permille / 1000. A mutated gene
+// moves by a nonzero step inside the printable range, so it always changes.
+pub fn mutate_genes(genes: share List<u8>, rng: share Xorshift32, rate_permille: u32) {
+    loop i in 0..genes.len() {
+        if rand_below(rng, 1000) < rate_permille {
+            let step := 1 + rand_below(rng, GENE_COUNT - 1);
+            let offset := genes[i] as u32 - GENE_MIN;
+            genes[i] = ((offset + step) % GENE_COUNT + GENE_MIN) as u8;
+        }
+    }
+}
+
+// Single-point crossover: genes before `cut` come from `a`, the rest from `b`.
+pub fn crossover(a: borrow List<u8>, b: borrow List<u8>, cut: u32) -> List<u8> {
+    var child: List<u8> = [];
+    loop i in 0..a.len() {
+        if i < cut {
+            child.push(a[i]);
+        } else {
+            child.push(b[i]);
+        }
+    }
+    child
+}
+
+// Returns an owned copy of a gene sequence.
+pub fn copy_genes(genes: borrow List<u8>) -> List<u8> {
+    var copy: List<u8> = [];
+    loop i in 0..genes.len() {
+        copy.push(genes[i]);
+    }
+    copy
+}
+
+// Index of the fittest individual. Ties keep the earliest index.
+pub fn best_index(individuals: borrow List<Individual>) -> u32 {
+    var best: u32 = 0;
+    loop i in 1..individuals.len() {
+        if individuals[i].fitness > individuals[best].fitness {
+            best = i;
+        }
+    }
+    best
+}
+
+// Tournament selection: the fitter of two random individuals wins.
+pub fn select_parent(individuals: borrow List<Individual>, rng: share Xorshift32) -> u32 {
+    let size := individuals.len();
+    let first := rand_below(rng.share(), size);
+    let second := rand_below(rng.share(), size);
+    if individuals[second].fitness > individuals[first].fitness {
+        second
+    } else {
+        first
+    }
+}
+
+// Builds a fresh population of random individuals, each scored against target.
+pub fn new_population(rng: share Xorshift32, target: borrow List<u8>, size: u32) -> Population {
+    var individuals: List<Individual> = [];
+    loop _ in 0..size {
+        let genes := random_genes(rng.share(), target.len());
+        let fitness := count_matches(genes.borrow(), target);
+        individuals.push(Individual { genes: genes, fitness: fitness });
+    }
+    Population { individuals: individuals, generation: 0 }
+}
+
+// Advances one generation. The fittest individual is copied unchanged
+// (elitism); every other slot is a mutated single-point crossover of two
+// tournament-selected parents. Fitness of the new generation is recomputed.
+pub fn crossover_and_mutate(
+    pop: share Population,
+    rng: share Xorshift32,
+    target: borrow List<u8>,
+    mutation_rate: u32,
+) {
+    let size := pop.individuals.len();
+    var next: List<Individual> = [];
+    let elite := best_index(pop.individuals.borrow());
+    let elite_genes := copy_genes(pop.individuals[elite].genes.borrow());
+    let elite_fitness := pop.individuals[elite].fitness;
+    next.push(Individual { genes: elite_genes, fitness: elite_fitness });
+    loop _ in 1..size {
+        let a := select_parent(pop.individuals.borrow(), rng.share());
+        let b := select_parent(pop.individuals.borrow(), rng.share());
+        let cut := rand_below(rng.share(), target.len() + 1);
+        var child := crossover(
+            pop.individuals[a].genes.borrow(),
+            pop.individuals[b].genes.borrow(),
+            cut,
+        );
+        mutate_genes(child.share(), rng.share(), mutation_rate);
+        let fitness := count_matches(child.borrow(), target);
+        next.push(Individual { genes: child, fitness: fitness });
+    }
+    pop.individuals = next;
+    pop.generation += 1;
+}
+
+test fn test_fitness_scoring() {
+    let target: List<u8> = [97, 98, 99];
+    let exact := Individual { genes: [97, 98, 99], fitness: 0 };
+    let one_off := Individual { genes: [97, 98, 100], fitness: 0 };
+    let none := Individual { genes: [0, 0, 0], fitness: 0 };
+    assert(evaluate_fitness(exact.borrow(), target.borrow()) == 3);
+    assert(evaluate_fitness(one_off.borrow(), target.borrow()) == 2);
+    assert(evaluate_fitness(none.borrow(), target.borrow()) == 0);
+}
+
+test fn test_mutation() {
+    var genes: List<u8> = [97, 98, 99, 100, 101, 102, 103, 104];
+    let original: List<u8> = [97, 98, 99, 100, 101, 102, 103, 104];
+    var rng := make_rng(7);
+    mutate_genes(genes.share(), rng.share(), 0);
+    assert(hamming(genes.borrow(), original.borrow()) == 0);
+    mutate_genes(genes.share(), rng.share(), 1000);
+    assert(hamming(genes.borrow(), original.borrow()) == 8);
+}

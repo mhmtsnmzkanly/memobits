@@ -1,0 +1,166 @@
+// Connect-4 board state and rules, independent of terminal I/O.
+// Cells are stored row-major: index = row * 7 + column, with row 0 at the
+// bottom. Players are plain u32 codes because enum values are move-only in
+// this language, so passing them by value through recursion would be
+// rejected. The board is mutated in place (drop and undo) so that the minimax
+// search never copies the 42-cell array.
+
+pub type Cell [Empty, PlayerX, PlayerO]
+
+pub type Board {
+    pub cells: array<Cell, 42>,
+}
+
+pub const ROWS: u32 = 6;
+pub const COLUMNS: u32 = 7;
+pub const WIN_LENGTH: u32 = 4;
+
+// Player codes. EMPTY marks an unoccupied cell in checks.
+pub const EMPTY: u32 = 0;
+pub const HUMAN: u32 = 1;
+pub const COMPUTER: u32 = 2;
+
+// Maps a player code to the cell value stored on the board.
+fn cell_of(player: u32) -> Cell {
+    if player == HUMAN {
+        Cell::PlayerX
+    } else if player == COMPUTER {
+        Cell::PlayerO
+    } else {
+        Cell::Empty
+    }
+}
+
+// Returns true when the cell at `index` belongs to `player` (EMPTY for a free cell).
+pub fn holds(board: borrow Board, index: u32, player: u32) -> bool {
+    match board.cells[index] {
+        Cell::Empty => player == EMPTY,
+        Cell::PlayerX => player == HUMAN,
+        Cell::PlayerO => player == COMPUTER,
+    }
+}
+
+// Unicode scalar used to draw the cell at `index`: '.', 'X' or 'O'.
+pub fn cell_scalar_at(board: borrow Board, index: u32) -> u32 {
+    if holds(board, index, HUMAN) {
+        88
+    } else if holds(board, index, COMPUTER) {
+        79
+    } else {
+        46
+    }
+}
+
+pub fn new_board() -> Board {
+    var cells: array<Cell, 42> = [Cell::Empty; 42];
+    Board { cells: cells }
+}
+
+// Drops `player` into `col`. Returns the landing row, or -1 when the column is full.
+pub fn drop_piece(board: share Board, col: u32, player: u32) -> i32 {
+    loop row in 0..ROWS {
+        let index := row * COLUMNS + col;
+        if holds(board.borrow(), index, EMPTY) {
+            board.cells[index] = cell_of(player);
+            return row as i32;
+        }
+    }
+    -1
+}
+
+// Removes the top piece of `col`. Used by the search to undo a drop.
+pub fn undo_drop(board: share Board, col: u32) {
+    loop step in 0..ROWS {
+        let index := (ROWS - 1 - step) * COLUMNS + col;
+        if !holds(board.borrow(), index, EMPTY) {
+            board.cells[index] = Cell::Empty;
+            return;
+        }
+    }
+}
+
+pub fn column_full(board: borrow Board, col: u32) -> bool {
+    !holds(board, (ROWS - 1) * COLUMNS + col, EMPTY)
+}
+
+pub fn board_full(board: borrow Board) -> bool {
+    loop col in 0..COLUMNS {
+        if !column_full(board, col) {
+            return false;
+        }
+    }
+    true
+}
+
+fn in_bounds(row: i32, col: i32) -> bool {
+    row >= 0 && row < 6 && col >= 0 && col < 7
+}
+
+fn owns(board: borrow Board, row: i32, col: i32, player: u32) -> bool {
+    if !in_bounds(row, col) {
+        return false;
+    }
+    holds(board, (row * 7 + col) as u32, player)
+}
+
+// True when four consecutive cells starting at (row, col) along (dr, dc) belong to `player`.
+fn run_of_four(board: borrow Board, row: i32, col: i32, dr: i32, dc: i32, player: u32) -> bool {
+    loop step in 0..WIN_LENGTH {
+        let k := step as i32;
+        if !owns(board, row + dr * k, col + dc * k, player) {
+            return false;
+        }
+    }
+    true
+}
+
+// True when `player` has four in a row horizontally, vertically or diagonally.
+pub fn has_four(board: borrow Board, player: u32) -> bool {
+    loop row in 0..ROWS {
+        loop col in 0..COLUMNS {
+            let r := row as i32;
+            let c := col as i32;
+            if run_of_four(board, r, c, 0, 1, player)
+                || run_of_four(board, r, c, 1, 0, player)
+                || run_of_four(board, r, c, 1, 1, player)
+                || run_of_four(board, r, c, 1, -1, player) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// Sets a cell directly. Used to build positions in tests.
+pub fn set_cell(board: share Board, row: u32, col: u32, player: u32) {
+    board.cells[row * COLUMNS + col] = cell_of(player);
+}
+
+test fn test_winning_detection() {
+    var horizontal := new_board();
+    set_cell(horizontal.share(), 0, 0, HUMAN);
+    set_cell(horizontal.share(), 0, 1, HUMAN);
+    set_cell(horizontal.share(), 0, 2, HUMAN);
+    assert(!has_four(horizontal.borrow(), HUMAN));
+    set_cell(horizontal.share(), 0, 3, HUMAN);
+    assert(has_four(horizontal.borrow(), HUMAN));
+    assert(!has_four(horizontal.borrow(), COMPUTER));
+
+    var vertical := new_board();
+    set_cell(vertical.share(), 0, 4, COMPUTER);
+    set_cell(vertical.share(), 1, 4, COMPUTER);
+    set_cell(vertical.share(), 2, 4, COMPUTER);
+    assert(!has_four(vertical.borrow(), COMPUTER));
+    set_cell(vertical.share(), 3, 4, COMPUTER);
+    assert(has_four(vertical.borrow(), COMPUTER));
+    assert(!has_four(vertical.borrow(), HUMAN));
+}
+
+test fn test_drop_and_undo() {
+    var board := new_board();
+    assert(drop_piece(board.share(), 3, HUMAN) == 0);
+    assert(drop_piece(board.share(), 3, COMPUTER) == 1);
+    undo_drop(board.share(), 3);
+    assert(holds(board.borrow(), 10, EMPTY));
+    assert(holds(board.borrow(), 3, HUMAN));
+}
