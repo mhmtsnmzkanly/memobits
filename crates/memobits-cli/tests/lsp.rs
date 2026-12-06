@@ -2,6 +2,9 @@
 mod common;
 
 use common::Fixture;
+#[path = "../src/file_uri.rs"]
+mod file_uri;
+use file_uri::path_to_uri;
 use serde_json::{json, Value};
 
 fn frame(value: Value, output: &mut Vec<u8>) {
@@ -62,19 +65,19 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
     let source = "use lib::answer;\nuse newmod::future;\
         \nuse geometry::{answer as geom_answer};\nfn main() -> i32 { answer() + future() }\n";
     fixture.write("src/main.mb", source);
-    let uri = format!("file://{}", fixture.0.join("src/main.mb").display());
-    let lib_uri = format!("file://{}", fixture.0.join("src/lib.mb").display());
-    let new_uri = format!("file://{}", fixture.0.join("src/newmod.mb").display());
-    let geometry_uri = format!("file://{}", fixture.0.join("geometry/src/api.mb").display());
-    let module_only_uri = format!("file://{}", fixture.0.join("src/module_only.mb").display());
-    let scope_uri = format!("file://{}", fixture.0.join("src/scope.mb").display());
+    let uri = path_to_uri(&fixture.0.join("src/main.mb")).unwrap();
+    let lib_uri = path_to_uri(&fixture.0.join("src/lib.mb")).unwrap();
+    let new_uri = path_to_uri(&fixture.0.join("src/newmod.mb")).unwrap();
+    let geometry_uri = path_to_uri(&fixture.0.join("geometry/src/api.mb")).unwrap();
+    let module_only_uri = path_to_uri(&fixture.0.join("src/module_only.mb")).unwrap();
+    let scope_uri = path_to_uri(&fixture.0.join("src/scope.mb")).unwrap();
     let mut input = Vec::new();
     frame(
         json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": { "rootUri": format!("file://{}", fixture.0.display()) }
+            "params": { "rootUri": path_to_uri(&fixture.0).unwrap() }
         }),
         &mut input,
     );
@@ -405,8 +408,8 @@ fn lsp_workspace_folder_replacement_reloads_workspace_documents() {
         "[package]\nname='second'\nentry='main::second'\n",
     );
     fixture.write("second/src/main.mb", "fn second() -> i32 { 2 }\n");
-    let first_root = format!("file://{}", fixture.0.join("first").display());
-    let second_root = format!("file://{}", fixture.0.join("second").display());
+    let first_root = path_to_uri(&fixture.0.join("first")).unwrap();
+    let second_root = path_to_uri(&fixture.0.join("second")).unwrap();
     let first_uri = format!("{first_root}/src/main.mb");
     let second_uri = format!("{second_root}/src/main.mb");
     let mut input = Vec::new();

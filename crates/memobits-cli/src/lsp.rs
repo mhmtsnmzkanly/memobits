@@ -1,4 +1,7 @@
 use super::external_sources::ExternalSourceBuilds;
+#[path = "file_uri.rs"]
+mod file_uri;
+use file_uri::{path_to_uri, uri_to_path};
 use memobits_diagnostics::{Diagnostic, Severity, SourceId, Span};
 use memobits_project::{discover_modules, Module as ProjectModule, PackageGraph, Project};
 use memobits_resolve::{resolve_packages_with_source_overrides, Target};
@@ -1598,48 +1601,6 @@ fn position_offset(text: &str, position: &Value) -> Option<usize> {
         }
     }
     Some(line_end)
-}
-
-fn path_to_uri(path: &Path) -> io::Result<String> {
-    let path = path.canonicalize()?;
-    let text = path.to_string_lossy();
-    let mut uri = String::from("file://");
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/:._~-".contains(&byte) {
-            uri.push(byte as char);
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    Ok(uri)
-}
-
-fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let encoded = uri.strip_prefix("file://")?;
-    let bytes = encoded.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let high = *bytes.get(index + 1)?;
-            let low = *bytes.get(index + 2)?;
-            decoded.push((hex(high)? << 4) | hex(low)?);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).ok().map(PathBuf::from)
-}
-
-fn hex(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn canonicalize_file_path(path: &Path) -> Option<PathBuf> {

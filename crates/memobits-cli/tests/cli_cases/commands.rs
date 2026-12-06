@@ -13,8 +13,8 @@ fn help_usage_and_unsupported_commands_are_truthful() {
         assert!(text.contains("mb resolve [--project PATH] [--lib]"));
         assert!(text.contains("mb ownership-project [--project PATH] [--lib]"));
         assert!(text.contains("The CLI host profile supports typed console imports"));
-        assert!(text.contains("Unicode scalar input (read_scalar; EOF is 0x110000)"));
-        assert!(text.contains("Unicode scalar output (write_scalar)"));
+        assert!(text.contains("Unicode scalar input (`read_scalar`; EOF is 0x110000)"));
+        assert!(text.contains("Unicode scalar output (`write_scalar`)"));
         assert!(!text.contains("source-declared imports remain unsupported"));
         assert!(text.contains("mb check [--project PATH] [--lib]"));
         assert!(!text.contains("not supported yet"));

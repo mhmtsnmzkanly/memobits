@@ -1221,9 +1221,12 @@ fn main() -> i32 {
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
     let build = f.run(&["build", "--output", "pow.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
-    let exec = f.run(&["exec", "pow.wasm"]);
-    assert!(exec.status.success(), "{}", text(&exec.stderr));
-    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "pow.wasm"]);
+        assert!(exec.status.success(), "{}", text(&exec.stderr));
+        assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    }
     let wasm_run = f.run(&["run", "pow.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
@@ -1283,9 +1286,12 @@ fn main() -> i32 {
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
     let build = f.run(&["build", "--output", "abs.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
-    let exec = f.run(&["exec", "abs.wasm"]);
-    assert!(exec.status.success(), "{}", text(&exec.stderr));
-    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "abs.wasm"]);
+        assert!(exec.status.success(), "{}", text(&exec.stderr));
+        assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    }
     let wasm_run = f.run(&["run", "abs.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
@@ -1360,9 +1366,12 @@ fn main() -> i32 {
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
     let build = f.run(&["build", "--output", "rotations.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
-    let exec = f.run(&["exec", "rotations.wasm"]);
-    assert!(exec.status.success(), "{}", text(&exec.stderr));
-    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "rotations.wasm"]);
+        assert!(exec.status.success(), "{}", text(&exec.stderr));
+        assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    }
     let wasm_run = f.run(&["run", "rotations.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
@@ -1416,9 +1425,12 @@ fn main() -> i32 {
     assert_eq!(text(&source_run.stdout), "Result: i32(42)\n");
     let build = f.run(&["build", "--output", "bit-counts.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
-    let exec = f.run(&["exec", "bit-counts.wasm"]);
-    assert!(exec.status.success(), "{}", text(&exec.stderr));
-    assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "bit-counts.wasm"]);
+        assert!(exec.status.success(), "{}", text(&exec.stderr));
+        assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    }
     let wasm_run = f.run(&["run", "bit-counts.wasm"]);
     assert!(wasm_run.status.success(), "{}", text(&wasm_run.stderr));
     assert_eq!(text(&wasm_run.stdout), "Result: i32(42)\n");
