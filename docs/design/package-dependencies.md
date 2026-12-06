@@ -69,10 +69,10 @@ support exactly one borrowed Option field. Interface v10 records the result
 record identity, source parameter, Option depth and field-index path, including
 the containing record's direct field index. The bridge copies owned sibling fields, rehomes
 the borrowed view into caller source storage, then cleans the callee record and
-temporary source. WIT supports a fixed array of length one containing a single
-borrowed Option, mapped to a one-element tuple. Borrowed results in larger
-arrays, binary packages, custom enum branches and untyped raw Wasm conventions
-remain unsupported.
+temporary source. WIT supports fixed arrays containing borrowed Options,
+mapped to fixed-length tuples with one caller-owned view descriptor per element.
+Binary package metadata does not yet carry borrowed array results; custom enum
+branches and untyped raw Wasm conventions also remain unsupported.
 
 ### Owned aggregate ABI requirements
 

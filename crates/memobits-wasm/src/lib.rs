@@ -599,7 +599,9 @@ fn compile_target(
         }
         let uses = value_use_counts(function);
         validate_string_struct_borrows(program, function, &structs, &uses, &mut errors);
-        if let Err(error) = FrameLayout::for_function_in(&structs, function, stack_size) {
+        if let Err(error) =
+            FrameLayout::for_function_in(&program.types, &structs, function, stack_size)
+        {
             errors.push(diagnostic(error.message, error.span));
         }
         let aliases = construction_aliases(function, &uses);
@@ -833,13 +835,14 @@ impl FrameLayout {
     /// Layout for a function that uses no struct types.
     #[cfg(test)]
     fn for_function(function: &Function) -> Result<Self, FrameLayoutError> {
-        Self::for_function_in(&[], function, DEFAULT_STACK_SIZE)
+        Self::for_function_in(&[], &[], function, DEFAULT_STACK_SIZE)
     }
 
     /// Lay out one activation frame. A frame larger than `stack_size` can never
     /// run, so it is a compile-time diagnostic; source-supplied array lengths
     /// therefore cannot request memory beyond the configured stack.
     fn for_function_in(
+        types: &[TypeDef],
         structs: &[StructLayout],
         function: &Function,
         stack_size: u32,
@@ -1066,7 +1069,7 @@ impl FrameLayout {
             };
             if !matches!(
                 function.values.get(output.0 as usize),
-                Some(Type::Enum(_) | Type::Struct(_))
+                Some(Type::Enum(_) | Type::Struct(_) | Type::Array { .. })
             ) {
                 continue;
             }
@@ -1080,17 +1083,31 @@ impl FrameLayout {
                     span: instruction.span,
                 })?;
             returned_views.insert(output.0, offset);
-            offset =
-                offset
-                    .checked_add(string_descriptor::SIZE)
-                    .ok_or_else(|| FrameLayoutError {
-                        message: stack_exceeded(
-                            "returned String view descriptor",
-                            "more than 4 GiB".into(),
-                            stack_size,
-                        ),
-                        span: instruction.span,
-                    })?;
+            let descriptor_count = function
+                .values
+                .get(output.0 as usize)
+                .map_or(1, |ty| borrowed_string_option_count(types, ty).max(1));
+            offset = offset
+                .checked_add(
+                    string_descriptor::SIZE
+                        .checked_mul(descriptor_count)
+                        .ok_or_else(|| FrameLayoutError {
+                            message: stack_exceeded(
+                                "returned String view descriptors",
+                                "more than 4 GiB".into(),
+                                stack_size,
+                            ),
+                            span: instruction.span,
+                        })?,
+                )
+                .ok_or_else(|| FrameLayoutError {
+                    message: stack_exceeded(
+                        "returned String view descriptor",
+                        "more than 4 GiB".into(),
+                        stack_size,
+                    ),
+                    span: instruction.span,
+                })?;
         }
         let size = if slots.is_empty()
             && arrays.is_empty()
@@ -1493,7 +1510,7 @@ fn component_array_supported(program: &Program, ty: &Type) -> bool {
             Type::String => true,
             Type::List(_) => component_list_supported(element),
             Type::Struct(_) => component_record_supported(program, element),
-            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => *len == 1,
+            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => true,
             Type::Enum(_) => component_array_enum_supported(program, element),
             Type::Array { .. } => component_array_supported(program, element),
             _ => false,
@@ -1626,8 +1643,12 @@ fn component_enum_supported(program: &Program, ty: &Type) -> bool {
 }
 
 fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
+    borrowed_string_option_depth_in(&program.types, ty)
+}
+
+fn borrowed_string_option_depth_in(types: &[TypeDef], ty: &Type) -> Option<u32> {
     let Type::Enum(id) = ty else { return None };
-    let definition = program.types.get(id.0 as usize)?;
+    let definition = types.get(id.0 as usize)?;
     if !definition.path.name.ends_with('?')
         || definition.error_ancestry.is_some()
         || !matches!(
@@ -1654,9 +1675,41 @@ fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
             access: memobits_ir::Access::Borrow,
             inner,
         } if **inner == Type::String => Some(1),
-        Type::Enum(_) => borrowed_string_option_depth(program, payload).map(|depth| depth + 1),
+        Type::Enum(_) => borrowed_string_option_depth_in(types, payload).map(|depth| depth + 1),
         _ => None,
     }
+}
+
+fn borrowed_string_option_count(types: &[TypeDef], ty: &Type) -> u32 {
+    fn count(types: &[TypeDef], ty: &Type, active: &mut HashSet<u32>) -> u32 {
+        if borrowed_string_option_depth_in(types, ty).is_some() {
+            return 1;
+        }
+        match ty {
+            Type::Array { element, len } => count(types, element, active).saturating_mul(*len),
+            Type::Struct(id) => {
+                if !active.insert(id.0) {
+                    return 0;
+                }
+                let total = types
+                    .get(id.0 as usize)
+                    .and_then(|definition| match &definition.kind {
+                        TypeDefKind::Struct { fields } => Some(fields),
+                        _ => None,
+                    })
+                    .map_or(0, |fields| {
+                        fields.iter().fold(0u32, |total, field| {
+                            total.saturating_add(count(types, &field.ty, active))
+                        })
+                    });
+                active.remove(&id.0);
+                total
+            }
+            _ => 0,
+        }
+    }
+
+    count(types, ty, &mut HashSet::new())
 }
 
 fn component_record_supported(program: &Program, ty: &Type) -> bool {
@@ -1856,100 +1909,72 @@ fn scalar_option_offsets(
     ))
 }
 
-fn borrowed_string_option_path(
+fn borrowed_string_option_paths(
     types: &[TypeDef],
     layout: &FrameLayout,
     ty: &Type,
-) -> Result<Vec<(u32, u32, u32)>, String> {
+) -> Result<Vec<Vec<(u32, u32, u32)>>, String> {
     fn visit(
         types: &[TypeDef],
         layout: &FrameLayout,
         ty: &Type,
         base: u32,
         active: &mut HashSet<u32>,
-        path: &mut Vec<(u32, u32, u32)>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Vec<(u32, u32, u32)>>, String> {
+        if let Type::Array { element, len } = ty {
+            let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
+            let mut paths = Vec::new();
+            for index in 0..*len {
+                let offset = index.checked_mul(stride).ok_or(STRUCT_LAYOUT_OVERFLOW)?;
+                paths.extend(visit(
+                    types,
+                    layout,
+                    element,
+                    base.checked_add(offset).ok_or(STRUCT_LAYOUT_OVERFLOW)?,
+                    active,
+                )?);
+            }
+            return Ok(paths);
+        }
+        if let Type::Struct(type_id) = ty {
+            if !active.insert(type_id.0) {
+                return Err("borrowed result aggregate is recursive".into());
+            }
+            let definition = types
+                .get(type_id.0 as usize)
+                .ok_or("borrowed result struct type is out of range")?;
+            let TypeDefKind::Struct { fields } = &definition.kind else {
+                return Err("borrowed result struct is not a record".into());
+            };
+            let record_layout = layout
+                .structs
+                .get(type_id.0 as usize)
+                .ok_or("borrowed result struct has no layout")?;
+            let mut paths = Vec::new();
+            for (index, field) in fields.iter().enumerate() {
+                let mut candidate_active = active.clone();
+                paths.extend(visit(
+                    types,
+                    layout,
+                    &field.ty,
+                    base.checked_add(
+                        *record_layout
+                            .offsets
+                            .get(index)
+                            .ok_or("borrowed result struct field has no offset")?,
+                    )
+                    .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
+                    &mut candidate_active,
+                )?);
+            }
+            active.remove(&type_id.0);
+            return Ok(paths);
+        }
+        let Some(depth) = borrowed_string_option_depth_in(types, ty) else {
+            return Ok(Vec::new());
+        };
         let Type::Enum(type_id) = ty else {
-            if let Type::Array { element, len } = ty {
-                if *len == 0 {
-                    return Err("borrowed result array must be non-empty".into());
-                }
-                let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
-                let mut matching = None;
-                for index in 0..*len {
-                    let offset = index.checked_mul(stride).ok_or(STRUCT_LAYOUT_OVERFLOW)?;
-                    let mut candidate = Vec::new();
-                    let result = visit(
-                        types,
-                        layout,
-                        element,
-                        base.checked_add(offset).ok_or(STRUCT_LAYOUT_OVERFLOW)?,
-                        active,
-                        &mut candidate,
-                    );
-                    if result.is_ok() {
-                        if matching.is_some() {
-                            return Err(
-                                "borrowed result aggregate has more than one borrowed Option"
-                                    .into(),
-                            );
-                        }
-                        matching = Some(candidate);
-                    }
-                }
-                let mut found = matching.ok_or("borrowed result array has no borrowed Option")?;
-                path.append(&mut found);
-                return Ok(());
-            }
-            if let Type::Struct(type_id) = ty {
-                if !active.insert(type_id.0) {
-                    return Err("borrowed result aggregate is recursive".into());
-                }
-                let definition = types
-                    .get(type_id.0 as usize)
-                    .ok_or("borrowed result struct type is out of range")?;
-                let TypeDefKind::Struct { fields } = &definition.kind else {
-                    return Err("borrowed result struct is not a record".into());
-                };
-                let record_layout = layout
-                    .structs
-                    .get(type_id.0 as usize)
-                    .ok_or("borrowed result struct has no layout")?;
-                let mut matching = None;
-                for (index, field) in fields.iter().enumerate() {
-                    let mut candidate = Vec::new();
-                    let mut candidate_active = active.clone();
-                    let result = visit(
-                        types,
-                        layout,
-                        &field.ty,
-                        base.checked_add(
-                            *record_layout
-                                .offsets
-                                .get(index)
-                                .ok_or("borrowed result struct field has no offset")?,
-                        )
-                        .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
-                        &mut candidate_active,
-                        &mut candidate,
-                    );
-                    if result.is_ok() {
-                        if matching.is_some() {
-                            return Err(
-                                "borrowed result aggregate has more than one borrowed Option"
-                                    .into(),
-                            );
-                        }
-                        matching = Some(candidate);
-                    }
-                }
-                active.remove(&type_id.0);
-                let mut found =
-                    matching.ok_or("borrowed result aggregate has no borrowed Option")?;
-                path.append(&mut found);
-                return Ok(());
-            }
-            return Err("borrowed result is not an Option chain or record".into());
+            unreachable!()
         };
         if !active.insert(type_id.0) {
             return Err("borrowed result Option chain is recursive".into());
@@ -1960,12 +1985,9 @@ fn borrowed_string_option_path(
         let TypeDefKind::Enum { variants } = &definition.kind else {
             return Err("borrowed result Option is not an enum".into());
         };
-        let [some, none] = variants.as_slice() else {
+        let [some, _none] = variants.as_slice() else {
             return Err("borrowed result Option must have Some and None variants".into());
         };
-        if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-            return Err("borrowed result Option must have Some and None variants".into());
-        }
         let [payload] = some.payload.as_slice() else {
             return Err("borrowed result Some must have one payload".into());
         };
@@ -1978,28 +2000,30 @@ fn borrowed_string_option_path(
             .offsets
             .first()
             .ok_or("borrowed result Option has no payload layout")?;
-        path.push((base, enum_layout.tag_size, payload_offset));
-        match payload {
-            Type::Reference {
-                access: memobits_ir::Access::Borrow,
-                inner,
-            } if **inner == Type::String => Ok(()),
-            Type::Enum(_) => visit(
+        let mut paths = if depth == 1 {
+            vec![Vec::new()]
+        } else {
+            visit(
                 types,
                 layout,
                 payload,
                 base.checked_add(payload_offset)
                     .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
                 active,
-                path,
-            ),
-            _ => Err("borrowed result Option chain must end in a borrowed String".into()),
+            )?
+        };
+        active.remove(&type_id.0);
+        for path in &mut paths {
+            path.insert(0, (base, enum_layout.tag_size, payload_offset));
         }
+        Ok(paths)
     }
 
-    let mut path = Vec::new();
-    visit(types, layout, ty, 0, &mut HashSet::new(), &mut path)?;
-    Ok(path)
+    let paths = visit(types, layout, ty, 0, &mut HashSet::new())?;
+    if paths.is_empty() {
+        return Err("borrowed result aggregate has no borrowed Option".into());
+    }
+    Ok(paths)
 }
 
 fn emit_string_boundary_test(
@@ -3011,7 +3035,7 @@ fn encode(
         .functions
         .iter()
         .map(|function| {
-            FrameLayout::for_function_in(&structs, function, stack_size)
+            FrameLayout::for_function_in(&program.types, &structs, function, stack_size)
                 .map(|layout| layout.size)
                 .map_err(|error| error.message)
         })
@@ -3970,7 +3994,7 @@ fn compile_function(
     fmt: Option<u32>,
     traps: &mut Traps,
 ) -> Result<WasmFunction, String> {
-    let layout = FrameLayout::for_function_in(structs, function, stack_size)
+    let layout = FrameLayout::for_function_in(&program.types, structs, function, stack_size)
         .map_err(|error| error.message)?;
     let result_is_array = is_aggregate(function.signature.result.as_ref());
     let returns_borrowed_view = function.signature.borrowed_result_source.is_some();
@@ -8142,64 +8166,78 @@ fn compile_terminator(
                 let ty = value_type(function, value)?;
                 if is_aggregate(&ty) {
                     if function.signature.borrowed_result_source.is_some() {
-                        let path = borrowed_string_option_path(types, layout, &ty)?;
+                        let paths = borrowed_string_option_paths(types, layout, &ty)?;
                         let view_parameter = param_count - 1;
-                        // Follow Some payloads to the borrowed String leaf. A
-                        // None at any level has no descriptor to re-home.
-                        for (base, tag_size, _) in &path {
-                            emit_operand(body, function, param_count, value, layout, frame)?;
-                            if *base != 0 {
-                                body.instruction(&WasmInstruction::I32Const(*base as i32));
+                        for (ordinal, path) in paths.iter().enumerate() {
+                            // Follow Some payloads to this borrowed String leaf.
+                            // A None at any level has no descriptor to re-home.
+                            for (base, tag_size, _) in path {
+                                emit_operand(body, function, param_count, value, layout, frame)?;
+                                if *base != 0 {
+                                    body.instruction(&WasmInstruction::I32Const(*base as i32));
+                                    body.instruction(&WasmInstruction::I32Add);
+                                }
+                                let memarg = MemArg {
+                                    offset: 0,
+                                    align: tag_size.trailing_zeros(),
+                                    target: wasm_encoder::MemArgTarget::Memory(0),
+                                    ordering: None,
+                                };
+                                match tag_size {
+                                    1 => body.instruction(&WasmInstruction::I32Load8U(memarg)),
+                                    2 => body.instruction(&WasmInstruction::I32Load16U(memarg)),
+                                    4 => body.instruction(&WasmInstruction::I32Load(memarg)),
+                                    _ => return Err("invalid Option tag size".into()),
+                                };
+                                body.instruction(&WasmInstruction::I32Eqz);
+                                body.instruction(&WasmInstruction::If(BlockType::Empty));
+                            }
+                            let (leaf_base, _, leaf_payload) =
+                                path.last().ok_or("borrowed result Option chain is empty")?;
+                            let leaf_offset = leaf_base
+                                .checked_add(*leaf_payload)
+                                .ok_or(STRUCT_LAYOUT_OVERFLOW)?;
+                            body.instruction(&WasmInstruction::LocalGet(view_parameter));
+                            if ordinal != 0 {
+                                body.instruction(&WasmInstruction::I32Const(
+                                    (ordinal as u32 * string_descriptor::SIZE) as i32,
+                                ));
                                 body.instruction(&WasmInstruction::I32Add);
                             }
-                            let memarg = MemArg {
+                            emit_operand(body, function, param_count, value, layout, frame)?;
+                            if leaf_offset != 0 {
+                                body.instruction(&WasmInstruction::I32Const(leaf_offset as i32));
+                                body.instruction(&WasmInstruction::I32Add);
+                            }
+                            body.instruction(&WasmInstruction::I32Load(MemArg {
                                 offset: 0,
-                                align: tag_size.trailing_zeros(),
+                                align: 2,
                                 target: wasm_encoder::MemArgTarget::Memory(0),
                                 ordering: None,
-                            };
-                            match tag_size {
-                                1 => body.instruction(&WasmInstruction::I32Load8U(memarg)),
-                                2 => body.instruction(&WasmInstruction::I32Load16U(memarg)),
-                                4 => body.instruction(&WasmInstruction::I32Load(memarg)),
-                                _ => return Err("invalid Option tag size".into()),
-                            };
-                            body.instruction(&WasmInstruction::I32Eqz);
-                            body.instruction(&WasmInstruction::If(BlockType::Empty));
-                        }
-                        let (leaf_base, _, leaf_payload) =
-                            path.last().ok_or("borrowed result Option chain is empty")?;
-                        let leaf_offset = leaf_base
-                            .checked_add(*leaf_payload)
-                            .ok_or(STRUCT_LAYOUT_OVERFLOW)?;
-                        body.instruction(&WasmInstruction::LocalGet(view_parameter));
-                        emit_operand(body, function, param_count, value, layout, frame)?;
-                        if leaf_offset != 0 {
-                            body.instruction(&WasmInstruction::I32Const(leaf_offset as i32));
-                            body.instruction(&WasmInstruction::I32Add);
-                        }
-                        body.instruction(&WasmInstruction::I32Load(MemArg {
-                            offset: 0,
-                            align: 2,
-                            target: wasm_encoder::MemArgTarget::Memory(0),
-                            ordering: None,
-                        }));
-                        body.instruction(&WasmInstruction::I32Const(
-                            string_descriptor::SIZE as i32,
-                        ));
-                        body.instruction(&WasmInstruction::MemoryCopy {
-                            src_mem: 0,
-                            dst_mem: 0,
-                        });
-                        emit_operand(body, function, param_count, value, layout, frame)?;
-                        if leaf_offset != 0 {
-                            body.instruction(&WasmInstruction::I32Const(leaf_offset as i32));
-                            body.instruction(&WasmInstruction::I32Add);
-                        }
-                        body.instruction(&WasmInstruction::LocalGet(view_parameter));
-                        emit_store(body, Primitive::U32);
-                        for _ in &path {
-                            body.instruction(&WasmInstruction::End);
+                            }));
+                            body.instruction(&WasmInstruction::I32Const(
+                                string_descriptor::SIZE as i32,
+                            ));
+                            body.instruction(&WasmInstruction::MemoryCopy {
+                                src_mem: 0,
+                                dst_mem: 0,
+                            });
+                            emit_operand(body, function, param_count, value, layout, frame)?;
+                            if leaf_offset != 0 {
+                                body.instruction(&WasmInstruction::I32Const(leaf_offset as i32));
+                                body.instruction(&WasmInstruction::I32Add);
+                            }
+                            body.instruction(&WasmInstruction::LocalGet(view_parameter));
+                            if ordinal != 0 {
+                                body.instruction(&WasmInstruction::I32Const(
+                                    (ordinal as u32 * string_descriptor::SIZE) as i32,
+                                ));
+                                body.instruction(&WasmInstruction::I32Add);
+                            }
+                            emit_store(body, Primitive::U32);
+                            for _ in path {
+                                body.instruction(&WasmInstruction::End);
+                            }
                         }
                     }
                     // The aggregate pointer precedes the optional descriptor
@@ -8832,9 +8870,14 @@ mod struct_layout_tests {
         let exports = BTreeMap::from([("main".to_string(), FunctionId(0))]);
         let structs = struct_layouts(&program.types).unwrap();
         let sizes = vec![
-            FrameLayout::for_function_in(&structs, &program.functions[0], DEFAULT_STACK_SIZE)
-                .unwrap()
-                .size,
+            FrameLayout::for_function_in(
+                &program.types,
+                &structs,
+                &program.functions[0],
+                DEFAULT_STACK_SIZE,
+            )
+            .unwrap()
+            .size,
         ];
         let wasm = encode_with_frame_sizes(&program, &exports, &sizes, DEFAULT_STACK_SIZE).unwrap();
         wasmparser::validate(&wasm).unwrap();
@@ -8902,7 +8945,7 @@ mod enum_layout_tests {
             .functions
             .iter()
             .map(|f| {
-                FrameLayout::for_function_in(&structs, f, DEFAULT_STACK_SIZE)
+                FrameLayout::for_function_in(&program.types, &structs, f, DEFAULT_STACK_SIZE)
                     .unwrap()
                     .size
             })

@@ -618,12 +618,14 @@ pub(super) fn encode(
         .iter()
         .filter(|field| field_has_borrowed_option(field))
         .count();
-    if borrowed_option_count > 0 && (borrowed_option_count != 1 || borrowed_result_source.is_none())
-    {
-        return Err("a borrowed String result in a Component record requires exactly one field and an explicit source parameter".into());
+    if borrowed_option_count > 0 && borrowed_result_source.is_none() {
+        return Err("a borrowed String result in a Component aggregate requires an explicit source parameter".into());
     }
-    if borrowed_result_source.is_some() && borrowed_option_count != 1 {
-        return Err("a borrowed String Component result must be nested in exactly one supported record field".into());
+    if borrowed_result_source.is_some() && borrowed_option_count == 0 {
+        return Err(
+            "a borrowed String Component result must be nested in a supported aggregate field"
+                .into(),
+        );
     }
     let result_has_strings = result_fields
         .iter()
@@ -1556,6 +1558,10 @@ fn body(
         .map(|record| record.as_ref().map(flattened_fields).unwrap_or_default())
         .collect::<Vec<_>>();
     let result_fields = result_record.map(flattened_fields).unwrap_or_default();
+    let borrowed_option_count = result_fields
+        .iter()
+        .filter(|field| field_has_borrowed_option(field))
+        .count() as u32;
     let flat_count = function
         .signature
         .parameters
@@ -1691,6 +1697,10 @@ fn body(
     }
     let mut output = WasmFunction::new(locals);
     if let Some(source_index) = borrowed_result_source {
+        let view_descriptor_bytes = borrowed_option_count
+            .checked_mul(12)
+            .and_then(|bytes| i32::try_from(bytes).ok())
+            .ok_or("borrowed view descriptor storage exceeds the canonical ABI limit")?;
         reserve(&mut output, source_descriptor_local, 12);
         let source_pointer = flat_starts[source_index];
         output
@@ -1749,15 +1759,17 @@ fn body(
             .i32_add()
             .local_get(owned_block_local)
             .i32_store(memarg(0));
-        reserve(&mut output, view_descriptor_local, 12);
-        for offset in [0, 4, 8] {
-            output
-                .instructions()
-                .local_get(view_descriptor_local)
-                .i32_const(HEADER + offset)
-                .i32_add()
-                .i32_const(0)
-                .i32_store(memarg(0));
+        reserve(&mut output, view_descriptor_local, view_descriptor_bytes);
+        for ordinal in 0..borrowed_option_count {
+            for offset in [0, 4, 8] {
+                output
+                    .instructions()
+                    .local_get(view_descriptor_local)
+                    .i32_const(HEADER + (ordinal * 12) as i32 + offset)
+                    .i32_add()
+                    .i32_const(0)
+                    .i32_store(memarg(0));
+            }
         }
     }
     let mut ordinal = 0u32;
@@ -2409,6 +2421,7 @@ fn body(
                 .i32_const(-8)
                 .i32_and()
                 .local_set(output_data_local);
+            let mut borrowed_view_ordinal = 0u32;
             for field in &result_fields {
                 if let Type::Primitive(primitive) = field.ty {
                     output
@@ -2420,6 +2433,8 @@ fn body(
                     load(&mut output, primitive, field.guest_offset);
                     store(&mut output, primitive, field.canonical_offset);
                 } else if let Some(depth) = field.borrowed_option_depth {
+                    let view_descriptor_offset = borrowed_view_ordinal * 12;
+                    borrowed_view_ordinal += 1;
                     for offset in (0..depth + 2).map(|slot| slot * 4) {
                         output
                             .instructions()
@@ -2449,12 +2464,12 @@ fn body(
                     output
                         .instructions()
                         .local_get(view_descriptor_local)
-                        .i32_const(HEADER)
+                        .i32_const(HEADER + view_descriptor_offset as i32)
                         .i32_add()
                         .i32_load(memarg(0))
                         .local_set(borrowed_source_pointer_local)
                         .local_get(view_descriptor_local)
-                        .i32_const(HEADER + 4)
+                        .i32_const(HEADER + view_descriptor_offset as i32 + 4)
                         .i32_add()
                         .i32_load(memarg(0))
                         .local_set(borrowed_source_length_local)

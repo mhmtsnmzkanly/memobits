@@ -860,7 +860,7 @@ impl Program {
                             && parameter.ty == Type::String
                     });
                 if !source_is_borrowed_string
-                    || self.borrowed_string_option_count(&function.signature.result) != 1
+                    || self.borrowed_string_option_count(&function.signature.result) == 0
                 {
                     push(
                         &mut errors,
@@ -896,7 +896,7 @@ impl Program {
                 if self.contains_borrow_option(ty)
                     && !self.is_borrow_option(ty)
                     && !borrowed_string_option
-                    && (self.borrowed_string_option_count(ty) != 1
+                    && (self.borrowed_string_option_count(ty) == 0
                         || matches!(ty, Type::Reference { .. }))
                 {
                     push(
@@ -1187,7 +1187,7 @@ impl Program {
     }
 
     fn signature_contains_borrow_option(&self, signature: &Signature) -> bool {
-        let borrowed_result = self.borrowed_string_option_count(&signature.result) == 1
+        let borrowed_result = self.borrowed_string_option_count(&signature.result) > 0
             && self.contains_borrow_option(&signature.result);
         let source_is_valid = signature
             .borrowed_result_source
@@ -1207,7 +1207,7 @@ impl Program {
 
     fn valid_field_type(&self, ty: &Type) -> bool {
         field_type_is_valid(ty, self.types.len())
-            && (!self.contains_borrow_option(ty) || self.borrowed_string_option_count(ty) == 1)
+            && (!self.contains_borrow_option(ty) || self.borrowed_string_option_count(ty) > 0)
     }
 
     fn has_error_ancestor(&self, actual: &Type, expected: &Type) -> bool {
@@ -1356,7 +1356,7 @@ impl Program {
                             self.valid_field_type(inner)
                         } else if let Some(payload) = definition.option_payload() {
                             if self.contains_borrow_option(payload) {
-                                self.borrowed_string_option_count(payload) == 1
+                                self.borrowed_string_option_count(payload) > 0
                             } else {
                                 variants.iter().all(|variant| {
                                     variant.payload.iter().all(|ty| self.valid_field_type(ty))

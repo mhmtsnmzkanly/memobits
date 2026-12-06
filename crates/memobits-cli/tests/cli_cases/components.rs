@@ -1732,22 +1732,35 @@ fn library_component_copies_borrowed_string_fields_in_record_results() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
-fn library_component_copies_borrowed_string_in_single_element_array_result() {
+fn library_component_copies_multiple_borrowed_strings_in_array_results() {
     use wasmtime::component::Val;
 
     let f = Fixture::new("memobits-cli-borrowed-wit-array");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-wit-array'\n[export]\nview='text::view'\n",
+        "[package]\nname='borrowed-wit-array'\nentry='text::main'\n[export]\nview='text::view'\n",
     );
     f.write(
         "src/text.mb",
         r#"
-        pub fn view(text: borrow string, end: u32) -> array<(borrow string)?, 1> from text {
-            [text.view(0, end)]
+        pub fn view(text: borrow string, end: u32) -> array<(borrow string)?, 3> from text {
+            [text.view(0, end), text.view(end, text.len()), text.view(99, 100)]
+        }
+        fn main() -> i32 {
+            let text := "hello";
+            let views := view(text.borrow(), 2);
+            42
         }
         "#,
     );
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{source_run:?}");
+    assert_eq!(source_run.stdout, b"Result: i32(42)\n");
+    let core_build = f.run(&["build", "--output", "core.wasm"]);
+    assert!(core_build.status.success(), "{core_build:?}");
+    let core_run = f.run(&["run", "core.wasm"]);
+    assert!(core_run.status.success(), "{core_run:?}");
+    assert_eq!(core_run.stdout, b"Result: i32(42)\n");
     let build = f.run(&["build", "--lib", "--component", "--output", "view.wasm"]);
     assert!(build.status.success(), "{build:?}");
     let bytes = fs::read(f.0.join("view.wasm")).unwrap();
@@ -1760,7 +1773,11 @@ fn library_component_copies_borrowed_string_in_single_element_array_result() {
         .instantiate(&mut store, &component)
         .unwrap();
     let view = instance.get_func(&mut store, "view").unwrap();
-    for (end, expected) in [(2, "he"), (0, "")] {
+    for (end, expected_first, expected_second) in [
+        (2, Some("he"), Some("llo")),
+        (0, Some(""), Some("hello")),
+        (99, None, None),
+    ] {
         let mut output = [Val::Bool(false)];
         view.call(
             &mut store,
@@ -1772,28 +1789,15 @@ fn library_component_copies_borrowed_string_in_single_element_array_result() {
             matches!(
                 &output[0],
                 Val::Tuple(values)
-                    if matches!(values.as_slice(), [Val::Option(Some(value))]
-                        if matches!(value.as_ref(), Val::String(text) if text == expected))
+                    if matches!(values.as_slice(), [first, second, Val::Option(None)]
+                        if matches!(first, Val::Option(Some(first)) if matches!(first.as_ref(), Val::String(text) if Some(text.as_str()) == expected_first))
+                            && matches!(second, Val::Option(Some(second)) if matches!(second.as_ref(), Val::String(text) if Some(text.as_str()) == expected_second)))
+                        || matches!(values.as_slice(), [Val::Option(None), Val::Option(None), Val::Option(None)] if expected_first.is_none() && expected_second.is_none())
             ),
             "{output:?}"
         );
         view.post_return(&mut store).unwrap();
     }
-
-    f.write(
-        "src/text.mb",
-        r#"
-        pub fn view(text: borrow string, end: u32) -> array<(borrow string)?, 2> from text {
-            [text.view(0, end), text.view(end, text.len())]
-        }
-        "#,
-    );
-    let unsupported = f.run(&["build", "--lib", "--component", "--output", "many.wasm"]);
-    assert!(!unsupported.status.success(), "{unsupported:?}");
-    assert!(
-        String::from_utf8_lossy(&unsupported.stderr).contains("exactly one Option chain"),
-        "{unsupported:?}"
-    );
 }
 
 #[cfg(feature = "wasmtime")]

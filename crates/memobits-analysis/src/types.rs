@@ -1993,12 +1993,12 @@ impl Checker {
 
         let result_valid = result
             .map(|result| self.type_path(result))
-            .is_some_and(|result| self.table.borrowed_string_option_count(&result) == 1);
+            .is_some_and(|result| self.table.borrowed_string_option_count(&result) > 0);
         if !result_valid {
             self.error(
                 17,
                 span,
-                "a borrowed String result source requires exactly one Option chain ending in `(borrow string)?`",
+                "a borrowed String result source requires an Option chain ending in `(borrow string)?`",
             );
         }
     }
