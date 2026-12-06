@@ -3,12 +3,13 @@
 Status: conversation candidate. The project-wide allocator switch already
 exists; this document records a possible additional, finer-grained guarantee.
 No public annotation, effect syntax, manifest key or new acceptance rule is
-approved here.
+approved here. Deferred on 2026-12-07: the project-wide `alloc = false` switch
+was sufficient in the stress-test programs.
 
 ## Existing contract
 
-The accepted [platform layers and memory model](../design/decisions.md) and
-ENG-03 in the [feature inventory](../design/feature-inventory.md) distinguish
+The accepted [platform layers and memory model](../language/decisions.md) and
+ENG-03 in the [feature inventory](../language/feature-inventory.md) distinguish
 core, alloc and platform. `[build] alloc = false` disables guest allocation
 support in the admitted core-only programs. Enabling alloc does not itself
 require an allocator in an artifact that never allocates. The current

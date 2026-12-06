@@ -1,0 +1,116 @@
+// Tokenizer and recursive-descent parser for the Mini LISP REPL.
+// Source text is a List<u32> of Unicode scalars. Atoms are 32-bit signed
+// integers; a list is "(op arg ...)" where op is a single scalar.
+
+use alloc;
+use alloc::List;
+use alloc::Box;
+
+// A parsed expression. A call holds its operands in a boxed list of boxed
+// children, so the type refers to itself only through Box.
+pub type Expr [Int(i32), Call(u32, Box<List<Box<Expr>>>)]
+
+// Position of the next unread scalar in the source.
+pub type Cursor {
+    pub pos: u32,
+}
+
+pub fn is_space(value: u32) -> bool {
+    value == 32 || value == 9 || value == 10 || value == 13
+}
+
+pub fn is_digit(value: u32) -> bool {
+    value >= 48 && value <= 57
+}
+
+// Advances the cursor past spaces, tabs and line breaks.
+pub fn skip_spaces(src: borrow List<u32>, cur: share Cursor) {
+    loop {
+        if cur.pos >= src.len() {
+            return;
+        }
+        if !is_space(src[cur.pos]) {
+            return;
+        }
+        cur.pos += 1;
+    }
+}
+
+// Parses an integer literal with an optional leading minus sign. Magnitudes
+// above 200000000 are rejected so that the accumulator cannot overflow i32.
+fn parse_int(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
+    var negative := false;
+    if src[cur.pos] == 45 {
+        negative = true;
+        cur.pos += 1;
+        if cur.pos >= src.len() || !is_digit(src[cur.pos]) {
+            return Err(Error { code: 3 });
+        }
+    }
+    var value: i32 = 0;
+    loop {
+        if cur.pos >= src.len() || !is_digit(src[cur.pos]) {
+            break;
+        }
+        if value > 200000000 {
+            return Err(Error { code: 4 });
+        }
+        value = value * 10 + (src[cur.pos] - 48) as i32;
+        cur.pos += 1;
+    }
+    // An atom must end at a space, a closing parenthesis, or the end of input.
+    if cur.pos < src.len() && !is_space(src[cur.pos]) && src[cur.pos] != 41 {
+        return Err(Error { code: 5 });
+    }
+    let signed: i32 = if negative { 0 - value } else { value };
+    Ok(Box(Expr::Int(signed)))
+}
+
+// Parses the operands of a list whose opening parenthesis was consumed.
+fn parse_call(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
+    skip_spaces(src, cur);
+    if cur.pos >= src.len() {
+        return Err(Error { code: 6 });
+    }
+    let op := src[cur.pos];
+    if is_space(op) || op == 40 || op == 41 {
+        return Err(Error { code: 7 });
+    }
+    cur.pos += 1;
+    if cur.pos < src.len() && !is_space(src[cur.pos]) && src[cur.pos] != 41 {
+        return Err(Error { code: 8 });
+    }
+    var items: List<Box<Expr>> = [];
+    loop {
+        skip_spaces(src, cur);
+        if cur.pos >= src.len() {
+            return Err(Error { code: 9 });
+        }
+        if src[cur.pos] == 41 {
+            cur.pos += 1;
+            break;
+        }
+        let child := try parse_expr(src, cur) else {
+            return Err(Error { code: 10 });
+        };
+        items.push(child);
+    }
+    Ok(Box(Expr::Call(op, Box(items))))
+}
+
+// Parses one expression starting at the cursor. Leading spaces are skipped.
+pub fn parse_expr(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
+    skip_spaces(src, cur);
+    if cur.pos >= src.len() {
+        return Err(Error { code: 1 });
+    }
+    let first := src[cur.pos];
+    if first == 40 {
+        cur.pos += 1;
+        return parse_call(src, cur);
+    }
+    if is_digit(first) || first == 45 {
+        return parse_int(src, cur);
+    }
+    Err(Error { code: 2 })
+}

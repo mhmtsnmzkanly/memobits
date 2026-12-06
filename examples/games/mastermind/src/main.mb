@@ -1,0 +1,77 @@
+// Interactive Mastermind over stdin and stdout with a fixed secret code.
+// Each guess is four digits 1-6; other input characters are skipped.
+// The game ends on a solved code, after 10 tries, or at end of input.
+use self::game::{ColorCode, Feedback, color_from_scalar, score_guess};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string byte by byte; every message here is ASCII.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Writes a value from 0 to 9 as one ASCII digit.
+fn write_digit(value: u8) {
+    write_scalar((value as u32) + 0x30);
+}
+
+// Fills guess with the next four color digits. Returns false at end of input.
+fn read_guess(guess: share ColorCode) -> bool {
+    var count: u32 = 0;
+    loop {
+        if count == 4 {
+            break;
+        }
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return false;
+        }
+        let color := color_from_scalar(value);
+        if color != 0 {
+            guess[count] = color;
+            count += 1;
+        }
+    }
+    true
+}
+
+fn secret_code() -> ColorCode {
+    [2, 4, 1, 6]
+}
+
+fn main() -> i32 {
+    let secret := secret_code();
+    let max_tries: i32 = 10;
+    var tries: i32 = 0;
+    write_text("Mastermind: guess the 4 colors (1-6). You have 10 tries.\n");
+    loop {
+        if tries == max_tries {
+            write_text("Out of tries.\n");
+            break;
+        }
+        write_text("Enter 4 colors (1-6): ");
+        var guess: ColorCode = [0; 4];
+        if !read_guess(guess.share()) {
+            write_text("\nInput ended.\n");
+            break;
+        }
+        tries += 1;
+        let feedback := score_guess(secret.borrow(), guess.borrow());
+        write_text("Bulls (exact match): ");
+        write_digit(feedback.bulls);
+        write_text(", Cows (color match): ");
+        write_digit(feedback.cows);
+        write_text("\n");
+        if feedback.bulls == 4 {
+            write_text("Solved!\n");
+            break;
+        }
+    }
+    tries
+}

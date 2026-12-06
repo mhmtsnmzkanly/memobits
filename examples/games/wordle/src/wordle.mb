@@ -1,0 +1,117 @@
+// Wordle rules for fixed 5-letter ASCII words. Letters are Unicode scalar
+// values (A-Z); the target and guesses are compared after uppercasing.
+
+pub type GuessResult [Exact, Present, Absent]
+
+// Scores a guess against the target with the standard two-pass rule:
+// first mark exact matches, then give Present to the remaining letters only
+// while unused target letters are left, so duplicate letters are not overcounted.
+pub fn evaluate_guess(
+    target: borrow array<u32, 5>,
+    guess: borrow array<u32, 5>,
+) -> array<GuessResult, 5> {
+    var result: array<GuessResult, 5> = [GuessResult::Absent; 5];
+    var used: array<bool, 5> = [false; 5];
+    loop i in 0..5 {
+        if guess[i] == target[i] {
+            result[i] = GuessResult::Exact;
+            used[i] = true;
+        }
+    }
+    loop i in 0..5 {
+        if !is_exact(result.borrow(), i) {
+            var found := false;
+            loop j in 0..5 {
+                if !found && !used[j] && guess[i] == target[j] {
+                    used[j] = true;
+                    found = true;
+                }
+            }
+            if found {
+                result[i] = GuessResult::Present;
+            }
+        }
+    }
+    result
+}
+
+fn is_exact(result: borrow array<GuessResult, 5>, index: i32) -> bool {
+    match result[index] {
+        GuessResult::Exact => true,
+        _ => false,
+    }
+}
+
+// True when every position is an exact match, i.e. the guess won.
+pub fn all_exact(result: borrow array<GuessResult, 5>) -> bool {
+    loop i in 0..5 {
+        if !is_exact(result, i) {
+            return false;
+        }
+    }
+    true
+}
+
+// Uppercases ASCII a-z and leaves every other scalar unchanged.
+pub fn to_upper(scalar: u32) -> u32 {
+    if scalar >= 97 && scalar <= 122 { scalar - 32 } else { scalar }
+}
+
+// Accepts exactly five ASCII letters from the line buffer, uppercased.
+pub fn parse_guess(line: borrow array<u32, 16>, count: u32) -> array<u32, 5>? {
+    if count != 5 {
+        return None;
+    }
+    var word: array<u32, 5> = [0; 5];
+    loop i in 0..5 {
+        let upper := to_upper(line[i]);
+        if upper < 65 || upper > 90 {
+            return None;
+        }
+        word[i] = upper;
+    }
+    Some(word)
+}
+
+test fn test_exact_match() {
+    let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
+    let guess: array<u32, 5> = [67, 82, 65, 78, 69];
+    let result := evaluate_guess(target.borrow(), guess.borrow());
+    assert(all_exact(result.borrow()));
+}
+
+test fn test_mixed_match() {
+    let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
+    let guess: array<u32, 5> = [84, 82, 65, 67, 69]; // TRACE
+    let result := evaluate_guess(target.borrow(), guess.borrow());
+    assert(match result[0] { GuessResult::Absent => true, _ => false });
+    assert(match result[1] { GuessResult::Exact => true, _ => false });
+    assert(match result[2] { GuessResult::Exact => true, _ => false });
+    assert(match result[3] { GuessResult::Present => true, _ => false });
+    assert(match result[4] { GuessResult::Exact => true, _ => false });
+    assert(!all_exact(result.borrow()));
+}
+
+test fn test_duplicate_letters_are_not_overcounted() {
+    let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
+    let guess: array<u32, 5> = [69, 69, 82, 73, 69]; // EERIE
+    let result := evaluate_guess(target.borrow(), guess.borrow());
+    assert(match result[0] { GuessResult::Absent => true, _ => false });
+    assert(match result[1] { GuessResult::Absent => true, _ => false });
+    assert(match result[2] { GuessResult::Present => true, _ => false });
+    assert(match result[3] { GuessResult::Absent => true, _ => false });
+    assert(match result[4] { GuessResult::Exact => true, _ => false });
+}
+
+test fn test_parse_guess_accepts_five_letters_only() {
+    var line: array<u32, 16> = [0; 16];
+    line[0] = 99;
+    line[1] = 114;
+    line[2] = 97;
+    line[3] = 110;
+    line[4] = 101; // crane
+    assert(match parse_guess(line.borrow(), 5) { Some(_) => true, None => false });
+    assert(match parse_guess(line.borrow(), 4) { Some(_) => false, None => true });
+    line[2] = 49; // "cr1ne" is not a word
+    assert(match parse_guess(line.borrow(), 5) { Some(_) => false, None => true });
+}

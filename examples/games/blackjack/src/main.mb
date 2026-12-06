@@ -1,0 +1,154 @@
+// Interactive Blackjack over standard input and output against the dealer.
+// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+// The deck uses a fixed seed so every run deals the same cards.
+// Exit codes: 2 = player wins, 1 = push, 0 = dealer wins or input ended.
+use deck;
+use blackjack;
+use self::deck::{new_shuffled_deck};
+use self::blackjack::{hand_value, is_bust, settle};
+use alloc;
+use alloc::List;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string byte by byte; every message here is ASCII.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Writes a non-negative number with at most two digits.
+fn write_number(value: u32) {
+    if value >= 10 {
+        write_scalar(48 + value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Writes a rank as A, J, Q, K, or its number.
+fn write_rank(rank: u8) {
+    if rank == 1 {
+        write_text("A");
+    } else if rank == 11 {
+        write_text("J");
+    } else if rank == 12 {
+        write_text("Q");
+    } else if rank == 13 {
+        write_text("K");
+    } else {
+        write_number(rank as u32);
+    }
+}
+
+// Prints one hand. The first card stays hidden while the player is acting.
+fn write_hand(label: string, hand: borrow List<u8>, hide_first: bool) {
+    write_text(label);
+    write_text(": ");
+    loop i in 0..hand.len() {
+        if i > 0 {
+            write_text(" ");
+        }
+        if hide_first && i == 0 {
+            write_text("??");
+        } else {
+            write_rank(hand[i]);
+        }
+    }
+    if !hide_first {
+        write_text(" (total ");
+        write_number(hand_value(hand));
+        write_text(")");
+    }
+    write_text("\n");
+}
+
+// Moves the top card of the deck into the hand. An empty deck adds nothing.
+fn draw_into(deck: share List<u8>, hand: share List<u8>) {
+    match deck.pop() {
+        Some(card) => hand.push(card),
+        None => {}
+    }
+}
+
+// Reads one line and returns its first non-blank scalar, lowercased when it
+// is an ASCII capital. Returns 10 for a blank line or 0x110000 at EOF.
+fn read_action() -> u32 {
+    var action: u32 = 10;
+    var found := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return value;
+        }
+        if value == 10 {
+            break;
+        }
+        if !found && value != 32 && value != 13 && value != 9 {
+            action = value;
+            found = true;
+        }
+    }
+    if action >= 65 && action <= 90 {
+        action + 32
+    } else {
+        action
+    }
+}
+
+fn main() -> i32 {
+    var deck := new_shuffled_deck(0x2545_F491);
+    var player: List<u8> = [];
+    var dealer: List<u8> = [];
+    draw_into(deck.share(), player.share());
+    draw_into(deck.share(), dealer.share());
+    draw_into(deck.share(), player.share());
+    draw_into(deck.share(), dealer.share());
+
+    loop {
+        write_hand("Player", player.borrow(), false);
+        write_hand("Dealer", dealer.borrow(), true);
+        if is_bust(player.borrow()) {
+            break;
+        }
+        write_text("Action (h = hit, s = stand): ");
+        let action := read_action();
+        if action == 0x11_0000 {
+            write_text("\nInput ended before the round finished.\n");
+            return 0;
+        }
+        if action == 104 {
+            draw_into(deck.share(), player.share());
+        } else if action == 115 {
+            break;
+        } else {
+            write_text("Please enter h or s.\n");
+        }
+    }
+
+    // The dealer only plays when the player is still in the round.
+    if !is_bust(player.borrow()) {
+        loop {
+            if hand_value(dealer.borrow()) >= 17 {
+                break;
+            }
+            draw_into(deck.share(), dealer.share());
+        }
+    }
+
+    write_hand("Player", player.borrow(), false);
+    write_hand("Dealer", dealer.borrow(), false);
+    let outcome := settle(player.borrow(), dealer.borrow());
+    if outcome == 2 {
+        write_text("You win!\n");
+    } else if outcome == 1 {
+        write_text("Push.\n");
+    } else {
+        write_text("Dealer wins.\n");
+    }
+    outcome as i32
+}

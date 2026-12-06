@@ -1,0 +1,101 @@
+// Interactive console front end for the Sokoban rules in sokoban.mb.
+// Keys: w/a/s/d move the player, q quits, and EOF ends the session.
+
+use sokoban;
+use self::sokoban::{Tile, Level, SIZE, cell_index, starting_level, move_sokoban, check_victory};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// read_scalar returns 0x110000 at end of input.
+const EOF: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+
+// Writes ASCII text byte by byte; the messages in this program are ASCII.
+fn put_text(text: string) {
+    var offset: u32 = 0;
+    loop {
+        if offset == text.len() { break; }
+        match text.byte_at(offset) {
+            Some(byte) => write_scalar(byte as u32),
+            None => { return; }
+        }
+        offset += 1;
+    }
+}
+
+// Scalar values of the board glyphs: '#', ' ', '$', '.', '*', '@', '+'.
+// Writes a decimal number with its digits as ASCII scalars.
+fn put_number(value: u32) {
+    if value >= 10 {
+        put_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+fn glyph(level: borrow Level, index: i32) -> u32 {
+    match level.grid[index] {
+        Tile::Wall => 35,
+        Tile::Empty => 32,
+        Tile::Box => 36,
+        Tile::Goal => 46,
+        Tile::BoxOnGoal => 42,
+        Tile::Player => 64,
+        Tile::PlayerOnGoal => 43,
+    }
+}
+
+fn render(level: borrow Level) {
+    loop y in 0..SIZE {
+        loop x in 0..SIZE {
+            write_scalar(glyph(level, cell_index(x, y)));
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+// Returns the next scalar that is not a line break, or EOF. Each key is one
+// command, so `dssa...` piped on one line works the same as one key per line.
+fn read_command() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value != NEWLINE { return value; }
+    }
+}
+
+fn main() -> i32 {
+    var level := starting_level();
+    put_text("Sokoban: push both boxes onto the goals.\n");
+    render(level.borrow());
+    loop {
+        if check_victory(level.borrow()) { break; }
+        put_text("Move (w/a/s/d): ");
+        let command := read_command();
+        if command == EOF { break; }
+        var dx := 0;
+        var dy := 0;
+        if command == 119 { dy = -1; }
+        if command == 115 { dy = 1; }
+        if command == 97 { dx = -1; }
+        if command == 100 { dx = 1; }
+        if command == 113 { break; }
+        if dx == 0 && dy == 0 {
+            put_text("Use w, a, s, d or q.\n");
+            continue;
+        }
+        if !move_sokoban(level.share(), dx, dy) {
+            put_text("Blocked.\n");
+            continue;
+        }
+        put_text("\n");
+        render(level.borrow());
+    }
+    if check_victory(level.borrow()) {
+        put_text("Solved in ");
+        put_number(level.moves);
+        put_text(" moves.\n");
+    } else {
+        put_text("\nStopped.\n");
+    }
+    level.moves as i32
+}

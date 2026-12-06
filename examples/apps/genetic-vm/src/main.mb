@@ -1,0 +1,130 @@
+// Interactive genetic string evolver over standard input and output.
+// The player types a target string; a population of random printable ASCII
+// strings evolves toward it. Every improvement of the best individual is
+// printed, and the run stops when the target is reached or the generation
+// limit is hit. End of input before a target uses a default target.
+use alloc;
+use alloc::List;
+use evolver;
+
+use self::evolver::{
+    Individual,
+    best_index,
+    crossover_and_mutate,
+    make_rng,
+    new_population,
+};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const POPULATION_SIZE: u32 = 64;
+const MAX_GENERATIONS: u32 = 500;
+// Mutation chance per gene, in permille (30 means 3%).
+const MUTATION_RATE: u32 = 30;
+const TARGET_CAPACITY: u32 = 24;
+const SEED: u32 = 2026;
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes a non-negative integer in decimal.
+fn write_u32(value: u32) {
+    if value >= 10 {
+        write_u32(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+fn write_genes(genes: borrow List<u8>) {
+    loop i in 0..genes.len() {
+        write_scalar(genes[i] as u32);
+    }
+}
+
+// Reads one line and keeps its printable ASCII scalars (32 through 126), up
+// to TARGET_CAPACITY of them. Other scalars are dropped.
+fn read_target() -> List<u8> {
+    var target: List<u8> = [];
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 || value == 10 {
+            break;
+        }
+        if value >= 32 && value <= 126 && target.len() < TARGET_CAPACITY {
+            target.push(value as u8);
+        }
+    }
+    target
+}
+
+fn default_target() -> List<u8> {
+    var target: List<u8> = [];
+    target.push(109 /* 'm' */);
+    target.push(101 /* 'e' */);
+    target.push(109 /* 'm' */);
+    target.push(111 /* 'o' */);
+    target.push(98 /* 'b' */);
+    target.push(105 /* 'i' */);
+    target.push(116 /* 't' */);
+    target.push(115 /* 's' */);
+    target
+}
+
+// Prints one progress line: generation, best genes, and fitness out of the
+// target length.
+fn report(generation: u32, individuals: borrow List<Individual>, best: u32, length: u32) {
+    write_text("Generation ");
+    write_u32(generation);
+    write_text(": best '");
+    write_genes(individuals[best].genes.borrow());
+    write_text("' fitness ");
+    write_u32(individuals[best].fitness);
+    write_text("/");
+    write_u32(length);
+    write_scalar(10);
+}
+
+fn main() -> i32 {
+    write_text("Target string: ");
+    var target := read_target();
+    write_scalar(10);
+    if target.len() == 0 {
+        write_text("Using default target 'memobits'.\n");
+        target = default_target();
+    }
+    let length := target.len();
+    var rng := make_rng(SEED);
+    var pop := new_population(rng.share(), target.borrow(), POPULATION_SIZE);
+    var last_best: u32 = 0;
+    loop {
+        let best := best_index(pop.individuals.borrow());
+        let best_fitness := pop.individuals[best].fitness;
+        if pop.generation == 0 || best_fitness > last_best {
+            report(pop.generation, pop.individuals.borrow(), best, length);
+            last_best = best_fitness;
+        }
+        if best_fitness == length {
+            write_text("Target reached at generation ");
+            write_u32(pop.generation);
+            write_text(".\n");
+            return 0;
+        }
+        if pop.generation >= MAX_GENERATIONS {
+            write_text("Stopped at the generation limit with best fitness ");
+            write_u32(last_best);
+            write_text("/");
+            write_u32(length);
+            write_text(".\n");
+            return 1;
+        }
+        crossover_and_mutate(pop.share(), rng.share(), target.borrow(), MUTATION_RATE);
+    }
+}

@@ -8,7 +8,7 @@ project visibility or roots.
 
 `compile_application_traced` exports the selected entry as `main`. A zero-argument
 entry returning primitive `T?`, scalar options nested through thirty-two levels, or `T ! E` / `T ?! E` with supported success payloads uses
-the private [outcome entry adapter](../../docs/design/outcome-implementation.md).
+the private [outcome entry adapter](../../docs/compiler/features/outcome-implementation.md).
 It exports an address/size wrapper and its backing memory, and records decoding
 metadata in `memobits.entry`. The CLI selects the exported entry and adds
 private package or Component boundary adapters where required.
@@ -18,8 +18,8 @@ tuples, Lists and owned Strings, as well as constants, captures, assignments,
 direct and supported indirect calls, returns, branches, and arbitrary
 basic-block edges. The CLI applies additional gates when generating public
 application, library, package and Component boundaries; those supported shapes
-and limits are documented in the [Component contract](../../docs/design/component-model-contract.md)
-and [package dependency contract](../../docs/design/package-dependencies.md).
+and limits are documented in the [Component contract](../../docs/language/component-model-contract.md)
+and [package dependency contract](../../docs/language/package-dependencies.md).
 The backend uses a dispatcher loop for control flow and stages edge arguments
 before copying block parameters. Integer arithmetic checks overflow, division
 by zero, and signed minimum divided by negative one. Floating operations use
@@ -34,7 +34,7 @@ mapping guarantee is implied.
 Runtime checks trap with Wasm `unreachable` after storing a reason code and
 location id in the exported `__mb_trap` global; `compile_traced` also returns the
 source span of each location id so a driver can emit the `memobits.traps` custom
-section. The protocol is described in `docs/design/wasm-backend.md` ("Trap
+section. The protocol is described in `docs/compiler/wasm-backend.md` ("Trap
 reporting").
 
 Internal primitive references execute using private linear-memory addresses.

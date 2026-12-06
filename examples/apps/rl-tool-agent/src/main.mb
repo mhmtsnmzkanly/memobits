@@ -1,0 +1,193 @@
+// Interactive Q-learning agent over standard input and output.
+// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+use env;
+use self::env::{Tile, build_grid, cell_index, tile_code};
+use prng;
+use self::prng::make_prng;
+use qlearning;
+use self::qlearning::{Rollout, new_table, train, greedy_rollout};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes the decimal digits of a non-negative value.
+fn write_digits(value: u32) {
+    if value >= 10 {
+        write_digits(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Writes a signed integer as decimal text.
+fn write_number(value: i32) {
+    if value < 0 {
+        write_scalar(45);
+        write_digits((0 - value) as u32);
+    } else {
+        write_digits(value as u32);
+    }
+}
+
+fn write_flag(flag: bool) {
+    if flag {
+        write_text("yes");
+    } else {
+        write_text("no");
+    }
+}
+
+// Reads the first non-blank scalar of a line, skipping blank lines. Returns
+// 0x110000 at EOF. The rest of the line is left for `read_argument`.
+fn read_command() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return value;
+        }
+        if value != 10 && value != 32 && value != 13 && value != 9 {
+            return value;
+        }
+    }
+}
+
+// Reads the decimal number that follows a command and consumes the line.
+// Returns -1 when the line holds no digits.
+fn read_argument() -> i32 {
+    var value := 0;
+    var found := false;
+    loop {
+        let value_scalar := read_scalar();
+        if value_scalar == 0x11_0000 || value_scalar == 10 {
+            break;
+        }
+        if value_scalar >= 48 && value_scalar <= 57 && value < 100000 {
+            value = value * 10 + (value_scalar - 48) as i32;
+            found = true;
+        }
+    }
+    if found {
+        value
+    } else {
+        -1
+    }
+}
+
+// Maps a tile code (see `env::tile_code`) to the character drawn on the map.
+fn tile_char(code: i32) -> u32 {
+    if code == 1 {
+        35
+    } else if code == 2 {
+        75
+    } else if code == 3 {
+        68
+    } else if code == 4 {
+        126
+    } else if code == 5 {
+        61
+    } else if code == 6 {
+        36
+    } else {
+        46
+    }
+}
+
+// Draws the 8 x 8 map with the agent shown as 'A' at its final position.
+fn draw_map(grid: borrow array<Tile, 64>, rollout: borrow Rollout) {
+    loop row in 0..8 {
+        loop col in 0..8 {
+            if col == rollout.final_x && row == rollout.final_y {
+                write_scalar(65);
+            } else {
+                write_scalar(tile_char(tile_code(grid, cell_index(col, row))));
+            }
+        }
+        write_scalar(10);
+    }
+}
+
+// Prints the action codes of the rollout as U, D, L, R letters.
+fn draw_path(rollout: borrow Rollout) {
+    loop i in 0..rollout.steps {
+        let action := rollout.path[i];
+        if action == 0 {
+            write_scalar(85);
+        } else if action == 1 {
+            write_scalar(68);
+        } else if action == 2 {
+            write_scalar(76);
+        } else {
+            write_scalar(82);
+        }
+    }
+    write_scalar(10);
+}
+
+fn report(rollout: borrow Rollout) {
+    write_text("Treasure reached: ");
+    write_flag(rollout.reached);
+    write_text("\nHas key: ");
+    write_flag(rollout.got_key);
+    write_text("\nHas plank: ");
+    write_flag(rollout.got_plank);
+    write_text("\nSteps: ");
+    write_number(rollout.steps);
+    write_text("\nTotal reward: ");
+    write_number(rollout.total_reward);
+    write_text("\n");
+}
+
+fn main() -> i32 {
+    let grid := build_grid();
+    var q := new_table();
+    var rng := make_prng(7);
+    write_text("Key-door-bridge Q-learning agent.\n");
+    write_text("Commands: train N, watch, reset, quit\n");
+    loop {
+        write_text("rl> ");
+        let command := read_command();
+        if command == 0x11_0000 {
+            write_text("\nInput ended.\n");
+            return 0;
+        }
+        if command == 116 {
+            let episodes := read_argument();
+            if episodes < 0 {
+                write_text("Usage: train N\n");
+            } else {
+                let _ := train(q.share(), rng.share(), grid.borrow(), episodes);
+                write_text("Trained ");
+                write_number(episodes);
+                write_text(" episodes.\n");
+                let rollout := greedy_rollout(q.borrow(), grid.borrow());
+                report(rollout.borrow());
+            }
+        } else if command == 119 {
+            let _ := read_argument();
+            let rollout := greedy_rollout(q.borrow(), grid.borrow());
+            draw_map(grid.borrow(), rollout.borrow());
+            draw_path(rollout.borrow());
+            report(rollout.borrow());
+        } else if command == 114 {
+            let _ := read_argument();
+            q = new_table();
+            write_text("Q-table reset.\n");
+        } else if command == 113 {
+            let _ := read_argument();
+            write_text("Goodbye.\n");
+            return 0;
+        } else {
+            let _ := read_argument();
+            write_text("Unknown command.\n");
+        }
+    }
+}

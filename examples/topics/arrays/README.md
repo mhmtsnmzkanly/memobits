@@ -16,7 +16,7 @@ that the caller observes (`scale`), and an array result (`make`). Nested:
 element is copied implicitly into a binding (`let peak := squares[7];`, with
 `squares` staying whole); extracting a row (`let r := grid[0];`) is TE022, and
 arrays or rows cannot be copied yet. See
-`docs/design/implementation-plan.md` for the full supported subset.
+`docs/roadmap.md` for the full supported subset.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/arrays/project.toml

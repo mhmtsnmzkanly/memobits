@@ -29,9 +29,9 @@ in payloads); see the guide's `nested_patterns` check.
 Literal, constant and or-patterns and `if` guards are covered by the language guide
 (`enums_outcomes.mb`). Still gated: `@` bindings, `==` on enums (use `match`), and
 user-defined enums in Wasm entry or library export signatures. The separate
-[application outcome adapter](../../../docs/design/outcome-implementation.md)
+[application outcome adapter](../../../docs/compiler/features/outcome-implementation.md)
 supports compiler-known `T ! E` and `T ?! E` entries with primitive success
-payloads. See the [enum checkpoints](../../../docs/design/enum-implementation.md).
+payloads. See the [enum checkpoints](../../../docs/compiler/features/enum-implementation.md).
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/enums/project.toml

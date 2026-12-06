@@ -1,0 +1,83 @@
+// Interactive Snake: steer with w/a/s/d, quit with q, stop cleanly at EOF.
+use snake;
+use self::snake::{Direction, SnakeGame, new_game, on_body, step_snake};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF_SENTINEL: u32 = 0x11_0000;
+
+// Messages are ASCII, so each UTF-8 byte is also one scalar.
+fn write_text(text: string) {
+    let count := text.len();
+    loop i in 0..count {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Cell glyphs: '@' head, 'o' body, '*' food, '.' empty.
+fn draw(game: borrow SnakeGame) {
+    let count := game.body.len();
+    let head_x := game.body[count - 1].x;
+    let head_y := game.body[count - 1].y;
+    loop y in 0..snake::HEIGHT {
+        loop x in 0..snake::WIDTH {
+            if head_x == x && head_y == y {
+                write_scalar(0x40);
+            } else if on_body(game.body.borrow(), x, y) {
+                write_scalar(0x6F);
+            } else if game.food_x == x && game.food_y == y {
+                write_scalar(0x2A);
+            } else {
+                write_scalar(0x2E);
+            }
+        }
+        write_scalar(10);
+    }
+}
+
+// Writes an unsigned decimal number without leading zeros.
+fn write_decimal(value: u32) {
+    if value >= 10 {
+        write_decimal(value / 10);
+    }
+    write_scalar(0x30 + value % 10);
+}
+
+fn main() -> i32 {
+    var game := new_game();
+    write_text("Snake: steer with w/a/s/d, q quits.\n");
+    draw(game.borrow());
+    loop {
+        write_text("Direction (w/a/s/d): ");
+        let key := read_scalar();
+        if key == EOF_SENTINEL {
+            write_text("\nInput closed.\n");
+            break;
+        }
+        if key == 0x71 {
+            write_text("\nQuit.\n");
+            break;
+        }
+        let steer := match key {
+            0x77 => Direction::Up,
+            0x73 => Direction::Down,
+            0x61 => Direction::Left,
+            0x64 => Direction::Right,
+            _ => continue,
+        };
+        step_snake(game.share(), steer);
+        draw(game.borrow());
+        if game.game_over {
+            write_text("Game over.\n");
+            break;
+        }
+    }
+    write_text("Score: ");
+    write_decimal(game.score);
+    write_scalar(10);
+    0
+}

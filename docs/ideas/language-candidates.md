@@ -1,9 +1,20 @@
 # Language candidates — non-normative discussion notes
 
 Every syntax sketch in this file is hypothetical unless stated otherwise.
-Consult the [feature inventory](../design/feature-inventory.md) for existing
-status and the [accepted decisions](../design/decisions.md) for binding rules.
+Consult the [feature inventory](../language/feature-inventory.md) for existing
+status and the [accepted decisions](../language/decisions.md) for binding rules.
 See [design questions](design-questions.md) for shared decision gates.
+
+## Decision status (2026-12-07)
+
+| Decision | IDs |
+| --- | --- |
+| Accepted | L06 guard part (`loop if`, LANG-09); L14 postfix `?` only as `try ... else` sugar (LANG-14); L22 `remove`/`insert` (COL-08) |
+| Not adopted (see [alternatives](rejected-alternatives.md)) | L04, L05, L07, L10, L11, L12 |
+| Deferred, no decision | L01, L02, L03 implementation, L06 `after`, L08, L09, L15, L17, L18, L20, L21 (after LANG-10), rest of L22, L23 to L26 |
+| Not selected | L13 type unions |
+
+The sections below keep the original discussion for context.
 
 ## 1. Functions and declarations
 
@@ -42,8 +53,8 @@ before adding assignment sugar.
 
 | ID | Status | Candidate |
 | --- | --- | --- |
-| IDEA-NOTE-L06 | Existing open item, IDEA-08 | Guarded `loop when ... do ...` and a one-time `after` block |
-| IDEA-NOTE-L07 | Conversation candidate, assistant suggestion | `loop until`, complementary guard syntax |
+| IDEA-NOTE-L06 | Existing open item, IDEA-08 | Guarded loop: **accepted 2026-12-07 as `loop if cond { ... }` (LANG-09)**. The one-time `after` block (`loop when ... do ...` spelling) stays open |
+| IDEA-NOTE-L07 | Conversation candidate, assistant suggestion | `loop until`, complementary guard syntax. **Not adopted 2026-12-07**: duplicates L06 (`loop if !done`) |
 | IDEA-NOTE-L08 | Conversation candidate, assistant suggestion | Labelled loops and targeted break/continue |
 | IDEA-NOTE-L09 | Existing open area, LANG-05 / NUM-06 | Stepped/reversed loops and first-class range values |
 | IDEA-NOTE-L10 | Conversation candidate, assistant suggestion | Scope-exit `defer` blocks |
@@ -55,8 +66,8 @@ outer: loop {
     }
 }
 
-// Possible spelling, not the current loop grammar:
-loop until finished {
+// Accepted 2026-12-07 (LANG-09, not yet implemented); `loop until` was not adopted:
+loop if !finished {
     // ...
 }
 
@@ -71,8 +82,8 @@ label scope, and which exit classes execute after/defer. Distinguish natural
 completion, break, continue, return, trap and divergence. Existing traps
 discard an instance; neither defer nor after is implicitly trap unwinding.
 Specify cleanup order with owned locals and nested scopes, conflicts with
-outstanding loans, and error reporting. Standalone while is outside the
-accepted initial language; a new spelling is not implicitly authorized.
+outstanding loans, and error reporting. There is no `while` keyword;
+conditional loops use `loop if` (LANG-09).
 
 ## 3. Types, properties and initialization
 

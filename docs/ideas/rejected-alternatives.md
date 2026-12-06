@@ -2,8 +2,8 @@
 
 This file distinguishes a formally existing exclusion from an idea that was
 merely not selected in discussion. It does not create new binding rejections.
-See [accepted decisions](../design/decisions.md) and the
-[feature inventory](../design/feature-inventory.md).
+See [accepted decisions](../language/decisions.md) and the
+[feature inventory](../language/feature-inventory.md).
 
 ## IDEA-NOTE-R01 — Separate type union syntax
 
@@ -35,7 +35,11 @@ Keep the idea recorded without treating it as a task.
 | Implicit numeric conversions | Explicit casts are the accepted rule. |
 | Implicit aggregate cloning or partial moves | Explicit ownership transfer and supported replace/swap forms; broader partial moves require proof and decision. |
 | Named lifetime parameters, general reference returns and borrowed fields | Existing restricted direction; explicit-source borrowed string results are narrow shipped exceptions, not general lifetime syntax. |
-| Standalone while | Outside the accepted initial loop language. |
+| Grouped bindings and multiple assignment (L04, L05) | Not adopted 2026-12-07. `swap` and `replace` exist; silent copies are unsafe for owners; small gain. |
+| `defer` blocks (L10) | Not adopted 2026-12-07. Owned locals are already cleaned up exactly once; a second mechanism would duplicate it. |
+| Refinement types (L11) and property/accessor system (L12) | Not adopted 2026-12-07. A private field plus a validating associated function (LANG-11) gives the same invariant with explicit behavior and no new rules for arithmetic, loans or hidden calls. |
+| `loop until` (L07) | Not adopted 2026-12-07. Same as `loop if !cond`. |
+| `while` keyword | Not adopted. Conditional loops are written `loop if cond { ... }` (LANG-09, accepted 2026-12-07); `loop until` and `loop when` were not adopted either. |
 | Trap-catching try/catch or automatic unwinding | Existing try/else handles typed outcomes, not Wasm traps. Traps discard instances. |
 
 ## Assistant recommendations, not new bans

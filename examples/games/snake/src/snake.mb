@@ -1,0 +1,204 @@
+// Turn-based Snake on a fixed 8x6 board. The body is a List<Point> ordered from
+// tail (element 0) to head (last element). A move appends the new head when the
+// snake eats; otherwise the tail segment is dropped. Walls and body cells end the game.
+
+use alloc::List;
+
+pub const WIDTH: i32 = 8;
+pub const HEIGHT: i32 = 6;
+
+pub type Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub type Direction [Up, Down, Left, Right]
+
+pub type SnakeGame {
+    pub body: List<Point>,
+    pub dir: Direction,
+    pub food_x: i32,
+    pub food_y: i32,
+    pub score: u32,
+    pub game_over: bool,
+}
+
+// Returns the (dx, dy) step for one move in the given direction.
+fn delta(dir: borrow Direction) -> (i32, i32) {
+    match dir {
+        Direction::Up => (0, -1),
+        Direction::Down => (0, 1),
+        Direction::Left => (-1, 0),
+        Direction::Right => (1, 0),
+    }
+}
+
+// True when `requested` points straight back at `current`.
+fn is_reverse(current: borrow Direction, requested: borrow Direction) -> bool {
+    match current {
+        Direction::Up => match requested {
+            Direction::Down => true,
+            _ => false,
+        }
+        Direction::Down => match requested {
+            Direction::Up => true,
+            _ => false,
+        }
+        Direction::Left => match requested {
+            Direction::Right => true,
+            _ => false,
+        }
+        Direction::Right => match requested {
+            Direction::Left => true,
+            _ => false,
+        }
+    }
+}
+
+// True when the cell (x, y) is covered by any body segment.
+pub fn on_body(body: borrow List<Point>, x: i32, y: i32) -> bool {
+    let count := body.len();
+    loop i in 0..count {
+        if body[i].x == x && body[i].y == y {
+            return true;
+        }
+    }
+    false
+}
+
+// True when `cell` would hit a wall or any body segment.
+pub fn check_collision(body: borrow List<Point>, cell: borrow Point) -> bool {
+    let x := cell.x;
+    let y := cell.y;
+    if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT {
+        return true;
+    }
+    on_body(body, x, y)
+}
+
+// Finds a board cell that is not covered by the body, scanning from an
+// offset derived from the score so successive food spawns differ.
+fn free_cell(body: borrow List<Point>, offset: u32) -> Point {
+    let total := (WIDTH * HEIGHT) as u32;
+    loop j in 0..total {
+        let k := (offset + j) % total;
+        let x := (k as i32) % WIDTH;
+        let y := (k as i32) / WIDTH;
+        if !on_body(body, x, y) {
+            return Point { x: x, y: y };
+        }
+    }
+    Point { x: 0, y: 0 }
+}
+
+// A fresh game: head at (3, 3) moving right, food at (6, 3), length 3.
+pub fn new_game() -> SnakeGame {
+    var body: List<Point> = [];
+    body.push(Point { x: 1, y: 3 });
+    body.push(Point { x: 2, y: 3 });
+    body.push(Point { x: 3, y: 3 });
+    SnakeGame {
+        body: body,
+        dir: Direction::Right,
+        food_x: 6,
+        food_y: 3,
+        score: 0,
+        game_over: false,
+    }
+}
+
+// Advances the snake one cell. A request that reverses the current direction
+// is ignored. Returns true when the snake ate food this turn.
+pub fn step_snake(game: share SnakeGame, new_dir: Direction) -> bool {
+    if game.game_over {
+        return false;
+    }
+    if !is_reverse(game.dir.borrow(), new_dir.borrow()) {
+        game.dir = new_dir;
+    }
+
+    let count := game.body.len();
+    let head_x := game.body[count - 1].x;
+    let head_y := game.body[count - 1].y;
+    let (dx, dy) := delta(game.dir.borrow());
+    let next := Point { x: head_x + dx, y: head_y + dy };
+
+    if check_collision(game.body.borrow(), next.borrow()) {
+        game.game_over = true;
+        return false;
+    }
+
+    let ate := next.x == game.food_x && next.y == game.food_y;
+    if ate {
+        game.body.push(next);
+        game.score += 1;
+        let offset := game.score * 7;
+        let cell := free_cell(game.body.borrow(), offset);
+        game.food_x = cell.x;
+        game.food_y = cell.y;
+    } else {
+        // List cannot drop its first element and swap cannot take two dynamic
+        // indices of one list, so rebuild the body with pop and push: move every
+        // segment into `spare` (head first), drop the old tail from its end, and
+        // push the survivors back in tail-first order before the new head.
+        var spare: List<Point> = [];
+        loop {
+            match game.body.pop() {
+                Some(segment) => spare.push(segment),
+                None => break,
+            }
+        }
+        let _ := spare.pop();
+        loop {
+            match spare.pop() {
+                Some(segment) => game.body.push(segment),
+                None => break,
+            }
+        }
+        game.body.push(next);
+    }
+    ate
+}
+
+test fn test_snake_growth() {
+    var game := new_game();
+    let start := game.body.len();
+    assert(start == 3);
+    let first := step_snake(game.share(), Direction::Right);
+    assert(!first);
+    // A plain move keeps the length and drops the tail at (1, 3).
+    assert(game.body.len() == 3);
+    assert(game.body[0].x == 2);
+    assert(game.body[2].x == 4);
+    let second := step_snake(game.share(), Direction::Right);
+    assert(!second);
+    let eaten := step_snake(game.share(), Direction::Right);
+    assert(eaten);
+    assert(game.body.len() == 4);
+    assert(game.body[3].x == 6);
+    assert(game.score == 1);
+    // Food respawns on a cell the body does not cover.
+    assert(!on_body(game.body.borrow(), game.food_x, game.food_y));
+    assert(!game.game_over);
+}
+
+test fn test_self_collision() {
+    // A U-shaped body whose head points back into its own tail.
+    var body: List<Point> = [];
+    body.push(Point { x: 2, y: 2 });
+    body.push(Point { x: 3, y: 2 });
+    body.push(Point { x: 3, y: 3 });
+    body.push(Point { x: 2, y: 3 });
+    var game := SnakeGame {
+        body: body,
+        dir: Direction::Up,
+        food_x: 7,
+        food_y: 5,
+        score: 0,
+        game_over: false,
+    };
+    let ate := step_snake(game.share(), Direction::Up);
+    assert(!ate);
+    assert(game.game_over);
+    assert(game.body.len() == 4);
+}

@@ -1,0 +1,130 @@
+// Interactive minesweeper over the CLI console host profile.
+// Commands (one per line): `r x y` reveals a cell, `f x y` toggles a flag.
+// The board is printed after every command. EOF ends the session.
+use self::board::{
+    GameGrid,
+    is_cleared,
+    new_game,
+    reveal,
+    toggle_flag,
+    inside,
+    SIDE,
+};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Scalar values used by the line protocol.
+const EOF_SCALAR: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+const SPACE: u32 = 32;
+const TAB: u32 = 9;
+const CARRIAGE_RETURN: u32 = 13;
+
+// A parsed number and the scalar that terminated it.
+type Num {
+    value: i32,
+    ended: u32,
+}
+
+fn is_blank(value: u32) -> bool {
+    value == SPACE || value == TAB || value == NEWLINE || value == CARRIAGE_RETURN
+}
+
+// Skips whitespace and returns the first command scalar, or EOF.
+fn read_command() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR { return value; }
+        if !is_blank(value) { return value; }
+    }
+}
+
+// Skips spaces and tabs, then reads decimal digits. The terminating scalar is
+// consumed and returned in `ended`; `value` is -1 when no digits were read.
+fn read_number() -> Num {
+    loop {
+        let scalar := read_scalar();
+        if scalar == SPACE || scalar == TAB { continue; }
+        if scalar < 48 || scalar > 57 {
+            return Num { value: -1, ended: scalar };
+        }
+        var value: i32 = 0;
+        var digit := scalar;
+        loop {
+            value = value * 10 + (digit - 48) as i32;
+            let next := read_scalar();
+            if next < 48 || next > 57 {
+                return Num { value: value, ended: next };
+            }
+            digit = next;
+        }
+    }
+}
+
+// Consumes the rest of the current line when `ended` did not finish it.
+fn discard_line(ended: u32) {
+    if ended == NEWLINE || ended == EOF_SCALAR { return; }
+    loop {
+        let scalar := read_scalar();
+        if scalar == NEWLINE || scalar == EOF_SCALAR { return; }
+    }
+}
+
+// Prints one cell as a single character followed by a space.
+fn draw(grid: borrow GameGrid) {
+    var y := 0;
+    loop {
+        if y == SIDE { break; }
+        var x := 0;
+        loop {
+            if x == SIDE { break; }
+            let index := y * SIDE + x;
+            if !grid.cells[index].is_revealed {
+                if grid.cells[index].is_flagged { write_scalar(70); } else { write_scalar(35); }
+            } else if grid.cells[index].is_mine {
+                write_scalar(42);
+            } else if grid.cells[index].neighbor_mines == 0 {
+                write_scalar(46);
+            } else {
+                write_scalar(48 + grid.cells[index].neighbor_mines as u32);
+            }
+            write_scalar(SPACE);
+            x += 1;
+        }
+        write_scalar(NEWLINE);
+        y += 1;
+    }
+}
+
+// Returns the number of applied commands when the game ends or input ends.
+fn main() -> i32 {
+    var grid := new_game();
+    draw(grid.borrow());
+    var commands: i32 = 0;
+    loop {
+        let command := read_command();
+        if command == EOF_SCALAR { break; }
+        let first := read_number();
+        var second := Num { value: -1, ended: first.ended };
+        if first.ended == SPACE {
+            second = read_number();
+        }
+        discard_line(second.ended);
+        let x := first.value;
+        let y := second.value;
+        if (command == 114 || command == 102) && x >= 0 && y >= 0 && inside(x, y) {
+            commands += 1;
+            if command == 114 {
+                let alive := reveal(grid.share(), x, y);
+                draw(grid.borrow());
+                if !alive { return commands; }
+            } else {
+                toggle_flag(grid.share(), x, y);
+                draw(grid.borrow());
+            }
+            if is_cleared(grid.borrow()) { return commands; }
+        }
+    }
+    commands
+}

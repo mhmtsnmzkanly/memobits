@@ -1,0 +1,170 @@
+// Transaction manager with an undo log for the B+Tree index.
+// A write made inside a transaction records the key's previous state. ROLLBACK
+// replays the log newest first. COMMIT discards the log. Writes outside a
+// transaction are applied immediately and are not logged.
+
+use alloc;
+use alloc::List;
+use btree;
+use self::btree::{Tree, new_tree, insert, delete, search, get_or, contains};
+
+// Previous state of one key: `existed` says whether it had a value.
+pub type UndoRecord {
+    pub key: u64,
+    pub old_value: u64,
+    pub existed: bool,
+}
+
+pub type TransactionManager {
+    pub active: bool,
+    pub tx_id: u64,
+    pub undo_log: List<UndoRecord>,
+}
+
+pub fn new_manager() -> TransactionManager {
+    var log: List<UndoRecord> = [];
+    TransactionManager { active: false, tx_id: 0, undo_log: log }
+}
+
+// The undo record for `key` as it is right now.
+fn previous_state(arena: borrow List<u64>, key: u64) -> UndoRecord {
+    match search(arena, key) {
+        Some(old) => UndoRecord { key: key, old_value: old, existed: true },
+        None => UndoRecord { key: key, old_value: 0, existed: false },
+    }
+}
+
+// Starts a transaction. Returns false when one is already active, since
+// transactions do not nest.
+pub fn tx_begin(tm: share TransactionManager) -> bool {
+    if tm.active {
+        return false;
+    }
+    tm.tx_id += 1;
+    tm.active = true;
+    true
+}
+
+// Writes key = value. Inside a transaction the old state is logged before the
+// write; a write the tree rejects is not logged.
+pub fn tx_put(tm: share TransactionManager, arena: share List<u64>, key: u64, value: u64) -> bool {
+    if !tm.active {
+        return insert(arena.share(), key, value);
+    }
+    let before := previous_state(arena.borrow(), key);
+    if !insert(arena.share(), key, value) {
+        return false;
+    }
+    tm.undo_log.push(before);
+    true
+}
+
+// Removes `key`, logging the old value when a transaction is active.
+pub fn tx_remove(tm: share TransactionManager, arena: share List<u64>, key: u64) -> bool {
+    let before := previous_state(arena.borrow(), key);
+    if !delete(arena.share(), key) {
+        return false;
+    }
+    if tm.active && before.existed {
+        tm.undo_log.push(before);
+    }
+    true
+}
+
+// Makes the transaction's changes final by dropping its undo log.
+pub fn tx_commit(tm: share TransactionManager) -> bool {
+    if !tm.active {
+        return false;
+    }
+    tm.undo_log.clear();
+    tm.active = false;
+    true
+}
+
+// Reverts the logged writes, newest record first. The log is only borrowed,
+// so the caller clears it afterwards.
+fn undo_all(arena: share List<u64>, log: borrow List<UndoRecord>) {
+    loop i in 0..log.len() {
+        let j := log.len() - 1 - i;
+        let key := log[j].key;
+        let old_value := log[j].old_value;
+        if log[j].existed {
+            let _ := insert(arena.share(), key, old_value);
+        } else {
+            let _ := delete(arena.share(), key);
+        }
+    }
+}
+
+// Undoes every logged write, newest first, and ends the transaction.
+pub fn tx_rollback(tm: share TransactionManager, arena: share List<u64>) -> bool {
+    if !tm.active {
+        return false;
+    }
+    undo_all(arena.share(), tm.undo_log.borrow());
+    tm.undo_log.clear();
+    tm.active = false;
+    true
+}
+
+test fn test_rollback_restores_state() {
+    var tree := new_tree();
+    var tm := new_manager();
+    assert(tx_put(tm.share(), tree.arena.share(), 1, 100));
+    assert(tx_begin(tm.share()));
+    assert(tx_put(tm.share(), tree.arena.share(), 1, 111));
+    assert(tx_put(tm.share(), tree.arena.share(), 2, 222));
+    assert(tx_remove(tm.share(), tree.arena.share(), 1));
+    assert(!contains(tree.arena.borrow(), 1));
+    assert(tx_rollback(tm.share(), tree.arena.share()));
+    assert(get_or(tree.arena.borrow(), 1, 0) == 100);
+    assert(!contains(tree.arena.borrow(), 2));
+    assert(!tm.active);
+}
+
+test fn test_rollback_after_splits() {
+    var tree := new_tree();
+    var tm := new_manager();
+    // Writes outside a transaction are applied immediately and not logged.
+    loop i in 0..30 {
+        assert(tx_put(tm.share(), tree.arena.share(), i as u64, 1000 + i as u64));
+    }
+    assert(tx_begin(tm.share()));
+    loop i in 30..90 {
+        assert(tx_put(tm.share(), tree.arena.share(), i as u64, 7));
+    }
+    assert(tx_remove(tm.share(), tree.arena.share(), 3));
+    assert(tx_rollback(tm.share(), tree.arena.share()));
+    // Keys written inside the transaction are gone, and the committed keys
+    // (including the one removed inside it) hold their old values.
+    assert(!contains(tree.arena.borrow(), 30));
+    assert(!contains(tree.arena.borrow(), 89));
+    assert(get_or(tree.arena.borrow(), 3, 0) == 1003);
+    assert(get_or(tree.arena.borrow(), 29, 0) == 1029);
+}
+
+test fn test_undo_log_integrity() {
+    var tree := new_tree();
+    var tm := new_manager();
+    // Nested BEGIN is rejected and does not disturb the active transaction.
+    assert(tx_begin(tm.share()));
+    assert(!tx_begin(tm.share()));
+    assert(tm.tx_id == 1);
+    // Every write inside the transaction adds one undo record.
+    assert(tx_put(tm.share(), tree.arena.share(), 7, 1));
+    assert(tx_put(tm.share(), tree.arena.share(), 7, 2));
+    assert(tm.undo_log.len() == 2);
+    // Two writes to the same key roll back to the value from before BEGIN.
+    assert(tx_rollback(tm.share(), tree.arena.share()));
+    assert(!contains(tree.arena.borrow(), 7));
+    assert(tm.undo_log.len() == 0);
+    // COMMIT keeps the writes and clears the log.
+    assert(tx_begin(tm.share()));
+    assert(tx_put(tm.share(), tree.arena.share(), 8, 80));
+    assert(tx_commit(tm.share()));
+    assert(tm.undo_log.len() == 0);
+    assert(get_or(tree.arena.borrow(), 8, 0) == 80);
+    // COMMIT and ROLLBACK need an active transaction.
+    assert(!tx_commit(tm.share()));
+    assert(!tx_rollback(tm.share(), tree.arena.share()));
+}

@@ -1,0 +1,60 @@
+// Deck construction and deterministic shuffling for Blackjack.
+// Cards are ranks 1..13 (ace = 1, jack = 11, queen = 12, king = 13). The deck
+// has four of each rank and no suits, because suits do not affect the score.
+
+use alloc;
+use alloc::List;
+
+// Builds a 52-card deck and shuffles it with Fisher-Yates driven by a
+// xorshift32 generator. The same seed always yields the same order.
+pub fn new_shuffled_deck(seed: u32) -> List<u8> {
+    var deck: List<u8> = [];
+    loop _ in 0..4 {
+        var rank: u8 = 1;
+        loop {
+            if rank > 13 {
+                break;
+            }
+            deck.push(rank);
+            rank += 1;
+        }
+    }
+    var state: u32 = if seed == 0 { 0x9E37_79B9 } else { seed };
+    var i: u32 = 51;
+    loop {
+        if i == 0 {
+            break;
+        }
+        state = state ^ (state << 13);
+        state = state ^ (state >> 17);
+        state = state ^ (state << 5);
+        let j := state % (i + 1);
+        let tmp := deck[i];
+        deck[i] = deck[j];
+        deck[j] = tmp;
+        i -= 1;
+    }
+    deck
+}
+
+// Counts how many cards of the given rank the list holds.
+pub fn count_rank(cards: borrow List<u8>, rank: u8) -> u32 {
+    var count: u32 = 0;
+    loop card in cards {
+        if card == rank {
+            count += 1;
+        }
+    }
+    count
+}
+
+test fn test_deck_has_52_cards() {
+    let deck := new_shuffled_deck(7);
+    assert(deck.len() == 52);
+}
+
+test fn test_deck_has_four_aces() {
+    let deck := new_shuffled_deck(7);
+    assert(count_rank(deck.borrow(), 1) == 4);
+    assert(count_rank(deck.borrow(), 13) == 4);
+}

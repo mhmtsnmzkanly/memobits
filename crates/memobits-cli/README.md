@@ -205,7 +205,7 @@ the call stack; building one with recursive user code is still bounded by the st
 Built-in String/List methods (`len`, `get`, `contains`, `index_of`, `push`, `pop`,
 `clear`, `byte_at`, ...) act on the value inside a named box (writes need a `var` box or
 a `share` parameter); `push_str`/`concat` do not, and `Box` has no `[prelude]` mapping.
-See `docs/design/box.md` and `examples/apps/tree`.
+See `docs/compiler/features/box.md` and `examples/apps/tree`.
 Owned closures (H5): an anonymous function with captures written where an owned `fn(...)`
 value is expected (function result, annotated `let`/`var`, struct field, enum payload,
 tuple/array/List element, `T?`, owned argument) captures by move into a heap environment
@@ -366,7 +366,7 @@ cleanup. String fields support borrowed reads and
 replacement on a mutable local using a named owned String, a literal, a
 direct concat, or a direct internal String-returning call. See the
 [local struct example](../../examples/guide/src/main.mb)
-and its [Wasm limits](../../docs/design/owned-heap-foundation.md#local-structs-with-string-fields).
+and its [Wasm limits](../../docs/compiler/owned-heap-foundation.md#local-structs-with-string-fields).
 
 Application builds export the manifest entry as `main`. A zero-argument
 application entry supports primitive `T?`, scalar options through thirty-two
@@ -375,8 +375,8 @@ and supported root or derived Error records. The private adapter uses the
 `memobits.entry` custom section. Library builds preserve manifest export aliases
 and support scalar signatures, primitive options and outcomes with owned scalar
 parameters, and the borrowed String Option result shapes described by the
-[Component contract](../../docs/design/component-model-contract.md) and
-[package dependency contract](../../docs/design/package-dependencies.md).
+[Component contract](../../docs/language/component-model-contract.md) and
+[package dependency contract](../../docs/language/package-dependencies.md).
 Package metadata v12 carries the supported package outcome and borrowed-result
 shapes. Component exports additionally support direct strings, lists, records,
 enums and arrays within the contract's limits, with up to 16 flattened
@@ -454,7 +454,7 @@ applies to `check`, `build`, `run` and `test` and is independent of
 ## Formatting
 
 `mb fmt [--check] [--project PATH | FILE...]` rewrites Memobits sources to the
-one canonical style described in [formatting.md](../../docs/design/formatting.md):
+one canonical style described in [formatting.md](../../docs/language/formatting.md):
 4-space indentation, braces on the same line, lines of at most 100 characters
 with long argument, parameter and field lists broken one item per line with
 trailing commas, one blank line between top-level items, and every comment kept

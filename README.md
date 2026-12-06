@@ -35,8 +35,8 @@ options nested through 32 levels and `T ! E` / `T ?! E` results with primitive
 success payloads, Unit success, and supported root or derived errors. The
 private entry adapter preserves these result variants. Function-local
 `(borrow T)?` supports explicit construction, local moves and consuming
-matches. See the [outcome implementation notes](docs/design/outcome-implementation.md)
-and [Component Model contract](docs/design/component-model-contract.md) for
+matches. See the [outcome implementation notes](docs/compiler/features/outcome-implementation.md)
+and [Component Model contract](docs/language/component-model-contract.md) for
 the broader experimental boundary.
 
 Inspection commands:
@@ -59,23 +59,19 @@ cargo clippy --workspace --all-targets
 
 Code, diagnostics, and documentation are written in English.
 
-## Design and status
+## Documentation
 
-- [Architecture and developer guide](docs/architecture.md) — source-to-Wasm walkthrough and where to implement a feature.
-- [Compiler architecture modernization](docs/architecture-modernization/README.md) — staged agent execution plan, work packages, verification and progress.
-- [Roadmap and status](docs/roadmap.md) — what is done, what is next, known open items.
-- [Accepted decisions](docs/design/decisions.md) — the target language.
-- [Implementation plan](docs/design/implementation-plan.md) — milestones and
-  the current implemented subset.
-- [Fixed arrays](docs/design/fixed-array-implementation.md) — array
-  implementation sequence and checkpoints.
-- [Structs](docs/design/struct-implementation.md) — struct implementation
-  sequence through destructuring and disjoint field loans.
-- [Enums](docs/design/enum-implementation.md) — enum implementation sequence
-  through enum values, owned `match`, and borrowing `match`.
-- [Outcome types](docs/design/outcome-implementation.md) — compiler-known
-  templates and remaining implementation gates.
-- [Historical language proposal](docs/design/proposed-language-guide.mb) (not executable; superseded by the decisions and the runnable guide).
+Start at the [documentation index](docs/README.md); it groups the documents by
+audience.
+
+- **Using the language:** [accepted decisions](docs/language/decisions.md),
+  [feature inventory](docs/language/feature-inventory.md), the runnable
+  [guide](examples/guide/README.md) and the [CLI reference](crates/memobits-cli/README.md).
+- **Working on the compiler (`crates/`):** [architecture and developer guide](docs/compiler/architecture.md),
+  [modernization plan](docs/compiler/architecture-modernization/README.md) and the
+  per-feature implementation notes in `docs/compiler/features/`.
+- **Status and next steps:** [roadmap](docs/roadmap.md), including remaining work and priorities.
+- **Ideas and historical proposals:** [idea notebook](docs/ideas/README.md).
 
 ## Examples
 
@@ -133,13 +129,13 @@ building and its current limits are demonstrated by the [component example](exam
 - Double-quoted `string` literals support escapes. Backtick literals preserve
   multiline text, and `next_scalar` and `slice` use UTF-8 byte offsets.
   See the [text guide](examples/guide/src/text.mb) and the
-  [UTF-8 text reference](docs/design/utf8-text-slice.md).
+  [UTF-8 text reference](docs/compiler/features/utf8-text-slice.md).
 - The guide's [collections module](examples/guide/src/collections.mb) demonstrates `contains(value) -> bool` and
   `index_of(value) -> u32?` on fixed arrays of numbers or `bool`
   (including `array<u8, N>`) and on `List<u8>` and `List<u32>`.
   It also demonstrates `loop value in items` over those fixed arrays and Lists.
-  [Fixed array iteration](docs/design/fixed-array-implementation.md#fixed-array-iteration)
-  · [List iteration](docs/design/list-slice.md#list-iteration)
+  [Fixed array iteration](docs/compiler/features/fixed-array-implementation.md#fixed-array-iteration)
+  · [List iteration](docs/compiler/features/list-slice.md#list-iteration)
   · [Runnable language guide](examples/guide/src/collections.mb)
 - `drop(value)` consumes a whole named owned `string`, `List<u8>`, or
   `List<u32>` local or parameter and releases any heap storage it owns.

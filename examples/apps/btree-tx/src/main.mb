@@ -1,0 +1,226 @@
+// Interactive B+Tree index with transactions over standard input and output.
+// Commands (keywords are case-insensitive; words split on spaces, tabs, CR, commas):
+//   BEGIN                 start a transaction (no nesting)
+//   INSERT <key> <value>  write a key; logged when a transaction is active
+//   SELECT <key>          print the value or NOT FOUND
+//   DELETE <key>          remove a key; logged when a transaction is active
+//   COMMIT                keep the transaction's writes
+//   ROLLBACK              undo the transaction's writes
+// Keys and values are unsigned decimal numbers of at most 18 digits.
+// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+use btree;
+use tx;
+use self::btree::{new_tree, contains, get_or};
+use self::tx::{new_manager, tx_begin, tx_put, tx_remove, tx_commit, tx_rollback};
+use alloc;
+use alloc::List;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const CMD_UNKNOWN: u32 = 0;
+const CMD_BEGIN: u32 = 1;
+const CMD_COMMIT: u32 = 2;
+const CMD_ROLLBACK: u32 = 3;
+const CMD_INSERT: u32 = 4;
+const CMD_SELECT: u32 = 5;
+const CMD_DELETE: u32 = 6;
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes an unsigned decimal number with a plain digit loop.
+fn write_u64(value: u64) {
+    if value >= 10 {
+        write_u64(value / 10);
+    }
+    write_scalar(48 + (value % 10) as u32);
+}
+
+// Reads one line of scalars into `line`, without the newline. Returns false
+// when the input ends before any scalar is read.
+fn read_line(line: share List<u32>) -> bool {
+    var any := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return any;
+        }
+        any = true;
+        if value == 10 {
+            return true;
+        }
+        line.push(value);
+    }
+}
+
+fn is_separator(c: u32) -> bool {
+    c == 32 || c == 44 || c == 9 || c == 13
+}
+
+// Splits a line of Unicode scalars into words.
+fn tokenize(line: borrow List<u32>) -> List<List<u32>> {
+    var words: List<List<u32>> = [];
+    var current: List<u32> = [];
+    loop i in 0..line.len() {
+        let c := line[i];
+        if is_separator(c) {
+            if current.len() > 0 {
+                words.push(current);
+                current = [];
+            }
+        } else {
+            current.push(c);
+        }
+    }
+    if current.len() > 0 {
+        words.push(current);
+    }
+    words
+}
+
+// Maps ASCII lowercase letters to uppercase; other scalars are unchanged.
+fn fold_case(c: u32) -> u32 {
+    if c >= 97 && c <= 122 { c - 32 } else { c }
+}
+
+// Compares a word with an uppercase ASCII keyword, ignoring ASCII case.
+fn word_is(word: borrow List<u32>, keyword: string) -> bool {
+    if word.len() != keyword.len() {
+        return false;
+    }
+    var same := true;
+    loop i in 0..word.len() {
+        let expected := match keyword.byte_at(i) {
+            Some(byte) => byte as u32,
+            None => 0,
+        };
+        if fold_case(word[i]) != expected {
+            same = false;
+        }
+    }
+    same
+}
+
+// True when the word is one to eighteen ASCII digits.
+fn is_number(word: borrow List<u32>) -> bool {
+    if word.len() == 0 || word.len() > 18 {
+        return false;
+    }
+    loop i in 0..word.len() {
+        let c := word[i];
+        if c < 48 || c > 57 {
+            return false;
+        }
+    }
+    true
+}
+
+// Value of a word that passed is_number.
+fn number_of(word: borrow List<u32>) -> u64 {
+    var value: u64 = 0;
+    loop i in 0..word.len() {
+        value = value * 10 + ((word[i] - 48) as u64);
+    }
+    value
+}
+
+// Maps the first word of a line to a command code.
+fn command_of(words: borrow List<List<u32>>) -> u32 {
+    if word_is(words[0].borrow(), "BEGIN") {
+        CMD_BEGIN
+    } else if word_is(words[0].borrow(), "COMMIT") {
+        CMD_COMMIT
+    } else if word_is(words[0].borrow(), "ROLLBACK") {
+        CMD_ROLLBACK
+    } else if word_is(words[0].borrow(), "INSERT") {
+        CMD_INSERT
+    } else if word_is(words[0].borrow(), "SELECT") {
+        CMD_SELECT
+    } else if word_is(words[0].borrow(), "DELETE") {
+        CMD_DELETE
+    } else {
+        CMD_UNKNOWN
+    }
+}
+
+fn main() -> i32 {
+    var tree := new_tree();
+    var tm := new_manager();
+    loop {
+        write_text("db-tx> ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_text("\n");
+            if tm.active {
+                let _ := tx_rollback(tm.share(), tree.arena.share());
+                write_text("Open transaction rolled back.\n");
+            }
+            write_text("End of input.\n");
+            return 0;
+        }
+        let words := tokenize(line.borrow());
+        if words.len() == 0 {
+            continue;
+        }
+        let cmd := command_of(words.borrow());
+        let argc := words.len();
+        if cmd == CMD_BEGIN {
+            if tx_begin(tm.share()) {
+                write_text("BEGIN\n");
+            } else {
+                write_text("ERROR: transaction already active\n");
+            }
+        } else if cmd == CMD_COMMIT {
+            if tx_commit(tm.share()) {
+                write_text("COMMIT\n");
+            } else {
+                write_text("ERROR: no active transaction\n");
+            }
+        } else if cmd == CMD_ROLLBACK {
+            if tx_rollback(tm.share(), tree.arena.share()) {
+                write_text("ROLLBACK\n");
+            } else {
+                write_text("ERROR: no active transaction\n");
+            }
+        } else if cmd == CMD_INSERT {
+            if argc != 3 || !is_number(words[1].borrow()) || !is_number(words[2].borrow()) {
+                write_text("ERROR: usage: INSERT <key> <value>\n");
+            } else if tx_put(tm.share(), tree.arena.share(), number_of(words[1].borrow()), number_of(words[2].borrow())) {
+                write_text("OK\n");
+            } else {
+                write_text("ERROR: tree is full\n");
+            }
+        } else if cmd == CMD_SELECT {
+            if argc != 2 || !is_number(words[1].borrow()) {
+                write_text("ERROR: usage: SELECT <key>\n");
+            } else {
+                let key := number_of(words[1].borrow());
+                if contains(tree.arena.borrow(), key) {
+                    write_text("VALUE ");
+                    write_u64(get_or(tree.arena.borrow(), key, 0));
+                    write_scalar(10);
+                } else {
+                    write_text("NOT FOUND\n");
+                }
+            }
+        } else if cmd == CMD_DELETE {
+            if argc != 2 || !is_number(words[1].borrow()) {
+                write_text("ERROR: usage: DELETE <key>\n");
+            } else if tx_remove(tm.share(), tree.arena.share(), number_of(words[1].borrow())) {
+                write_text("OK\n");
+            } else {
+                write_text("NOT FOUND\n");
+            }
+        } else {
+            write_text("ERROR: unknown command\n");
+        }
+    }
+}

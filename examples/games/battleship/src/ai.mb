@@ -1,0 +1,145 @@
+// Battleship board rules and the hunting AI, independent of terminal I/O.
+// Cells use row-major indices on a 10 x 10 board: index = row * 10 + col.
+
+// What a shooter knows about one cell. Sunk is reserved: the AI and the
+// board rules never produce it yet.
+pub type TargetState [Unknown, Miss, Hit, Sunk]
+
+// Ship layout: 1 marks a ship cell, 0 marks water.
+pub type Grid = array<u8, 100>;
+
+// Shot history for one board, indexed like Grid.
+pub type Shots = array<TargetState, 100>;
+
+// A fleet layout plus the number of ship cells that are still afloat.
+pub type FleetBoard {
+    pub grid: Grid,
+    pub ships_remaining: u32,
+}
+
+// Marks `length` horizontal cells starting at (row, col) as ship cells.
+fn place_ship(grid: share Grid, row: u32, col: u32, length: u32) {
+    loop i in 0..length {
+        grid[row * 10 + col + (i as u32)] = 1;
+    }
+}
+
+// The player's fleet: 14 ship cells in four horizontal ships.
+pub fn player_fleet() -> FleetBoard {
+    var grid: Grid = [0; 100];
+    place_ship(grid.share(), 0, 0, 5);
+    place_ship(grid.share(), 2, 3, 4);
+    place_ship(grid.share(), 5, 0, 3);
+    place_ship(grid.share(), 7, 7, 2);
+    FleetBoard { grid: grid, ships_remaining: 14 }
+}
+
+// The AI fleet: 14 ship cells in four horizontal ships.
+pub fn ai_fleet() -> FleetBoard {
+    var grid: Grid = [0; 100];
+    place_ship(grid.share(), 1, 5, 5);
+    place_ship(grid.share(), 4, 1, 4);
+    place_ship(grid.share(), 6, 4, 3);
+    place_ship(grid.share(), 9, 0, 2);
+    FleetBoard { grid: grid, ships_remaining: 14 }
+}
+
+// Fires at cell `idx` of `fleet`, records the result in `shots`, and returns
+// Hit or Miss. A hit lowers the remaining ship cell count.
+pub fn take_shot(fleet: share FleetBoard, shots: share Shots, idx: u32) -> TargetState {
+    if fleet.grid[idx] == 1 {
+        shots[idx] = TargetState::Hit;
+        fleet.ships_remaining -= 1;
+        TargetState::Hit
+    } else {
+        shots[idx] = TargetState::Miss;
+        TargetState::Miss
+    }
+}
+
+// True when cell `idx` has not been shot at yet.
+pub fn is_unknown_at(hits: borrow Shots, idx: u32) -> bool {
+    match hits[idx] {
+        TargetState::Unknown => true,
+        _ => false,
+    }
+}
+
+// True when cell `idx` holds a Hit.
+fn is_hit_at(hits: borrow Shots, idx: u32) -> bool {
+    match hits[idx] {
+        TargetState::Hit => true,
+        _ => false,
+    }
+}
+
+// Returns the first orthogonal neighbour of `idx` that has not been shot at,
+// checking up, down, left, then right.
+fn unknown_neighbour(hits: borrow Shots, idx: u32) -> u32? {
+    let row := idx / 10;
+    let col := idx % 10;
+    if row > 0 && is_unknown_at(hits, idx - 10) {
+        return Some(idx - 10);
+    }
+    if row < 9 && is_unknown_at(hits, idx + 10) {
+        return Some(idx + 10);
+    }
+    if col > 0 && is_unknown_at(hits, idx - 1) {
+        return Some(idx - 1);
+    }
+    if col < 9 && is_unknown_at(hits, idx + 1) {
+        return Some(idx + 1);
+    }
+    None
+}
+
+// Chooses the next AI shot. Hunt mode: while a Hit cell has an unshot
+// neighbour, that neighbour is chosen. Otherwise the first unshot cell in
+// row-major order is chosen. The game ends before every cell is shot.
+pub fn ai_next_shot(hits: borrow Shots) -> u32 {
+    loop i in 0..100 {
+        let idx := i as u32;
+        if is_hit_at(hits, idx) {
+            match unknown_neighbour(hits, idx) {
+                Some(next) => return next,
+                None => {}
+            }
+        }
+    }
+    loop i in 0..100 {
+        let idx := i as u32;
+        if is_unknown_at(hits, idx) {
+            return idx;
+        }
+    }
+    100
+}
+
+test fn test_ai_hunt_mode() {
+    var hits: Shots = [TargetState::Unknown; 100];
+    // Nothing hit yet: the scan starts at the first cell.
+    assert(ai_next_shot(hits.borrow()) == 0);
+    // A hit at row 4, column 4 (index 44) is followed up first.
+    hits[44] = TargetState::Hit;
+    assert(ai_next_shot(hits.borrow()) == 34);
+    hits[34] = TargetState::Miss;
+    assert(ai_next_shot(hits.borrow()) == 54);
+    hits[54] = TargetState::Miss;
+    assert(ai_next_shot(hits.borrow()) == 43);
+    hits[43] = TargetState::Miss;
+    assert(ai_next_shot(hits.borrow()) == 45);
+    // No unshot neighbour is left: back to the row-major scan.
+    hits[45] = TargetState::Miss;
+    assert(ai_next_shot(hits.borrow()) == 0);
+}
+
+test fn test_take_shot_counts_hits() {
+    var fleet := ai_fleet();
+    var shots: Shots = [TargetState::Unknown; 100];
+    let first := take_shot(fleet.share(), shots.share(), 10);
+    assert(match first { TargetState::Miss => true, _ => false });
+    assert(fleet.ships_remaining == 14);
+    let second := take_shot(fleet.share(), shots.share(), 15);
+    assert(match second { TargetState::Hit => true, _ => false });
+    assert(fleet.ships_remaining == 13);
+}

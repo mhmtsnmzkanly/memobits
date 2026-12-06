@@ -113,7 +113,7 @@ makes the last extraction `Consume` the whole value, so a source local is moved 
 on later use) and a call result or literal is simply consumed. A struct with no fields
 is consumed by a `Capture`.
 
-Enums (B1, `docs/design/enum-implementation.md`). `type Shape [ Empty, Circle(f64),
+Enums (B1, `docs/compiler/features/enum-implementation.md`). `type Shape [ Empty, Circle(f64),
 Rect(i32, i32) ]` is a nominal type in the same table and id space as structs
 (`TypedModule::types` holds `TypeFact`s with `fields` or `variants`). Payloads are
 non-Unit primitives, arrays, structs and enums in any nesting; an empty enum is TE027 and
@@ -128,7 +128,7 @@ whole-value aggregates everywhere structs are (bindings, moves, parameters, resu
 joins, fields, array elements, repetition); there is no equality or field access (TE007/TE024). Lowering emits `EnumNew { ty, variant, payload }`; `FunctionFacts::
 variant_uses` records which expressions are variant constructions.
 
-`match` on owned enums (B2, "B2 checkpoint" in `docs/design/enum-implementation.md`). The
+`match` on owned enums (B2, "B2 checkpoint" in `docs/compiler/features/enum-implementation.md`). The
 scrutinee is an owned local, a call result, a construction or a block/`if`/`match` yielding an
 enum (a reference or element/field place is a borrowing match, see below). Patterns are flat: `Enum::Variant`,
 `Enum::Variant(a, _)`, `_`; a pattern of another enum, an unknown variant, a bare identifier,

@@ -14,7 +14,7 @@ through the supported depth), or `RunValue::Outcome(EntryOutcome)` (`Ok`,
 Success payloads retain their Memobits primitive types. `Err`
 carries the qualified concrete error name (or `Error` for the root) and its
 `u32` code. Malformed adapter metadata, signatures, or return cells report
-`RunError::EntryAbi`. See the [outcome ABI notes](../../docs/design/outcome-implementation.md).
+`RunError::EntryAbi`. See the [outcome ABI notes](../../docs/compiler/features/outcome-implementation.md).
 
 `run_with(bytes, export, &RunOptions { fuel })` takes the same inputs with an
 explicit budget. `RunOptions::fuel` is `Some(n)` for `n` fuel units of metered

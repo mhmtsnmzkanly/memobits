@@ -2,7 +2,7 @@
 
 These notes summarize discussion directions and assistant recommendations.
 They are not additional accepted decisions. Existing binding rules are in
-[decisions.md](../design/decisions.md).
+[decisions.md](../language/decisions.md).
 
 | Principle | Relationship to current design |
 | --- | --- |

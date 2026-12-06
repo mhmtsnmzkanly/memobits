@@ -1,0 +1,135 @@
+// Interactive HTTP/1.1 request parser over standard input and output.
+// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+use parser::{parse_request, header_value};
+use types::{Method, HttpErrorKind, HttpRequest, RequestBytes};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const EOF_SCALAR: u32 = 0x11_0000;
+
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes a decimal number without a heap-backed formatter.
+fn write_number(value: u32) {
+    if value >= 10 { write_number(value / 10); }
+    write_scalar(48 + value % 10);
+}
+
+fn write_span(raw: borrow RequestBytes, start: u32, len: u32) {
+    loop i in 0..len {
+        write_scalar(raw[start + i] as u32);
+    }
+}
+
+fn method_name(method: borrow Method) -> string {
+    match method {
+        Method::GET => "GET",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::DELETE => "DELETE",
+        Method::HEAD => "HEAD",
+    }
+}
+
+fn error_name(kind: borrow HttpErrorKind) -> string {
+    match kind {
+        HttpErrorKind::InvalidMethod => "InvalidMethod",
+        HttpErrorKind::InvalidUri => "InvalidUri",
+        HttpErrorKind::MalformedHeaders => "MalformedHeaders",
+        HttpErrorKind::MissingHost => "MissingHost",
+        HttpErrorKind::InvalidContentLength => "InvalidContentLength",
+        HttpErrorKind::ChunkedNotSupported => "ChunkedNotSupported",
+    }
+}
+
+// Reads one request head into buf and returns its length. The head ends at a
+// blank line. Returns 0 at EOF. Bytes beyond the buffer are dropped.
+fn read_head(buf: share RequestBytes) -> u32 {
+    var len: u32 = 0;
+    var line_content: u32 = 0;
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR { return len; }
+        if value == 10 {
+            if line_content == 0 && len > 0 {
+                buf[len] = 10;
+                return len + 1;
+            }
+            line_content = 0;
+        } else if value != 13 {
+            line_content += 1;
+        }
+        if len < 512 {
+            buf[len] = (value % 256) as u8;
+            len += 1;
+        }
+    }
+}
+
+// Reads exactly count bytes of body after the head. Returns the new length.
+fn read_body(buf: share RequestBytes, start: u32, count: u32) -> u32 {
+    var len := start;
+    loop i in 0..count {
+        let value := read_scalar();
+        if value == EOF_SCALAR { return len; }
+        if len < 512 {
+            buf[len] = (value % 256) as u8;
+            len += 1;
+        }
+    }
+    len
+}
+
+fn print_request(buf: borrow RequestBytes, req: borrow HttpRequest) {
+    write_text("Method: ");
+    write_text(method_name(req.method.borrow()));
+    write_text("\nPath: ");
+    write_span(buf, req.path_start, req.path_len);
+    write_text("\nHeaders: ");
+    write_number(req.header_count);
+    write_text("\n");
+    loop i in 0..req.header_count {
+        write_text("  ");
+        write_span(buf, req.headers[i].name_start, req.headers[i].name_len);
+        write_text(": ");
+        write_span(buf, req.headers[i].val_start, req.headers[i].val_len);
+        write_text("\n");
+    }
+    write_text("Body: ");
+    write_number(req.body_len);
+    write_text(" bytes\n");
+    if req.body_len > 0 {
+        write_span(buf, req.body_start, req.body_len);
+        write_text("\n");
+    }
+}
+
+fn main() -> i32 {
+    var buf: RequestBytes = [0; 512];
+    loop {
+        write_text("http-parser> ");
+        let head_len := read_head(buf.share());
+        if head_len == 0 { break; }
+        match parse_request(buf.borrow(), head_len) {
+            Ok(req) => {
+                let _ := read_body(buf.share(), head_len, req.body_len);
+                print_request(buf.borrow(), req.borrow());
+            }
+            Err(error) => {
+                write_text("Error: ");
+                write_text(error_name(error.kind.borrow()));
+                write_text("\n");
+            }
+        }
+    }
+    write_text("\n");
+    0
+}

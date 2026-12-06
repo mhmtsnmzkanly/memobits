@@ -6,7 +6,7 @@ executing, or compiling source files. The default manifest is `project.toml`;
 or absolute). Relative source paths resolve against the selected manifest.
 
 The manifest schema below is implemented by the current CLI. The separate
-[host profile document](../../docs/design/host-profiles.md) is a historical
+[host profile document](../../docs/ideas/host-profiles.md) is a historical
 proposal for a future schema and does not describe the current manifest.
 
 ```toml
@@ -61,7 +61,7 @@ Wasmi and
 Wasmtime copy supported owned values and nested String/List allocations across
 independent module memories, then clean transferred inputs and results. The
 exact public shapes and metadata compatibility rules are in the [package
-dependency contract](../../docs/design/package-dependencies.md).
+dependency contract](../../docs/language/package-dependencies.md).
 Binary graph loading validates metadata, package selections, and exact Wasm
 function signatures, and rejects unlisted function exports. Selected binary
 functions have resolver-visible external declarations; their calls lower to
@@ -85,5 +85,5 @@ The project layer inventories all source candidates; the resolver selects
 reachable modules and checks references and visibility. Discovery includes
 unreachable candidates, without implying that every candidate will be compiled.
 Remote fetching and broader linking modes remain open. See the [package dependency
-design](../../docs/design/package-dependencies.md) for the staged local linking
+design](../../docs/language/package-dependencies.md) for the staged local linking
 contract.

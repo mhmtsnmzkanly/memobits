@@ -1,7 +1,7 @@
 //! Checked-trap reporting: reason codes, the source location table and its
 //! Wasm custom section.
 //!
-//! Protocol (see `docs/design/wasm-backend.md`): before a checked operation
+//! Protocol (see `docs/compiler/wasm-backend.md`): before a checked operation
 //! traps, generated code stores `(location_id << 8) | reason_code` into the
 //! exported global `__mb_trap` and executes `unreachable`. Native division
 //! sites store their code before dividing and let Wasm trap by itself. The

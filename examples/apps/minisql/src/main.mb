@@ -1,0 +1,107 @@
+// Interactive mini SQL REPL over standard input and output.
+// Statements (keywords are case-insensitive; words split on spaces and commas):
+//   INSERT <id>, <age>, <score>
+//   SELECT *
+//   SELECT * WHERE <id|age|score> <=|<|> <number>
+//   EXIT
+// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+use table;
+use self::table::{Row, Table, new_table, insert_row, select_all, select_where};
+use parser;
+use self::parser::{Statement, tokenize, parse_statement};
+use alloc;
+use alloc::List;
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// Writes an ASCII string to standard output, one byte at a time.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => write_scalar(0),
+        }
+    }
+}
+
+// Writes an unsigned decimal number without relying on host helpers.
+fn write_number(value: u32) {
+    if value >= 10 {
+        write_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Reads one line of scalars into `line`, without the newline. Returns false
+// when the input ends before any scalar is read.
+fn read_line(line: share List<u32>) -> bool {
+    var any := false;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            return any;
+        }
+        any = true;
+        if value == 10 {
+            return true;
+        }
+        line.push(value);
+    }
+}
+
+// Prints rows as a plain text table with a header and a row count.
+fn print_rows(rows: borrow List<Row>) {
+    write_text("id | age | score\n");
+    loop row in rows {
+        write_number(row.id);
+        write_text(" | ");
+        write_number(row.age);
+        write_text(" | ");
+        write_number(row.score);
+        write_scalar(10);
+    }
+    write_number(rows.len());
+    write_text(" row(s)\n");
+}
+
+fn main() -> i32 {
+    var table := new_table();
+    loop {
+        write_text("sql> ");
+        var line: List<u32> = [];
+        if !read_line(line.share()) {
+            write_text("\nEnd of input.\n");
+            return 0;
+        }
+        let words := tokenize(line.borrow());
+        if words.len() == 0 {
+            continue;
+        }
+        match parse_statement(words.borrow()) {
+            Ok(statement) => match statement {
+                Statement::Insert(row) => {
+                    insert_row(table.share(), row);
+                    write_text("OK\n");
+                }
+                Statement::SelectAll => {
+                    let rows := select_all(table.borrow());
+                    print_rows(rows.borrow());
+                }
+                Statement::SelectWhere(filter) => {
+                    let rows := select_where(table.borrow(), filter.borrow());
+                    print_rows(rows.borrow());
+                }
+                Statement::Exit => {
+                    write_text("Bye\n");
+                    return 0;
+                }
+            }
+            Err(error) => {
+                write_text("Error ");
+                write_number(error.code);
+                write_text(": invalid statement\n");
+            }
+        }
+    }
+}

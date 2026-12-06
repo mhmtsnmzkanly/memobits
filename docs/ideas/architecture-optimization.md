@@ -1,6 +1,6 @@
 # Compiler and performance ideas — research notebook
 
-The [current architecture](../architecture.md) describes the actual
+The [current architecture](../compiler/architecture.md) describes the actual
 implementation. The [modernization proposal (PR #19)](https://github.com/mhmtsnmzkanly/memobits/pull/19)
 has separate execution work packages. This file records the rationale and
 research alternatives, not a second implementation plan.

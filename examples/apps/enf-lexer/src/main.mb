@@ -1,4 +1,4 @@
-// Bounded byte lexer fixture. See docs/design/enf-lexer-slice.md for scope.
+// Bounded byte lexer fixture. See docs/compiler/enf-lexer-slice.md for scope.
 type Bytes = array<u8, 16>;
 
 type IntegerToken {

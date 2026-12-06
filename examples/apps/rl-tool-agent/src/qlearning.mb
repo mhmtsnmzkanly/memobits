@@ -1,0 +1,178 @@
+// Tabular Q-learning over the key-door-bridge world.
+//
+// The Q-table is a fixed `array<f64, 1024>`: 64 cells x 2 key flags x
+// 2 plank flags = 256 states, with 4 actions per state. Exploration uses
+// the deterministic xorshift32 generator, so training is reproducible.
+
+use env;
+
+use self::env::{
+    Tile,
+    ACTION_COUNT,
+    MAX_STEPS,
+    build_grid,
+    env_step,
+    new_agent,
+    state_index,
+};
+
+use prng;
+use self::prng::{Xorshift32, make_prng};
+
+const ALPHA: f64 = 0.5;
+const GAMMA: f64 = 0.9;
+const EPSILON: f64 = 0.2;
+
+pub type QTable {
+    pub values: array<f64, 1024>,
+}
+
+// Result of one greedy rollout. `path` holds the action codes taken, and only
+// the first `steps` entries are meaningful.
+pub type Rollout {
+    pub reached: bool,
+    pub got_key: bool,
+    pub got_plank: bool,
+    pub total_reward: i32,
+    pub treasure_reward: i32,
+    pub steps: i32,
+    pub final_x: i32,
+    pub final_y: i32,
+    pub path: array<i32, 100>,
+}
+
+pub fn new_table() -> QTable {
+    QTable { values: [0.0; 1024] }
+}
+
+// Returns the greedy action for a state. Ties go to the lowest action code.
+pub fn best_action(q: borrow QTable, state: i32) -> i32 {
+    var best := 0;
+    var best_value := q.values[state * 4];
+    loop action in 1..ACTION_COUNT {
+        let value := q.values[state * 4 + action];
+        if value > best_value {
+            best_value = value;
+            best = action;
+        }
+    }
+    best
+}
+
+pub fn max_value(q: borrow QTable, state: i32) -> f64 {
+    let best := best_action(q, state);
+    q.values[state * 4 + best]
+}
+
+// Epsilon-greedy choice: a random action with probability `epsilon`.
+fn choose_action(rng: share Xorshift32, q: borrow QTable, state: i32, epsilon: f64) -> i32 {
+    if rng.next_f64() < epsilon {
+        let roll := rng.next_u32() % 4;
+        roll as i32
+    } else {
+        best_action(q, state)
+    }
+}
+
+// Runs one exploring episode, updating the Q-table in place. Returns the
+// total reward collected during the episode.
+fn run_training_episode(
+    q: share QTable,
+    rng: share Xorshift32,
+    grid: borrow array<Tile, 64>,
+) -> i32 {
+    var agent := new_agent();
+    var total := 0;
+    loop {
+        if agent.steps >= MAX_STEPS {
+            break;
+        }
+        let state := state_index(agent.borrow());
+        let action := choose_action(rng, q.borrow(), state, EPSILON);
+        let (reward, done) := env_step(agent.share(), action, grid);
+        let next_state := state_index(agent.borrow());
+        var target := reward as f64;
+        if !done {
+            target = target + GAMMA * max_value(q.borrow(), next_state);
+        }
+        let index := state * 4 + action;
+        let old := q.values[index];
+        q.values[index] = old + ALPHA * (target - old);
+        total += reward;
+        if done {
+            break;
+        }
+    }
+    total
+}
+
+// Trains the Q-table for `episodes` episodes and returns the summed reward.
+pub fn train(
+    q: share QTable,
+    rng: share Xorshift32,
+    grid: borrow array<Tile, 64>,
+    episodes: i32,
+) -> i32 {
+    var total := 0;
+    loop _ in 0..episodes {
+        total += run_training_episode(q, rng, grid);
+    }
+    total
+}
+
+// Follows the greedy policy from the start cell until the treasure is reached
+// or the step limit is hit.
+pub fn greedy_rollout(q: borrow QTable, grid: borrow array<Tile, 64>) -> Rollout {
+    var agent := new_agent();
+    var path: array<i32, 100> = [0; 100];
+    var total := 0;
+    var treasure := 0;
+    var reached := false;
+    loop {
+        if agent.steps >= MAX_STEPS {
+            break;
+        }
+        let state := state_index(agent.borrow());
+        let action := best_action(q, state);
+        path[agent.steps] = action;
+        let (reward, done) := env_step(agent.share(), action, grid);
+        total += reward;
+        if done {
+            reached = true;
+            treasure = reward;
+            break;
+        }
+    }
+    Rollout {
+        reached: reached,
+        got_key: agent.has_key,
+        got_plank: agent.has_plank,
+        total_reward: total,
+        treasure_reward: treasure,
+        steps: agent.steps,
+        final_x: agent.x,
+        final_y: agent.y,
+        path: path,
+    }
+}
+
+test fn untrained_agent_does_not_reach_treasure() {
+    let q := new_table();
+    let grid := build_grid();
+    let rollout := greedy_rollout(q.borrow(), grid.borrow());
+    assert(!rollout.reached);
+    assert(!rollout.got_key);
+    assert(rollout.total_reward < 0);
+}
+
+test fn trained_agent_gets_key_plank_and_treasure() {
+    var q := new_table();
+    var rng := make_prng(42);
+    let grid := build_grid();
+    let _ := train(q.share(), rng.share(), grid.borrow(), 300);
+    let rollout := greedy_rollout(q.borrow(), grid.borrow());
+    assert(rollout.got_key);
+    assert(rollout.got_plank);
+    assert(rollout.reached);
+    assert(rollout.treasure_reward == 100);
+}

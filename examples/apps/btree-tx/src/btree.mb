@@ -1,0 +1,407 @@
+// Index-based B+Tree stored in one flat arena of u64 words.
+//
+// Layout: word 0 holds the root node id. Node n occupies NODE_WORDS words
+// starting at base(n) = 1 + n * NODE_WORDS:
+//   base + 0          key count
+//   base + 1          leaf flag (1 for a leaf, 0 for an internal node)
+//   base + 2 + j      key j            (j < SLOT)
+//   base + 2 + SLOT + j  value j for a leaf, child node id j for an internal node
+// Leaves hold sorted (key, value) pairs. Internal node key j separates child j
+// (smaller keys) from child j + 1 (keys >= key j). Deletion is lazy: entries
+// leave their leaf without any merging, so separators stay valid bounds.
+//
+// The tree is a single List so that each mutating call passes exactly one
+// share argument. Calls with several share arguments inside a loop fail BE005.
+
+use alloc;
+use alloc::List;
+
+// Maximum keys in a node once it has been split back down.
+pub const CAP: u32 = 4;
+// Slots per node. A node briefly holds CAP + 1 keys and CAP + 2 children
+// before it is split, so six slots are enough.
+pub const SLOT: u32 = 6;
+// Words per node block: count, leaf flag, SLOT keys, SLOT values.
+pub const NODE_WORDS: u32 = 14;
+// Upper bound on arena nodes. Inserts are refused when fewer than MARGIN
+// free node slots remain, which covers a split cascade up to the root.
+pub const MAX_NODES: u32 = 1024;
+pub const MARGIN: u32 = 16;
+
+// Owner of the arena. Callers pass `tree.arena.share()` or `.borrow()`.
+pub type Tree {
+    pub arena: List<u64>,
+}
+
+// Result of splitting a node: the separator key and the new right node.
+pub type Split {
+    pub happened: bool,
+    pub key: u64,
+    pub right: u32,
+}
+
+pub fn new_tree() -> Tree {
+    var arena: List<u64> = [];
+    arena.push(0);
+    loop i in 0..NODE_WORDS {
+        arena.push(0);
+    }
+    // Node 0 is an empty leaf and the root.
+    arena[2] = 1;
+    Tree { arena: arena }
+}
+
+fn base(node: u32) -> u32 {
+    1 + node * NODE_WORDS
+}
+
+fn key_slot(node: u32, j: u32) -> u32 {
+    base(node) + 2 + j
+}
+
+fn val_slot(node: u32, j: u32) -> u32 {
+    base(node) + 2 + SLOT + j
+}
+
+// Number of nodes in the arena.
+pub fn node_count(arena: borrow List<u64>) -> u32 {
+    (arena.len() - 1) / NODE_WORDS
+}
+
+fn root_id(arena: borrow List<u64>) -> u32 {
+    arena[0] as u32
+}
+
+fn key_count(arena: borrow List<u64>, node: u32) -> u32 {
+    arena[base(node)] as u32
+}
+
+fn node_is_leaf(arena: borrow List<u64>, node: u32) -> bool {
+    arena[base(node) + 1] == 1
+}
+
+// Child node id at position j of an internal node.
+fn child_at(arena: borrow List<u64>, node: u32, j: u32) -> u32 {
+    arena[val_slot(node, j)] as u32
+}
+
+// Number of levels from the root down to a leaf (1 for a single leaf).
+pub fn depth(arena: borrow List<u64>) -> u32 {
+    var level: u32 = 1;
+    var node := root_id(arena);
+    loop {
+        if node_is_leaf(arena, node) {
+            return level;
+        }
+        node = child_at(arena, node, 0);
+        level += 1;
+    }
+}
+
+// Number of keys in `node` that are smaller than `key`.
+fn lower_bound(arena: borrow List<u64>, node: u32, key: u64) -> u32 {
+    var lo: u32 = 0;
+    var hi: u32 = key_count(arena, node);
+    loop {
+        if lo >= hi {
+            break;
+        }
+        let mid := (lo + hi) / 2;
+        if arena[key_slot(node, mid)] < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+// Number of keys in `node` that are smaller than or equal to `key`. For an
+// internal node this is the index of the child that covers `key`.
+fn upper_bound(arena: borrow List<u64>, node: u32, key: u64) -> u32 {
+    var lo: u32 = 0;
+    var hi: u32 = key_count(arena, node);
+    loop {
+        if lo >= hi {
+            break;
+        }
+        let mid := (lo + hi) / 2;
+        if arena[key_slot(node, mid)] <= key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+// Walks from the root to the leaf that would hold `key`.
+fn find_leaf(arena: borrow List<u64>, key: u64) -> u32 {
+    var node := root_id(arena);
+    loop {
+        if node_is_leaf(arena, node) {
+            return node;
+        }
+        node = child_at(arena, node, upper_bound(arena, node, key));
+    }
+}
+
+// Returns the value stored under `key`, or None.
+pub fn search(arena: borrow List<u64>, key: u64) -> u64? {
+    let leaf := find_leaf(arena, key);
+    let pos := lower_bound(arena, leaf, key);
+    if pos < key_count(arena, leaf) && arena[key_slot(leaf, pos)] == key {
+        return Some(arena[val_slot(leaf, pos)]);
+    }
+    None
+}
+
+// True when `key` is stored in the tree.
+pub fn contains(arena: borrow List<u64>, key: u64) -> bool {
+    match search(arena, key) {
+        Some(value) => true,
+        None => false,
+    }
+}
+
+// Returns the value under `key`, or `fallback` when the key is absent.
+pub fn get_or(arena: borrow List<u64>, key: u64, fallback: u64) -> u64 {
+    match search(arena, key) {
+        Some(value) => value,
+        None => fallback,
+    }
+}
+
+// Appends an empty node to the arena and returns its id.
+fn alloc_node(arena: share List<u64>, is_leaf: bool) -> u32 {
+    let id := (arena.len() - 1) / NODE_WORDS;
+    loop i in 0..NODE_WORDS {
+        arena.push(0);
+    }
+    if is_leaf {
+        arena[base(id) + 1] = 1;
+    }
+    id
+}
+
+// Shifts entries right and places (key, value) at `pos` in a leaf.
+fn leaf_insert_at(arena: share List<u64>, node: u32, pos: u32, key: u64, value: u64) {
+    let n := key_count(arena.borrow(), node);
+    var j := n;
+    loop {
+        if j <= pos {
+            break;
+        }
+        let k := arena[key_slot(node, j - 1)];
+        let v := arena[val_slot(node, j - 1)];
+        arena[key_slot(node, j)] = k;
+        arena[val_slot(node, j)] = v;
+        j -= 1;
+    }
+    arena[key_slot(node, pos)] = key;
+    arena[val_slot(node, pos)] = value;
+    arena[base(node)] = (n + 1) as u64;
+}
+
+// Inserts separator `key` at key position `pos` of an internal node, and the
+// new right child at child position pos + 1.
+fn internal_insert_at(arena: share List<u64>, node: u32, pos: u32, key: u64, right: u32) {
+    let n := key_count(arena.borrow(), node);
+    var j := n;
+    loop {
+        if j <= pos {
+            break;
+        }
+        let k := arena[key_slot(node, j - 1)];
+        arena[key_slot(node, j)] = k;
+        j -= 1;
+    }
+    var c := n + 1;
+    loop {
+        if c <= pos + 1 {
+            break;
+        }
+        let v := arena[val_slot(node, c - 1)];
+        arena[val_slot(node, c)] = v;
+        c -= 1;
+    }
+    arena[key_slot(node, pos)] = key;
+    arena[val_slot(node, pos + 1)] = right as u64;
+    arena[base(node)] = (n + 1) as u64;
+}
+
+// Splits an overfull node (CAP + 1 keys) into two halves.
+fn split_node(arena: share List<u64>, node: u32) -> Split {
+    let n := key_count(arena.borrow(), node);
+    let mid := n / 2;
+    let leaf := node_is_leaf(arena.borrow(), node);
+    let right := alloc_node(arena.share(), leaf);
+    if leaf {
+        // The first key of the right leaf is copied up as the separator.
+        loop j in mid..n {
+            let k := arena[key_slot(node, j)];
+            let v := arena[val_slot(node, j)];
+            arena[key_slot(right, j - mid)] = k;
+            arena[val_slot(right, j - mid)] = v;
+        }
+        arena[base(right)] = (n - mid) as u64;
+        arena[base(node)] = mid as u64;
+        let sep := arena[key_slot(right, 0)];
+        return Split { happened: true, key: sep, right: right };
+    }
+    // The middle key of an internal node moves up and is kept in neither half.
+    let sep := arena[key_slot(node, mid)];
+    loop j in mid + 1..n {
+        let k := arena[key_slot(node, j)];
+        arena[key_slot(right, j - mid - 1)] = k;
+    }
+    loop c in mid + 1..n + 1 {
+        let v := arena[val_slot(node, c)];
+        arena[val_slot(right, c - mid - 1)] = v;
+    }
+    arena[base(right)] = (n - mid - 1) as u64;
+    arena[base(node)] = mid as u64;
+    Split { happened: true, key: sep, right: right }
+}
+
+// Walks from the root to the leaf for `key`, recording the node ids in `path`
+// and the child index taken at each internal level in `slots`. The leaf's own
+// insertion position is pushed last in `slots` as well.
+fn record_path(arena: borrow List<u64>, key: u64, path: share List<u32>, slots: share List<u32>) {
+    var node := root_id(arena);
+    loop {
+        path.push(node);
+        if node_is_leaf(arena, node) {
+            slots.push(lower_bound(arena, node, key));
+            break;
+        }
+        let j := upper_bound(arena, node, key);
+        slots.push(j);
+        node = child_at(arena, node, j);
+    }
+}
+
+// Inserts or updates `key`. Returns false, changing nothing, when the arena is
+// nearly full, so the caller can report a full tree.
+pub fn insert(arena: share List<u64>, key: u64, value: u64) -> bool {
+    if node_count(arena.borrow()) + MARGIN > MAX_NODES {
+        return false;
+    }
+    var path: List<u32> = [];
+    var slots: List<u32> = [];
+    record_path(arena.borrow(), key, path.share(), slots.share());
+    let top := path.len() - 1;
+    let leaf := path[top];
+    let pos := slots[top];
+    if pos < key_count(arena.borrow(), leaf) && arena[key_slot(leaf, pos)] == key {
+        arena[val_slot(leaf, pos)] = value;
+        return true;
+    }
+    leaf_insert_at(arena.share(), leaf, pos, key, value);
+
+    // Push splits up the recorded path. Level `level` holds path[level], which
+    // sits at child index slots[level - 1] of its parent.
+    var level := top;
+    var current := leaf;
+    loop {
+        if arena[base(current)] <= CAP as u64 {
+            break;
+        }
+        let up := split_node(arena.share(), current);
+        if level == 0 {
+            // The root itself split: grow the tree by one level.
+            let new_root := alloc_node(arena.share(), false);
+            arena[key_slot(new_root, 0)] = up.key;
+            arena[val_slot(new_root, 0)] = current as u64;
+            arena[val_slot(new_root, 1)] = up.right as u64;
+            arena[base(new_root)] = 1;
+            arena[0] = new_root as u64;
+            break;
+        }
+        level -= 1;
+        let parent := path[level];
+        let at := slots[level];
+        internal_insert_at(arena.share(), parent, at, up.key, up.right);
+        current = parent;
+    }
+    true
+}
+
+// Removes `key` from its leaf. Nodes are not merged (lazy deletion). Returns
+// false when the key is absent.
+pub fn delete(arena: share List<u64>, key: u64) -> bool {
+    let leaf := find_leaf(arena.borrow(), key);
+    let pos := lower_bound(arena.borrow(), leaf, key);
+    let n := key_count(arena.borrow(), leaf);
+    if pos >= n || arena[key_slot(leaf, pos)] != key {
+        return false;
+    }
+    loop j in pos..n - 1 {
+        let k := arena[key_slot(leaf, j + 1)];
+        let v := arena[val_slot(leaf, j + 1)];
+        arena[key_slot(leaf, j)] = k;
+        arena[val_slot(leaf, j)] = v;
+    }
+    arena[base(leaf)] = (n - 1) as u64;
+    true
+}
+
+test fn test_btree_split_and_search() {
+    var tree := new_tree();
+    assert(depth(tree.arena.borrow()) == 1);
+    loop i in 0..40 {
+        let key := ((i as u64) * 37) % 101;
+        assert(insert(tree.arena.share(), key, key * 10));
+    }
+    assert(depth(tree.arena.borrow()) >= 2);
+    assert(!node_is_leaf(tree.arena.borrow(), root_id(tree.arena.borrow())));
+    var found: u32 = 0;
+    loop i in 0..40 {
+        let key := ((i as u64) * 37) % 101;
+        if get_or(tree.arena.borrow(), key, 0) == key * 10 {
+            found += 1;
+        }
+    }
+    assert(found == 40);
+    assert(get_or(tree.arena.borrow(), 0, 999) == 0);
+    assert(!contains(tree.arena.borrow(), 1000));
+}
+
+test fn test_ascending_inserts_grow_depth() {
+    var tree := new_tree();
+    loop i in 0..200 {
+        assert(insert(tree.arena.share(), i as u64, i as u64 + 1));
+    }
+    assert(depth(tree.arena.borrow()) >= 3);
+    assert(get_or(tree.arena.borrow(), 0, 0) == 1);
+    assert(get_or(tree.arena.borrow(), 199, 0) == 200);
+    assert(!contains(tree.arena.borrow(), 200));
+}
+
+test fn test_update_and_delete() {
+    var tree := new_tree();
+    assert(insert(tree.arena.share(), 5, 50));
+    assert(insert(tree.arena.share(), 5, 55));
+    assert(get_or(tree.arena.borrow(), 5, 0) == 55);
+    assert(delete(tree.arena.share(), 5));
+    assert(!contains(tree.arena.borrow(), 5));
+    assert(!delete(tree.arena.share(), 5));
+}
+
+test fn test_arena_limit_refuses_inserts() {
+    var tree := new_tree();
+    var refused := false;
+    var inserted: u32 = 0;
+    loop i in 0..20000 {
+        if !insert(tree.arena.share(), i as u64, 1) {
+            refused = true;
+            break;
+        }
+        inserted += 1;
+    }
+    assert(refused);
+    assert(inserted > 1000);
+    assert(node_count(tree.arena.borrow()) <= MAX_NODES);
+    // The refused key was not written.
+    assert(!contains(tree.arena.borrow(), inserted as u64));
+}

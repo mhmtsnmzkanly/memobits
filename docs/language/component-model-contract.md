@@ -1,0 +1,245 @@
+# Component Model interface contract for S5-2b
+
+Status: bounded S5-2b slices shipped, updated 2026-12-06. Experimental
+application components support scalar/Unit results, primitive `T?` through
+thirty-two nested levels, and `T ! Error` / `T ?! Error` for bool, char,
+integer or float `T` with root or supported derived `Error`. Library
+Components support the bounded signatures listed below. This is not the
+complete Component Model contract. Recognized
+compiler-generated checked traps and stack exhaustion use
+the faulting core module's trap metadata and instruction; ambiguous or nested
+component traps retain the generic engine diagnostic. The
+[engine decision](decisions.md#execution-engines-and-the-component-model-2026-11-26-user-decision)
+selects WIT and the overall type mappings. The limits below describe shipped
+behavior; they do not define a stable external ABI.
+
+## Current boundary
+
+`mb build` emits a core module. Application `main` is a zero-argument export;
+library functions use manifest `[export]` aliases. A
+primitive application option or outcome, including one-to-thirty-two-level nested scalar options,
+uses a private entry adapter and metadata. Direct WIT `string`, lists, public
+records, enums and fixed arrays use canonical adapters within the limits below.
+Those adapters copy values across the boundary and clean owned values through
+canonical `post-return`. The private format is not a WIT
+or canonical ABI contract: a Component Model boundary needs its own validated
+adapter, rather than treating the private entry result as a canonical result.
+See [artifact output](../compiler/artifact-output.md) and [outcome implementation](../compiler/features/outcome-implementation.md).
+
+## WIT type mapping and boundaries
+
+The accepted directions apply to fully instantiated, externally representable
+values. The table records the current mapping target and shipped boundary.
+
+| Memobits source type | WIT target | Current bounded support |
+| --- | --- | --- |
+| `bool`, `char` | `bool`, `char` | Scalar values; reject invalid Unicode scalar values at a boundary. |
+| `u8`–`u64`, `i8`–`i64` | `u8`–`u64`, `s8`–`s64` | Preserve width and signedness, including narrow integer validation. |
+| `f32`, `f64` | `f32`, `f64` | Preserve the Component Model's floating-point semantics. Do not promise NaN payload identity without a separate contract. |
+| Unit function result | No WIT result | Supported for application and library results. Unit parameters and Unit stored as aggregate fields remain gated. Outcome Unit success maps to `result<_, error>`. |
+| `string` | `string` | Supported for direct application results and library parameters/results, and as the element of nested lists through depth sixteen. Wasmtime's canonical UTF-8 lowering validates host strings; adapters copy inputs into owned Memobits strings, release canonical input buffers after the call, and release returned allocations through `post-return`. A borrowed String parameter is also supported when it is the declared source of a library `(borrow string)?` result; the result view is copied to owned WIT storage before return. A public record result may contain exactly one such borrowed String Option field, including nested Option chains; fixed arrays may contain multiple borrowed Options. The adapter copies each present view into canonical owned storage and releases it in `post-return`. Nesting beyond sixteen list levels remains gated. |
+| `List<T>` | `list<T>` | Supported for primitive scalar `T` and `String` leaves through sixteen nested list levels. Inputs use recursive guest-owned copies and release canonical allocations after transfer; results use recursive canonical post-return cleanup. Nesting beyond sixteen levels and other owned element types remain gated. |
+| `T?` | `option<T>` | Application results with one through thirty-two nested scalar options map to the same depth of WIT `option`, preserving every `Some`/`None` state. Library exports support primitive options with owned scalar parameters, plus the borrowed String result shapes described for `string`. Untyped raw Wasm conventions remain gated. Internal tags and payloads are converted to the canonical ABI. |
+| `T ! E`, `T ?! E` | `result<T, E>`, `result<option<T>, E>` | Application results and explicitly exported library results support Unit or bool, char, integer or float `T` and root or derived `Error` records whose fields are public primitive scalars, `String`, recursive Lists with primitive or String leaves through sixteen levels, recursively nested public records, or fixed arrays with primitive/String leaves; Unit maps to `result<_, error>`. Derived error records preserve declared fields and full type identity. String leaves transfer their UTF-8 pointer/length to canonical WIT storage; primitive Lists transfer pointer/length and release their guest allocation; Recursive List fields are rebuilt as canonical descriptors and their nested String and List allocations are released recursively in `post-return`. Unsupported/private or other aggregate fields remain gated. Returned `Err` is not a trap. |
+| Tuple | `tuple<...>` | Preserve element order. Source tuple labels do not create WIT fields. |
+| Public nominal struct | Named WIT `record` | Shipped for non-empty, non-generic records with all fields public and primitive, `String`, List fields with primitive/String leaves through 16 levels, or nested public non-generic records. Nested WIT records preserve each nominal type. Flattened canonical fields are copied into inline guest record layouts; normalized field-name collisions, private nested types and unsupported shapes are rejected. Core inputs are copied into guest-owned storage and released after the call; canonical String/List inputs are released after transfer. Core results are copied to 8-byte-aligned canonical storage; nested String/List allocations and the result block are released by `post-return`. Other owned fields and structural anonymous records remain gated. |
+| Public nominal enum | WIT `enum` or `variant` | Shipped for non-generic enums whose cases are unit-only, carry at most one primitive payload each with a shared canonical flat type, carry String payloads, carry recursive primitive/String List payloads through sixteen list levels (List cases share one WIT List type), or carry one public record payload type with the record adapter's supported primitive, String, List and nested-record fields. Preserve case order and normalized names. Convert case indices and payloads between canonical flattening and compact guest tags/aligned payload storage. String, List and record inputs are copied to guest-owned storage and canonical buffers are released after transfer; String, List and record results use canonical indirect-result memory and release owned payloads and the result block in `post-return`. Other owned and multi-field payload cases remain gated. |
+| `array<T, N>` | Fixed-length nested `tuple<...>` | Direct parameters and results support non-empty arrays of primitive, String, supported List, primitive-payload, String-payload, supported List-payload or supported public record-payload enum, and public non-generic record elements with the record adapter's supported fields, including recursively nested arrays of these values. Emit a WIT tuple with exactly `N` elements at each level; never lower to variable-length `list<T>`. Canonical input/output follows the record adapter's flattening and indirect-result rules. String/List inputs are copied into guest-owned storage and canonical inputs are released after transfer; returned values are released by `post-return`. Unit elements and zero-length arrays remain gated. |
+| `Box<T>`, recursive types, functions/closures, `borrow`/`share` values | Unresolved | Gate at the boundary. WIT resources are not automatically equivalent to Memobits `Box` or lexical loans. |
+
+`T ?! E` is a result whose success is optional; `Ok(None)` and `Err` stay
+distinct. Generic declarations are not exported as polymorphic WIT functions:
+only a supported concrete instantiation can be considered, after an explicit
+export and naming rule exists. Unsupported type combinations must fail with a
+source-located diagnostic; do not emit a lossy interface or fall back to the
+private core ABI.
+
+## World and export proposal
+
+Start with an import-free application world whose single function corresponds
+to the configured application entry, with the external name `main`. It is a
+plain WIT function, not an implied `wasi:cli/run` world or a promise of WASI
+imports. A scalar example is:
+
+```wit
+package memobits:generated;
+
+world application {
+    export main: func() -> s32;
+}
+```
+
+The shipped application Component supports zero-argument entries with scalar,
+Unit, primitive `T?`, scalar options through thirty-two levels, and supported
+`T ! Error` / `T ?! Error` results. A component validator and independent WIT
+decoder check the actual export and type; `mb exec` invokes supported
+Components for comparison with core Wasm.
+`mb run` and `mb test` continue to use Wasmi; `mb exec` uses Wasmtime. A
+component without a supported `main`, with a wrong signature, or supplied to
+an unsupported command must produce a clear error before guest execution.
+
+For libraries, the manifest export table selects functions; public visibility
+alone does not add exports. Supported library signatures include owned scalar
+parameters and scalar or Unit results, primitive options and outcomes, direct
+String/List/record/enum/array shapes, and the borrowed String Option results
+described in the table above. The optional payload and outcome success payload
+must be bool, char, integer or float; outcomes support root `Error` and
+supported derived errors while preserving public fields and concrete identity.
+Deterministic WIT names and ordering apply. A host can call parameterized
+exports with up to 16 flattened canonical parameters; larger flat signatures
+are rejected. `mb exec` invokes supported zero-argument exports; parameterized
+library exports are called by an external Component host.
+Type exports and unsupported signatures remain gated. Application and library selection, export aliases, visibility,
+and failure atomicity must continue to follow the existing artifact contract.
+The flat-parameter boundary is tested at both edges: a 16-parameter library
+export builds, exposes ordered kebab-case WIT parameters, and can be called
+through the Component API; a 17-parameter export is rejected without replacing
+an existing output artifact.
+The world name and package above are illustrative: the component exposes an
+inspectable interface, but does not establish a stable package identity or
+versioning policy. These names do not establish a package-identity, versioning,
+registry, or stability policy. Do not derive a
+public package identity from an unchecked manifest string. Multiple artifacts
+or sidecars need an explicit output and atomicity contract before shipping.
+The initial output is one component file; its WIT world must be inspectable
+from the component. No standalone `.wit` sidecar is emitted in this slice.
+
+## Names and collisions
+
+The proposed deterministic normalization for generated WIT identifiers is:
+
+1. Accept ASCII letters, digits, `_` and `-`; reject other characters with a
+   diagnostic at the originating declaration. Do not transliterate Unicode.
+2. Split on underscores and hyphens, lowercase-to-uppercase transitions, and
+   before the final capital in an uppercase run followed by lowercase (so
+   `HTTPServer`, `http_server` and `http-server` all become `http-server`).
+   Lowercase ASCII letters and join non-empty words with one hyphen. Digits
+   remain within their word; because WIT kebab-case requires every hyphenated
+   segment to start with a letter, reject names such as `value_0` rather than
+   emitting `value-0` and relying on component validation to fail later.
+   Reject an empty result or a result whose first character is not a letter.
+3. Escape a WIT keyword with `%` in WIT source without changing its external
+   name. Validate the result against the pinned WIT parser and Component Model
+   name rules; reject anything those rules disallow.
+
+Reject collisions after normalization and WIT name equivalence, including
+collisions between distinct source identifiers and between exported types or
+functions; report both source declarations. Never silently append
+order-dependent suffixes or discard an export. Apply the same policy to fields,
+cases and parameters in their respective WIT namespaces. Manifest export
+aliases are normalized by the same algorithm. WIT package naming and long-term
+compatibility are separate from the loader's current opaque package value and
+remain S5-3 decisions.
+Tests cover the 16-parameter canonical flat limit and reject the 17-parameter
+case before output replacement. They also verify that aliases and parameters
+which normalize to a non-letter kebab-case segment are rejected before output,
+with source diagnostics and an existing artifact preserved.
+Normalized parameter collisions, the reserved outcome `types` export name,
+repeat-build byte stability, and a forged outcome marker that disagrees with
+the actual WIT result are also covered by rejection or determinism tests.
+
+## Canonical ABI and ownership
+
+The component's visible interface is WIT; the lowered core signatures, memory,
+string encoding, allocation and cleanup must follow the Component Model
+[Canonical ABI](https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md)
+for the chosen toolchain/profile. Internal Memobits layout is an implementation
+detail and must not be exposed as canonical layout without a proven adapter.
+
+For owned values crossing the boundary, specify and test which side owns each
+allocation at each transition. For lists and strings the implementation must
+provide the required memory and reallocation operations and arrange post-return
+cleanup where the selected canonical lift requires it. Prove no leaks, double
+frees, invalid UTF-8 acceptance, use-after-free or unbounded same-instance
+heap growth on successful calls and normal error returns. Define allocation
+failure and traps separately: a trap is not an `Err`, and a trapped instance
+must not be resumed under the current CLI lifecycle. Do not translate lexical
+`borrow` or `share` to component resource handles without a separate lifetime,
+identity, mutation and reentrancy contract.
+
+For application and library outcome boundaries, Unit, bool, char, integer or float
+successes and the built-in root `Error` or a supported derived error are accepted for both result forms.
+Library functions can also take owned scalar parameters. The optional form
+preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`. Unit success is represented as WIT `result<_, error>` and renders as `Ok(unit)`. The root error is exposed in the `types` interface as a named `error` record
+with one `code: u32` field. The WIT result is `result<T, error>` or
+`result<option<T>, error>` for supported primitive `T`. The adapter checks the private concrete identity before removing
+that internal word and presenting the error record; it rejects a mismatched
+identity. ABI metadata v12 carries bounded nested-option depth, unit- and primitive-payload-enum Error fields with case names and payload layouts, flattened
+primitive or String leaf paths, recursive List element types and depth, and
+offsets for supported nested Error records; it reads v2–v11. Each leaf's internal and
+canonical offsets. Derived errors are exported under their full declared type
+name in the `types` interface; fields retain their normalized names and WIT
+types. The adapter uses the canonical result layout and does not allocate.
+Repeated calls repopulate the private return cell before it is lifted. Errors
+with private or non-primitive fields remain gated; arbitrary errors are never
+reduced to a code or string.
+
+## Imports, acceptance and implementation sequence
+
+Direct `List<T>` parameters and results currently map to WIT `list<T>` when
+`T` is a primitive scalar or `String`, through sixteen nested list levels. The
+recursive adapter copies canonical inputs into owned Memobits List storage,
+including separate allocations for string bytes and nested list data, transfers
+that owner to the guest, and releases canonical input buffers at every nested
+level after the call. For returned lists, canonical `post-return` recursively
+releases owned String allocations and canonical list buffers at every nested
+level. Nesting beyond sixteen levels and other owned element types remain
+gated. This adapter uses the same guest allocation and release exports as the
+direct String adapter.
+
+Public nominal records map to WIT `record` when they have at least one field,
+are non-generic, and every field is public and has a supported primitive,
+String, List, or nested public record shape, within the limits in the table. The adapter preserves the nominal type identity,
+checks normalized field-name collisions, and copies
+flattened canonical fields into guest-owned core storage. It releases each
+parameter block after the guest call; multi-field results use canonical
+indirect-result storage and release the temporary guest result in the call or
+the canonical result block during `post-return`. String fields use the canonical
+UTF-8 allocator, List fields use canonical list allocation, and returned
+String/List allocations, including recursively nested lists and their String
+leaves, are released by `post-return`. Nested public, non-generic records use
+their own nominal WIT record types and flatten recursively for canonical
+parameters and results. Fixed arrays of supported values are also accepted; Unit fields and other
+unsupported owned values remain gated.
+
+Public nominal unit-only enums map to WIT `enum`. Primitive-payload enums in
+the supported boundary map to WIT `variant`. Canonical case indices and
+payloads convert to and from the guest enum's compact tag and aligned payload
+storage. The adapter releases parameter allocations after the call. Indirect
+canonical results use temporary guest storage released by `post-return` after
+the host consumes the value. Owned and multi-field payload cases remain gated.
+
+The CLI console capabilities are represented by WIT interface
+`memobits:console/console`: `write-i32: func(value: s32)`,
+`read-scalar: func() -> u32`, and `write-scalar: func(value: u32)`. Scalar I/O
+transports Unicode scalar values; input uses `0x110000` as an EOF sentinel and
+traps on invalid or truncated UTF-8. CR and LF are passed through unchanged.
+When reachable core code imports these functions, the component lowers the WIT
+functions into the core imports. The `cli` manifest profile must explicitly
+enable each typed capability at execution; missing, unknown or mismatched
+imports are rejected before guest execution. No other capability or WASI world
+is implied. Further host capabilities and profiles require separate contracts.
+
+1. Pin the WIT/Component Model tooling and supported profile; validate the
+   proposed application world with that version. Implement deterministic WIT
+   generation for scalar and Unit application entries and reject everything
+   outside that slice. Test malformed names, unsupported entries, old-artifact
+   preservation and deterministic output.
+2. Emit and independently validate a component, inspect its world and export
+   signature, and exercise the same fixture through source, core Wasm and
+   component execution. Test explicit missing exports, invalid components,
+   fuel, traps and feature-disabled builds. Test the exact accepted and rejected
+   flat-parameter limits and preserve an existing artifact on rejection. Do not
+   claim components work until `mb exec` actually executes them.
+3. Add each aggregate mapping only with the necessary canonical ABI adapter,
+   ownership, failure and cleanup tests. Check nested values and returned
+   outcomes independently. Keep unsupported references, recursion, fixed arrays
+   and Error cases gated until their own contracts are settled.
+4. Extend WIT host imports beyond the CLI console as separate S5-2c slices and
+   implement package linking as S5-3; neither is required for scalar components.
+
+The [WIT specification](https://github.com/WebAssembly/component-model/blob/main/design/mvp/WIT.md)
+defines worlds, functions, names and value types. WIT and the Component Model
+continue to evolve: pin a mutually compatible version in the implementation
+and do not assume later proposal features, such as fixed-length lists, are
+available in the selected baseline.

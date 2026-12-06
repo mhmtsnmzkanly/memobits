@@ -1,0 +1,110 @@
+// Interactive step-based Tetris over standard input and output.
+// Keys: a/d move the piece, r rotates, s steps it down, q quits, and end of
+// input (EOF) stops the session cleanly.
+use tetris;
+
+use self::tetris::{
+    TetrisGame,
+    BOARD_W,
+    BOARD_H,
+    new_game,
+    cell_is_filled,
+    move_piece_left,
+    move_piece_right,
+    rotate_piece,
+    soft_drop,
+    drop_piece,
+    is_game_over,
+};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+// read_scalar returns 0x110000 at end of input.
+const EOF: u32 = 0x11_0000;
+const NEWLINE: u32 = 10;
+
+// Writes ASCII text byte by byte; the messages in this program are ASCII.
+fn put_text(text: string) {
+    var offset: u32 = 0;
+    loop {
+        if offset == text.len() { break; }
+        match text.byte_at(offset) {
+            Some(byte) => write_scalar(byte as u32),
+            None => { return; }
+        }
+        offset += 1;
+    }
+}
+
+// Writes a decimal number with its digits as ASCII scalars.
+fn put_number(value: u32) {
+    if value >= 10 {
+        put_number(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+// Draws the board inside a '|' frame, with '#' for filled cells and '.' for
+// empty ones, followed by the score.
+fn render(game: borrow TetrisGame) {
+    loop y in 0..BOARD_H {
+        write_scalar(124);
+        loop x in 0..BOARD_W {
+            if cell_is_filled(game, x, y) {
+                write_scalar(35);
+            } else {
+                write_scalar(46);
+            }
+        }
+        write_scalar(124);
+        write_scalar(NEWLINE);
+    }
+    put_text("Score: ");
+    put_number(game.score);
+    write_scalar(NEWLINE);
+}
+
+// Returns the next scalar that is not a line break, or EOF. Each key is one
+// command, so `dds` piped on one line works the same as one key per line.
+fn read_command() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value != NEWLINE { return value; }
+    }
+}
+
+fn main() -> i32 {
+    var game := new_game();
+    put_text("Tetris: a/d move, r rotate, s step down, q quit.\n");
+    loop {
+        render(game.borrow());
+        if is_game_over(game.borrow()) { break; }
+        put_text("Action (a/d/s/r/q): ");
+        let command := read_command();
+        if command == EOF { break; }
+        if command == 113 { break; }
+        if command == 97 {
+            if !move_piece_left(game.share()) { put_text("Blocked.\n"); }
+        } else if command == 100 {
+            if !move_piece_right(game.share()) { put_text("Blocked.\n"); }
+        } else if command == 114 {
+            if !rotate_piece(game.share()) { put_text("Blocked.\n"); }
+        } else if command == 115 {
+            if !soft_drop(game.share()) {
+                drop_piece(game.share());
+            }
+        } else {
+            put_text("Use a, d, s, r or q.\n");
+        }
+    }
+    if is_game_over(game.borrow()) {
+        put_text("Game over.\n");
+    } else {
+        put_text("\nInput ended before the game finished.\n");
+    }
+    put_text("Final score: ");
+    put_number(game.score);
+    put_text("\n");
+    game.score as i32
+}

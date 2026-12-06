@@ -1,0 +1,222 @@
+// Interactive neuro-evolution arena over stdin and stdout.
+// Commands: step N, watch, inspect ID, reset, quit. End of input exits cleanly.
+use self::arena::{Arena, new_arena, tick_arena, best_fitness};
+
+extern fn read_scalar() -> u32;
+extern fn write_scalar(value: u32);
+
+const SEED: u32 = 42;
+const LINE_MAX: i32 = 64;
+const MAX_STEP: i32 = 1000;
+
+// Writes an ASCII string byte by byte; every message here is ASCII.
+fn write_text(text: string) {
+    loop i in 0..text.len() {
+        match text.byte_at(i) {
+            Some(byte) => write_scalar(byte as u32),
+            None => {}
+        }
+    }
+}
+
+// Writes a signed integer in decimal. write_i32 is avoided because it prints a host prefix.
+fn write_int(value: i32) {
+    var n := value;
+    if n < 0 {
+        write_scalar(0x2D);
+        n = -n;
+    }
+    if n == 0 {
+        write_scalar(0x30);
+        return;
+    }
+    var digits: array<u32, 12> = [0; 12];
+    var count: i32 = 0;
+    loop {
+        if n == 0 {
+            break;
+        }
+        digits[count] = (n % 10) as u32 + 0x30;
+        n = n / 10;
+        count += 1;
+    }
+    loop k in 0..count {
+        write_scalar(digits[count - 1 - k]);
+    }
+}
+
+// Reads one line of scalars into buf. Returns the scalar count, or -1 at end of input.
+fn read_line(buf: share array<u32, 64>) -> i32 {
+    var len: i32 = 0;
+    loop {
+        let value := read_scalar();
+        if value == 0x11_0000 {
+            if len == 0 {
+                return -1;
+            }
+            break;
+        }
+        if value == 0x0A {
+            break;
+        }
+        if len < LINE_MAX {
+            buf[len] = value;
+            len += 1;
+        }
+    }
+    len
+}
+
+fn skip_spaces(line: borrow array<u32, 64>, len: i32, start: i32) -> i32 {
+    var pos := start;
+    loop {
+        if pos >= len {
+            break;
+        }
+        if line[pos] != 0x20 {
+            break;
+        }
+        pos += 1;
+    }
+    pos
+}
+
+// Returns the index of the first space at or after start, or len when there is none.
+fn skip_word(line: borrow array<u32, 64>, len: i32, start: i32) -> i32 {
+    var pos := start;
+    loop {
+        if pos >= len {
+            break;
+        }
+        if line[pos] == 0x20 {
+            break;
+        }
+        pos += 1;
+    }
+    pos
+}
+
+// Parses an unsigned decimal argument after start. Returns -1 when no digit is present.
+fn parse_arg(line: borrow array<u32, 64>, len: i32, start: i32) -> i32 {
+    let first := skip_spaces(line, len, start);
+    var pos := first;
+    var value: i32 = 0;
+    loop {
+        if pos >= len || pos - first >= 6 {
+            break;
+        }
+        let c := line[pos];
+        if c < 0x30 || c > 0x39 {
+            break;
+        }
+        value = value * 10 + ((c - 0x30) as i32);
+        pos += 1;
+    }
+    if pos == first {
+        -1
+    } else {
+        value
+    }
+}
+
+// Grid symbols: 'F' for food, the agent index for an agent, '.' for empty.
+fn cell_symbol(arena: borrow Arena, x: i32, y: i32) -> u32 {
+    loop i in 0..6 {
+        if arena.agents[i].x == x && arena.agents[i].y == y {
+            return 0x30 + (i as u32);
+        }
+    }
+    if arena.food_x == x && arena.food_y == y {
+        0x46
+    } else {
+        0x2E
+    }
+}
+
+fn write_grid(arena: borrow Arena) {
+    loop y in 0..8 {
+        loop x in 0..8 {
+            write_scalar(cell_symbol(arena, x, y));
+        }
+        write_scalar(0x0A);
+    }
+}
+
+fn write_agent(arena: borrow Arena, id: i32) {
+    write_text("agent ");
+    write_int(id);
+    write_text(": x=");
+    write_int(arena.agents[id].x);
+    write_text(" y=");
+    write_int(arena.agents[id].y);
+    write_text(" fitness=");
+    write_int(arena.agents[id].fitness as i32);
+    write_text(" weights(x100):");
+    loop k in 0..12 {
+        write_text(" ");
+        write_int((arena.agents[id].w[k] * 100.0) as i32);
+    }
+    write_text("\n");
+}
+
+fn write_status(arena: borrow Arena) {
+    write_text("generation ");
+    write_int(arena.generation as i32);
+    write_text(", tick ");
+    write_int(arena.tick as i32);
+    write_text(", best fitness ");
+    write_int(best_fitness(arena) as i32);
+    write_text("\n");
+}
+
+fn main() -> i32 {
+    var arena: Arena = new_arena(SEED);
+    write_text("Neuro-evolution arena: 6 agents forage on an 8x8 grid.\n");
+    write_text("Commands: step N, watch, inspect ID, reset, quit\n");
+    loop {
+        write_text("arena> ");
+        var line: array<u32, 64> = [0; 64];
+        let len := read_line(line.share());
+        if len < 0 {
+            write_text("\nEOF\n");
+            break;
+        }
+        let pos := skip_spaces(line.borrow(), len, 0);
+        if pos < len {
+            // Commands are recognized by their first letter; the argument follows the word.
+            let cmd := line[pos];
+            let arg_at := skip_word(line.borrow(), len, pos);
+            if cmd == 0x71 {
+                write_text("Bye.\n");
+                break;
+            } else if cmd == 0x73 {
+                var ticks := parse_arg(line.borrow(), len, arg_at);
+                if ticks < 0 {
+                    ticks = 1;
+                }
+                if ticks > MAX_STEP {
+                    ticks = MAX_STEP;
+                }
+                loop _ in 0..ticks {
+                    tick_arena(arena.share());
+                }
+                write_status(arena.borrow());
+            } else if cmd == 0x77 {
+                write_grid(arena.borrow());
+            } else if cmd == 0x69 {
+                let id := parse_arg(line.borrow(), len, arg_at);
+                if id < 0 || id >= 6 {
+                    write_text("no such agent\n");
+                } else {
+                    write_agent(arena.borrow(), id);
+                }
+            } else if cmd == 0x72 {
+                arena = new_arena(SEED);
+                write_text("reset\n");
+            } else {
+                write_text("unknown command\n");
+            }
+        }
+    }
+    arena.generation as i32
+}

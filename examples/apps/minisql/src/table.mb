@@ -1,0 +1,111 @@
+// In-memory table storage and filtering for the mini SQL REPL.
+// Rows are kept in insertion order in a single List<Row>.
+
+use alloc;
+use alloc::List;
+
+// One record. Every column is an unsigned integer.
+pub type Row {
+    pub id: u32,
+    pub age: u32,
+    pub score: u32,
+}
+
+pub type Table {
+    pub rows: List<Row>,
+}
+
+// A WHERE condition: `column op value`.
+pub type Filter {
+    pub column: u32,
+    pub op: u32,
+    pub value: u32,
+}
+
+// Column codes used by Filter.column.
+pub const COL_ID: u32 = 0;
+pub const COL_AGE: u32 = 1;
+pub const COL_SCORE: u32 = 2;
+
+// Comparison codes used by Filter.op.
+pub const OP_EQ: u32 = 0;
+pub const OP_LT: u32 = 1;
+pub const OP_GT: u32 = 2;
+
+pub fn new_table() -> Table {
+    var rows: List<Row> = [];
+    Table { rows: rows }
+}
+
+pub fn row_count(table: borrow Table) -> u32 {
+    table.rows.len()
+}
+
+// Appends a row. Duplicate ids are allowed; the table has no primary key.
+pub fn insert_row(table: share Table, row: Row) {
+    table.rows.push(row);
+}
+
+// Returns the value of one column of a row.
+pub fn column_value(row: borrow Row, column: u32) -> u32 {
+    if column == COL_ID {
+        row.id
+    } else if column == COL_AGE {
+        row.age
+    } else {
+        row.score
+    }
+}
+
+// True when the row satisfies `column op value`.
+pub fn row_matches(row: borrow Row, filter: borrow Filter) -> bool {
+    let actual := column_value(row, filter.column);
+    if filter.op == OP_EQ {
+        actual == filter.value
+    } else if filter.op == OP_LT {
+        actual < filter.value
+    } else {
+        actual > filter.value
+    }
+}
+
+// Copies every row that satisfies the filter, in insertion order.
+pub fn select_where(table: borrow Table, filter: borrow Filter) -> List<Row> {
+    var out: List<Row> = [];
+    loop row in table.rows {
+        if row_matches(row, filter) {
+            out.push(Row { id: row.id, age: row.age, score: row.score });
+        }
+    }
+    out
+}
+
+// Copies every row in insertion order.
+pub fn select_all(table: borrow Table) -> List<Row> {
+    var out: List<Row> = [];
+    loop row in table.rows {
+        out.push(Row { id: row.id, age: row.age, score: row.score });
+    }
+    out
+}
+
+test fn test_select_filter() {
+    var table := new_table();
+    insert_row(table.share(), Row { id: 1, age: 30, score: 95 });
+    insert_row(table.share(), Row { id: 2, age: 18, score: 70 });
+    insert_row(table.share(), Row { id: 3, age: 45, score: 88 });
+    insert_row(table.share(), Row { id: 4, age: 21, score: 60 });
+    let filter := Filter { column: COL_AGE, op: OP_GT, value: 20 };
+    let picked := select_where(table.borrow(), filter.borrow());
+    assert(picked.len() == 3);
+    assert(picked[0].id == 1);
+    assert(picked[1].id == 3);
+    assert(picked[2].id == 4);
+}
+
+test fn test_insert_row() {
+    var table := new_table();
+    assert(row_count(table.borrow()) == 0);
+    insert_row(table.share(), Row { id: 7, age: 33, score: 50 });
+    assert(row_count(table.borrow()) == 1);
+}
