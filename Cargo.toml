@@ -22,3 +22,10 @@ overflow-checks = false
 opt-level = 3
 debug-assertions = false
 overflow-checks = false
+
+# Wasmi 2.0.0's f64 instance pointer can be miscompiled by LLVM FastISel
+# when an optimized Wasmi is used by an unoptimized embedder on Windows.
+# Match its optimization level for the crate that implements host callbacks.
+# https://github.com/wasmi-labs/wasmi/issues/2061
+[profile.dev.package.memobits-runtime]
+opt-level = 3

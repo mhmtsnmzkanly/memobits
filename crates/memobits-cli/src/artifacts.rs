@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Display,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -204,7 +204,11 @@ pub(super) fn write_build_artifact_set_atomically(
             file.write_all(&bytes)
                 .and_then(|()| file.sync_all())
                 .map_err(|error| CliError::file(manifest_path.display(), error))?;
-            File::open(&sidecar_temp)
+            // Directory fsync is supported on Unix. Windows cannot open a
+            // directory with File::open; individual staged files are synced
+            // above on every platform before the rollback-aware rename.
+            #[cfg(unix)]
+            fs::File::open(&sidecar_temp)
                 .and_then(|directory| directory.sync_all())
                 .map_err(|error| CliError::file(sidecar_temp.display(), error))?;
         }
