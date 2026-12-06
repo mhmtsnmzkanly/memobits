@@ -20,6 +20,15 @@ listed in the [Component contract](design/component-model-contract.md) and
 experimental interfaces, not stable cross-language ABIs. The next roadmap item
 is to select additional host capabilities only when a concrete application
 needs them; file access remains deferred.
+## Proposed architecture work sequence
+
+For the detailed agent-oriented modernization program, see
+[Compiler Architecture Modernization](architecture-modernization/README.md).
+It begins with CI stabilization and an architecture audit; the feature
+priorities below remain useful for the existing language roadmap, but optional
+new features should be sequenced after the applicable modernization gates.
+This proposal does not mark any existing work as completed.
+
 ## Priority and estimates
 
 **P1** delivers an end-to-end text workflow and a runnable example that exercises

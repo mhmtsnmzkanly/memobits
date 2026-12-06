@@ -112,6 +112,16 @@ validate an existing lock. `--locked` requires a current lock. Source inputs
 and binary artifacts are hashed, with each dependency edge retaining its
 selected exports and bundled/sidecar choice.
 
+## Proposed intermediate program: compiler architecture modernization
+
+See the [agent execution plan](architecture-modernization/README.md),
+[work packages](architecture-modernization/work-packages.md), and
+[progress ledger](architecture-modernization/progress.md). Stabilize main
+first, audit existing architecture, and incrementally improve shared semantic,
+ABI/runtime, optimization and library infrastructure before resuming optional
+feature expansion. This is a planning program, not completed implementation
+or a change to accepted language rules. The Stage 5 items below remain open.
+
 ## Next: Stage 5 (outside world)
 
 1. **S5-2c host capabilities** — choose additional capabilities from concrete
@@ -145,7 +155,7 @@ selected exports and bundled/sidecar choice.
 
 Each step had an explicit plan, was implemented with focused and capped-memory
 tests, verified against the previous build with
-[tools/equivalence.sh](tools/equivalence.sh) where behavior had to be
+[docs/tools/equivalence.sh](tools/equivalence.sh) where behavior had to be
 preserved, and committed only after a full green workspace run. The working
 log is [history/development-log.md](history/development-log.md) and the
 detailed per-step record is [history/launch-progress.md](history/launch-progress.md).
