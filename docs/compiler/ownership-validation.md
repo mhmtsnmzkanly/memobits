@@ -3,7 +3,7 @@
 This historical checkpoint records the initial scalar-move criteria before
 implicit primitive copying and borrow/share checking. The
 [roadmap](../roadmap.md) records current ownership status; binding rules are in
-[accepted decisions](decisions.md).
+[accepted decisions](../language/decisions.md).
 
 ## Repeated reads
 

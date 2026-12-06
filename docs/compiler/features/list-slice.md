@@ -3,9 +3,9 @@
 > **Staged implementation record.** The E1b summary at the start describes
 > generalized current behavior. The “original primitive slice” and subsequent
 > checkpoint sections are historical and retain limits that later work may
-> have removed. See the [roadmap](../roadmap.md) for current status.
+> have removed. See the [roadmap](../../roadmap.md) for current status.
 
-[Accepted collection and ownership decisions](decisions.md) define `List<T>`
+[Accepted collection and ownership decisions](../../language/decisions.md) define `List<T>`
 as a homogeneous dynamic collection and `array<T, N>` as fixed-length.
 A `let` owner cannot mutate its elements. Primitive elements can be read
 by value, `get` uses `Option` for absence, and later removal of an owned
@@ -50,7 +50,7 @@ arrays of Lists and List payloads of enums are supported (G1, F2).
   the body is BE005.
 - Entry/export ABI is unchanged: Lists are not entry results and cannot cross an
   exported signature.
-- Runnable guide: [`examples/guide/src/collections.mb`](../../examples/guide/src/collections.mb)
+- Runnable guide: [`examples/guide/src/collections.mb`](../../../examples/guide/src/collections.mb)
   (`list_element_types`, `list_of_strings`, `list_of_owner_structs`,
   `list_of_tuples_and_arrays`); stress and negatives in
   `crates/memobits-cli/tests/e1b_lists.rs`.
@@ -104,8 +104,8 @@ argument and its result lives in a temporary owner until the read finishes.
 Normal early exits during argument evaluation release it through lexical
 cleanup. This paragraph records the first source slice; later work added nested
 Lists, indexed List places, function-value transport, and bounded package and
-Component exports. See the [roadmap](../roadmap.md) for the current limits.
-[Runnable guide](../../examples/guide/src/collections.mb)
+Component exports. See the [roadmap](../../roadmap.md) for the current limits.
+[Runnable guide](../../../examples/guide/src/collections.mb)
 
 ## Source scope
 
@@ -189,7 +189,7 @@ ends when the loop exits. `continue` advances to the next element,
 result stays alive across iterations and is released on exhaustion, break,
 or return.
 
-[Runnable language guide](../../examples/guide/src/collections.mb)
+[Runnable language guide](../../../examples/guide/src/collections.mb)
 
 ## Private Wasm storage and cleanup
 
@@ -201,7 +201,7 @@ alignment, address arithmetic, and the existing Wasm32 limit of 65,535
 64 KiB pages before growing memory. Keep the private growth policy free
 to change.
 
-The [current heap](owned-heap-foundation.md) has a checked cursor,
+The [current heap](../owned-heap-foundation.md) has a checked cursor,
 four-byte-aligned whole blocks and a first-fit free list. Its current
 copy helper reads live byte ranges and publishes a String descriptor.
 Byte reservation and block release are shared by String and List.
@@ -209,7 +209,7 @@ List uses the byte capacity in the allocated block's header. Both
 consumers keep their allocation-failure and reuse tests. The four-byte alignment
 suffices for the proposed elements. Wider-aligned elements need a separate
 layout decision when they are introduced.
-[Current Wasm allocator](../../crates/memobits-wasm/src/string_heap.rs)
+[Current Wasm allocator](../../../crates/memobits-wasm/src/string_heap.rs)
 
 If existing capacity fits, store the element and then increase length.
 Otherwise reserve a block, copy only initialized elements, append the new

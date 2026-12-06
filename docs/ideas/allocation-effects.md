@@ -7,8 +7,8 @@ approved here.
 
 ## Existing contract
 
-The accepted [platform layers and memory model](../design/decisions.md) and
-ENG-03 in the [feature inventory](../design/feature-inventory.md) distinguish
+The accepted [platform layers and memory model](../language/decisions.md) and
+ENG-03 in the [feature inventory](../language/feature-inventory.md) distinguish
 core, alloc and platform. `[build] alloc = false` disables guest allocation
 support in the admitted core-only programs. Enabling alloc does not itself
 require an allocator in an artifact that never allocates. The current

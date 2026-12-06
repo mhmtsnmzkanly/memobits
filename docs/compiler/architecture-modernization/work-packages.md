@@ -40,7 +40,7 @@ Dependencies: none. Scope: CI regressions only.
 Dependency: WP-00. Enumerate every Rust crate, module, public entry point,
 compiler pass, IR instruction family, built-in type/template and built-in
 function/method/operator. Start from cargo metadata, crate Cargo.toml files,
-`docs/architecture.md`, and actual source. Record lines/bytes/functions,
+`docs/compiler/architecture.md`, and actual source. Record lines/bytes/functions,
 largest functions by responsibility (not simplistic line count), direct
 crate/module edges, external dependencies and cycles. Explain ownership of
 each stage and its output. Include CLI/LSP orchestration and both engines.

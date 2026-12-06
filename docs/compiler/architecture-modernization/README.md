@@ -17,15 +17,14 @@ of small files.
 
 Read before modifying code:
 
-- [Repository guidance](../../AGENTS.md).
+- [Repository guidance](../../../AGENTS.md).
 - [Current compiler architecture](../architecture.md).
-- [Accepted language decisions](../design/decisions.md) and [feature inventory](../design/feature-inventory.md).
-- [Roadmap](../roadmap.md) and [remaining work](../remaining-work.md).
-- [Typed IR](../design/typed-ir.md), [ownership validation](../design/ownership-validation.md),
-  [interface architecture](../design/interface-architecture.md), [Wasm backend](../design/wasm-backend.md).
-- [Component contract](../design/component-model-contract.md),
-  [package contract](../design/package-dependencies.md), [artifact output](../design/artifact-output.md).
-- [Previous CLI modernization](../cli-modernization.md), [development log](../history/development-log.md).
+- [Accepted language decisions](../../language/decisions.md) and [feature inventory](../../language/feature-inventory.md).
+- [Roadmap](../../roadmap.md) and [remaining work](../../roadmap.md).
+- [Typed IR](../typed-ir.md), [ownership validation](../ownership-validation.md),
+  [interface architecture](../../ideas/interface-architecture.md), [Wasm backend](../wasm-backend.md).
+- [Component contract](../../language/component-model-contract.md),
+  [package contract](../../language/package-dependencies.md), [artifact output](../artifact-output.md).
 - [Work packages](work-packages.md), [verification contract](verification.md),
   and [progress ledger](progress.md).
 

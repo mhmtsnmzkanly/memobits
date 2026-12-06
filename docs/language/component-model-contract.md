@@ -9,7 +9,7 @@ complete Component Model contract. Recognized
 compiler-generated checked traps and stack exhaustion use
 the faulting core module's trap metadata and instruction; ambiguous or nested
 component traps retain the generic engine diagnostic. The
-[engine decision](decisions.md#execution-engines-and-the-component-model-2026-11-26-user-decision-not-implemented-yet)
+[engine decision](decisions.md#execution-engines-and-the-component-model-2026-11-26-user-decision)
 selects WIT and the overall type mappings. The limits below describe shipped
 behavior; they do not define a stable external ABI.
 
@@ -24,7 +24,7 @@ Those adapters copy values across the boundary and clean owned values through
 canonical `post-return`. The private format is not a WIT
 or canonical ABI contract: a Component Model boundary needs its own validated
 adapter, rather than treating the private entry result as a canonical result.
-See [artifact output](artifact-output.md) and [outcome implementation](outcome-implementation.md).
+See [artifact output](../compiler/artifact-output.md) and [outcome implementation](../compiler/features/outcome-implementation.md).
 
 ## WIT type mapping and boundaries
 

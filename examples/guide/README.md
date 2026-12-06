@@ -1,13 +1,13 @@
 # Runnable language guide
 
 The guide walks through the executable language with small checked examples,
-split into topic modules under [`src/`](src/): `numbers`, `text`, `tuples`,
+split into topic modules under [`src/`](src): `numbers`, `text`, `tuples`,
 `aggregates`, `ownership`, `collections`, `enums_outcomes`, `generics`,
 `functions` and `operators`. Each topic documents its feature in comments and
 checks it with `test fn` items that use `assert`. [`src/main.mb`](src/main.mb) holds `main`, a
 small program that combines a few guide features and returns `Ok(42)`. The
 guide is the reference for current syntax, together with the accepted rules in
-[decisions](../../docs/design/decisions.md).
+[decisions](../../docs/language/decisions.md).
 
 From the repository root, run the source and build the standalone artifact in
 a temporary directory:
@@ -83,4 +83,4 @@ resolution, same-module and direct/grouped/module-only import go-to-definition,
 imported-symbol completion, visible function-local navigation/completion and
 full or ranged document synchronization. Rename, formatting, semantic tokens,
 and full cross-module lexical scope resolution remain open. See the
-[LSP contract](../../docs/design/lsp.md).
+[LSP contract](../../docs/language/lsp.md).

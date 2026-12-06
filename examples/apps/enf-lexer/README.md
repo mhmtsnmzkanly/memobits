@@ -6,7 +6,7 @@ returns owned outcomes with a nominal `LexError` that derives from `Error`.
 `main` lexes one input to its end and returns `Ok(0)`, or the lexer's error
 code. The tests check the scan table. Scope, limits and
 the UTF-8 boundary are described in the
-[ENF lexer slice design](../../../docs/design/enf-lexer-slice.md).
+[ENF lexer slice design](../../../docs/compiler/enf-lexer-slice.md).
 
 From the repository root, run the source and build the standalone artifact in
 a temporary directory:

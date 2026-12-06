@@ -3,7 +3,7 @@
 This document applies the accepted access rules to the primitive compiler path.
 The checkpoints record the primitive implementation as it landed. See the
 [roadmap](../roadmap.md) for current support and the accepted rules in
-[decisions](decisions.md).
+[decisions](../language/decisions.md).
 
 ## Frontend access information
 

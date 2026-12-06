@@ -3,13 +3,13 @@
 > **Checkpoint record, not a current feature checklist.** The A1–A4 sections
 > below preserve the staged implementation history, including gates that later
 > work may have opened. For current support and known limits, use the
-> [roadmap](../roadmap.md) and [accepted decisions](decisions.md).
+> [roadmap](../../roadmap.md) and [accepted decisions](../../language/decisions.md).
 
 The accepted design uses nominal structs, `type Name { field: Type, ... }`, with
 struct literals `Name { field: value }`, field reads `p.field`, and per-field
 visibility. Fields are module-private unless marked `pub`. The A1–A4 sections
 record the implementation sequence and checkpoint-specific gates; current
-support and open limits are summarized in the [roadmap](../roadmap.md).
+support and open limits are summarized in the [roadmap](../../roadmap.md).
 
 ## Package sequence
 
@@ -50,7 +50,7 @@ independently, and likewise distinct constant array indices.
   `Type::Struct(TypeId)`. Field types use the ordinary resolved type system;
   nested structs, fixed arrays, tuples, enums, and supported String-owner shapes
   are implemented, subject to the owner-transport limits below and in the
-  [roadmap](../roadmap.md).
+  [roadmap](../../roadmap.md).
 - **Construction.** `InstructionKind::StructNew { ty, fields }` takes one consumed
   operand per field in declaration order. Source evaluation order is kept by the
   earlier instructions that produce the operands, so initialisers run in source

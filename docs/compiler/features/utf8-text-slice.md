@@ -3,12 +3,12 @@
 > **Staged design record.** The first-slice and later-operation sections were
 > written across multiple implementation stages; their “later” and “gated”
 > statements may be historical. Current language support is summarized in the
-> [roadmap](../roadmap.md), with binding rules in [accepted decisions](decisions.md).
+> [roadmap](../../roadmap.md), with binding rules in [accepted decisions](../../language/decisions.md).
 
-[Accepted Memobits decisions](decisions.md) give string literals owned
+[Accepted Memobits decisions](../../language/decisions.md) give string literals owned
 `String` semantics, require UTF-8, and separate byte length from scalar
 iteration. This record combines shipped API details with proposals for future
-text views and iteration; the [roadmap](../roadmap.md) is the current status
+text views and iteration; the [roadmap](../../roadmap.md) is the current status
 summary.
 
 ## Ownership and validity
@@ -31,7 +31,7 @@ UTF-8, and require an API of their own.
 Every safe string and text view contains valid UTF-8 for Unicode scalar
 values. Literal construction establishes the invariant. Later construction
 from arbitrary bytes must validate before yielding text. Raw bytes can stay
-in byte buffers. The [guest validator](../../examples/apps/utf8-validator/README.md)
+in byte buffers. The [guest validator](../../../examples/apps/utf8-validator/README.md)
 already exercises that distinction.
 
 ## Executable literals and ownership
@@ -39,7 +39,7 @@ already exercises that distinction.
 Double-quoted literals carry UTF-8 text and support `\n`, `\r`, `\t`, `\\`,
 and `\"`. Physical LF and CR are rejected inside double quotes. A literal
 with `{name}` placeholders is an interpolation (see
-[the G4 decisions](decisions.md#shipped-g4-details-2026-11-24)). `{{` and
+[the G4 decisions](../implementation-details.md#shipped-g4-details-2026-11-24)). `{{` and
 `}}` are literal braces, and a literal without placeholders is static text.
 
 Backtick-delimited raw literals preserve UTF-8 text, physical line endings,
@@ -47,7 +47,7 @@ indentation, braces, double quotes, and backslashes. Two consecutive backticks
 inside the literal produce a single backtick. The first line break after the
 opening delimiter and whitespace before the closing delimiter are part of the
 value. A raw literal has no interpolation or backslash escapes. Both forms
-require a closing delimiter. The [runnable text guide](../../examples/guide/src/text.mb)
+require a closing delimiter. The [runnable text guide](../../../examples/guide/src/text.mb)
 demonstrates both forms.
 
 String literals retain their UTF-8 payload in typed IR. Ownership checks and
@@ -111,7 +111,7 @@ preserving byte-offset access. Empty, ASCII, multibyte and supplementary
 examples check both quantities. This is source-level traversal; a general
 String iterator API remains unimplemented.
 
-The [runnable guide](../../examples/guide/src/text.mb)
+The [runnable guide](../../../examples/guide/src/text.mb)
 checks empty, ASCII, and multibyte text from source and standalone Wasm.
 CLI tests cover owner reads during a read-only loan, last-use release,
 and rejected reads after a move or during a live exclusive loan.
@@ -185,7 +185,7 @@ storage when they first need to grow. Normal owner cleanup releases the
 final allocation, and allocation failure follows the existing guest heap
 trap behavior.
 
-The [CSV example](../../examples/apps/csv/README.md) borrows each source
+The [CSV example](../../../examples/apps/csv/README.md) borrows each source
 piece with `view` and appends it to an owned output string while decoding
 doubled quotes. The view avoids intermediate substring copies.
 
@@ -266,12 +266,12 @@ returns while preserving the data pointer into the original string. A library
 Component export may expose this exact result as WIT `option<string>`: its
 adapter copies the view into owned canonical result storage before returning,
 then releases that storage through `post-return`. See the
-[Component example](../../examples/topics/component/README.md) for the
+[Component example](../../../examples/topics/component/README.md) for the
 manifest and the boundary test. Binary package core Wasm calls preserve this
 shape, including nested Option chains, with versioned source and depth metadata
 and rehome the descriptor into the caller's original String before cleaning
 callee temporaries; see the
-[binary package example](../../examples/apps/binary-package/README.md).
+[binary package example](../../../examples/apps/binary-package/README.md).
 One borrowed Option can be nested through user-defined record fields and
 custom enum variant payloads in source and core Wasm. WIT Components support
 record fields and fixed arrays with multiple borrowed Options. Binary package
@@ -280,8 +280,8 @@ through Wasmi and Wasmtime. Component enum results can carry borrowed Option
 chains in variant payloads; binary package enum mappings and untyped raw Wasm
 borrowed-result conventions remain unsupported.
 
-[Runnable text guide](../../examples/guide/src/text.mb) ·
-[Core-only example](../../examples/topics/core-only/README.md)
+[Runnable text guide](../../../examples/guide/src/text.mb) ·
+[Core-only example](../../../examples/topics/core-only/README.md)
 
 ## Strict validation of fixed bytes
 
@@ -300,7 +300,7 @@ the logical prefix of a fixed byte array. The method sits alongside
 `validate_utf8` on the byte receiver. The `to` spelling reflects that it
 borrows the input and makes an owned copy. The length is an `i32` and the
 receiver supplies the bound. This matches
-the [guest validator](../../examples/apps/utf8-validator/README.md)
+the [guest validator](../../../examples/apps/utf8-validator/README.md)
 and keeps the caller's fixed buffer available on either outcome. Success
 copies exactly the validated prefix into private String storage. Padding
 is ignored, embedded NUL is preserved, and a zero-length prefix yields
@@ -335,7 +335,7 @@ later missing byte. Perform the complete validation before requesting heap
 storage. Allocation failure then follows the existing guest heap trap and
 instance-discard behavior. `Err(Utf8Error)` represents length or encoding
 failure. No descriptor is published on allocation failure.
-[Heap foundation](owned-heap-foundation.md)
+[Heap foundation](../owned-heap-foundation.md)
 
 ### Compiler prerequisite and implementation order
 
@@ -356,8 +356,8 @@ allocation field stays zero. Replacing the body with
 `let text := "é".concat("!"); Ok(text)` transfers a heap owner through
 the same internal ABI to the immediate consuming match. The application
 outcome ABI continues to require a primitive success payload.
-[Wasm member layout](../../crates/memobits-wasm/src/lib.rs) ·
-[Heap String IR validation](../../crates/memobits-ir/src/lib.rs)
+[Wasm member layout](../../../crates/memobits-wasm/src/lib.rs) ·
+[Heap String IR validation](../../../crates/memobits-ir/src/lib.rs)
 
 1. Implemented internal `string ! E` for static success descriptors,
    including construction, return, receipt and consuming match. A String

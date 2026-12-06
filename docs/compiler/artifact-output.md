@@ -17,19 +17,19 @@ return cells. Each export reuses its return cell on the next call; a host must
 copy or finish using a result before calling that same export again. Package ABI
 metadata v12 describes these private aggregate and borrowed-result forms; it is
 not a stable external ABI. See [package
-dependencies](package-dependencies.md).
+dependencies](../language/package-dependencies.md).
 
 Component output supports the scalar and aggregate shapes in the
-[Component contract](component-model-contract.md), with up to 16 flattened
+[Component contract](../language/component-model-contract.md), with up to 16 flattened
 canonical parameters; larger flat signatures are rejected. Boundary checks
 accept 16 parameters and reject 17 without replacing an existing artifact. A
 zero-argument application entry returning primitive options through 32 nested
 levels or supported `T ! E` / `T ?! E` forms uses the private
-[outcome entry adapter](outcome-implementation.md).
+[outcome entry adapter](features/outcome-implementation.md).
 
 The default output is an experimental core Wasm module. `mb build --component`
 can also produce application and library components with scalar
-parameters and scalar or Unit results, as well as application `T?`, scalar options nested through thirty-two levels, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms support root or derived Error records with public primitive/String fields, recursive Lists with primitive or String leaves through sixteen levels, nested public records, or fixed arrays of those values, with Unit success represented by `result<_, error>`; see the [component contract](component-model-contract.md) for
+parameters and scalar or Unit results, as well as application `T?`, scalar options nested through thirty-two levels, and `T ! Error` / `T ?! Error` with bool, char, integer or float `T`; result forms support root or derived Error records with public primitive/String fields, recursive Lists with primitive or String leaves through sixteen levels, nested public records, or fixed arrays of those values, with Unit success represented by `result<_, error>`; see the [component contract](../language/component-model-contract.md) for
 gates. Library option exports are limited to primitive payloads; outcomes accept
 Unit or primitive success payloads and root or supported derived Error records,
 and owned scalar parameters.

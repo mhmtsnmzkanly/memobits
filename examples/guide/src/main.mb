@@ -63,7 +63,7 @@ use text::byte_length;
 //   host. Source host linking is limited to the CLI profile's typed
 //   memobits:console.write_i32(i32) -> unit import; see the host-capability
 //   example. Type exports are unsupported.
-// - docs/design/proposed-language-guide.mb (a historical proposal) explores target syntax. String slicing,
+// - docs/ideas/proposed-language-guide.mb (a historical proposal) explores target syntax. String slicing,
 //   scalar iteration, lists, try, defaults and
 //   aggregate .copy() are gated. Generic function calls and interface evidence
 //   forwarding are limited to the examples above; generic nominal structs are

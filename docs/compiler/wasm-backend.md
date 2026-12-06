@@ -4,7 +4,7 @@
 > “until implemented” requirements whose features have since shipped, including
 > function values, closures, numeric operations, and heap ownership. The current
 > shipped set and remaining limits are in the [roadmap](../roadmap.md); binding
-> semantics are in [accepted decisions](decisions.md).
+> semantics are in [accepted decisions](../language/decisions.md).
 
 The first backend consumes validated typed IR after successful move checking.
 It must not infer types or resolve source names. Its output is an experimental
@@ -138,7 +138,7 @@ by an older compiler) keeps the generic `RunError::Trap` message.
 The target memory layout places 16 reserved bytes first, followed by the
 configured stack, static data, and the heap. Address zero is unused.
 `static_data_start(stack_size)` in `crates/memobits-wasm/src/lib.rs` marks the
-first address after the stack. The private [outcome entry adapter](outcome-implementation.md)
+first address after the stack. The private [outcome entry adapter](features/outcome-implementation.md)
 places its caller-owned return cell there. Reachable String literal data
 follows that cell, or starts just after the stack when the cell is absent.
 The checked static layout planner places these regions and rounds the
@@ -252,7 +252,7 @@ recursive type onto an intrusive worklist (one global head per kind, after the
 five fixed globals); `drain` pops and processes items in a loop, so the call
 depth is constant and no memory is needed beyond the structure. A box item
 links through its block header's free-list word, a list item through its
-descriptor's data word. See `docs/design/box.md`.
+descriptor's data word. See `docs/compiler/features/box.md`.
 
 A `Box` is a one-pointer cell (`box_cell.rs`, 4 bytes): the address of a block
 holding one value at `CONTENT_OFFSET` (8), or 0 when empty.

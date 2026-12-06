@@ -2,10 +2,10 @@
 
 > **Design and implementation record.** “Current starting point” and staged
 > progression notes capture the heap as it was introduced. Check the
-> [roadmap](../roadmap.md) and [accepted decisions](decisions.md) for the
+> [roadmap](../roadmap.md) and [accepted decisions](../language/decisions.md) for the
 > present implementation boundary.
 
-This proposal follows the [accepted memory layout and ownership decisions](decisions.md).
+This proposal follows the [accepted memory layout and ownership decisions](../language/decisions.md).
 Storage placement is private to the backend. Owned aggregate transfers move,
 borrows read, and shares grant exclusive mutable access. The heap follows
 static data and grows at the end of linear memory.
@@ -113,7 +113,7 @@ whole, and memory pages remain at their high-water mark. The existing
 lexical gate still verifies scope exits and prevents unsupported escapes.
 
 Primitive List push shares block reservation and release with String.
-The [List design](list-slice.md) records its private growth rules and the
+The [List design](features/list-slice.md) records its private growth rules and the
 remaining element-access and ownership work.
 
 ## Audit of scoped allocation

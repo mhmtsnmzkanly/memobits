@@ -48,7 +48,7 @@ marker that disagrees with the exported WIT result.
 The example's application entry returns `i32`; its library examples cover
 primitive options, root-Error outcomes, and a borrowed String Option result.
 The broader supported application and library forms are listed in the
-[Component Model contract](../../../docs/design/component-model-contract.md).
+[Component Model contract](../../../docs/language/component-model-contract.md).
 `mb run` and `mb test` continue to use core Wasm.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.

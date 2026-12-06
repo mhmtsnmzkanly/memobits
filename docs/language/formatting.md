@@ -194,7 +194,7 @@ reformatted.
 
 ## Known limits
 
-- `docs/design/proposed-language-guide.mb` is a historical proposal that does
+- `docs/ideas/proposed-language-guide.mb` is a historical proposal that does
   not parse; `mb fmt` reports its syntax errors and leaves it alone.
 - Dense block comments inside an expression can move a line across the
   100-column limit between the first and second formatting pass; the

@@ -1,5 +1,5 @@
 // HISTORICAL PROPOSAL: this file is not a current-language guide. Current
-// rules and limits are in docs/design/decisions.md and docs/roadmap.md; runnable
+// rules and limits are in docs/language/decisions.md and docs/roadmap.md; runnable
 // examples and executable checks are in examples/guide/.
 // Memobits language design guide
 // =============================

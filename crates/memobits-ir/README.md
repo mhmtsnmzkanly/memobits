@@ -27,8 +27,8 @@ General reference returns and references stored inside aggregate values remain
 gated. The compiler has a bounded borrowed String Option result form with
 explicit source provenance and specific record, array and enum placements;
 those are represented by dedicated IR metadata, not general reference-valued
-aggregate storage. See the [Component contract](../../docs/design/component-model-contract.md)
-and [package ABI](../../docs/design/package-dependencies.md).
+aggregate storage. See the [Component contract](../../docs/language/component-model-contract.md)
+and [package ABI](../../docs/language/package-dependencies.md).
 
 `Program::types` holds nominal user-defined types (`TypeDef`, identified by
 `TypeId` and a `CanonicalType` path); `Type::Struct(TypeId)` names one. A struct is

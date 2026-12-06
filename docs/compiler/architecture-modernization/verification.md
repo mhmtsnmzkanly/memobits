@@ -2,9 +2,9 @@
 
 Apply this contract to every implementation WP. The plan is not permission
 to change public behavior or skip existing checks. See the repository's
-[Full CI workflow](../../.github/workflows/full-ci.yml),
-[smoke script](../../.github/scripts/cli-smoke.sh), and
-[repository guidance](../../AGENTS.md).
+[Full CI workflow](../../../.github/workflows/full-ci.yml),
+[smoke script](../../../.github/scripts/cli-smoke.sh), and
+[repository guidance](../../../AGENTS.md).
 
 ## Local and CI checks
 
@@ -55,8 +55,8 @@ build the baseline in a separate worktree/target directory before changing
 code; use absolute paths for MBBIN and output directories.
 
 ```sh
-MBBIN=/absolute/path/to/baseline/mb bash docs/tools/equivalence.sh /tmp/mb-before
-MBBIN=/absolute/path/to/candidate/mb bash docs/tools/equivalence.sh /tmp/mb-after
+MBBIN=/absolute/path/to/baseline/mb bash docs/compiler/tools/equivalence.sh /tmp/mb-before
+MBBIN=/absolute/path/to/candidate/mb bash docs/compiler/tools/equivalence.sh /tmp/mb-after
 diff -r -x build.log /tmp/mb-before /tmp/mb-after
 ```
 

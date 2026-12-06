@@ -1,8 +1,8 @@
 # First bounded ENF lexer slice
 
-The [accepted decisions](decisions.md) call for a small ENF lexer/parser
+The [accepted decisions](../language/decisions.md) call for a small ENF lexer/parser
 consumer and leave protocol-specific numeric limits to libraries. The
-[illustrative guide](proposed-language-guide.mb) names an
+[illustrative guide](../ideas/proposed-language-guide.mb) names an
 `enf::Parser` import but gives no wire grammar. No ENF specification or
 wire fixtures were found in the repository. The rules below define a
 proposed test fixture for the language milestone. ENF token syntax, numeric

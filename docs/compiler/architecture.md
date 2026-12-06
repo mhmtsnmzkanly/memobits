@@ -58,8 +58,8 @@ search in the IR, and the Wasm backend emits the byte comparison.
 
 The walkthrough below reproduces the example and inspects its Wasm output.
 Use [Where to implement a feature](#where-to-implement-a-feature) to look up
-the affected source files. The [accepted decisions](design/decisions.md)
-define language rules, and the [roadmap](roadmap.md) records available slices.
+the affected source files. The [accepted decisions](../language/decisions.md)
+define language rules, and the [roadmap](../roadmap.md) records available slices.
 
 ## Compilation and execution at a glance
 
@@ -144,9 +144,9 @@ described below.
    type information, so inspecting resolution alone will only establish part
    of a method call's meaning.
 
-[Project loading](../crates/memobits-project/README.md) ·
-[Syntax](../crates/memobits-syntax/README.md) ·
-[Resolution](../crates/memobits-resolve/README.md)
+[Project loading](../../crates/memobits-project/README.md) ·
+[Syntax](../../crates/memobits-syntax/README.md) ·
+[Resolution](../../crates/memobits-resolve/README.md)
 
 ### Types, lowering, and validation
 
@@ -193,10 +193,10 @@ checks modules and tests across the project. For IR investigation, start in
 debugger, and use `Program::validate` to isolate representation errors. The
 documented CLI inspection commands report diagnostics and summaries.
 
-[Analysis](../crates/memobits-analysis/README.md) ·
-[Typed IR](design/typed-ir.md) ·
-[Ownership validation](design/ownership-validation.md) ·
-[Lowering source](../crates/memobits-analysis/src/lower.rs)
+[Analysis](../../crates/memobits-analysis/README.md) ·
+[Typed IR](typed-ir.md) ·
+[Ownership validation](ownership-validation.md) ·
+[Lowering source](../../crates/memobits-analysis/src/lower.rs)
 
 ### Wasm layout and emitted code
 
@@ -239,10 +239,10 @@ Memobits entry metadata and trap source locations. Core Wasm type validation
 and Memobits ABI validation check different invariants. A structurally valid
 Wasm module can still violate the entry or host contract.
 
-[Wasm backend](design/wasm-backend.md) ·
-[Guest heap](design/owned-heap-foundation.md) ·
-[Artifact output and ABI](design/artifact-output.md) ·
-[Backend entry points](../crates/memobits-wasm/src/lib.rs)
+[Wasm backend](wasm-backend.md) ·
+[Guest heap](owned-heap-foundation.md) ·
+[Artifact output and ABI](artifact-output.md) ·
+[Backend entry points](../../crates/memobits-wasm/src/lib.rs)
 
 ### Runtime engines and entry adapters
 
@@ -260,15 +260,15 @@ by the runtime decoder. An entry representation change belongs in the
 producer, metadata contract and consumers together. Verify successful and
 failing variants as well as malformed metadata.
 
-[Runtime](../crates/memobits-runtime/README.md) ·
-[CLI](../crates/memobits-cli/README.md) ·
-[Outcome entry adapter](design/outcome-implementation.md#application-entry-adapter)
+[Runtime](../../crates/memobits-runtime/README.md) ·
+[CLI](../../crates/memobits-cli/README.md) ·
+[Outcome entry adapter](features/outcome-implementation.md#application-entry-adapter)
 
 ## Guest memory, host capabilities, and Components
 
-The [host profile manifest design](design/host-profiles.md) is a historical
+The [host profile manifest design](../ideas/host-profiles.md) is a historical
 proposal for a future schema. The commands below use the implemented manifest,
-documented in the [project reference](../crates/memobits-project/README.md).
+documented in the [project reference](../../crates/memobits-project/README.md).
 
 These boundaries apply independently. A Core Wasm module can contain an
 allocator, require a host import, or do both. A Component adds a typed external
@@ -298,10 +298,10 @@ being compilable leaves its external representation as a separate design
 decision. WIT `string`, for example, requires a contract for validation,
 allocation, transfer and post-return cleanup.
 
-[Core-only example](../examples/topics/core-only/README.md) ·
-[Host capability example](../examples/topics/host-capability/README.md) ·
-[Component example](../examples/topics/component/README.md) ·
-[Component contract](design/component-model-contract.md)
+[Core-only example](../../examples/topics/core-only/README.md) ·
+[Host capability example](../../examples/topics/host-capability/README.md) ·
+[Component example](../../examples/topics/component/README.md) ·
+[Component contract](../language/component-model-contract.md)
 
 ## Where to implement a feature
 
@@ -311,15 +311,15 @@ where the feature is visible. Change the stages that own those decisions.
 
 | Change | Start here | Follow the change through |
 | --- | --- | --- |
-| New token, literal or grammar form | [memobits-syntax](../crates/memobits-syntax/src/lib.rs) | Update resolver traversal for new names, semantic checking and lowering for new behavior, and formatter handling for source forms. Verify parse failures and source spans. |
-| Imports, visibility, module activation | [memobits-resolve](../crates/memobits-resolve/src/lib.rs) | Check symbols across modules, direct imports, ambiguity, privacy and how analysis receives the resolved identities. Manifest changes start in [memobits-project](../crates/memobits-project/README.md). |
-| Built-in method or operator | [Type checking](../crates/memobits-analysis/src/types.rs) and [lowering](../crates/memobits-analysis/src/lower.rs) | Decide receiver access, result type and evaluation order. Reuse existing IR if it expresses those semantics. Add backend emission and ownership effects where the operation actually differs. |
-| New value representation or control-flow operation | [memobits-ir](../crates/memobits-ir/src/lib.rs) | Update validation, lowering, ownership effects, Wasm layout or instructions, and cleanup on joins and exits. |
-| Move, borrowing or aliasing rule | [memobits-ownership](../crates/memobits-ownership/src/lib.rs) | Trace lowered places and read/consume effects first. Verify accepted and rejected programs across branches, loops, projections and live loans. Review backend cleanup if owner lifetime changes. |
-| Guest layout, arithmetic emission or allocation | [memobits-wasm](../crates/memobits-wasm/src/lib.rs) | Verify the Wasm representation, trap behavior, normal cleanup and repeated execution. Put allocator changes in the guest backend. |
-| External entry or export ABI | [Backend](../crates/memobits-wasm/src/lib.rs), [entry metadata](../crates/memobits-entry-abi/src/lib.rs) or [Component encoder](../crates/memobits-cli/src/component.rs) | Update the relevant runtime decoder or Component adapter. Verify existing artifacts where compatibility is required and rejected signatures at the boundary. |
-| Host capability | [Host profile and manifest](../crates/memobits-project/README.md) and [runtime](../crates/memobits-runtime/src/lib.rs) | Carry the exact signature through declaration, resolving and linking. Check missing authorization, mismatched imports and supported engines. Coordinate CLI edits where the affected paths meet. |
-| Command behavior or diagnostics | [CLI](../crates/memobits-cli/src/main.rs) or [memobits-diagnostics](../crates/memobits-diagnostics/src/lib.rs) | Keep semantic checks in their owning stage. Verify diagnostic locations, output and exit behavior through the normal command. |
+| New token, literal or grammar form | [memobits-syntax](../../crates/memobits-syntax/src/lib.rs) | Update resolver traversal for new names, semantic checking and lowering for new behavior, and formatter handling for source forms. Verify parse failures and source spans. |
+| Imports, visibility, module activation | [memobits-resolve](../../crates/memobits-resolve/src/lib.rs) | Check symbols across modules, direct imports, ambiguity, privacy and how analysis receives the resolved identities. Manifest changes start in [memobits-project](../../crates/memobits-project/README.md). |
+| Built-in method or operator | [Type checking](../../crates/memobits-analysis/src/types.rs) and [lowering](../../crates/memobits-analysis/src/lower.rs) | Decide receiver access, result type and evaluation order. Reuse existing IR if it expresses those semantics. Add backend emission and ownership effects where the operation actually differs. |
+| New value representation or control-flow operation | [memobits-ir](../../crates/memobits-ir/src/lib.rs) | Update validation, lowering, ownership effects, Wasm layout or instructions, and cleanup on joins and exits. |
+| Move, borrowing or aliasing rule | [memobits-ownership](../../crates/memobits-ownership/src/lib.rs) | Trace lowered places and read/consume effects first. Verify accepted and rejected programs across branches, loops, projections and live loans. Review backend cleanup if owner lifetime changes. |
+| Guest layout, arithmetic emission or allocation | [memobits-wasm](../../crates/memobits-wasm/src/lib.rs) | Verify the Wasm representation, trap behavior, normal cleanup and repeated execution. Put allocator changes in the guest backend. |
+| External entry or export ABI | [Backend](../../crates/memobits-wasm/src/lib.rs), [entry metadata](../../crates/memobits-entry-abi/src/lib.rs) or [Component encoder](../../crates/memobits-cli/src/component.rs) | Update the relevant runtime decoder or Component adapter. Verify existing artifacts where compatibility is required and rejected signatures at the boundary. |
+| Host capability | [Host profile and manifest](../../crates/memobits-project/README.md) and [runtime](../../crates/memobits-runtime/src/lib.rs) | Carry the exact signature through declaration, resolving and linking. Check missing authorization, mismatched imports and supported engines. Coordinate CLI edits where the affected paths meet. |
+| Command behavior or diagnostics | [CLI](../../crates/memobits-cli/src/main.rs) or [memobits-diagnostics](../../crates/memobits-diagnostics/src/lib.rs) | Keep semantic checks in their owning stage. Verify diagnostic locations, output and exit behavior through the normal command. |
 
 ### Example of scoping text search and splitting
 
@@ -337,8 +337,8 @@ and move contract. The CSV fixture can expose which design simplifies actual
 callers. WIT and runtime changes become relevant when the feature crosses an
 external interface or requests host services.
 
-[Current text priorities](remaining-work.md) ·
-[UTF-8 text design](design/utf8-text-slice.md)
+[Current text priorities](../roadmap.md) ·
+[UTF-8 text design](features/utf8-text-slice.md)
 
 ## Verification for a feature change
 
@@ -362,7 +362,7 @@ external interface or requests host services.
    for workspace verification. Use the equivalence tool when comparing
    preserved behavior against a baseline.
 
-[Repository guidance](../AGENTS.md) ·
-[Runnable guide and commands](../examples/guide/README.md) ·
-[Documented example tests](../crates/memobits-cli/tests/examples_documented.rs) ·
+[Repository guidance](../../AGENTS.md) ·
+[Runnable guide and commands](../../examples/guide/README.md) ·
+[Documented example tests](../../crates/memobits-cli/tests/examples_documented.rs) ·
 [Equivalence tool](tools/README.md)

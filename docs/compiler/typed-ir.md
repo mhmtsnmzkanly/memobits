@@ -6,7 +6,7 @@
 name resolution. Analysis produces this representation after successful name,
 type, and structural control-flow checking. Structural IR validation, source
 analysis, and ownership checking run as separate checks. See the
-[implementation plan](implementation-plan.md) for the executable subset.
+[implementation plan](../roadmap.md) for the executable subset.
 
 Type inference must remain in one analysis traversal. The checker should retain
 typed expressions and resolved local/function identities, then lower them to

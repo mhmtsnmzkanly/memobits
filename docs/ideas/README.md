@@ -24,11 +24,11 @@ automatically.
 
 ## Authority and status
 
-Read the [accepted decisions](../design/decisions.md),
-[feature inventory](../design/feature-inventory.md),
-[design-only language guide](../design/proposed-language-guide.mb),
-[roadmap](../roadmap.md), [remaining work](../remaining-work.md) and
-[current architecture](../architecture.md) first. These sources remain
+Read the [accepted decisions](../language/decisions.md),
+[feature inventory](../language/feature-inventory.md),
+[design-only language guide](proposed-language-guide.mb),
+[roadmap](../roadmap.md), [remaining work](../roadmap.md) and
+[current architecture](../compiler/architecture.md) first. These sources remain
 authoritative for accepted rules and current behavior. The separate
 [modernization proposal (PR #19)](https://github.com/mhmtsnmzkanly/memobits/pull/19)
 contains agent execution work packages. This notebook neither replaces that
