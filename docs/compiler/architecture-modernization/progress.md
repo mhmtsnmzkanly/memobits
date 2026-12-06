@@ -61,6 +61,46 @@ merge and main status. Each parent may have numbered child WPs.
 | 08b | Planned / consumer gated | 08a, 04c–04e |
 | 09 | Planned | mandatory WPs complete, deferrals documented |
 
+## WP-00a — Package test fixture isolation (2026-12-07)
+
+- Status: In progress; candidate awaiting CI and affected-platform repeats.
+- Baseline: `eff87dc7c73e7f46ed9961c83a3128ae699698b1`.
+  [Full CI 47710111263](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47710111263)
+  passed all three platform jobs, including default and light CLI checks.
+- Historical failure: macOS job
+  [146185432944](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47682147708/job/146185432944)
+  reported zero binary exports instead of one and a missing source file in
+  the two package dependency tests. The current helper constructs a path
+  using PID and wall-clock nanoseconds, then uses create_dir_all, which
+  succeeds for a pre-existing directory. Two fixtures can consequently
+  share a directory and either Drop can delete the other's files. This
+  collision mechanism is credible; the historical root cause is **not
+  confirmed** by the available logs. The later green CI does not prove
+  the intermittent failure is resolved.
+- Candidate: use a process-local atomic sequence plus exclusive create_dir
+  with retry on AlreadyExists in
+  `crates/memobits-analysis/tests/package_dependencies.rs`. Add a deterministic
+  test with a pre-existing path and sentinel, ensuring both newly reserved
+  directories are distinct and cleanup does not delete either another
+  live fixture or the occupied directory. Preserve both package identity
+  tests unchanged.
+- Analogous helpers inspected: CLI common Fixture already uses an atomic
+  sequence and exclusive creation; project discovery Fixture uses an atomic
+  sequence but create_dir_all (no same-process timestamp collision; stale
+  directory reuse is a separate hardening candidate). No unrelated changes.
+- Baseline evidence: the current macOS job used rustc 1.100.1 and both
+  package tests passed; guide smoke reported 187 passed in each CLI mode
+  and Ok(i32(42)) for source/core Wasm. Component execution in the default
+  mode also returned Ok(i32(42)). This is retrieved CI evidence, not a
+  local execution.
+- Pending: run the affected integration target repeatedly on macOS with
+  default parallelism and once with one test thread; validate candidate
+  Full CI and post-merge main; if failures recur, investigate package
+  resolution rather than attributing all failures to directory collision.
+  No candidate test execution or equivalence run is claimed here. FW-00
+  remains pending, including exact regression-corpus counts and the
+  final baseline SHA. No compiler production or language changes.
+
 ## Entry template for each package
 
 - Package / child:
