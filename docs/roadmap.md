@@ -87,8 +87,8 @@ under a one-page memory cap.
 Borrowed `String?` results with an explicit `from` source now pass through
 internal function values and `if`/`match` joins. Ownership analysis carries
 their source loans across those paths; guide and allocation-free examples cover
-the behavior. Library Component exports now map this exact borrowed result shape
-to owned WIT `option<string>` values: the adapter copies the view before return,
+the behavior. Library Component exports map borrowed result shapes, including
+nested chains, to owned WIT `option<string>` values: the adapter copies the view before return,
 validates UTF-8 boundaries in the core function, and cleans transferred inputs,
 temporary descriptors, and returned canonical strings through `post-return`.
 Binary package core Wasm calls now also support this result shape through
@@ -129,7 +129,7 @@ selected exports and bundled/sidecar choice.
   Nested Option chains preserve the source loan in source and core Wasm.
   Library Components copy borrowed views into owned WIT options, including
   nested chains, with canonical cleanup. Binary package core Wasm calls use
-  versioned source metadata and rehome the direct Option descriptor to the
+  versioned source metadata and rehome nested Option descriptors to the
   caller's original String. Borrowed results in user-defined aggregates and
   untyped raw Wasm conventions remain open.
 - Additional WIT host capabilities and broader Component Model support remain
