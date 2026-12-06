@@ -1914,14 +1914,14 @@ fn borrowed_string_option_paths(
     types: &[TypeDef],
     layout: &FrameLayout,
     ty: &Type,
-) -> Result<Vec<Vec<(u32, u32, u32)>>, String> {
+) -> Result<Vec<Vec<(u32, u32, u32, u32)>>, String> {
     fn visit(
         types: &[TypeDef],
         layout: &FrameLayout,
         ty: &Type,
         base: u32,
         active: &mut HashSet<u32>,
-    ) -> Result<Vec<Vec<(u32, u32, u32)>>, String> {
+    ) -> Result<Vec<Vec<(u32, u32, u32, u32)>>, String> {
         if let Type::Array { element, len } = ty {
             let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
             let mut paths = Vec::new();
@@ -1936,6 +1936,52 @@ fn borrowed_string_option_paths(
                 )?);
             }
             return Ok(paths);
+        }
+        if let Type::Enum(type_id) = ty {
+            if borrowed_string_option_depth_in(types, ty).is_none() {
+                if !active.insert(type_id.0) {
+                    return Err("borrowed result enum is recursive".into());
+                }
+                let definition = types
+                    .get(type_id.0 as usize)
+                    .ok_or("borrowed result enum type is out of range")?;
+                let TypeDefKind::Enum { variants } = &definition.kind else {
+                    return Err("borrowed result enum is not an enum".into());
+                };
+                let enum_layout = layout
+                    .structs
+                    .get(type_id.0 as usize)
+                    .and_then(|ty| ty.enum_layout.as_ref())
+                    .ok_or("borrowed result enum has no layout")?;
+                let mut paths = Vec::new();
+                for (variant_index, variant) in variants.iter().enumerate() {
+                    let variant_layout = enum_layout
+                        .variants
+                        .get(variant_index)
+                        .ok_or("borrowed result enum variant has no layout")?;
+                    for (field_index, field_ty) in variant.payload.iter().enumerate() {
+                        let mut field_paths = visit(
+                            types,
+                            layout,
+                            field_ty,
+                            base.checked_add(
+                                *variant_layout
+                                    .offsets
+                                    .get(field_index)
+                                    .ok_or("borrowed result enum field has no offset")?,
+                            )
+                            .ok_or(STRUCT_LAYOUT_OVERFLOW)?,
+                            &mut active.clone(),
+                        )?;
+                        for path in &mut field_paths {
+                            path.insert(0, (base, enum_layout.tag_size, variant_index as u32, 0));
+                        }
+                        paths.extend(field_paths);
+                    }
+                }
+                active.remove(&type_id.0);
+                return Ok(paths);
+            }
         }
         if let Type::Struct(type_id) = ty {
             if !active.insert(type_id.0) {
@@ -2015,7 +2061,7 @@ fn borrowed_string_option_paths(
         };
         active.remove(&type_id.0);
         for path in &mut paths {
-            path.insert(0, (base, enum_layout.tag_size, payload_offset));
+            path.insert(0, (base, enum_layout.tag_size, 0, payload_offset));
         }
         Ok(paths)
     }
@@ -8172,7 +8218,7 @@ fn compile_terminator(
                         for (ordinal, path) in paths.iter().enumerate() {
                             // Follow Some payloads to this borrowed String leaf.
                             // A None at any level has no descriptor to re-home.
-                            for (base, tag_size, _) in path {
+                            for (base, tag_size, expected_tag, _) in path {
                                 emit_operand(body, function, param_count, value, layout, frame)?;
                                 if *base != 0 {
                                     body.instruction(&WasmInstruction::I32Const(*base as i32));
@@ -8190,10 +8236,17 @@ fn compile_terminator(
                                     4 => body.instruction(&WasmInstruction::I32Load(memarg)),
                                     _ => return Err("invalid Option tag size".into()),
                                 };
-                                body.instruction(&WasmInstruction::I32Eqz);
+                                if *expected_tag == 0 {
+                                    body.instruction(&WasmInstruction::I32Eqz);
+                                } else {
+                                    body.instruction(&WasmInstruction::I32Const(
+                                        *expected_tag as i32,
+                                    ));
+                                    body.instruction(&WasmInstruction::I32Ne);
+                                }
                                 body.instruction(&WasmInstruction::If(BlockType::Empty));
                             }
-                            let (leaf_base, _, leaf_payload) =
+                            let (leaf_base, _, _, leaf_payload) =
                                 path.last().ok_or("borrowed result Option chain is empty")?;
                             let leaf_offset = leaf_base
                                 .checked_add(*leaf_payload)

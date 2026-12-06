@@ -124,6 +124,63 @@ fn borrowed_string_option_results_inside_records_keep_the_source_alive() {
 }
 
 #[test]
+fn borrowed_string_options_in_custom_enum_branches_keep_the_source_alive() {
+    let f = Fixture::new("memobits-cli-borrowed-result-enum");
+    f.write(
+        "project.toml",
+        "[package]\nname='borrowed-result-enum'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+        type ViewResult [ Snippet((borrow string)?), Missing ]
+        fn make(text: borrow string, mode: u32) -> ViewResult from text {
+            if mode == 0 {
+                ViewResult::Snippet(text.view(0, 2))
+            } else if mode == 1 {
+                ViewResult::Snippet(None)
+            } else {
+                ViewResult::Missing
+            }
+        }
+        fn main() -> i32 {
+            var text := "hello";
+            let result := make(text.borrow(), 0);
+            let answer := match result {
+                ViewResult::Snippet(Some(view)) => if view.starts_with("he") { 42 } else { 1 },
+                ViewResult::Snippet(None) => 2,
+                ViewResult::Missing => 3,
+            };
+            let none_result := make(text.borrow(), 1);
+            let none_answer := match none_result {
+                ViewResult::Snippet(Some(_)) => 4,
+                ViewResult::Snippet(None) => 10,
+                ViewResult::Missing => 5,
+            };
+            let other_result := make(text.borrow(), 2);
+            let other_answer := match other_result {
+                ViewResult::Snippet(Some(_)) => 6,
+                ViewResult::Snippet(None) => 7,
+                ViewResult::Missing => 20,
+            };
+            text.push_str("!");
+            answer + none_answer + other_answer - 30
+        }
+        "#,
+    );
+
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = f.run(&["build", "--output", "enum.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "enum.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
 fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     let f = Fixture::new("memobits-cli");
     f.write(

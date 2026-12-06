@@ -1124,7 +1124,7 @@ impl Program {
             return 1;
         }
         match ty {
-            Type::Struct(id) => {
+            Type::Struct(id) | Type::Enum(id) => {
                 if !active.insert(*id) {
                     return 0;
                 }
@@ -1133,7 +1133,10 @@ impl Program {
                         TypeDefKind::Struct { fields } => {
                             fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
                         }
-                        TypeDefKind::Enum { .. } => Vec::new(),
+                        TypeDefKind::Enum { variants } => variants
+                            .iter()
+                            .flat_map(|variant| variant.payload.iter())
+                            .collect::<Vec<_>>(),
                     };
                     payloads
                         .into_iter()

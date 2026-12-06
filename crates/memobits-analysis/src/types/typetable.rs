@@ -778,7 +778,7 @@ impl TypeTable {
             Ty::Array(element, len) => self
                 .borrowed_string_option_count_inner(element, active)
                 .saturating_mul(*len as usize),
-            Ty::Struct(id, _) => {
+            Ty::Struct(id, _) | Ty::Enum(id, _) => {
                 if !active.insert(*id) {
                     return 0;
                 }
@@ -791,13 +791,21 @@ impl TypeTable {
                         .map(|(_, _, info)| info.clone())
                 };
                 let count = info.map_or(0, |info| {
-                    let mut count = 0usize;
-                    for field in &info.fields {
-                        count = count.saturating_add(
-                            self.borrowed_string_option_count_inner(&field.ty, active),
-                        );
-                    }
-                    count
+                    let payloads = if info.is_enum {
+                        info.variants
+                            .iter()
+                            .flat_map(|variant| variant.payload.iter())
+                            .collect::<Vec<_>>()
+                    } else {
+                        info.fields
+                            .iter()
+                            .map(|field| &field.ty)
+                            .collect::<Vec<_>>()
+                    };
+                    payloads
+                        .into_iter()
+                        .map(|payload| self.borrowed_string_option_count_inner(payload, active))
+                        .fold(0usize, usize::saturating_add)
                 });
                 active.remove(id);
                 count
