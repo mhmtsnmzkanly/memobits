@@ -79,6 +79,15 @@ def classify(paths, manifests, has_dependencies=False):
             # Includes Rust, Cargo, workflows, test fixtures (.mb included),
             # unknown file kinds and executable files under docs/.
             compiler = True
+            if name in {
+                ".github/scripts/ci_scope.py",
+                ".github/scripts/example-ci.py",
+                ".github/scripts/test_ci_scope.py",
+            }:
+                # Exercise the selected-example runner on its own changes.
+                selected.update(root for root in manifests if root in {
+                    "examples/guide", "examples/games/snake"
+                })
     if all_examples or (selected and has_dependencies):
         selected = set(manifests)
     return compiler, sorted(selected), analysis, sorted(docs)
