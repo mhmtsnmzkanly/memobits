@@ -7,7 +7,7 @@ pub const BUNDLED_DEPENDENCY_SECTION: &str = "memobits.package.dependency";
 pub const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
 pub const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
 pub const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
-pub const FORMAT_VERSION: u16 = 9;
+pub const FORMAT_VERSION: u16 = 10;
 const OLDEST_FORMAT_VERSION: u16 = 1;
 const BUNDLE_FORMAT_VERSION: u16 = 1;
 
@@ -167,6 +167,19 @@ pub enum ValueType {
         source_parameter: u32,
         depth: u32,
     },
+    /// Borrowed String Option field inside a record. The function result
+    /// wrapper records the source parameter and path to this field.
+    BorrowedStringOptionField {
+        depth: u32,
+    },
+    /// Record result with one borrowed String Option leaf at `field_path`.
+    BorrowedStringOptionRecord {
+        source_parameter: u32,
+        depth: u32,
+        module: String,
+        name: String,
+        field_path: Vec<u32>,
+    },
     Bool,
     Char,
     I8,
@@ -212,7 +225,9 @@ fn split_record_path(path: &str) -> (&str, &str) {
 
 fn value_references_exist(ty: &ValueType, type_ids: &BTreeSet<(&str, &str)>) -> bool {
     match ty {
-        ValueType::Record { module, name } | ValueType::Enum { module, name } => {
+        ValueType::Record { module, name }
+        | ValueType::Enum { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
             type_ids.contains(&(module, name))
         }
         ValueType::List(element) => {
@@ -228,6 +243,58 @@ fn value_references_exist(ty: &ValueType, type_ids: &BTreeSet<(&str, &str)>) -> 
 
 fn module_path(value: &str) -> bool {
     value.is_empty() || definition_path(value)
+}
+
+fn contains_borrowed_option_field(
+    ty: &ValueType,
+    types: &[PackageType],
+    enums: &[PackageEnum],
+    active: &mut BTreeSet<(String, String)>,
+) -> bool {
+    match ty {
+        ValueType::BorrowedStringOptionField { .. }
+        | ValueType::BorrowedStringOptionRecord { .. } => true,
+        ValueType::List(element) | ValueType::Array { element, .. } => {
+            contains_borrowed_option_field(element, types, enums, active)
+        }
+        ValueType::Record { module, name } => {
+            let key = (module.clone(), name.clone());
+            if !active.insert(key.clone()) {
+                return false;
+            }
+            let found = types
+                .iter()
+                .find(|record| record.module == *module && record.name == *name)
+                .is_some_and(|record| {
+                    record.fields.iter().any(|field| {
+                        contains_borrowed_option_field(&field.ty, types, enums, active)
+                    })
+                });
+            active.remove(&key);
+            found
+        }
+        ValueType::Enum { module, name } => {
+            let key = (module.clone(), name.clone());
+            if !active.insert(key.clone()) {
+                return false;
+            }
+            let found = enums
+                .iter()
+                .find(|enumeration| enumeration.module == *module && enumeration.name == *name)
+                .is_some_and(|enumeration| {
+                    enumeration
+                        .variants
+                        .iter()
+                        .flat_map(|variant| &variant.fields)
+                        .any(|field| {
+                            contains_borrowed_option_field(&field.ty, types, enums, active)
+                        })
+                });
+            active.remove(&key);
+            found
+        }
+        _ => false,
+    }
 }
 
 fn storage_layout_for(
@@ -249,6 +316,13 @@ fn storage_layout_for(
                 .ok_or_else(|| Error::Invalid("borrowed option size overflow".into()))?,
             4,
         ),
+        ValueType::BorrowedStringOptionField { depth } => (
+            depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or_else(|| Error::Invalid("borrowed option field size overflow".into()))?,
+            4,
+        ),
         ValueType::Array { element, length } => {
             if *length == 0 {
                 return Err(Error::Invalid("package arrays cannot be empty".into()));
@@ -263,7 +337,8 @@ fn storage_layout_for(
                 element_align,
             )
         }
-        ValueType::Record { module, name } => {
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
             let key = (module.clone(), name.clone());
             if active.contains(&key) {
                 return Err(Error::Invalid(format!(
@@ -549,6 +624,27 @@ impl PackageInterface {
                 "nested borrowed String results require package interface version 9".into(),
             ));
         }
+        if self.format_version < 10
+            && (self.exports.iter().any(|export| {
+                export
+                    .signature
+                    .result
+                    .as_ref()
+                    .is_some_and(|ty| matches!(ty, ValueType::BorrowedStringOptionRecord { .. }))
+                    || export.signature.parameters.iter().any(|parameter| {
+                        matches!(parameter.ty, ValueType::BorrowedStringOptionField { .. })
+                    })
+            }) || self.types.iter().any(|record| {
+                record
+                    .fields
+                    .iter()
+                    .any(|field| matches!(field.ty, ValueType::BorrowedStringOptionField { .. }))
+            }))
+        {
+            return Err(Error::Invalid(
+                "borrowed String record results require package interface version 10".into(),
+            ));
+        }
         if self
             .package
             .version
@@ -670,6 +766,27 @@ impl PackageInterface {
                     "borrowed String options are supported only as function results".into(),
                 ));
             }
+            if export.signature.parameters.iter().any(|parameter| {
+                contains_borrowed_option_field(
+                    &parameter.ty,
+                    &self.types,
+                    &self.enums,
+                    &mut BTreeSet::new(),
+                )
+            }) || export.signature.result.as_ref().is_some_and(|ty| {
+                ty.borrowed_string_record().is_none()
+                    && contains_borrowed_option_field(
+                        ty,
+                        &self.types,
+                        &self.enums,
+                        &mut BTreeSet::new(),
+                    )
+            }) {
+                return Err(Error::Invalid(
+                    "borrowed String Option fields require an explicitly sourced record result"
+                        .into(),
+                ));
+            }
             if let Some((source_parameter, _depth)) = export
                 .signature
                 .result
@@ -697,8 +814,53 @@ impl PackageInterface {
                     )));
                 }
             }
+            if let Some((source_parameter, depth, module, name, path)) = export
+                .signature
+                .result
+                .as_ref()
+                .and_then(ValueType::borrowed_string_record)
+            {
+                let Some(source) = export.signature.parameters.get(source_parameter as usize)
+                else {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String record result of '{}' names a missing source parameter",
+                        export.alias
+                    )));
+                };
+                if source.ty != ValueType::String || source.access == ParameterAccess::Owned {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String record result of '{}' requires a borrowed or shared String source parameter",
+                        export.alias
+                    )));
+                }
+                let field = borrowed_record_field(&self.types, module, name, path)?;
+                if !matches!(field, ValueType::BorrowedStringOptionField { depth: field_depth } if *field_depth == depth)
+                {
+                    return Err(Error::Invalid(format!(
+                        "borrowed String record result of '{}' has an invalid field path or Option depth",
+                        export.alias
+                    )));
+                }
+            }
         }
         self.validate_types()?;
+        for export in &self.exports {
+            let Some((_, depth, module, name, field_path)) = export
+                .signature
+                .result
+                .as_ref()
+                .and_then(ValueType::borrowed_string_record)
+            else {
+                continue;
+            };
+            let fields = borrowed_record_option_paths(&self.types, module, name)?;
+            if fields.as_slice() != [(field_path.to_vec(), depth)] {
+                return Err(Error::Invalid(format!(
+                    "borrowed String record result of '{}' must identify its only borrowed Option field",
+                    export.alias
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -1079,7 +1241,10 @@ impl PackageInterface {
                     .signature
                     .result
                     .as_ref()
-                    .is_some_and(|ty| ty.borrowed_string_option().is_some())
+                    .is_some_and(|ty| {
+                        ty.borrowed_string_option().is_some()
+                            || ty.borrowed_string_record().is_some()
+                    })
                 {
                     expected_parameters.push(wasmparser::ValType::I32);
                 }
@@ -1330,12 +1495,27 @@ impl ValueType {
         }
     }
 
+    pub fn borrowed_string_record(&self) -> Option<(u32, u32, &str, &str, &[u32])> {
+        match self {
+            Self::BorrowedStringOptionRecord {
+                source_parameter,
+                depth,
+                module,
+                name,
+                field_path,
+            } => Some((*source_parameter, *depth, module, name, field_path)),
+            _ => None,
+        }
+    }
+
     pub fn contains_string(&self) -> bool {
         matches!(
             self,
             Self::String
                 | Self::BorrowedStringOption { .. }
                 | Self::BorrowedStringOptionChain { .. }
+                | Self::BorrowedStringOptionField { .. }
+                | Self::BorrowedStringOptionRecord { .. }
         ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_string())
     }
 
@@ -1351,8 +1531,10 @@ impl ValueType {
     }
 
     pub fn contains_record(&self) -> bool {
-        matches!(self, Self::Record { .. })
-            || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_record())
+        matches!(
+            self,
+            Self::Record { .. } | Self::BorrowedStringOptionRecord { .. }
+        ) || matches!(self, Self::List(element) | Self::Array { element, .. } if element.contains_record())
     }
 
     pub fn contains_enum(&self) -> bool {
@@ -1370,6 +1552,7 @@ impl ValueType {
                 | Self::Enum { .. }
                 | Self::BorrowedStringOption { .. }
                 | Self::BorrowedStringOptionChain { .. }
+                | Self::BorrowedStringOptionRecord { .. }
         )
     }
 
@@ -1398,6 +1581,22 @@ impl ValueType {
             Self::BorrowedStringOption { .. } => depth == 0,
             Self::BorrowedStringOptionChain { depth: chain, .. } => {
                 depth == 0 && (2..=32).contains(chain)
+            }
+            Self::BorrowedStringOptionField { depth: field_depth } => {
+                depth < 32 && *field_depth == 1
+            }
+            Self::BorrowedStringOptionRecord {
+                depth: result_depth,
+                module,
+                name,
+                field_path,
+                ..
+            } => {
+                depth == 0
+                    && *result_depth == 1
+                    && field_path.len() == 1
+                    && module_path(module)
+                    && identifier(name)
             }
             Self::List(element) => {
                 depth < 16
@@ -1645,7 +1844,7 @@ pub fn release_owned_value_with_aggregates<G: GuestMemory>(
             }
             guest.write(memory, pointer, &[0; 12])
         }
-        ValueType::Record { .. } => {
+        ValueType::Record { .. } | ValueType::BorrowedStringOptionRecord { .. } => {
             release_record(guest, memory, pointer, release, ty, types, enums)
         }
         ValueType::Enum { .. } => release_enum(guest, memory, pointer, release, ty, types, enums),
@@ -1780,6 +1979,42 @@ pub fn rehome_borrowed_string_option_chain<G: GuestMemory>(
             .copy_from_slice(&caller_view.to_le_bytes());
     }
     guest.write(caller_memory, caller_option, &option)
+}
+
+pub fn rehome_borrowed_string_record_option_chain<G: GuestMemory>(
+    guest: &mut G,
+    callee_memory: G::Memory,
+    callee_record: u32,
+    callee_view: u32,
+    callee_source: u32,
+    caller_memory: G::Memory,
+    caller_record: u32,
+    caller_view: u32,
+    caller_source: u32,
+    types: &[PackageType],
+    module: &str,
+    name: &str,
+    field_path: &[u32],
+    depth: u32,
+) -> Result<(), String> {
+    let (offset, _) = borrowed_record_field_location(types, module, name, field_path)
+        .map_err(|error| error.to_string())?;
+    rehome_borrowed_string_option_chain(
+        guest,
+        callee_memory,
+        callee_record
+            .checked_add(offset)
+            .ok_or("callee borrowed field address overflow")?,
+        callee_view,
+        callee_source,
+        caller_memory,
+        caller_record
+            .checked_add(offset)
+            .ok_or("caller borrowed field address overflow")?,
+        caller_view,
+        caller_source,
+        depth,
+    )
 }
 
 fn read_u32_at<G: GuestMemory>(
@@ -1947,7 +2182,7 @@ fn copy_value_inner<G: GuestMemory>(
             }
             Ok(())
         }
-        ValueType::Record { .. } => copy_record(
+        ValueType::Record { .. } | ValueType::BorrowedStringOptionRecord { .. } => copy_record(
             guest,
             source_memory,
             source,
@@ -2103,8 +2338,14 @@ fn element_stride(
         ValueType::BorrowedStringOption { .. } | ValueType::BorrowedStringOptionChain { .. } => {
             return Err("borrowed String options cannot be List elements".into());
         }
+        ValueType::BorrowedStringOptionField { .. } => {
+            return Err("borrowed String option fields cannot be List elements".into());
+        }
         ValueType::Array { .. } => value_storage_size(ty, types, enums)?,
-        ValueType::Record { module, name } => package_record(types, module, name)?.size,
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
+            package_record(types, module, name)?.size
+        }
         ValueType::Enum { module, name } => package_enum(enums, module, name)?.size,
         ValueType::Unit => return Err("List cannot contain Unit".into()),
     })
@@ -2119,6 +2360,110 @@ fn package_record<'a>(
         .iter()
         .find(|record| record.module == module && record.name == name)
         .ok_or_else(|| format!("package record layout '{module}::{name}' is missing"))
+}
+
+fn borrowed_record_field<'a>(
+    types: &'a [PackageType],
+    module: &str,
+    name: &str,
+    path: &[u32],
+) -> Result<&'a ValueType, Error> {
+    let mut record = package_record(types, module, name).map_err(Error::Invalid)?;
+    let mut field_type = None;
+    for (depth, index) in path.iter().enumerate() {
+        let field = record.fields.get(*index as usize).ok_or_else(|| {
+            Error::Invalid("borrowed String record field path is out of range".into())
+        })?;
+        field_type = Some(&field.ty);
+        if depth + 1 != path.len() {
+            let ValueType::Record { module, name } = &field.ty else {
+                return Err(Error::Invalid(
+                    "borrowed String record field path crosses a non-record field".into(),
+                ));
+            };
+            record = package_record(types, module, name).map_err(Error::Invalid)?;
+        }
+    }
+    field_type.ok_or_else(|| Error::Invalid("borrowed String record field path is empty".into()))
+}
+
+fn borrowed_record_field_location<'a>(
+    types: &'a [PackageType],
+    module: &str,
+    name: &str,
+    path: &[u32],
+) -> Result<(u32, &'a ValueType), Error> {
+    let mut record = package_record(types, module, name).map_err(Error::Invalid)?;
+    let mut offset = 0u32;
+    let mut field_type = None;
+    for (depth, index) in path.iter().enumerate() {
+        let field = record.fields.get(*index as usize).ok_or_else(|| {
+            Error::Invalid("borrowed String record field path is out of range".into())
+        })?;
+        offset = offset
+            .checked_add(field.offset)
+            .ok_or_else(|| Error::Invalid("borrowed String field offset overflow".into()))?;
+        field_type = Some(&field.ty);
+        if depth + 1 != path.len() {
+            let ValueType::Record { module, name } = &field.ty else {
+                return Err(Error::Invalid(
+                    "borrowed String record field path crosses a non-record field".into(),
+                ));
+            };
+            record = package_record(types, module, name).map_err(Error::Invalid)?;
+        }
+    }
+    Ok((
+        offset,
+        field_type
+            .ok_or_else(|| Error::Invalid("borrowed String record field path is empty".into()))?,
+    ))
+}
+
+fn borrowed_record_option_paths(
+    types: &[PackageType],
+    module: &str,
+    name: &str,
+) -> Result<Vec<(Vec<u32>, u32)>, Error> {
+    fn visit(
+        types: &[PackageType],
+        module: &str,
+        name: &str,
+        prefix: &mut Vec<u32>,
+        active: &mut BTreeSet<(String, String)>,
+        output: &mut Vec<(Vec<u32>, u32)>,
+    ) -> Result<(), Error> {
+        let key = (module.to_owned(), name.to_owned());
+        if !active.insert(key.clone()) {
+            return Err(Error::Invalid("borrowed record result is recursive".into()));
+        }
+        let record = package_record(types, module, name).map_err(Error::Invalid)?;
+        for (index, field) in record.fields.iter().enumerate() {
+            prefix.push(index as u32);
+            match &field.ty {
+                ValueType::BorrowedStringOptionField { depth } => {
+                    output.push((prefix.clone(), *depth));
+                }
+                ValueType::Record { module, name } => {
+                    visit(types, module, name, prefix, active, output)?;
+                }
+                _ => {}
+            }
+            prefix.pop();
+        }
+        active.remove(&key);
+        Ok(())
+    }
+    let mut output = Vec::new();
+    visit(
+        types,
+        module,
+        name,
+        &mut Vec::new(),
+        &mut BTreeSet::new(),
+        &mut output,
+    )?;
+    Ok(output)
 }
 
 fn package_enum<'a>(
@@ -2148,6 +2493,10 @@ pub fn value_storage_size(
             .checked_add(1)
             .and_then(|slots| slots.checked_mul(4))
             .ok_or("borrowed option size overflow")?,
+        ValueType::BorrowedStringOptionField { depth } => depth
+            .checked_add(1)
+            .and_then(|slots| slots.checked_mul(4))
+            .ok_or("borrowed option field size overflow")?,
         ValueType::Array { element, length } => {
             let (element_size, element_align) = value_storage_layout(element, types, enums)?;
             align_up(element_size, element_align)
@@ -2155,7 +2504,10 @@ pub fn value_storage_size(
                 .checked_mul(*length)
                 .ok_or("array byte length overflow")?
         }
-        ValueType::Record { module, name } => package_record(types, module, name)?.size,
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
+            package_record(types, module, name)?.size
+        }
         ValueType::Enum { module, name } => package_enum(enums, module, name)?.size,
         ValueType::Unit => return Err("Unit has no package storage size".into()),
     })
@@ -2180,6 +2532,13 @@ fn value_storage_layout(
                 .ok_or("borrowed option size overflow")?,
             4,
         ),
+        ValueType::BorrowedStringOptionField { depth } => (
+            depth
+                .checked_add(1)
+                .and_then(|slots| slots.checked_mul(4))
+                .ok_or("borrowed option field size overflow")?,
+            4,
+        ),
         ValueType::Array { .. } => {
             let size = value_storage_size(ty, types, enums)?;
             let (_, align) = value_storage_layout(
@@ -2192,7 +2551,8 @@ fn value_storage_layout(
             )?;
             (size, align)
         }
-        ValueType::Record { module, name } => {
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
             let record = package_record(types, module, name)?;
             (record.size, record.align)
         }
@@ -2217,8 +2577,10 @@ fn copy_record<G: GuestMemory>(
     enums: &[PackageEnum],
     allocations: &mut Vec<u32>,
 ) -> Result<(), String> {
-    let ValueType::Record { module, name } = ty else {
-        return Err("record copy requires a record type".into());
+    let (module, name) = match ty {
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => (module, name),
+        _ => return Err("record copy requires a record type".into()),
     };
     let record = package_record(types, module, name)?;
     validate_range(guest, source_memory, source, record.size)?;
@@ -2263,8 +2625,10 @@ fn release_record<G: GuestMemory>(
     types: &[PackageType],
     enums: &[PackageEnum],
 ) -> Result<(), String> {
-    let ValueType::Record { module, name } = ty else {
-        return Err("record cleanup requires a record type".into());
+    let (module, name) = match ty {
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => (module, name),
+        _ => return Err("record cleanup requires a record type".into()),
     };
     let record = package_record(types, module, name)?;
     validate_range(guest, memory, pointer, record.size)?;
@@ -2389,6 +2753,8 @@ fn wasm_type(ty: ValueType) -> wasmparser::ValType {
         | ValueType::Enum { .. }
         | ValueType::BorrowedStringOption { .. }
         | ValueType::BorrowedStringOptionChain { .. }
+        | ValueType::BorrowedStringOptionField { .. }
+        | ValueType::BorrowedStringOptionRecord { .. }
         | ValueType::Bool
         | ValueType::Char
         | ValueType::I8
@@ -2744,7 +3110,7 @@ mod tests {
             }],
         )
         .unwrap();
-        assert_eq!(interface.format_version, 9);
+        assert_eq!(interface.format_version, FORMAT_VERSION);
         assert_eq!(
             value_storage_size(
                 interface.exports[0].signature.result.as_ref().unwrap(),
@@ -2774,6 +3140,87 @@ mod tests {
             *depth = 33;
         }
         assert!(excessive.validate().is_err());
+    }
+
+    #[test]
+    fn borrowed_string_record_results_require_v10_and_validate_the_field_path() {
+        let interface = PackageInterface::new_with_types(
+            PackageIdentity {
+                name: "borrowed_text".into(),
+                version: None,
+            },
+            vec![PackageExport {
+                alias: "view".into(),
+                target: "api::view".into(),
+                signature: FunctionSignature {
+                    parameters: vec![Parameter {
+                        access: ParameterAccess::Borrow,
+                        ty: ValueType::String,
+                    }],
+                    result: Some(ValueType::BorrowedStringOptionRecord {
+                        source_parameter: 0,
+                        depth: 1,
+                        module: "api".into(),
+                        name: "Envelope".into(),
+                        field_path: vec![0],
+                    }),
+                },
+            }],
+            vec![PackageType {
+                module: "api".into(),
+                name: "Envelope".into(),
+                size: 12,
+                align: 4,
+                fields: vec![
+                    RecordField {
+                        name: "snippet".into(),
+                        public: true,
+                        offset: 0,
+                        ty: ValueType::BorrowedStringOptionField { depth: 1 },
+                    },
+                    RecordField {
+                        name: "length".into(),
+                        public: true,
+                        offset: 8,
+                        ty: ValueType::U32,
+                    },
+                ],
+            }],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(interface.format_version, 10);
+        assert_eq!(
+            PackageInterface::decode(&interface.encode().unwrap()).unwrap(),
+            interface
+        );
+        let mut old = interface.clone();
+        old.format_version = 9;
+        assert!(old
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("version 10"));
+
+        let mut invalid_path = interface.clone();
+        if let Some(ValueType::BorrowedStringOptionRecord { field_path, .. }) =
+            invalid_path.exports[0].signature.result.as_mut()
+        {
+            *field_path = vec![1];
+        }
+        assert!(invalid_path
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("field path or Option depth"));
+
+        let mut invalid_depth = interface;
+        if let Some(ValueType::BorrowedStringOptionRecord { depth, .. }) =
+            invalid_depth.exports[0].signature.result.as_mut()
+        {
+            *depth = 2;
+        }
+        assert!(invalid_depth.validate().is_err());
     }
 
     #[test]

@@ -86,6 +86,9 @@ pub(super) fn package_interface(
         if depth > 16 {
             return None;
         }
+        if let Some(depth) = borrowed_string_option_depth(program, ty) {
+            return Some(ValueType::BorrowedStringOptionField { depth });
+        }
         if *ty == Type::String {
             return Some(ValueType::String);
         }
@@ -178,20 +181,32 @@ pub(super) fn package_interface(
         let result = if function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit) {
             None
         } else if let Some(source_parameter) = function.signature.borrowed_result_source {
-            let Some(depth) = borrowed_string_option_depth(program, &function.signature.result)
-            else {
-                return Ok(None);
-            };
-            Some(if depth == 1 {
-                memobits_package_abi::ValueType::BorrowedStringOption {
-                    source_parameter: source_parameter as u32,
-                }
+            if let Some(depth) = borrowed_string_option_depth(program, &function.signature.result) {
+                Some(if depth == 1 {
+                    memobits_package_abi::ValueType::BorrowedStringOption {
+                        source_parameter: source_parameter as u32,
+                    }
+                } else {
+                    memobits_package_abi::ValueType::BorrowedStringOptionChain {
+                        source_parameter: source_parameter as u32,
+                        depth,
+                    }
+                })
+            } else if let Some((module, name, field_path, depth)) =
+                borrowed_string_record_path(program, &function.signature.result)
+            {
+                Some(
+                    memobits_package_abi::ValueType::BorrowedStringOptionRecord {
+                        source_parameter: source_parameter as u32,
+                        depth,
+                        module,
+                        name,
+                        field_path,
+                    },
+                )
             } else {
-                memobits_package_abi::ValueType::BorrowedStringOptionChain {
-                    source_parameter: source_parameter as u32,
-                    depth,
-                }
-            })
+                return Ok(None);
+            }
         } else {
             let Some(ty) = value_type(program, &function.signature.result, 0) else {
                 return Ok(None);
@@ -208,6 +223,10 @@ pub(super) fn package_interface(
     fn field_layout(program: &Program, ty: &Type, active: &mut Vec<u32>) -> Option<(u32, u32)> {
         use memobits_ir::Primitive;
         match ty {
+            Type::Enum(_) if borrowed_string_option_depth(program, ty).is_some() => {
+                let depth = borrowed_string_option_depth(program, ty)?;
+                Some((depth.checked_add(1)?.checked_mul(4)?, 4))
+            }
             Type::String | Type::List(_) => Some((12, 4)),
             Type::Array { element, len } if *len > 0 => {
                 let (element_size, element_align) = field_layout(program, element, active)?;
@@ -345,6 +364,9 @@ pub(super) fn package_interface(
         records: &mut Vec<PackageType>,
         enums: &mut Vec<PackageEnum>,
     ) -> bool {
+        if borrowed_string_option_depth(program, ty).is_some() {
+            return true;
+        }
         match ty {
             Type::List(element) => collect_aggregates(program, element, seen, records, enums),
             Type::Array { element, .. } => {
@@ -403,7 +425,9 @@ pub(super) fn package_interface(
                 return Ok(None);
             }
         }
-        if function.signature.borrowed_result_source.is_none()
+        let result_has_aggregate = function.signature.borrowed_result_source.is_none()
+            || matches!(function.signature.result.as_ref(), Type::Struct(_));
+        if result_has_aggregate
             && !collect_aggregates(
                 program,
                 &function.signature.result,
@@ -491,6 +515,62 @@ fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
         [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
         _ => None,
     }
+}
+
+fn borrowed_string_record_path(
+    program: &Program,
+    ty: &Type,
+) -> Option<(String, String, Vec<u32>, u32)> {
+    let Type::Struct(root_id) = ty else {
+        return None;
+    };
+    fn find(
+        program: &Program,
+        ty: &Type,
+        path: &mut Vec<u32>,
+        matches: &mut Vec<(Vec<u32>, u32)>,
+        active: &mut Vec<u32>,
+    ) -> Option<()> {
+        let Type::Struct(id) = ty else {
+            return Some(());
+        };
+        if active.contains(&id.0) {
+            return None;
+        }
+        let definition = program.types.get(id.0 as usize)?;
+        let TypeDefKind::Struct { fields } = &definition.kind else {
+            return None;
+        };
+        active.push(id.0);
+        for (index, field) in fields.iter().enumerate() {
+            if let Some(depth) = borrowed_string_option_depth(program, &field.ty) {
+                path.push(index as u32);
+                matches.push((path.clone(), depth));
+                path.pop();
+            } else if matches!(field.ty, Type::Struct(_)) {
+                path.push(index as u32);
+                find(program, &field.ty, path, matches, active)?;
+                path.pop();
+            }
+        }
+        active.pop();
+        Some(())
+    }
+    let definition = program.types.get(root_id.0 as usize)?;
+    let mut matches = Vec::new();
+    find(program, ty, &mut Vec::new(), &mut matches, &mut Vec::new())?;
+    let [(field_path, depth)] = matches.as_slice() else {
+        return None;
+    };
+    if field_path.len() != 1 || *depth != 1 {
+        return None;
+    }
+    Some((
+        definition.path.module.join("::"),
+        definition.path.name.clone(),
+        field_path.clone(),
+        *depth,
+    ))
 }
 
 /// Export-name prefix of a test in a test artifact; the rest is the qualified

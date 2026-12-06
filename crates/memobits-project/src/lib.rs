@@ -636,7 +636,13 @@ impl PackageGraph {
                     .map(|result| {
                         let source = result
                             .borrowed_string_option()
-                            .map(|(source_parameter, _)| format!(" from arg{source_parameter}"))
+                            .map(|(source_parameter, _)| source_parameter)
+                            .or_else(|| {
+                                result
+                                    .borrowed_string_record()
+                                    .map(|(source_parameter, _, _, _, _)| source_parameter)
+                            })
+                            .map(|source_parameter| format!(" from arg{source_parameter}"))
                             .unwrap_or_default();
                         format!(
                             " -> {}{source}",
@@ -762,7 +768,8 @@ fn package_abi_type_name(ty: &memobits_package_abi::ValueType, namespace: &str) 
                 package_abi_type_name(element, namespace)
             )
         }
-        ValueType::Record { module, name } => {
+        ValueType::Record { module, name }
+        | ValueType::BorrowedStringOptionRecord { module, name, .. } => {
             if module.is_empty() {
                 format!("{namespace}::{name}")
             } else {
@@ -784,6 +791,11 @@ fn package_abi_type_name(ty: &memobits_package_abi::ValueType, namespace: &str) 
                 ")?".repeat(*depth as usize - 1)
             )
         }
+        ValueType::BorrowedStringOptionField { depth } => format!(
+            "{}borrow string{}",
+            "(".repeat(*depth as usize),
+            ")?".repeat(*depth as usize)
+        ),
         ValueType::Bool => "bool".into(),
         ValueType::Char => "char".into(),
         ValueType::I8 => "i8".into(),
@@ -1682,6 +1694,8 @@ mod tests {
             | ValueType::Enum { .. }
             | ValueType::BorrowedStringOption { .. }
             | ValueType::BorrowedStringOptionChain { .. }
+            | ValueType::BorrowedStringOptionField { .. }
+            | ValueType::BorrowedStringOptionRecord { .. }
             | ValueType::Bool
             | ValueType::Char
             | ValueType::I8
@@ -1694,7 +1708,7 @@ mod tests {
             ValueType::F32 => ValType::F32,
             ValueType::F64 => ValType::F64,
         };
-        let parameters = export
+        let mut parameters = export
             .signature
             .parameters
             .iter()
@@ -1704,13 +1718,26 @@ mod tests {
                 | memobits_package_abi::ParameterAccess::Share => ValType::I32,
             })
             .collect::<Vec<_>>();
-        let results = export
-            .signature
-            .result
-            .clone()
-            .map(to_wasm)
-            .into_iter()
-            .collect::<Vec<_>>();
+        let result_type = export.signature.result.clone();
+        if result_type
+            .as_ref()
+            .is_some_and(ValueType::is_owned_aggregate)
+        {
+            parameters.push(ValType::I32);
+            if result_type.as_ref().is_some_and(|ty| {
+                ty.borrowed_string_option().is_some() || ty.borrowed_string_record().is_some()
+            }) {
+                parameters.push(ValType::I32);
+            }
+        }
+        let results = if result_type
+            .as_ref()
+            .is_some_and(ValueType::is_owned_aggregate)
+        {
+            Vec::new()
+        } else {
+            result_type.map(to_wasm).into_iter().collect::<Vec<_>>()
+        };
         let mut module = WasmModule::new();
         let mut types = TypeSection::new();
         types.ty().function(parameters.clone(), results.clone());

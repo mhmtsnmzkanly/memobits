@@ -1030,6 +1030,121 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
 }
 
 #[test]
+fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive() {
+    let f = Fixture::new("memobits-cli-borrowed-package-record-result");
+    f.write(
+        "codec/project.toml",
+        "[package]\nname='codec'\nversion='1'\n[export]\nview='api::view'\n",
+    );
+    f.write(
+        "codec/src/api.mb",
+        r#"
+        pub type Envelope { pub snippet: (borrow string)?, pub length: u32, pub code: u32, pub label: string }
+        pub fn view(text: borrow string, end: u32, include: bool) -> Envelope from text {
+            Envelope {
+                snippet: if include { text.view(0, end) } else { None },
+                length: text.len(),
+                code: text.len(),
+                label: "ok",
+            }
+        }
+        "#,
+    );
+    let package_build = f.run(&[
+        "build",
+        "--lib",
+        "--project",
+        "codec/project.toml",
+        "--output",
+        "codec.wasm",
+    ]);
+    assert!(package_build.status.success(), "{package_build:?}");
+    let package_wasm = fs::read(f.0.join("codec.wasm")).unwrap();
+    let interface = memobits_package_abi::PackageInterface::from_wasm(&package_wasm).unwrap();
+    interface.validate_wasm(&package_wasm).unwrap();
+    assert_eq!(interface.format_version, 10);
+    assert!(matches!(
+        interface.exports[0].signature.result.as_ref(),
+        Some(memobits_package_abi::ValueType::BorrowedStringOptionRecord {
+            source_parameter: 0,
+            depth: 1,
+            field_path,
+            ..
+        }) if field_path == &[0]
+    ));
+
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::view']\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+        use codec::view;
+        fn run() -> i32 {
+            let text := "hello, 世界";
+            let included := view(text.borrow(), 2, true);
+            let present := match included.snippet {
+                Some(value) => value.len() == 2 && value.starts_with("he"),
+                None => false,
+            };
+            let empty := view(text.borrow(), 0, true);
+            let empty_present := match empty.snippet {
+                Some(value) => value.len() == 0,
+                None => false,
+            };
+            let absent := view(text.borrow(), 99, true);
+            let absent_inner := match absent.snippet {
+                Some(_) => false,
+                None => true,
+            };
+            let absent_outer := view(text.borrow(), 2, false);
+            let absent_outer_ok := match absent_outer.snippet {
+                Some(_) => false,
+                None => true,
+            };
+            if present && empty_present && absent_inner && absent_outer_ok
+                && included.code == 13 && included.length == 13
+                && included.label.starts_with("ok") { 42 } else { 0 }
+        }
+        "#,
+    );
+    let source_run = f.run(&["run"]);
+    assert!(source_run.status.success(), "{source_run:?}");
+    assert_eq!(source_run.stdout, b"Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "bundled.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bundled_run = f.run(&["run", "bundled.wasm"]);
+    assert!(bundled_run.status.success(), "{bundled_run:?}");
+    assert_eq!(bundled_run.stdout, b"Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let bundled_exec = f.run(&["exec", "bundled.wasm"]);
+        assert!(bundled_exec.status.success(), "{bundled_exec:?}");
+        assert_eq!(bundled_exec.stdout, b"Result: i32(42)\n");
+    }
+
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::view']\nexternal=true\n",
+    );
+    let external_run = f.run(&["run"]);
+    assert!(external_run.status.success(), "{external_run:?}");
+    assert_eq!(external_run.stdout, b"Result: i32(42)\n");
+    let external_build = f.run(&["build", "--output", "external.wasm"]);
+    assert!(external_build.status.success(), "{external_build:?}");
+    let external_wasm_run = f.run(&["run", "external.wasm"]);
+    assert!(external_wasm_run.status.success(), "{external_wasm_run:?}");
+    assert_eq!(external_wasm_run.stdout, b"Result: i32(42)\n");
+    #[cfg(feature = "wasmtime")]
+    {
+        let external_exec = f.run(&["exec", "external.wasm"]);
+        assert!(external_exec.status.success(), "{external_exec:?}");
+        assert_eq!(external_exec.stdout, b"Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive() {
     let f = Fixture::new("memobits-cli-nested-borrowed-package-result");
     f.write(

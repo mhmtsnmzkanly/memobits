@@ -64,8 +64,13 @@ After the package call, the bridge reads each nested tag while the callee's
 copied source is still alive, computes the returned view's byte offset, and
 writes a caller-owned descriptor that points into the caller source. It then
 releases the callee's result and temporary source. The caller's existing loan
-analysis controls how long that view can be used. Borrowed results in
-user-defined aggregates and untyped raw Wasm conventions remain unsupported.
+analysis controls how long that view can be used. User-defined record results
+support exactly one borrowed Option field. Interface v10 records the result
+record identity, source parameter, Option depth and field-index path, including
+the containing record's direct field index. The bridge copies owned sibling fields, rehomes
+the borrowed view into caller source storage, then cleans the callee record and
+temporary source. Borrowed results in arrays, custom enum branches and untyped
+raw Wasm conventions remain unsupported.
 
 ### Owned aggregate ABI requirements
 
