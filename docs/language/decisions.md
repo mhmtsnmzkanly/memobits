@@ -87,6 +87,53 @@ loop if count != 4 {
 - **Status.** Accepted language direction; the parser, analysis, lowering and
   guide coverage are not implemented. See [LANG-09](feature-inventory.md).
 
+## Review of pending language ideas (2026-12-07)
+
+The owner reviewed the pending and idea-stage list against evidence from 23
+interactive stress-test programs. Accepted items are language or tooling
+direction only; none is implemented. Code samples below are proposals.
+
+**Accepted (inventory rows in parentheses):**
+
+- Payload-free enums are automatically `Copy` and `PartialEq` (LANG-10).
+- Associated functions without `self` in `extend` blocks, `Type::name(...)` (LANG-11).
+- A `string` literal can be passed to a `borrow string` parameter (LANG-12).
+- `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13).
+- Postfix `?` as sugar for `try ... else { return ... }` (LANG-14).
+- Module-level `const` arrays (LANG-15).
+- `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16).
+- `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08).
+- `write_str(string)` in the CLI host profile (TOOL-04).
+- Engine corrections for whole-struct `share`/`borrow` with List fields and
+  repeated `share` in loops (OWN-08).
+- Tooling: diagnostic hints, formatter fixed point, stdin-tested examples
+  (TOOL-05 to TOOL-07), and a one-page cheat sheet with a curated "known limits"
+  document (roadmap).
+
+```memobits
+// Proposed, not supported yet
+pub type TargetState [Unknown, Miss, Hit, Sunk]
+if hits[idx] == TargetState::Unknown { /* ... */ }      // LANG-10
+let v := Vec2::splat(0.5);                               // LANG-11
+say("hello");                                            // LANG-12, say(text: borrow string)
+let code := 'w' as u32;                                  // LANG-13
+let first := words.get(0)?;                              // LANG-14
+```
+
+**Kept as is:** `T ! E` keeps requiring an `Error`-derived `E` (OUT-02); the
+`i32` overflow trap and the `--project` requirement for artifacts with host
+imports stay, and their diagnostics should improve.
+
+**Not adopted** (recorded in [rejected alternatives](../ideas/rejected-alternatives.md)):
+grouped bindings (L04), multiple assignment (L05), `defer` (L10), refinement
+types (L11), the property/accessor system (L12), and `loop until` (L07).
+
+**Deferred** (stay in the [idea notebook](../ideas/README.md)): `after` blocks,
+function-result `defaults` implementation (LANG-06 stays accepted),
+named/default arguments, labelled loops, stepped and reversed ranges, `?.`,
+spread, comprehensions, borrow/share blocks, `@no_alloc` effects, tasks,
+`on_panic`, and Map/Set/Queue (after LANG-10).
+
 ## Project and build
 
 The [host profile manifest design](../ideas/host-profiles.md) is a historical future-schema

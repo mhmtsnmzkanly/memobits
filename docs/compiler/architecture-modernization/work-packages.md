@@ -7,6 +7,13 @@ A WP may be split into children; no child may change unrelated language
 behavior. Every implementation package adds or preserves targeted regression
 coverage and updates [progress](progress.md).
 
+Order of work: WP-00, then Phase F (FW-00 to FW-06), then the architecture
+phases. Phase F packages implement problems found by the stress-test programs
+and decisions recorded on 2026-12-07; they change language behavior only as the
+[accepted decisions](../../language/decisions.md) and the
+[feature inventory](../../language/feature-inventory.md) state. Phases 5 and 6
+are deferred behind gate DG-2 (see the [execution plan](README.md)).
+
 ## WP-00 — Stabilize main (mandatory, first)
 
 Dependencies: none. Scope: CI regressions only.
@@ -33,11 +40,159 @@ Dependencies: none. Scope: CI regressions only.
   ready PR and merged main Full CI pass across Linux/Windows/macOS. Record the
   cause, fix and run IDs. No new architecture work if main remains red.
 
+## Phase F — Findings and accepted language additions
+
+Common rules for every FW package:
+
+- One feature per child change. Add the guide check in the matching topic
+  module under `examples/guide/src/` as a `test fn` with one `assert` per fact
+  and update the expected test count, as [AGENTS.md](../../../AGENTS.md)
+  requires. Cover rejection cases with negative tests that assert the
+  diagnostic code and text.
+- Keep the existing behavior of every other feature. The regression corpus of
+  FW-00 must stay green after each child.
+- When the feature ships, update its inventory row (status, limits), the
+  decisions document and the roadmap in the same change.
+- Examples that documented a workaround may be simplified, but only if their
+  `## Expected output` is unchanged; this is optional and never a reason to
+  delay a package.
+- Evidence in the packages names the diagnostic code that stress-test programs
+  hit. The raw findings are kept outside the repository; the inventory row and
+  the package text are the durable record.
+
+### FW-00 — Regression corpus and baseline gate
+
+Dependency: WP-00. Fix the safety net that every later package relies on.
+Record the exact SHA, toolchain and counts of `cargo test --workspace`,
+`mb test --project examples/guide/project.toml` (187 tests at the time of
+writing), the `examples_documented` test over `topics`, `apps` and `games`, and
+the Full CI result. Confirm the corpus runs both from source and as standalone
+Wasm. No production change. Acceptance: one table of commands and results in
+the progress ledger; the corpus is named as the regression gate in the
+[verification contract](verification.md).
+
+### FW-01 — Diagnostics and reference documents (TOOL-05)
+
+Dependency: FW-00. Text-only compiler changes and documents. Evidence: stress
+tests repeatedly wrote parameter modes before the name (`share level: T`, SE002
+without a hint); LE900 says "String fields" for a struct that has none; TE017
+appears before the real root cause TE007; `x.is_none()` parses as a field access
+and reports TE024. Add hints and correct texts without changing which programs
+are accepted. Also write the one-page language cheat sheet and a curated
+"known limits" document under `docs/language/` (syntax that agents got wrong:
+parameter modes, `use alloc::List;`, enum declaration form, `T ! E` needing an
+`Error`-derived type; plus current engine limits), and link them from
+`docs/README.md`. Acceptance: negative tests pin the new texts; accepted
+programs are unchanged; link check passes.
+
+### FW-02 — Small language additions (LANG-13, LANG-15, LANG-16, COL-08 part)
+
+Dependency: FW-01. Independent children, in this order:
+
+1. LANG-16 `is_some`, `is_none`, `is_ok`, `is_err` (borrow self; no new rule).
+2. LANG-13 `char as u32`, `char::from_u32 -> char?`, numeric literal suffixes
+   (`1u64`, `0u32..6`; evidence: SE002 on suffixes, TE002 when a range inferred
+   `i32` was passed as `u32`).
+3. LANG-15 module-level `const` arrays (evidence: a mine table rejected as a
+   non-scalar const; level data rebuilt at run time in several games).
+4. COL-08 `List::remove(i)` and `List::insert(i, x)` (evidence: snake rebuilds
+   its body with pop and push each step). The `swap(i, j)` part belongs to FW-04.
+
+Acceptance per child: positive and negative guide tests, boundary and trap
+cases (out-of-range index, empty List, invalid scalar), ownership of removed
+elements for non-copyable element types, Wasm validation on both engines.
+
+### FW-03 — Constructors, enums and literals (LANG-11, LANG-10, LANG-12)
+
+Dependency: FW-02. Children in this order, because each unblocks the next:
+
+1. LANG-11 associated functions without `self` in `extend`, called as
+   `Type::name(...)` (evidence: constructors such as `splat` were moved out of
+   `extend` as free functions). Define resolution, visibility and the
+   interaction with interface methods and generic bounds.
+2. LANG-10 payload-free enums are automatically `Copy` and `PartialEq`
+   (evidence: TE017/TE022 on enum arrays and `==`; helper match functions in
+   five programs). Enums with payloads keep their rules. This is the
+   prerequisite for Map and Set (WP-07b).
+3. LANG-12 a `string` literal can be passed to a `borrow string` parameter
+   (evidence: TE017 pushed owned `string` parameters in five programs). Literals
+   only, not arbitrary temporaries.
+
+Acceptance: positive and negative tests per child, including the unchanged
+rejection of non-literal temporaries and of payload enums used by value after a
+move. Note for later: WP-02c, 02d and 03c reshape call and operator selection;
+the tests written here are the parity suite for that work.
+
+### FW-04 — Ownership analysis (OWN-08, swap with dynamic indices)
+
+Dependency: FW-00. Highest risk in Phase F; it may run in parallel with FW-01
+to FW-03 but must not be merged without ownership-focused review, and is not a
+task for a low-capability implementer.
+
+- **FW-04a — Ownership slice audit.** A read-only slice of WP-01a/01b: trace
+  the loan, liveness and place analysis that produces LE900 and BE005, list the
+  data structures and invariants, and reproduce each reported case as a
+  minimal failing test written first. Deliver `audit/ownership-slice.md`. No
+  production change. Reproduce at least: whole-struct `share`/`borrow` of a
+  struct with `List` fields (LE900), repeated `share` argument in a loop body
+  (BE005), and `swap(i, j)` on one List with two dynamic indices (BE005).
+- **FW-04b — Corrections (OWN-08, COL-08 swap).** Fix the analysis so the
+  reproduced valid programs are accepted and correct the LE900 text. `swap`
+  with equal indices is a defined no-op. Acceptance: the first-written tests
+  pass; negative tests prove that genuinely overlapping loans, use after move
+  and aliasing through two paths are still rejected with the same codes; IR
+  validation and the ownership checker remain independent gates; no BE/TE rule
+  is relaxed beyond the reproduced cases.
+
+### FW-05 — Control flow and propagation (LANG-09, LANG-14)
+
+Dependency: FW-03 (for the shared parser and typing surface; FW-04b if a
+change needs the loan analysis). Children in this order:
+
+1. LANG-09 `loop if <bool> { ... }`, as specified in the decisions: the
+   condition is evaluated before every iteration including the first, `break`
+   and `continue` as in `loop`, no value, may complete normally, `loop i in` and
+   the plain loop unchanged, no new reserved word.
+2. LANG-14 postfix `?` on `T ! E` and `T?` as sugar for `try ... else { return
+   ... }`; the function must return a compatible outcome type. No new cleanup
+   rules; `??` and `?.` stay deferred.
+
+Acceptance: guide tests for zero iterations, `break`/`continue`, nested loops,
+owner cleanup on early exit, loans in the condition; for `?`: success, failure
+propagation, wrong return type rejected, cleanup of owned locals on the early
+return, `T?` inside a `T ! E` function rejected.
+
+### FW-06 — Host and tooling (TOOL-04, TOOL-06, TOOL-07)
+
+Dependency: FW-05 (TOOL-06 may start earlier). Children:
+
+1. TOOL-04 `write_str(string)` in the CLI host profile. This is the first
+   capability chosen from concrete applications and counts as the first
+   consumer-selected item of WP-08a (S5-2c). Define the manifest import, UTF-8
+   handling, no guest allocation, runtime binding on both engines, an `extern
+   fn` example and documentation. Acceptance as in WP-08a.
+2. TOOL-06 `mb fmt` output is a fixed point of `mb fmt --check` (known gaps:
+   the comma after a `{}` match arm, single-line `use` lists). Acceptance:
+   idempotence tests over the whole example corpus.
+3. TOOL-07 stdin-driven example tests: a `## Sample session` block in a README
+   and a harness that feeds it. This changes `crates/memobits-cli/tests/`, so it
+   needs explicit owner approval before implementation. Acceptance: every
+   interactive game and app has a verified session; the existing source and
+   standalone Wasm comparison still passes.
+
+### DG-1 — Findings review gate
+
+Dependency: FW-00 to FW-06. Re-run the corpus, count which stress-test
+friction still stands, update the inventory, roadmap and this plan, and record
+for each Phase 2+ package whether the work done so far and the audit evidence
+justify it. Output: a short decision record in the progress ledger. Phase 1
+starts after this gate.
+
 ## Phase 1 — Architecture audit (documentation and measurement only)
 
 ### WP-01a — Inventory and dependency map
 
-Dependency: WP-00. Enumerate every Rust crate, module, public entry point,
+Dependencies: WP-00 and DG-1; the ownership slice of this package and WP-01b is done earlier as FW-04a and counts as that part of the audit. Enumerate every Rust crate, module, public entry point,
 compiler pass, IR instruction family, built-in type/template and built-in
 function/method/operator. Start from cargo metadata, crate Cargo.toml files,
 `docs/compiler/architecture.md`, and actual source. Record lines/bytes/functions,
@@ -249,6 +404,10 @@ no cross-memory pointer reuse.
 
 ## Phase 5 — Verified optimization engine
 
+Deferred behind decision gate DG-2. No stress-test program reported a
+performance problem. Start only if the WP-01c baseline shows a measured
+problem, and record that evidence in the ledger.
+
 ### WP-05a — Pass pipeline and effect model
 
 Dependencies: 04a–04e, 01c. Inventory optimizations already present in
@@ -302,6 +461,10 @@ resource contract and benchmarks; unsupported transformations remain off.
 
 ## Phase 6 — Real standard library
 
+Deferred behind decision gate DG-2. Start only if WP-01d records a measured
+need (duplication or dependency evidence) for a physical library. Moving code
+to source form without that evidence is not a goal.
+
 ### WP-06a — Physical library loader and trusted intrinsic contract
 
 Dependencies: 02c, 03b, 05c. Design embedded/versioned compiler-distributed
@@ -353,47 +516,52 @@ spoofing, default/alloc=false identical output for known core-only fixture
 where current contract requires; reproducible library loading, updated
 guide/docs, all gates green.
 
-## Phase 7 — Decision-gated language expansion
+## Phase 7 — Remaining language ideas (decision gated)
 
-### WP-07a — Accepted unshipped and ergonomics
+Items accepted on 2026-12-07 are implemented in Phase F, not here. This phase
+covers only what is still open or deferred. See the
+[idea notebook](../../ideas/README.md) and the decisions document.
 
-Dependencies: 06d, 05a. Reconcile feature inventory with current code.
-First consider accepted LANG-06 defaults expression with lazy fallback on
-normal valueless completion or bare return only. Separately propose named/
-default parameters, optional helpers, grouped declarations, loop guards/
-after/labels and reexports; none are approved merely by this document.
-Define syntax, evaluation order, ownership, error messages and negative
-cases before implementing. One feature per child, written approval for
-new semantics. Acceptance: decisions/guide updated, exact compatibility
-and evaluation/cleanup tests, Full CI.
+### WP-07a — Deferred ergonomics
+
+Dependencies: 06d if Phase 6 ran, otherwise DG-1. Candidates, each only after
+a use case and written approval: accepted LANG-06 `defaults` (lazy fallback on
+normal valueless completion or bare return only), named and default
+parameters, the one-time `after` block, labelled loops, stepped and reversed
+ranges, `?.`, spread and comprehensions, borrow and share blocks, module
+re-export. Not candidates (decided not adopted): grouped bindings, multiple
+assignment, `defer`, refinement types, the property system, `loop until`.
+One feature per child; define syntax, evaluation order, ownership, messages and
+negative cases first. Acceptance: decisions and guide updated, compatibility,
+evaluation and cleanup tests, Full CI.
 
 ### WP-07b — Collections and ownership
 
-Dependency: 07a (or explicit sequencing decision). Candidate Map, Set, Queue,
-borrowed get, mutable lookup, slices, remove/reserve/shrink, binary byte
-views and consuming iteration. Specify element lifetime, invalidation,
-overlap and deterministic behavior; prefer library implementation where
-possible. Nested partial moves need independent ownership proof and review.
-General reference returns/borrowed fields/named lifetimes are currently
-rejected beyond narrow explicit-source borrowed string exceptions; reopening
-requires owner approval, not automatic implementation. Acceptance: ownership
-negative tests, memory reuse, zero-copy where promised, no unsound escape.
+Dependency: LANG-10 (FW-03) and FW-04b. `List::remove`/`insert` are done in
+FW-02. Candidates: Map, Set and Queue as library code (needs key equality and
+hashing; LANG-10 is the prerequisite), borrowed get, mutable lookup, slices,
+reserve and shrink, binary byte views and consuming iteration. Specify element
+lifetime, invalidation, overlap and deterministic behavior. Nested partial
+moves need an independent ownership proof. General reference returns, borrowed
+fields and named lifetimes stay rejected beyond the narrow explicit-source
+borrowed string exceptions. Acceptance: ownership negative tests, memory reuse,
+zero-copy where promised, no unsound escape.
 
 ### WP-07c — Tooling follow-ups
 
-Dependency: 03d; defer implementation until 06d unless fixing correctness.
-Prioritize LSP URI/workspace and semantic consistency, then approved
-rename, formatting and semantic tokens; package distribution proposals
-(remote registry/ranges/signatures) require separate security/identity design.
-Acceptance: multi-root, unsaved docs, Unicode offsets, cancellation,
-platform paths, project package isolation; no changes to CLI contract without
-approval.
+Dependency: DG-1. Diagnostic hints, formatter stability and session tests are
+done in FW-01 and FW-06. Remaining: LSP URI and workspace consistency first,
+then approved rename, formatting and semantic tokens; package distribution
+(remote registry, ranges, signatures) needs a separate security and identity
+design. Acceptance: multi-root, unsaved documents, Unicode offsets,
+cancellation, platform paths, package isolation; no CLI contract change
+without approval.
 
 ## Phase 8 — Outside world
 
 ### WP-08a — Application-driven host capabilities
 
-Dependencies: 06d, 04e. Resume existing Stage 5 S5-2c. Select a concrete
+Dependencies: DG-1 (and 04e if the capability needs the shared ABI planning). The first capability, `write_str`, is chosen from the stress-test applications and delivered as FW-06. Resume existing Stage 5 S5-2c. Select a concrete
 consumer demonstrating need (file access, time or networking are candidates,
 not commitments). Define least-privilege host imports, manifest policy,
 error/EOF/encoding/limits and supported modes; never grant blanket filesystem

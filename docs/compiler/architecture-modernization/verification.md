@@ -6,6 +6,16 @@ to change public behavior or skip existing checks. See the repository's
 [smoke script](../../../.github/scripts/cli-smoke.sh), and
 [repository guidance](../../../AGENTS.md).
 
+## Regression corpus
+
+The stress-test programs are the regression gate for every package: the
+runnable guide (`mb test --project examples/guide/project.toml`) and every
+project under `examples/topics`, `examples/apps` and `examples/games`, run from
+source and as standalone Wasm by
+`cargo test -p memobits-cli --test examples_documented`. A package that changes
+an expected output must say why. Counts are recorded in FW-00 and compared in
+every ledger entry.
+
 ## Local and CI checks
 
 Run from the repository root, adapting only executable paths to the OS.

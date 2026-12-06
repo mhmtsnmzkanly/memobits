@@ -3,7 +3,8 @@
 Status: conversation candidate. The project-wide allocator switch already
 exists; this document records a possible additional, finer-grained guarantee.
 No public annotation, effect syntax, manifest key or new acceptance rule is
-approved here.
+approved here. Deferred on 2026-12-07: the project-wide `alloc = false` switch
+was sufficient in the stress-test programs.
 
 ## Existing contract
 

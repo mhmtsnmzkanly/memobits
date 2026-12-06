@@ -1,6 +1,11 @@
 # Compiler Architecture Modernization — agent execution plan
 
 Status: proposed implementation program, authorized for planning on 2026-12-06.
+Resequenced on 2026-12-07: stabilize `main`, then fix the problems found by
+the stress-test programs and the accepted language additions (Phase F), and only
+then start architecture work, limited to what measured evidence justifies.
+The plan is written for whoever implements it, a person or an agent; it does
+not assume autonomous execution.
 Planning baseline: main at `98e930665075914c446cf4a1e4117ab5c0e54710` (PR #18).
 No implementation work package is complete merely because this plan exists.
 This is the entry point for an autonomous coding agent. Execute one work
@@ -42,7 +47,7 @@ modernization gates by this proposed sequencing.
 1. Fetch the actual main head, PRs and CI; read progress.md and the relevant
    package's prerequisites. Verify the baseline against the live repository,
    not just this planning snapshot. Do not assume a later checkout matches it.
-2. Choose the first unblocked WP. Write a bounded design and acceptance plan
+2. Choose the first unblocked WP (the order is in section 4; do not start a Phase 2+ package while a Phase F gate is open). Write a bounded design and acceptance plan
    identifying files, invariants, affected features, and positive/negative
    tests. Research work packages produce evidence and design, not speculative
    production changes. Preserve existing user work and do not force-push.
@@ -177,18 +182,35 @@ Rust until a separate proof and benchmark support moving any of them.
 
 ## 4. Sequence and gates
 
+Principle: problems with evidence first, infrastructure second. The
+stress-test programs (23 interactive projects, 86 recorded findings, held
+outside the repository) and the 2026-12-07 decisions give concrete, testable
+work. The architecture packages below have no equally measured problem yet, so
+they follow the problem fixes and must justify themselves by audit evidence.
+A fix lands on the current structure, keeps its regression tests, and those
+tests carry over if a later package reshapes the code.
+
 | Phase | Packages | Completion gate |
 | --- | --- | --- |
 | 0 Stabilization | WP-00 | Green main Full CI and reproducible baseline |
-| 1 Architecture audit | WP-01a–01d | Reviewed maps, invariants, dependency direction and measurements |
-| 2 Compiler foundation | WP-02a–02d | Shared identities, intrinsic and operator contracts, parity |
+| F Findings and accepted additions | FW-00–FW-06 | Regression corpus green, each accepted item shipped with guide tests and updated inventory rows; gate DG-1 |
+| 1 Architecture audit | WP-01a–01d | Reviewed maps, invariants, dependency direction and measurements; starts after DG-1, except the ownership slice (FW-04a), which runs earlier |
+| 2 Compiler foundation | WP-02a–02d | Shared identities, intrinsic and operator contracts, parity; only the packages 01d ranks as justified |
 | 3 Frontend | WP-03a–03d | Bound names and typed facts consumed consistently |
 | 4 Backend and runtime | WP-04a–04e | Validated IR/layout, common ABI and runtime behavior |
-| 5 Optimization | WP-05a–05e | Optional verified passes and benchmark gates |
-| 6 Standard library | WP-06a–06d | Real core/alloc layers and measured migration |
-| 7 Language expansion | WP-07a–07c | Decision-gated feature slices |
+| 5 Optimization | WP-05a–05e | **Deferred behind decision gate DG-2**: starts only if the WP-01c baseline shows a measured problem |
+| 6 Standard library | WP-06a–06d | **Deferred behind decision gate DG-2**: starts only if WP-01d records a measured need |
+| 7 Remaining language ideas | WP-07a–07c | Decision-gated slices that Phase F did not cover |
 | 8 Outside world | WP-08a–08b | Application-driven host capability and interoperability |
 | 9 Final review | WP-09 | Green matrix, parity, benchmarks and updated documentation |
+
+**DG-1 (after Phase F):** re-count the remaining friction, update the feature
+inventory and roadmap, and record which Phase 2+ packages are still justified
+and which findings they would address. Phase 1 scope follows from that record.
+
+**DG-2 (before Phase 5 and 6):** an explicit owner decision backed by baseline
+measurements (WP-01c) or a duplication finding (WP-01b/01d). Without it these
+phases stay deferred and are listed as deferred in the final report.
 
 Do not treat every proposed optimization or API as mandatory to implement.
 Where prerequisites or evidence are insufficient, deliver an explicit design

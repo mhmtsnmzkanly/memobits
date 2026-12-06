@@ -13,8 +13,8 @@ then request a decision. Do not infer approval from its presence here.
 | IDEA-NOTE-Q05 | What syntax and evaluation order should named/default arguments use? How does it interact with ownership and function values? | [Language candidates](language-candidates.md), L01–L03 |
 | IDEA-NOTE-Q06 | Which loop exits trigger after/defer; what happens with nested labels, cleanup, return and trap? `loop until` was not adopted and the guarded loop is accepted as `loop if` (2026-12-07); `after`, labels and `defer` remain open. | L06–L10 |
 | IDEA-NOTE-Q07 | Do ranges become values? Define step/reverse semantics, endpoint overflow and immutable bounds. | L09 |
-| IDEA-NOTE-Q08 | Are refinements useful beyond validated nominal wrappers? When and how is a predicate checked? | L11 |
-| IDEA-NOTE-Q09 | Should property access be explicit method calls or syntax, and how are compound writes validated? | L12 |
+| IDEA-NOTE-Q08 | Are refinements useful beyond validated nominal wrappers? When and how is a predicate checked? **Closed 2026-12-07: L11 not adopted; use validated wrappers.** | L11 |
+| IDEA-NOTE-Q09 | Should property access be explicit method calls or syntax, and how are compound writes validated? **Closed 2026-12-07: L12 not adopted; use explicit methods.** | L12 |
 | IDEA-NOTE-Q10 | Does optional coalescing/propagation consume, copy or borrow; how are nested options and cleanup handled? | L14–L15 |
 | IDEA-NOTE-Q11 | Do spread/comprehensions produce fixed arrays or heap Lists? How are length, element effects and evaluation order proven? | L17–L18 |
 | IDEA-NOTE-Q12 | Are borrow/share blocks syntax sugar or a new lifetime rule? | L20 |

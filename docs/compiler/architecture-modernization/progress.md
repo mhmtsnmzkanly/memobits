@@ -1,6 +1,6 @@
 # Modernization progress ledger
 
-Planning date: 2026-12-06. Baseline source:
+Planning date: 2026-12-06; resequenced 2026-12-07 (findings-driven Phase F before architecture work). Baseline source:
 `98e930665075914c446cf4a1e4117ab5c0e54710`.
 This ledger starts as a plan, not implementation evidence. Update it in each
 WP and use it as the handoff for the next agent.
@@ -25,14 +25,23 @@ merge and main status. Each parent may have numbered child WPs.
 | WP | Status | Depends on |
 | --- | --- | --- |
 | 00 | Planned — first | — |
-| 01a | Planned | 00 |
+| FW-00 | Planned | 00 |
+| FW-01 | Planned | FW-00 |
+| FW-02 | Planned | FW-01 |
+| FW-03 | Planned | FW-02 |
+| FW-04a | Planned (read-only audit) | FW-00 |
+| FW-04b | Planned (high risk) | FW-04a |
+| FW-05 | Planned | FW-03 |
+| FW-06 | Planned (TOOL-07 needs owner approval) | FW-05 |
+| DG-1 | Gate | FW-00 to FW-06 |
+| 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
 | 01b | Planned | 01a |
 | 01c | Planned | 01a, 00 |
 | 01d | Planned | 01a–01c |
-| 02a | Planned | 01d |
-| 02b | Planned | 02a |
-| 02c | Planned | 02a–02b |
-| 02d | Planned | 02b–02c |
+| 02a | Planned, only if 01d justifies | 01d |
+| 02b | Planned, only if 01d justifies | 02a |
+| 02c | Planned, only if 01d justifies | 02a–02b |
+| 02d | Planned, only if 01d justifies | 02b–02c |
 | 03a | Planned | 02a, 01d |
 | 03b | Planned | 03a, 02a–02c |
 | 03c | Planned | 02b–02d, 03b |
@@ -42,19 +51,13 @@ merge and main status. Each parent may have numbered child WPs.
 | 04c | Planned | 04a–04b |
 | 04d | Planned | 04c |
 | 04e | Planned | 04c–04d |
-| 05a | Planned | 04a–04e, 01c |
-| 05b | Planned | 05a |
-| 05c | Planned | 05b |
-| 05d | Planned / research | 05b–05c |
-| 05e | Planned / research | 05d, 04e |
-| 06a | Planned | 02c, 03b, 05c |
-| 06b | Planned | 06a, 04b |
-| 06c | Planned | 06b, 04e |
-| 06d | Planned | 06a–06c |
-| 07a | Planned / decision gated | 06d, 05a |
-| 07b | Planned / decision gated | 07a |
-| 07c | Planned / decision gated | 03d, 06d |
-| 08a | Planned / consumer gated | 06d, 04e |
+| DG-2 | Gate (owner decision) | 01c, 01d |
+| 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
+| 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
+| 07a | Planned / decision gated | DG-1 |
+| 07b | Planned / decision gated | FW-03, FW-04b |
+| 07c | Planned / decision gated | DG-1 |
+| 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
 | 08b | Planned / consumer gated | 08a, 04c–04e |
 | 09 | Planned | mandatory WPs complete, deferrals documented |
 
@@ -74,9 +77,16 @@ merge and main status. Each parent may have numbered child WPs.
 - PR / review / merge SHA / post-merge main CI:
 - Next package / blocker:
 
-## Handoff to the next agent
+## Handoff to the next implementer
 
-Start with WP-00; recheck current main and CI, reproduce the macOS
-package-dependency failures, fix their actual cause and validate the full
-matrix. After green main, start WP-01a. Do not begin bulk refactoring or
-add new features before the baseline/audit decision gate.
+1. WP-00: recheck current main and CI, reproduce the macOS package-dependency
+   failures, fix the actual cause and validate the full matrix.
+2. FW-00: record the regression corpus baseline (workspace tests, guide, the
+   `examples_documented` test over topics, apps and games).
+3. Phase F in order: FW-01, FW-02, FW-03, FW-05, FW-06. FW-04a (read-only
+   ownership audit) can start right after FW-00; FW-04b needs ownership-focused
+   review and is not for a low-capability implementer.
+4. DG-1, then Phase 1. Do not start a Phase 2+ package, or any bulk
+   refactoring, before DG-1. Phases 5 and 6 stay deferred until DG-2.
+Accepted items and their inventory IDs: LANG-09 to LANG-16, COL-08, OWN-08,
+TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).

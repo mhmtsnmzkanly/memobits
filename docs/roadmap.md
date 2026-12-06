@@ -117,9 +117,10 @@ selected exports and bundled/sidecar choice.
 See the [agent execution plan](compiler/architecture-modernization/README.md),
 [work packages](compiler/architecture-modernization/work-packages.md), and
 [progress ledger](compiler/architecture-modernization/progress.md). Stabilize main
-first, audit existing architecture, and incrementally improve shared semantic,
-ABI/runtime, optimization and library infrastructure before resuming optional
-feature expansion. This is a planning program, not completed implementation
+first, fix the problems found by the stress-test programs and ship the accepted
+additions (Phase F), then audit and improve shared semantic and ABI/runtime
+infrastructure only where evidence justifies it. Optimization and library
+layering are deferred behind a decision gate. This is a planning program, not completed implementation
 or a change to accepted language rules. The Stage 5 items below remain open.
 
 ## Next: Stage 5 (outside world)
@@ -135,7 +136,14 @@ or a change to accepted language rules. The Stage 5 items below remain open.
 
 - Accepted language directions that are not implemented yet: conditional loops,
   `loop if condition { ... }` (LANG-09, accepted 2026-12-07), and function-result
-  `defaults` (LANG-06).
+  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16, COL-08,
+  OWN-08 and TOOL-04 to TOOL-07 (see
+  [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).
+  Planned order (see the [modernization plan](compiler/architecture-modernization/README.md)):
+  WP-00 stabilization, then Phase F (FW-00 to FW-06: diagnostics and reference
+  documents, small additions, enum and constructor work, ownership fixes,
+  `loop if` and `?`, host and tooling), then the findings review gate DG-1, and
+  only then architecture work that the audit justifies.
 - Integer APIs include `overflowing_add`, `overflowing_sub`,
   `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
   overflow flag, plus `pow(u32)` with checked overflow and signed-integer

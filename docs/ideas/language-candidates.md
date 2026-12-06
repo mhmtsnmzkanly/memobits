@@ -5,6 +5,17 @@ Consult the [feature inventory](../language/feature-inventory.md) for existing
 status and the [accepted decisions](../language/decisions.md) for binding rules.
 See [design questions](design-questions.md) for shared decision gates.
 
+## Decision status (2026-12-07)
+
+| Decision | IDs |
+| --- | --- |
+| Accepted | L06 guard part (`loop if`, LANG-09); L14 postfix `?` only as `try ... else` sugar (LANG-14); L22 `remove`/`insert` (COL-08) |
+| Not adopted (see [alternatives](rejected-alternatives.md)) | L04, L05, L07, L10, L11, L12 |
+| Deferred, no decision | L01, L02, L03 implementation, L06 `after`, L08, L09, L15, L17, L18, L20, L21 (after LANG-10), rest of L22, L23 to L26 |
+| Not selected | L13 type unions |
+
+The sections below keep the original discussion for context.
+
 ## 1. Functions and declarations
 
 | ID | Status / provenance | Candidate and motivation |
