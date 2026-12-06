@@ -273,9 +273,10 @@ and rehome the descriptor into the caller's original String before cleaning
 callee temporaries; see the
 [binary package example](../../examples/apps/binary-package/README.md).
 One borrowed Option can be nested through user-defined record fields in source
-and core Wasm. WIT Component and binary package ABI adapters still support only
-top-level borrowed Option results. Arrays, custom enum branches, and untyped raw
-Wasm borrowed-result conventions remain unsupported.
+and core Wasm. WIT Components support record fields and fixed arrays with
+multiple borrowed Options. Binary package ABI v11 carries record results and
+fixed arrays of borrowed Option chains through Wasmi and Wasmtime. Custom enum
+branches and untyped raw Wasm borrowed-result conventions remain unsupported.
 
 [Runnable text guide](../../examples/guide/src/text.mb) ·
 [Core-only example](../../examples/topics/core-only/README.md)
