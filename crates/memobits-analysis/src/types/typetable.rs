@@ -742,6 +742,30 @@ impl TypeTable {
         )
     }
 
+    pub(super) fn borrowed_string_option_depth(&self, ty: &Ty) -> Option<u32> {
+        let Ty::Enum(id, _) = ty else {
+            return None;
+        };
+        let index = (*id as usize).checked_sub(self.types.len())?;
+        let (instance, arguments, _) = self.instances.borrow().get(index)?.clone();
+        if instance != InstanceKey::Template(TemplateId::Option) {
+            return None;
+        }
+        let [ResolvedArgument::Type(inner)] = arguments.as_slice() else {
+            return None;
+        };
+        match inner {
+            Ty::Reference {
+                access: memobits_ir::Access::Borrow,
+                inner,
+                ..
+            } if **inner == Ty::String => Some(1),
+            inner => self
+                .borrowed_string_option_depth(inner)
+                .map(|depth| depth + 1),
+        }
+    }
+
     pub(super) fn resolve_local(&self, module: &str, ty: &Type) -> Result<Ty, TypeFailure> {
         if let (
             Some(template),
@@ -790,7 +814,10 @@ impl TypeTable {
         ty: &Ty,
         span: Span,
     ) -> Result<(), TypeFailure> {
-        if self.is_borrow_option(ty) {
+        if self.is_borrow_option(ty)
+            && !(template.id == TemplateId::Option
+                && self.borrowed_string_option_depth(ty).is_some())
+        {
             return Err(super::templates::unsupported_reference_argument(
                 template, span,
             ));
@@ -1676,6 +1703,45 @@ impl TypeTable {
                     code: 1,
                     message: "internal resolved type reference is unavailable".into(),
                 });
+            }
+        }
+        if let (
+            Some(template),
+            [memobits_syntax::TypeArgument::Reference {
+                access: memobits_syntax::Access::Borrow,
+                referent,
+                span,
+            }],
+        ) = (templates::lookup_type(ty), ty.arguments.as_slice())
+        {
+            if template.id == TemplateId::Option {
+                let inner = self.resolve(module, referent)?;
+                if inner == Ty::String || self.borrowed_string_option_depth(&inner).is_some() {
+                    if matches!(inner, Ty::List(_)) {
+                        return Err(TypeFailure {
+                            span: *span,
+                            code: 17,
+                            message: "List borrows cannot be stored in Option in this slice".into(),
+                        });
+                    }
+                    if inner == super::UNIT {
+                        return Err(TypeFailure {
+                            span: *span,
+                            code: 17,
+                            message: "(borrow T)? requires a non-Unit referent".into(),
+                        });
+                    }
+                    let argument = Ty::Reference {
+                        access: memobits_ir::Access::Borrow,
+                        inner: Box::new(inner),
+                        origin: super::ReferenceOrigin::Temporary,
+                    };
+                    return Ok(self.instantiate_enum(
+                        template,
+                        vec![ResolvedArgument::Type(argument)],
+                        ty.span,
+                    ));
+                }
             }
         }
         let failure = |code: u16, message: String| TypeFailure {

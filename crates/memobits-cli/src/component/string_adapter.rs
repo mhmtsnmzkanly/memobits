@@ -1,6 +1,6 @@
 //! Core adapter for owned Memobits String values at a canonical WIT boundary.
 
-use memobits_ir::{Function, Primitive, Type};
+use memobits_ir::{Function, Primitive, Type, TypeDef, TypeDefKind};
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction, FunctionSection,
     ImportSection, Instruction as I, MemArg, MemoryType, Module, TypeSection, ValType,
@@ -18,7 +18,11 @@ pub(super) struct Adapter {
     pub has_string_result: bool,
 }
 
-pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter, String> {
+pub(super) fn encode(
+    function: &Function,
+    memory: MemoryType,
+    types: &[TypeDef],
+) -> Result<Adapter, String> {
     let borrowed_source = function.signature.borrowed_result_source;
     if function
         .signature
@@ -39,6 +43,12 @@ pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter,
         .iter()
         .any(|parameter| parameter.ty == Type::String);
     let borrowed_string_result = borrowed_source.is_some();
+    let borrowed_result_depth = if borrowed_string_result {
+        borrowed_string_option_depth(types, &function.signature.result)
+            .ok_or("borrowed String result is not a nested Option chain")?
+    } else {
+        0
+    };
     let has_string_result = *function.signature.result == Type::String || borrowed_string_result;
 
     let core_parameters = function
@@ -127,12 +137,16 @@ pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter,
         function,
         has_string_result,
         borrowed_string_result,
+        borrowed_result_depth,
     )?);
     if has_string_parameter {
         code.function(&realloc_body());
     }
     if has_string_result {
-        code.function(&post_return_body(borrowed_string_result));
+        code.function(&post_return_body(
+            borrowed_string_result,
+            borrowed_result_depth,
+        ));
     }
     module.section(&code);
 
@@ -151,9 +165,10 @@ fn adapter_body(
     function: &Function,
     has_string_result: bool,
     borrowed_result: bool,
+    borrowed_result_depth: u32,
 ) -> Result<WasmFunction, String> {
     if borrowed_result {
-        return borrowed_result_body(function);
+        return borrowed_result_body(function, borrowed_result_depth);
     }
     let string_parameters: Vec<_> = function
         .signature
@@ -406,24 +421,29 @@ fn realloc_body() -> WasmFunction {
     body
 }
 
-fn post_return_body(borrowed_result: bool) -> WasmFunction {
+fn post_return_body(borrowed_result: bool, borrowed_depth: u32) -> WasmFunction {
     if borrowed_result {
-        let mut body = WasmFunction::new([(2, ValType::I32)]);
+        let mut body = WasmFunction::new([(1, ValType::I32)]);
+        for depth in 0..borrowed_depth {
+            body.instructions()
+                .local_get(0)
+                .i32_load8_u(byte_memarg((depth * 4) as u64))
+                .if_(wasm_encoder::BlockType::Empty);
+        }
         body.instructions()
             .local_get(0)
-            .i32_load8_u(byte_memarg(0))
-            .i32_eqz()
+            .i32_load(memarg((borrowed_depth * 4) as u64))
+            .local_tee(1)
             .if_(wasm_encoder::BlockType::Empty)
-            .local_get(0)
-            .i32_load(memarg(4))
-            .if_(wasm_encoder::BlockType::Empty)
-            .local_get(0)
-            .i32_load(memarg(4))
+            .local_get(1)
             .i32_const(HEADER_BYTES)
             .i32_sub()
             .call(RELEASE_IMPORT)
-            .end()
-            .end()
+            .end();
+        for _ in 0..borrowed_depth {
+            body.instruction(&I::End);
+        }
+        body.instructions()
             .local_get(0)
             .i32_const(HEADER_BYTES)
             .i32_sub()
@@ -449,7 +469,7 @@ fn post_return_body(borrowed_result: bool) -> WasmFunction {
     body
 }
 
-fn borrowed_result_body(function: &Function) -> Result<WasmFunction, String> {
+fn borrowed_result_body(function: &Function, borrowed_depth: u32) -> Result<WasmFunction, String> {
     let source_index = function
         .signature
         .borrowed_result_source
@@ -483,7 +503,8 @@ fn borrowed_result_body(function: &Function) -> Result<WasmFunction, String> {
     let string_block = temp_block + 4;
     let source_pointer = temp_block + 5;
     let source_length = temp_block + 6;
-    let mut body = WasmFunction::new([(descriptor_count + 7, ValType::I32)]);
+    let tag_some = temp_block + 7;
+    let mut body = WasmFunction::new([(descriptor_count + 8, ValType::I32)]);
 
     for (ordinal, parameter_index) in string_parameters.iter().copied().enumerate() {
         let (source, length) = string_parameter_flat[parameter_index].unwrap();
@@ -514,7 +535,7 @@ fn borrowed_result_body(function: &Function) -> Result<WasmFunction, String> {
         }
     }
 
-    reserve(&mut body, enum_block, 8);
+    reserve(&mut body, enum_block, (borrowed_depth * 4 + 4) as i32);
     reserve(&mut body, view_block, STRING_DESCRIPTOR_BYTES);
 
     for (index, parameter) in function.signature.parameters.iter().enumerate() {
@@ -536,76 +557,137 @@ fn borrowed_result_body(function: &Function) -> Result<WasmFunction, String> {
         .i32_add()
         .call(MAIN_IMPORT);
 
-    reserve(&mut body, canonical_block, 12);
+    reserve(&mut body, canonical_block, (borrowed_depth * 4 + 8) as i32);
     let canonical = canonical_block;
-    body.instructions()
-        .local_get(enum_block)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .i32_load8_u(byte_memarg(0))
-        .i32_eqz()
-        .if_(wasm_encoder::BlockType::Empty);
-    body.instructions()
-        .local_get(view_block)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .i32_load(memarg(0))
-        .local_set(source_pointer)
-        .local_get(view_block)
-        .i32_const(HEADER_BYTES + 4)
-        .i32_add()
-        .i32_load(memarg(0))
-        .local_set(source_length);
-    reserve_for_value(&mut body, string_block, source_length);
-    body.instructions()
-        .local_get(source_length)
-        .if_(wasm_encoder::BlockType::Empty)
-        .local_get(string_block)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .local_get(source_pointer)
-        .local_get(source_length)
-        .memory_copy(0, 0)
-        .end()
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .i32_const(1)
-        .i32_store8(byte_memarg(0))
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES + 4)
-        .i32_add()
-        .local_get(source_length)
-        .if_(wasm_encoder::BlockType::Result(ValType::I32))
-        .local_get(string_block)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .else_()
-        .i32_const(0)
-        .end()
-        .i32_store(memarg(0))
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES + 8)
-        .i32_add()
-        .local_get(source_length)
-        .i32_store(memarg(0))
-        .else_()
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .i32_const(0)
-        .i32_store8(byte_memarg(0))
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES + 4)
-        .i32_add()
-        .i32_const(0)
-        .i32_store(memarg(0))
-        .local_get(canonical)
-        .i32_const(HEADER_BYTES + 8)
-        .i32_add()
-        .i32_const(0)
-        .i32_store(memarg(0))
-        .end();
+    if borrowed_depth == 1 {
+        body.instructions()
+            .local_get(enum_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .i32_load8_u(byte_memarg(0))
+            .i32_eqz()
+            .if_(wasm_encoder::BlockType::Empty);
+        body.instructions()
+            .local_get(view_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .i32_load(memarg(0))
+            .local_set(source_pointer)
+            .local_get(view_block)
+            .i32_const(HEADER_BYTES + 4)
+            .i32_add()
+            .i32_load(memarg(0))
+            .local_set(source_length);
+        reserve_for_value(&mut body, string_block, source_length);
+        body.instructions()
+            .local_get(source_length)
+            .if_(wasm_encoder::BlockType::Empty)
+            .local_get(string_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .local_get(source_pointer)
+            .local_get(source_length)
+            .memory_copy(0, 0)
+            .end()
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .i32_const(1)
+            .i32_store8(byte_memarg(0))
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + 4)
+            .i32_add()
+            .local_get(source_length)
+            .if_(wasm_encoder::BlockType::Result(ValType::I32))
+            .local_get(string_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .else_()
+            .i32_const(0)
+            .end()
+            .i32_store(memarg(0))
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + 8)
+            .i32_add()
+            .local_get(source_length)
+            .i32_store(memarg(0))
+            .else_()
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .i32_const(0)
+            .i32_store8(byte_memarg(0))
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + 4)
+            .i32_add()
+            .i32_const(0)
+            .i32_store(memarg(0))
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + 8)
+            .i32_add()
+            .i32_const(0)
+            .i32_store(memarg(0))
+            .end();
+    } else {
+        for depth in 0..borrowed_depth {
+            body.instructions()
+                .local_get(enum_block)
+                .i32_const(HEADER_BYTES + (depth * 4) as i32)
+                .i32_add()
+                .i32_load8_u(byte_memarg(0))
+                .i32_eqz()
+                .local_set(tag_some)
+                .local_get(canonical)
+                .i32_const(HEADER_BYTES + (depth * 4) as i32)
+                .i32_add()
+                .local_get(tag_some)
+                .i32_store8(byte_memarg(0))
+                .local_get(tag_some)
+                .if_(wasm_encoder::BlockType::Empty);
+        }
+        body.instructions()
+            .local_get(view_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .i32_load(memarg(0))
+            .local_set(source_pointer)
+            .local_get(view_block)
+            .i32_const(HEADER_BYTES + 4)
+            .i32_add()
+            .i32_load(memarg(0))
+            .local_set(source_length);
+        reserve_for_value(&mut body, string_block, source_length);
+        body.instructions()
+            .local_get(source_length)
+            .if_(wasm_encoder::BlockType::Empty)
+            .local_get(string_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .local_get(source_pointer)
+            .local_get(source_length)
+            .memory_copy(0, 0)
+            .end()
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + (borrowed_depth * 4) as i32)
+            .i32_add()
+            .local_get(source_length)
+            .if_(wasm_encoder::BlockType::Result(ValType::I32))
+            .local_get(string_block)
+            .i32_const(HEADER_BYTES)
+            .i32_add()
+            .else_()
+            .i32_const(0)
+            .end()
+            .i32_store(memarg(0))
+            .local_get(canonical)
+            .i32_const(HEADER_BYTES + (borrowed_depth * 4 + 4) as i32)
+            .i32_add()
+            .local_get(source_length)
+            .i32_store(memarg(0));
+        for _ in 0..borrowed_depth {
+            body.instruction(&I::End);
+        }
+    }
 
     // Canonical input buffers are transferred into these temporary descriptors.
     for (parameter_index, (source, _)) in string_parameter_flat
@@ -679,6 +761,34 @@ fn reserve_for_value(body: &mut WasmFunction, local: u32, size_local: u32) {
         .unreachable()
         .end()
         .end();
+}
+
+fn borrowed_string_option_depth(types: &[TypeDef], ty: &Type) -> Option<u32> {
+    let Type::Enum(id) = ty else { return None };
+    let definition = types.get(id.0 as usize)?;
+    if !definition.path.name.ends_with('?') || definition.error_ancestry.is_some() {
+        return None;
+    }
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return None;
+    };
+    let [some, none] = variants.as_slice() else {
+        return None;
+    };
+    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
+        return None;
+    }
+    let [payload] = some.payload.as_slice() else {
+        return None;
+    };
+    match payload {
+        Type::Reference {
+            access: memobits_ir::Access::Borrow,
+            inner,
+        } if **inner == Type::String => Some(1),
+        Type::Enum(_) => borrowed_string_option_depth(types, payload).map(|depth| depth + 1),
+        _ => None,
+    }
 }
 
 fn core_type(ty: &Type) -> Result<ValType, String> {

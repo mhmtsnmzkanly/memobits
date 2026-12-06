@@ -140,6 +140,27 @@ impl TypeDef {
             _ => None,
         }
     }
+
+    fn option_payload(&self) -> Option<&Type> {
+        if !self.path.name.ends_with('?')
+            || self.error_ancestry.is_some()
+            || !matches!(self.entry_outcome, None | Some(EntryOutcome::Option))
+        {
+            return None;
+        }
+        let TypeDefKind::Enum { variants } = &self.kind else {
+            return None;
+        };
+        let [some, none] = variants.as_slice() else {
+            return None;
+        };
+        match some.payload.as_slice() {
+            [payload] if some.name == "Some" && none.name == "None" && none.payload.is_empty() => {
+                Some(payload)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -870,7 +891,12 @@ impl Program {
                 .map(|local| &local.ty)
                 .chain(&function.values)
             {
-                if self.contains_borrow_option(ty) && !self.is_borrow_option(ty) {
+                let borrowed_string_option = self.is_borrow_string_option(ty)
+                    || matches!(ty, Type::Reference { inner, .. } if self.is_borrow_string_option(inner));
+                if self.contains_borrow_option(ty)
+                    && !self.is_borrow_option(ty)
+                    && !borrowed_string_option
+                {
                     push(
                         &mut errors,
                         id,
@@ -1070,13 +1096,21 @@ impl Program {
     }
 
     fn is_borrow_string_option(&self, ty: &Type) -> bool {
-        matches!(
-            ty,
-            Type::Enum(id)
-                if self.types.get(id.0 as usize)
-                    .and_then(TypeDef::borrow_option_referent)
-                    .is_some_and(|referent| *referent == Type::String)
-        )
+        let Type::Enum(id) = ty else {
+            return false;
+        };
+        let Some(definition) = self.types.get(id.0 as usize) else {
+            return false;
+        };
+        if definition
+            .borrow_option_referent()
+            .is_some_and(|referent| *referent == Type::String)
+        {
+            return true;
+        }
+        definition
+            .option_payload()
+            .is_some_and(|payload| self.is_borrow_string_option(payload))
     }
 
     fn contains_borrow_option(&self, ty: &Type) -> bool {
@@ -1085,7 +1119,13 @@ impl Program {
                 self.contains_borrow_option(element)
             }
             Type::Function(signature) => self.signature_contains_borrow_option(signature),
-            _ => self.is_borrow_option(ty),
+            Type::Enum(id) => self.types.get(id.0 as usize).is_some_and(|definition| {
+                definition.borrow_option_referent().is_some()
+                    || definition
+                        .option_payload()
+                        .is_some_and(|payload| self.contains_borrow_option(payload))
+            }),
+            _ => false,
         }
     }
 
@@ -1255,6 +1295,14 @@ impl Program {
                         }
                         let valid = if let Some(inner) = definition.borrow_option_referent() {
                             self.valid_field_type(inner)
+                        } else if let Some(payload) = definition.option_payload() {
+                            if self.contains_borrow_option(payload) {
+                                self.is_borrow_string_option(payload)
+                            } else {
+                                variants.iter().all(|variant| {
+                                    variant.payload.iter().all(|ty| self.valid_field_type(ty))
+                                })
+                            }
                         } else {
                             // `List<T>?` from `pop()` carries a List payload.
                             variant.payload.iter().all(|ty| match ty {

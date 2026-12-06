@@ -93,8 +93,10 @@ validates UTF-8 boundaries in the core function, and cleans transferred inputs,
 temporary descriptors, and returned canonical strings through `post-return`.
 Binary package core Wasm calls now also support this result shape through
 versioned package metadata; the bridge retargets the descriptor to the caller's
-source before cleaning its temporary copy. Nested borrowed results and untyped
-raw Wasm borrowed-result conventions remain open.
+source before cleaning its temporary copy. Nested Option chains of borrowed
+String results now cross source, core Wasm and Component boundaries, with
+canonical WIT option nesting and post-return cleanup. Nested borrowed results
+in user-defined aggregates and untyped raw Wasm conventions remain open.
 
 Local package reproducibility now has `memobits.lock` v1. `mb lock` refreshes
 it atomically, `mb lock --check` verifies it, and build/check/source run/test
@@ -121,10 +123,12 @@ selected exports and bundled/sidecar choice.
   `trailing_zeros`, `leading_ones`, and `trailing_ones`, returning `u32`.
 - Borrowed String Option results are available for internal functions with an
   explicit `from` source, including function-value calls and branch joins.
-  Library Components copy this result into owned WIT `option<string>` storage.
-  Binary package core Wasm calls use versioned source metadata and rehome the
-  descriptor to the caller's original String. Nested borrowed results and
-  untyped raw Wasm borrowed-result conventions remain open.
+  Nested Option chains preserve the source loan in source and core Wasm.
+  Library Components copy borrowed views into owned WIT options, including
+  nested chains, with canonical cleanup. Binary package core Wasm calls use
+  versioned source metadata and rehome the direct Option descriptor to the
+  caller's original String. Borrowed results in user-defined aggregates and
+  untyped raw Wasm conventions remain open.
 - Additional WIT host capabilities and broader Component Model support remain
   open beyond the shipped scalar, string, list, record, enum, array and outcome
   slices.

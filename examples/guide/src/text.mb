@@ -627,14 +627,21 @@ fn selected_view(text: borrow string, first: bool) -> (borrow string)? from text
     }
 }
 
+fn nested_returned_view(text: borrow string, include: bool, end: u32) -> (
+    (borrow string)?
+)? from text {
+    if include { Some(text.view(0, end)) } else { None }
+}
+
 // A returned view is tied to a named borrowed input. The caller-owned frame
 // keeps its descriptor alive after the callee returns. Function values and
 // if/match result joins preserve the same source loan. A library Component
-// export can expose this exact result as owned WIT option<string>; see
+// export can expose this exact result as owned WIT option<string>; nested
+// Option chains also cross source, core Wasm and Component calls; see
 // examples/topics/component for its manifest and host-boundary example.
 // The same result crosses binary package calls when its source is explicit;
 // see examples/apps/binary-package for the two-package setup. Borrowed results
-// nested in other aggregates remain unsupported.
+// nested in structs, arrays or user-defined records remain unsupported.
 test fn returned_string_views() {
     let text := "héo";
     let get := returned_view;
@@ -650,6 +657,23 @@ test fn returned_string_views() {
         Some(part) => assert(part.len() == 3),
         None => assert(false),
     }
+}
+
+test fn nested_returned_string_views() {
+    let text := "name";
+    let full := nested_returned_view(text.borrow(), true, text.len());
+    match full {
+        Some(inner) => match inner {
+            Some(part) => assert(part.starts_with("name")),
+            None => assert(false),
+        }
+        None => assert(false),
+    }
+    let invalid := nested_returned_view(text.borrow(), true, text.len() + 1);
+    assert(match invalid { Some(None) => true, _ => false });
+    let absent := nested_returned_view(text.borrow(), false, 0);
+    assert(match absent { None => true, _ => false });
+    assert(text.len() == 4);
 }
 
 // String prefix and search operations compare UTF-8 bytes without allocating.

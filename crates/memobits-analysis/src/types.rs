@@ -1998,28 +1998,13 @@ impl Checker {
             self.error(
                 17,
                 span,
-                "a borrowed String result source currently requires the result type `(borrow string)?`",
+                "a borrowed String result source requires an Option chain ending in `(borrow string)?`",
             );
         }
     }
 
     fn is_borrow_string_option(&self, ty: &Ty) -> bool {
-        let Ty::Enum(id, _) = ty else {
-            return false;
-        };
-        self.table.is_borrow_option(ty)
-            && matches!(
-                self.table
-                    .info(*id)
-                    .variants
-                    .first()
-                    .and_then(|variant| variant.payload.first()),
-                Some(Ty::Reference {
-                    access: IrAccess::Borrow,
-                    inner,
-                    ..
-                }) if **inner == Ty::String
-            )
+        self.table.borrowed_string_option_depth(ty).is_some()
     }
 
     /// Checks the `where` bounds of the generic types a declared type names.

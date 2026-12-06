@@ -82,10 +82,14 @@ fn component_value_type(
     resolution: &Resolution,
     records: &mut HashMap<TypeId, u32>,
 ) -> Result<ComponentValType, String> {
-    if is_borrowed_string_option(program, ty) {
-        let (option_type, definition) = component.type_defined(None);
-        definition.option(ComponentValType::Primitive(PrimitiveValType::String));
-        return Ok(ComponentValType::Type(option_type));
+    if let Some(depth) = borrowed_string_option_depth(program, ty) {
+        let mut value = ComponentValType::Primitive(PrimitiveValType::String);
+        for _ in 0..depth {
+            let (option_type, definition) = component.type_defined(None);
+            definition.option(value);
+            value = ComponentValType::Type(option_type);
+        }
+        return Ok(value);
     }
     if let Type::Struct(id) = ty {
         if let Some(known) = records.get(id) {
@@ -231,27 +235,35 @@ fn component_value_type(
 }
 
 fn is_borrowed_string_option(program: &Program, ty: &Type) -> bool {
-    let Type::Enum(id) = ty else { return false };
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        return false;
-    };
-    if definition.entry_outcome != Some(memobits_ir::EntryOutcome::Option) {
-        return false;
+    borrowed_string_option_depth(program, ty).is_some()
+}
+
+fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
+    let Type::Enum(id) = ty else { return None };
+    let definition = program.types.get(id.0 as usize)?;
+    if definition.error_ancestry.is_some() {
+        return None;
     }
     let TypeDefKind::Enum { variants } = &definition.kind else {
-        return false;
+        return None;
     };
-    matches!(
-        variants.as_slice(),
-        [some, none]
-            if some.name == "Some"
-                && none.name == "None"
-                && none.payload.is_empty()
-                && matches!(some.payload.as_slice(), [Type::Reference {
-                    access: Access::Borrow,
-                    inner,
-                }] if **inner == Type::String)
-    )
+    let [some, none] = variants.as_slice() else {
+        return None;
+    };
+    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
+        return None;
+    }
+    let [payload] = some.payload.as_slice() else {
+        return None;
+    };
+    match payload {
+        Type::Reference {
+            access: Access::Borrow,
+            inner,
+        } if **inner == Type::String => Some(1),
+        Type::Enum(_) => borrowed_string_option_depth(program, payload).map(|depth| depth + 1),
+        _ => None,
+    }
 }
 
 fn has_wit_string_element(ty: &Type) -> bool {
@@ -1030,7 +1042,7 @@ pub fn encode(
                 shared: false,
                 page_size_log2: None,
             };
-            let adapter = string_adapter::encode(source_function, adapter_memory)
+            let adapter = string_adapter::encode(source_function, adapter_memory, &program.types)
                 .map_err(|message| at(message, source_function.span))?;
             let shim = component.core_module_raw(None, &adapter.bytes);
             let shim_instance =

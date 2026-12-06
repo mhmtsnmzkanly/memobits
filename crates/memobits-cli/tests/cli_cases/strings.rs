@@ -2,6 +2,46 @@ use super::{err, Fixture};
 use std::fs;
 
 #[test]
+fn nested_borrowed_string_option_results_keep_the_source_alive() {
+    let f = Fixture::new("memobits-cli-nested-borrowed-result");
+    f.write(
+        "project.toml",
+        "[package]\nname='nested-borrowed-result'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+        fn nested(text: borrow string) -> ((borrow string)?)? from text {
+            Some(text.view(0, text.len()))
+        }
+        fn main() -> i32 {
+            var text := "name";
+            let nested_view := nested(text.borrow());
+            let matches := match nested_view {
+                Some(inner) => match inner {
+                    Some(part) => if part.starts_with("name") { 42 } else { 3 },
+                    None => 2,
+                },
+                None => 1,
+            };
+            text.push_str("!");
+            matches
+        }
+        "#,
+    );
+
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = f.run(&["build", "--output", "nested.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let artifact = f.run(&["run", "nested.wasm"]);
+    assert!(artifact.status.success(), "{artifact:?}");
+    assert_eq!(artifact.stdout, source.stdout);
+}
+
+#[test]
 fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     let f = Fixture::new("memobits-cli");
     f.write(

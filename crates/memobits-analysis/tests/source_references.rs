@@ -152,6 +152,26 @@ fn annotated_borrowed_string_results_keep_the_declared_source() {
         }
         "#,
     );
+    accepted(
+        r#"
+        fn nested(text: borrow string) -> ((borrow string)?)? from text {
+            Some(text.view(0, text.len()))
+        }
+        fn f() -> u32 {
+            var text := "name";
+            let wrapped := nested(text.borrow());
+            let count := match wrapped {
+                Some(inner) => match inner {
+                    Some(part) => part.len(),
+                    None => 0 as u32,
+                },
+                None => 0 as u32,
+            };
+            text.push_str("!");
+            count
+        }
+        "#,
+    );
     rejected(
         r#"
         fn wrong(text: borrow string, other: borrow string) -> (borrow string)? from text {

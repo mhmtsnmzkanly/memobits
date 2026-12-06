@@ -487,6 +487,64 @@ fn library_component_copies_borrowed_string_results_into_owned_wit_options() {
 
 #[cfg(feature = "wasmtime")]
 #[test]
+fn library_component_copies_nested_borrowed_string_results_into_wit_option_chains() {
+    let f = Fixture::new("memobits-cli-nested-borrowed-wit-string");
+    f.write(
+        "project.toml",
+        "[package]\nname='nested-borrowed-wit-string'\n[export]\nprefix='text::nested'\n",
+    );
+    f.write(
+        "src/text.mb",
+        "pub fn nested(text: borrow string, end: u32, include: bool) -> ((borrow string)?)? from text { if include { Some(text.view(0, end)) } else { None } }",
+    );
+    let build = f.run(&["build", "--lib", "--component", "--output", "nested.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let bytes = fs::read(f.0.join("nested.wasm")).unwrap();
+    wasmparser::Validator::new().validate_all(&bytes).unwrap();
+
+    let engine = wasmtime::Engine::default();
+    let component = wasmtime::component::Component::new(&engine, &bytes).unwrap();
+    let mut store = wasmtime::Store::new(&engine, ());
+    let instance = wasmtime::component::Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .unwrap();
+    let nested = instance
+        .get_typed_func::<(String, u32, bool), (Option<Option<String>>,)>(&mut store, "prefix")
+        .unwrap();
+    for _ in 0..128 {
+        assert_eq!(
+            nested
+                .call(&mut store, ("hello, 世界".to_owned(), 2, true))
+                .unwrap(),
+            (Some(Some("he".to_owned())),)
+        );
+        nested.post_return(&mut store).unwrap();
+        assert_eq!(
+            nested
+                .call(&mut store, ("hello".to_owned(), 0, true))
+                .unwrap(),
+            (Some(Some(String::new())),)
+        );
+        nested.post_return(&mut store).unwrap();
+        assert_eq!(
+            nested
+                .call(&mut store, ("hello".to_owned(), 99, true))
+                .unwrap(),
+            (Some(None),)
+        );
+        nested.post_return(&mut store).unwrap();
+        assert_eq!(
+            nested
+                .call(&mut store, ("hello".to_owned(), 0, false))
+                .unwrap(),
+            (None,)
+        );
+        nested.post_return(&mut store).unwrap();
+    }
+}
+
+#[cfg(feature = "wasmtime")]
+#[test]
 fn application_string_component_exec_returns_utf8() {
     let f = Fixture::new("memobits-cli");
     f.write(

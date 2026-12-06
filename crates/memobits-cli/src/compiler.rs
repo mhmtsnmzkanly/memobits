@@ -1,7 +1,7 @@
 use super::diagnostics::{print_warnings, source_error};
 use super::errors::{CliError, CliResult};
 use memobits_diagnostics::Span;
-use memobits_ir::{FunctionId, Program};
+use memobits_ir::{Access, FunctionId, Program, Type, TypeDefKind};
 use memobits_project::{PackageCompilation, Project};
 use memobits_resolve::{resolve_packages, Target};
 use std::collections::BTreeMap;
@@ -178,6 +178,9 @@ pub(super) fn package_interface(
         let result = if function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit) {
             None
         } else if let Some(source_parameter) = function.signature.borrowed_result_source {
+            if !is_direct_borrowed_string_option(program, &function.signature.result) {
+                return Ok(None);
+            }
             Some(memobits_package_abi::ValueType::BorrowedStringOption {
                 source_parameter: source_parameter as u32,
             })
@@ -454,6 +457,26 @@ pub(super) fn package_interface(
     )
     .map(Some)
     .map_err(|error| CliError::export(error.to_string()))
+}
+
+fn is_direct_borrowed_string_option(program: &Program, ty: &Type) -> bool {
+    let Type::Enum(id) = ty else {
+        return false;
+    };
+    let Some(definition) = program.types.get(id.0 as usize) else {
+        return false;
+    };
+    let TypeDefKind::Enum { variants } = &definition.kind else {
+        return false;
+    };
+    matches!(
+        variants.as_slice(),
+        [some, none]
+            if some.name == "Some"
+                && none.name == "None"
+                && none.payload.is_empty()
+                && matches!(some.payload.as_slice(), [Type::Reference { access: Access::Borrow, inner }] if **inner == Type::String)
+    )
 }
 
 /// Export-name prefix of a test in a test artifact; the rest is the qualified
