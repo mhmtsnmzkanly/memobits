@@ -8,6 +8,8 @@ a design candidate rather than shipped support, it says so explicitly.
 
 The [launch manifest](launch-manifest.md#full-launch-manifest) records the
 completed launch scope. Candidate and future ideas below do not imply approval.
+Additional non-normative discussion notes are collected in the
+[idea notebook](../ideas/README.md); they are not accepted decisions or implementation work.
 
 ## Reading the inventory
 
