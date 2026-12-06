@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Status: initial stdio server implemented, updated 2026-12-05.
+Status: initial stdio server implemented, updated 2026-12-06.
 
 ## Launch and project selection
 

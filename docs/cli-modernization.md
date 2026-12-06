@@ -1,7 +1,11 @@
 # CLI modernization: baseline and migration rules
 
-Baseline source: main at 247f320b73ff0029d18d6ba0be5805c55509521f.
-The modernization branch temporarily builds on CI PR #2 (f59f2617e39dadcb357c1bc5d05b933b55860e13), which is not merged yet. Integrate the approved CI baseline before the final modernization PR.
+> **Historical work log.** WP-01 through WP-05 are closed. The PR, CI and
+> validation notes below record the migration sequence and are not the current
+> CLI status. Use [the CLI reference](../crates/memobits-cli/README.md) and
+> [roadmap](roadmap.md) for current behavior.
+
+Baseline source: main at 247f320b73ff0029d18d6ba0be5805c55509521f. The modernization work has since landed on main; the branch and PR state below is preserved as historical migration context.
 
 ## WP-01 — baseline inventory
 

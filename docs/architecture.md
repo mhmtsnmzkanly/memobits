@@ -262,9 +262,9 @@ failing variants as well as malformed metadata.
 
 ## Guest memory, host capabilities, and Components
 
-The [host profile manifest design](design/host-profiles.md) groups these
-settings by named host in the next schema. The commands below use the current
-manifest layout.
+The [host profile manifest design](design/host-profiles.md) is a historical
+proposal for a future schema. The commands below use the implemented manifest,
+documented in the [project reference](../crates/memobits-project/README.md).
 
 These boundaries apply independently. A Core Wasm module can contain an
 allocator, require a host import, or do both. A Component adds a typed external

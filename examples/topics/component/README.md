@@ -33,29 +33,23 @@ Component adapter copies a valid view into owned canonical result storage,
 released with `post-return`. Source tests cover a valid prefix and an invalid
 boundary; a Component API test repeats calls on one instance.
 
-This component slice accepts zero-argument application entries and explicitly
-exported library functions with up to 16 scalar parameters and scalar or Unit
-results. Library functions additionally accept primitive option and outcome
-results when they take owned scalar parameters: `T?`, `T ! Error` and
-`T ?! Error`, where `T` is bool, char, integer or float and the outcome error
-is exactly the root `Error`. The Component API boundary test calls an export
-with exactly 16 scalar parameters; the 17-parameter negative test checks that
-the build rejects the signature without replacing an existing artifact.
-Additional CLI boundary tests cover normalized parameter collisions, the
-reserved outcome `types` name, deterministic repeated builds, and rejecting a
-component outcome marker that disagrees with the exported WIT result.
-Application entries may return `T?` with bool, char, integer
-or float `T`, producing `Some(value)` or `None`, and may return `T ! Error` or `T ?! Error`
-(equivalent to `T? ! Error`) when `T` is bool, char, integer or float, and the error
-is exactly the root `Error` type. The optional form supports `Ok(Some(value))`,
-`Ok(None)` and `Err(error)`. In addition, the application entry shape exactly
-`(i32?)?` is exposed as WIT `option<option<s32>>`, preserving `None`,
-`Some(None)` and `Some(Some(42))` in source, core Wasm and Component execution.
-Executable facts are in [`enums_outcomes.mb`](../../guide/src/enums_outcomes.mb),
-and parity is checked by the CLI tests. Other nested option types, aggregate
-option payloads, derived errors, Unit outcome payloads, and other aggregate
-signatures remain gated. The CLI console capability
-can also be imported through WIT; see [the host example](../host-capability/README.md). `mb run` and `mb test` continue to use core Wasm.
+This example covers zero-argument application entries and explicitly exported
+library functions with up to 16 flattened canonical parameters. Library
+functions support scalar and Unit results, primitive options and outcomes
+with owned scalar parameters, and selected borrowed String Option results.
+Application options may nest through 32 levels. The example uses root `Error`;
+the Component contract also documents supported derived errors, direct String,
+List, record, enum and array shapes. The Component API boundary test calls an
+export with exactly 16 flattened canonical parameters; the 17-parameter negative test checks
+that the build rejects the signature without replacing an existing artifact.
+Additional tests cover normalized name collisions, the reserved outcome
+`types` name, deterministic repeated builds, and rejecting a component outcome
+marker that disagrees with the exported WIT result.
+The example's application entry returns `i32`; its library examples cover
+primitive options, root-Error outcomes, and a borrowed String Option result.
+The broader supported application and library forms are listed in the
+[Component Model contract](../../../docs/design/component-model-contract.md).
+`mb run` and `mb test` continue to use core Wasm.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.
 

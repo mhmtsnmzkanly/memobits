@@ -306,9 +306,9 @@ staged in a hidden local, so the callee receives a named owner and an early
 exit from a later argument releases it. `replace(place, value)` accepts an `if`
 or `match` expression of owners as `value`: each branch moves its value into the
 replacement slot. A struct literal may mix a String field with owner and
-owner-array fields. A type derived from `Error` may contain primitive and
-String fields, or nested records whose leaves are primitive and String; other
-aggregate fields remain gated (LE900). A BE005 overlap
+owner-array fields. A type derived from `Error` may contain supported public primitive and String
+fields, recursive Lists, nested records, fixed arrays, and supported enum
+fields; unsupported or private field shapes are rejected (LE900). A BE005 overlap
 reported for `swap(a, b)` notes that swap needs two disjoint places and that
 dynamic indices into one collection are not provably disjoint.
 A direct share parameter or a stored `var` share handle can also replace
@@ -368,29 +368,26 @@ direct concat, or a direct internal String-returning call. See the
 [local struct example](../../examples/guide/src/main.mb)
 and its [Wasm limits](../../docs/design/owned-heap-foundation.md#local-structs-with-string-fields).
 
-Application builds export the manifest entry as
-`main`. A zero-argument application entry can return primitive `T?`, exactly
-`(i32?)?`, or `T ! E` / `T ?! E` (that is, `T? ! E`) with `bool`, `char`, an
-integer, or a float as `T` for the outcome forms.
-The private adapter applies to `main` and uses the `memobits.entry` custom
-section. Library builds preserve export aliases and support scalar function
-signatures. Core library exports may also take owned scalar parameters and
-return primitive `T?`, `T ! Error` or `T ?! Error`; their private `(ptr, size)`
-result wrapper uses exact alias metadata and a separate 16-byte-aligned return
-cell for each export. A host should copy or finish reading the result before
-calling that same export again, because its cell is reused. Option and success
-payloads must be bool, char, integer or float; outcomes support the root
-`Error` or a derived Error with public primitive/String fields, primitive-element
-Lists, nested public records, or fixed arrays of these values with primitive/String
-leaves. Component library exports support the
-same signatures with at most 16 scalar parameters because indirect canonical
-parameter lowering is not yet implemented. The CLI runner invokes
-zero-argument exports only, so call parameterized library exports from an
-external host.
-The CLI host profile supports the single typed declaration
-`extern fn write_i32(value: i32);`, backed by the matching manifest capability.
-Other source-declared imports and type exports remain unsupported. The output is replaced atomically only after resolution, checking,
-lowering, and backend compilation succeed. By default, application builds write
+Application builds export the manifest entry as `main`. A zero-argument
+application entry supports primitive `T?`, scalar options through thirty-two
+levels, and `T ! E` / `T ?! E` with primitive success payloads, Unit success,
+and supported root or derived Error records. The private adapter uses the
+`memobits.entry` custom section. Library builds preserve manifest export aliases
+and support scalar signatures, primitive options and outcomes with owned scalar
+parameters, and the borrowed String Option result shapes described by the
+[Component contract](../../docs/design/component-model-contract.md) and
+[package dependency contract](../../docs/design/package-dependencies.md).
+Package metadata v12 carries the supported package outcome and borrowed-result
+shapes. Component exports additionally support direct strings, lists, records,
+enums and arrays within the contract's limits, with up to 16 flattened
+canonical parameters. The CLI runner commands `run` and `test` invoke
+zero-argument exports; `exec` can invoke supported Components.
+
+The CLI host profile supports the typed console imports `write_i32`,
+`read_scalar` (EOF is `0x110000`) and `write_scalar`; text input rejects invalid
+and truncated UTF-8. Imports must match the manifest declarations. The output
+is replaced atomically only after resolution, checking, lowering, and backend
+compilation succeed. By default, application builds write
 `target/memobits/app.wasm` and library builds write
 `target/memobits/library.wasm` relative to the manifest; `--output` is relative
 to the current directory.

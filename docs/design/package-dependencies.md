@@ -1,7 +1,7 @@
 # Local package dependencies (S5-3)
 
 Status: local source and binary dependency support and local lock v1 are
-implemented; remote distribution remains deferred (updated 2026-12-05). This document turns
+implemented; remote distribution remains deferred (updated 2026-12-06). This document turns
 the accepted PKG-03/04 manifest rules into a local linking contract. It does
 not add remote fetching or promise a stable cross-language ABI.
 

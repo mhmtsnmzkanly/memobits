@@ -1,6 +1,6 @@
 # memobits-syntax
 
-Source-spanned lexer and parser for the initial numeric language subset.
+Source-spanned lexer and parser for Memobits source.
 `parse(SourceId, text)` returns a module and diagnostics. A nonempty diagnostic
 list means the recovered AST must not be treated as successfully compiled code.
 
@@ -48,8 +48,9 @@ follow it. A name that is a `const` is resolved to a constant
 pattern before analysis; an array repeat count `[v; name]` accepts any identifier. `match` is a reserved word. Whether a pattern names a variant of the scrutinee's enum
 is left to analysis.
 
-Ordinary single-line UTF-8 string literals parse; escape sequences and default
-parameter values are not supported. Generic parameters and type arguments are
+Single-line UTF-8 string literals support newline, carriage return, tab,
+backslash and quote escapes. Default parameter values are not supported.
+Generic parameters and type arguments are
 parsed for functions, nominal types, interfaces, extensions and struct literals;
 the later pipeline determines which generic forms are executable. Match syntax
 includes nested tuple and variant patterns, finite float literals, struct

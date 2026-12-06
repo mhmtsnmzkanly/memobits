@@ -1,13 +1,13 @@
 # Implementation Plan
 
-Status snapshot: 2026-11-28. The Current status section summarizes implemented
-milestones and present boundaries. The [roadmap](../roadmap.md) is the
+Status snapshot: 2026-12-06. The Current status section summarizes implemented
+milestones and present boundaries as of 2026-12-06. The [roadmap](../roadmap.md) is the
 authoritative restart point, verification record, and list of next work. Dated
 checkpoints in topic documents remain implementation history.
 
 This plan separates accepted target design from implementation status. The
 milestones are ordered dependencies; a milestone is not complete merely because
-its crate exists. The Current status section reflects the snapshot above.
+its crate exists. The Current status section reflects this snapshot.
 
 ## Milestones
 
@@ -66,7 +66,7 @@ its crate exists. The Current status section reflects the snapshot above.
 
 ## Current status
 
-### Current implementation status (2026-12-05)
+### Current implementation status (2026-12-06)
 
 The following is the current milestone summary. Detailed historical design
 checkpoints remain in the topic documents linked below; the
@@ -81,7 +81,9 @@ checkpoints remain in the topic documents linked below; the
   Boxes, String ownership, closures, and supported nested owner transport are
   implemented within their documented limits. Borrow/share access is checked
   for admitted internal calls and local handles. Partial moves from live
-  aggregates, reference returns, and broader reference transport remain gated.
+  aggregates, general reference returns, and broader reference transport remain
+  gated. A bounded borrowed String Option result path carries explicit source
+  provenance through internal calls, Components, and package ABI v12.
   See the per-feature design notes and the roadmap's known-open-items list.
 - **Language extensions.** Interface selection, generic functions and types,
   bounded const parameters, associated `Rhs`/`Output`, user-defined operators,
@@ -104,7 +106,9 @@ checkpoints remain in the topic documents linked below; the
   definition and completion are name-based. Broader host integration and a stable cross-language ABI remain deferred or
   open. External source package artifacts are compiled bottom-up with local
   sidecar flattening. The bounded CLI console profile
-  supports integer output and Unicode scalar input/output. See the
+  supports integer output and Unicode scalar input/output. The last full locked
+  workspace verification after package ABI v12 passed; see the dated roadmap
+  notes for the recorded evidence. See the
   [roadmap](../roadmap.md) for verification and current limits.
 
 The roadmap records the verification counts and exact next steps. Topic documents
@@ -132,6 +136,7 @@ The [outcome implementation plan](outcome-implementation.md) describes the
 adapter and the function-local `(borrow T)?` slice. Explicit local
 annotations enable construction, consuming local moves and matches with
 last-use loan tracking. Other reference type arguments remain gated with
-TE017.
+TE017, except for the explicitly supported borrowed String Option result
+shapes documented in the roadmap.
 Owned conversion to an Error ancestor and reporting its retained concrete
 identity also remain pending.

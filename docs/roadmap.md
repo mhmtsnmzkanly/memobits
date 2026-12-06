@@ -1,6 +1,6 @@
 # Memobits roadmap and status
 
-This page records completed work and the next development stages.
+Status updated: 2026-12-06. This page records completed work and the next development stages.
 Binding language rules live in [design/decisions.md](design/decisions.md); the
 feature catalog is [design/feature-inventory.md](design/feature-inventory.md).
 For an introduction to the remaining work, priorities, and rough estimates, see
@@ -27,9 +27,9 @@ For an introduction to the remaining work, priorities, and rough estimates, see
 | Numeric APIs | Integer overflowing operations, checked power, signed absolute value, modulo-width rotations, and all six Rust-compatible integer bit-count methods across eight integer widths |
 | Formatter follow-up | Long member chains break before each selector; long string literals remain byte-for-byte intact and may exceed the line width |
 
-The workspace suite passed after the text accumulation change. The guide
-passes 183 tests. Its source, standalone core Wasm and Component runs each
-return `Result: Ok(i32(42))`.
+The last recorded locked workspace run after package ABI v12 passed. The guide
+contains 187 runnable source tests. Its source, standalone core Wasm and
+Component runs each return `Result: Ok(i32(42))`.
 
 The earlier 2026-11-29 Component verification recorded 1,666 passing
 workspace tests and 806 passing CLI tests with default features disabled.

@@ -9,19 +9,23 @@ successful writing, with temporary files removed after failures.
 Application output exposes the selected package entry as `main`. Library output
 uses the external aliases from the manifest export table and starts resolution
 from those exports. It must not introduce the application entry automatically.
-Core Wasm library function exports support scalar signatures and can also
-return primitive `T?`, `T ! Error` or `T ?! Error` outcomes when they take
-owned scalar parameters. These outcomes use a private `(ptr, size)` result
-wrapper, exact manifest-alias metadata, and separate 16-byte-aligned return
-cells. Each export reuses its return cell on the next call; a host must copy or
-finish using a result before calling that same export again. Component output
-supports these library signatures with up to 16 scalar parameters; larger flat
-signatures are rejected. Boundary tests build and call exactly 16 parameters,
-and verify that 17 parameters are rejected without replacing an existing
-artifact. A zero-argument application
-entry returning primitive `T?`, two-level `(T?)?` for scalar `T`, `T ! E` or `T ?! E` with a primitive success payload uses
-the private [outcome entry adapter](outcome-implementation.md). Other aggregate
-application signatures and aggregate library exports are rejected with LE900.
+Core Wasm library exports support scalar signatures, the documented aggregate
+and borrowed String result shapes, and `T?`, `T ! Error` or `T ?! Error`
+outcomes with owned scalar parameters. Outcome values use a private `(ptr,
+size)` result wrapper, exact manifest-alias metadata, and separate 16-byte-aligned
+return cells. Each export reuses its return cell on the next call; a host must
+copy or finish using a result before calling that same export again. Package ABI
+metadata v12 describes these private aggregate and borrowed-result forms; it is
+not a stable external ABI. See [package
+dependencies](package-dependencies.md).
+
+Component output supports the scalar and aggregate shapes in the
+[Component contract](component-model-contract.md), with up to 16 flattened
+canonical parameters; larger flat signatures are rejected. Boundary checks
+accept 16 parameters and reject 17 without replacing an existing artifact. A
+zero-argument application entry returning primitive options through 32 nested
+levels or supported `T ! E` / `T ?! E` forms uses the private
+[outcome entry adapter](outcome-implementation.md).
 
 The default output is an experimental core Wasm module. `mb build --component`
 can also produce application and library components with scalar
@@ -31,7 +35,8 @@ Unit or primitive success payloads and root or supported derived Error records,
 and owned scalar parameters.
 Neither form carries a stable Memobits ABI, dependency packaging, or a
 compatibility promise. Typed host imports are supported through the current
-experimental `extern` interface and the WIT console import. Other component host imports remain pending.
+experimental `extern` interface and the WIT console imports `write_i32`,
+`read_scalar`, and `write_scalar`. Other component host imports remain future work.
 Relative explicit output paths are interpreted from the invoking directory.
 Default paths must remain inside the project's build output directory and must
 not use unchecked package metadata as path segments.

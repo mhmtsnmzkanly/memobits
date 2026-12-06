@@ -128,13 +128,13 @@ fn main() -> i32 {
   and `f32` and `f64`. The application adapter accepts zero-argument
   `T?`, scalar options through thirty-two levels, `T ! E` and `T ?! E` entries, including aliases
   where their shapes match the supported forms. Deeper options,
-  outcomes with aggregate success payloads, other aggregate application
-  signatures, and aggregate library exports get LE900.
-- The current version 8 adapter exports `main` with two Wasm `i32` results
+  outcomes with aggregate success payloads, unsupported aggregate application
+  signatures and unsupported library export shapes get LE900.
+- The current version 12 adapter exports `main` with two Wasm `i32` results
   (address and size) and its backing memory as `__mb_entry_memory_v1`. The
   caller-owned return cell follows the configured guest stack. The guest call
   retains the full configured stack budget. The decoder remains compatible
-  with versions 2 through 7 metadata.
+  with versions 2 through 11 metadata.
 - The `memobits.entry` custom section carries a version byte, outcome family,
   success primitive tag, payload offset, optional inner offset (zero for
   `T ! E` and `T?`; for `T ?! E` the scalar offset inside the `Option` cell;
@@ -185,22 +185,25 @@ parameters and return primitive `T?`, `T ! Error` or `T ?! Error`. Optional
 and success payloads support bool, char, integer and float types. Outcome
 errors support root `Error` and derived Error records with public primitive or
 String fields; the core runner preserves each field and concrete type identity.
-Component adapters transfer returned String storage through canonical UTF-8 and
-release guest allocations in `post-return`.
-Aggregate success payloads and reference parameters are not part of this slice. `T ?! Error`
+Component adapters transfer returned String/List/record/enum/array storage
+through canonical layouts and release guest allocations in `post-return`.
+Unsupported aggregate success payloads and general reference parameters are not
+part of this slice. `T ?! Error`
 preserves `Ok(Some(value))`, `Ok(None)` and `Err(error)`.
 
 For core Wasm, each outcome export has a private two-word `(ptr, size)` wrapper
-result and exact manifest-alias metadata in `memobits.library.exports`. Each
+result and exact manifest-alias metadata in `memobits.library.exports`. Supported
+package exports also carry ABI v12 descriptors for nested outcomes, supported
+aggregate Error fields, and borrowed String Option result paths. Each
 export has its own 16-byte-aligned result cell. Its next call reuses that cell,
 so a host must copy the result or finish reading it before calling the same
 export again. The alias metadata keeps distinct exports' result layouts and
 outcome families separate.
 
-The Component boundary converts these values to canonical WIT `option<T>`,
+The Component boundary converts supported values to canonical WIT `option<T>`,
 `result<T, error>` or `result<option<T>, error>` as appropriate. It accepts at
-most 16 scalar parameters because indirect canonical parameter lowering is
-not yet implemented. See the [Component Model contract](component-model-contract.md)
+most 16 flattened canonical parameters; larger signatures are rejected. See the
+[Component Model contract](component-model-contract.md)
 and the [runnable component example](../../examples/topics/component/README.md)
 for export selection and the CLI's zero-argument invocation limit.
 

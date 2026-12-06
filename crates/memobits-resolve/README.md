@@ -15,9 +15,9 @@ Enum variant paths in expressions and in `match` patterns are checked through lo
 imported enum is expanded and checked by the module loader (ME006/ME007). Pattern bindings are
 scoped to their arm.
 
-This is not a type or ownership checker. Dependency loading, reexports and complete
-public-signature visibility
-closure are not implemented. Direct exposure of private local types in public
+This is not a type or ownership checker. Package dependency loading is owned by
+`memobits-project` and the CLI package graph, not this crate. Reexports and
+complete public-signature visibility closure are not implemented. Direct exposure of private local types in public
 functions, aliases, fields, and enum payloads is rejected (ME010). Imported annotation targets must be types, but
 complete value/type namespace validation remains for semantic analysis.
 

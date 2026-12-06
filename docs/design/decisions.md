@@ -57,9 +57,10 @@ grant mutation; its payload binding remains read-only.
 
 ## Project and build
 
-The [host profile manifest design](host-profiles.md) records the next schema
-for per-host entry points, interfaces, and artifact settings. The rules below
-describe the existing schema where their field locations differ.
+The [host profile manifest design](host-profiles.md) is a historical future-schema
+proposal for per-host entry points, interfaces, and artifact settings. The
+implemented manifest and current status are documented in the [project
+crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.md).
 
 - The project is a Rust workspace with crates under `crates/`; implementation
   begins with project discovery/configuration and diagnostics.
@@ -2109,7 +2110,7 @@ R1 owning overwrite and the H3 generics step).
 
 ## Execution engines and the Component Model (2026-11-26, user decision)
 
-> Implementation status: S5-2a is complete. S5-2b and S5-2c have shipped first slices, including direct WIT `string` and primitive-element `list<T>` parameters/results, application two-level scalar options `(T?)?` as WIT `option<option<T>>`, Unit result outcomes, and CLI console text I/O; lists of owned values, other aggregate mappings and additional host capabilities remain future work. See the [roadmap](../roadmap.md) for current limits.
+> **Historical implementation checkpoint (2026-11-26).** This paragraph records the initial delivery only; its limits were later expanded. Current Component and package ABI support, including nested options through 32 levels, aggregate mappings and borrowed String results, is summarized in the [roadmap](../roadmap.md) and [Component contract](component-model-contract.md).
 
 - Two engines are used, selected by command rather than by a flag:
   - `mb run` and `mb test` use **wasmi** (interpreter: instant start, fuel
@@ -2121,18 +2122,11 @@ R1 owning overwrite and the H3 generics step).
   Core `.wasm` behavior is covered by engine parity tests for `mb run` and
   `mb exec`. wasmtime is built behind a
   Cargo feature that is enabled by default for `mb`.
-- The Component Model is the external ABI direction: supported exported
-  signatures map scalar types, direct `string` values, primitive application options, two-level scalar `(T?)?`, and selected error outcomes; the broader mapping
-  plan includes `string`→`string`, `List<T>`→`list<T>`, `T?`→`option<T>`,
-  `T ! E`→`result<T, E>`, structs→`record`, enums→`variant`, tuples→`tuple`,
-  with names in kebab-case. This broader mapping is not fully implemented.
+- The Component Model is the external ABI direction. The current bounded scalar, String, List, record, enum, array, outcome and borrowed-result mappings are implemented as described in the roadmap; this dated decision records the original direction, not the current support boundary.
 - The CLI console profile supports WIT imports for integer output and Unicode scalar input/output. Additional host capabilities mapped from `[host] profile` remain future work.
 - Original planned order and current status: (1) `mb exec` with wasmtime and
   engine parity tests — complete; (2) WIT type mapping and
-  `mb build --component` — partial, with scalar components, primitive application options, two-level nested scalar options and a limited
-  application outcome slice shipped; (3) host capabilities as WIT imports —
-  partial, with the CLI console import shipped. Other aggregate mappings, derived
-  errors and additional capabilities remain gated; Unit outcome payloads are shipped.
+  `mb build --component` — partial, with the current bounded aggregate, option and outcome slices shipped; (3) host capabilities as WIT imports — partial, with the CLI console capabilities shipped. Additional capabilities remain gated; see the roadmap for current status.
   Core Wasm and Component library exports now also support primitive `T?`,
   `T ! Error` and `T ?! Error` results with owned scalar parameters; outcomes
   require exact root `Error`. Component functions accept at most 16 flattened

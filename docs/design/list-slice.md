@@ -102,8 +102,9 @@ call result can also be the receiver of `.len()`, `.get(index)`,
 `.contains(value)`, or `.index_of(value)`. The call runs once before any
 argument and its result lives in a temporary owner until the read finishes.
 Normal early exits during argument evaluation release it through lexical
-cleanup. Other temporary uses, indirect calls, nesting, subscript syntax,
-and exports remain gated.
+cleanup. This paragraph records the first source slice; later work added nested
+Lists, indexed List places, function-value transport, and bounded package and
+Component exports. See the [roadmap](../roadmap.md) for the current limits.
 [Runnable guide](../../examples/guide/src/collections.mb)
 
 ## Source scope

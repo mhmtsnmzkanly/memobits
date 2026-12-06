@@ -7,18 +7,24 @@ application entry export or library export aliases; the backend does not infer
 project visibility or roots.
 
 `compile_application_traced` exports the selected entry as `main`. A zero-argument
-entry returning primitive `T?`, scalar options nested through sixteen levels, or `T ! E` / `T ?! E` with a primitive success payload uses
+entry returning primitive `T?`, scalar options nested through thirty-two levels, or `T ! E` / `T ?! E` with supported success payloads uses
 the private [outcome entry adapter](../../docs/design/outcome-implementation.md).
 It exports an address/size wrapper and its backing memory, and records decoding
-metadata in `memobits.entry`. Library exports use scalar signatures.
+metadata in `memobits.entry`. The CLI selects the exported entry and adds
+private package or Component boundary adapters where required.
 
-The current backend supports primitive signatures, constants, captures,
-assignments, direct calls, returns, branches, and arbitrary basic-block edges.
-It uses a dispatcher loop for control flow and stages edge arguments before
-copying block parameters. Integer arithmetic checks overflow, division by zero,
-and signed minimum divided by negative one. Floating operations use Wasm IEEE
-behavior. Invalid bool, Unit, and narrow integer parameters trap at function
-entry. Indirect calls and non-primitive types are reported with LE900.
+The backend supports scalar and aggregate IR used by arrays, structs, enums,
+tuples, Lists and owned Strings, as well as constants, captures, assignments,
+direct and supported indirect calls, returns, branches, and arbitrary
+basic-block edges. The CLI applies additional gates when generating public
+application, library, package and Component boundaries; those supported shapes
+and limits are documented in the [Component contract](../../docs/design/component-model-contract.md)
+and [package dependency contract](../../docs/design/package-dependencies.md).
+The backend uses a dispatcher loop for control flow and stages edge arguments
+before copying block parameters. Integer arithmetic checks overflow, division
+by zero, and signed minimum divided by negative one. Floating operations use
+Wasm IEEE behavior. Invalid bool, Unit, and narrow integer parameters trap at
+function entry.
 
 The current ABI is experimental: bool and 8/16/32-bit integers use Wasm i32;
 64-bit integers use i64; f32/f64 map directly; Unit has no external result.
@@ -46,9 +52,11 @@ address), as array-valued `if`/block results (array block parameters are frame
 cells; a join edge copies the argument) and as call results (struct-return: a
 hidden trailing pointer parameter addresses the call's own cell in the caller's
 frame, and `return` copies into it). Element access is bounds-checked on every
-index and traps out of range. Exported signatures that use arrays or references
-(parameters or results), reference returns, and indirect calls remain
-unsupported. The private pointer representation is not a stable ABI.
+index and traps out of range. Raw exported signatures that use arrays or references (parameters or results)
+remain unsupported by this backend API. The CLI provides separate adapters for
+selected public shapes, including the bounded borrowed String Option results.
+General reference returns remain unsupported. The private pointer
+representation is not a stable ABI.
 
 A struct local or value also owns an inline frame cell. Fields are laid out in
 declaration order at natural alignment (size and alignment of the struct are those of
@@ -61,8 +69,9 @@ reference's pointer), so `Load` is unchanged. Structs reuse the array aggregate 
 owned struct parameters are copied into the callee's cell, `borrow`/`share` parameters
 are the owner's address, results go through the hidden trailing pointer, struct block
 parameters are frame cells, and whole-struct `Assign`/`Capture`/`Store` are
-`memory.copy`. `main` and `[export]` signatures with structs or struct references are
-rejected with LE900 (no external struct ABI). Aggregates nest (A3): a struct or array field
+`memory.copy`. Raw `main` and `[export]` signatures with structs or struct references do not
+have a direct core ABI; the CLI provides bounded package and Component adapters
+for supported public shapes. Aggregates nest (A3): a struct or array field
 is stored inline at its own natural alignment (written with `memory.copy` from the field
 operand's cell), arrays of structs stride by the struct size, and layout is computed
 dependencies first with checked arithmetic (overflow is a diagnostic, an oversized frame
@@ -76,8 +85,8 @@ the variant's offsets and then the tag at offset 0 (`u8` up to 256 variants, `u1
 65536, else `u32`; the tag value is the variant index). The payload area starts at the tag
 size aligned to the largest payload alignment of any variant, the size is the largest
 variant extent rounded to the enum alignment, nested aggregates are inline, and all
-arithmetic is checked. The layout is internal. User-defined enums in application entry or library
-export signatures are rejected with LE900. An enum frame over
+arithmetic is checked. The layout is internal. User-defined enums do not have a direct raw Wasm ABI; the CLI provides bounded
+package and Component adapters for supported public enum shapes. An enum frame over
 `[build].stack_size` triggers the usual stack diagnostic. In-crate tests read the tag and payload bytes through the
 test-only `__test_memory` export.
 

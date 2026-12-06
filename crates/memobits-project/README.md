@@ -5,13 +5,14 @@ executing, or compiling source files. The default manifest is `project.toml`;
 `Project::load` accepts another manifest path (relative to its directory argument,
 or absolute). Relative source paths resolve against the selected manifest.
 
-The [host profile manifest design](../../docs/design/host-profiles.md) describes
-the next schema. The examples below use the schema accepted by the current CLI.
+The manifest schema below is implemented by the current CLI. The separate
+[host profile document](../../docs/design/host-profiles.md) is a historical
+proposal for a future schema and does not describe the current manifest.
 
 ```toml
 [package]
 name = "example"
-version = "0.1.0" # optional metadata, not yet semver-validated
+version = "0.1.0" # optional package metadata
 entry = "main::run" # optional for libraries with exports
 src = "./src" # optional; default shown
 
@@ -53,13 +54,14 @@ and package-local preludes for the resolver. Core Wasm builds can resolve and
 bundle direct source package functions and types through that view. It also
 exposes selected, validated binary export signatures to the linking stage.
 Core Wasm library builds attach versioned `memobits.package.interface` metadata
-when exports use supported scalar signatures, empty-tuple parameters, owned
-`string` parameters/results, and recursively nested `List<T>` values with
-primitive or String leaves through 16 levels. Metadata v4 adds List shapes;
-v3 records String signatures and private memory/allocator bridge exports while
-v1 scalar, v2 empty-tuple, and v3 String interfaces remain readable. Wasmi and
-Wasmtime copy owned List values and nested String/List allocations across
-independent module memories, then clean transferred inputs and results.
+for supported scalar, empty-tuple, owned String, recursive List, record, array,
+enum, outcome, and borrowed String Option result signatures. The current package
+interface format is v12, independently versioned from entry outcome metadata.
+Wasmi and
+Wasmtime copy supported owned values and nested String/List allocations across
+independent module memories, then clean transferred inputs and results. The
+exact public shapes and metadata compatibility rules are in the [package
+dependency contract](../../docs/design/package-dependencies.md).
 Binary graph loading validates metadata, package selections, and exact Wasm
 function signatures, and rejects unlisted function exports. Selected binary
 functions have resolver-visible external declarations; their calls lower to
@@ -69,9 +71,9 @@ runtimes, including transitive bundled packages. Core builds store external
 binary dependencies in a deterministic adjacent sidecar with SHA-256 hashes;
 nested external dependencies are flattened into the same sidecar. Artifact
 `run` and `exec` validate and load this graph before starting the guest.
-Source dependencies with
-`external = true` are rejected explicitly
-until separate source artifact layouts are implemented.
+Source and binary dependencies may be marked `external = true`; external
+dependencies are carried in the adjacent hash-checked sidecar. Source package
+builds are compiled into their own artifacts before being linked.
 
 `src/math/vector.mb` maps to `math::vector`; `mod.mb` has no special meaning.
 Candidates sort by module name. Paths are canonical absolute paths; symlink

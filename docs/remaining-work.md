@@ -1,7 +1,7 @@
 # Remaining work and priorities
 
-This document is a planning guide for contributors who are new to Memobits. It
-summarizes current remaining work and suggests an order. It
+Status updated: 2026-12-06. This document is a planning guide for contributors
+who are new to Memobits. It summarizes current remaining work and suggests an order. It
 is not a release schedule or a promise that every open idea will be implemented.
 The [roadmap](roadmap.md) records project status, the
 [feature inventory](design/feature-inventory.md) describes individual features
@@ -10,56 +10,16 @@ explains the external interface boundaries.
 
 ## Context
 
-Memobits compiles programs to WebAssembly. `mb run` and `mb test` use the Wasmi
-engine for development; `mb exec` uses Wasmtime to execute built artifacts.
-The project can also build experimental WebAssembly Components, whose public
-interfaces use WIT (WebAssembly Interface Types).
-
-The current core Wasm and Component library boundaries support scalar
-functions and library functions with owned scalar and `string` parameters;
-Components also support direct `string` results through the canonical ABI and
-library `(borrow string)? from parameter` results lifted as owned
-`option<string>` values, including nested Option chains. Binary package core
-Wasm calls preserve these borrowed results through source-aware descriptor
-rehoming in both supported engines.
-Components also map direct `List<T>` parameters and results to WIT `list<T>` for
-primitive `T` and `String`, recursively through 16 nested list levels. Inputs
-are copied into guest-owned storage, canonical input buffers are released at
-each nesting level, and nested result elements are released after canonical
-post-return. Nesting beyond 16 levels and other aggregate element types remain
-open. Public, non-generic records with primitive, `String`, and primitive- or
-String-element List fields map to named WIT records. All fields must be public, field names
-must remain unique after WIT normalization, and the adapter copies values
-between canonical records and guest-owned core storage. Record `String` fields
-use canonical UTF-8 allocation and post-return cleanup. Primitive-element List
-fields use canonical list lowering, guest-owned copies, and post-return
-cleanup, including records that combine List, `List<String>`, and String fields.
-Nested List or record fields and unsupported aggregate shapes remain gated.
-Public non-generic unit-only enums map to WIT `enum` values. Payload enums map
-to WIT `variant` when cases are unit-only, carry at most one primitive payload
-with a shared canonical value type, carry String payloads, carry recursive
-primitive/String List payloads through sixteen levels (with one shared WIT List
-type across List cases), or carry one public record payload type with the
-record adapter's supported fields.
-The adapter converts compact guest tags and aligned payloads; String and List
-payload ownership crosses through canonical allocations and result
-`post-return` cleanup. Other owned or multi-value payload cases and other
-aggregate element types remain open.
-Primitive `T?`, `T ! Error` or `T ?! Error` results require primitive payloads
-and root or supported derived `Error` values for both outcome forms. Derived
-errors preserve public primitive and String fields, plus recursively nested
-public records with primitive/String leaves, and concrete identity. Other
-aggregate field shapes remain gated. Components accept up to 16
-flattened canonical parameters. Application entries can also return primitive
-`T?`, exactly
-one-to-thirty-two-level scalar options, `T ! Error`, and `T ?! Error` values, with root or supported derived errors
-for the two result forms. The CLI console profile reads and writes UTF-8
-text as Unicode scalars. `read_scalar` returns `0x110000` at EOF, preserves CR
-and LF, and traps on invalid or truncated UTF-8; `write_scalar` emits one scalar
-without adding a line ending. Source, core Wasm and Component execution share
-these host capabilities. These slices do not establish a stable external ABI
-or complete the broader Component Model work.
-
+Memobits compiles programs to WebAssembly. `mb run` and `mb test` use Wasmi;
+`mb exec` uses Wasmtime. The repository supports experimental Components,
+local source and binary package graphs, private package metadata, and a bounded
+CLI console profile. Component and package boundaries support the scalar,
+String, List, record, enum, array, outcome, and borrowed String result shapes
+listed in the [Component contract](design/component-model-contract.md) and
+[package dependency contract](design/package-dependencies.md). These remain
+experimental interfaces, not stable cross-language ABIs. The next roadmap item
+is to select additional host capabilities only when a concrete application
+needs them; file access remains deferred.
 ## Priority and estimates
 
 **P1** delivers an end-to-end text workflow and a runnable example that exercises
@@ -120,7 +80,7 @@ uses borrowed pieces and capacity-reusing `push_str` to decode doubled quotes.
 | --- | --- | --- |
 | Returning borrowed substring views | Partial | `-> (borrow string)? from parameter` supports direct and function-value calls, returned-view call chains, local Option chains, explicit early returns, `if`/`match` joins, and one borrowed Option nested through user-defined record fields and custom enum variant payloads in source and core Wasm. Direct borrowed results and one borrowed Option field in a public record result map to nested WIT options with canonical string ownership and `post-return` cleanup. WIT maps fixed arrays containing multiple borrowed Options to fixed-length tuples, and custom enum branches carrying borrowed Option chains to named variants with `option<string>` payloads. It assigns each present view its own caller-frame descriptor and releases each canonical string in `post-return`. Binary package metadata v12 carries one borrowed Option record field, fixed arrays of borrowed Option chains, and one custom enum payload with source/path/depth metadata; Wasmi and Wasmtime rehome these views into caller storage before temporary cleanup. Untyped raw Wasm conventions remain open. |
 | Package distribution and reproducibility | First local slice complete | `memobits.lock` v1 records exact local identities, selected exports, edge-local bundled/sidecar policy, source input hashes and binary artifact hashes. `mb lock` refreshes atomically; `mb lock --check` verifies without writing; build/check/source run/test validate an existing lock, and `--locked` requires one. Remote fetching, registries, ranges and signatures remain deferred. See the [package dependency design](design/package-dependencies.md). |
-| Language Server Protocol (LSP) — S5-4 | 10–20 days for a bounded initial version | A stdio JSON-RPC server now discovers one or more workspace roots, publishes syntax and in-memory semantic diagnostics, includes newly opened source modules in workspace resolution, follows same-module and direct/grouped/module-only imports plus visible function, closure, match-arm and expression-block declarations, filters completion to current/imported modules plus visible locals, applies full or ranged document changes, and supports cancellable asynchronous definition/completion requests. See [LSP design](design/lsp.md). |
+| Language Server Protocol (LSP) — S5-4 | Initial slice shipped | A stdio JSON-RPC server now discovers one or more workspace roots, publishes syntax and in-memory semantic diagnostics, includes newly opened source modules in workspace resolution, follows same-module and direct/grouped/module-only imports plus visible function, closure, match-arm and expression-block declarations, filters completion to current/imported modules plus visible locals, applies full or ranged document changes, and supports cancellable asynchronous definition/completion requests. See [LSP design](design/lsp.md). |
 | Other WIT host capabilities — S5-2c | 3–8 days per capability | Choose capabilities from concrete applications, including file access if needed. Each needs a contract, host implementation, import validation, and tests for supported execution modes. |
 | Known language and ownership gaps | 1–8 days per slice | A consuming `self` method may move a direct field after its receiver is destructured into owned locals. Borrowed/shared receivers and nested partial moves remain gated. Verify move, loan, and cleanup behavior for each additional fix. |
 | Language ergonomics and tooling | 2–10 days per slice | Explicit type and const arguments on generic free-function and method calls are implemented as `callee<T, 4>(...)`; generic interface and inherent methods support method-level bounds and inference. Integer range, nominal struct and finite f32/f64 equality patterns are implemented with validation and source/Wasm lowering. Interpolation has bounded width, alignment, fill, integer binary/octal/lowercase/uppercase-hex radix, alternate prefixes, sign-aware numeric zero padding and fixed float precision. Integer helper APIs now include Rust-compatible bit counts. `mb fmt` breaks long member chains at `.`; individual string literal tokens stay intact and may exceed the configured width. |

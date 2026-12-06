@@ -1,9 +1,10 @@
 # Host profiles in project.toml
 
-The next manifest schema groups entry points, external interfaces, and
-artifact settings by named host profile. The example uses a profile named
-`cli`. This is an accepted design for a future schema. The current CLI still
-uses the [implemented manifest schema](../../crates/memobits-project/README.md).
+> **Historical proposal — not the current manifest schema.** This document
+> describes a possible future profile layout. The current CLI uses top-level
+> `[host] profile = "cli"` and `[[host.imports]]`, plus `[build]` settings; see
+> the [project manifest reference](../../crates/memobits-project/README.md).
+> No migration to this proposal has been scheduled.
 
 ## Project-wide settings
 
@@ -11,7 +12,7 @@ uses the [implemented manifest schema](../../crates/memobits-project/README.md).
 | --- | --- |
 | `[package]` | `name`, `version`, and `src`. All profiles use the same source root, which defaults to `./src`. |
 | `[prelude]` | Short names made available to source code without an explicit `use`. An entry such as `Point = "geometry::Point"` can refer to a module in the project's own source tree. Its target should resolve consistently across profiles. Use an explicit import in a host-specific module for names that only that module needs. |
-| `[dependencies.<name>]` | Shared package declarations. Retain `type` (`source` or `binary`), `src`, required `import`, and optional `external` (default `false`). An empty `import` list selects all public exports. The current manifest reader accepts the declarations. Cross-package linking is pending. |
+| `[dependencies.<name>]` | Shared package declarations. Retain `type` (`source` or `binary`), `src`, required `import`, and optional `external` (default `false`). An empty `import` list selects all public exports. These package declarations exist in the current manifest; local source and binary package linking is implemented and documented in [package dependencies](package-dependencies.md). |
 
 A host-independent library can be built once and reused by profiles that
 accept the same artifact and external interface. Produce separate artifacts

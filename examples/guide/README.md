@@ -63,14 +63,16 @@ Result: Ok(i32(42))
 
 For the currently supported component setup and its limits, see the
 [component example](../topics/component/README.md). Application entries support
-primitive `T?`, scalar options through thirty-two levels, and `T ! Error` / `T ?! Error`
-with bool, char, integer or float success payloads, Unit success, and root or
-supported derived errors. Library exports cover primitive option and outcome
-results with owned scalar parameters. Direct WIT strings, lists through 16
-nested levels, supported records, enums, and fixed arrays use canonical
-adapters with guest-owned copies and cleanup; other aggregate shapes, deeper
-nested lists, unsupported enum payloads, and unsupported derived-error fields
-remain gated. The CLI runner invokes only zero-argument exports.
+primitive `T?`, scalar options through thirty-two levels, and `T ! Error` /
+`T ?! Error` with bool, char, integer or float success payloads, Unit success,
+and supported root or derived errors. Library exports support scalar options
+and outcomes with owned scalar parameters, plus the borrowed String result
+shapes documented by the Component Model contract. Direct WIT strings, nested
+lists through sixteen levels, supported records, enums, and fixed arrays use
+canonical adapters with guest-owned copies and cleanup. Other aggregate shapes,
+deeper nested lists, unsupported enum payloads, and unsupported derived-error
+fields remain gated. `mb run` and `mb test` use zero-argument exports; `mb exec`
+also invokes supported Components.
 
 ## Editor support
 
@@ -79,6 +81,6 @@ directory as its workspace root. The first server version provides syntax and
 in-memory semantic diagnostics, newly opened source modules in workspace
 resolution, same-module and direct/grouped/module-only import go-to-definition,
 imported-symbol completion, visible function-local navigation/completion and
-full or ranged document synchronization. Match-arm and closure scopes are not
-resolved yet. See the
+full or ranged document synchronization. Rename, formatting, semantic tokens,
+and full cross-module lexical scope resolution remain open. See the
 [LSP contract](../../docs/design/lsp.md).

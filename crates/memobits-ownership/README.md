@@ -27,11 +27,12 @@ owner writes and consumes, overlapping `Share` access, call argument loans,
 and repeated live `Share` loan sites in loops. BE005 reports loan conflicts in source terms (for example "cannot write `l.a.x`
 while it is shared") with notes at the place where the live loan began and where
 it is used later; identical diagnostics (same code and span) are reported once.
-Invalid IR is rejected with BE003, and reference-valued function returns are
-currently unsupported and reported with BE006. This pass is conservative at
-control-flow joins and does not yet model returned-reference provenance or
-implement complete language-level borrow semantics. The backend also does not
-support reference returns.
+Invalid IR is rejected with BE003. General reference-valued function returns
+remain unsupported and are reported with BE006. A bounded borrowed String
+Option result form carries explicit source provenance through its dedicated
+analysis and lowering path; it does not enable general returned-reference
+provenance. This pass is conservative at control-flow joins and does not
+implement complete language-level borrow semantics.
 
 Struct owners follow the array rules: `StructNew` consumes its field operands,
 `FieldAddr` reads (not consumes) its owner (a struct local or a reference to one) and

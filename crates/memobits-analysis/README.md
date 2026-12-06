@@ -6,8 +6,11 @@ its unit and integration coverage.
 
 The compiler-known `T?`, `T ! E` and `T ?! E` (`T? ! E`) types instantiate owned
 enum payloads. Analysis checks the nominal Error bound and supports ancestor
-borrow/share coercions on direct internal call arguments. Reference type
-arguments and embedded loans are pending.
+borrow/share coercions on direct internal call arguments. The narrow borrowed
+String Option result form is supported for internal functions with an explicit
+`from` source, including its documented aggregate placements; general
+reference-bearing type arguments and other embedded loans remain gated. See
+the [roadmap](../../docs/roadmap.md) for the current boundary.
 
 `check_control_flow(&Module)` reports `TE020` for `break` and `TE021` for
 `continue` outside a loop. It traverses nested blocks and expressions.
@@ -95,7 +98,7 @@ or immutable roots); whole sub-aggregate replacement (`l.a = P { .. }`, `a[i] = 
 sub-aggregate out (`let q := l.a;`, `let r := a[i];`, as an owned argument, returned) is
 TE022 (partial moves are deferred). A struct containing itself by value, also through
 arrays, is TE026.
-Structs in exported signatures are rejected later by the backend (LE900). TE016 (unsupported enum declaration) is retired: enums are supported since B1.
+Raw Wasm signatures containing unsupported aggregate or reference shapes are rejected by the backend (LE900); the CLI provides separate adapters for the bounded public package and Component shapes. TE016 (unsupported enum declaration) is retired: enums are supported since B1.
 Lowering emits `StructNew` and `FieldAddr` + `Load`; `TypedModule::types` carries the
 checked struct definitions.
 
