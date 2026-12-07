@@ -89,3 +89,18 @@ fn bang_result_entry_runs_in_source_and_wasm() {
     assert_eq!(wasm.stdout, b"Result: Ok(i32(42))\n");
     assert!(wasm.stderr.is_empty(), "{wasm:?}");
 }
+
+#[test]
+fn check_explains_misplaced_parameter_access() {
+    let f = fixture("fn wrong(share level: i32) {} fn main() -> i32 ! Error { Ok(42) }");
+    let output = f.run(&["check"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("error[SE002]: expected identifier"), "{text}");
+    assert!(
+        text.contains("help: write parameter access after the colon: `name: borrow T` or `name: share T`"),
+        "{text}"
+    );
+    assert!(!f.0.join("target").exists());
+}

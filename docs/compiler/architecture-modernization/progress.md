@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | Planned | FW-00 |
+| FW-01 | In progress — FW-01a | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -188,6 +188,27 @@ or equivalence script.
 - Next: FW-01 diagnostics (one bounded child per diagnostic) and FW-04a
   read-only ownership audit once FW-00 is incorporated. Keep semantic rules
   and negative tests intact.
+
+## FW-01a — Named-parameter access diagnostic (2026-12-07)
+
+- Status: In progress; candidate tests and CI pending.
+- Baseline: `77c969198674d1fb08c31500fa802ad4d5f35a9b`, FW-00 record merged in PR
+  [#25](https://github.com/mhmtsnmzkanly/memobits/pull/25).
+  [Post-merge CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47742495451)
+  passed (documentation-only); compiler baseline is FW-00 above.
+- Scope: SE002 for misplaced named parameter access, e.g.
+  `share level: i32` instead of `level: share i32`. Keep error code,
+  primary text, offending token span and recovery unchanged. Add help
+  only when a reserved access keyword is followed by an identifier and
+  a colon in a named-parameter position. Receiver syntax is unchanged.
+- Changes: syntax item parser, parser tests, CLI check integration test.
+  Added two parser tests (invalid forms, valid forms and unrelated errors)
+  and one CLI test for rendered help. Existing language semantics,
+  guide and its 187 tests unchanged.
+- No locally executed tests or benchmark claim. Pending Fast and Full
+  CI; compare FW-00 baseline, expected increase of two workspace parser
+  tests and one CLI integration test (also one in the lightweight CLI).
+- Next: verify candidate, then continue FW-01 diagnostic children.
 
 ## Entry template for each package
 

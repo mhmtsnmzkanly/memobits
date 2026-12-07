@@ -584,6 +584,69 @@ fn parses_documented_access_conversion_suffixes() {
 }
 
 #[test]
+fn misplaced_named_parameter_access_has_a_targeted_hint() {
+    for (source, access) in [
+        ("fn f(share level: i32) {}", "share"),
+        ("fn f(borrow level: i32) {}", "borrow"),
+        ("fn f(var share level: i32) {}", "share"),
+        ("fn f(x: i32, borrow level: i32) {}", "borrow"),
+        ("extern fn f(share level: i32);", "share"),
+        (
+            "interface I { fn f(borrow self, share level: i32); }",
+            "share",
+        ),
+        (
+            "type T; extend T { fn f(share self, borrow level: i32) {} }",
+            "borrow",
+        ),
+    ] {
+        let parsed = parse(SourceId(6), source);
+        let error = parsed.diagnostics.first().expect("invalid parameter");
+        assert_eq!(error.code.to_string(), "SE002", "{source}");
+        assert_eq!(error.message, "expected identifier", "{source}");
+        assert_eq!(
+            error.help.as_deref(),
+            Some("write parameter access after the colon: `name: borrow T` or `name: share T`"),
+            "{source}"
+        );
+        let span = error.span.unwrap();
+        assert_eq!(span.source, SourceId(6));
+        assert_eq!(&source[span.start..span.end], access, "{source}");
+        assert_eq!(span.start, source.rfind(access).unwrap(), "{source}");
+    }
+}
+
+#[test]
+fn named_parameter_hint_preserves_valid_syntax_and_unrelated_errors() {
+    for source in [
+        "fn f(level: borrow i32, other: share i32, var value: i32) {}",
+        "interface I { fn f(borrow self, level: share i32); }",
+        "type T; extend T { fn f(share self, level: borrow i32) {} }",
+    ] {
+        let parsed = parse(SourceId(6), source);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+    }
+    for source in [
+        "fn f(borrow: i32) {}",
+        "fn share() {}",
+        "fn f() { let share := 1; }",
+        "interface I { fn f(borrow value: i32); }",
+    ] {
+        let parsed = parse(SourceId(6), source);
+        assert!(!parsed.diagnostics.is_empty(), "{source}");
+        assert!(
+            parsed.diagnostics.iter().all(|error| error.help.is_none()),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
 fn borrow_and_share_remain_reserved_as_function_and_binding_names() {
     for source in ["fn borrow() {}", "fn f() { let share := 1; }"] {
         let result = parse(SourceId(6), source);
