@@ -122,7 +122,7 @@ fn nested_tuple_owner_does_not_open_by_value_nominal_transport() {
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(stderr.contains("LE900"), "{stderr}");
     assert!(
-        stderr.contains("structs with String fields can cross internal calls only as borrow or share parameters"),
+        stderr.contains("this heap-owning struct shape can cross internal calls only as borrow or share parameters"),
         "{stderr}"
     );
 }
