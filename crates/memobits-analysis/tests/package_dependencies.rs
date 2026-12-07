@@ -2,9 +2,13 @@ use memobits_project::{PackageGraph, Project};
 use memobits_resolve::{resolve_packages, Target};
 use std::{
     fs,
-    path::PathBuf,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
 struct TempDir(PathBuf);
 
@@ -14,12 +18,20 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "memobits-analysis-packages-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        let prefix = format!("memobits-analysis-packages-{}-{nonce}", std::process::id());
+        Self::reserve(&std::env::temp_dir(), &prefix, &NEXT_TEMP_DIR)
+    }
+
+    fn reserve(parent: &Path, prefix: &str, next: &AtomicU64) -> Self {
+        loop {
+            let sequence = next.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{prefix}-{sequence}"));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("failed to create test directory {path:?}: {error}"),
+            }
+        }
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -33,6 +45,27 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn temp_dir_reservation_skips_existing_directories_without_removing_them() {
+    let parent = TempDir::new();
+    let occupied = parent.0.join("fixture-0");
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("sentinel"), "untouched").unwrap();
+
+    let next = AtomicU64::new(0);
+    let first = TempDir::reserve(&parent.0, "fixture", &next);
+    let second = TempDir::reserve(&parent.0, "fixture", &next);
+    assert_eq!(first.0, parent.0.join("fixture-1"));
+    assert_eq!(second.0, parent.0.join("fixture-2"));
+    drop(first);
+    assert!(second.0.is_dir());
+    drop(second);
+    assert_eq!(
+        fs::read_to_string(occupied.join("sentinel")).unwrap(),
+        "untouched"
+    );
 }
 
 #[test]
