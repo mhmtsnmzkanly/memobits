@@ -500,7 +500,9 @@ pub(super) fn type_layout<'a>(
                         && !layout.is_tuple
                         && !layout.is_flat_string_owner))
             {
-                return Err("Wasm does not yet support arrays of this heap-owning struct shape".into());
+                return Err(
+                    "Wasm does not yet support arrays of this heap-owning struct shape".into(),
+                );
             }
             let (size, align) = type_layout(struct_layout, element)?;
             let bytes = len.checked_mul(size).ok_or(LAYOUT_OVERFLOW)?;
