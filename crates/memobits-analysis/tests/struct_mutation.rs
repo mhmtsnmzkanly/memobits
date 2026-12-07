@@ -504,9 +504,9 @@ fn explicit_argument_access_precedes_generic_whole_value_error() {
         let errors = analysis_errors(&source);
         assert_eq!(errors[0].code.to_string(), "TE017", "{errors:?}");
         assert!(
-            errors[0]
-                .message
-                .contains(&format!("argument does not match the {mode} parameter access")),
+            errors[0].message.contains(&format!(
+                "argument does not match the {mode} parameter access"
+            )),
             "{errors:?}"
         );
         let span = errors[0].span.unwrap();
@@ -519,7 +519,9 @@ fn explicit_argument_access_precedes_generic_whole_value_error() {
     assert!(errors[0].message.starts_with("whole arrays and structs"));
     assert!(errors[1].message.contains("borrow parameter access"));
 
-    lower(&main_body("var p := make(); read(p.borrow()); bump(p.share());"));
+    lower(&main_body(
+        "var p := make(); read(p.borrow()); bump(p.share());",
+    ));
 }
 
 #[test]

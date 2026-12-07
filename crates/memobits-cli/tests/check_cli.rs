@@ -30,8 +30,12 @@ fn check_reports_explicit_borrow_access_before_whole_value_error() {
     let output = f.run(&["check"]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let text = String::from_utf8(output.stderr).unwrap();
-    let access = text.find("argument does not match the borrow parameter access").unwrap();
-    let general = text.find("whole arrays and structs can only be moved").unwrap();
+    let access = text
+        .find("argument does not match the borrow parameter access")
+        .unwrap();
+    let general = text
+        .find("whole arrays and structs can only be moved")
+        .unwrap();
     assert!(access < general, "{text}");
     assert!(!f.0.join("target").exists());
 }

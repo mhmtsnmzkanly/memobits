@@ -135,6 +135,19 @@ fn construction_diagnostics_point_at_the_source() {
 }
 
 #[test]
+fn enum_equality_reports_the_operator_before_temporary_errors() {
+    let f = make_fixture();
+    let source = format!(
+        "{SHAPE}fn main() -> i32 {{ let a := Shape::Empty; let eq := a == Shape::Empty; 0 }}"
+    );
+    let text = f.error(&source, "TE007");
+    let operator = text.find("error[TE007]").unwrap();
+    let temporary = text.find("error[TE017]").unwrap();
+    assert!(operator < temporary, "{text}");
+    assert!(text.contains("use `match`"), "{text}");
+}
+
+#[test]
 fn declaration_diagnostics() {
     let f = make_fixture();
     for (source, code, text) in [

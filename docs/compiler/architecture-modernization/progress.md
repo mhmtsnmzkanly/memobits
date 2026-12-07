@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | In progress — FW-01b | FW-00 |
+| FW-01 | In progress — FW-01c | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -210,22 +210,6 @@ or equivalence script.
   tests and one CLI integration test (also one in the lightweight CLI).
 - Next: verify candidate, then continue FW-01 diagnostic children.
 
-## FW-01c follow-up — Explicit parameter access diagnostics (2026-12-07)
-
-- Status: independent draft candidate while enum diagnostic PR #28 is
-  under Full CI. Baseline `d55a754a739d2fe1ab95591c1afc2c4f56c5f9ac`; recheck against
-  current main after #28 merges, before final verification or merge.
-- F29 (sokoban-04): a named owned aggregate passed without the explicit
-  borrow/share conversion may emit a generic whole-value TE017 before
-  the more actionable access mismatch TE017. Prioritize the mismatch
-  only for the exact two diagnostics at the argument's own span. Retain
-  both messages, codes, spans, unrelated diagnostics and all validation.
-- Add analysis and CLI tests, including borrow/share, an earlier
-  independent error and valid explicit conversions. Expected workspace
-  +2 and light CLI +1 relative to this baseline; guide unchanged.
-- No local test or equivalence claim. Candidate CI pending. No change
-  to language or ownership rules.
-
 ## FW-01b — Heap-owning struct diagnostic wording (2026-12-07)
 
 - FW-01a: merged PR [#26](https://github.com/mhmtsnmzkanly/memobits/pull/26)
@@ -251,6 +235,55 @@ or equivalence script.
   should remain unchanged. Fast and Full CI pending; no local execution,
   equivalence run or benchmark claim.
 - Next: verify FW-01b, then proceed to TE017/TE007 diagnostic ordering.
+
+## FW-01c — Enum equality diagnostic order (2026-12-07)
+
+- FW-01b: merged [PR #27](https://github.com/mhmtsnmzkanly/memobits/pull/27)
+  at `d55a754a739d2fe1ab95591c1afc2c4f56c5f9ac`. Candidate `c22cc560abffed4d359a77f3f91f6ef7c0b7976c`
+  [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47823930956)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47824352074)
+  passed. Workspace Linux/macOS 1893, Windows 1894; lightweight Linux/macOS
+  934, Windows 936; guide 187 in both modes. All three changed negative
+  test functions passed on all three platforms in both modes. Initial
+  rustfmt and stale test-message failures were corrected.
+  [Post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47830200596)
+  passed.
+- FW-01c status: In progress; baseline: same merge SHA. Candidate CI pending.
+- Scope: F29 enum equality without a visible PartialEq implementation.
+  Operand checking may emit TE017 for a direct unit-variant temporary
+  before the unsupported comparison emits TE007. Move TE007 ahead of
+  those operand diagnostics only when the entire intervening suffix
+  consists of the direct temporary errors. Keep codes, messages, spans,
+  earlier diagnostics and type-checking behavior unchanged. Do not
+  reorder arbitrary TE017/TE007 pairs or relax accepted syntax.
+- Add analysis tests for both operand positions, both equality operators,
+  two temporaries, a scalar left operand, and a preceding independent
+  error; add a CLI rendering order regression. Expected workspace +2,
+  lightweight CLI +1; guide unchanged.
+- No local execution, equivalence run or benchmark claim. The separate
+  borrow-argument diagnostic reported in F29 is not claimed fixed.
+- Next: validate the candidate; inspect remaining F29 borrow-argument
+  wording, then TE024 missing option predicate hint and reference docs.
+
+## FW-01c follow-up — Explicit parameter access diagnostics (2026-12-07)
+
+- Status: draft refreshed against merged PR #28, baseline `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`.
+  PR #28 passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47861170037)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47863472706);
+  workspace 1895 Linux/macOS and 1896 Windows, lightweight 935 Linux/macOS
+  and 937 Windows, guide 187 in both modes. Both added tests passed.
+  Post-merge main CI pending. PR #29's initial rustfmt failures in its
+  two test files are corrected; fresh candidate verification pending.
+- F29 (sokoban-04): a named owned aggregate passed without the explicit
+  borrow/share conversion may emit a generic whole-value TE017 before
+  the more actionable access mismatch TE017. Prioritize the mismatch
+  only for the exact two diagnostics at the argument's own span. Retain
+  both messages, codes, spans, unrelated diagnostics and all validation.
+- Add analysis and CLI tests, including borrow/share, an earlier
+  independent error and valid explicit conversions. Expected workspace
+  +2 and light CLI +1 relative to this baseline; guide unchanged.
+- No local test or equivalence claim. Candidate CI pending. No change
+  to language or ownership rules.
 
 ## Entry template for each package
 
