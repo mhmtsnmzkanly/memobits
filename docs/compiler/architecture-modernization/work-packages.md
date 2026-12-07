@@ -90,17 +90,33 @@ programs are unchanged; link check passes.
 Dependency: FW-01. Independent children, in this order:
 
 1. LANG-16 `is_some`, `is_none`, `is_ok`, `is_err` (borrow self; no new rule).
-2. LANG-13 `char as u32`, `char::from_u32 -> char?`, numeric literal suffixes
-   (`1u64`, `0u32..6`; evidence: SE002 on suffixes, TE002 when a range inferred
-   `i32` was passed as `u32`).
+   When the methods ship, remove the FW-01d TE024 hint
+   (`outcome_predicate_help` in `crates/memobits-analysis/src/types.rs`) and
+   its tests, or keep them only for a path that still reaches field lookup,
+   and say which in the ledger. Method resolution on `Option`/`Result` is
+   compiler-known, so reuse the existing special cases for built-in collection
+   methods rather than adding a new mechanism.
+2. LANG-13 `char as u32` and numeric literal suffixes (`1u64`, `0u32..6`;
+   evidence: SE002 on suffixes, TE002 when a range inferred `i32` was passed
+   as `u32`). `char::from_u32 -> char?` is part of LANG-13 but ships as the
+   last child of FW-03, because `char::from_u32` is an associated function
+   (`Type::name`) and needs LANG-11 first. Do not add a one-off special case.
 3. LANG-15 module-level `const` arrays (evidence: a mine table rejected as a
-   non-scalar const; level data rebuilt at run time in several games).
+   non-scalar const; level data rebuilt at run time in several games). Define
+   the limits in the first change and test them at the boundary: maximum
+   element count, nesting depth of constant expressions, allowed element types
+   (scalars and nested constant arrays only; no owned elements) and what
+   `mb check` reports when a limit is exceeded.
 4. COL-08 `List::remove(i)` and `List::insert(i, x)` (evidence: snake rebuilds
    its body with pop and push each step). The `swap(i, j)` part belongs to FW-04.
 
 Acceptance per child: positive and negative guide tests, boundary and trap
 cases (out-of-range index, empty List, invalid scalar), ownership of removed
 elements for non-copyable element types, Wasm validation on both engines.
+Each child states the expected guide test count before and after in the
+ledger (the baseline is 187; one `test fn` per fact) and the expected change
+in workspace and lightweight CLI test counts, so a reviewer can check the
+numbers against the CI logs. Update the guide README count in the same change.
 
 ### FW-03 — Constructors, enums and literals (LANG-11, LANG-10, LANG-12)
 
@@ -117,6 +133,11 @@ Dependency: FW-02. Children in this order, because each unblocks the next:
 3. LANG-12 a `string` literal can be passed to a `borrow string` parameter
    (evidence: TE017 pushed owned `string` parameters in five programs). Literals
    only, not arbitrary temporaries.
+4. LANG-13 remainder: `char::from_u32(u32) -> char?` (`None` for surrogates and
+   values above `0x10FFFF`), implemented as a normal associated function on
+   `char` through the LANG-11 mechanism. If `char` cannot host associated
+   functions under that mechanism, record the limitation and decide with the
+   owner instead of special-casing it.
 
 Acceptance: positive and negative tests per child, including the unchanged
 rejection of non-literal temporaries and of payload enums used by value after a
