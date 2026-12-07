@@ -58,6 +58,7 @@ cargo clippy --workspace --all-targets
 ```
 
 Code, diagnostics, and documentation are written in English.
+See [CI configuration and validation](.github/CI.md) for the GitHub Actions policy.
 
 ## Documentation
 
