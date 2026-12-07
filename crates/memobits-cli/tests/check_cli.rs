@@ -99,7 +99,9 @@ fn check_explains_misplaced_parameter_access() {
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("error[SE002]: expected identifier"), "{text}");
     assert!(
-        text.contains("help: write parameter access after the colon: `name: borrow T` or `name: share T`"),
+        text.contains(
+            "help: write parameter access after the colon: `name: borrow T` or `name: share T`"
+        ),
         "{text}"
     );
     assert!(!f.0.join("target").exists());
