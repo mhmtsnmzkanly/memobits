@@ -210,6 +210,22 @@ or equivalence script.
   tests and one CLI integration test (also one in the lightweight CLI).
 - Next: verify candidate, then continue FW-01 diagnostic children.
 
+## FW-01c follow-up — Explicit parameter access diagnostics (2026-12-07)
+
+- Status: independent draft candidate while enum diagnostic PR #28 is
+  under Full CI. Baseline `d55a754a739d2fe1ab95591c1afc2c4f56c5f9ac`; recheck against
+  current main after #28 merges, before final verification or merge.
+- F29 (sokoban-04): a named owned aggregate passed without the explicit
+  borrow/share conversion may emit a generic whole-value TE017 before
+  the more actionable access mismatch TE017. Prioritize the mismatch
+  only for the exact two diagnostics at the argument's own span. Retain
+  both messages, codes, spans, unrelated diagnostics and all validation.
+- Add analysis and CLI tests, including borrow/share, an earlier
+  independent error and valid explicit conversions. Expected workspace
+  +2 and light CLI +1 relative to this baseline; guide unchanged.
+- No local test or equivalence claim. Candidate CI pending. No change
+  to language or ownership rules.
+
 ## FW-01b — Heap-owning struct diagnostic wording (2026-12-07)
 
 - FW-01a: merged PR [#26](https://github.com/mhmtsnmzkanly/memobits/pull/26)
