@@ -26,7 +26,7 @@ come before architecture work.
 | --- | --- |
 | WP-00 stabilize main | Merged |
 | FW-00 regression baseline | Verified |
-| FW-01 diagnostics and reference documents | Merged (FW-01a–e); closes when post-merge main CI of FW-01d passes |
+| FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
 | FW-02 small additions (LANG-16, LANG-13, LANG-15, COL-08 remove/insert) | Next |
 | FW-04a read-only ownership audit | Can start in parallel with FW-02 |
 

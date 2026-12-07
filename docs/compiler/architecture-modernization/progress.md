@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | Merged (a–e); closes when main CI 47942066557 passes | FW-00 |
+| FW-01 | Merged — closed (a–e) | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -330,7 +330,7 @@ or equivalence script.
   passed on Linux, Windows and macOS. A local run of the `outcomes` (33) and
   `d3_optional_spellings` (8) targets passed and `cargo fmt --check` was clean.
   [Post-merge main CI 47942066557](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47942066557)
-  was still running when this was written; FW-01 closes when it passes.
+  passed on all three platforms (checked 2026-12-08). FW-01 is closed.
   History: baseline was main `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`.
   Initial rustfmt failures corrected; prior candidate
   `deec49841881e54e51e3c4e577ac33d309008918` passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932218781).
@@ -345,7 +345,7 @@ or equivalence script.
   unrelated names/types, and a valid match workaround. Expected
   workspace +2, lightweight CLI +1; guide unchanged.
 - Equivalence run and benchmark: not applicable (diagnostic text only).
-- Next: confirm post-merge main CI, then close FW-01. FW-02 implements
+- Next: FW-02 implements
   the predicates separately.
 
 ## Entry template for each package
