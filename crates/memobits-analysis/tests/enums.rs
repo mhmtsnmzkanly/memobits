@@ -299,6 +299,33 @@ fn enums_have_no_fields_indexing_or_arithmetic() {
 }
 
 #[test]
+fn unsupported_enum_equality_precedes_direct_temporary_diagnostics() {
+    for comparison in [
+        "a == Shape::Empty",
+        "Shape::Empty != a",
+        "Shape::Empty == Shape::Empty",
+        "1 == Shape::Empty",
+    ] {
+        let source = body(&format!("let a := Shape::Empty; let eq := {comparison};"));
+        let found = diagnostics(&source);
+        assert_eq!(found[0].code.to_string(), "TE007", "{source}: {found:?}");
+        assert!(found[0].message.contains("use `match`"), "{found:?}");
+        let span = found[0].span.unwrap();
+        assert_eq!(&source[span.start..span.end], comparison);
+        assert!(
+            found.iter().skip(1).any(|d| d.code.to_string() == "TE017"
+                && d.message.contains("owned value")),
+            "{found:?}"
+        );
+    }
+
+    let source = body("Shape::Empty; let eq := Shape::Empty == Shape::Empty;");
+    let found = diagnostics(&source);
+    assert_eq!(found[0].code.to_string(), "TE017", "{found:?}");
+    assert_eq!(found[1].code.to_string(), "TE007", "{found:?}");
+}
+
+#[test]
 fn bindings_assignment_and_moves() {
     accepted("let a := Shape::Empty; let b := a;");
     accepted("var a := Shape::Empty; a = Shape::Circle(2.0); a = make(1);");
