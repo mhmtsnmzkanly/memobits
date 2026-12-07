@@ -13,6 +13,55 @@ fn lower(source: &str) -> memobits_ir::Program {
 }
 
 #[test]
+fn missing_outcome_predicates_have_template_specific_help() {
+    for (source, field, help) in [
+        (
+            "fn main() { let x: i32? = None; let b := x.is_none(); }",
+            "x.is_none",
+            "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
+        ),
+        (
+            "type Maybe = i32?; fn main() { let x: Maybe = Some(1); let b := x.is_some(); }",
+            "x.is_some",
+            "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
+        ),
+        (
+            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_ok(); }",
+            "x.is_ok",
+            "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
+        ),
+        (
+            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_err(); }",
+            "x.is_err",
+            "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
+        ),
+    ] {
+        let parsed = parse(SourceId(91), source);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
+        let error = errors.iter().find(|d| d.code.to_string() == "TE024").unwrap();
+        assert!(error.message.starts_with("field access requires a struct value"));
+        assert_eq!(error.help.as_deref(), Some(help));
+        let span = error.span.unwrap();
+        assert_eq!(&source[span.start..span.end], field);
+    }
+
+    for source in [
+        "type Fake [Some(i32), None] fn main() { let x := Fake::None; let b := x.is_none(); }",
+        "fn main() { let x := 1; let b := x.is_none(); }",
+        "fn main() { let x: i32? = None; let b := x.is_ok(); }",
+        "fn main() { let x: i32? = None; let b := x.missing(); }",
+    ] {
+        let parsed = parse(SourceId(91), source);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
+        assert!(errors.iter().any(|d| d.code.to_string() == "TE024" && d.help.is_none()));
+    }
+
+    lower("fn main() -> bool { let x: i32? = None; match x { Some(_) => false, None => true } }");
+}
+
+#[test]
 fn option_aliases_construct_match_and_cross_calls() {
     let program = lower(
         "type Number = i32;

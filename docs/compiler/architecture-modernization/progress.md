@@ -265,6 +265,24 @@ or equivalence script.
 - Next: validate the candidate; inspect remaining F29 borrow-argument
   wording, then TE024 missing option predicate hint and reference docs.
 
+## FW-01d — Missing outcome predicate help (2026-12-08)
+
+- Status: independent draft candidate, baseline `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`.
+  PR #29 is being verified separately; refresh this branch against the
+  merged main before final verification.
+- F37 / TOOL-05: missing is_some/is_none and is_ok/is_err predicates
+  fall through to TE024 field lookup. Retain the same code, message
+  and span; add match guidance only for the corresponding actual
+  compiler-known Option/Result template identity, not lookalike enums
+  or unrelated fields. No method resolution or acceptance change.
+  Existing inherent extension lookup remains untouched.
+- Add analysis and CLI regression tests for all four names, aliases,
+  unrelated names/types, and a valid match workaround. Expected
+  workspace +2, lightweight CLI +1; guide unchanged.
+- Candidate CI pending; no local execution or equivalence claim.
+- Next: one-page cheat sheet and curated known limits; FW-02 implements
+  the predicates separately.
+
 ## Entry template for each package
 
 - Package / child:

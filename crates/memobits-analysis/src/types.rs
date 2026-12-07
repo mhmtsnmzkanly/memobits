@@ -5269,6 +5269,27 @@ impl Checker {
         }
     }
 
+    /// A missing outcome predicate reaches field lookup after method lookup.
+    /// Use template identity, not enum names or coincidentally named variants.
+    fn outcome_predicate_help(&self, ty: &Ty, field: &str) -> Option<&'static str> {
+        let ty = match ty {
+            Ty::Reference { inner, .. } => inner.as_ref(),
+            other => other,
+        };
+        let Ty::Enum(id, _) = ty else {
+            return None;
+        };
+        match (self.table.enum_template(*id).map(|template| template.id), field) {
+            (Some(registry::TemplateId::Option), "is_some" | "is_none") => {
+                Some("use `match` with `Some(_)` and `None`; optional predicates are not built in yet")
+            }
+            (Some(registry::TemplateId::Result), "is_ok" | "is_err") => {
+                Some("use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet")
+            }
+            _ => None,
+        }
+    }
+
     /// `base.field`: a read of one field of a named local struct.
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
         if self.lowering {
@@ -5389,23 +5410,18 @@ impl Checker {
                 }
             }
             Ty::Never | Ty::Error => Ty::Error,
-            Ty::Reference { .. } => {
-                self.error(
-                    24,
-                    expr.span,
-                    "field access requires a struct value or a reference to one",
-                );
-                Ty::Error
-            }
             other => {
-                self.error(
-                    24,
-                    expr.span,
+                let message = if matches!(other, Ty::Reference { .. }) {
+                    "field access requires a struct value or a reference to one".to_owned()
+                } else {
                     format!(
                         "field access requires a struct value, found {}",
                         name(&other)
-                    ),
-                );
+                    )
+                };
+                let mut error = diagnostic(24, expr.span, message);
+                error.help = self.outcome_predicate_help(&other, field_name).map(str::to_owned);
+                self.diagnostics.push(error);
                 Ty::Error
             }
         }
