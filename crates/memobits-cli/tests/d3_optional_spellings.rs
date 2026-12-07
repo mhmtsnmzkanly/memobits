@@ -69,7 +69,10 @@ fn missing_optional_predicate_explains_match_workaround() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let text = stderr(&output);
     assert!(text.contains("error[TE024]"), "{text}");
-    assert!(text.contains("help: use `match` with `Some(_)` and `None`"), "{text}");
+    assert!(
+        text.contains("help: use `match` with `Some(_)` and `None`"),
+        "{text}"
+    );
     assert!(!f.0.join("target").exists());
 }
 

@@ -39,8 +39,13 @@ fn missing_outcome_predicates_have_template_specific_help() {
         let parsed = parse(SourceId(91), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
-        let error = errors.iter().find(|d| d.code.to_string() == "TE024").unwrap();
-        assert!(error.message.starts_with("field access requires a struct value"));
+        let error = errors
+            .iter()
+            .find(|d| d.code.to_string() == "TE024")
+            .unwrap();
+        assert!(error
+            .message
+            .starts_with("field access requires a struct value"));
         assert_eq!(error.help.as_deref(), Some(help));
         let span = error.span.unwrap();
         assert_eq!(&source[span.start..span.end], field);
@@ -55,7 +60,9 @@ fn missing_outcome_predicates_have_template_specific_help() {
         let parsed = parse(SourceId(91), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
-        assert!(errors.iter().any(|d| d.code.to_string() == "TE024" && d.help.is_none()));
+        assert!(errors
+            .iter()
+            .any(|d| d.code.to_string() == "TE024" && d.help.is_none()));
     }
 
     lower("fn main() -> bool { let x: i32? = None; match x { Some(_) => false, None => true } }");

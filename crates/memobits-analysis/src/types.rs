@@ -5279,13 +5279,16 @@ impl Checker {
         let Ty::Enum(id, _) = ty else {
             return None;
         };
-        match (self.table.enum_template(*id).map(|template| template.id), field) {
-            (Some(registry::TemplateId::Option), "is_some" | "is_none") => {
-                Some("use `match` with `Some(_)` and `None`; optional predicates are not built in yet")
-            }
-            (Some(registry::TemplateId::Result), "is_ok" | "is_err") => {
-                Some("use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet")
-            }
+        match (
+            self.table.enum_template(*id).map(|template| template.id),
+            field,
+        ) {
+            (Some(registry::TemplateId::Option), "is_some" | "is_none") => Some(
+                "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
+            ),
+            (Some(registry::TemplateId::Result), "is_ok" | "is_err") => Some(
+                "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
+            ),
             _ => None,
         }
     }
@@ -5420,7 +5423,9 @@ impl Checker {
                     )
                 };
                 let mut error = diagnostic(24, expr.span, message);
-                error.help = self.outcome_predicate_help(&other, field_name).map(str::to_owned);
+                error.help = self
+                    .outcome_predicate_help(&other, field_name)
+                    .map(str::to_owned);
                 self.diagnostics.push(error);
                 Ty::Error
             }
