@@ -38,7 +38,7 @@ impl Parser {
             while !self.at(")") && !self.eof() {
                 let start = self.current().span.start;
                 let mutable = self.eat("var");
-                let name = self.name()?;
+                let name = self.parameter_name()?;
                 self.expect(":")?;
                 let access = self.access();
                 let ty = self.ty()?;
@@ -323,6 +323,31 @@ impl Parser {
         })
     }
 
+    /// Keep named-parameter rejection and its span unchanged, but explain
+    /// the access-before-name spelling when it matches a parameter declaration.
+    fn parameter_name(&mut self) -> PResult<String> {
+        if self.at("borrow") || self.at("share") {
+            let followed_by_name = match self.next_kind() {
+                Some(super::TokenKind::Word(name)) => self.is_identifier(name),
+                _ => false,
+            };
+            let followed_by_colon = match self.tokens.get(self.pos + 2) {
+                Some(token) => matches!(&token.kind, super::TokenKind::Symbol(s) if s == ":"),
+                None => false,
+            };
+            if followed_by_name && followed_by_colon {
+                let mut error = super::diagnostic(2, self.current().span, "expected identifier");
+                error.help = Some(
+                    "write parameter access after the colon: `name: borrow T` or `name: share T`"
+                        .into(),
+                );
+                self.diagnostics.push(error);
+                return Err(());
+            }
+        }
+        self.name()
+    }
+
     fn generic_parameters(&mut self) -> PResult<Vec<GenericParameter>> {
         if !self.eat("<") {
             return Ok(Vec::new());
@@ -429,7 +454,7 @@ impl Parser {
             while self.eat(",") && !self.at(")") && !self.eof() {
                 let parameter_start = self.current().span.start;
                 let mutable = self.eat("var");
-                let name = self.name()?;
+                let name = self.parameter_name()?;
                 self.expect(":")?;
                 let access = self.access();
                 let ty = self.ty()?;
