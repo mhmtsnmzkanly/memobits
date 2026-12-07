@@ -36,7 +36,7 @@ pub(super) fn validate_string_struct_borrows(
         || is_string_struct_ref(&function.signature.result)
     {
         errors.push(diagnostic(
-            "structs with String fields can cross internal calls only as borrow or share parameters",
+            "this heap-owning struct shape can cross internal calls only as borrow or share parameters",
             Some(function.span),
         ));
     }
@@ -100,7 +100,7 @@ pub(super) fn validate_string_struct_borrows(
                 ))
     }) {
         errors.push(diagnostic(
-            "whole borrows of structs with String fields cannot be stored in local bindings",
+            "whole borrows of heap-owning structs cannot be stored in local bindings",
             Some(function.span),
         ));
     }
@@ -482,7 +482,7 @@ pub(super) fn validate_string_struct_borrows(
         })
     {
         errors.push(diagnostic(
-            "a whole borrow or share of a struct with String fields requires a named owner and direct use as an internal call argument",
+            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
             Some(function.span),
         ));
     }
