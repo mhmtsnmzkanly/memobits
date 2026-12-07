@@ -1810,6 +1810,21 @@ impl Checker {
     fn error(&mut self, n: u16, span: Span, message: impl Into<String>) {
         self.diagnostics.push(diagnostic(n, span, message));
     }
+    /// Keep all diagnostics, but put an unsupported enum comparison before
+    /// direct operand temporary errors. Do not move past any independent error.
+    fn prioritize_enum_equality_error(&mut self, start: usize, left: &Expr, right: &Expr) {
+        let end = self.diagnostics.len();
+        if self.diagnostics[start..end - 1].iter().all(|error| {
+            error.code.category() == Category::Type
+                && error.code.number() == 17
+                && (error.span == Some(left.span) || error.span == Some(right.span))
+                && error
+                    .message
+                    .starts_with("enum values must be used as an owned value")
+        }) {
+            self.diagnostics[start..end].rotate_right(1);
+        }
+    }
     /// The capture analysis: the body writes (or shares) the place rooted at a
     /// binding. Called wherever the checker accepts a write permission.
     fn note_write(&mut self, origin: usize) {
@@ -7893,6 +7908,7 @@ impl Checker {
                         self.allow_array_value(right);
                     }
                 }
+                let operand_diagnostics_start = self.diagnostics.len();
                 let bool_op = matches!(operator.as_str(), "&&" | "||");
                 let shift_op = matches!(operator.as_str(), "<<" | ">>");
                 let bit_op = matches!(operator.as_str(), "&" | "^" | "|" | "<<" | ">>");
@@ -8182,6 +8198,9 @@ impl Checker {
                             "matching PartialEq implementation is private or inactive"
                         },
                     );
+                    if matching.is_empty() && matches!(left_ty, Ty::Enum(..)) {
+                        self.prioritize_enum_equality_error(operand_diagnostics_start, left, right);
+                    }
                     return Ty::Error;
                 }
                 if matches!(operator.as_str(), "==" | "!=")
@@ -8193,6 +8212,9 @@ impl Checker {
                         expr.span,
                         "enum equality requires a visible `PartialEq` implementation on the left operand; use `match` to inspect the variant",
                     );
+                    if left_ty != Ty::Error {
+                        self.prioritize_enum_equality_error(operand_diagnostics_start, left, right);
+                    }
                     return BOOL;
                 }
                 if matches!(operator.as_str(), "<" | "<=" | ">" | ">=")
