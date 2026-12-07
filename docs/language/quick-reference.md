@@ -1,0 +1,95 @@
+# Language quick reference
+
+Current executable syntax, checked against the December 2026 Phase F baseline.
+This is a compact reference, not a new specification. See the
+[accepted decisions](decisions.md), [runnable guide](../../examples/guide/README.md)
+and [known limits](known-limits.md). Snippets are illustrative fragments unless
+a complete program is shown; the linked guide contains executable tests.
+
+## Minimal program
+
+```text
+fn main() -> i32 ! Error {
+    Ok(42)
+}
+```
+
+Set `[package]` in project.toml with `name = "hello"` and
+`entry = "main::main"`; put the program in `src/main.mb`.
+
+| Purpose | Current spelling |
+| --- | --- |
+| Immutable / mutable binding | `let n := 1;` / `var n := 1;` |
+| Explicit type | `let n: u32 = 1;` (not `:=`) |
+| Module constant | `const N: u32 = 4;` |
+| Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }` |
+| Branch | `if n > 0 { 1 } else { 0 }` |
+| Loop | `loop { if done { break; } }`; `loop i in 0..5 { ... }` |
+| Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
+| Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon) |
+| Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |
+| Optional / result | `i32?`, `i32 ! Error`, `i32 ?! Error` |
+| Import | `use alloc::List;`; `use model;`; `use model::Point;` |
+| Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
+| Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
+
+## Ownership, collections and outcomes
+
+```text
+fn read(p: borrow Point) -> i32 { p.x }
+fn update(p: share Point) { p.x = 42; }
+```
+
+Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`.
+The access mode follows the colon in named parameters. A bare type is owned;
+primitives copy, but aggregate owners move. Do not implicitly move a field
+or indexed element out of its parent. For supported places, use
+`replace(place, value)` or disjoint `swap(a, b)`.
+
+```text
+use alloc::List;
+fn count() -> u32 {
+    var items: List<u32> = [];
+    items.push(42);
+    items.len()
+}
+fn unwrap(value: i32?) -> i32 {
+    match value { Some(n) => n, None => 0 }
+}
+```
+
+`pop()` returns an optional value. Use `match` or `try expr else { ... }`
+for optionals, and `try expr else error { return Err(error); }` for result
+propagation when the enclosing result type is compatible. An ordinary enum
+cannot be the error type of `T ! E`; use Error or a supported derived error.
+Integer literals default to i32 and floating literals to f64 without other
+type context. Prefer typed bounds and explicit numeric `as` casts.
+
+For public names across modules use `pub`; fields need their own visibility.
+Import a module directly to activate its public extensions; selective symbol
+imports alone do not activate them. See the guide's
+[numbers](../../examples/guide/src/numbers.mb),
+[collections](../../examples/guide/src/collections.mb),
+[ownership](../../examples/guide/src/ownership.mb) and
+[outcomes](../../examples/guide/src/enums_outcomes.mb) modules.
+
+## Command line
+
+With the mb executable on PATH, run from a project directory:
+
+```sh
+mb check
+mb fmt --check
+mb test
+mb run
+mb build --output app.wasm
+mb run app.wasm
+mb exec app.wasm
+```
+
+Use `mb fmt` to apply canonical formatting. Build with `--tests` for a test
+artifact; an ordinary application build excludes tests. Supply
+`--project project.toml` to run/exec an artifact requiring host imports.
+`exec` requires a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
+for options and the [guide commands](../../examples/guide/README.md) for a
+source/core/Component example.
