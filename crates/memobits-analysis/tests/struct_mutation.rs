@@ -498,6 +498,33 @@ fn a_right_hand_side_that_mutates_the_struct_is_ordered_not_rejected() {
 }
 
 #[test]
+fn explicit_argument_access_precedes_generic_whole_value_error() {
+    for (call, mode) in [("read(p)", "borrow"), ("bump(p)", "share")] {
+        let source = main_body(&format!("var p := make(); {call};"));
+        let errors = analysis_errors(&source);
+        assert_eq!(errors[0].code.to_string(), "TE017", "{errors:?}");
+        assert!(
+            errors[0].message.contains(&format!(
+                "argument does not match the {mode} parameter access"
+            )),
+            "{errors:?}"
+        );
+        let span = errors[0].span.unwrap();
+        assert_eq!(&source[span.start..span.end], "p");
+        assert!(errors[1].message.starts_with("whole arrays and structs"));
+    }
+
+    let source = main_body("let p := make(); p; read(p);");
+    let errors = analysis_errors(&source);
+    assert!(errors[0].message.starts_with("whole arrays and structs"));
+    assert!(errors[1].message.contains("borrow parameter access"));
+
+    lower(&main_body(
+        "var p := make(); read(p.borrow()); bump(p.share());",
+    ));
+}
+
+#[test]
 fn moving_a_struct_while_borrowed_is_rejected() {
     owned_rejected(
         &main_body("var p := make(); let r := p.borrow(); own(p); r.x + 0;"),
