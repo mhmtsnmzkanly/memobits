@@ -27,7 +27,7 @@ come before architecture work.
 | WP-00 stabilize main | Merged |
 | FW-00 regression baseline | Verified |
 | FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
-| FW-02 small additions (LANG-16, LANG-13, LANG-15, COL-08 remove/insert) | Next |
+| FW-02 small additions | In progress: LANG-16 done; LANG-13 (casts, suffixes), LANG-15, COL-08 remove/insert next |
 | FW-04a read-only ownership audit | Can start in parallel with FW-02 |
 
 ## Next
@@ -55,7 +55,8 @@ come before architecture work.
 
 - Accepted language directions that are not implemented yet: conditional loops,
   `loop if condition { ... }` (LANG-09, accepted 2026-12-07), and function-result
-  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16, COL-08,
+  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16 (LANG-16 has
+  shipped: `is_some`, `is_none`, `is_ok`, `is_err`), COL-08,
   OWN-08 and TOOL-04 to TOOL-07 (see
   [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).
   Planned order (see the [modernization plan](compiler/architecture-modernization/README.md)):

@@ -58,9 +58,10 @@ fn unwrap(value: i32?) -> i32 {
 }
 ```
 
-`pop()` returns an optional value. Use `match` or `try expr else { ... }`
-for optionals, and `try expr else error { return Err(error); }` for result
-propagation when the enclosing result type is compatible. An ordinary enum
+`pop()` returns an optional value. Test an optional or result without moving it
+with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
+`match` or `try expr else { ... }`. Use `try expr else error { return Err(error); }`
+for result propagation when the enclosing result type is compatible. An ordinary enum
 cannot be the error type of `T ! E`; use Error or a supported derived error.
 Integer literals default to i32 and floating literals to f64 without other
 type context. Prefer typed bounds and explicit numeric `as` casts.

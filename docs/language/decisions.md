@@ -91,7 +91,8 @@ loop if count != 4 {
 
 The owner reviewed the pending and idea-stage list against evidence from 23
 interactive stress-test programs. Accepted items are language or tooling
-direction only; none is implemented. Code samples below are proposals.
+direction only; none is implemented except LANG-16, which has shipped (see the
+[feature inventory](feature-inventory.md)). Code samples below are proposals.
 
 **Accepted (inventory rows in parentheses):**
 
@@ -101,7 +102,7 @@ direction only; none is implemented. Code samples below are proposals.
 - `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13).
 - Postfix `?` as sugar for `try ... else { return ... }` (LANG-14).
 - Module-level `const` arrays (LANG-15).
-- `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16).
+- `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16; shipped in FW-02a, 2026-12-08).
 - `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08).
 - `write_str(string)` in the CLI host profile (TOOL-04).
 - Engine corrections for whole-struct `share`/`borrow` with List fields and

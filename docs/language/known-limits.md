@@ -30,7 +30,6 @@ on current main.
 
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
-| LANG-16 / FW-02 | Built-in is_some/is_none/is_ok/is_err | Match Some/None or Ok/Err; TE024 may be reported by field lookup. |
 | LANG-13 / FW-02 | char to u32, char::from_u32, numeric suffixes | Keep char and integers distinct; use typed numeric bindings and supported scalar/text operations. |
 | LANG-15 / FW-02 | Module constant arrays | Initialize a local array; scalar module constants work. |
 | COL-08 / FW-02 | List remove/insert | Rebuild using existing List operations if appropriate. |

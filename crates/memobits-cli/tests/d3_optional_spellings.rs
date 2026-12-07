@@ -59,21 +59,15 @@ fn removed_spellings_fail_with_te001_replacement_guidance() {
 }
 
 #[test]
-fn missing_optional_predicate_explains_match_workaround() {
+fn optional_predicate_runs_without_match() {
     let f = Fixture::new("memobits-d3-optional");
     project(
         &f,
-        "fn main() -> i32 { let x: i32? = None; let b := x.is_none(); 0 }",
+        "fn main() -> i32 { let x: i32? = None; if x.is_none() { 42 } else { 0 } }",
     );
-    let output = f.run(&["check"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let text = stderr(&output);
-    assert!(text.contains("error[TE024]"), "{text}");
-    assert!(
-        text.contains("help: use `match` with `Some(_)` and `None`"),
-        "{text}"
-    );
-    assert!(!f.0.join("target").exists());
+    let output = f.run(&["run"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Result: i32(42)\n");
 }
 
 #[test]

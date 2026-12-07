@@ -13,59 +13,69 @@ fn lower(source: &str) -> memobits_ir::Program {
 }
 
 #[test]
-fn missing_outcome_predicates_have_template_specific_help() {
-    for (source, field, help) in [
-        (
-            "fn main() { let x: i32? = None; let b := x.is_none(); }",
-            "x.is_none",
-            "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
-        ),
-        (
-            "type Maybe = i32?; fn main() { let x: Maybe = Some(1); let b := x.is_some(); }",
-            "x.is_some",
-            "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
-        ),
-        (
-            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_ok(); }",
-            "x.is_ok",
-            "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
-        ),
-        (
-            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_err(); }",
-            "x.is_err",
-            "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
-        ),
-    ] {
-        let parsed = parse(SourceId(91), source);
-        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-        let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
-        let error = errors
-            .iter()
-            .find(|d| d.code.to_string() == "TE024")
-            .unwrap();
-        assert!(error
-            .message
-            .starts_with("field access requires a struct value"));
-        assert_eq!(error.help.as_deref(), Some(help));
-        let span = error.span.unwrap();
-        assert_eq!(&source[span.start..span.end], field);
-    }
-
+fn outcome_predicates_lower_without_moving_the_receiver() {
     for source in [
-        "type Fake [Some(i32), None] fn main() { let x := Fake::None; let b := x.is_none(); }",
-        "fn main() { let x := 1; let b := x.is_none(); }",
-        "fn main() { let x: i32? = None; let b := x.is_ok(); }",
-        "fn main() { let x: i32? = None; let b := x.missing(); }",
+        "fn main() -> bool { let x: i32? = None; let a := x.is_none(); let b := x.is_some(); a && !b }",
+        "type Maybe = i32?; fn main() -> bool { let x: Maybe = Some(1); x.is_some() }",
+        "fn main() -> bool { let x: i32 ! Error = Ok(1); x.is_ok() && !x.is_err() }",
+        "fn main() -> bool { let x: i32? ?! Error = Ok(None); x.is_ok() }",
+        "fn main() -> bool { let x: (i32?)? = Some(None); x.is_some() }",
+        "fn look(x: borrow i32?) -> bool { x.is_some() } fn main() -> bool { let x: i32? = Some(1); look(x.borrow()) && x.is_some() }",
+        "fn main() -> bool { let x: string? = Some(\"a\"); let r := x.is_some(); match x { Some(_) => r, None => false } }",
+    ] {
+        lower(source);
+    }
+}
+
+#[test]
+fn outcome_predicates_reject_wrong_receivers_and_arguments() {
+    for (source, code, message) in [
+        (
+            "fn main() { let x := 1; let b := x.is_none(); }",
+            "TE024",
+            "field access requires a struct value, found i32",
+        ),
+        (
+            "type Fake [Some(i32), None] fn main() { let x := Fake::None; let b := x.is_none(); }",
+            "TE024",
+            "field access requires a struct value, found Fake",
+        ),
+        (
+            "fn main() { let x: i32? = None; let b := x.is_ok(); }",
+            "TE007",
+            "is_ok() requires a `T ! E` or `T ?! E` receiver, found i32?",
+        ),
+        (
+            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_some(); }",
+            "TE007",
+            "is_some() requires a `T?` receiver, found i32 ! Error",
+        ),
+        (
+            "fn main() { let x: i32? = None; let b := x.is_some(1); }",
+            "TE010",
+            "is_some() expects 0 arguments, found 1",
+        ),
+        (
+            "fn main() { let x: i32 ! Error = Ok(1); let b := x.is_err(true); }",
+            "TE010",
+            "is_err() expects 0 arguments, found 1",
+        ),
+        (
+            "fn main() { let x: i32? = None; let b := x.missing(); }",
+            "TE024",
+            "field access requires a struct value",
+        ),
     ] {
         let parsed = parse(SourceId(91), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
-        assert!(errors
-            .iter()
-            .any(|d| d.code.to_string() == "TE024" && d.help.is_none()));
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code.to_string() == code && d.message.starts_with(message)),
+            "{source}: {errors:?}"
+        );
     }
-
-    lower("fn main() -> bool { let x: i32? = None; match x { Some(_) => false, None => true } }");
 }
 
 #[test]

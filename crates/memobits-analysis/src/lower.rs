@@ -1799,6 +1799,82 @@ impl<'a> Builder<'a> {
         self.lower_expr(base)
     }
 
+    /// `is_some()`, `is_none()`, `is_ok()`, `is_err()`: read the receiver's
+    /// variant tag through a borrow and compare it with the named variant's
+    /// index. The receiver is never moved. The outer `None` means the call is
+    /// not one of these predicates; `Some(None)` is a lowering failure.
+    fn lower_outcome_predicate(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        name: &str,
+    ) -> Option<Option<Operand>> {
+        let mut receiver = self.ty(base)?;
+        while let Type::Reference { inner, .. } = receiver {
+            receiver = *inner;
+        }
+        let Type::Enum(enum_id) = receiver else {
+            return None;
+        };
+        let variant = match name {
+            "is_some" => "Some",
+            "is_none" => "None",
+            "is_ok" => "Ok",
+            _ => "Err",
+        };
+        let index = self.types[enum_id.0 as usize]
+            .variants
+            .iter()
+            .position(|definition| definition.name == variant)? as u32;
+        Some((|| {
+            let scope_start = self.owned_locals.len();
+            let is_place = matches!(
+                base.kind,
+                ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Field { .. }
+            );
+            let reference = if is_place {
+                self.lower_read_receiver(base)?
+            } else {
+                // A call result or other temporary: hold it in a hidden owner
+                // for the duration of the tag read.
+                let value = self.lower_expr(base)?;
+                let ty = self.operand_type(value)?;
+                if matches!(ty, Type::Reference { .. }) {
+                    self.borrow(value, Access::Borrow)?
+                } else {
+                    let owner = self.hidden_local("temporary outcome", ty, base.span);
+                    self.initialize_local(owner, consume(value), base.span);
+                    self.owned_locals.push(owner);
+                    self.borrow(op(Source::Local(owner), base.span), Access::Borrow)?
+                }
+            };
+            let mut tag_base = reference;
+            tag_base.mode = UseMode::Borrow;
+            let tag = self.emit(
+                expr.span,
+                InstructionKind::EnumTag { base: tag_base },
+                Some(Type::Primitive(Primitive::U32)),
+            )?;
+            let wanted = self.constant(
+                expr.span,
+                Constant::Integer(index.to_string()),
+                Type::Primitive(Primitive::U32),
+            )?;
+            let result = self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: BinaryOp::Equal,
+                    left: read(tag),
+                    right: read(wanted),
+                },
+                self.ty(expr),
+            );
+            self.end_owned_locals(scope_start, expr.span);
+            self.owned_locals.truncate(scope_start);
+            result
+        })())
+    }
+
     fn lower_read_receiver(&mut self, base: &Expr) -> Option<Operand> {
         let depth = self.box_depth(base);
         if depth > 0 {
@@ -4024,6 +4100,11 @@ impl<'a> Builder<'a> {
                             },
                             self.ty(expr),
                         );
+                    }
+                    if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err") {
+                        if let Some(result) = self.lower_outcome_predicate(expr, base, name) {
+                            return result;
+                        }
                     }
                     if name == "clear" {
                         let place = self.list_place(base)?;

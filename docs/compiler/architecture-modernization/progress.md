@@ -27,7 +27,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
 | FW-01 | Merged — closed (a–e) | FW-00 |
-| FW-02 | Planned | FW-01 |
+| FW-02 | In progress — FW-02a (LANG-16) merged locally, awaiting CI | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
@@ -347,6 +347,55 @@ or equivalence script.
 - Equivalence run and benchmark: not applicable (diagnostic text only).
 - Next: FW-02 implements
   the predicates separately.
+
+## FW-02a — LANG-16 (2026-12-08)
+
+- Package / child: FW-02 child 1, LANG-16 `is_some()`, `is_none()` on `T?` and
+  `is_ok()`, `is_err()` on `T ! E` / `T ?! E`. FW-02 stays In progress.
+- Status: implemented locally, verified below; not pushed, no PR, no CI link.
+- Baseline SHA / branch: `22407d99de2ed142845113f0db961f88e0d29075`, branch
+  `feat/fw02-lang16-outcome-predicates`.
+- Design and scope: compiler-known method special case beside `push`/`pop`/
+  `clear`. Type check (`outcome_predicate` in `types.rs`) accepts the four names
+  on the Option or Result template (by template identity, one reference level),
+  returns `bool`, and does not run when a user extension method of the same
+  name exists. Lowering (`lower_outcome_predicate` in `lower.rs`) borrows the
+  receiver (place, or a hidden owner for a call result), emits `EnumTag` and
+  compares it with the variant index, so the receiver is never moved. Option
+  receivers with `is_ok`/`is_err` and Result receivers with `is_some`/`is_none`
+  give TE007; arguments give TE010; other receivers keep the TE024 field-access
+  error. No IR, Wasm, ownership, `swap`, BE005 or LE900 change.
+- Removed: the FW-01d `outcome_predicate_help` TE024 hint (unreachable for these
+  names). Replaced the analysis test
+  `missing_outcome_predicates_have_template_specific_help` with
+  `outcome_predicates_lower_without_moving_the_receiver` and
+  `outcome_predicates_reject_wrong_receivers_and_arguments`, and the CLI test
+  `missing_optional_predicate_explains_match_workaround` with
+  `optional_predicate_runs_without_match` (runs and prints `Result: i32(42)`).
+- Changed files: `crates/memobits-analysis/src/types.rs`, `lower.rs`,
+  `crates/memobits-analysis/tests/outcomes.rs`,
+  `crates/memobits-cli/tests/d3_optional_spellings.rs`,
+  `examples/guide/src/enums_outcomes.mb`, `examples/guide/README.md`, and the
+  documents `docs/language/feature-inventory.md` (LANG-16 Shipped, limits),
+  `known-limits.md`, `quick-reference.md`, `decisions.md`, `docs/roadmap.md`
+  and this ledger.
+- Tests added: 5 guide `test fn` (guide 187 to 192); analysis +1 net (one test
+  replaced by two); CLI 0 net (replaced). Workspace after: 1900 passed, 0 failed
+  (1899 before by arithmetic from the replaced tests; the before run was not
+  executed).
+- Commands / results: `cargo fmt --all -- --check` exit 0;
+  `cargo test --locked --workspace --no-fail-fast` 150 suites, 1900 passed,
+  0 failed (includes `examples_documented`);
+  `mb test --project examples/guide/project.toml` 192 passed; `mb run --project
+  examples/guide/project.toml` and `mb run` of the built standalone
+  `guide.wasm` both print `Result: Ok(i32(42))`; the standalone
+  `guide-tests.wasm` (`mb build --tests`, then `mb test`) runs 192 passed.
+  Lightweight CLI (`cargo test --locked -p memobits-cli --no-default-features
+  --no-fail-fast`, separate target dir) 58 suites, 937 passed, 0 failed. Clippy, smoke scripts and hosted CI were
+  not run.
+- Deviations / risks: a Box receiver and non-enum receivers are not special
+  cased; call-result receivers use a hidden temporary owner (verified for
+  `string?` via a function call in a scratch program, not in the guide).
 
 ## Entry template for each package
 

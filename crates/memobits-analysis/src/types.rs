@@ -5285,28 +5285,65 @@ impl Checker {
         }
     }
 
-    /// A missing outcome predicate reaches field lookup after method lookup.
-    /// Use template identity, not enum names or coincidentally named variants.
-    fn outcome_predicate_help(&self, ty: &Ty, field: &str) -> Option<&'static str> {
-        let ty = match ty {
+    /// `is_some()`, `is_none()`, `is_ok()` and `is_err()`: compiler-known
+    /// predicates that read the variant tag of an `Option` or `Result`
+    /// receiver (an owned place or a `borrow`/`share` reference) without
+    /// moving it. `None` means the receiver is not an outcome type and the
+    /// call falls through to ordinary field-call lookup.
+    fn outcome_predicate(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        name: &str,
+        arguments: &[Expr],
+    ) -> Option<Ty> {
+        self.allow_array_value(base);
+        let receiver = self.expr(base, None);
+        if matches!(receiver, Ty::Error | Ty::Never) {
+            return Some(receiver);
+        }
+        let inner = match &receiver {
             Ty::Reference { inner, .. } => inner.as_ref(),
             other => other,
         };
-        let Ty::Enum(id, _) = ty else {
+        let Ty::Enum(id, _) = inner else {
             return None;
         };
-        match (
-            self.table.enum_template(*id).map(|template| template.id),
-            field,
-        ) {
-            (Some(registry::TemplateId::Option), "is_some" | "is_none") => Some(
-                "use `match` with `Some(_)` and `None`; optional predicates are not built in yet",
-            ),
-            (Some(registry::TemplateId::Result), "is_ok" | "is_err") => Some(
-                "use `match` with `Ok(_)` and `Err(_)`; outcome predicates are not built in yet",
-            ),
-            _ => None,
+        let template = self.table.enum_template(*id).map(|template| template.id)?;
+        let wants_option = matches!(name, "is_some" | "is_none");
+        let matches_receiver = match template {
+            registry::TemplateId::Option => wants_option,
+            registry::TemplateId::Result => !wants_option,
+            _ => return None,
+        };
+        if !arguments.is_empty() {
+            self.error(
+                10,
+                expr.span,
+                format!("{name}() expects 0 arguments, found {}", arguments.len()),
+            );
+            for argument in arguments {
+                self.expr(argument, None);
+            }
+            return Some(Ty::Error);
         }
+        if !matches_receiver {
+            let found = self::name(inner);
+            self.error(
+                7,
+                base.span,
+                format!(
+                    "{name}() requires a {} receiver, found {found}",
+                    if wants_option {
+                        "`T?`"
+                    } else {
+                        "`T ! E` or `T ?! E`"
+                    }
+                ),
+            );
+            return Some(Ty::Error);
+        }
+        Some(BOOL)
     }
 
     /// `base.field`: a read of one field of a named local struct.
@@ -5438,11 +5475,7 @@ impl Checker {
                         name(&other)
                     )
                 };
-                let mut error = diagnostic(24, expr.span, message);
-                error.help = self
-                    .outcome_predicate_help(&other, field_name)
-                    .map(str::to_owned);
-                self.diagnostics.push(error);
+                self.error(24, expr.span, message);
                 Ty::Error
             }
         }
@@ -8544,6 +8577,15 @@ impl Checker {
                     }
                     if matches!(name.as_str(), "contains" | "index_of") {
                         return self.collection_search(expr, base, name, arguments);
+                    }
+                    if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err")
+                        && !self.extension_candidates.iter().any(|candidate| {
+                            candidate.interface.is_none() && candidate.methods.contains_key(name)
+                        })
+                    {
+                        if let Some(ty) = self.outcome_predicate(expr, base, name, arguments) {
+                            return ty;
+                        }
                     }
                     if name == "get" {
                         return self.list_get(expr, base, arguments);

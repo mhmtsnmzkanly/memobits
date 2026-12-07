@@ -847,3 +847,56 @@ test fn guards_in_string_tuples() {
     assert(match boxed() { Boxed::Pair(pair) if pair.1 > 2 => true, _ => false });
     assert(match boxed() { Boxed::Pair(("abcd", n)) => n == 3, _ => false });
 }
+
+// `is_some()` and `is_none()` on `T?`, and `is_ok()` and `is_err()` on
+// `T ! E` or `T ?! E`, are built-in predicates that return `bool`. They borrow
+// the receiver: an owned place or a `borrow`/`share` reference keeps its value
+// and stays usable afterwards. They take no arguments, work through aliases
+// and on nested options, and `is_ok()` on an Option (or `is_some()` on a
+// Result) is rejected with TE007. Match is still the way to read a payload.
+fn option_is_some(value: borrow i32?) -> bool {
+    value.is_some()
+}
+
+fn outcome_is_err(value: borrow i32 ! Error) -> bool {
+    value.is_err()
+}
+
+test fn option_predicates_on_some_and_none() {
+    let present: i32? = Some(1);
+    let absent: i32? = None;
+    assert(present.is_some());
+    assert(!present.is_none());
+    assert(absent.is_none());
+    assert(!absent.is_some());
+}
+
+test fn outcome_predicates_on_ok_and_err() {
+    let good: i32 ! Error = Ok(1);
+    let bad: i32 ! Error = Err(Error { code: 3 });
+    assert(good.is_ok());
+    assert(!good.is_err());
+    assert(bad.is_err());
+    assert(!bad.is_ok());
+}
+
+test fn predicates_on_aliases_and_nested_options() {
+    let polled: Poll = Ok(None);
+    let nested: (i32?)? = Some(None);
+    assert(polled.is_ok());
+    assert(nested.is_some());
+    assert(match nested { Some(inner) => inner.is_none(), None => false });
+}
+
+test fn predicates_through_borrowed_receivers() {
+    let present: i32? = Some(1);
+    let bad: i32 ! Error = Err(Error { code: 3 });
+    assert(option_is_some(present.borrow()));
+    assert(outcome_is_err(bad.borrow()));
+}
+
+test fn predicates_leave_the_receiver_usable() {
+    let name: string? = Some(heap_text("ab"));
+    assert(name.is_some());
+    assert(match name { Some(text) => text.len() == 2, None => false });
+}
