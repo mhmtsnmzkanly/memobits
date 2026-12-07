@@ -1,6 +1,7 @@
 # Known limits — FW-01 reference input (draft)
 
-Status: non-normative review draft, based on the [experimental findings inventory](experimental-findings-inventory.md)
+Status: historical non-normative review input. For the maintained user reference, see [known limits](../language/known-limits.md).
+Originally based on the [experimental findings inventory](experimental-findings-inventory.md)
 and the accepted [language decisions](../language/decisions.md).
 Current support must be checked against the [feature inventory](../language/feature-inventory.md)
 and runnable [guide](../../examples/guide/README.md). Examples below show

@@ -16,6 +16,7 @@ docs/
 | I want to ... | Read |
 | --- | --- |
 | learn the language by running code | the runnable [guide](../examples/guide/README.md) and the [examples catalog](../examples/README.md) |
+| look up common syntax and current restrictions | [quick reference](language/quick-reference.md), [known limits](language/known-limits.md) |
 | know the exact rules of a feature | [language/decisions.md](language/decisions.md) |
 | check whether a feature exists, is partial or is only a candidate | [language/feature-inventory.md](language/feature-inventory.md) |
 | use the `mb` command line | the [CLI reference](../crates/memobits-cli/README.md) |
@@ -34,6 +35,8 @@ docs/
 
 | Document | Contents |
 | --- | --- |
+| [quick-reference.md](language/quick-reference.md) | Compact syntax, ownership, collections, outcomes and CLI reference. |
+| [known-limits.md](language/known-limits.md) | Current rules, unshipped features, engine boundaries and reported gaps. |
 | [decisions.md](language/decisions.md) | Accepted language rules, dated by decision. The binding source for syntax and semantics. |
 | [feature-inventory.md](language/feature-inventory.md) | Every language feature with an ID and a status (Shipped, Partial, Accepted, Planned, Open, Deferred, Rejected). |
 | [package-dependencies.md](language/package-dependencies.md) | Local source and binary dependencies, package identity and `memobits.lock`. |
