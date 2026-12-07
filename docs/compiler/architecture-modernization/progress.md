@@ -24,8 +24,8 @@ merge and main status. Each parent may have numbered child WPs.
 
 | WP | Status | Depends on |
 | --- | --- | --- |
-| 00 | Planned — first | — |
-| FW-00 | Planned | 00 |
+| 00 | Merged — green main | — |
+| FW-00 | Verified — baseline recorded | 00 |
 | FW-01 | Planned | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
@@ -63,7 +63,7 @@ merge and main status. Each parent may have numbered child WPs.
 
 ## WP-00a — Package test fixture isolation (2026-12-07)
 
-- Status: In progress; candidate awaiting CI and affected-platform repeats.
+- Status: Merged; see WP-00 closure below. The following bullets preserve the original candidate investigation.
 - Baseline: `eff87dc7c73e7f46ed9961c83a3128ae699698b1`.
   [Full CI 47710111263](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47710111263)
   passed all three platform jobs, including default and light CLI checks.
@@ -93,13 +93,101 @@ merge and main status. Each parent may have numbered child WPs.
   and Ok(i32(42)) for source/core Wasm. Component execution in the default
   mode also returned Ok(i32(42)). This is retrieved CI evidence, not a
   local execution.
-- Pending: run the affected integration target repeatedly on macOS with
+- At candidate preparation, pending: run the affected integration target repeatedly on macOS with
   default parallelism and once with one test thread; validate candidate
   Full CI and post-merge main; if failures recur, investigate package
   resolution rather than attributing all failures to directory collision.
   No candidate test execution or equivalence run is claimed here. FW-00
   remains pending, including exact regression-corpus counts and the
   final baseline SHA. No compiler production or language changes.
+
+## WP-00 — Closure and residual risk (2026-12-07)
+
+- Status: Merged. PR [#23](https://github.com/mhmtsnmzkanly/memobits/pull/23)
+  candidate `d80001976b385a25975e22dd49ee8d19e97329e8`;
+  merge `e45fdd3bde961b5331b07a5d9f623f22d8981fbe`.
+- [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47730152295)
+  and [ready PR Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47731932478)
+  succeeded. The macOS candidate log shows all three package-dependency
+  tests passing, including the new exclusive-directory regression.
+- [Targeted macOS repeats](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47734434198):
+  verification branch checked out and explicitly checked the exact candidate
+  SHA, ran `cargo test --locked -p memobits-analysis --test package_dependencies`
+  five times with normal parallelism and once with `-- --test-threads=1`.
+  All six invocations reported 3 passed, 0 failed (18 executions). The
+  one-off workflow is not part of main.
+- [Post-merge Full CI 47737513497](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47737513497)
+  passed all three platform jobs, including the original two package identity
+  tests and new isolation test. Existing sidecar, LSP URI, command-help and
+  feature-gate checks remain green; Windows Wasmi optimization workaround in
+  Cargo.toml was not changed.
+- Residual risk: the unsafe test-directory reuse mechanism is fixed and
+  repeat tests pass, but the historical macOS failure was not reproduced
+  before the fix; the logs do not prove collision was its root cause.
+  Reopen WP-00 and investigate package resolution if the failure recurs.
+  No production compiler semantics or ABI changed. No speed claim.
+
+## FW-00 — Regression baseline (2026-12-07)
+
+- Status: Verified baseline; this ledger records the evidence for review.
+- Exact tested main SHA: `e45fdd3bde961b5331b07a5d9f623f22d8981fbe`.
+- [Full CI 47737513497](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47737513497):
+  [Linux](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47737513497/job/146360967952),
+  [Windows](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47737513497/job/146360967914),
+  [macOS](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47737513497/job/146360967928).
+  Toolchain from each job: rustc 1.100.1 (20ddd0171 2026-11-25),
+  cargo 1.100.1 (3acc79c0c 2026-11-05). Targets: x86_64-unknown-linux-gnu,
+  x86_64-pc-windows-msvc, aarch64-apple-darwin. Counts below are from actual
+  CI job logs, not local execution.
+
+| Command / verification | Linux | Windows | macOS |
+| --- | ---: | ---: | ---: |
+| `cargo fmt --all -- --check` | pass | pass | pass |
+| `cargo check --locked --workspace` | pass | pass | pass |
+| `cargo clippy --locked --workspace --all-targets` | pass | pass | pass |
+| `cargo test --locked --workspace --no-fail-fast` | 1890 passed | 1891 passed | 1890 passed |
+| `cargo build --locked -p memobits-cli` | pass | pass | pass |
+| `bash .github/scripts/cli-smoke.sh debug default` | pass | pass | pass |
+| `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast` | 933 passed | 935 passed | 933 passed |
+| `cargo build --locked -p memobits-cli --no-default-features` | pass | pass | pass |
+| `bash .github/scripts/cli-smoke.sh debug light` | pass | pass | pass |
+| `mb test --project examples/guide/project.toml` (default smoke) | 187 passed | 187 passed | 187 passed |
+| Same guide test (light smoke) | 187 passed | 187 passed | 187 passed |
+| `examples_documented` integration target (included in workspace command) | 3 passed | 3 passed | 3 passed |
+| Same integration target (included in light CLI command) | 3 passed | 3 passed | 3 passed |
+| Package-dependency integration target (included in workspace command) | 3 passed | 3 passed | 3 passed |
+
+All Cargo counts are sums of each command's Rust test-result summaries
+(147 workspace summaries and 58 light summaries per OS, including empty
+suites); no failures, ignored or filtered tests reported. Platform-specific
+totals are retained separately. The example harness and package tests are
+subsets of the Cargo counts, not additional Rust tests. Guest guide tests
+are separate from Cargo test counts.
+
+Corpus scope was verified from the pinned tree and the integration harness:
+43 directly discovered project manifests (19 apps, 13 games, 10 topics,
+1 guide) plus 3 standalone analysis inputs for formatting. The harness's
+three tests check README output convention, formatting, and every project
+from source and as standalone core Wasm, including the README test-summary
+match and host manifest where required. Both default and lightweight
+configurations pass all three tests on all platforms. The harness does not
+print individual guest test counts on success; do not confuse the three
+Rust harness tests with the 43 projects. Guide smoke separately reports
+187 tests, source and core artifact result Ok(i32(42)), and Wasmtime exec
+of the core artifact in the default configuration. Lightweight exec
+correctly reports PE004. No claim of an explicit guide Component build in
+this smoke script, nor a separately executed per-project Wasmtime corpus
+or equivalence script.
+
+- Regression gate: [verification contract](verification.md), unchanged.
+- No production changes, additional tests or performance measurements
+  in FW-00. This is a documentation-only baseline record. Future compiler
+  packages must compare against these counts and retain the complete corpus;
+  explain expected test-count changes. Documentation-only CI does not
+  replace the compiler baseline evidence above.
+- Next: FW-01 diagnostics (one bounded child per diagnostic) and FW-04a
+  read-only ownership audit once FW-00 is incorporated. Keep semantic rules
+  and negative tests intact.
 
 ## Entry template for each package
 
@@ -119,10 +207,9 @@ merge and main status. Each parent may have numbered child WPs.
 
 ## Handoff to the next implementer
 
-1. WP-00: recheck current main and CI, reproduce the macOS package-dependency
-   failures, fix the actual cause and validate the full matrix.
-2. FW-00: record the regression corpus baseline (workspace tests, guide, the
-   `examples_documented` test over topics, apps and games).
+1. WP-00 is merged and FW-00 has a verified baseline above. Recheck main CI
+   before starting a dependent package; reopen WP-00 if the failure recurs.
+2. Incorporate this baseline record before changing diagnostics or semantics.
 3. Phase F in order: FW-01, FW-02, FW-03, FW-05, FW-06. FW-04a (read-only
    ownership audit) can start right after FW-00; FW-04b needs ownership-focused
    review and is not for a low-capability implementer.
