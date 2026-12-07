@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | In progress — FW-01c | FW-00 |
+| FW-01 | In progress — FW-01d verification | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -284,6 +284,56 @@ or equivalence script.
   +2 and light CLI +1 relative to this baseline; guide unchanged.
 - No local test or equivalence claim. Candidate CI pending. No change
   to language or ownership rules.
+
+## FW-01c and FW-01e — Closure evidence (2026-12-08)
+
+- PR #28 post-merge main CI [47927955244](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47927955244)
+  passed.
+- FW-01c parameter access: PR #29 candidate
+  `a2525a5dc52e5b2900773529a0600050277d0d09` passed
+  [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47928179009)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932022435).
+  Workspace Linux/macOS 1897, Windows 1898; lightweight Linux/macOS 936,
+  Windows 938; guide 187 in both modes. Both new test functions passed.
+  The intervening main update was PR #31, four Markdown paths disjoint
+  from PR #29; checked the complete changed path sets and clean merge
+  status, no compiler or test delta. Merged at `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`;
+  [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47937548588)
+  pending.
+- FW-01e: [PR #31](https://github.com/mhmtsnmzkanly/memobits/pull/31)
+  merged at `1cd7f120a2440a52f53ee9c73b463e70d8c5a759`.
+  [Quick reference](../../language/quick-reference.md) and
+  [known limits](../../language/known-limits.md) linked from docs index;
+  historical draft marked as such. Compared against decisions, inventory
+  and guide; checked 80 relative links and fenced block balance. Snippets
+  illustrative, not independently executed. Docs-only
+  [Fast](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932591436)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932601403)
+  passed; [main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932705581)
+  passed. No Rust/MB changes or unnecessary compiler builds.
+- FW-01 stays open until FW-01d and its post-merge verification finish.
+  Next implementation package FW-02 starts with LANG-16; use the existing
+  work-package order and runnable guide contract. No new language feature
+  is implemented in FW-01.
+
+## FW-01d — Missing outcome predicate help (2026-12-08)
+
+- Status: draft refreshed against main `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`.
+  Initial rustfmt failures corrected; prior candidate
+  `deec49841881e54e51e3c4e577ac33d309008918` passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932218781).
+  Fresh candidate verification required.
+- F37 / TOOL-05: missing is_some/is_none and is_ok/is_err predicates
+  fall through to TE024 field lookup. Retain the same code, message
+  and span; add match guidance only for the corresponding actual
+  compiler-known Option/Result template identity, not lookalike enums
+  or unrelated fields. No method resolution or acceptance change.
+  Existing inherent extension lookup remains untouched.
+- Add analysis and CLI regression tests for all four names, aliases,
+  unrelated names/types, and a valid match workaround. Expected
+  workspace +2, lightweight CLI +1; guide unchanged.
+- Candidate CI pending; no local execution or equivalence claim.
+- Next: verify and merge FW-01d, verify post-merge main, close FW-01.
+  FW-02 implements the predicates separately.
 
 ## Entry template for each package
 
