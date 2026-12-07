@@ -4320,6 +4320,7 @@ impl Checker {
         } else {
             param.map(|parameter| &parameter.ty)
         };
+        let argument_diagnostics_start = self.diagnostics.len();
         let actual = self.expr(arg, expected_type);
         self.closure_context = None;
         if param.is_some_and(|parameter| parameter.access == IrAccess::Share)
@@ -4461,6 +4462,21 @@ impl Checker {
                     ),
                 );
             }
+        }
+        // The generic whole-value restriction is secondary when this exact
+        // argument also fails the explicit parameter-access check. Preserve
+        // both diagnostics and their spans, without moving independent errors.
+        let errors = &mut self.diagnostics[argument_diagnostics_start..];
+        if matches!(&*errors, [general, access]
+            if general.code.category() == Category::Type
+                && general.code.number() == 17
+                && general.span == Some(arg.span)
+                && general.message.starts_with("whole arrays and structs can only be moved")
+                && access.code == general.code
+                && access.span == general.span
+                && access.message.starts_with("argument does not match the "))
+        {
+            errors.swap(0, 1);
         }
         actual
     }

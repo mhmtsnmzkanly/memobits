@@ -265,6 +265,26 @@ or equivalence script.
 - Next: validate the candidate; inspect remaining F29 borrow-argument
   wording, then TE024 missing option predicate hint and reference docs.
 
+## FW-01c follow-up — Explicit parameter access diagnostics (2026-12-07)
+
+- Status: draft refreshed against merged PR #28, baseline `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`.
+  PR #28 passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47861170037)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47863472706);
+  workspace 1895 Linux/macOS and 1896 Windows, lightweight 935 Linux/macOS
+  and 937 Windows, guide 187 in both modes. Both added tests passed.
+  Post-merge main CI pending. PR #29's initial rustfmt failures in its
+  two test files are corrected; fresh candidate verification pending.
+- F29 (sokoban-04): a named owned aggregate passed without the explicit
+  borrow/share conversion may emit a generic whole-value TE017 before
+  the more actionable access mismatch TE017. Prioritize the mismatch
+  only for the exact two diagnostics at the argument's own span. Retain
+  both messages, codes, spans, unrelated diagnostics and all validation.
+- Add analysis and CLI tests, including borrow/share, an earlier
+  independent error and valid explicit conversions. Expected workspace
+  +2 and light CLI +1 relative to this baseline; guide unchanged.
+- No local test or equivalence claim. Candidate CI pending. No change
+  to language or ownership rules.
+
 ## Entry template for each package
 
 - Package / child:
