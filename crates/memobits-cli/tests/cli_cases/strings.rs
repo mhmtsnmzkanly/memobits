@@ -998,7 +998,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
         (
             r#"fn main() { let label := Label { text: "a" }; let view := label.borrow(); }"#,
             "LE900",
-            "cannot be stored in local bindings",
+            "whole borrows of heap-owning structs cannot be stored in local bindings",
         ),
         (
             include_str!(
@@ -1136,7 +1136,12 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
                 "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"
             ),
             "LE900",
-            "requires a named owner and direct use",
+            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
+        ),
+        (
+            "use alloc::List; type Label { items: List<u32> } fn inspect(label: share Label) {} fn forward(label: share Label) { inspect(label); } fn main() {}",
+            "LE900",
+            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
         ),
     ] {
         f.write("src/main.mb", source);

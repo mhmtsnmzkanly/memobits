@@ -322,7 +322,12 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
         (
             "type Label { text: string } type Point { x: u32 } type Mixed { l: Label, p: Point } fn main() {}".to_string(),
             "LE900",
-            "structs with String fields support only String and primitive fields",
+            "unsupported combination of fields in a heap-owning struct",
+        ),
+        (
+            "use alloc::List; type Point { x: u32 } type Mixed { items: List<u32>, p: Point } fn main() {}".to_string(),
+            "LE900",
+            "unsupported combination of fields in a heap-owning struct",
         ),
     ] {
         f.write("src/main.mb", &source);

@@ -207,7 +207,7 @@ pub(super) fn member_layout(
                     _ => "<aggregate>",
                 };
                 return Err(format!(
-                    "Wasm does not yet support nesting structs with String fields (nested type '{name}')"
+                    "Wasm does not yet support nesting this heap-owning struct shape (nested type '{name}')"
                 ));
             }
             let (size, align) = type_layout(&layout_at, nested)?;
@@ -281,9 +281,7 @@ pub(super) fn struct_layout_at(
                             )
                     }))
             {
-                return Err(
-                    "structs with String fields support only String and primitive fields".into(),
-                );
+                return Err("unsupported combination of fields in a heap-owning struct".into());
             }
             let mut offset = if definition.error_ancestry == Some(ErrorAncestry::Root) {
                 entry_abi::ERROR_ID_BYTES
@@ -502,7 +500,7 @@ pub(super) fn type_layout<'a>(
                         && !layout.is_tuple
                         && !layout.is_flat_string_owner))
             {
-                return Err("Wasm does not yet support nesting structs with String fields".into());
+                return Err("Wasm does not yet support arrays of this heap-owning struct shape".into());
             }
             let (size, align) = type_layout(struct_layout, element)?;
             let bytes = len.checked_mul(size).ok_or(LAYOUT_OVERFLOW)?;

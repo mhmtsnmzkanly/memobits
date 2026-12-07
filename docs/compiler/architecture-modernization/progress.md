@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | In progress — FW-01a | FW-00 |
+| FW-01 | In progress — FW-01b | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -209,6 +209,32 @@ or equivalence script.
   CI; compare FW-00 baseline, expected increase of two workspace parser
   tests and one CLI integration test (also one in the lightweight CLI).
 - Next: verify candidate, then continue FW-01 diagnostic children.
+
+## FW-01b — Heap-owning struct diagnostic wording (2026-12-07)
+
+- FW-01a: merged PR [#26](https://github.com/mhmtsnmzkanly/memobits/pull/26)
+  at `08901f88172dc5b09f7660118bd707ab4ef80105`. Candidate `3addab63cafb2dd3d7d8a18dd554ad716c0661d3`
+  [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47750464917)
+  and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47754688922)
+  passed. Workspace counts Linux/macOS 1893, Windows 1894; lightweight
+  counts Linux/macOS 934, Windows 936; guide 187 in both modes. All three
+  new tests pass on every platform. [Post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47763484350)
+  passed. The earlier rustfmt failure was corrected before review.
+- FW-01b status: In progress; candidate CI pending. Baseline: same merge SHA.
+- The layout's historical `has_string_fields` flag covers String, List,
+  Box and recursively owning aggregates. Six diagnostic texts in Wasm
+  validation/layout are corrected to describe the actual heap-owning
+  shape or restriction, without renaming internal predicates, changing
+  spans, or relaxing checks. String-specific branches are left alone.
+- Existing CLI negative cases for String-containing structs now pin
+  the corrected messages; add analogous List-only forwarding and
+  List-plus-plain-record layout cases to those same test functions.
+  These are rejection tests for current behavior, not a decision to
+  retain the limitations: FW-04 owns the forwarding fix.
+- No production semantics or guide changes. Rust test-function counts
+  should remain unchanged. Fast and Full CI pending; no local execution,
+  equivalence run or benchmark claim.
+- Next: verify FW-01b, then proceed to TE017/TE007 diagnostic ordering.
 
 ## Entry template for each package
 
