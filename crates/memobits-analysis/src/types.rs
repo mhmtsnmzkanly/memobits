@@ -1818,7 +1818,9 @@ impl Checker {
             error.code.category() == Category::Type
                 && error.code.number() == 17
                 && (error.span == Some(left.span) || error.span == Some(right.span))
-                && error.message.starts_with("enum values must be used as an owned value")
+                && error
+                    .message
+                    .starts_with("enum values must be used as an owned value")
         }) {
             self.diagnostics[start..end].rotate_right(1);
         }

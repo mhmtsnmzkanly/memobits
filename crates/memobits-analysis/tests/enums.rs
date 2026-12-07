@@ -313,8 +313,10 @@ fn unsupported_enum_equality_precedes_direct_temporary_diagnostics() {
         let span = found[0].span.unwrap();
         assert_eq!(&source[span.start..span.end], comparison);
         assert!(
-            found.iter().skip(1).any(|d| d.code.to_string() == "TE017"
-                && d.message.contains("owned value")),
+            found
+                .iter()
+                .skip(1)
+                .any(|d| d.code.to_string() == "TE017" && d.message.contains("owned value")),
             "{found:?}"
         );
     }
