@@ -5,7 +5,8 @@ works today and what comes next, read the [roadmap](roadmap.md).
 
 ```text
 docs/
-  roadmap.md        status, completed work, remaining work and priorities
+  roadmap.md        what is happening now, what is next, what is later
+  status-archive.md completed stages, verification history, earlier P1-P3 tables
   language/         for people who write Memobits programs
   compiler/         for people who work on the code in crates/
   ideas/            proposals, rejected alternatives, historical drafts

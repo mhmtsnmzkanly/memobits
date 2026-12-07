@@ -26,7 +26,7 @@ merge and main status. Each parent may have numbered child WPs.
 | --- | --- | --- |
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
-| FW-01 | In progress — FW-01d verification | FW-00 |
+| FW-01 | Merged (a–e); closes when main CI 47942066557 passes | FW-00 |
 | FW-02 | Planned | FW-01 |
 | FW-03 | Planned | FW-02 |
 | FW-04a | Planned (read-only audit) | FW-00 |
@@ -191,7 +191,8 @@ or equivalence script.
 
 ## FW-01a — Named-parameter access diagnostic (2026-12-07)
 
-- Status: In progress; candidate tests and CI pending.
+- Status: Merged (2026-12-08 closure). PR [#26](https://github.com/mhmtsnmzkanly/memobits/pull/26),
+  merge `08901f88172dc5b09f7660118bd707ab4ef80105`; [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47763484350) passed.
 - Baseline: `77c969198674d1fb08c31500fa802ad4d5f35a9b`, FW-00 record merged in PR
   [#25](https://github.com/mhmtsnmzkanly/memobits/pull/25).
   [Post-merge CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47742495451)
@@ -220,7 +221,8 @@ or equivalence script.
   counts Linux/macOS 934, Windows 936; guide 187 in both modes. All three
   new tests pass on every platform. [Post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47763484350)
   passed. The earlier rustfmt failure was corrected before review.
-- FW-01b status: In progress; candidate CI pending. Baseline: same merge SHA.
+- FW-01b status: Merged (2026-12-08 closure). PR [#27](https://github.com/mhmtsnmzkanly/memobits/pull/27),
+  merge `d55a754a739d2fe1ab95591c1afc2c4f56c5f9ac`; [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47830200596) passed. Baseline: same merge SHA.
 - The layout's historical `has_string_fields` flag covers String, List,
   Box and recursively owning aggregates. Six diagnostic texts in Wasm
   validation/layout are corrected to describe the actual heap-owning
@@ -232,8 +234,8 @@ or equivalence script.
   These are rejection tests for current behavior, not a decision to
   retain the limitations: FW-04 owns the forwarding fix.
 - No production semantics or guide changes. Rust test-function counts
-  should remain unchanged. Fast and Full CI pending; no local execution,
-  equivalence run or benchmark claim.
+  should remain unchanged. CI results are in the closure entry below; no local
+  execution, equivalence run or benchmark claim at candidate time.
 - Next: verify FW-01b, then proceed to TE017/TE007 diagnostic ordering.
 
 ## FW-01c — Enum equality diagnostic order (2026-12-07)
@@ -248,7 +250,8 @@ or equivalence script.
   rustfmt and stale test-message failures were corrected.
   [Post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47830200596)
   passed.
-- FW-01c status: In progress; baseline: same merge SHA. Candidate CI pending.
+- FW-01c status: Merged (2026-12-08 closure). PR [#28](https://github.com/mhmtsnmzkanly/memobits/pull/28),
+  merge `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`; [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47927955244) passed. Baseline: same merge SHA.
 - Scope: F29 enum equality without a visible PartialEq implementation.
   Operand checking may emit TE017 for a direct unit-variant temporary
   before the unsupported comparison emits TE007. Move TE007 ahead of
@@ -267,13 +270,15 @@ or equivalence script.
 
 ## FW-01c follow-up — Explicit parameter access diagnostics (2026-12-07)
 
-- Status: draft refreshed against merged PR #28, baseline `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`.
+- Status: Merged (2026-12-08 closure), PR #29 at `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`;
+  [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47937548588)
+  passed on all three platforms. Baseline was merged PR #28, `f61cb4fb5795a764d816042d2e93ed0c47ddc3eb`.
   PR #28 passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47861170037)
   and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47863472706);
   workspace 1895 Linux/macOS and 1896 Windows, lightweight 935 Linux/macOS
   and 937 Windows, guide 187 in both modes. Both added tests passed.
-  Post-merge main CI pending. PR #29's initial rustfmt failures in its
-  two test files are corrected; fresh candidate verification pending.
+  PR #29's initial rustfmt failures in its two test files were corrected
+  before merge (candidate and main CI results are in the closure entry below).
 - F29 (sokoban-04): a named owned aggregate passed without the explicit
   borrow/share conversion may emit a generic whole-value TE017 before
   the more actionable access mismatch TE017. Prioritize the mismatch
@@ -282,7 +287,8 @@ or equivalence script.
 - Add analysis and CLI tests, including borrow/share, an earlier
   independent error and valid explicit conversions. Expected workspace
   +2 and light CLI +1 relative to this baseline; guide unchanged.
-- No local test or equivalence claim. Candidate CI pending. No change
+- No local test or equivalence claim at candidate time (CI results are in
+  the closure entry below). No change
   to language or ownership rules.
 
 ## FW-01c and FW-01e — Closure evidence (2026-12-08)
@@ -299,7 +305,7 @@ or equivalence script.
   from PR #29; checked the complete changed path sets and clean merge
   status, no compiler or test delta. Merged at `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`;
   [post-merge main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47937548588)
-  pending.
+  passed on all three platforms.
 - FW-01e: [PR #31](https://github.com/mhmtsnmzkanly/memobits/pull/31)
   merged at `1cd7f120a2440a52f53ee9c73b463e70d8c5a759`.
   [Quick reference](../../language/quick-reference.md) and
@@ -311,14 +317,21 @@ or equivalence script.
   and [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932601403)
   passed; [main CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932705581)
   passed. No Rust/MB changes or unnecessary compiler builds.
-- FW-01 stays open until FW-01d and its post-merge verification finish.
-  Next implementation package FW-02 starts with LANG-16; use the existing
+- FW-01a to FW-01e are merged; FW-01 closes when the post-merge main CI of
+  FW-01d passes (see below). Next implementation package FW-02 starts with LANG-16; use the existing
   work-package order and runnable guide contract. No new language feature
   is implemented in FW-01.
 
 ## FW-01d — Missing outcome predicate help (2026-12-08)
 
-- Status: draft refreshed against main `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`.
+- Status: Merged (2026-12-08). PR [#30](https://github.com/mhmtsnmzkanly/memobits/pull/30),
+  merge `22407d99de2ed142845113f0db961f88e0d29075`. Ready-PR
+  [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47939571925)
+  passed on Linux, Windows and macOS. A local run of the `outcomes` (33) and
+  `d3_optional_spellings` (8) targets passed and `cargo fmt --check` was clean.
+  [Post-merge main CI 47942066557](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47942066557)
+  was still running when this was written; FW-01 closes when it passes.
+  History: baseline was main `9ed100257e0b79f5e4b2b5c652057aaf122efeb5`.
   Initial rustfmt failures corrected; prior candidate
   `deec49841881e54e51e3c4e577ac33d309008918` passed [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/47932218781).
   Fresh candidate verification required.
@@ -331,9 +344,9 @@ or equivalence script.
 - Add analysis and CLI regression tests for all four names, aliases,
   unrelated names/types, and a valid match workaround. Expected
   workspace +2, lightweight CLI +1; guide unchanged.
-- Candidate CI pending; no local execution or equivalence claim.
-- Next: verify and merge FW-01d, verify post-merge main, close FW-01.
-  FW-02 implements the predicates separately.
+- Equivalence run and benchmark: not applicable (diagnostic text only).
+- Next: confirm post-merge main CI, then close FW-01. FW-02 implements
+  the predicates separately.
 
 ## Entry template for each package
 
