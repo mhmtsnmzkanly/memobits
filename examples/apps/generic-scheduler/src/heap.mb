@@ -1,0 +1,128 @@
+// A generic binary min-heap. Any element type with a `Ranked` implementation
+// can live in a `Heap<T>`, whether it is plain data or owns heap strings; the
+// smallest rank is served first. The bound sits on the type, so each
+// `Heap<Job>` picks the `Ranked` implementation visible where it is named,
+// and the methods forward it to the generic sift helpers.
+use alloc::List;
+
+pub interface Ranked { fn rank(borrow self) -> i64; }
+
+pub type Heap<T> where T: Ranked { items: List<T> } extend {
+    pub fn len(borrow self) -> u32 { self.items.len() }
+
+    pub fn is_empty(borrow self) -> bool { self.items.len() == 0 }
+
+    // The smallest rank without removing it.
+    pub fn peek_rank(borrow self) -> i64? {
+        if self.items.len() == 0 { return None; }
+        Some(self.items[0].rank() of Ranked)
+    }
+
+    pub fn push(share self, value: T) {
+        self.items.push(value);
+        let last := self.items.len() - 1;
+        sift_up(self.items.share(), last);
+    }
+
+    pub fn pop(share self) -> T? {
+        if self.items.len() == 0 { return None; }
+        let last := self.items.len() - 1;
+        if last > 0 { exchange(self.items.share(), 0, last); }
+        let top := self.items.remove(last);
+        sift_down(self.items.share(), 0);
+        Some(top)
+    }
+}
+
+pub fn empty_heap<T>() -> Heap<T> where T: Ranked {
+    let items: List<T> = [];
+    Heap<T> { items: items }
+}
+
+// Exchange `items[a]` and `items[b]` (a < b) by moving the elements out and
+// back in, which works for every element type.
+pub fn exchange<T>(items: share List<T>, a: u32, b: u32) {
+    let high := items.remove(b);
+    let low := items.remove(a);
+    items.insert(a, high);
+    items.insert(b, low);
+}
+
+fn rank_at<T>(items: borrow List<T>, index: u32) -> i64 where T: Ranked {
+    items[index].rank() of Ranked
+}
+
+fn sift_up<T>(items: share List<T>, start: u32) where T: Ranked {
+    var i := start;
+    loop if i > 0 {
+        let parent := (i - 1) / 2;
+        if rank_at(items.borrow(), parent) <= rank_at(items.borrow(), i) { break; }
+        exchange(items.share(), parent, i);
+        i = parent;
+    }
+}
+
+fn sift_down<T>(items: share List<T>, start: u32) where T: Ranked {
+    let n := items.len();
+    var i := start;
+    loop {
+        let left := 2 * i + 1;
+        if left >= n { break; }
+        var child := left;
+        let right := left + 1;
+        if right < n && rank_at(items.borrow(), right) < rank_at(items.borrow(), left) {
+            child = right;
+        }
+        if rank_at(items.borrow(), i) <= rank_at(items.borrow(), child) { break; }
+        exchange(items.share(), i, child);
+        i = child;
+    }
+}
+
+type Plain { value: i64 }
+extend Plain of Ranked { fn rank(borrow self) -> i64 { self.value } }
+
+type Named { label: string, value: i64 }
+extend Named of Ranked { fn rank(borrow self) -> i64 { self.value } }
+
+test fn test_heap_orders_plain_values() {
+    var heap: Heap<Plain> = empty_heap();
+    let values: array<i64, 7> = [5, 3, 9, 1, 7, 2, 8];
+    loop value in values { heap.push(Plain { value: value }); }
+    assert(heap.len() == 7);
+    let lowest := match heap.peek_rank() { Some(rank) => rank, None => -1 };
+    assert(lowest == 1);
+    var previous: i64 = -1;
+    var count: u32 = 0;
+    loop {
+        match heap.pop() {
+            Some(item) => {
+                assert(item.value >= previous);
+                previous = item.value;
+                count += 1;
+            }
+            None => { break; }
+        }
+    }
+    assert(count == 7);
+    assert(heap.is_empty());
+}
+
+test fn test_heap_moves_owned_elements() {
+    var heap: Heap<Named> = empty_heap();
+    let first := "second".concat("");
+    heap.push(Named { label: first, value: 2 });
+    heap.push(Named { label: "first", value: 1 });
+    heap.push(Named { label: "third", value: 3 });
+    let top := match heap.pop() { Some(item) => item.label.len(), None => 0 };
+    assert(top == 5);
+    let next := match heap.pop() { Some(item) => item.label.len(), None => 0 };
+    assert(next == 6);
+    assert(heap.len() == 1);
+}
+
+test fn test_empty_heap_pops_none() {
+    var heap: Heap<Plain> = empty_heap();
+    assert(heap.pop().is_none());
+    assert(heap.peek_rank().is_none());
+}

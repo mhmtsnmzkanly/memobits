@@ -1,0 +1,71 @@
+// Generic list algorithms: higher-order `fold`, `map` and `count_where` over
+// plain element types, and a stable `sort_by_rank` that works for any `Ranked`
+// element, owned ones included.
+use alloc::List;
+use heap;
+use self::heap::{Ranked, exchange};
+
+pub fn fold<T, A>(items: borrow List<T>, init: A, step: borrow fn(A, T) -> A) -> A {
+    var acc := init;
+    loop i in 0..items.len() { acc = step(acc, items[i]); }
+    acc
+}
+
+pub fn map<T, U>(items: borrow List<T>, f: borrow fn(T) -> U) -> List<U> {
+    var out: List<U> = [];
+    loop i in 0..items.len() { out.push(f(items[i])); }
+    out
+}
+
+pub fn count_where<T>(items: borrow List<T>, keep: borrow fn(T) -> bool) -> u32 {
+    var count: u32 = 0;
+    loop i in 0..items.len() {
+        if keep(items[i]) { count += 1; }
+    }
+    count
+}
+
+// Insertion sort by rank. Equal ranks keep their order, so the sort is stable.
+pub fn sort_by_rank<T>(items: share List<T>) where T: Ranked {
+    var i: u32 = 1;
+    loop if i < items.len() {
+        var j := i;
+        loop if j > 0 {
+            let before := items[j - 1].rank() of Ranked;
+            let here := items[j].rank() of Ranked;
+            if before <= here { break; }
+            exchange(items.share(), j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+type Entry { tag: string, key: i64, seq: u32 }
+extend Entry of Ranked { fn rank(borrow self) -> i64 { self.key } }
+
+test fn test_fold_map_and_count() {
+    let values: List<i64> = [4, 8, 15, 16, 23, 42];
+    assert(fold(values.borrow(), 0 as i64, fn(acc: i64, v: i64) => acc + v) == 108);
+    let halves := map(values.borrow(), fn(v: i64) => (v / 2) as u32);
+    assert(halves.len() == 6);
+    assert(halves[5] == 21);
+    assert(count_where(values.borrow(), fn(v: i64) => v % 2 == 0) == 4);
+    let flags := map(halves.borrow(), fn(h: u32) => h > 7);
+    assert(count_where(flags.borrow(), fn(f: bool) => f) == 3);
+}
+
+test fn test_sort_by_rank_is_stable_for_owned_elements() {
+    var entries: List<Entry> = [];
+    entries.push(Entry { tag: "cc", key: 3, seq: 0 });
+    entries.push(Entry { tag: "a", key: 1, seq: 1 });
+    let late := "bbbb".concat("");
+    entries.push(Entry { tag: late, key: 2, seq: 2 });
+    entries.push(Entry { tag: "aaa", key: 1, seq: 3 });
+    sort_by_rank(entries.share());
+    assert(entries[0].seq == 1);
+    assert(entries[1].seq == 3);
+    assert(entries[2].seq == 2);
+    assert(entries[3].seq == 0);
+    assert(entries[2].tag.len() == 4);
+}

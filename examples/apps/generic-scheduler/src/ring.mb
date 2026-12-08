@@ -1,0 +1,65 @@
+// A fixed-capacity ring buffer: `Ring<T, N>` keeps the last `N` plain values
+// in an `array<T, N>`, so the capacity is part of the type and needs no heap.
+
+pub type Ring<T, const N: u32> { data: array<T, N>, next: u32, count: u32 } extend {
+    pub fn len(borrow self) -> u32 { self.count }
+
+    pub fn capacity(borrow self) -> u32 { N }
+
+    // Store `value`, overwriting the oldest one once the ring is full.
+    pub fn add(share self, value: T) {
+        let slot := self.next;
+        self.data[slot] = value;
+        self.next = (slot + 1) % N;
+        if self.count < N { self.count += 1; }
+    }
+
+    // The value stored `age` additions ago (0 is the newest).
+    pub fn recent(borrow self, age: u32) -> T? {
+        if age >= self.count { return None; }
+        let index := (self.next + N - 1 - age) % N;
+        Some(self.data[index])
+    }
+}
+
+// An empty ring whose unused slots hold `fill`.
+pub fn ring<T, const N: u32>(fill: T) -> Ring<T, N> {
+    Ring<T, N> { data: [fill; N], next: 0, count: 0 }
+}
+
+// The mean of an `i64` ring, rounded toward zero; 0 when it is empty.
+pub fn mean<const N: u32>(window: borrow Ring<i64, N>) -> i64 {
+    if window.count == 0 { return 0; }
+    var total: i64 = 0;
+    loop i in 0..window.count { total += window.data[i]; }
+    total / (window.count as i64)
+}
+
+test fn test_ring_keeps_the_newest_values() {
+    var window: Ring<i64, 3> = ring(0 as i64);
+    assert(window.capacity() == 3);
+    window.add(10);
+    window.add(20);
+    assert(mean(window.borrow()) == 15);
+    window.add(30);
+    window.add(40);
+    assert(window.len() == 3);
+    assert(mean(window.borrow()) == 30);
+    let newest := match window.recent(0) { Some(v) => v, None => -1 };
+    let oldest := match window.recent(2) { Some(v) => v, None => -1 };
+    assert(newest == 40);
+    assert(oldest == 20);
+    assert(window.recent(3).is_none());
+}
+
+test fn test_rings_of_other_types() {
+    var flags: Ring<bool, 2> = ring(false);
+    flags.add(true);
+    assert(flags.len() == 1);
+    let latest := match flags.recent(0) { Some(v) => v, None => false };
+    assert(latest);
+    var ids: Ring<u32, 4> = ring(0 as u32);
+    loop id in 1..7 { ids.add(id as u32); }
+    let third := match ids.recent(3) { Some(v) => v, None => 0 };
+    assert(third == 3);
+}

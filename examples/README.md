@@ -84,6 +84,7 @@ the final line each example prints.
 |---|---|---|
 | [btree-tx](apps/btree-tx/README.md) | B+Tree index in one flat `u64` arena with an undo log: `BEGIN`, `INSERT`, `SELECT`, `ROLLBACK`, `COMMIT` (interactive) | `Result: i32(0)` |
 | [fs-tree](apps/fs-tree/README.md) | In-memory POSIX-style directory tree with `du` (disk usage) and `find` (glob, type, size, depth, and boolean predicate queries) | `Result: Ok(i32(0))` |
+| [generic-scheduler](apps/generic-scheduler/README.md) | Discrete-event build scheduler over a generic `Heap<T> where T: Ranked`, `Ring<T, const N>`, and `fold` / `map` / `sort_by_rank` | `Result: Ok(i32(0))` |
 | [ledger](apps/ledger/README.md) | Double-entry ledger over integer cents with `T ?! E` errors | `Result: Ok(i32(0))` |
 | [lru-cache](apps/lru-cache/README.md) | Generic O(1) LRU cache and separate-chaining hash map using arena-indexed `List` storage | `Result: Ok(i32(0))` |
 | [minisql](apps/minisql/README.md) | In-memory table REPL with `INSERT` and filtered `SELECT` (interactive) | `Result: i32(0)` |

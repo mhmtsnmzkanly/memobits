@@ -1,0 +1,165 @@
+// A two-worker build scheduler, as a discrete-event simulation over the
+// generic containers: a `Heap<Job>` ready queue ordered by priority, a
+// `Heap<Finish>` event queue ordered by time, a `Ring<i64, 3>` moving window,
+// and the generic `fold`, `map`, `count_where` and `sort_by_rank` helpers.
+use alloc::List;
+use algo;
+use heap;
+use ring;
+use self::algo::{count_where, fold, map, sort_by_rank};
+use self::heap::{Heap, Ranked, empty_heap};
+use self::ring::{Ring, mean, ring};
+
+extern fn write_str(text: string);
+
+const WORKERS: u32 = 2;
+
+// A job owns its name. Lower priority numbers run first; `seq` breaks ties in
+// submission order.
+type Job { name: string, priority: i64, duration: i64, seq: u32 }
+extend Job of Ranked { fn rank(borrow self) -> i64 { self.priority * 100 + self.seq as i64 } }
+
+// A completion event owns the job it finishes until the event is handled.
+type Finish { at: i64, worker: u32, started: i64, job: Job }
+extend Finish of Ranked { fn rank(borrow self) -> i64 { self.at * 10 + self.worker as i64 } }
+
+// One finished job, ranked by longest wait first for the report.
+type Done { name: string, waited: i64, finished: i64 }
+extend Done of Ranked { fn rank(borrow self) -> i64 { 0 - self.waited } }
+
+fn submit(ready: share Heap<Job>, name: string, priority: i64, duration: i64, seq: u32) {
+    ready.push(Job { name: name, priority: priority, duration: duration, seq: seq });
+}
+
+fn submit_all(ready: share Heap<Job>) {
+    submit(ready.share(), "compile-core", 1, 4, 0);
+    submit(ready.share(), "lint", 3, 1, 1);
+    submit(ready.share(), "docs", 5, 2, 2);
+    submit(ready.share(), "test-unit", 2, 3, 3);
+    submit(ready.share(), "test-e2e", 2, 5, 4);
+    submit(ready.share(), "package", 4, 2, 5);
+    // A generated name is an owned heap string; the heaps move it along.
+    let bench := "bench-".concat("nightly");
+    submit(ready.share(), bench, 5, 3, 6);
+}
+
+fn main() -> i32 ! Error {
+    var ready: Heap<Job> = empty_heap();
+    var events: Heap<Finish> = empty_heap();
+    var done: List<Done> = [];
+    var waits: List<i64> = [];
+    var durations: Ring<i64, 3> = ring(0 as i64);
+    var free: array<bool, 2> = [true, true];
+    var now: i64 = 0;
+    submit_all(ready.share());
+    let queued := ready.len();
+    let workers := WORKERS;
+    write_str("queued {queued} jobs on {workers} workers\n");
+    loop {
+        loop worker in 0..WORKERS {
+            if free[worker] && !ready.is_empty() {
+                match ready.pop() {
+                    Some(job) => {
+                        let finish_at := now + job.duration;
+                        let label := job.name.borrow();
+                        write_str("t={now} w{worker} start {label}\n");
+                        events
+                            .push(Finish { at: finish_at, worker: worker, started: now, job: job });
+                        free[worker] = false;
+                    }
+                    None => {}
+                }
+            }
+        }
+        match events.pop() {
+            Some(event) => {
+                let Finish { at, worker, started, job } := event;
+                let Job { name, priority: _priority, duration, seq: _seq } := job;
+                now = at;
+                free[worker] = true;
+                write_str("t={at} w{worker} done  {name}\n");
+                // Every job is queued at t=0, so its wait is its start time.
+                waits.push(started);
+                durations.add(duration);
+                done.push(Done { name: name, waited: started, finished: at });
+            }
+            None => { break; }
+        }
+    }
+    let total_wait := fold(waits.borrow(), 0 as i64, fn(acc: i64, w: i64) => acc + w);
+    let longest := fold(waits.borrow(), 0 as i64, fn(acc: i64, w: i64) => if w > acc { w } else {
+        acc
+    });
+    let delayed := count_where(waits.borrow(), fn(w: i64) => w >= 4);
+    let minutes := map(waits.borrow(), fn(w: i64) => (w * 60) as u32);
+    write_str(
+        "makespan={now} total_wait={total_wait} longest_wait={longest} waited_4+={delayed}\n",
+    );
+    let last_minutes := minutes[minutes.len() - 1];
+    write_str("last wait in minutes={last_minutes}\n");
+    let window := durations.len();
+    let average := mean(durations.borrow());
+    write_str("mean of last {window} durations={average}\n");
+    sort_by_rank(done.share());
+    write_str("longest waits:");
+    loop i in 0..3 {
+        let name := done[i].name.borrow();
+        let waited := done[i].waited;
+        write_str(" {name}({waited})");
+    }
+    write_str("\n");
+    Ok(0)
+}
+
+test fn test_ready_queue_orders_by_priority_then_submission() {
+    var ready: Heap<Job> = empty_heap();
+    submit_all(ready.share());
+    assert(ready.len() == 7);
+    var order: List<u32> = [];
+    loop {
+        match ready.pop() {
+            Some(job) => order.push(job.seq),
+            None => { break; }
+        }
+    }
+    // compile-core(1), test-unit(2), test-e2e(2), lint(3), package(4),
+    // docs(5), bench-nightly(5).
+    let expected: array<u32, 7> = [0, 3, 4, 1, 5, 2, 6];
+    loop i in 0..7 { assert(order[i] == expected[i]); }
+}
+
+test fn test_events_pop_by_time_then_worker() {
+    var events: Heap<Finish> = empty_heap();
+    events
+        .push(
+        Finish {
+            at: 5,
+            worker: 1,
+            started: 0,
+            job: Job { name: "b", priority: 1, duration: 5, seq: 1 },
+        },
+    );
+    events
+        .push(
+        Finish {
+            at: 5,
+            worker: 0,
+            started: 0,
+            job: Job { name: "a", priority: 1, duration: 5, seq: 0 },
+        },
+    );
+    events
+        .push(
+        Finish {
+            at: 2,
+            worker: 1,
+            started: 0,
+            job: Job { name: "c", priority: 1, duration: 2, seq: 2 },
+        },
+    );
+    let first := match events.pop() { Some(event) => event.job.seq, None => 9 };
+    let second := match events.pop() { Some(event) => event.job.seq, None => 9 };
+    assert(first == 2);
+    assert(second == 0);
+    assert(events.len() == 1);
+}

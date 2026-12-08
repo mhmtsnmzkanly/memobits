@@ -22,10 +22,11 @@ This example implements standard non-cryptographic hashing algorithms (**FNV-1a 
 ## Handling Checked Arithmetic & Bitwise Operations
 
 Memobits checks primitive integer `+`, `-` and `*`: an overflow traps at run
-time (`RE007`). Hash functions need modular (wrapping) arithmetic, so this
-example builds it in software in `src/bits.mb`. The bitwise helpers there also
-spell out the bit logic with division and remainder as an exercise; the language
-itself has the bitwise operators `^`, `&`, `|`, `<<`, `>>` and `as` casts.
+time (`RE007`). Hash functions need modular (wrapping) arithmetic. As an
+exercise, this example builds it and the bit logic in software in
+`src/bits.mb`, with division and remainder only; the language itself also has
+wrapping integer methods, the bitwise operators `^`, `&`, `|`, `<<`, `>>`, and
+`as` casts.
 
 The primitives in `src/bits.mb`:
 
