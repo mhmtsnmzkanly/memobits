@@ -795,3 +795,31 @@ and "no implicit partial moves"; no new user-facing principle.
   `T ! Error` and `T ?! Error` results with owned scalar parameters; outcomes
   require exact root `Error`. Component functions accept at most 16 flattened
   canonical parameters. The CLI runner still invokes only zero-argument exports.
+
+## Stress-test findings, FW-07 (2026-12-08)
+
+Thirty example programs written to probe the compiler produced 74 findings;
+34 reproducers already passed and these were fixed (each has a guide test):
+
+- `Enum::name` resolves to an associated function before it is read as a
+  variant; a name that is neither stays the TE028 "no variant" error.
+- `match x` on a named local `T?` with a primitive `T` reads the option in
+  place and copies the payload, so the local is not consumed. User enums and
+  other payloads keep the consuming match.
+- A list literal may be returned directly (`return []`).
+- `?` suffixes apply to tuple types: `(u32, u32)?`, `(T, U) ?! E`.
+- On a named local of a user struct or enum type, a user method named `get`,
+  `push`, `pop`, `clear`, `remove`, `insert` or `len` wins over the built-in
+  List/String method of that name. Receivers that are not plain locals (such
+  as `a.b.push(x)`) still use the built-in check.
+- A trailing `try e else { ... }` is the block's value, and the payload of a
+  `() ! E` result can be bound by `try`.
+- Loan analysis: a block is processed only after a state reaches it, so
+  re-sharing a `share` parameter after a `loop` with `break` no longer reports
+  a spurious BE005.
+- A nested struct holding only primitives is plain data inside a
+  String-owning struct (admitted, copied with its owner).
+
+Not changed: moving an owned `string` parameter into a struct field (LE900).
+Seeding owned `string` parameters as heap owners broke 26 tests, so it needs
+its own design. Details per finding are in `docs/compiler/architecture-modernization/progress.md`.

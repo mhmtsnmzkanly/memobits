@@ -33,6 +33,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-04b | Planned (high risk) | FW-04a |
 | FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
 | FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; FW-06d (owner-requested stdin extension: `read_line`, `read_into`, `read_line_into`, `view_str`) verified locally; TOOL-07 (FW-06c) pending (needs owner approval) | FW-05 |
+| FW-07 | Verified locally (partial) — stress-test findings batch: six language/engine fixes plus loan-analysis and plain-nested-struct fixes; open items listed in the entry | FW-06 |
 | DG-1 | Gate | FW-00 to FW-06 |
 | 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
 | 01b | Planned | 01a |
@@ -911,3 +912,41 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
     source + standalone Wasm execution and negative diagnostics.
   - Syntax (`crates/memobits-syntax/tests/format_cases.rs`):
     `fw05_loop_if_and_postfix_propagate_format_idempotently`.
+
+## FW-07 — stress-test findings batch (2026-12-08)
+
+Status: verified locally and pushed to `main`. Source: 28 example programs
+(now `examples/apps/`) and their finding notes, re-run against the current
+compiler (34 of 70 reproducers already passed).
+
+Fixed, each with a guide `test fn` (guide count 249 → 257):
+
+| Area | Change | Where |
+|---|---|---|
+| LANG-11 | `Enum::name` resolves to an associated function first | `memobits-analysis` `variant_path` |
+| Option match | `match` on a named `T?` (primitive `T`) borrows in place | `types.rs` `copy_only_local_enum`, `lower.rs` `lower_match` |
+| List return | `return []` binds the literal to a local | `lower.rs` return statement |
+| Parser | `?` after a tuple type | `memobits-syntax` `ty_postfix` tuple branch |
+| Method names | user `get`/`push`/`insert`/`len` on user types | `types.rs` `user_method_receiver` |
+| `try` | trailing `try ... else` is the block value; `() ! E` payload binds | `memobits-syntax` statement, `types.rs` path check |
+| BE005 | fixpoint skips blocks no state has reached | `memobits-ownership` `loans.rs` `provenance` |
+| Layout | plain nested struct inside a String/List-owning struct | `memobits-ir` `scoped_string.rs` `plain_struct` |
+| Formatter | `try ... else { }` inside a `match` scrutinee | `memobits-syntax` `format.rs` `brace_kind` |
+
+Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
+the plain-nested-struct change ran 2M loop iterations at constant memory
+(38.5 MB) on source, Wasmi and Wasmtime.
+
+Open (not fixed):
+
+- Moving an owned `string` parameter into a struct field (LE900). Seeding
+  owned `string` parameters as heap owners broke 26 tests; needs a design.
+- `LE900` for a derived `Error` with a `string` field returned by value,
+  `Box<T>?` beside a plain nested struct, and a whole `.borrow()` of a
+  String-owning struct taken from a `share List<T>` element.
+- TE018: reassigning a `var Box<T>?` from a call (`head = f(head)`; use a
+  `let` first) and destructuring a `List`-owning struct returned by
+  `try ... else`.
+- Design limits: `borrow fn` parameters, assignment to a captured `var` in a
+  `var fn`, copying a `fn` struct field, arrays move on assignment, `extern fn`
+  only in the root module (call root wrappers through `use main::name`).
