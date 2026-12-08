@@ -1,0 +1,337 @@
+pub mod cfg;
+pub mod types;
+
+use crate::ids::{BlockId, FunctionId, ValueId, HOST_IMPORT_MODULE};
+use crate::inst::InstructionKind;
+use crate::ops::{Operand, Source, UseMode};
+use crate::program::{Function, Program, ValidationError};
+use crate::types::Type;
+use crate::{
+    scoped_string, validate_extract_consumption, validate_instruction, validate_operand_escapes,
+};
+use cfg::validate_terminator;
+use std::collections::HashSet;
+use types::{
+    parameter_local_type, validate_parameter_type, validate_signature_value_type,
+    validate_type_shape,
+};
+
+impl Program {
+    /// Check shape, indices, edge arguments, and basic operand types. This is
+    /// not a complete type, dominance, or ownership proof.
+    pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
+        let mut errors = Vec::new();
+        let mut paths = HashSet::new();
+        self.validate_types(&mut errors);
+        let type_count = self.types.len();
+        let heap_strings = self.heap_strings();
+        for (index, function) in self.functions.iter().enumerate() {
+            let id = FunctionId(index as u32);
+            if !paths.insert(&function.path) {
+                push(&mut errors, id, None, "duplicate canonical function path");
+            }
+            if function.path.package.is_empty()
+                || function.path.name.is_empty()
+                || function.path.module.is_empty()
+                || function.path.module.iter().any(String::is_empty)
+            {
+                push(&mut errors, id, None, "invalid canonical function path");
+            }
+            if function.blocks.get(function.entry.0 as usize).is_none() {
+                push(&mut errors, id, None, "entry block does not exist");
+            } else if !function.blocks[function.entry.0 as usize]
+                .parameters
+                .is_empty()
+            {
+                push(
+                    &mut errors,
+                    id,
+                    Some(function.entry),
+                    "entry block cannot have parameters",
+                );
+            }
+            if let Some(source) = function.signature.borrowed_result_source {
+                let source_is_borrowed_string = function
+                    .signature
+                    .parameters
+                    .get(source)
+                    .is_some_and(|parameter| {
+                        matches!(
+                            parameter.access,
+                            crate::types::Access::Borrow | crate::types::Access::Share
+                        ) && parameter.ty == Type::String
+                    });
+                if !source_is_borrowed_string
+                    || self.borrowed_string_option_count(&function.signature.result) == 0
+                {
+                    push(
+                        &mut errors,
+                        id,
+                        None,
+                        "borrowed result source must name a borrowed String parameter of a borrow Option result",
+                    );
+                }
+            } else if self.is_borrow_string_option(&function.signature.result) {
+                push(
+                    &mut errors,
+                    id,
+                    None,
+                    "borrow Option function results require a declared borrowed result source",
+                );
+            }
+            if self.signature_contains_borrow_option(&function.signature) {
+                push(
+                    &mut errors,
+                    id,
+                    None,
+                    "borrow Option is not supported in signatures except for a declared borrowed String result",
+                );
+            }
+            for ty in function
+                .locals
+                .iter()
+                .map(|local| &local.ty)
+                .chain(&function.values)
+            {
+                let borrowed_string_option = self.is_borrow_string_option(ty)
+                    || matches!(ty, Type::Reference { inner, .. } if self.is_borrow_string_option(inner));
+                if self.contains_borrow_option(ty)
+                    && !self.is_borrow_option(ty)
+                    && !borrowed_string_option
+                    && (self.borrowed_string_option_count(ty) == 0
+                        || matches!(ty, Type::Reference { .. }))
+                {
+                    push(
+                        &mut errors,
+                        id,
+                        None,
+                        "borrow Option cannot be nested or addressed",
+                    );
+                }
+            }
+            for parameter in &function.signature.parameters {
+                validate_parameter_type(
+                    type_count,
+                    &parameter.ty,
+                    &mut errors,
+                    id,
+                    "function parameter",
+                );
+            }
+            validate_signature_value_type(
+                type_count,
+                &function.signature.result,
+                &mut errors,
+                id,
+                "function result",
+            );
+            for local in &function.locals {
+                validate_type_shape(type_count, &local.ty, &mut errors, id, "local");
+            }
+            for value in &function.values {
+                validate_type_shape(type_count, value, &mut errors, id, "value");
+            }
+            if function.parameter_locals.len() != function.signature.parameters.len() {
+                push(
+                    &mut errors,
+                    id,
+                    None,
+                    "parameter local count differs from signature",
+                );
+            }
+            let mut parameter_set = HashSet::new();
+            for (local, parameter) in function
+                .parameter_locals
+                .iter()
+                .zip(&function.signature.parameters)
+            {
+                if !parameter_set.insert(*local) {
+                    push(
+                        &mut errors,
+                        id,
+                        None,
+                        "parameter local is listed more than once",
+                    );
+                }
+                match function.locals.get(local.0 as usize) {
+                    None => push(&mut errors, id, None, "parameter local is out of range"),
+                    Some(slot) if slot.ty != parameter_local_type(parameter) => push(
+                        &mut errors,
+                        id,
+                        None,
+                        "parameter local type differs from signature access mode",
+                    ),
+                    _ => {}
+                }
+            }
+            let mut defined = HashSet::new();
+            let mut loans = HashSet::new();
+            let mut borrow_option_initializers = HashSet::new();
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                let block_id = BlockId(block_index as u32);
+                for value in &block.parameters {
+                    if matches!(
+                        function.values.get(value.0 as usize),
+                        Some(Type::List(_) | Type::Box(_))
+                    ) {
+                        push(
+                            &mut errors,
+                            id,
+                            Some(block_id),
+                            "List cannot be passed across a block edge",
+                        );
+                    }
+                    define_value(function, *value, &mut defined, &mut errors, id, block_id);
+                }
+                for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                    validate_instruction(self, function, instruction, &mut errors, id, block_id);
+                    // Initialization is a declaration site. A loop may execute
+                    // that site again, but a second site would permit reassignment.
+                    if let InstructionKind::Assign {
+                        target,
+                        initialize: true,
+                        ..
+                    } = instruction.kind
+                    {
+                        let is_wrapper = function
+                            .locals
+                            .get(target.0 as usize)
+                            .is_some_and(|local| self.is_borrow_option(&local.ty));
+                        if is_wrapper && !borrow_option_initializers.insert(target) {
+                            push(
+                                &mut errors,
+                                id,
+                                Some(block_id),
+                                "borrow Option local has more than one initialization site",
+                            );
+                        }
+                    }
+                    validate_extract_consumption(
+                        function,
+                        &block.instructions[instruction_index..],
+                        &mut errors,
+                        id,
+                        block_id,
+                    );
+                    if let InstructionKind::Borrow { loan, .. }
+                    | InstructionKind::ElementAddr { loan, .. }
+                    | InstructionKind::FieldAddr { loan, .. }
+                    | InstructionKind::StringView { loan, .. }
+                    | InstructionKind::VariantAddr { loan, .. } = &instruction.kind
+                    {
+                        if !loans.insert(*loan) {
+                            push(
+                                &mut errors,
+                                id,
+                                Some(block_id),
+                                "loan ID is defined more than once",
+                            );
+                        }
+                    }
+                    if let Some(value) = instruction.output {
+                        define_value(function, value, &mut defined, &mut errors, id, block_id);
+                    }
+                }
+                validate_terminator(self, function, &block.terminator, &mut errors, id, block_id);
+            }
+            if defined.len() != function.values.len() {
+                push(&mut errors, id, None, "some value IDs have no definition");
+            }
+            scoped_string::validate(self, function, id, &heap_strings, &mut errors);
+            validate_operand_escapes(self, function, id, &heap_strings, &mut errors);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+pub(crate) fn push(
+    errors: &mut Vec<ValidationError>,
+    function: FunctionId,
+    block: Option<BlockId>,
+    message: impl Into<String>,
+) {
+    errors.push(ValidationError {
+        function: Some(function),
+        block,
+        message: message.into(),
+    });
+}
+
+fn define_value(
+    function: &Function,
+    value: ValueId,
+    defined: &mut HashSet<ValueId>,
+    errors: &mut Vec<ValidationError>,
+    id: FunctionId,
+    block: BlockId,
+) {
+    if function.values.get(value.0 as usize).is_none() {
+        push(
+            errors,
+            id,
+            Some(block),
+            format!("value {:?} is out of range", value),
+        );
+    } else if !defined.insert(value) {
+        push(
+            errors,
+            id,
+            Some(block),
+            format!("value {:?} is defined more than once", value),
+        );
+    }
+}
+
+pub(crate) fn operand_type<'a>(
+    program: &'a Program,
+    function: &'a Function,
+    operand: &Operand,
+    errors: &mut Vec<ValidationError>,
+    id: FunctionId,
+    block: BlockId,
+) -> Option<Type> {
+    let ty = match operand.source {
+        Source::Local(local) => function.locals.get(local.0 as usize).map(|l| l.ty.clone()),
+        Source::Value(value) => function.values.get(value.0 as usize).cloned(),
+        Source::Function(target) => program
+            .functions
+            .get(target.0 as usize)
+            .map(|f| Type::Function(f.signature.clone())),
+    };
+    if ty.is_none() {
+        push(
+            errors,
+            id,
+            Some(block),
+            format!("operand source {:?} is out of range", operand.source),
+        );
+    }
+    if matches!(operand.source, Source::Function(_)) && operand.mode != UseMode::Read {
+        push(
+            errors,
+            id,
+            Some(block),
+            "function reference must use Read mode",
+        );
+    }
+    ty
+}
+
+pub(crate) fn output_type(function: &Function, output: Option<ValueId>) -> Option<&Type> {
+    output.and_then(|id| function.values.get(id.0 as usize))
+}
+
+/// The `memobits:console.read_line() -> string?` host import.
+pub(crate) fn is_console_read_line(function: &Function) -> bool {
+    is_host_import(function)
+        && function.path.module.as_slice() == [HOST_IMPORT_MODULE, "memobits:console"]
+        && function.path.name == "read_line"
+}
+
+pub(crate) fn is_host_import(function: &Function) -> bool {
+    function.path.module.len() == 2 && function.path.module[0] == HOST_IMPORT_MODULE
+}

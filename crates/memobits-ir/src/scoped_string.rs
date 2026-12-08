@@ -1,14 +1,15 @@
 //! Validate lexical heap String ownership and cleanup across CFG edges.
 
 use super::{
-    outgoing_edges, push, Access, ArrayInit, Block, EntryOutcome, Function, FunctionId,
-    Instruction, InstructionKind, LocalId, Operand, Source, TerminatorKind, Type, UseMode,
-    ValidationError, ValueId,
+    Access, ArrayInit, Block, EntryOutcome, Function, FunctionId, Instruction, InstructionKind,
+    LocalId, Operand, Source, TerminatorKind, Type, UseMode, ValidationError, ValueId,
 };
 use crate::owner_model::{
     enum_variant_owns_string_storage, owns_list_aggregate, owns_string_aggregate,
     owns_string_storage, tuple_owns_string,
 };
+use crate::validate::cfg::outgoing_edges;
+use crate::validate::push;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Default, Clone)]
