@@ -269,3 +269,20 @@ pub extend ExportedCounter {
 pub extend ExportedCounter of ExportedScale {
     fn scaled(borrow self, factor: i32) -> i32 { self.value * factor }
 }
+
+// A user method may reuse a built-in method name such as `get`, `push`,
+// `insert` or `len`; on a user struct receiver it wins over the List method.
+type Tally { count: u32 } extend {
+    fn get(borrow self, offset: u32) -> u32 { self.count + offset }
+    fn push(share self, amount: u32) { self.count += amount; }
+    fn insert(share self, amount: u32) { self.count += amount * 2u32; }
+    fn len(borrow self) -> u32 { self.count }
+}
+
+test fn user_methods_named_like_builtins() {
+    var tally := Tally { count: 1u32 };
+    tally.push(2u32);
+    tally.insert(3u32);
+    assert(tally.len() == 9u32);
+    assert(tally.get(1u32) == 10u32);
+}

@@ -5690,6 +5690,25 @@ impl Checker {
                     .all(|payload| matches!(payload, Ty::Primitive(kind) if *kind != "Unit"))
             })
     }
+    /// A method call on a named local of a user struct or enum type whose
+    /// inherent `extend` declares `name`: it must not be taken for the
+    /// built-in List or String method of the same name.
+    fn user_method_receiver(&self, base: &Expr, name: &str) -> bool {
+        let ExprKind::Path(path) = &base.kind else {
+            return false;
+        };
+        if path.len() != 1 {
+            return false;
+        }
+        let Some(binding) = self.lookup(&path[0]) else {
+            return false;
+        };
+        let (ty, _) = peel_boxes(read_type(binding.ty.clone()));
+        matches!(ty, Ty::Struct(..) | Ty::Enum(..))
+            && self.extension_candidates.iter().any(|candidate| {
+                candidate.interface.is_none() && candidate.methods.contains_key(name)
+            })
+    }
     /// A path `Enum::Variant` (the enum possibly qualified or imported): the
     /// enum's type and the variant's index, `None` inside when the enum has no
     /// such variant. `None` overall when the path does not name an enum.
@@ -8925,13 +8944,16 @@ impl Checker {
                             return ty;
                         }
                     }
-                    if name == "get" {
+                    let user_receiver = self.user_method_receiver(base, name);
+                    if name == "get" && !user_receiver {
                         return self.list_get(expr, base, arguments);
                     }
-                    if matches!(
-                        name.as_str(),
-                        "push" | "pop" | "clear" | "remove" | "insert"
-                    ) {
+                    if !user_receiver
+                        && matches!(
+                            name.as_str(),
+                            "push" | "pop" | "clear" | "remove" | "insert"
+                        )
+                    {
                         return self.list_mutation(expr, base, name, arguments);
                     }
                     if name == "push_str" {
@@ -8972,16 +8994,18 @@ impl Checker {
                             }
                         }
                     }
-                    if matches!(
-                        name.as_str(),
-                        "len"
-                            | "is_char_boundary"
-                            | "byte_at"
-                            | "scalar_at"
-                            | "next_scalar"
-                            | "slice"
-                            | "concat"
-                    ) {
+                    if !user_receiver
+                        && matches!(
+                            name.as_str(),
+                            "len"
+                                | "is_char_boundary"
+                                | "byte_at"
+                                | "scalar_at"
+                                | "next_scalar"
+                                | "slice"
+                                | "concat"
+                        )
+                    {
                         return self.string_read(expr, base, name, arguments, None);
                     }
                     if self.extension_candidates.iter().any(|candidate| {
