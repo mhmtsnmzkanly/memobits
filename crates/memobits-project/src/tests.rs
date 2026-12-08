@@ -1,0 +1,554 @@
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn wasm_for_interface(interface: &memobits_package_abi::PackageInterface) -> Vec<u8> {
+    wasm_for_interface_with_extra_export(interface, None)
+}
+
+fn wasm_for_interface_with_extra_export(
+    interface: &memobits_package_abi::PackageInterface,
+    extra_export: Option<&str>,
+) -> Vec<u8> {
+    use memobits_package_abi::ValueType;
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction,
+        Module as WasmModule, TypeSection, ValType,
+    };
+
+    let export = &interface.exports[0];
+    let to_wasm = |ty: ValueType| match ty {
+        ValueType::Unit
+        | ValueType::String
+        | ValueType::List(_)
+        | ValueType::Array { .. }
+        | ValueType::Record { .. }
+        | ValueType::Enum { .. }
+        | ValueType::BorrowedStringOption { .. }
+        | ValueType::BorrowedStringOptionChain { .. }
+        | ValueType::BorrowedStringOptionField { .. }
+        | ValueType::BorrowedStringOptionRecord { .. }
+        | ValueType::BorrowedStringOptionArray { .. }
+        | ValueType::BorrowedStringOptionEnum { .. }
+        | ValueType::Bool
+        | ValueType::Char
+        | ValueType::I8
+        | ValueType::I16
+        | ValueType::I32
+        | ValueType::U8
+        | ValueType::U16
+        | ValueType::U32 => ValType::I32,
+        ValueType::I64 | ValueType::U64 => ValType::I64,
+        ValueType::F32 => ValType::F32,
+        ValueType::F64 => ValType::F64,
+    };
+    let mut parameters = export
+        .signature
+        .parameters
+        .iter()
+        .map(|parameter| match parameter.access {
+            memobits_package_abi::ParameterAccess::Owned => to_wasm(parameter.ty.clone()),
+            memobits_package_abi::ParameterAccess::Borrow
+            | memobits_package_abi::ParameterAccess::Share => ValType::I32,
+        })
+        .collect::<Vec<_>>();
+    let result_type = export.signature.result.clone();
+    if result_type
+        .as_ref()
+        .is_some_and(ValueType::is_owned_aggregate)
+    {
+        parameters.push(ValType::I32);
+        if result_type.as_ref().is_some_and(|ty| {
+            ty.borrowed_string_option().is_some()
+                || ty.borrowed_string_record().is_some()
+                || ty.borrowed_string_array().is_some()
+                || ty.borrowed_string_enum().is_some()
+        }) {
+            parameters.push(ValType::I32);
+        }
+    }
+    let results = if result_type
+        .as_ref()
+        .is_some_and(ValueType::is_owned_aggregate)
+    {
+        Vec::new()
+    } else {
+        result_type.map(to_wasm).into_iter().collect::<Vec<_>>()
+    };
+    let mut module = WasmModule::new();
+    let mut types = TypeSection::new();
+    types.ty().function(parameters.clone(), results.clone());
+    module.section(&types);
+    let mut functions = FunctionSection::new();
+    functions.function(0);
+    module.section(&functions);
+    let mut exports = ExportSection::new();
+    exports.export(&export.alias, ExportKind::Func, 0);
+    if let Some(extra_export) = extra_export {
+        exports.export(extra_export, ExportKind::Func, 0);
+    }
+    module.section(&exports);
+    let mut body = Function::new([]);
+    if let Some(result) = results.first() {
+        if parameters.first() == Some(result) {
+            body.instruction(&Instruction::LocalGet(0));
+        } else {
+            match result {
+                ValType::I32 => {
+                    body.instruction(&Instruction::I32Const(0));
+                }
+                ValType::I64 => {
+                    body.instruction(&Instruction::I64Const(0));
+                }
+                ValType::F32 => {
+                    body.instruction(&Instruction::F32Const(0.0.into()));
+                }
+                ValType::F64 => {
+                    body.instruction(&Instruction::F64Const(0.0.into()));
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    body.instruction(&Instruction::End);
+    let mut code = CodeSection::new();
+    code.function(&body);
+    module.section(&code);
+    module.finish()
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("memobits-project-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn project(&self, path: &str, name: &str, extra: &str) -> PathBuf {
+        let root = self.0.join(path);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("project.toml"),
+            format!("[package]\nname='{name}'\nentry='main::run'\n{extra}"),
+        )
+        .unwrap();
+        fs::write(root.join("src/main.mb"), "fn run() {}\n").unwrap();
+        root
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn mandatory_dependency_fields_and_defaults() {
+    let text = "[package]\nname='demo'\nentry='main::run'\n[dependencies.math]\ntype='binary'\nsrc='math.wasm'\nimport=[]\n";
+    let m = Manifest::parse(text).unwrap();
+    assert_eq!(m.package.src, Path::new("./src"));
+    assert!(!m.dependencies["math"].external);
+    for field in ["type='binary'\n", "src='math.wasm'\n", "import=[]\n"] {
+        assert!(Manifest::parse(&text.replace(field, "")).is_err());
+    }
+}
+#[test]
+fn dependency_imports_accept_qualified_names() {
+    let text = "[package]\nname='demo'\nentry='main::run'\n[dependencies.math]\ntype='binary'\nsrc='math.wasm'\nimport=['cmp::Compare']\n";
+    assert!(Manifest::parse(text).is_ok());
+    assert!(Manifest::parse(&text.replace("cmp::Compare", "cmp::")).is_err());
+    assert!(Manifest::parse(&text.replace("binary", "unknown")).is_err());
+}
+
+#[test]
+fn loads_local_source_and_binary_dependency_nodes() {
+    let temp = TempDir::new();
+    let dependency = temp.project(
+        "geometry",
+        "geometry",
+        "[export]\nPoint='math::Point'\n\
+             [dependencies.units]\ntype='source'\nsrc='../units'\nimport=[]\n",
+    );
+    fs::write(dependency.join("src/math.mb"), "pub type Point = i32;\n").unwrap();
+    temp.project("units", "units", "");
+    let binary = temp.0.join("codec.wasm");
+    let interface = memobits_package_abi::PackageInterface::new(
+        memobits_package_abi::PackageIdentity {
+            name: "codec".into(),
+            version: Some("2.1".into()),
+        },
+        vec![memobits_package_abi::PackageExport {
+            alias: "encode".into(),
+            target: "codec::encode".into(),
+            signature: memobits_package_abi::FunctionSignature {
+                parameters: vec![memobits_package_abi::Parameter {
+                    access: memobits_package_abi::ParameterAccess::Owned,
+                    ty: memobits_package_abi::ValueType::U32,
+                }],
+                result: Some(memobits_package_abi::ValueType::U32),
+            },
+        }],
+    )
+    .unwrap();
+    let wasm = wasm_for_interface(&interface);
+    assert!(interface.validate_wasm(&wasm).is_ok());
+    let wasm_with_unlisted_export = wasm_for_interface_with_extra_export(&interface, Some("debug"));
+    assert!(interface
+        .validate_wasm(&wasm_with_unlisted_export)
+        .unwrap_err()
+        .to_string()
+        .contains("missing from the package interface"));
+    fs::write(&binary, interface.append_to_wasm(&wasm).unwrap()).unwrap();
+    let root = temp.project(
+        "app",
+        "app",
+        "[dependencies.geometry]\ntype='source'\nsrc='../geometry'\nimport=['math::Point']\n\
+             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=[]\nexternal=true\n",
+    );
+    let project = Project::load(&root, None).unwrap();
+    let graph = PackageGraph::load(project).unwrap();
+    let PackageDependency::Source {
+        package, imports, ..
+    } = &graph.root.dependencies["geometry"]
+    else {
+        panic!("expected source dependency");
+    };
+    assert_eq!(package.project.manifest.package.name, "geometry");
+    assert_eq!(imports, &["math::Point"]);
+    let PackageDependency::Binary {
+        path,
+        imports,
+        external,
+        interface,
+        ..
+    } = &graph.root.dependencies["codec"]
+    else {
+        panic!("expected binary dependency");
+    };
+    assert_eq!(path, &fs::canonicalize(binary).unwrap());
+    assert!(imports.is_empty());
+    assert!(*external);
+    assert_eq!(interface.package.name, "codec");
+    assert_eq!(interface.package.version.as_deref(), Some("2.1"));
+    assert_eq!(interface.exports[0].target, "codec::encode");
+    let compilation = graph.compilation();
+    assert_eq!(compilation.binary_exports.len(), 1);
+    assert_eq!(compilation.binary_exports[0].dependency_alias, "codec");
+    assert_eq!(compilation.binary_exports[0].path, "codec::codec::encode");
+    assert_eq!(compilation.binary_exports[0].package.name, "codec");
+    assert_eq!(
+        compilation.binary_exports[0].signature.result,
+        Some(memobits_package_abi::ValueType::U32)
+    );
+    assert!(dependency.is_dir());
+
+    let source_module = graph
+        .source_modules()
+        .into_iter()
+        .find(|module| module.name == "geometry::math")
+        .unwrap();
+    assert_eq!(source_module.package.name, "geometry");
+    assert_eq!(
+        source_module.path,
+        fs::canonicalize(dependency.join("src/math.mb")).unwrap()
+    );
+    let transitive_module = graph
+        .source_modules()
+        .into_iter()
+        .find(|module| module.name == "geometry::units::main")
+        .unwrap();
+    assert_eq!(transitive_module.package.name, "units");
+    assert_eq!(
+        graph.source_exports(),
+        vec![SourcePackageExport {
+            dependency_alias: "geometry".into(),
+            export_alias: "Point".into(),
+            path: "geometry::math::Point".into(),
+            package: PackageIdentity {
+                name: "geometry".into(),
+                version: None,
+            },
+        }]
+    );
+    let compilation = graph.compilation();
+    assert_eq!(
+        compilation
+            .exports
+            .get("geometry::Point")
+            .map(String::as_str),
+        Some("geometry::math::Point")
+    );
+    assert_eq!(
+        compilation
+            .package_for_module
+            .get("geometry::math")
+            .map(String::as_str),
+        Some("geometry")
+    );
+    assert_eq!(
+        compilation
+            .namespace_for_module
+            .get("geometry::units::main")
+            .map(String::as_str),
+        Some("geometry::units")
+    );
+    assert_eq!(
+        compilation
+            .project
+            .modules
+            .iter()
+            .map(|module| module.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "codec::codec",
+            "geometry::main",
+            "geometry::math",
+            "geometry::units::main",
+            "main"
+        ]
+    );
+}
+
+#[test]
+fn rejects_source_dependency_cycles_and_duplicate_identities() {
+    let temp = TempDir::new();
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.child]\ntype='source'\nsrc='../child'\nimport=[]\n",
+    );
+    temp.project(
+        "child",
+        "child",
+        "[dependencies.root]\ntype='source'\nsrc='../root'\nimport=[]\n",
+    );
+    let cycle = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(cycle.to_string().contains("package dependency cycle"));
+
+    let duplicate_root = temp.project(
+        "duplicate-root",
+        "duplicate-root",
+        "[dependencies.first]\ntype='source'\nsrc='../first'\nimport=[]\n\
+             [dependencies.second]\ntype='source'\nsrc='../second'\nimport=[]\n",
+    );
+    temp.project("first", "same", "");
+    temp.project("second", "same", "");
+    let duplicate = PackageGraph::load(Project::load(&duplicate_root, None).unwrap()).unwrap_err();
+    assert!(duplicate
+        .to_string()
+        .contains("resolves to multiple manifests"));
+}
+
+#[test]
+fn rejects_missing_or_inconsistent_source_export_selections() {
+    let temp = TempDir::new();
+    let dependency = temp.project(
+        "dep",
+        "dep",
+        "[export]\nValue='math::value'\nOther='math::other'\n",
+    );
+    fs::write(
+        dependency.join("src/math.mb"),
+        "pub fn value() {}\npub fn other() {}\n",
+    )
+    .unwrap();
+    let missing_root = temp.project(
+        "missing-root",
+        "missing-root",
+        "[dependencies.dep]\ntype='source'\nsrc='../dep'\nimport=['math::absent']\n",
+    );
+    let missing = PackageGraph::load(Project::load(&missing_root, None).unwrap()).unwrap_err();
+    assert!(missing
+        .to_string()
+        .contains("selects missing export 'math::absent'"));
+
+    let selection_root = temp.project(
+        "selection-root",
+        "selection-root",
+        "[dependencies.first]\ntype='source'\nsrc='../dep'\nimport=[]\n\
+             [dependencies.second]\ntype='source'\nsrc='../dep'\nimport=['math::value']\n",
+    );
+    let mismatch = PackageGraph::load(Project::load(&selection_root, None).unwrap()).unwrap_err();
+    assert!(mismatch.to_string().contains("select different exports"));
+}
+
+#[test]
+fn source_dependencies_require_selected_exports_to_be_public_functions_or_types() {
+    let temp = TempDir::new();
+    let dependency = temp.project("dep", "dep", "[export]\nThing='api::Thing'\n");
+    fs::write(dependency.join("src/api.mb"), "type Thing = i32;\n").unwrap();
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.dep]\ntype='source'\nsrc='../dep'\nimport=[]\n",
+    );
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("declaration is private"));
+
+    fs::write(dependency.join("src/api.mb"), "pub const Thing: i32 = 1;\n").unwrap();
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("not a public function or type"));
+
+    fs::write(dependency.join("src/api.mb"), "pub type Thing = i32;\n").unwrap();
+    assert!(PackageGraph::load(Project::load(&root, None).unwrap()).is_ok());
+}
+
+#[test]
+fn external_source_dependencies_require_a_prebuilt_package_artifact() {
+    let temp = TempDir::new();
+    temp.project("dependency", "dependency", "");
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.dependency]\ntype='source'\nsrc='../dependency'\nimport=[]\nexternal=true\n",
+    );
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("has not been compiled to a package artifact"));
+}
+
+#[test]
+fn binary_dependencies_require_valid_metadata_and_selected_targets() {
+    let temp = TempDir::new();
+    let binary = temp.0.join("codec.wasm");
+    fs::write(&binary, b"not wasm").unwrap();
+    let root = temp.project(
+        "root",
+        "root",
+        "[dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=[]\n",
+    );
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("invalid package interface metadata"));
+
+    let interface = memobits_package_abi::PackageInterface::new(
+        memobits_package_abi::PackageIdentity {
+            name: "codec".into(),
+            version: Some("1".into()),
+        },
+        vec![memobits_package_abi::PackageExport {
+            alias: "encode".into(),
+            target: "api::encode".into(),
+            signature: memobits_package_abi::FunctionSignature {
+                parameters: Vec::new(),
+                result: None,
+            },
+        }],
+    )
+    .unwrap();
+    let wasm = wasm_for_interface(&interface);
+    fs::write(&binary, interface.append_to_wasm(&wasm).unwrap()).unwrap();
+    fs::write(
+        root.join("project.toml"),
+        "[package]\nname='root'\nentry='main::run'\n\
+             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=['api::missing']\n",
+    )
+    .unwrap();
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("selects missing export 'api::missing'"));
+
+    let mut mismatched = interface;
+    mismatched.exports[0].signature.result = Some(memobits_package_abi::ValueType::I32);
+    fs::write(&binary, mismatched.append_to_wasm(&wasm).unwrap()).unwrap();
+    fs::write(
+        root.join("project.toml"),
+        "[package]\nname='root'\nentry='main::run'\n\
+             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=['api::encode']\n",
+    )
+    .unwrap();
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("does not match its package interface"));
+}
+#[test]
+fn validates_roots_aliases_and_typos() {
+    assert!(Manifest::parse("[package]\nname='demo'").is_err());
+    assert!(Manifest::parse("[package]\nname='demo'\n[export]\nVector='math::Vec'").is_ok());
+    assert!(Manifest::parse("[package]\nname='demo'\nentry='main::' ").is_err());
+    assert!(Manifest::parse("[package]\nname='demo'\nentry='main::run'\nscr='src'").is_err());
+}
+#[test]
+fn build_stack_size_defaults_and_validates() {
+    let base = "[package]\nname='demo'\nentry='main::run'\n";
+    assert_eq!(Manifest::parse(base).unwrap().stack_size(), 1_048_576);
+    let with = |v: &str| Manifest::parse(&format!("{base}[build]\nstack_size={v}\n"));
+    assert_eq!(with("4194304").unwrap().stack_size(), 4_194_304);
+    assert_eq!(with("4096").unwrap().stack_size(), 4096);
+    assert_eq!(with("268435456").unwrap().stack_size(), MAX_STACK_SIZE);
+    for bad in ["0", "-16", "4080", "4100", "268435472", "99999999999"] {
+        assert!(matches!(with(bad), Err(Error::Build(_))), "{bad}");
+    }
+    assert!(matches!(with("'big'"), Err(Error::Toml(_))));
+    assert!(matches!(with("1.5"), Err(Error::Toml(_))));
+    assert!(Manifest::parse(&format!("{base}[build]\nstack=1\n")).is_err());
+    assert_eq!(
+        Manifest::parse(&format!("{base}[build]\n"))
+            .unwrap()
+            .stack_size(),
+        DEFAULT_STACK_SIZE
+    );
+}
+
+#[test]
+fn local_lock_is_stable_round_trips_and_tracks_source_inputs() {
+    let temp = TempDir::new();
+    temp.project("geometry", "geometry", "[export]\npoint='main::point'\n");
+    fs::write(
+        temp.0.join("geometry/src/main.mb"),
+        "pub fn point() -> i32 { 42 }\n",
+    )
+    .unwrap();
+    let root = temp.project(
+        "app",
+        "app",
+        "[dependencies.geometry]\ntype='source'\nsrc='../geometry'\nimport=['main::point']\n",
+    );
+    let graph = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap();
+    let lock = Lockfile::from_graph(&graph).unwrap();
+    assert_eq!(lock.format_version, LOCK_FORMAT_VERSION);
+    assert_eq!(lock.packages.len(), 2);
+    assert_eq!(lock.dependencies.len(), 1);
+    assert_eq!(lock.dependencies[0].source, "../geometry");
+    assert_eq!(lock.dependencies[0].imports, ["main::point"]);
+    let encoded = lock.encode().unwrap();
+    assert_eq!(Lockfile::decode(&encoded).unwrap(), lock);
+    assert_eq!(
+        Lockfile::from_graph(&graph).unwrap().encode().unwrap(),
+        encoded
+    );
+
+    fs::write(
+        temp.0.join("geometry/src/main.mb"),
+        "pub fn point() -> i32 { 43 }\n",
+    )
+    .unwrap();
+    let changed = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap();
+    let changed_lock = Lockfile::from_graph(&changed).unwrap();
+    let old_geometry = lock
+        .packages
+        .iter()
+        .find(|package| package.identity.name == "geometry")
+        .unwrap();
+    let new_geometry = changed_lock
+        .packages
+        .iter()
+        .find(|package| package.identity.name == "geometry")
+        .unwrap();
+    assert_ne!(old_geometry.inputs_sha256, new_geometry.inputs_sha256);
+}
