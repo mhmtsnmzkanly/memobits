@@ -1,0 +1,476 @@
+use alloc::List;
+
+use text::{
+    byte_or_zero,
+    count_run,
+    is_blank,
+    is_space_or_tab,
+    parse_u32_prefix,
+    slice_or_empty,
+    split_lines,
+    trim_left_pos,
+    trim_range,
+    trim_right_pos,
+    trim_str,
+};
+
+use types::{Block, MdError, MdErrorKind, make_error};
+
+pub type HeadingInfo {
+    pub level: u32,
+    pub text: string,
+}
+
+pub type FenceOpen {
+    pub len: u32,
+    pub lang: string,
+}
+
+pub type OrderedItem {
+    pub number: u32,
+    pub text: string,
+}
+
+fn skip_indent_up_to_3(s: borrow string) -> u32 {
+    let n := s.len();
+    var i: u32 = 0u32;
+    loop {
+        if i >= n || i >= 3u32 { break; }
+        if byte_or_zero(s, i) != 32u8 { break; }
+        i += 1u32;
+    }
+    i
+}
+
+// Parses an ATX heading (`#`..`######`). Returns `Err` for 7+ `#` markers.
+pub fn parse_heading_strict(line: borrow string) -> HeadingInfo ?! MdError {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start >= n || byte_or_zero(line, start) != 35u8 {
+        return Ok(None);
+    }
+    let hashes := count_run(line, start, n, 35u8);
+    let after := start + hashes;
+    if after < n && !is_space_or_tab(byte_or_zero(line, after)) {
+        return Ok(None);
+    }
+    if hashes > 6u32 {
+        return Err(make_error(MdErrorKind::InvalidHeadingLevel, 0u32));
+    }
+    let content_start := trim_left_pos(line, after, n);
+    var content_end := trim_right_pos(line, content_start, n);
+    // Strip optional closing `#` sequence if preceded by space/tab or at content_start.
+    if content_end > content_start && byte_or_zero(line, content_end - 1u32) == 35u8 {
+        var j := content_end;
+        loop {
+            if j <= content_start || byte_or_zero(line, j - 1u32) != 35u8 { break; }
+            j -= 1u32;
+        }
+        if j == content_start || is_space_or_tab(byte_or_zero(line, j - 1u32)) {
+            content_end = trim_right_pos(line, content_start, j);
+        }
+    }
+    let title := slice_or_empty(line, content_start, content_end);
+    Ok(Some(HeadingInfo { level: hashes, text: title }))
+}
+
+pub fn is_thematic_break(line: borrow string) -> bool {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start >= n {
+        return false;
+    }
+    let marker := byte_or_zero(line, start);
+    if marker != 45u8 && marker != 42u8 && marker != 95u8 {
+        return false;
+    }
+    var count: u32 = 0u32;
+    var i := start;
+    loop {
+        if i >= n { break; }
+        let b := byte_or_zero(line, i);
+        if b == marker {
+            count += 1u32;
+        } else if !is_space_or_tab(b) {
+            return false;
+        }
+        i += 1u32;
+    }
+    count >= 3u32
+}
+
+pub fn parse_fence_open(line: borrow string) -> FenceOpen? {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start >= n || byte_or_zero(line, start) != 96u8 {
+        return None;
+    }
+    let ticks := count_run(line, start, n, 96u8);
+    if ticks < 3u32 {
+        return None;
+    }
+    var i := start + ticks;
+    loop {
+        if i >= n { break; }
+        if byte_or_zero(line, i) == 96u8 {
+            return None;
+        }
+        i += 1u32;
+    }
+    let lang := trim_range(line, start + ticks, n);
+    Some(FenceOpen { len: ticks, lang: lang })
+}
+
+pub fn is_fence_close(line: borrow string, min_len: u32) -> bool {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start >= n || byte_or_zero(line, start) != 96u8 {
+        return false;
+    }
+    let ticks := count_run(line, start, n, 96u8);
+    if ticks < min_len {
+        return false;
+    }
+    trim_left_pos(line, start + ticks, n) >= n
+}
+
+pub fn strip_blockquote_prefix(line: borrow string) -> string? {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start >= n || byte_or_zero(line, start) != 62u8 {
+        return None;
+    }
+    var after := start + 1u32;
+    if after < n && is_space_or_tab(byte_or_zero(line, after)) {
+        after += 1u32;
+    }
+    Some(slice_or_empty(line, after, n))
+}
+
+pub fn parse_bullet_item(line: borrow string) -> string? {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    if start + 1u32 >= n {
+        return None;
+    }
+    let b := byte_or_zero(line, start);
+    if b != 45u8 && b != 42u8 && b != 43u8 {
+        return None;
+    }
+    if !is_space_or_tab(byte_or_zero(line, start + 1u32)) {
+        return None;
+    }
+    Some(trim_range(line, start + 2u32, n))
+}
+
+pub fn parse_ordered_item(line: borrow string) -> OrderedItem? {
+    let n := line.len();
+    let start := skip_indent_up_to_3(line);
+    let parsed := parse_u32_prefix(line, start);
+    match parsed {
+        None => None,
+        Some(m) => {
+            if m.next + 1u32 >= n {
+                return None;
+            }
+            let delim := byte_or_zero(line, m.next);
+            if delim != 46u8 && delim != 41u8 {
+                return None;
+            }
+            if !is_space_or_tab(byte_or_zero(line, m.next + 1u32)) {
+                return None;
+            }
+            let text := trim_range(line, m.next + 2u32, n);
+            Some(OrderedItem { number: m.value, text: text })
+        }
+    }
+}
+
+fn starts_non_paragraph_block(line: borrow string) -> bool {
+    if is_blank(line) || is_thematic_break(line) {
+        return true;
+    }
+    let fence := parse_fence_open(line);
+    if fence.is_some() {
+        return true;
+    }
+    let quote := strip_blockquote_prefix(line);
+    if quote.is_some() {
+        return true;
+    }
+    let bullet := parse_bullet_item(line);
+    if bullet.is_some() {
+        return true;
+    }
+    let ordered := parse_ordered_item(line);
+    if ordered.is_some() {
+        return true;
+    }
+    let heading := parse_heading_strict(line);
+    match heading {
+        Ok(opt) => opt.is_some(),
+        Err(_) => false,
+    }
+}
+
+// Parses Markdown source into a `List<Block>`.
+pub fn parse_blocks(src: borrow string, strict: bool) -> List<Block> ! MdError {
+    var lines: List<string> = [];
+    split_lines(src, lines.share());
+    var blocks: List<Block> = [];
+    let total := lines.len();
+    var idx: u32 = 0u32;
+
+    loop {
+        if idx >= total { break; }
+        if is_blank(lines[idx].borrow()) {
+            idx += 1u32;
+            continue;
+        }
+
+        // Fenced code block.
+        let fence_opt := parse_fence_open(lines[idx].borrow());
+        match fence_opt {
+            Some(fence) => {
+                let start_line := idx + 1u32;
+                idx += 1u32;
+                var code := "";
+                var closed := false;
+                loop {
+                    if idx >= total { break; }
+                    if is_fence_close(lines[idx].borrow(), fence.len) {
+                        closed = true;
+                        idx += 1u32;
+                        break;
+                    }
+                    code.push_str(lines[idx].borrow());
+                    code.push_str("\n");
+                    idx += 1u32;
+                }
+                if strict && !closed {
+                    return Err(make_error(MdErrorKind::UnterminatedCodeFence, start_line));
+                }
+                let lang := "".concat(fence.lang.borrow());
+                blocks.push(Block::CodeBlock(lang, code));
+                continue;
+            }
+            None => {}
+        }
+
+        // ATX heading (`T ?! MdError`).
+        let heading_opt := try parse_heading_strict(lines[idx].borrow()) else err {
+            if strict {
+                let kind := match err.kind {
+                    MdErrorKind::EmptyInput => MdErrorKind::EmptyInput,
+                    MdErrorKind::InvalidHeadingLevel => MdErrorKind::InvalidHeadingLevel,
+                    MdErrorKind::UnterminatedCodeFence => MdErrorKind::UnterminatedCodeFence,
+                };
+                return Err(make_error(kind, idx + 1u32));
+            }
+            None
+        };
+        match heading_opt {
+            Some(h) => {
+                let title := "".concat(h.text.borrow());
+                blocks.push(Block::Heading(h.level, title));
+                idx += 1u32;
+                continue;
+            }
+            None => {}
+        }
+
+        // Thematic break (`---`, `***`, `___`).
+        if is_thematic_break(lines[idx].borrow()) {
+            blocks.push(Block::ThematicBreak);
+            idx += 1u32;
+            continue;
+        }
+
+        // Blockquote (`> ...`).
+        let quote_first := strip_blockquote_prefix(lines[idx].borrow());
+        if quote_first.is_some() {
+            var qlines: List<string> = [];
+            loop {
+                if idx >= total { break; }
+                let q := strip_blockquote_prefix(lines[idx].borrow());
+                match q {
+                    Some(text) => {
+                        qlines.push(text);
+                        idx += 1u32;
+                    }
+                    None => { break; }
+                }
+            }
+            blocks.push(Block::BlockQuote(qlines));
+            continue;
+        }
+
+        // Unordered list (`- `, `* `, `+ `).
+        let bullet_first := parse_bullet_item(lines[idx].borrow());
+        if bullet_first.is_some() {
+            var items: List<string> = [];
+            loop {
+                if idx >= total { break; }
+                let item := parse_bullet_item(lines[idx].borrow());
+                match item {
+                    Some(text) => {
+                        items.push(text);
+                        idx += 1u32;
+                    }
+                    None => { break; }
+                }
+            }
+            blocks.push(Block::BulletList(items));
+            continue;
+        }
+
+        // Ordered list (`1. `, `2. `, ...).
+        let ordered_first := parse_ordered_item(lines[idx].borrow());
+        match ordered_first {
+            Some(first) => {
+                let start_num := first.number;
+                var items: List<string> = [];
+                let first_text := "".concat(first.text.borrow());
+                items.push(first_text);
+                idx += 1u32;
+                loop {
+                    if idx >= total { break; }
+                    let next_item := parse_ordered_item(lines[idx].borrow());
+                    match next_item {
+                        Some(it) => {
+                            let next_text := "".concat(it.text.borrow());
+                            items.push(next_text);
+                            idx += 1u32;
+                        }
+                        None => { break; }
+                    }
+                }
+                blocks.push(Block::OrderedList(start_num, items));
+                continue;
+            }
+            None => {}
+        }
+
+        // Paragraph: join consecutive non-blank, non-block lines with spaces.
+        var para := "";
+        loop {
+            if idx >= total { break; }
+            if para.len() > 0u32 && starts_non_paragraph_block(lines[idx].borrow()) {
+                break;
+            }
+            let trimmed := trim_str(lines[idx].borrow());
+            if para.len() > 0u32 {
+                para.push_str(" ");
+            }
+            para.push_str(trimmed.borrow());
+            idx += 1u32;
+        }
+        blocks.push(Block::Paragraph(para));
+    }
+
+    if strict && blocks.len() == 0u32 {
+        return Err(make_error(MdErrorKind::EmptyInput, 1u32));
+    }
+    Ok(blocks)
+}
+
+pub fn insert_title_if_missing(blocks: share List<Block>, title: string) -> bool {
+    var needs_title := true;
+    if blocks.len() > 0u32 {
+        match blocks[0u32] {
+            Block::Heading(lvl, _) => {
+                if lvl == 1u32 {
+                    needs_title = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if needs_title {
+        blocks.insert(0u32, Block::Heading(1u32, title));
+        return true;
+    }
+    false
+}
+
+pub fn remove_thematic_breaks(blocks: share List<Block>) -> u32 {
+    var removed: u32 = 0u32;
+    var i: u32 = 0u32;
+    loop {
+        if i >= blocks.len() { break; }
+        let is_rule := match blocks[i] {
+            Block::ThematicBreak => true,
+            _ => false,
+        };
+        if is_rule {
+            let _ := blocks.remove(i);
+            removed += 1u32;
+        } else {
+            i += 1u32;
+        }
+    }
+    removed
+}
+
+pub fn count_blocks_where(
+    blocks: borrow List<Block>,
+    pred: borrow fn(borrow Block) -> bool,
+) -> u32 {
+    var count: u32 = 0u32;
+    loop b in blocks {
+        if pred(b) {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+test fn heading_strict_handles_valid_non_heading_and_error() {
+    let s1 := "## Hello World ##";
+    let ok_h := parse_heading_strict(s1.borrow());
+    assert(ok_h.is_ok());
+    let s2 := "#not-a-heading";
+    let plain := parse_heading_strict(s2.borrow());
+    match plain {
+        Ok(opt) => assert(opt.is_none()),
+        Err(_) => assert(false),
+    }
+    let s3 := "####### Too Deep";
+    let bad := parse_heading_strict(s3.borrow());
+    assert(bad.is_err());
+}
+
+test fn strict_parse_rejects_unterminated_fence() {
+    let src := "# Title\n\n```rust\nlet x = 1;\n";
+    let res := parse_blocks(src.borrow(), true);
+    assert(res.is_err());
+}
+
+test fn insert_and_remove_blocks_transform() {
+    let src := "Intro paragraph.\n\n---\n\nSecond paragraph.";
+    var blocks := try parse_blocks(src.borrow(), false) else { [] };
+    let inserted := insert_title_if_missing(blocks.share(), "Injected Title");
+    assert(inserted);
+    let removed := remove_thematic_breaks(blocks.share());
+    assert(removed == 1u32);
+    assert(blocks.len() == 3u32);
+}
+
+test fn strict_parse_rejects_empty_input() {
+    let blank := "   \n\t\n";
+    let res := parse_blocks(blank.borrow(), true);
+    assert(res.is_err());
+}
+
+fn is_paragraph(blk: borrow Block) -> bool {
+    match blk {
+        Block::Paragraph(_) => true,
+        _ => false,
+    }
+}
+
+test fn block_closure_counts_paragraphs_and_joins_lines() {
+    let src := "line one\nline two\n\n***\n\nsecond para";
+    let blocks := try parse_blocks(src.borrow(), false) else { [] };
+    assert(count_blocks_where(blocks.borrow(), is_paragraph) == 2u32);
+}

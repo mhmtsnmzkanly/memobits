@@ -1,0 +1,333 @@
+use alloc::List;
+use lines;
+use model;
+use model::DiffError;
+use model::DiffOp;
+use model::Hunk;
+use model::OpKind;
+
+fn is_change(kind: borrow OpKind) -> bool {
+    !model::is_keep(kind)
+}
+
+fn validate_ops(ops: borrow List<DiffOp>) -> u32 ! DiffError {
+    var i := 0u32;
+    loop {
+        if i >= ops.len() { break; }
+        match ops[i].kind {
+            OpKind::Keep => {
+                if ops[i].old_index.is_none() || ops[i].new_index.is_none() {
+                    return Err(DiffError { code: 2u32, line: i });
+                }
+            }
+            OpKind::Delete => {
+                if ops[i].old_index.is_none() {
+                    return Err(DiffError { code: 2u32, line: i });
+                }
+            }
+            OpKind::Insert => {
+                if ops[i].new_index.is_none() {
+                    return Err(DiffError { code: 2u32, line: i });
+                }
+            }
+        }
+        i += 1u32;
+    }
+    Ok(ops.len())
+}
+
+// Groups edit operations into unified diff hunks with `context` surrounding
+// Keep lines, merging adjacent changes separated by at most `2 * context` Keep lines.
+pub fn build_hunks(ops: borrow List<DiffOp>, context: u32) -> List<Hunk> ! DiffError {
+    if context > 1000u32 {
+        return Err(DiffError { code: 1u32, line: context });
+    }
+    try validate_ops(ops) else err { return Err(err); };
+
+    var hunks: List<Hunk> = [];
+    let total := ops.len();
+    var cursor := 0u32;
+
+    loop {
+        loop {
+            if cursor >= total { break; }
+            if is_change(ops[cursor].kind.borrow()) { break; }
+            cursor += 1u32;
+        }
+        if cursor >= total { break; }
+
+        let hunk_start := if cursor > context { cursor - context } else { 0u32 };
+        var last_change := cursor;
+        cursor += 1u32;
+
+        loop {
+            if cursor >= total { break; }
+            if is_change(ops[cursor].kind.borrow()) {
+                last_change = cursor;
+                cursor += 1u32;
+            } else {
+                var scan := cursor;
+                var found_next := false;
+                let limit := last_change + 2u32 * context + 1u32;
+                loop {
+                    if scan >= total || scan > limit { break; }
+                    if is_change(ops[scan].kind.borrow()) {
+                        found_next = true;
+                        break;
+                    }
+                    scan += 1u32;
+                }
+                if found_next {
+                    cursor = scan;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let tail := last_change + context + 1u32;
+        let hunk_end := if tail < total { tail } else { total };
+        cursor = hunk_end;
+
+        var hunk_ops: List<DiffOp> = [];
+        var old_count := 0u32;
+        var new_count := 0u32;
+        var first_old: u32? = None;
+        var first_new: u32? = None;
+
+        var k := hunk_start;
+        loop {
+            if k >= hunk_end { break; }
+            let op_kind := model::clone_kind(ops[k].kind.borrow());
+            let op_old := model::clone_opt_u32(ops[k].old_index.borrow());
+            let op_new := model::clone_opt_u32(ops[k].new_index.borrow());
+            if model::is_keep(op_kind.borrow()) || model::is_delete(op_kind.borrow()) {
+                old_count += 1u32;
+                if first_old.is_none() {
+                    first_old = model::clone_opt_u32(op_old.borrow());
+                }
+            }
+            if model::is_keep(op_kind.borrow()) || model::is_insert(op_kind.borrow()) {
+                new_count += 1u32;
+                if first_new.is_none() {
+                    first_new = model::clone_opt_u32(op_new.borrow());
+                }
+            }
+            hunk_ops
+                .push(
+                DiffOp {
+                    kind: op_kind,
+                    old_index: op_old,
+                    new_index: op_new,
+                },
+            );
+            k += 1u32;
+        }
+
+        let old_start := if old_count == 0u32 {
+            0u32
+        } else {
+            match first_old { Some(v) => v + 1u32, None => 1u32 }
+        };
+        let new_start := if new_count == 0u32 {
+            0u32
+        } else {
+            match first_new { Some(v) => v + 1u32, None => 1u32 }
+        };
+
+        hunks
+            .push(
+            Hunk {
+                old_start: old_start,
+                old_count: old_count,
+                new_start: new_start,
+                new_count: new_count,
+                ops: hunk_ops,
+            },
+        );
+    }
+
+    Ok(hunks)
+}
+
+pub fn format_unified(
+    old_name: borrow string,
+    new_name: borrow string,
+    old_lines: borrow List<string>,
+    new_lines: borrow List<string>,
+    hunks: borrow List<Hunk>,
+) -> string {
+    var out := "";
+    if hunks.len() == 0u32 {
+        return out;
+    }
+    out.push_str("--- ");
+    out.push_str(old_name);
+    out.push_str("\n+++ ");
+    out.push_str(new_name);
+    out.push_str("\n");
+
+    loop hunk in hunks {
+        let os := hunk.old_start;
+        let oc := hunk.old_count;
+        let ns := hunk.new_start;
+        let nc := hunk.new_count;
+        let header := "@@ -{os},{oc} +{ns},{nc} @@\n";
+        out.push_str(header.borrow());
+
+        loop op in hunk.ops {
+            let prefix := model::op_prefix_str(op.kind.borrow());
+            out.push_str(prefix.borrow());
+            if model::is_keep(op.kind.borrow()) || model::is_delete(op.kind.borrow()) {
+                match op.old_index {
+                    Some(idx) => out.push_str(old_lines[idx].borrow()),
+                    None => {}
+                }
+            } else {
+                match op.new_index {
+                    Some(idx) => out.push_str(new_lines[idx].borrow()),
+                    None => {}
+                }
+            }
+            out.push_str("\n");
+        }
+    }
+    out
+}
+
+// Applies an edit script to `old_lines` in place using `List::remove` and
+// `List::insert`, verifying each Keep/Delete against `old_lines`.
+pub fn apply_patch(
+    old_lines: borrow List<string>,
+    new_lines: borrow List<string>,
+    ops: borrow List<DiffOp>,
+) -> List<string> ! DiffError {
+    try validate_ops(ops) else err { return Err(err); };
+
+    var doc: List<string> = [];
+    loop line in old_lines {
+        doc.push(lines::clone_str(line));
+    }
+
+    var cursor := 0u32;
+    var step := 0u32;
+    loop {
+        if step >= ops.len() { break; }
+        let kind := model::clone_kind(ops[step].kind.borrow());
+        if model::is_keep(kind.borrow()) {
+            if cursor >= doc.len() {
+                return Err(DiffError { code: 2u32, line: step });
+            }
+            match ops[step].new_index {
+                Some(ni) => {
+                    if ni >= new_lines.len() {
+                        return Err(DiffError { code: 2u32, line: step });
+                    }
+                }
+                None => { return Err(DiffError { code: 2u32, line: step }); }
+            }
+            cursor += 1u32;
+        } else if model::is_delete(kind.borrow()) {
+            if cursor >= doc.len() {
+                return Err(DiffError { code: 2u32, line: step });
+            }
+            let _ := doc.remove(cursor);
+        } else {
+            match ops[step].new_index {
+                Some(ni) => {
+                    if ni >= new_lines.len() {
+                        return Err(DiffError { code: 2u32, line: step });
+                    }
+                    doc.insert(cursor, lines::clone_str(new_lines[ni].borrow()));
+                    cursor += 1u32;
+                }
+                None => { return Err(DiffError { code: 2u32, line: step }); }
+            }
+        }
+        step += 1u32;
+    }
+    Ok(doc)
+}
+
+test fn build_hunks_merges_close_edits_and_rejects_bad_context() {
+    let ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Keep, old_index: Some(0u32), new_index: Some(0u32) },
+        DiffOp { kind: OpKind::Delete, old_index: Some(1u32), new_index: None },
+        DiffOp { kind: OpKind::Keep, old_index: Some(2u32), new_index: Some(1u32) },
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(2u32) },
+        DiffOp { kind: OpKind::Keep, old_index: Some(3u32), new_index: Some(3u32) },
+    ];
+    let merged := build_hunks(ops.borrow(), 1u32);
+    let bad := build_hunks(ops.borrow(), 1001u32);
+    assert(merged.is_ok());
+    assert(bad.is_err());
+    let hunks := try merged else { [] };
+    assert(hunks.len() == 1u32);
+    assert(hunks[0u32].old_start == 1u32);
+    assert(hunks[0u32].old_count == 4u32);
+    assert(hunks[0u32].new_start == 1u32);
+    assert(hunks[0u32].new_count == 4u32);
+}
+
+test fn build_hunks_splits_distant_edits() {
+    let ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Delete, old_index: Some(0u32), new_index: None },
+        DiffOp { kind: OpKind::Keep, old_index: Some(1u32), new_index: Some(0u32) },
+        DiffOp { kind: OpKind::Keep, old_index: Some(2u32), new_index: Some(1u32) },
+        DiffOp { kind: OpKind::Keep, old_index: Some(3u32), new_index: Some(2u32) },
+        DiffOp { kind: OpKind::Keep, old_index: Some(4u32), new_index: Some(3u32) },
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(4u32) },
+    ];
+    let res := build_hunks(ops.borrow(), 1u32);
+    let hunks := try res else { [] };
+    assert(hunks.len() == 2u32);
+    assert(hunks[0u32].old_count == 2u32);
+    assert(hunks[1u32].new_count == 2u32);
+}
+
+test fn unified_format_pure_insert_and_delete() {
+    let empty_txt := "";
+    let pair_txt := "first\nsecond\n";
+    let empty := lines::split_lines(empty_txt.borrow());
+    let pair := lines::split_lines(pair_txt.borrow());
+    let ins_ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(0u32) },
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(1u32) },
+    ];
+    let del_ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Delete, old_index: Some(0u32), new_index: None },
+        DiffOp { kind: OpKind::Delete, old_index: Some(1u32), new_index: None },
+    ];
+    let ins_hunks := try build_hunks(ins_ops.borrow(), 1u32) else { [] };
+    let del_hunks := try build_hunks(del_ops.borrow(), 1u32) else { [] };
+    let old_n := "a";
+    let new_n := "b";
+    let ins_text := format_unified(
+        old_n.borrow(),
+        new_n.borrow(),
+        empty.borrow(),
+        pair.borrow(),
+        ins_hunks.borrow(),
+    );
+    let del_text := format_unified(
+        old_n.borrow(),
+        new_n.borrow(),
+        pair.borrow(),
+        empty.borrow(),
+        del_hunks.borrow(),
+    );
+    let ins_hdr := ins_text.find("@@ -0,0 +1,2 @@");
+    let del_hdr := del_text.find("@@ -1,2 +0,0 @@");
+    assert(ins_hdr.is_some());
+    assert(del_hdr.is_some());
+}
+
+test fn apply_patch_rejects_invalid_op() {
+    let a_txt := "line1\n";
+    let a := lines::split_lines(a_txt.borrow());
+    let bad_ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: None },
+    ];
+    let res := apply_patch(a.borrow(), a.borrow(), bad_ops.borrow());
+    assert(res.is_err());
+}

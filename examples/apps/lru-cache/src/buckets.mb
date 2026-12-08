@@ -1,0 +1,105 @@
+// Shared separate-chaining bucket table helpers.
+//
+// Read-only chain traversal and statistics accept borrowed `buckets` and
+// `nexts` vectors; single-vector mutation helpers keep field shares disjoint.
+
+use alloc::List;
+
+pub const NONE_SLOT: u32 = 0xFFFF_FFFF_u32;
+pub const NOT_FOUND: u32 = 0xFFFF_FFFE_u32;
+
+pub type ChainStats {
+    pub bucket_count: u32,
+    pub used_buckets: u32,
+    pub max_chain: u32,
+}
+
+pub fn make_buckets(bucket_count: u32) -> List<u32> {
+    var buckets: List<u32> = [];
+    loop i in 0u32..bucket_count {
+        buckets.push(NONE_SLOT);
+    }
+    buckets
+}
+
+pub fn reset_buckets(buckets: share List<u32>, new_cap: u32) {
+    buckets.clear();
+    loop i in 0u32..new_cap {
+        buckets.push(NONE_SLOT);
+    }
+}
+
+pub fn bucket_index(hash: u64, bucket_count: u32) -> u32 {
+    (hash % (bucket_count as u64)) as u32
+}
+
+// Finds the predecessor of `slot` in its bucket chain:
+// returns `NONE_SLOT` when `slot` is the bucket head, `NOT_FOUND` if absent,
+// or the predecessor slot index otherwise.
+pub fn find_chain_prev(
+    buckets: borrow List<u32>,
+    nexts: borrow List<u32>,
+    slot: u32,
+    hash: u64,
+) -> u32 {
+    let idx := bucket_index(hash, buckets.len());
+    var prev := NONE_SLOT;
+    var cur := buckets[idx];
+    loop {
+        if cur == NONE_SLOT {
+            return NOT_FOUND;
+        }
+        if cur == slot {
+            return prev;
+        }
+        prev = cur;
+        cur = nexts[cur];
+    }
+}
+
+pub fn compute_chain_stats(buckets: borrow List<u32>, nexts: borrow List<u32>) -> ChainStats {
+    var used: u32 = 0;
+    var max_len: u32 = 0;
+    loop i in 0u32..buckets.len() {
+        var cur := buckets[i];
+        if cur != NONE_SLOT {
+            used += 1u32;
+            var chain: u32 = 0;
+            loop {
+                if cur == NONE_SLOT { break; }
+                chain += 1u32;
+                cur = nexts[cur];
+            }
+            if chain > max_len {
+                max_len = chain;
+            }
+        }
+    }
+    ChainStats {
+        bucket_count: buckets.len(),
+        used_buckets: used,
+        max_chain: max_len,
+    }
+}
+
+test fn bucket_find_chain_prev_positions() {
+    var buckets := make_buckets(4u32);
+    var nexts: List<u32> = [NONE_SLOT, 0u32, 1u32];
+    // Bucket 1 chain: 2 -> 1 -> 0 -> NONE_SLOT.
+    buckets[1] = 2u32;
+    assert(find_chain_prev(buckets.borrow(), nexts.borrow(), 2u32, 1u64) == NONE_SLOT);
+    assert(find_chain_prev(buckets.borrow(), nexts.borrow(), 1u32, 5u64) == 2u32);
+    assert(find_chain_prev(buckets.borrow(), nexts.borrow(), 0u32, 9u64) == 1u32);
+    assert(find_chain_prev(buckets.borrow(), nexts.borrow(), 99u32, 1u64) == NOT_FOUND);
+}
+
+test fn bucket_stats_report_used_and_max_chain() {
+    var buckets := make_buckets(4u32);
+    var nexts: List<u32> = [NONE_SLOT, 0u32, NONE_SLOT];
+    buckets[1] = 1u32;
+    buckets[3] = 2u32;
+    let stats := compute_chain_stats(buckets.borrow(), nexts.borrow());
+    assert(stats.bucket_count == 4u32);
+    assert(stats.used_buckets == 2u32);
+    assert(stats.max_chain == 2u32);
+}

@@ -1,0 +1,30 @@
+use hex;
+use sha;
+use vectors;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn demo(label: string, text: string) {
+    var d: sha::Digest = [0u32; 8];
+    var h: hex::HexBuf = [0u8; 64];
+    let ok := sha::hash(text.borrow(), d.share());
+    hex::to_hex(d.borrow(), h.share());
+    write_str(label);
+    write_str(": ");
+    if ok {
+        loop i in 0u32..64 {
+            write_scalar(h[i] as u32);
+        }
+    } else {
+        write_str("too long");
+    }
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    demo("empty", "");
+    demo("abc", "abc");
+    demo("nist", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    Ok(0)
+}

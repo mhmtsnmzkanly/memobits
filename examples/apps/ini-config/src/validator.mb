@@ -1,0 +1,570 @@
+use alloc::{Box, List};
+use parser::{parse_ini_into, str_eq};
+
+use types::{
+    ConfigLayer,
+    FieldKind,
+    FieldRule,
+    IniDoc,
+    IniEntry,
+    IniError,
+    IniErrorKind,
+    IniSection,
+    fail,
+};
+
+const PORT_BOUNDS: array<i64, 2> = [1i64, 65535i64];
+
+pub type EntryPos {
+    pub sec_idx: u32,
+    pub entry_idx: u32,
+}
+
+fn to_ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn str_eq_ascii_ci(a: borrow string, b: borrow string) -> bool {
+    if a.len() != b.len() { return false; }
+    loop i in 0u32..a.len() {
+        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
+        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        if to_ascii_lower(ba) != to_ascii_lower(bb) { return false; }
+    }
+    true
+}
+
+fn str_cmp(a: borrow string, b: borrow string) -> i32 {
+    let min_len := if a.len() < b.len() { a.len() } else { b.len() };
+    loop i in 0u32..min_len {
+        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
+        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        if ba < bb { return -1; }
+        if ba > bb { return 1; }
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+fn clone_heap_str(s: borrow string) -> string {
+    let out := "".concat(s);
+    out
+}
+
+pub fn find_entry(
+    sections: borrow List<IniSection>,
+    section: borrow string,
+    key: borrow string,
+) -> EntryPos? {
+    loop s in 0u32..sections.len() {
+        if str_eq(sections[s].name.borrow(), section) {
+            loop e in 0u32..sections[s].entries.len() {
+                if str_eq(sections[s].entries[e].key.borrow(), key) {
+                    return Some(EntryPos { sec_idx: s, entry_idx: e });
+                }
+            }
+            return None;
+        }
+    }
+    None
+}
+
+// Inserts or updates an entry in alphabetical key order within `section_name`.
+pub fn set_entry(
+    sections: share List<IniSection>,
+    section_name: borrow string,
+    key: borrow string,
+    value: borrow string,
+    line: u32,
+) {
+    var sec_idx: u32? = None;
+    loop s in 0u32..sections.len() {
+        if str_eq(sections[s].name.borrow(), section_name) {
+            sec_idx = Some(s);
+            break;
+        }
+    }
+    var target_sec := 0u32;
+    match sec_idx {
+        Some(idx) => { target_sec = idx; }
+        None => {
+            var new_entries: List<IniEntry> = [];
+            let k0 := clone_heap_str(key);
+            let v0 := clone_heap_str(value);
+            let s0 := clone_heap_str(section_name);
+            new_entries.push(IniEntry { key: k0, value: v0, line: line });
+            sections.push(IniSection { name: s0, line: line, entries: new_entries });
+            return;
+        }
+    }
+
+    var insert_pos := sections[target_sec].entries.len();
+    loop e in 0u32..sections[target_sec].entries.len() {
+        let cmp := str_cmp(sections[target_sec].entries[e].key.borrow(), key);
+        if cmp == 0 {
+            let v1 := clone_heap_str(value);
+            sections[target_sec].entries[e].value = v1;
+            sections[target_sec].entries[e].line = line;
+            return;
+        }
+        if cmp > 0 {
+            insert_pos = e;
+            break;
+        }
+    }
+    let k2 := clone_heap_str(key);
+    let v2 := clone_heap_str(value);
+    sections[target_sec].entries.insert(insert_pos, IniEntry { key: k2, value: v2, line: line });
+}
+
+pub fn remove_entry(
+    sections: share List<IniSection>,
+    section_name: borrow string,
+    key: borrow string,
+) -> bool {
+    loop s in 0u32..sections.len() {
+        if str_eq(sections[s].name.borrow(), section_name) {
+            loop e in 0u32..sections[s].entries.len() {
+                if str_eq(sections[s].entries[e].key.borrow(), key) {
+                    let _ := sections[s].entries.remove(e);
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    false
+}
+
+pub fn remove_section(sections: share List<IniSection>, section_name: borrow string) -> bool {
+    loop s in 0u32..sections.len() {
+        if str_eq(sections[s].name.borrow(), section_name) {
+            let _ := sections.remove(s);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn parse_i64(raw: borrow string) -> i64? {
+    let n := raw.len();
+    if n == 0u32 { return None; }
+    var i := 0u32;
+    var negative := false;
+    let first := match raw.byte_at(0u32) { Some(b) => b, None => 0u8 };
+    if first == 45u8 {
+        negative = true;
+        i = 1u32;
+    } else if first == 43u8 {
+        i = 1u32;
+    }
+    if i >= n { return None; }
+
+    var acc := 0i64;
+    loop {
+        if i >= n { break; }
+        let b := match raw.byte_at(i) { Some(v) => v, None => 0u8 };
+        if b < 48u8 || b > 57u8 { return None; }
+        let digit := (b - 48u8) as i64;
+        let scaled := match acc.checked_mul(10i64) { Some(v) => v, None => { return None; } };
+        if negative {
+            acc = match scaled.checked_sub(digit) { Some(v) => v, None => { return None; } };
+        } else {
+            acc = match scaled.checked_add(digit) { Some(v) => v, None => { return None; } };
+        }
+        i += 1u32;
+    }
+    Some(acc)
+}
+
+pub fn parse_bool(raw: borrow string) -> bool? {
+    let t1 := "true";
+    let t2 := "yes";
+    let t3 := "on";
+    let t4 := "1";
+    let f1 := "false";
+    let f2 := "no";
+    let f3 := "off";
+    let f4 := "0";
+    if str_eq_ascii_ci(raw, t1.borrow())
+        || str_eq_ascii_ci(raw, t2.borrow())
+        || str_eq_ascii_ci(raw, t3.borrow())
+        || str_eq(raw, t4.borrow()) {
+        return Some(true);
+    }
+    if str_eq_ascii_ci(raw, f1.borrow())
+        || str_eq_ascii_ci(raw, f2.borrow())
+        || str_eq_ascii_ci(raw, f3.borrow())
+        || str_eq(raw, f4.borrow()) {
+        return Some(false);
+    }
+    None
+}
+
+pub fn get_string_into(
+    sections: borrow List<IniSection>,
+    section: borrow string,
+    key: borrow string,
+    out: share string,
+) -> bool {
+    match find_entry(sections, section, key) {
+        Some(pos) => {
+            out.push_str(sections[pos.sec_idx].entries[pos.entry_idx].value.borrow());
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn get_int(
+    sections: borrow List<IniSection>,
+    section: borrow string,
+    key: borrow string,
+) -> i64 ?! IniError {
+    match find_entry(sections, section, key) {
+        Some(pos) => {
+            let line := sections[pos.sec_idx].entries[pos.entry_idx].line;
+            match parse_i64(sections[pos.sec_idx].entries[pos.entry_idx].value.borrow()) {
+                Some(val) => Ok(Some(val)),
+                None => Err(fail(IniErrorKind::InvalidInteger, line, 1u32)),
+            }
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn get_bool(
+    sections: borrow List<IniSection>,
+    section: borrow string,
+    key: borrow string,
+) -> bool ?! IniError {
+    match find_entry(sections, section, key) {
+        Some(pos) => {
+            let line := sections[pos.sec_idx].entries[pos.entry_idx].line;
+            match parse_bool(sections[pos.sec_idx].entries[pos.entry_idx].value.borrow()) {
+                Some(val) => Ok(Some(val)),
+                None => Err(fail(IniErrorKind::InvalidBoolean, line, 1u32)),
+            }
+        }
+        None => Ok(None),
+    }
+}
+
+fn check_int_range(raw: borrow string, line: u32, min_val: i64, max_val: i64) -> i64 ! IniError {
+    match parse_i64(raw) {
+        Some(n) => {
+            if n < min_val || n > max_val {
+                Err(fail(IniErrorKind::OutOfRange, line, 1u32))
+            } else {
+                Ok(n)
+            }
+        }
+        None => Err(fail(IniErrorKind::InvalidInteger, line, 1u32)),
+    }
+}
+
+pub fn get_port(
+    sections: borrow List<IniSection>,
+    section: borrow string,
+    key: borrow string,
+) -> u16 ?! IniError {
+    match find_entry(sections, section, key) {
+        Some(pos) => {
+            let line := sections[pos.sec_idx].entries[pos.entry_idx].line;
+            let raw := sections[pos.sec_idx].entries[pos.entry_idx].value.borrow();
+            match check_int_range(raw, line, PORT_BOUNDS[0], PORT_BOUNDS[1]) {
+                Ok(val) => Ok(Some(val as u16)),
+                Err(err) => Err(err),
+            }
+        }
+        None => Ok(None),
+    }
+}
+
+// Walks a Box-linked override chain (`layer -> parent -> ...`) for an integer key.
+pub fn resolve_int(
+    layer: borrow ConfigLayer,
+    section: borrow string,
+    key: borrow string,
+) -> i64 ?! IniError {
+    let here := get_int(layer.doc.sections.borrow(), section, key);
+    if here.is_err() { return here; }
+    let opt := try here else { return Ok(None); };
+    if opt.is_some() { return Ok(opt); }
+    match layer.parent {
+        Some(parent_box) => resolve_int(parent_box.borrow(), section, key),
+        None => Ok(None),
+    }
+}
+
+pub fn resolve_string_into(
+    layer: borrow ConfigLayer,
+    section: borrow string,
+    key: borrow string,
+    out_val: share string,
+    out_layer: share string,
+) -> bool {
+    var tmp_val := "";
+    if get_string_into(layer.doc.sections.borrow(), section, key, tmp_val.share()) {
+        out_val.push_str(tmp_val.borrow());
+        out_layer.push_str(layer.name.borrow());
+        return true;
+    }
+    match layer.parent {
+        Some(parent_box) => {
+            var p_val := "";
+            var p_layer := "";
+            let ok := resolve_string_into(
+                parent_box.borrow(),
+                section,
+                key,
+                p_val.share(),
+                p_layer.share(),
+            );
+            if ok {
+                out_val.push_str(p_val.borrow());
+                out_layer.push_str(p_layer.borrow());
+            }
+            ok
+        }
+        None => false,
+    }
+}
+
+pub fn visit_entries(
+    sections: borrow List<IniSection>,
+    visitor: borrow fn(borrow string, borrow string, borrow string, u32),
+) {
+    loop sec in sections {
+        loop entry in sec.entries {
+            visitor(sec.name.borrow(), entry.key.borrow(), entry.value.borrow(), entry.line);
+        }
+    }
+}
+
+pub fn count_entries_where(
+    sections: borrow List<IniSection>,
+    pred: borrow fn(borrow string, borrow string, borrow string, u32) -> bool,
+) -> u32 {
+    var total := 0u32;
+    loop sec in sections {
+        loop entry in sec.entries {
+            if pred(sec.name.borrow(), entry.key.borrow(), entry.value.borrow(), entry.line) {
+                total += 1u32;
+            }
+        }
+    }
+    total
+}
+
+fn rule_has_section(rules: borrow List<FieldRule>, section: borrow string) -> bool {
+    loop r in rules {
+        if str_eq(r.section.borrow(), section) { return true; }
+    }
+    false
+}
+
+fn rule_has_key(rules: borrow List<FieldRule>, section: borrow string, key: borrow string) -> bool {
+    loop r in rules {
+        if str_eq(r.section.borrow(), section) && str_eq(r.key.borrow(), key) { return true; }
+    }
+    false
+}
+
+fn find_section_line(sections: borrow List<IniSection>, section: borrow string) -> u32 {
+    loop sec in sections {
+        if str_eq(sec.name.borrow(), section) { return sec.line; }
+    }
+    1u32
+}
+
+// Validates schema rules and optional strictness, appending all errors found.
+pub fn validate_schema(
+    sections: borrow List<IniSection>,
+    rules: borrow List<FieldRule>,
+    strict: bool,
+    errors: share List<IniError>,
+) -> u32 {
+    let start_count := errors.len();
+    loop rule in rules {
+        match find_entry(sections, rule.section.borrow(), rule.key.borrow()) {
+            None => {
+                if rule.required {
+                    let sec_line := find_section_line(sections, rule.section.borrow());
+                    errors.push(fail(IniErrorKind::MissingRequiredKey, sec_line, 1u32));
+                }
+            }
+            Some(pos) => {
+                let raw := sections[pos.sec_idx].entries[pos.entry_idx].value.borrow();
+                let line := sections[pos.sec_idx].entries[pos.entry_idx].line;
+                match rule.kind {
+                    FieldKind::Text => {}
+                    FieldKind::Boolean => {
+                        let b_opt := parse_bool(raw);
+                        if b_opt.is_none() {
+                            errors.push(fail(IniErrorKind::InvalidBoolean, line, 1u32));
+                        }
+                    }
+                    FieldKind::Integer => {
+                        match check_int_range(raw, line, rule.min_val, rule.max_val) {
+                            Ok(_) => {}
+                            Err(err) => { errors.push(err); }
+                        }
+                    }
+                    FieldKind::Port => {
+                        match check_int_range(raw, line, PORT_BOUNDS[0], PORT_BOUNDS[1]) {
+                            Ok(_) => {}
+                            Err(err) => { errors.push(err); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if strict {
+        loop sec in sections {
+            if sec.name.len() == 0u32 && sec.entries.len() == 0u32 { continue; }
+            if !rule_has_section(rules, sec.name.borrow()) {
+                errors.push(fail(IniErrorKind::UnknownSection, sec.line, 1u32));
+                continue;
+            }
+            loop entry in sec.entries {
+                if !rule_has_key(rules, sec.name.borrow(), entry.key.borrow()) {
+                    errors.push(fail(IniErrorKind::UnknownKey, entry.line, 1u32));
+                }
+            }
+        }
+    }
+    errors.len() - start_count
+}
+
+test fn parse_i64_signed_and_overflow() {
+    let neg := "-42";
+    let pos := "+17";
+    let big := "999999999999999999999";
+    let big_res := parse_i64(big.borrow());
+    assert(match parse_i64(neg.borrow()) { Some(v) => v == -42i64, None => false });
+    assert(match parse_i64(pos.borrow()) { Some(v) => v == 17i64, None => false });
+    assert(big_res.is_none());
+}
+
+test fn parse_bool_case_insensitive() {
+    let y := "YeS";
+    let f := "OFF";
+    let bad := "maybe";
+    let bad_res := parse_bool(bad.borrow());
+    assert(match parse_bool(y.borrow()) { Some(v) => v, None => false });
+    assert(match parse_bool(f.borrow()) { Some(v) => !v, None => false });
+    assert(bad_res.is_none());
+}
+
+test fn typed_getters_exercise_attempt_outcome() {
+    let src := "[net]\nport = 8080\nbad_port = 70000\ndebug = YES\nbad_int = 12x\n";
+    var sections: List<IniSection> = [];
+    let _ := try parse_ini_into(src.borrow(), sections.share()) else { 0u32 };
+    let sec := "net";
+    let k_port := "port";
+    let k_bad_port := "bad_port";
+    let k_missing := "retries";
+    let k_debug := "debug";
+    let k_bad_int := "bad_int";
+
+    let p := get_port(sections.borrow(), sec.borrow(), k_port.borrow());
+    assert(p.is_ok());
+    assert(match try p else { None } { Some(v) => v == 8080u16, None => false });
+
+    let bp := get_port(sections.borrow(), sec.borrow(), k_bad_port.borrow());
+    assert(bp.is_err());
+
+    let miss := get_int(sections.borrow(), sec.borrow(), k_missing.borrow());
+    let miss_opt := try miss else { Some(-1i64) };
+    assert(miss_opt.is_none());
+
+    let dbg := get_bool(sections.borrow(), sec.borrow(), k_debug.borrow());
+    assert(match try dbg else { None } { Some(v) => v, None => false });
+
+    let bi := get_int(sections.borrow(), sec.borrow(), k_bad_int.borrow());
+    assert(bi.is_err());
+}
+
+test fn set_entry_inserts_alphabetically_and_removes() {
+    let src := "[app]\nalpha = 2\nzebra = 1\n";
+    var sections: List<IniSection> = [];
+    let _ := try parse_ini_into(src.borrow(), sections.share()) else { 0u32 };
+    let sec := "app";
+    let k_mid := "middle";
+    let v_mid := "3";
+    let k_z := "zebra";
+    let v_z := "9";
+
+    set_entry(sections.share(), sec.borrow(), k_mid.borrow(), v_mid.borrow(), 4u32);
+    set_entry(sections.share(), sec.borrow(), k_z.borrow(), v_z.borrow(), 5u32);
+    assert(sections[1].entries.len() == 3u32);
+    assert(str_eq(sections[1].entries[1].key.borrow(), k_mid.borrow()));
+    assert(str_eq(sections[1].entries[2].value.borrow(), v_z.borrow()));
+
+    assert(remove_entry(sections.share(), sec.borrow(), k_mid.borrow()));
+    assert(!remove_entry(sections.share(), sec.borrow(), k_mid.borrow()));
+    assert(remove_section(sections.share(), sec.borrow()));
+}
+
+test fn layered_box_config_overrides_parent() {
+    let base_src := "[srv]\nport = 80\nworkers = 2\n";
+    let ovr_src := "[srv]\nport = 443\n";
+    var base_sec: List<IniSection> = [];
+    var ovr_sec: List<IniSection> = [];
+    let _ := try parse_ini_into(base_src.borrow(), base_sec.share()) else { 0u32 };
+    let _ := try parse_ini_into(ovr_src.borrow(), ovr_sec.share()) else { 0u32 };
+
+    let base_layer := ConfigLayer {
+        name: "base",
+        doc: IniDoc { sections: base_sec },
+        parent: None,
+    };
+    let ovr_layer := ConfigLayer {
+        name: "prod",
+        doc: IniDoc { sections: ovr_sec },
+        parent: Some(Box(base_layer)),
+    };
+    let sec := "srv";
+    let k_port := "port";
+    let k_workers := "workers";
+
+    let p := try resolve_int(ovr_layer.borrow(), sec.borrow(), k_port.borrow()) else { None };
+    let w := try resolve_int(ovr_layer.borrow(), sec.borrow(), k_workers.borrow()) else { None };
+    assert(match p { Some(v) => v == 443i64, None => false });
+    assert(match w { Some(v) => v == 2i64, None => false });
+}
+
+test fn schema_validation_and_closures() {
+    let src := "[srv]\nport = 0\nextra = x\n";
+    var sections: List<IniSection> = [];
+    let _ := try parse_ini_into(src.borrow(), sections.share()) else { 0u32 };
+    var rules: List<FieldRule> = [];
+    rules
+        .push(
+        FieldRule {
+            section: "srv",
+            key: "port",
+            kind: FieldKind::Port,
+            required: true,
+            min_val: 1i64,
+            max_val: 65535i64,
+        },
+    );
+    rules
+        .push(
+        FieldRule {
+            section: "srv",
+            key: "host",
+            kind: FieldKind::Text,
+            required: true,
+            min_val: 0i64,
+            max_val: 0i64,
+        },
+    );
+    var errs: List<IniError> = [];
+    let n := validate_schema(sections.borrow(), rules.borrow(), true, errs.share());
+    assert(n == 3u32);
+    assert(count_entries_where(sections.borrow(), fn(_s, _k, _v, ln) => ln > 1u32) == 2u32);
+}

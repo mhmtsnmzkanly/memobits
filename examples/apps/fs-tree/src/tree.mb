@@ -1,0 +1,503 @@
+use alloc::List;
+use glob;
+use types;
+
+use self::types::{
+    FsError,
+    FsErrorKind,
+    FsTree,
+    Node,
+    NodeKind,
+    err_from_code,
+    err_kind_eq,
+    is_dir,
+    make_err,
+};
+
+pub fn new_fs() -> FsTree {
+    var nodes: List<Node> = [];
+    let empty_children: List<u32> = [];
+    nodes
+        .push(
+        Node {
+            name: "/",
+            kind: NodeKind::Dir,
+            size: 0u64,
+            target: "",
+            parent: 0u32,
+            children: empty_children,
+            active: true,
+        },
+    );
+    FsTree { nodes: nodes }
+}
+
+type StepResult {
+    ok: bool,
+    found: bool,
+    id: u32,
+    err_code: u32,
+}
+
+fn find_child_step(nodes: borrow List<Node>, dir_id: u32, name: borrow string) -> StepResult {
+    let count := nodes[dir_id].children.len();
+    loop i in 0u32..count {
+        let child_id := nodes[dir_id].children[i];
+        if nodes[child_id].active && glob::str_eq(nodes[child_id].name.borrow(), name) {
+            return StepResult {
+                ok: true,
+                found: true,
+                id: child_id,
+                err_code: 2u32,
+            };
+        }
+    }
+    StepResult {
+        ok: true,
+        found: false,
+        id: 0u32,
+        err_code: 2u32,
+    }
+}
+
+fn find_child(nodes: borrow List<Node>, dir_id: u32, name: borrow string) -> u32? {
+    let step := find_child_step(nodes, dir_id, name);
+    if step.found { Some(step.id) } else { None }
+}
+
+fn resolve_step(nodes: borrow List<Node>, path: borrow string) -> StepResult {
+    var segs: List<string> = [];
+    let scode := glob::split_path_into(path, segs.share());
+    if scode != 0u32 {
+        return StepResult {
+            ok: false,
+            found: false,
+            id: 0u32,
+            err_code: scode,
+        };
+    }
+    var cur := 0u32;
+    loop i in 0u32..segs.len() {
+        if !is_dir(nodes[cur].kind.borrow()) {
+            return StepResult {
+                ok: false,
+                found: false,
+                id: 0u32,
+                err_code: 3u32,
+            };
+        }
+        let step := find_child_step(nodes, cur, segs[i].borrow());
+        if !step.found {
+            return StepResult {
+                ok: true,
+                found: false,
+                id: 0u32,
+                err_code: 2u32,
+            };
+        }
+        cur = step.id;
+    }
+    StepResult {
+        ok: true,
+        found: true,
+        id: cur,
+        err_code: 2u32,
+    }
+}
+
+// Resolves a path: Ok(Some(id)) if found, Ok(None) if missing, Err if invalid or non-dir ancestor.
+pub fn resolve_opt(nodes: borrow List<Node>, path: borrow string) -> u32 ?! FsError {
+    let step := resolve_step(nodes, path);
+    if !step.ok {
+        return Err(err_from_code(step.err_code));
+    }
+    if step.found { Ok(Some(step.id)) } else { Ok(None) }
+}
+
+pub fn resolve(nodes: borrow List<Node>, path: borrow string) -> u32 ! FsError {
+    let opt := try resolve_opt(nodes, path) else err { return Err(err); };
+    match opt {
+        Some(id) => Ok(id),
+        None => Err(make_err(FsErrorKind::NotFound)),
+    }
+}
+
+fn insert_sorted_child(nodes: share List<Node>, parent_id: u32, child_id: u32) {
+    let new_name := glob::clone_str(nodes[child_id].name.borrow());
+    let count := nodes[parent_id].children.len();
+    var pos := count;
+    loop i in 0u32..count {
+        let existing_id := nodes[parent_id].children[i];
+        if glob::str_cmp(nodes[existing_id].name.borrow(), new_name.borrow()) > 0 {
+            pos = i;
+            break;
+        }
+    }
+    nodes[parent_id].children.insert(pos, child_id);
+}
+
+fn add_entry(
+    nodes: share List<Node>,
+    parent_id: u32,
+    name: borrow string,
+    kind_code: u32,
+    size: u64,
+    target: borrow string,
+) -> u32 ! FsError {
+    if !glob::is_valid_name(name) {
+        return Err(make_err(FsErrorKind::InvalidName));
+    }
+    if !is_dir(nodes[parent_id].kind.borrow()) {
+        return Err(make_err(FsErrorKind::NotADirectory));
+    }
+    let existing := find_child(nodes.borrow(), parent_id, name);
+    if existing.is_some() {
+        return Err(make_err(FsErrorKind::AlreadyExists));
+    }
+    let new_id := nodes.len();
+    let owned_name := glob::clone_str(name);
+    let owned_target := glob::clone_str(target);
+    let empty_children: List<u32> = [];
+    let kind := if kind_code == 0u32 {
+        NodeKind::File
+    } else if kind_code == 1u32 {
+        NodeKind::Dir
+    } else {
+        NodeKind::Symlink
+    };
+    nodes
+        .push(
+        Node {
+            name: owned_name,
+            kind: kind,
+            size: size,
+            target: owned_target,
+            parent: parent_id,
+            children: empty_children,
+            active: true,
+        },
+    );
+    insert_sorted_child(nodes.share(), parent_id, new_id);
+    Ok(new_id)
+}
+
+pub fn mkdir(nodes: share List<Node>, path: borrow string) -> u32 ! FsError {
+    var segs: List<string> = [];
+    let scode := glob::split_path_into(path, segs.share());
+    if scode != 0u32 {
+        return Err(err_from_code(scode));
+    }
+    if segs.len() == 0u32 {
+        return Err(make_err(FsErrorKind::AlreadyExists));
+    }
+    var cur := 0u32;
+    let last := segs.len() - 1u32;
+    loop i in 0u32..last {
+        if !is_dir(nodes[cur].kind.borrow()) {
+            return Err(make_err(FsErrorKind::NotADirectory));
+        }
+        let step := find_child_step(nodes.borrow(), cur, segs[i].borrow());
+        if !step.found {
+            return Err(make_err(FsErrorKind::NotFound));
+        }
+        cur = step.id;
+    }
+    let empty := "";
+    let res := add_entry(nodes.share(), cur, segs[last].borrow(), 1u32, 0u64, empty.borrow());
+    res
+}
+
+pub fn mkdir_p(nodes: share List<Node>, path: borrow string) -> u32 ! FsError {
+    var segs: List<string> = [];
+    let scode := glob::split_path_into(path, segs.share());
+    if scode != 0u32 {
+        return Err(err_from_code(scode));
+    }
+    var cur := 0u32;
+    let empty := "";
+    loop i in 0u32..segs.len() {
+        if !is_dir(nodes[cur].kind.borrow()) {
+            return Err(make_err(FsErrorKind::NotADirectory));
+        }
+        let step := find_child_step(nodes.borrow(), cur, segs[i].borrow());
+        if step.found {
+            cur = step.id;
+        } else {
+            let add_res := add_entry(
+                nodes.share(),
+                cur,
+                segs[i].borrow(),
+                1u32,
+                0u64,
+                empty.borrow(),
+            );
+            if add_res.is_err() {
+                return add_res;
+            }
+            cur = match add_res {
+                Ok(id) => id,
+                Err(_) => 0u32,
+            };
+        }
+    }
+    Ok(cur)
+}
+
+fn resolve_parent_step(nodes: borrow List<Node>, segs: borrow List<string>) -> StepResult {
+    if segs.len() == 0u32 {
+        return StepResult {
+            ok: false,
+            found: false,
+            id: 0u32,
+            err_code: 4u32,
+        };
+    }
+    var cur := 0u32;
+    let last := segs.len() - 1u32;
+    loop i in 0u32..last {
+        if !is_dir(nodes[cur].kind.borrow()) {
+            return StepResult {
+                ok: false,
+                found: false,
+                id: 0u32,
+                err_code: 3u32,
+            };
+        }
+        let step := find_child_step(nodes, cur, segs[i].borrow());
+        if !step.found {
+            return StepResult {
+                ok: false,
+                found: false,
+                id: 0u32,
+                err_code: 2u32,
+            };
+        }
+        cur = step.id;
+    }
+    StepResult {
+        ok: true,
+        found: true,
+        id: cur,
+        err_code: 2u32,
+    }
+}
+
+pub fn put_file(nodes: share List<Node>, path: borrow string, size: u64) -> u32 ! FsError {
+    var segs: List<string> = [];
+    let scode := glob::split_path_into(path, segs.share());
+    if scode != 0u32 {
+        return Err(err_from_code(scode));
+    }
+    let parent_step := resolve_parent_step(nodes.borrow(), segs.borrow());
+    if !parent_step.ok {
+        return Err(err_from_code(parent_step.err_code));
+    }
+    let last := segs.len() - 1u32;
+    let empty := "";
+    let res := add_entry(
+        nodes.share(),
+        parent_step.id,
+        segs[last].borrow(),
+        0u32,
+        size,
+        empty.borrow(),
+    );
+    res
+}
+
+pub fn put_symlink(
+    nodes: share List<Node>,
+    path: borrow string,
+    target: borrow string,
+) -> u32 ! FsError {
+    var segs: List<string> = [];
+    let scode := glob::split_path_into(path, segs.share());
+    if scode != 0u32 {
+        return Err(err_from_code(scode));
+    }
+    let parent_step := resolve_parent_step(nodes.borrow(), segs.borrow());
+    if !parent_step.ok {
+        return Err(err_from_code(parent_step.err_code));
+    }
+    let last := segs.len() - 1u32;
+    let tlen := target.len() as u64;
+    let res := add_entry(nodes.share(), parent_step.id, segs[last].borrow(), 2u32, tlen, target);
+    res
+}
+
+fn deactivate_subtree(nodes: share List<Node>, node_id: u32) -> u32 {
+    if !nodes[node_id].active {
+        return 0u32;
+    }
+    var removed := 1u32;
+    let count := nodes[node_id].children.len();
+    loop i in 0u32..count {
+        let child_id := nodes[node_id].children[i];
+        removed += deactivate_subtree(nodes.share(), child_id);
+    }
+    nodes[node_id].active = false;
+    removed
+}
+
+pub fn remove_by_id(nodes: share List<Node>, target_id: u32, recursive: bool) -> u32 ! FsError {
+    if target_id == 0u32 {
+        return Err(make_err(FsErrorKind::RemoveRoot));
+    }
+    if !recursive && nodes[target_id].children.len() > 0u32 {
+        return Err(make_err(FsErrorKind::DirNotEmpty));
+    }
+    let parent_id := nodes[target_id].parent;
+    let count := nodes[parent_id].children.len();
+    var pos := count;
+    loop i in 0u32..count {
+        if nodes[parent_id].children[i] == target_id {
+            pos = i;
+            break;
+        }
+    }
+    if pos < count {
+        let _ := nodes[parent_id].children.remove(pos);
+    }
+    var removed := 0u32;
+    removed += deactivate_subtree(nodes.share(), target_id);
+    Ok(removed)
+}
+
+pub fn remove(nodes: share List<Node>, path: borrow string, recursive: bool) -> u32 ! FsError {
+    let step := resolve_step(nodes.borrow(), path);
+    if !step.ok {
+        return Err(err_from_code(step.err_code));
+    }
+    if !step.found {
+        return Err(make_err(FsErrorKind::NotFound));
+    }
+    remove_by_id(nodes.share(), step.id, recursive)
+}
+
+pub fn full_path(nodes: borrow List<Node>, node_id: u32) -> string {
+    if node_id == 0u32 {
+        return "/";
+    }
+    var chain: List<u32> = [];
+    var cur := node_id;
+    loop {
+        if cur == 0u32 {
+            break;
+        }
+        chain.push(cur);
+        cur = nodes[cur].parent;
+    }
+    var out := "";
+    var i := chain.len();
+    loop {
+        if i == 0u32 {
+            break;
+        }
+        i -= 1u32;
+        let slash := "/";
+        out.push_str(slash.borrow());
+        out.push_str(nodes[chain[i]].name.borrow());
+    }
+    out
+}
+
+test fn test_mkdir_p_and_sorted_children() {
+    var fs := new_fs();
+    let dir_z := "/zeta";
+    let dir_a := "/alpha";
+    let dir_m := "/mu";
+    let _ := try mkdir_p(fs.nodes.share(), dir_z.borrow()) else { 0u32 };
+    let _ := try mkdir_p(fs.nodes.share(), dir_a.borrow()) else { 0u32 };
+    let _ := try mkdir_p(fs.nodes.share(), dir_m.borrow()) else { 0u32 };
+    let c0 := fs.nodes[0].children[0];
+    let c1 := fs.nodes[0].children[1];
+    let c2 := fs.nodes[0].children[2];
+    let expected := "alpha/mu/zeta";
+    let n0 := glob::clone_str(fs.nodes[c0].name.borrow());
+    let n1 := glob::clone_str(fs.nodes[c1].name.borrow());
+    let n2 := glob::clone_str(fs.nodes[c2].name.borrow());
+    let actual := "{n0}/{n1}/{n2}";
+    assert(glob::str_eq(actual.borrow(), expected.borrow()));
+}
+
+test fn test_resolve_opt_missing_is_ok_none() {
+    var fs := new_fs();
+    let d := "/var/log";
+    let _ := try mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let missing := "/var/log/nope.log";
+    let res := resolve_opt(fs.nodes.borrow(), missing.borrow());
+    let is_ok_none := match res {
+        Ok(opt) => opt.is_none(),
+        Err(_) => false,
+    };
+    assert(is_ok_none);
+}
+
+test fn test_resolve_through_file_is_not_a_dir_err() {
+    var fs := new_fs();
+    let f := "/readme.txt";
+    let _ := try put_file(fs.nodes.share(), f.borrow(), 120u64) else { 0u32 };
+    let bad := "/readme.txt/sub";
+    let res := resolve_opt(fs.nodes.borrow(), bad.borrow());
+    let is_not_dir := match res {
+        Err(err) => {
+            let expected := FsErrorKind::NotADirectory;
+            err_kind_eq(err.kind.borrow(), expected.borrow())
+        }
+        Ok(_) => false,
+    };
+    assert(is_not_dir);
+}
+
+test fn test_remove_non_empty_dir_fails_without_recursive() {
+    var fs := new_fs();
+    let d := "/etc";
+    let f := "/etc/hosts";
+    let _ := try mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try put_file(fs.nodes.share(), f.borrow(), 64u64) else { 0u32 };
+    let res := remove(fs.nodes.share(), d.borrow(), false);
+    let is_not_empty := match res {
+        Err(err) => {
+            let expected := FsErrorKind::DirNotEmpty;
+            err_kind_eq(err.kind.borrow(), expected.borrow())
+        }
+        Ok(_) => false,
+    };
+    assert(is_not_empty);
+}
+
+test fn test_remove_recursive_deactivates_subtree() {
+    var fs := new_fs();
+    let d := "/tmp/cache";
+    let f1 := "/tmp/cache/a.bin";
+    let f2 := "/tmp/cache/b.bin";
+    let _ := try mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try put_file(fs.nodes.share(), f1.borrow(), 10u64) else { 0u32 };
+    let _ := try put_file(fs.nodes.share(), f2.borrow(), 20u64) else { 0u32 };
+    let target := "/tmp";
+    let removed := try remove(fs.nodes.share(), target.borrow(), true) else { 0u32 };
+    assert(removed == 4u32);
+}
+
+test fn test_duplicate_file_returns_already_exists() {
+    var fs := new_fs();
+    let f := "/dup.txt";
+    let _ := try put_file(fs.nodes.share(), f.borrow(), 10u64) else { 0u32 };
+    let res := put_file(fs.nodes.share(), f.borrow(), 20u64);
+    let is_dup := match res {
+        Err(err) => err.code == 4u32,
+        Ok(_) => false,
+    };
+    assert(is_dup);
+}
+
+test fn test_remove_root_returns_err() {
+    var fs := new_fs();
+    let root := "/";
+    let res := remove(fs.nodes.share(), root.borrow(), true);
+    let is_remove_root := match res {
+        Err(err) => err.code == 7u32,
+        Ok(_) => false,
+    };
+    assert(is_remove_root);
+}

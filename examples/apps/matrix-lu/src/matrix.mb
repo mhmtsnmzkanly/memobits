@@ -1,0 +1,191 @@
+// Dense row-major f64 matrix representation and basic algebra helpers.
+
+use alloc::List;
+
+pub type MatrixError: Error {
+    pub row: u32,
+    pub col: u32,
+}
+
+pub type Matrix {
+    pub rows: u32,
+    pub cols: u32,
+    pub data: List<f64>,
+}
+
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    abs_f64(a - b) <= tol
+}
+
+pub fn zeros(rows: u32, cols: u32) -> Matrix {
+    var data: List<f64> = [];
+    loop _ in 0u32..(rows * cols) {
+        data.push(0.0);
+    }
+    Matrix { rows: rows, cols: cols, data: data }
+}
+
+pub fn identity(n: u32) -> Matrix {
+    var mat := zeros(n, n);
+    loop i in 0u32..n {
+        mat.set(i, i, 1.0);
+    }
+    mat
+}
+
+pub fn from_values(rows: u32, cols: u32, values: List<f64>) -> Matrix ! MatrixError {
+    if rows * cols != values.len() {
+        return Err(MatrixError { code: 1, row: rows, col: cols });
+    }
+    Ok(Matrix { rows: rows, cols: cols, data: values })
+}
+
+pub extend Matrix {
+    pub fn cell_opt(borrow self, r: u32, c: u32) -> f64? {
+        if r >= self.rows || c >= self.cols {
+            return None;
+        }
+        Some(self.data[r * self.cols + c])
+    }
+
+    pub fn at(borrow self, r: u32, c: u32) -> f64 {
+        self.data[r * self.cols + c]
+    }
+
+    pub fn set(share self, r: u32, c: u32, value: f64) {
+        self.data[r * self.cols + c] = value;
+    }
+
+    pub fn swap_rows(share self, r1: u32, r2: u32) {
+        if r1 == r2 {
+            return;
+        }
+        let off1 := r1 * self.cols;
+        let off2 := r2 * self.cols;
+        loop c in 0u32..self.cols {
+            let tmp := self.data[off1 + c];
+            self.data[off1 + c] = self.data[off2 + c];
+            self.data[off2 + c] = tmp;
+        }
+    }
+
+    pub fn map_elements(borrow self, f: fn(f64) -> f64) -> Matrix {
+        var out: List<f64> = [];
+        loop i in 0u32..self.data.len() {
+            out.push(f(self.data[i]));
+        }
+        Matrix { rows: self.rows, cols: self.cols, data: out }
+    }
+
+    pub fn transpose(borrow self) -> Matrix {
+        var out := zeros(self.cols, self.rows);
+        loop r in 0u32..self.rows {
+            loop c in 0u32..self.cols {
+                out.set(c, r, self.data[r * self.cols + c]);
+            }
+        }
+        out
+    }
+
+    pub fn mul(borrow self, rhs: borrow Matrix) -> Matrix ! MatrixError {
+        if self.cols != rhs.rows {
+            return Err(MatrixError { code: 2, row: self.cols, col: rhs.rows });
+        }
+        var out := zeros(self.rows, rhs.cols);
+        loop i in 0u32..self.rows {
+            loop j in 0u32..rhs.cols {
+                var sum := 0.0;
+                loop k in 0u32..self.cols {
+                    sum += self.data[i * self.cols + k] * rhs.data[k * rhs.cols + j];
+                }
+                out.set(i, j, sum);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn mul_vec(borrow self, vec: borrow List<f64>) -> List<f64> ! MatrixError {
+        if self.cols != vec.len() {
+            return Err(MatrixError { code: 2, row: self.cols, col: vec.len() });
+        }
+        var out: List<f64> = [];
+        loop i in 0u32..self.rows {
+            var sum := 0.0;
+            loop j in 0u32..self.cols {
+                sum += self.data[i * self.cols + j] * vec[j];
+            }
+            out.push(sum);
+        }
+        Ok(out)
+    }
+
+    pub fn max_abs_diff(borrow self, rhs: borrow Matrix) -> f64 ! MatrixError {
+        if self.rows != rhs.rows || self.cols != rhs.cols {
+            return Err(MatrixError { code: 2, row: rhs.rows, col: rhs.cols });
+        }
+        var best := 0.0;
+        loop i in 0u32..self.data.len() {
+            let d := abs_f64(self.data[i] - rhs.data[i]);
+            if d > best {
+                best = d;
+            }
+        }
+        Ok(best)
+    }
+}
+
+test fn identity_and_bounds() {
+    let id := identity(3);
+    let c00 := id.cell_opt(0, 0);
+    assert(c00.is_some());
+    assert(id.at(1, 1) == 1.0);
+    assert(id.at(0, 2) == 0.0);
+    let c30 := id.cell_opt(3, 0);
+    let c03 := id.cell_opt(0, 3);
+    assert(c30.is_none());
+    assert(c03.is_none());
+}
+
+test fn from_values_rejects_mismatch() {
+    var vals: List<f64> = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let res := from_values(2, 3, vals);
+    assert(res.is_err());
+}
+
+test fn mul_and_transpose_properties() {
+    var a_vals: List<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    var b_vals: List<f64> = [7.0, 8.0, 9.0, 10.0, 11.0, 12.0];
+    let a := try from_values(2, 3, a_vals) else { identity(1) };
+    let b := try from_values(3, 2, b_vals) else { identity(1) };
+    let ab := try a.mul(b.borrow()) else { identity(1) };
+    let ab_t := ab.transpose();
+    let bt := b.transpose();
+    let at := a.transpose();
+    let bt_at := try bt.mul(at.borrow()) else { identity(1) };
+    let diff := try ab_t.max_abs_diff(bt_at.borrow()) else { 1.0 };
+    assert(diff < 1e-12);
+
+    let bad := a.mul(a.borrow());
+    assert(bad.is_err());
+}
+
+test fn map_elements_with_closure() {
+    let id := identity(2);
+    let scaled := id.map_elements(fn(v) => v * 3.0 + 1.0);
+    assert(approx_eq(scaled.at(0, 0), 4.0, 1e-12));
+    assert(approx_eq(scaled.at(0, 1), 1.0, 1e-12));
+}
+
+test fn swap_rows_exchanges_entries() {
+    var vals: List<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    var mat := try from_values(3, 2, vals) else { identity(1) };
+    mat.swap_rows(0, 2);
+    assert(mat.at(0, 0) == 5.0);
+    assert(mat.at(0, 1) == 6.0);
+    assert(mat.at(2, 0) == 1.0);
+    assert(mat.at(2, 1) == 2.0);
+}

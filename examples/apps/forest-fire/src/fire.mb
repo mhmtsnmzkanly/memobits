@@ -1,0 +1,111 @@
+use grid;
+use rng;
+
+// True when any 4-neighbour of cell (row, col) is burning.
+fn neighbour_burning(g: borrow grid::Grid, row: u32, col: u32) -> bool {
+    let side := grid::SIDE;
+    let at := fn(r: u32, c: u32) -> bool { g[r * side + c] == grid::BURNING };
+    (row > 0 && at(row - 1, col))
+        || (row + 1 < side && at(row + 1, col))
+        || (col > 0 && at(row, col - 1))
+        || (col + 1 < side && at(row, col + 1))
+}
+
+// One synchronous step: burning -> ash; a tree next to fire ignites
+// with probability `spread` percent. Returns the number of new fires.
+pub fn step(g: share grid::Grid, r: share rng::Rng, spread: u32) -> u32 {
+    var next: grid::Grid = [0u8; 64];
+    var ignited := 0u32;
+    loop row in 0u32..grid::SIDE {
+        loop col in 0u32..grid::SIDE {
+            let i := row * grid::SIDE + col;
+            let cell := g[i];
+            if cell == grid::BURNING {
+                next[i] = grid::ASH;
+            } else if cell == grid::TREE && neighbour_burning(g.borrow(), row, col) && r.chance(spread) {
+                next[i] = grid::BURNING;
+                ignited += 1;
+            } else {
+                next[i] = cell;
+            }
+        }
+    }
+    loop i in 0u32..grid::CELLS {
+        g[i] = next[i];
+    }
+    ignited
+}
+
+// Run until no cell burns; returns the number of steps taken.
+pub fn burn_out(g: share grid::Grid, r: share rng::Rng, spread: u32) -> u32 {
+    var steps := 0u32;
+    loop {
+        if grid::count(g.borrow(), grid::BURNING) == 0u32 {
+            break;
+        }
+        step(g.share(), r.share(), spread);
+        steps += 1;
+    }
+    steps
+}
+
+fn full_forest() -> grid::Grid {
+    [1u8; 64]
+}
+
+test fn fire_spreads_one_ring_at_full_probability() {
+    var g := full_forest();
+    var r := rng::Rng::seeded(3u32);
+    g[27] = grid::BURNING;
+    let n := step(g.share(), r.share(), 100u32);
+    assert(n == 4u32);
+    assert(g[27] == grid::ASH);
+    assert(g[26] == grid::BURNING);
+    assert(g[28] == grid::BURNING);
+    assert(g[19] == grid::BURNING);
+    assert(g[35] == grid::BURNING);
+    assert(g[18] == grid::TREE);
+}
+
+test fn zero_spread_only_burns_out() {
+    var g := full_forest();
+    var r := rng::Rng::seeded(3u32);
+    g[0] = grid::BURNING;
+    let steps := burn_out(g.share(), r.share(), 0u32);
+    assert(steps == 1u32);
+    assert(grid::count(g.borrow(), grid::ASH) == 1u32);
+    assert(grid::count(g.borrow(), grid::TREE) == 63u32);
+}
+
+test fn full_spread_consumes_whole_forest() {
+    var g := full_forest();
+    var r := rng::Rng::seeded(3u32);
+    g[0] = grid::BURNING;
+    let steps := burn_out(g.share(), r.share(), 100u32);
+    // Manhattan distance to the far corner is 14, plus one step to burn out.
+    assert(steps == 15u32);
+    assert(grid::count(g.borrow(), grid::ASH) == 64u32);
+}
+
+test fn empty_cells_block_fire() {
+    var g := full_forest();
+    var r := rng::Rng::seeded(3u32);
+    // A firebreak column at col 1 isolates column 0.
+    loop row in 0u32..grid::SIDE {
+        g[row * grid::SIDE + 1] = grid::EMPTY;
+    }
+    g[0] = grid::BURNING;
+    burn_out(g.share(), r.share(), 100u32);
+    assert(grid::count(g.borrow(), grid::ASH) == 8u32);
+    assert(grid::count(g.borrow(), grid::TREE) == 48u32);
+}
+
+test fn corner_has_no_wraparound() {
+    var g := full_forest();
+    var r := rng::Rng::seeded(3u32);
+    g[7] = grid::BURNING;
+    step(g.share(), r.share(), 100u32);
+    assert(g[8] == grid::TREE);
+    assert(g[6] == grid::BURNING);
+    assert(g[15] == grid::BURNING);
+}

@@ -1,0 +1,55 @@
+use rng;
+
+pub const SIDE: u32 = 8;
+pub const CELLS: u32 = 64;
+pub const EMPTY: u8 = 0;
+pub const TREE: u8 = 1;
+pub const BURNING: u8 = 2;
+pub const ASH: u8 = 3;
+// Glyphs indexed by cell state: '.', 'T', '*', '#'.
+pub const GLYPHS: array<char, 4> = ['.', 'T', '*', '#'];
+
+pub type Grid = array<u8, 64>;
+
+pub fn count(g: borrow Grid, state: u8) -> u32 {
+    var n := 0u32;
+    loop i in 0u32..CELLS {
+        if g[i] == state {
+            n += 1;
+        }
+    }
+    n
+}
+
+// Plant a tree in each cell with probability `density` percent.
+pub fn plant(g: share Grid, r: share rng::Rng, density: u32) {
+    loop i in 0u32..CELLS {
+        g[i] = if r.chance(density) { TREE } else { EMPTY };
+    }
+}
+
+pub fn glyph(state: u8) -> u32 {
+    GLYPHS[state as u32] as u32
+}
+
+test fn count_all_empty() {
+    let g: Grid = [0u8; 64];
+    assert(count(g.borrow(), EMPTY) == 64u32);
+    assert(count(g.borrow(), TREE) == 0u32);
+}
+
+test fn plant_full_and_none() {
+    var g: Grid = [0u8; 64];
+    var r := rng::Rng::seeded(1u32);
+    plant(g.share(), r.share(), 100u32);
+    assert(count(g.borrow(), TREE) == 64u32);
+    plant(g.share(), r.share(), 0u32);
+    assert(count(g.borrow(), EMPTY) == 64u32);
+}
+
+test fn glyph_codes() {
+    assert(glyph(EMPTY) == 46u32);
+    assert(glyph(TREE) == 84u32);
+    assert(glyph(BURNING) == 42u32);
+    assert(glyph(ASH) == 35u32);
+}

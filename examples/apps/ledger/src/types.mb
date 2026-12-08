@@ -1,0 +1,175 @@
+use alloc::List;
+
+pub type AccountKind [Asset, Liability, Equity, Revenue, Expense]
+pub type Side [Debit, Credit]
+pub type EntryStatus [Posted, Voided]
+
+pub type LedgerErrKind [
+    EmptyMemo,
+    NonPositiveAmount,
+    UnbalancedEntry,
+    UnknownAccount,
+    InactiveAccount,
+    DuplicateAccountCode,
+    TooFewLines,
+    EntryNotFound,
+    InvalidAccountKind,
+    Overflow,
+]
+
+// Derived error carries copyable metadata only so it crosses calls by value.
+pub type LedgerError: Error {
+    pub kind: LedgerErrKind,
+    pub ref_id: u32,
+    pub diff: i64,
+}
+
+// Debit-normal flag indexed by AccountKind order:
+// [Asset, Liability, Equity, Revenue, Expense]
+pub const KIND_DEBIT_NORMAL: array<bool, 5> = [true, false, false, false, true];
+
+// Standard chart-of-accounts starting codes for each AccountKind.
+pub const DEFAULT_BASE_CODES: array<u32, 5> = [1000u32, 2000u32, 3000u32, 4000u32, 5000u32];
+
+pub type Account {
+    pub id: u32,
+    pub code: u32,
+    pub name: string,
+    pub kind: AccountKind,
+    pub active: bool,
+}
+
+pub type DraftLine {
+    pub account_code: u32,
+    pub side: Side,
+    pub amount: i64,
+}
+
+pub type Draft {
+    pub memo: string,
+    pub lines: List<DraftLine>,
+}
+
+pub type Posting {
+    pub entry_id: u32,
+    pub account_id: u32,
+    pub side: Side,
+    pub amount: i64,
+}
+
+pub type JournalEntry {
+    pub id: u32,
+    pub memo: string,
+    pub status: EntryStatus,
+    pub reverses_id: u32?,
+}
+
+pub type Ledger {
+    pub accounts: List<Account>,
+    pub entries: List<JournalEntry>,
+    pub postings: List<Posting>,
+    pub next_account_id: u32,
+    pub next_entry_id: u32,
+}
+
+pub fn kind_index(kind: borrow AccountKind) -> u32 {
+    match kind {
+        AccountKind::Asset => 0u32,
+        AccountKind::Liability => 1u32,
+        AccountKind::Equity => 2u32,
+        AccountKind::Revenue => 3u32,
+        AccountKind::Expense => 4u32,
+    }
+}
+
+pub fn is_debit_normal(kind: borrow AccountKind) -> bool {
+    KIND_DEBIT_NORMAL[kind_index(kind)]
+}
+
+pub fn kind_label(kind: borrow AccountKind) -> string {
+    match kind {
+        AccountKind::Asset => "Asset",
+        AccountKind::Liability => "Liability",
+        AccountKind::Equity => "Equity",
+        AccountKind::Revenue => "Revenue",
+        AccountKind::Expense => "Expense",
+    }
+}
+
+pub fn flip_side(side: borrow Side) -> Side {
+    match side {
+        Side::Debit => Side::Credit,
+        Side::Credit => Side::Debit,
+    }
+}
+
+pub fn clone_side(side: borrow Side) -> Side {
+    match side {
+        Side::Debit => Side::Debit,
+        Side::Credit => Side::Credit,
+    }
+}
+
+pub fn clone_kind(kind: borrow AccountKind) -> AccountKind {
+    match kind {
+        AccountKind::Asset => AccountKind::Asset,
+        AccountKind::Liability => AccountKind::Liability,
+        AccountKind::Equity => AccountKind::Equity,
+        AccountKind::Revenue => AccountKind::Revenue,
+        AccountKind::Expense => AccountKind::Expense,
+    }
+}
+
+pub fn err_code(kind: borrow LedgerErrKind) -> u32 {
+    match kind {
+        LedgerErrKind::EmptyMemo => 1u32,
+        LedgerErrKind::NonPositiveAmount => 2u32,
+        LedgerErrKind::UnbalancedEntry => 3u32,
+        LedgerErrKind::UnknownAccount => 4u32,
+        LedgerErrKind::InactiveAccount => 5u32,
+        LedgerErrKind::DuplicateAccountCode => 6u32,
+        LedgerErrKind::TooFewLines => 7u32,
+        LedgerErrKind::EntryNotFound => 8u32,
+        LedgerErrKind::InvalidAccountKind => 9u32,
+        LedgerErrKind::Overflow => 10u32,
+    }
+}
+
+pub fn make_err(kind: LedgerErrKind, ref_id: u32, diff: i64) -> LedgerError {
+    let code := err_code(kind.borrow());
+    LedgerError { code: code, kind: kind, ref_id: ref_id, diff: diff }
+}
+
+pub fn err_label(kind: borrow LedgerErrKind) -> string {
+    match kind {
+        LedgerErrKind::EmptyMemo => "empty memo or name",
+        LedgerErrKind::NonPositiveAmount => "amount must be positive",
+        LedgerErrKind::UnbalancedEntry => "debits do not equal credits",
+        LedgerErrKind::UnknownAccount => "unknown account code",
+        LedgerErrKind::InactiveAccount => "account is inactive",
+        LedgerErrKind::DuplicateAccountCode => "duplicate account code",
+        LedgerErrKind::TooFewLines => "entry needs at least two lines",
+        LedgerErrKind::EntryNotFound => "journal entry not found",
+        LedgerErrKind::InvalidAccountKind => "invalid account kind for operation",
+        LedgerErrKind::Overflow => "balance overflow",
+    }
+}
+
+test fn kind_normal_sides_and_codes() {
+    let asset := AccountKind::Asset;
+    let liab := AccountKind::Liability;
+    let eq := AccountKind::Equity;
+    let rev := AccountKind::Revenue;
+    let exp := AccountKind::Expense;
+    assert(is_debit_normal(asset.borrow()));
+    assert(!is_debit_normal(liab.borrow()));
+    assert(!is_debit_normal(eq.borrow()));
+    assert(!is_debit_normal(rev.borrow()));
+    assert(is_debit_normal(exp.borrow()));
+    assert(DEFAULT_BASE_CODES[kind_index(rev.borrow())] == 4000u32);
+    let dr := Side::Debit;
+    let flipped := flip_side(dr.borrow());
+    assert(match flipped { Side::Credit => true, Side::Debit => false });
+    let ek := LedgerErrKind::UnbalancedEntry;
+    assert(err_code(ek.borrow()) == 3u32);
+}

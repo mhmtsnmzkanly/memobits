@@ -1,0 +1,364 @@
+use alloc::List;
+use types::{IniEntry, IniError, IniErrorKind, IniSection, fail};
+
+// Escape sequences inside double-quoted INI values: \", \\, \n, \r, \t.
+const ESCAPE_KEYS: array<u8, 5> = [34u8, 92u8, 110u8, 114u8, 116u8];
+const COMMENT_MARKS: array<u8, 2> = [59u8, 35u8];
+
+fn escape_literal(idx: u32) -> string {
+    match idx {
+        0u32 => "\"",
+        1u32 => "\\",
+        2u32 => "\n",
+        3u32 => "\r",
+        _ => "\t",
+    }
+}
+
+fn byte_or_zero(s: borrow string, idx: u32) -> u8 {
+    match s.byte_at(idx) {
+        Some(b) => b,
+        None => 0u8,
+    }
+}
+
+fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 13u8
+}
+
+fn trim_bounds(s: borrow string, start: u32, end: u32) -> (u32, u32) {
+    var lo := start;
+    loop {
+        if lo >= end || !is_ws(byte_or_zero(s, lo)) { break; }
+        lo += 1u32;
+    }
+    var hi := end;
+    loop {
+        if hi <= lo || !is_ws(byte_or_zero(s, hi - 1u32)) { break; }
+        hi -= 1u32;
+    }
+    (lo, hi)
+}
+
+fn find_byte_in(s: borrow string, start: u32, end: u32, target: u8) -> u32? {
+    var i := start;
+    loop {
+        if i >= end { break; }
+        if byte_or_zero(s, i) == target { return Some(i); }
+        i += 1u32;
+    }
+    None
+}
+
+fn slice_or_empty(s: borrow string, start: u32, end: u32) -> string {
+    if start >= end { return ""; }
+    match s.slice(start, end) { Some(part) => part, None => "" }
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    if a.len() != b.len() { return false; }
+    loop i in 0u32..a.len() {
+        if byte_or_zero(a, i) != byte_or_zero(b, i) { return false; }
+    }
+    true
+}
+
+// Rejects ASCII control scalars in section and key names via `char as u32`.
+fn has_valid_scalars(s: borrow string) -> bool {
+    loop ch in s {
+        let cp := ch as u32;
+        if cp < 32u32 || cp == 127u32 { return false; }
+    }
+    true
+}
+
+fn find_section_index(sections: borrow List<IniSection>, name: borrow string) -> u32? {
+    loop i in 0u32..sections.len() {
+        if str_eq(sections[i].name.borrow(), name) { return Some(i); }
+    }
+    None
+}
+
+fn has_entry_key(entries: borrow List<IniEntry>, key: borrow string) -> bool {
+    loop i in 0u32..entries.len() {
+        if str_eq(entries[i].key.borrow(), key) { return true; }
+    }
+    false
+}
+
+fn parse_quoted_value_into(
+    line: borrow string,
+    start: u32,
+    end: u32,
+    line_no: u32,
+    out: share string,
+) -> bool ! IniError {
+    var i := start + 1u32;
+    var chunk_start := i;
+    var closed := false;
+    var close_pos := end;
+
+    loop {
+        if i >= end { break; }
+        let b := byte_or_zero(line, i);
+        if b == 34u8 {
+            let chunk := slice_or_empty(line, chunk_start, i);
+            out.push_str(chunk.borrow());
+            closed = true;
+            close_pos = i;
+            break;
+        } else if b == 92u8 {
+            let chunk := slice_or_empty(line, chunk_start, i);
+            out.push_str(chunk.borrow());
+            if i + 1u32 >= end {
+                return Err(fail(IniErrorKind::InvalidEscape, line_no, i + 1u32));
+            }
+            let esc := byte_or_zero(line, i + 1u32);
+            match ESCAPE_KEYS.index_of(esc) {
+                Some(esc_idx) => {
+                    let lit := escape_literal(esc_idx);
+                    out.push_str(lit.borrow());
+                }
+                None => {
+                    return Err(fail(IniErrorKind::InvalidEscape, line_no, i + 1u32));
+                }
+            }
+            i += 2u32;
+            chunk_start = i;
+        } else {
+            i += 1u32;
+        }
+    }
+
+    if !closed {
+        return Err(fail(IniErrorKind::UnterminatedQuote, line_no, start + 1u32));
+    }
+    var tail := close_pos + 1u32;
+    loop {
+        if tail >= end || !is_ws(byte_or_zero(line, tail)) { break; }
+        tail += 1u32;
+    }
+    if tail < end && !COMMENT_MARKS.contains(byte_or_zero(line, tail)) {
+        return Err(fail(IniErrorKind::UnexpectedTrailing, line_no, tail + 1u32));
+    }
+    Ok(true)
+}
+
+fn parse_unquoted_value(line: borrow string, start: u32, end: u32) -> string {
+    var stop := start;
+    loop {
+        if stop >= end || COMMENT_MARKS.contains(byte_or_zero(line, stop)) { break; }
+        stop += 1u32;
+    }
+    let bounds := trim_bounds(line, start, stop);
+    slice_or_empty(line, bounds.0, bounds.1)
+}
+
+fn parse_section_header(
+    line: borrow string,
+    lo: u32,
+    hi: u32,
+    line_no: u32,
+    out_name: share string,
+) -> bool ! IniError {
+    var close := 0u32;
+    match find_byte_in(line, lo + 1u32, hi, 93u8) {
+        Some(idx) => { close = idx; }
+        None => { return Err(fail(IniErrorKind::UnterminatedSection, line_no, lo + 1u32)); }
+    }
+    let name_bounds := trim_bounds(line, lo + 1u32, close);
+    if name_bounds.0 >= name_bounds.1 {
+        return Err(fail(IniErrorKind::EmptySectionName, line_no, lo + 1u32));
+    }
+    var tail := close + 1u32;
+    loop {
+        if tail >= hi || !is_ws(byte_or_zero(line, tail)) { break; }
+        tail += 1u32;
+    }
+    if tail < hi && !COMMENT_MARKS.contains(byte_or_zero(line, tail)) {
+        return Err(fail(IniErrorKind::UnexpectedTrailing, line_no, tail + 1u32));
+    }
+    let sec_name := slice_or_empty(line, name_bounds.0, name_bounds.1);
+    if !has_valid_scalars(sec_name.borrow()) {
+        return Err(fail(IniErrorKind::EmptySectionName, line_no, lo + 1u32));
+    }
+    out_name.push_str(sec_name.borrow());
+    Ok(true)
+}
+
+fn parse_kv_pair(
+    line: borrow string,
+    lo: u32,
+    hi: u32,
+    line_no: u32,
+    out_key: share string,
+    out_val: share string,
+) -> bool ! IniError {
+    let eq_pos := try find_byte_in(line, lo, hi, 61u8) else {
+        return Err(fail(IniErrorKind::MissingEquals, line_no, lo + 1u32));
+    };
+    let key_bounds := trim_bounds(line, lo, eq_pos);
+    if key_bounds.0 >= key_bounds.1 {
+        return Err(fail(IniErrorKind::EmptyKey, line_no, eq_pos + 1u32));
+    }
+    let key := slice_or_empty(line, key_bounds.0, key_bounds.1);
+    if !has_valid_scalars(key.borrow()) {
+        return Err(fail(IniErrorKind::EmptyKey, line_no, key_bounds.0 + 1u32));
+    }
+    out_key.push_str(key.borrow());
+
+    let val_bounds := trim_bounds(line, eq_pos + 1u32, hi);
+    if val_bounds.0 < val_bounds.1 && byte_or_zero(line, val_bounds.0) == 34u8 {
+        var tmp := "";
+        match parse_quoted_value_into(line, val_bounds.0, val_bounds.1, line_no, tmp.share()) {
+            Ok(_) => { out_val.push_str(tmp.borrow()); }
+            Err(err) => { return Err(err); }
+        }
+    } else {
+        let plain := parse_unquoted_value(line, val_bounds.0, val_bounds.1);
+        out_val.push_str(plain.borrow());
+    }
+    Ok(true)
+}
+
+// Parses an INI document into an empty `sections` list and returns the entry count.
+// Entries before any `[section]` belong to the implicit `""` global section.
+pub fn parse_ini_into(input: borrow string, sections: share List<IniSection>) -> u32 ! IniError {
+    var cur_name := "";
+    var cur_line := 0u32;
+    var cur_entries: List<IniEntry> = [];
+    var entry_count := 0u32;
+    let nl := "\n";
+    var offset := 0u32;
+    var line_no := 1u32;
+
+    loop {
+        var line_end := 0u32;
+        var next_offset := 0u32;
+        var has_next := false;
+        match input.split_next(nl.borrow(), offset) {
+            Some((e, n, more)) => { line_end = e; next_offset = n; has_next = more; }
+            None => { break; }
+        }
+
+        let line_slice := slice_or_empty(input, offset, line_end);
+        let trimmed := trim_bounds(line_slice.borrow(), 0u32, line_slice.len());
+        let lo := trimmed.0;
+        let hi := trimmed.1;
+
+        if lo < hi && !COMMENT_MARKS.contains(byte_or_zero(line_slice.borrow(), lo)) {
+            if byte_or_zero(line_slice.borrow(), lo) == 91u8 {
+                var sec_name := "";
+                match parse_section_header(line_slice.borrow(), lo, hi, line_no, sec_name.share()) {
+                    Ok(_) => {}
+                    Err(err) => { return Err(err); }
+                }
+                let dup_sec := find_section_index(sections.borrow(), sec_name.borrow());
+                if str_eq(cur_name.borrow(), sec_name.borrow()) || dup_sec.is_some() {
+                    return Err(fail(IniErrorKind::DuplicateSection, line_no, lo + 1u32));
+                }
+                let flushed_entries := replace(cur_entries, []);
+                let flushed_name := replace(cur_name, sec_name);
+                sections
+                    .push(
+                    IniSection { name: flushed_name, line: cur_line, entries: flushed_entries },
+                );
+                cur_line = line_no;
+            } else {
+                var key := "";
+                var val := "";
+                match parse_kv_pair(
+                    line_slice.borrow(),
+                    lo,
+                    hi,
+                    line_no,
+                    key.share(),
+                    val.share(),
+                ) {
+                    Ok(_) => {}
+                    Err(err) => { return Err(err); }
+                }
+                if has_entry_key(cur_entries.borrow(), key.borrow()) {
+                    return Err(fail(IniErrorKind::DuplicateKey, line_no, lo + 1u32));
+                }
+                cur_entries.push(IniEntry { key: key, value: val, line: line_no });
+                entry_count += 1u32;
+            }
+        }
+        if !has_next { break; }
+        offset = next_offset;
+        line_no += 1u32;
+    }
+
+    sections.push(IniSection { name: cur_name, line: cur_line, entries: cur_entries });
+    Ok(entry_count)
+}
+
+test fn parse_crlf_quotes_and_comments() {
+    let src := "global = ok\r\n[app]\r\nmsg = \"a\\n\\\"b\\\"\\t\\\\\" ; inline\r\nnum = 42 # comment\r\n";
+    var sections: List<IniSection> = [];
+    let count := try parse_ini_into(src.borrow(), sections.share()) else { 0u32 };
+    let exp_msg := "a\n\"b\"\t\\";
+    let exp_num := "42";
+    assert(count == 3u32);
+    assert(sections.len() == 2u32);
+    assert(str_eq(sections[1].entries[0].value.borrow(), exp_msg.borrow()));
+    assert(str_eq(sections[1].entries[1].value.borrow(), exp_num.borrow()));
+}
+
+test fn parse_rejects_unterminated_section() {
+    let src := "[broken\nkey = 1\n";
+    var sections: List<IniSection> = [];
+    let res := parse_ini_into(src.borrow(), sections.share());
+    assert(res.is_err());
+    let code := match res { Err(e) => e.code, Ok(_) => 0u32 };
+    assert(code == 1u32);
+}
+
+test fn parse_rejects_empty_and_trailing_section() {
+    let empty_src := "[  ]\n";
+    var s1: List<IniSection> = [];
+    let r1 := parse_ini_into(empty_src.borrow(), s1.share());
+    assert(match r1 { Err(e) => e.code == 2u32, Ok(_) => false });
+
+    let trail_src := "[ok] junk\n";
+    var s2: List<IniSection> = [];
+    let r2 := parse_ini_into(trail_src.borrow(), s2.share());
+    assert(match r2 { Err(e) => e.code == 3u32, Ok(_) => false });
+}
+
+test fn parse_rejects_missing_equals_and_empty_key() {
+    let no_eq := "just_a_word\n";
+    var s1: List<IniSection> = [];
+    let r1 := parse_ini_into(no_eq.borrow(), s1.share());
+    assert(match r1 { Err(e) => e.code == 4u32, Ok(_) => false });
+
+    let no_key := " = value\n";
+    var s2: List<IniSection> = [];
+    let r2 := parse_ini_into(no_key.borrow(), s2.share());
+    assert(match r2 { Err(e) => e.code == 5u32, Ok(_) => false });
+}
+
+test fn parse_rejects_duplicate_section_and_key() {
+    let dup_sec := "[a]\nx = 1\n[a]\ny = 2\n";
+    var s1: List<IniSection> = [];
+    let r1 := parse_ini_into(dup_sec.borrow(), s1.share());
+    assert(match r1 { Err(e) => e.code == 6u32, Ok(_) => false });
+
+    let dup_key := "[s]\nk = 1\nk = 2\n";
+    var s2: List<IniSection> = [];
+    let r2 := parse_ini_into(dup_key.borrow(), s2.share());
+    assert(match r2 { Err(e) => e.code == 7u32, Ok(_) => false });
+}
+
+test fn parse_rejects_bad_quote_and_escape() {
+    let unclosed := "[s]\nk = \"open\n";
+    var s1: List<IniSection> = [];
+    let r1 := parse_ini_into(unclosed.borrow(), s1.share());
+    assert(match r1 { Err(e) => e.code == 8u32, Ok(_) => false });
+
+    let esc_src := "[s]\nk = \"\\x\"\n";
+    var s2: List<IniSection> = [];
+    let r2 := parse_ini_into(esc_src.borrow(), s2.share());
+    assert(match r2 { Err(e) => e.code == 9u32, Ok(_) => false });
+}

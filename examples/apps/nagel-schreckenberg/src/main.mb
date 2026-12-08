@@ -1,0 +1,67 @@
+use road;
+use rng;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn write_num(n: u32) {
+    if n >= 10_u32 {
+        write_num(n / 10_u32);
+    }
+    write_scalar(48_u32 + (n % 10_u32));
+}
+
+fn show(cells: borrow road::Cells) {
+    loop i in 0u32..road::LEN {
+        if cells[i] < 0 {
+            write_scalar('.' as u32);
+        } else {
+            write_scalar(48_u32 + (cells[i] as u32));
+        }
+    }
+}
+
+// Run `steps` updates; return the summed flow (distance moved per step).
+fn simulate(cars: u32, slow: u32, steps: u32, print: bool) -> i32 {
+    var a := road::empty_road();
+    var b := road::empty_road();
+    var r := rng::Rng::seeded(2024u32);
+    road::place_cars(a.share(), cars);
+    var flow := 0;
+    loop t in 0u32..steps {
+        if print {
+            show(a.borrow());
+            write_str("\n");
+        }
+        flow += road::step(a.borrow(), b.share(), r.share(), slow);
+        road::copy_cells(b.borrow(), a.share());
+    }
+    flow
+}
+
+fn main() -> i32 ! Error {
+    write_str("cars=6 p=20%\n");
+    let f1 := simulate(6u32, 20u32, 8u32, true);
+    write_str("flow=");
+    write_num(f1 as u32);
+    write_str("\n");
+    let sparse := simulate(4u32, 0u32, 50u32, false);
+    let dense := simulate(20u32, 0u32, 50u32, false);
+    write_str("sparse flow=");
+    write_num(sparse as u32);
+    write_str(" dense flow=");
+    write_num(dense as u32);
+    write_str("\n");
+    Ok(0)
+}
+
+test fn sparse_beats_dense_per_car() {
+    // Deterministic (p = 0): per-car throughput drops as density rises.
+    let sparse := simulate(4u32, 0u32, 50u32, false);
+    let dense := simulate(20u32, 0u32, 50u32, false);
+    assert(sparse / 4 > dense / 20);
+}
+
+test fn deterministic_run() {
+    assert(simulate(8u32, 30u32, 40u32, false) == simulate(8u32, 30u32, 40u32, false));
+}

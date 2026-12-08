@@ -1,0 +1,149 @@
+use alloc::List;
+
+pub type OpKind [Keep, Insert, Delete]
+
+pub const OP_PREFIXES: array<char, 3> = [' ', '+', '-'];
+
+pub type DiffOp {
+    pub kind: OpKind,
+    pub old_index: u32?,
+    pub new_index: u32?,
+}
+
+pub type Hunk {
+    pub old_start: u32,
+    pub old_count: u32,
+    pub new_start: u32,
+    pub new_count: u32,
+    pub ops: List<DiffOp>,
+}
+
+pub type DiffStats {
+    pub kept: u32,
+    pub inserted: u32,
+    pub deleted: u32,
+}
+
+pub type DiffError: Error {
+    pub line: u32,
+}
+
+pub fn is_keep(kind: borrow OpKind) -> bool {
+    match kind {
+        OpKind::Keep => true,
+        _ => false,
+    }
+}
+
+pub fn is_insert(kind: borrow OpKind) -> bool {
+    match kind {
+        OpKind::Insert => true,
+        _ => false,
+    }
+}
+
+pub fn is_delete(kind: borrow OpKind) -> bool {
+    match kind {
+        OpKind::Delete => true,
+        _ => false,
+    }
+}
+
+pub fn clone_kind(kind: borrow OpKind) -> OpKind {
+    match kind {
+        OpKind::Keep => OpKind::Keep,
+        OpKind::Insert => OpKind::Insert,
+        OpKind::Delete => OpKind::Delete,
+    }
+}
+
+pub fn clone_opt_u32(opt: borrow u32?) -> u32? {
+    match opt {
+        Some(v) => Some(v),
+        None => None,
+    }
+}
+
+pub fn op_sigil(kind: borrow OpKind) -> char {
+    match kind {
+        OpKind::Keep => OP_PREFIXES[0u32],
+        OpKind::Insert => OP_PREFIXES[1u32],
+        OpKind::Delete => OP_PREFIXES[2u32],
+    }
+}
+
+pub fn op_sigil_code(kind: borrow OpKind) -> u32 {
+    op_sigil(kind) as u32
+}
+
+pub fn op_prefix_str(kind: borrow OpKind) -> string {
+    match kind {
+        OpKind::Keep => " ",
+        OpKind::Insert => "+",
+        OpKind::Delete => "-",
+    }
+}
+
+pub fn compute_stats(ops: borrow List<DiffOp>) -> DiffStats {
+    var kept := 0u32;
+    var inserted := 0u32;
+    var deleted := 0u32;
+    loop op in ops {
+        match op.kind {
+            OpKind::Keep => { kept += 1u32; }
+            OpKind::Insert => { inserted += 1u32; }
+            OpKind::Delete => { deleted += 1u32; }
+        }
+    }
+    DiffStats { kept: kept, inserted: inserted, deleted: deleted }
+}
+
+pub fn edit_distance(stats: borrow DiffStats) -> u32 {
+    stats.inserted + stats.deleted
+}
+
+// Returns Ok(Some(idx)) for the first non-Keep op, Ok(None) if identical,
+// or Err if the op count exceeds `max_ops`.
+pub fn first_change_index(ops: borrow List<DiffOp>, max_ops: u32) -> u32 ?! DiffError {
+    if ops.len() > max_ops {
+        return Err(DiffError { code: 1u32, line: ops.len() });
+    }
+    var i := 0u32;
+    loop {
+        if i >= ops.len() { break; }
+        if !is_keep(ops[i].kind.borrow()) {
+            return Ok(Some(i));
+        }
+        i += 1u32;
+    }
+    Ok(None)
+}
+
+test fn op_sigil_and_code() {
+    let k := OpKind::Keep;
+    let ins := OpKind::Insert;
+    let del := OpKind::Delete;
+    assert(op_sigil_code(k.borrow()) == 32u32);
+    assert(op_sigil_code(ins.borrow()) == 43u32);
+    assert(op_sigil_code(del.borrow()) == 45u32);
+}
+
+test fn first_change_handles_identical_and_limit() {
+    let same: List<DiffOp> = [
+        DiffOp { kind: OpKind::Keep, old_index: Some(0u32), new_index: Some(0u32) },
+    ];
+    let ops: List<DiffOp> = [
+        DiffOp { kind: OpKind::Keep, old_index: Some(0u32), new_index: Some(0u32) },
+        DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(1u32) },
+    ];
+    let none_res := first_change_index(same.borrow(), 10u32);
+    let found := first_change_index(ops.borrow(), 10u32);
+    let too_many := first_change_index(ops.borrow(), 1u32);
+    assert(none_res.is_ok());
+    assert(found.is_ok());
+    assert(too_many.is_err());
+    let none_opt := try none_res else { Some(99u32) };
+    let unwrapped := try found else { None };
+    assert(none_opt.is_none());
+    assert(match unwrapped { Some(idx) => idx == 1u32, None => false });
+}

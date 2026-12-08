@@ -1,0 +1,226 @@
+use text_ops;
+
+pub type LogLevel [Trace, Debug, Info, Warn, Error, Fatal]
+
+pub type ParseError: Error {
+    pub line_no: u32,
+}
+
+pub type LogEntry {
+    pub timestamp: string,
+    pub level: LogLevel,
+    pub service: string,
+    pub message: string,
+    pub status: u32?,
+}
+
+// Syslog-style severity weights indexed by `level_rank`.
+pub const LEVEL_WEIGHTS: array<u32, 6> = [10u32, 20u32, 30u32, 40u32, 50u32, 60u32];
+
+pub fn level_rank(level: borrow LogLevel) -> u32 {
+    match level {
+        Trace => 0u32,
+        Debug => 1u32,
+        Info => 2u32,
+        Warn => 3u32,
+        Error => 4u32,
+        Fatal => 5u32,
+    }
+}
+
+pub fn level_weight(level: borrow LogLevel) -> u32 {
+    LEVEL_WEIGHTS[level_rank(level)]
+}
+
+pub fn level_tag(level: borrow LogLevel) -> string {
+    match level {
+        Trace => "TRACE",
+        Debug => "DEBUG",
+        Info => "INFO",
+        Warn => "WARN",
+        Error => "ERROR",
+        Fatal => "FATAL",
+    }
+}
+
+pub fn parse_level(tag: borrow string) -> LogLevel? {
+    if text_ops::str_eq_lit(tag, "TRACE") {
+        Some(LogLevel::Trace)
+    } else if text_ops::str_eq_lit(tag, "DEBUG") {
+        Some(LogLevel::Debug)
+    } else if text_ops::str_eq_lit(tag, "INFO") {
+        Some(LogLevel::Info)
+    } else if text_ops::str_eq_lit(tag, "WARN") {
+        Some(LogLevel::Warn)
+    } else if text_ops::str_eq_lit(tag, "ERROR") {
+        Some(LogLevel::Error)
+    } else if text_ops::str_eq_lit(tag, "FATAL") {
+        Some(LogLevel::Fatal)
+    } else {
+        None
+    }
+}
+
+fn extract_status(msg: borrow string) -> u32? {
+    let key := "status=";
+    let pos := match msg.find(key.borrow()) { Some(p) => p + key.len(), None => { return None; } };
+    var end := pos;
+    loop {
+        if end >= msg.len() { break; }
+        let b := match msg.byte_at(end) { Some(v) => v, None => { break; } };
+        if b < 48u8 || b > 57u8 { break; }
+        end += 1u32;
+    }
+    match msg.view(pos, end) {
+        Some(num_view) => text_ops::parse_u32(num_view),
+        None => None,
+    }
+}
+
+fn slice_part(
+    line: borrow string,
+    start: u32,
+    end: u32,
+    code: u32,
+    line_no: u32,
+) -> string ! ParseError {
+    match line.slice(start, end) {
+        Some(s) => Ok(s),
+        None => Err(ParseError { code: code, line_no: line_no }),
+    }
+}
+
+// Parses `<ts> [<LEVEL>] <service>: <message>`. Blank and `#` comment lines yield Ok(None).
+pub fn parse_entry(line: borrow string, line_no: u32) -> LogEntry ?! ParseError {
+    let hash := "#";
+    if line.len() == 0u32 || line.starts_with(hash.borrow()) { return Ok(None); }
+    let open_br := " [";
+    let close_br := "] ";
+    let colon := ": ";
+
+    let lb := match line.find(open_br.borrow()) {
+        Some(p) => p,
+        None => { return Err(ParseError { code: 1u32, line_no: line_no }); }
+    };
+    let rb := match line.find(close_br.borrow()) {
+        Some(p) => p,
+        None => { return Err(ParseError { code: 1u32, line_no: line_no }); }
+    };
+    if rb <= lb + 2u32 { return Err(ParseError { code: 1u32, line_no: line_no }); }
+
+    let level := match line.view(lb + 2u32, rb) {
+        Some(lv) => match parse_level(lv) {
+            Some(parsed) => parsed,
+            None => { return Err(ParseError { code: 2u32, line_no: line_no }); }
+        }
+        None => { return Err(ParseError { code: 2u32, line_no: line_no }); }
+    };
+    let svc_start := rb + 2u32;
+    let sep := match line.find(colon.borrow()) {
+        Some(p) => p,
+        None => { return Err(ParseError { code: 3u32, line_no: line_no }); }
+    };
+    if sep <= svc_start { return Err(ParseError { code: 3u32, line_no: line_no }); }
+
+    let ts := try slice_part(line, 0u32, lb, 1u32, line_no) else err { return Err(err); };
+    let service := try slice_part(line, svc_start, sep, 3u32, line_no) else err {
+        return Err(err);
+    };
+    let message := try slice_part(line, sep + 2u32, line.len(), 3u32, line_no) else err {
+        return Err(err);
+    };
+    let status := extract_status(message.borrow());
+    Ok(
+        Some(
+            LogEntry {
+                timestamp: ts,
+                level: level,
+                service: service,
+                message: message,
+                status: status,
+            },
+        ),
+    )
+}
+
+// Formats a canonical `[LEVEL] service: message` signature for aggregation.
+pub fn format_signature(entry: borrow LogEntry) -> string {
+    let tag := level_tag(entry.level.borrow());
+    let svc := entry.service.borrow();
+    let msg := entry.message.borrow();
+    "[{tag}] {svc}: {msg}"
+}
+
+test fn test_level_weights_and_parse() {
+    let err_tag := "ERROR";
+    let bad_tag := "BOGUS";
+    let err_lv := LogLevel::Error;
+    assert(level_weight(err_lv.borrow()) == 50u32);
+    let parsed_err := parse_level(err_tag.borrow());
+    let parsed_bad := parse_level(bad_tag.borrow());
+    assert(parsed_err.is_some());
+    assert(parsed_bad.is_none());
+}
+
+test fn test_parse_entry_skips_comments_and_blanks() {
+    let blank := "";
+    let comment := "# rotated at midnight";
+    let r1 := parse_entry(blank.borrow(), 1u32);
+    let r2 := parse_entry(comment.borrow(), 2u32);
+    assert(r1.is_ok());
+    assert(r2.is_ok());
+    let opt1 := try r1 else { None };
+    let opt2 := try r2 else { None };
+    assert(opt1.is_none());
+    assert(opt2.is_none());
+}
+
+test fn test_parse_entry_valid_with_status() {
+    let line := "2026-12-08T10:00:01Z [ERROR] auth: token expired status=401";
+    let res := parse_entry(line.borrow(), 7u32);
+    assert(res.is_ok());
+    let entry := match try res else { None } {
+        Some(e) => e, None => {
+            assert(false);
+            LogEntry {
+                timestamp: "",
+                level: LogLevel::Info,
+                service: "",
+                message: "",
+                status: None,
+            }
+        }
+    };
+    assert(match entry.level { Error => true, _ => false });
+    assert(match entry.status { Some(s) => s == 401u32, None => false });
+    let sig := format_signature(entry.borrow());
+    assert(text_ops::str_eq_lit(sig.borrow(), "[ERROR] auth: token expired status=401"));
+}
+
+test fn test_parse_entry_without_status() {
+    let line := "2026-12-08T10:00:02Z [INFO] cache: warm startup";
+    let opt := try parse_entry(line.borrow(), 1u32) else { None };
+    let entry := match opt {
+        Some(e) => e,
+        None => {
+            assert(false);
+            LogEntry {
+                timestamp: "",
+                level: LogLevel::Info,
+                service: "",
+                message: "",
+                status: None,
+            }
+        }
+    };
+    assert(entry.status.is_none());
+}
+
+test fn test_parse_entry_errors() {
+    let bad_level := "2026-12-08T10:00:01Z [NOPE] auth: failed";
+    let no_colon := "2026-12-08T10:00:01Z [WARN] auth missing colon";
+    let r1 := parse_entry(bad_level.borrow(), 4u32);
+    let r2 := parse_entry(no_colon.borrow(), 5u32);
+    assert(r1.is_err());
+    assert(r2.is_err());
+}

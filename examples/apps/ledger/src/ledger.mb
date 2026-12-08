@@ -1,0 +1,642 @@
+use alloc::List;
+use types;
+
+use types::{
+    Account,
+    AccountKind,
+    Draft,
+    DraftLine,
+    EntryStatus,
+    JournalEntry,
+    Ledger,
+    LedgerErrKind,
+    LedgerError,
+    Posting,
+    Side,
+    clone_kind,
+    clone_side,
+    flip_side,
+    is_debit_normal,
+    make_err,
+};
+
+pub fn new_ledger() -> Ledger {
+    let accounts: List<Account> = [];
+    let entries: List<JournalEntry> = [];
+    let postings: List<Posting> = [];
+    Ledger {
+        accounts: accounts,
+        entries: entries,
+        postings: postings,
+        next_account_id: 1u32,
+        next_entry_id: 1u32,
+    }
+}
+
+fn has_printable_text(text: borrow string) -> bool {
+    if text.len() == 0u32 {
+        return false;
+    }
+    var has_non_space := false;
+    loop ch in text {
+        let cp := ch as u32;
+        if cp < 32u32 || cp == 127u32 {
+            return false;
+        }
+        if cp != 32u32 {
+            has_non_space = true;
+        }
+    }
+    has_non_space
+}
+
+pub fn find_account_index(accounts: borrow List<Account>, code: u32) -> u32? {
+    var i := 0u32;
+    loop {
+        if i >= accounts.len() {
+            break;
+        }
+        if accounts[i].code == code {
+            return Some(i);
+        }
+        i += 1u32;
+    }
+    None
+}
+
+// Opens a new account and inserts it into `ledger.accounts` sorted by `code`.
+pub fn open_account(
+    ledger: share Ledger,
+    code: u32,
+    name: string,
+    kind: AccountKind,
+) -> u32 ! LedgerError {
+    if !has_printable_text(name.borrow()) {
+        return Err(make_err(LedgerErrKind::EmptyMemo, code, 0i64));
+    }
+    let existing := find_account_index(ledger.accounts.borrow(), code);
+    if existing.is_some() {
+        return Err(make_err(LedgerErrKind::DuplicateAccountCode, code, 0i64));
+    }
+    let id := ledger.next_account_id;
+    ledger.next_account_id += 1u32;
+
+    var insert_pos := 0u32;
+    loop {
+        if insert_pos >= ledger.accounts.len() {
+            break;
+        }
+        if ledger.accounts[insert_pos].code > code {
+            break;
+        }
+        insert_pos += 1u32;
+    }
+
+    let owned_name := name.concat("");
+    ledger
+        .accounts
+        .insert(
+        insert_pos,
+        Account {
+            id: id,
+            code: code,
+            name: owned_name,
+            kind: kind,
+            active: true,
+        },
+    );
+    Ok(id)
+}
+
+pub fn set_account_active(ledger: share Ledger, code: u32, active: bool) -> () ! LedgerError {
+    let idx_opt := find_account_index(ledger.accounts.borrow(), code);
+    let idx := try idx_opt else {
+        return Err(make_err(LedgerErrKind::UnknownAccount, code, 0i64));
+    };
+    ledger.accounts[idx].active = active;
+    Ok(())
+}
+
+pub fn new_draft(memo: string) -> Draft {
+    let lines: List<DraftLine> = [];
+    let owned_memo := memo.concat("");
+    Draft { memo: owned_memo, lines: lines }
+}
+
+pub fn add_line(draft: share Draft, account_code: u32, side: Side, amount: i64) {
+    draft.lines.push(DraftLine { account_code: account_code, side: side, amount: amount });
+}
+
+pub fn insert_line(draft: share Draft, index: u32, account_code: u32, side: Side, amount: i64) {
+    draft.lines.insert(index, DraftLine { account_code: account_code, side: side, amount: amount });
+}
+
+pub fn remove_line(draft: share Draft, index: u32) -> DraftLine {
+    draft.lines.remove(index)
+}
+
+// Validates and commits a multi-line double-entry draft using individual fields.
+fn post_draft_parts(
+    accounts: borrow List<Account>,
+    entries: share List<JournalEntry>,
+    postings: share List<Posting>,
+    entry_id: u32,
+    memo: borrow string,
+    lines: borrow List<DraftLine>,
+) -> u32 ! LedgerError {
+    if !has_printable_text(memo) {
+        return Err(make_err(LedgerErrKind::EmptyMemo, 0u32, 0i64));
+    }
+    if lines.len() < 2u32 {
+        return Err(make_err(LedgerErrKind::TooFewLines, lines.len(), 0i64));
+    }
+
+    var debit_sum := 0i64;
+    var credit_sum := 0i64;
+    var resolved_ids: List<u32> = [];
+
+    loop line in lines {
+        if line.amount <= 0i64 {
+            return Err(make_err(LedgerErrKind::NonPositiveAmount, line.account_code, line.amount));
+        }
+        let idx_opt := find_account_index(accounts, line.account_code);
+        let idx := try idx_opt else {
+            return Err(make_err(LedgerErrKind::UnknownAccount, line.account_code, 0i64));
+        };
+        if !accounts[idx].active {
+            return Err(make_err(LedgerErrKind::InactiveAccount, line.account_code, 0i64));
+        }
+        resolved_ids.push(accounts[idx].id);
+
+        match line.side {
+            Side::Debit => {
+                let sum_opt := debit_sum.checked_add(line.amount);
+                debit_sum = try sum_opt else {
+                    return Err(make_err(LedgerErrKind::Overflow, line.account_code, line.amount));
+                };
+            }
+            Side::Credit => {
+                let sum_opt := credit_sum.checked_add(line.amount);
+                credit_sum = try sum_opt else {
+                    return Err(make_err(LedgerErrKind::Overflow, line.account_code, line.amount));
+                };
+            }
+        }
+    }
+
+    if debit_sum != credit_sum {
+        return Err(make_err(LedgerErrKind::UnbalancedEntry, lines.len(), debit_sum - credit_sum));
+    }
+
+    let owned_memo := memo.concat("");
+    entries
+        .push(
+        JournalEntry {
+            id: entry_id,
+            memo: owned_memo,
+            status: EntryStatus::Posted,
+            reverses_id: None,
+        },
+    );
+
+    var i := 0u32;
+    loop {
+        if i >= lines.len() {
+            break;
+        }
+        postings
+            .push(
+            Posting {
+                entry_id: entry_id,
+                account_id: resolved_ids[i],
+                side: clone_side(lines[i].side.borrow()),
+                amount: lines[i].amount,
+            },
+        );
+        i += 1u32;
+    }
+
+    Ok(entry_id)
+}
+
+// Validates and commits a multi-line double-entry draft to the ledger.
+pub fn post_draft(ledger: share Ledger, draft: borrow Draft) -> u32 ! LedgerError {
+    let entry_id := ledger.next_entry_id;
+    let res := post_draft_parts(
+        ledger.accounts.borrow(),
+        ledger.entries.share(),
+        ledger.postings.share(),
+        entry_id,
+        draft.memo.borrow(),
+        draft.lines.borrow(),
+    );
+    if res.is_ok() {
+        ledger.next_entry_id += 1u32;
+    }
+    res
+}
+
+// Posts a two-line transfer when `amount > 0`.
+// Returns `Ok(None)` when `amount == 0` (no adjustment needed), or `Err` on invalid inputs.
+pub fn post_adjustment(
+    ledger: share Ledger,
+    debit_code: u32,
+    credit_code: u32,
+    amount: i64,
+    memo: string,
+) -> u32 ?! LedgerError {
+    if amount < 0i64 {
+        return Err(make_err(LedgerErrKind::NonPositiveAmount, debit_code, amount));
+    }
+    if amount == 0i64 {
+        if !has_printable_text(memo.borrow()) {
+            return Err(make_err(LedgerErrKind::EmptyMemo, 0u32, 0i64));
+        }
+        let d_opt := find_account_index(ledger.accounts.borrow(), debit_code);
+        if d_opt.is_none() {
+            return Err(make_err(LedgerErrKind::UnknownAccount, debit_code, 0i64));
+        }
+        let c_opt := find_account_index(ledger.accounts.borrow(), credit_code);
+        if c_opt.is_none() {
+            return Err(make_err(LedgerErrKind::UnknownAccount, credit_code, 0i64));
+        }
+        return Ok(None);
+    }
+
+    var draft := new_draft(memo);
+    add_line(draft.share(), debit_code, Side::Debit, amount);
+    add_line(draft.share(), credit_code, Side::Credit, amount);
+    let entry_id := ledger.next_entry_id;
+    let res := post_draft_parts(
+        ledger.accounts.borrow(),
+        ledger.entries.share(),
+        ledger.postings.share(),
+        entry_id,
+        draft.memo.borrow(),
+        draft.lines.borrow(),
+    );
+    match res {
+        Ok(id) => {
+            ledger.next_entry_id += 1u32;
+            Ok(Some(id))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub fn find_entry_index(entries: borrow List<JournalEntry>, entry_id: u32) -> u32? {
+    var i := 0u32;
+    loop {
+        if i >= entries.len() {
+            break;
+        }
+        if entries[i].id == entry_id {
+            return Some(i);
+        }
+        i += 1u32;
+    }
+    None
+}
+
+// Reverses an existing entry if it has not been voided yet.
+// Returns `Ok(None)` when already voided (idempotent), `Ok(Some(reversal_id))` when reversed.
+pub fn void_entry(ledger: share Ledger, entry_id: u32, memo: string) -> u32 ?! LedgerError {
+    if !has_printable_text(memo.borrow()) {
+        return Err(make_err(LedgerErrKind::EmptyMemo, entry_id, 0i64));
+    }
+    let idx_opt := find_entry_index(ledger.entries.borrow(), entry_id);
+    let idx := try idx_opt else {
+        return Err(make_err(LedgerErrKind::EntryNotFound, entry_id, 0i64));
+    };
+
+    let already_voided := match ledger.entries[idx].status {
+        EntryStatus::Voided => true,
+        EntryStatus::Posted => false,
+    };
+    if already_voided {
+        return Ok(None);
+    }
+
+    ledger.entries[idx].status = EntryStatus::Voided;
+    let reversal_id := ledger.next_entry_id;
+    ledger.next_entry_id += 1u32;
+    let owned_memo := memo.concat("");
+    ledger
+        .entries
+        .push(
+        JournalEntry {
+            id: reversal_id,
+            memo: owned_memo,
+            status: EntryStatus::Posted,
+            reverses_id: Some(entry_id),
+        },
+    );
+
+    // Snapshot matching postings count first since we append new postings in the loop.
+    let existing_count := ledger.postings.len();
+    var p := 0u32;
+    loop {
+        if p >= existing_count {
+            break;
+        }
+        if ledger.postings[p].entry_id == entry_id {
+            let orig_acc := ledger.postings[p].account_id;
+            let flipped := flip_side(ledger.postings[p].side.borrow());
+            let orig_amt := ledger.postings[p].amount;
+            ledger
+                .postings
+                .push(
+                Posting {
+                    entry_id: reversal_id,
+                    account_id: orig_acc,
+                    side: flipped,
+                    amount: orig_amt,
+                },
+            );
+        }
+        p += 1u32;
+    }
+
+    Ok(Some(reversal_id))
+}
+
+pub fn account_debit_credit(postings: borrow List<Posting>, account_id: u32) -> (i64, i64, u32) {
+    var debits := 0i64;
+    var credits := 0i64;
+    var count := 0u32;
+    loop p in postings {
+        if p.account_id == account_id {
+            count += 1u32;
+            match p.side {
+                Side::Debit => { debits += p.amount; }
+                Side::Credit => { credits += p.amount; }
+            }
+        }
+    }
+    (debits, credits, count)
+}
+
+pub fn normal_balance_from_totals(kind: borrow AccountKind, debits: i64, credits: i64) -> i64 {
+    if is_debit_normal(kind) {
+        debits - credits
+    } else {
+        credits - debits
+    }
+}
+
+// Closes a Revenue or Expense account balance into an Equity account.
+// Returns `Ok(None)` when the nominal account balance is zero.
+pub fn close_to_equity(
+    ledger: share Ledger,
+    nominal_code: u32,
+    equity_code: u32,
+    memo: string,
+) -> u32 ?! LedgerError {
+    if !has_printable_text(memo.borrow()) {
+        return Err(make_err(LedgerErrKind::EmptyMemo, nominal_code, 0i64));
+    }
+    let nom_idx_opt := find_account_index(ledger.accounts.borrow(), nominal_code);
+    let nom_idx := try nom_idx_opt else {
+        return Err(make_err(LedgerErrKind::UnknownAccount, nominal_code, 0i64));
+    };
+    let eq_idx_opt := find_account_index(ledger.accounts.borrow(), equity_code);
+    let eq_idx := try eq_idx_opt else {
+        return Err(make_err(LedgerErrKind::UnknownAccount, equity_code, 0i64));
+    };
+
+    if !ledger.accounts[nom_idx].active {
+        return Err(make_err(LedgerErrKind::InactiveAccount, nominal_code, 0i64));
+    }
+    if !ledger.accounts[eq_idx].active {
+        return Err(make_err(LedgerErrKind::InactiveAccount, equity_code, 0i64));
+    }
+
+    let nom_kind := clone_kind(ledger.accounts[nom_idx].kind.borrow());
+    let is_nominal := match nom_kind.borrow() {
+        AccountKind::Revenue | AccountKind::Expense => true,
+        _ => false,
+    };
+    if !is_nominal {
+        return Err(make_err(LedgerErrKind::InvalidAccountKind, nominal_code, 0i64));
+    }
+
+    let eq_kind := clone_kind(ledger.accounts[eq_idx].kind.borrow());
+    let is_equity := match eq_kind.borrow() {
+        AccountKind::Equity => true,
+        _ => false,
+    };
+    if !is_equity {
+        return Err(make_err(LedgerErrKind::InvalidAccountKind, equity_code, 0i64));
+    }
+
+    let nom_id := ledger.accounts[nom_idx].id;
+    let eq_id := ledger.accounts[eq_idx].id;
+    let (debits, credits, _) := account_debit_credit(ledger.postings.borrow(), nom_id);
+    let bal := normal_balance_from_totals(nom_kind.borrow(), debits, credits);
+    if bal == 0i64 {
+        return Ok(None);
+    }
+
+    let debit_normal := is_debit_normal(nom_kind.borrow());
+    var close_nom_side := if debit_normal { Side::Credit } else { Side::Debit };
+    var abs_bal := bal;
+    if bal < 0i64 {
+        close_nom_side = flip_side(close_nom_side.borrow());
+        abs_bal = -bal;
+    }
+    let close_eq_side := flip_side(close_nom_side.borrow());
+
+    let entry_id := ledger.next_entry_id;
+    ledger.next_entry_id += 1u32;
+    let owned_memo := memo.concat("");
+    ledger
+        .entries
+        .push(
+        JournalEntry {
+            id: entry_id,
+            memo: owned_memo,
+            status: EntryStatus::Posted,
+            reverses_id: None,
+        },
+    );
+    ledger
+        .postings
+        .push(
+        Posting {
+            entry_id: entry_id,
+            account_id: nom_id,
+            side: close_nom_side,
+            amount: abs_bal,
+        },
+    );
+    ledger
+        .postings
+        .push(
+        Posting {
+            entry_id: entry_id,
+            account_id: eq_id,
+            side: close_eq_side,
+            amount: abs_bal,
+        },
+    );
+    Ok(Some(entry_id))
+}
+
+test fn open_accounts_sorted_and_rejects_duplicates() {
+    var book := new_ledger();
+    let r1 := open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let r2 := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let r3 := open_account(book.share(), 2000u32, "Payable", AccountKind::Liability);
+    assert(r1.is_ok());
+    assert(r2.is_ok());
+    assert(r3.is_ok());
+    assert(book.accounts[0].code == 1000u32);
+    assert(book.accounts[1].code == 2000u32);
+    assert(book.accounts[2].code == 3000u32);
+    let dup := open_account(book.share(), 1000u32, "Cash2", AccountKind::Asset);
+    assert(dup.is_err());
+    let blank := open_account(book.share(), 4000u32, "   ", AccountKind::Revenue);
+    assert(blank.is_err());
+}
+
+test fn draft_insert_and_remove_lines() {
+    var draft := new_draft("Split entry");
+    add_line(draft.share(), 1200u32, Side::Debit, 250i64);
+    insert_line(draft.share(), 0u32, 1000u32, Side::Debit, 500i64);
+    insert_line(draft.share(), 1u32, 9999u32, Side::Debit, 100i64);
+    let removed := remove_line(draft.share(), 1u32);
+    assert(removed.account_code == 9999u32);
+    assert(draft.lines.len() == 2u32);
+    assert(draft.lines[0].account_code == 1000u32);
+    assert(draft.lines[1].account_code == 1200u32);
+}
+
+test fn post_draft_validation_errors() {
+    var book := new_ledger();
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+
+    var short_draft := new_draft("One line");
+    add_line(short_draft.share(), 1000u32, Side::Debit, 100i64);
+    let short_res := post_draft(book.share(), short_draft.borrow());
+    assert(match short_res {
+        Err(e) => match e.kind { LedgerErrKind::TooFewLines => true, _ => false }
+        Ok(_) => false,
+    });
+
+    var bad_amt := new_draft("Zero amount");
+    add_line(bad_amt.share(), 1000u32, Side::Debit, 0i64);
+    add_line(bad_amt.share(), 3000u32, Side::Credit, 0i64);
+    let amt_res := post_draft(book.share(), bad_amt.borrow());
+    assert(match amt_res {
+        Err(e) => match e.kind { LedgerErrKind::NonPositiveAmount => true, _ => false }
+        Ok(_) => false,
+    });
+
+    var unbal := new_draft("Unbalanced");
+    add_line(unbal.share(), 1000u32, Side::Debit, 300i64);
+    add_line(unbal.share(), 3000u32, Side::Credit, 200i64);
+    let unbal_res := post_draft(book.share(), unbal.borrow());
+    assert(match unbal_res {
+        Err(e) => match e.kind { LedgerErrKind::UnbalancedEntry => e.diff == 100i64, _ => false }
+        Ok(_) => false,
+    });
+}
+
+test fn post_draft_inactive_and_overflow() {
+    var book := new_ledger();
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let deact := set_account_active(book.share(), 1000u32, false);
+    assert(deact.is_ok());
+
+    var inactive_draft := new_draft("Frozen cash");
+    add_line(inactive_draft.share(), 1000u32, Side::Debit, 100i64);
+    add_line(inactive_draft.share(), 3000u32, Side::Credit, 100i64);
+    let inact_res := post_draft(book.share(), inactive_draft.borrow());
+    assert(match inact_res {
+        Err(e) => match e.kind { LedgerErrKind::InactiveAccount => true, _ => false }
+        Ok(_) => false,
+    });
+
+    let react := set_account_active(book.share(), 1000u32, true);
+    assert(react.is_ok());
+    var over_draft := new_draft("Overflow test");
+    add_line(over_draft.share(), 1000u32, Side::Debit, 9223372036854775807i64);
+    add_line(over_draft.share(), 1000u32, Side::Debit, 1i64);
+    add_line(over_draft.share(), 3000u32, Side::Credit, 100i64);
+    let over_res := post_draft(book.share(), over_draft.borrow());
+    assert(match over_res {
+        Err(e) => match e.kind { LedgerErrKind::Overflow => true, _ => false }
+        Ok(_) => false,
+    });
+}
+
+test fn post_adjustment_three_outcomes() {
+    var book := new_ledger();
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 4000u32, "Sales", AccountKind::Revenue);
+
+    let ok_posted := post_adjustment(book.share(), 1000u32, 4000u32, 5000i64, "Sale");
+    assert(match ok_posted { Ok(Some(id)) => id == 1u32, _ => false });
+
+    let ok_noop := post_adjustment(book.share(), 1000u32, 4000u32, 0i64, "No-op");
+    assert(match ok_noop { Ok(None) => true, _ => false });
+
+    let err_neg := post_adjustment(book.share(), 1000u32, 4000u32, -10i64, "Negative");
+    assert(err_neg.is_err());
+
+    let err_unknown := post_adjustment(book.share(), 1000u32, 9999u32, 0i64, "Missing");
+    assert(err_unknown.is_err());
+}
+
+test fn void_entry_reverses_and_is_idempotent() {
+    var book := new_ledger();
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 4000u32, "Sales", AccountKind::Revenue);
+    let posted := post_adjustment(book.share(), 1000u32, 4000u32, 2500i64, "Sale");
+    let eid := match posted { Ok(Some(id)) => id, _ => 0u32 };
+    assert(eid == 1u32);
+
+    let v1 := void_entry(book.share(), eid, "Void sale");
+    assert(match v1 { Ok(Some(rev_id)) => rev_id == 2u32, _ => false });
+    assert(match book.entries[0].status { EntryStatus::Voided => true, _ => false });
+    assert(match book.entries[1].reverses_id { Some(r) => r == eid, None => false });
+
+    let v2 := void_entry(book.share(), eid, "Void again");
+    assert(match v2 { Ok(None) => true, _ => false });
+
+    let v_missing := void_entry(book.share(), 99u32, "Missing");
+    assert(v_missing.is_err());
+}
+
+test fn close_to_equity_three_outcomes() {
+    var book := new_ledger();
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let _ := open_account(book.share(), 4000u32, "Revenue", AccountKind::Revenue);
+    let _ := open_account(book.share(), 5000u32, "Rent", AccountKind::Expense);
+    let _ := post_adjustment(book.share(), 1000u32, 4000u32, 8000i64, "Client fee");
+
+    let closed := close_to_equity(book.share(), 4000u32, 3000u32, "Close revenue");
+    assert(match closed { Ok(Some(_)) => true, _ => false });
+
+    let zero_exp := close_to_equity(book.share(), 5000u32, 3000u32, "Close zero rent");
+    assert(match zero_exp { Ok(None) => true, _ => false });
+
+    let bad_kind := close_to_equity(book.share(), 1000u32, 3000u32, "Close asset");
+    assert(match bad_kind {
+        Err(e) => match e.kind { LedgerErrKind::InvalidAccountKind => true, _ => false }
+        _ => false,
+    });
+}
+
+test fn reject_control_chars_in_names_and_memos() {
+    var book := new_ledger();
+    let bad_acc := open_account(book.share(), 1000u32, "Cash\tAcct", AccountKind::Asset);
+    assert(bad_acc.is_err());
+    let _ := open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let bad_memo := post_adjustment(book.share(), 1000u32, 3000u32, 100i64, "Bad\nMemo");
+    assert(bad_memo.is_err());
+}

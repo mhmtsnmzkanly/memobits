@@ -1,0 +1,23 @@
+[package]
+name = "nagel-schreckenberg"
+version = "0.1.0"
+entry = "main::main"
+
+# Core-only: the road is a fixed array, no heap.
+[build]
+alloc = false
+
+[host]
+profile = "cli"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_str"
+params = ["string"]
+result = "unit"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_scalar"
+params = ["u32"]
+result = "unit"

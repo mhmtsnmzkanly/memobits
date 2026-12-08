@@ -1,0 +1,62 @@
+use next;
+use parse;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn write_digits(value: u32, width: u32) {
+    var div: u32 = 1;
+    loop i in 1u32..width { div *= 10; }
+    loop {
+        write_scalar(48u32 + (value / div) % 10);
+        if div == 1 { break; }
+        div /= 10;
+    }
+}
+
+fn write_time(t: borrow next::Time) {
+    write_digits(t.year, 4);
+    write_str("-");
+    write_digits(t.month, 2);
+    write_str("-");
+    write_digits(t.day, 2);
+    write_str(" ");
+    write_digits(t.hour, 2);
+    write_str(":");
+    write_digits(t.minute, 2);
+}
+
+fn demo(spec: string, from: next::Time) {
+    let parsed := parse::parse(spec.borrow());
+    write_str(spec);
+    write_str(" => ");
+    match parsed {
+        Ok(s) => {
+            match next::next_after(s.borrow(), from) {
+                Some(t) => { write_time(t.borrow()); }
+                None => { write_str("never"); }
+            }
+        }
+        Err(e) => {
+            write_str("error ");
+            write_digits(e.code as u32, 1);
+        }
+    }
+    write_str("\n");
+}
+
+fn start() -> next::Time {
+    next::Time { year: 2026, month: 12, day: 8, hour: 7, minute: 6 }
+}
+
+fn main() -> i32 ! Error {
+    write_str("from 2026-12-08 07:06\n");
+    demo("*/15 * * * *", start());
+    demo("30 2 * * *", start());
+    demo("0 8 * * mon", start());
+    demo("0 0 29 2 *", start());
+    demo("0 0 13 * fri", start());
+    demo("0 0 31 2 *", start());
+    demo("61 * * * *", start());
+    Ok(42)
+}

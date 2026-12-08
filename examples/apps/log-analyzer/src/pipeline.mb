@@ -1,0 +1,254 @@
+use alloc::Box;
+use alloc::List;
+use log;
+use log::LogLevel;
+use text_ops;
+
+pub type SortOrder [Ascending, Descending]
+
+pub type UniqCount {
+    pub line: string,
+    pub count: u32,
+}
+
+// Composable boolean filter tree over log lines.
+pub type FilterExpr [
+    HasText(string),
+    HasTextCi(string),
+    MinLevel(LogLevel),
+    And(Box<FilterExpr>, Box<FilterExpr>),
+    Or(Box<FilterExpr>, Box<FilterExpr>),
+    Not(Box<FilterExpr>),
+]
+
+fn has_substr(line: borrow string, pat: borrow string) -> bool {
+    let found := line.find(pat);
+    found.is_some()
+}
+
+fn line_has_min_level(line: borrow string, min_level: borrow LogLevel) -> bool {
+    let min_rank := log::level_rank(min_level);
+    let open_br := "[";
+    let close_br := "]";
+    let lb := match line.find(open_br.borrow()) { Some(p) => p, None => { return false; } };
+    let rb := match line.find(close_br.borrow()) { Some(p) => p, None => { return false; } };
+    if rb <= lb + 1u32 { return false; }
+    match line.view(lb + 1u32, rb) {
+        Some(tag) => match log::parse_level(tag) {
+            Some(lv) => log::level_rank(lv.borrow()) >= min_rank,
+            None => false,
+        }
+        None => false,
+    }
+}
+
+pub fn eval_filter(expr: borrow FilterExpr, line: borrow string) -> bool {
+    match expr {
+        HasText(pat) => has_substr(line, pat.borrow()),
+        HasTextCi(pat) => text_ops::contains_ci(line, pat.borrow()),
+        MinLevel(lv) => line_has_min_level(line, lv),
+        And(left, right) => eval_filter(left.borrow(), line) && eval_filter(right.borrow(), line),
+        Or(left, right) => eval_filter(left.borrow(), line) || eval_filter(right.borrow(), line),
+        Not(inner) => !eval_filter(inner.borrow(), line),
+    }
+}
+
+pub fn grep_with(
+    lines: borrow List<string>,
+    pred: borrow fn(borrow string) -> bool,
+) -> List<string> {
+    var out: List<string> = [];
+    loop line in lines {
+        if pred(line) {
+            match line.slice(0u32, line.len()) { Some(s) => out.push(s), None => {} }
+        }
+    }
+    out
+}
+
+pub fn grep_pattern(
+    lines: borrow List<string>,
+    pattern: borrow string,
+    ignore_case: bool,
+) -> List<string> {
+    grep_with(lines, fn(line: borrow string) -> bool {
+        if ignore_case { text_ops::contains_ci(line, pattern) } else { has_substr(line, pattern) }
+    })
+}
+
+// Smart-case grep: case-insensitive when `pattern` is all lowercase, exact otherwise.
+pub fn grep_smart_case(lines: borrow List<string>, pattern: borrow string) -> List<string> {
+    grep_pattern(lines, pattern, !text_ops::has_uppercase(pattern))
+}
+
+pub fn grep_expr(lines: borrow List<string>, expr: borrow FilterExpr) -> List<string> {
+    grep_with(lines, fn(line: borrow string) -> bool => eval_filter(expr, line))
+}
+
+// In-place insertion sort using List::remove and List::insert.
+pub fn sort_lines_by(
+    lines: share List<string>,
+    cmp: borrow fn(borrow string, borrow string) -> i32,
+) {
+    var i := 1u32;
+    loop {
+        if i >= lines.len() { break; }
+        var pos := i;
+        loop {
+            if pos == 0u32 { break; }
+            if cmp(lines[pos - 1u32].borrow(), lines[i].borrow()) <= 0 { break; }
+            pos -= 1u32;
+        }
+        if pos != i {
+            let item := lines.remove(i);
+            lines.insert(pos, item);
+        }
+        i += 1u32;
+    }
+}
+
+pub fn sort_lines(lines: share List<string>, order: SortOrder) {
+    sort_lines_by(lines, fn(a: borrow string, b: borrow string) -> i32 {
+        let c := text_ops::str_cmp(a, b);
+        match order { Ascending => c, Descending => -c }
+    });
+}
+
+// Collapses adjacent equal lines into (line, count) pairs, matching UNIX `uniq -c`.
+pub fn uniq_count(sorted: borrow List<string>) -> List<UniqCount> {
+    var out: List<UniqCount> = [];
+    var i := 0u32;
+    loop {
+        if i >= sorted.len() { break; }
+        var run := 1u32;
+        loop {
+            if i + run >= sorted.len() { break; }
+            if !text_ops::str_eq(sorted[i].borrow(), sorted[i + run].borrow()) { break; }
+            run += 1u32;
+        }
+        match sorted[i].slice(0u32, sorted[i].len()) {
+            Some(line_copy) => out.push(UniqCount { line: line_copy, count: run }),
+            None => {}
+        }
+        i += run;
+    }
+    out
+}
+
+fn uniq_entry_cmp(a_count: u32, a_line: borrow string, b_count: u32, b_line: borrow string) -> i32 {
+    if a_count > b_count {
+        -1
+    } else if a_count < b_count {
+        1
+    } else {
+        text_ops::str_cmp(a_line, b_line)
+    }
+}
+
+// Sorts UniqCount entries by descending frequency, breaking ties lexicographically.
+pub fn sort_uniq_by_freq(counts: share List<UniqCount>) {
+    var i := 1u32;
+    loop {
+        if i >= counts.len() { break; }
+        var pos := i;
+        loop {
+            if pos == 0u32 { break; }
+            if uniq_entry_cmp(
+                counts[pos - 1u32].count,
+                counts[pos - 1u32].line.borrow(),
+                counts[i].count,
+                counts[i].line.borrow(),
+            ) <= 0 {
+                break;
+            }
+            pos -= 1u32;
+        }
+        if pos != i {
+            let item := counts.remove(i);
+            counts.insert(pos, item);
+        }
+        i += 1u32;
+    }
+}
+
+// Runs grep -> sort -> uniq -c -> frequency sort.
+pub fn run_pipeline(
+    lines: borrow List<string>,
+    expr: borrow FilterExpr,
+    order: SortOrder,
+) -> List<UniqCount> {
+    var matched := grep_expr(lines, expr);
+    sort_lines(matched.share(), order);
+    var counts := uniq_count(matched.borrow());
+    sort_uniq_by_freq(counts.share());
+    counts
+}
+
+test fn test_grep_pattern_and_smart_case() {
+    let lines: List<string> = ["[INFO] api: ok", "[ERROR] db: Timeout", "[WARN] cache: timeout"];
+    let lower_pat := "timeout";
+    let exact_pat := "Timeout";
+    assert(grep_pattern(lines.borrow(), lower_pat.borrow(), false).len() == 1u32);
+    assert(grep_smart_case(lines.borrow(), lower_pat.borrow()).len() == 2u32);
+    assert(grep_smart_case(lines.borrow(), exact_pat.borrow()).len() == 1u32);
+}
+
+test fn test_filter_expr_box_tree() {
+    let lines: List<string> = [
+        "[INFO] api: healthcheck ok",
+        "[WARN] db: slow query",
+        "[ERROR] api: healthcheck timeout",
+        "[ERROR] auth: bad token",
+    ];
+    let expr := FilterExpr::And(
+        Box(
+            FilterExpr::Or(
+                Box(FilterExpr::MinLevel(LogLevel::Error)),
+                Box(FilterExpr::HasTextCi("slow")),
+            ),
+        ),
+        Box(FilterExpr::Not(Box(FilterExpr::HasText("healthcheck")))),
+    );
+    let kept := grep_expr(lines.borrow(), expr.borrow());
+    assert(kept.len() == 2u32);
+    assert(text_ops::str_eq_lit(kept[0].borrow(), "[WARN] db: slow query"));
+    assert(text_ops::str_eq_lit(kept[1].borrow(), "[ERROR] auth: bad token"));
+}
+
+test fn test_sort_lines_asc_and_desc() {
+    var items: List<string> = ["charlie", "alpha", "bravo", "alpha"];
+    sort_lines(items.share(), SortOrder::Ascending);
+    assert(text_ops::str_eq_lit(items[0].borrow(), "alpha"));
+    assert(text_ops::str_eq_lit(items[3].borrow(), "charlie"));
+    sort_lines(items.share(), SortOrder::Descending);
+    assert(text_ops::str_eq_lit(items[0].borrow(), "charlie"));
+    assert(text_ops::str_eq_lit(items[3].borrow(), "alpha"));
+}
+
+test fn test_uniq_adjacent_and_empty() {
+    let empty: List<string> = [];
+    assert(uniq_count(empty.borrow()).len() == 0u32);
+    let unsorted: List<string> = ["a", "b", "a"];
+    let counts := uniq_count(unsorted.borrow());
+    assert(counts.len() == 3u32);
+    assert(counts[0].count == 1u32);
+}
+
+test fn test_uniq_count_and_pipeline() {
+    let lines: List<string> = [
+        "[ERROR] auth: bad token",
+        "[INFO] api: ok",
+        "[ERROR] db: timeout",
+        "[ERROR] auth: bad token",
+        "[FATAL] db: pool exhausted",
+        "[ERROR] auth: bad token",
+        "[ERROR] db: timeout",
+    ];
+    let expr := FilterExpr::MinLevel(LogLevel::Error);
+    let summary := run_pipeline(lines.borrow(), expr.borrow(), SortOrder::Ascending);
+    assert(summary.len() == 3u32);
+    assert(summary[0].count == 3u32);
+    assert(text_ops::str_eq_lit(summary[0].line.borrow(), "[ERROR] auth: bad token"));
+    assert(summary[1].count == 2u32);
+    assert(summary[2].count == 1u32);
+}

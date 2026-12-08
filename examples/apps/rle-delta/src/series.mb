@@ -1,0 +1,473 @@
+use alloc::Box;
+use alloc::List;
+use rle;
+use varint;
+
+const MAGIC: array<u8, 4> = [0x52u8, 0x4Cu8, 0x54u8, 0x53u8];
+const VERSION: u8 = 1u8;
+
+pub type Sample {
+    pub ts: i64,
+    pub value: i64,
+}
+
+pub type EncodingMode [
+    DeltaRle,
+    DeltaOfDeltaRle,
+] extend {
+    pub fn to_byte(borrow self) -> u8 {
+        match self {
+            EncodingMode::DeltaRle => 0u8,
+            EncodingMode::DeltaOfDeltaRle => 1u8,
+        }
+    }
+
+    pub fn label(borrow self) -> string {
+        match self {
+            EncodingMode::DeltaRle => "delta+rle",
+            EncodingMode::DeltaOfDeltaRle => "dod+rle",
+        }
+    }
+}
+
+pub fn mode_from_byte(b: u8) -> EncodingMode? {
+    if b == 0u8 {
+        Some(EncodingMode::DeltaRle)
+    } else if b == 1u8 {
+        Some(EncodingMode::DeltaOfDeltaRle)
+    } else {
+        None
+    }
+}
+
+pub type DecodedFrame {
+    pub mode: EncodingMode,
+    pub samples: List<Sample>,
+    pub checksum: u32,
+}
+
+pub type FrameSummary {
+    pub mode: EncodingMode,
+    pub count: u32,
+    pub raw_bytes: u32,
+    pub encoded_bytes: u32,
+    pub first_ts: i64,
+    pub last_ts: i64,
+    pub checksum: u32,
+}
+
+pub type SegmentChain [
+    End,
+    Chunk(List<u8>, Box<SegmentChain>),
+]
+
+// Inserts `sample` into `samples` keeping ascending `ts` order (`List::insert`).
+pub fn insert_sample_sorted(samples: share List<Sample>, sample: Sample) {
+    let n := samples.len();
+    var idx: u32 = 0u32;
+    loop {
+        if idx >= n {
+            break;
+        }
+        if samples[idx].ts > sample.ts {
+            break;
+        }
+        idx += 1u32;
+    }
+    samples.insert(idx, sample);
+}
+
+// Removes consecutive entries with identical `ts`, keeping the latest value (`List::remove`).
+pub fn deduplicate_timestamps(samples: share List<Sample>) -> u32 {
+    var removed: u32 = 0u32;
+    var i: u32 = 0u32;
+    loop {
+        if i + 1u32 >= samples.len() {
+            break;
+        }
+        if samples[i].ts == samples[i + 1u32].ts {
+            let _ := samples.remove(i);
+            removed += 1u32;
+        } else {
+            i += 1u32;
+        }
+    }
+    removed
+}
+
+// Folds a closure over `(acc, ts, value)` across all samples without moving `samples`.
+pub fn fold_series(
+    samples: borrow List<Sample>,
+    init: i64,
+    step: borrow fn(i64, i64, i64) -> i64,
+) -> i64 {
+    var acc := init;
+    loop s in samples {
+        acc = step(acc, s.ts, s.value);
+    }
+    acc
+}
+
+fn push_u32_be(out: share List<u8>, val: u32) {
+    out.push(((val >> 24) & 0xFF_u32) as u8);
+    out.push(((val >> 16) & 0xFF_u32) as u8);
+    out.push(((val >> 8) & 0xFF_u32) as u8);
+    out.push((val & 0xFF_u32) as u8);
+}
+
+fn read_u32_be(buf: borrow List<u8>, pos: u32) -> u32 ! varint::CodecError {
+    if pos + 4u32 > buf.len() {
+        return Err(varint::make_err(1u32, pos, varint::ErrKind::TruncatedVarint));
+    }
+    let b0 := (buf[pos] as u32) << 24;
+    let b1 := (buf[pos + 1u32] as u32) << 16;
+    let b2 := (buf[pos + 2u32] as u32) << 8;
+    let b3 := buf[pos + 3u32] as u32;
+    Ok(b0 | b1 | b2 | b3)
+}
+
+// Encodes `samples` into a self-describing, checksummed RLE+delta+varint frame.
+pub fn encode_frame(
+    samples: borrow List<Sample>,
+    mode: EncodingMode,
+) -> List<u8> ! varint::CodecError {
+    let count := samples.len();
+    if count == 0u32 {
+        return Err(varint::make_err(4u32, 0u32, varint::ErrKind::EmptySeries));
+    }
+
+    var out: List<u8> = [];
+    loop b in MAGIC {
+        out.push(b);
+    }
+    out.push(VERSION);
+    out.push(mode.to_byte());
+    varint::write_uvarint(out.share(), count as u64);
+
+    let first_ts := samples[0u32].ts;
+    let first_val := samples[0u32].value;
+    varint::write_svarint(out.share(), first_ts);
+    varint::write_svarint(out.share(), first_val);
+
+    var ts_res: List<i64> = [];
+    var val_res: List<i64> = [];
+    var prev_ts := first_ts;
+    var prev_val := first_val;
+    var prev_dt: i64 = 0i64;
+    var prev_dv: i64 = 0i64;
+
+    loop i in 1u32..count {
+        let cur_ts := samples[i].ts;
+        let cur_val := samples[i].value;
+        let dt := cur_ts.wrapping_sub(prev_ts);
+        let dv := cur_val.wrapping_sub(prev_val);
+        match mode.borrow() {
+            EncodingMode::DeltaRle => {
+                ts_res.push(dt);
+                val_res.push(dv);
+            }
+            EncodingMode::DeltaOfDeltaRle => {
+                ts_res.push(dt.wrapping_sub(prev_dt));
+                val_res.push(dv.wrapping_sub(prev_dv));
+                prev_dt = dt;
+                prev_dv = dv;
+            }
+        }
+        prev_ts = cur_ts;
+        prev_val = cur_val;
+    }
+
+    rle::encode_rle(ts_res.borrow(), out.share());
+    rle::encode_rle(val_res.borrow(), out.share());
+
+    let csum := varint::fnv1a_32(out.borrow(), out.len());
+    push_u32_be(out.share(), csum);
+    Ok(out)
+}
+
+// Decodes and verifies checksum of a single RLTS frame.
+pub fn decode_frame(buf: borrow List<u8>) -> DecodedFrame ! varint::CodecError {
+    if buf.len() < 10u32 {
+        return Err(varint::make_err(1u32, 0u32, varint::ErrKind::TruncatedVarint));
+    }
+    loop i in 0u32..4 {
+        if buf[i] != MAGIC[i] {
+            return Err(varint::make_err(5u32, i, varint::ErrKind::BadMagic));
+        }
+    }
+    if buf[4u32] != VERSION {
+        return Err(varint::make_err(6u32, 4u32, varint::ErrKind::UnsupportedVersion));
+    }
+    let mode := try mode_from_byte(buf[5u32]) else {
+        return Err(varint::make_err(6u32, 5u32, varint::ErrKind::UnsupportedVersion));
+    };
+
+    let payload_end := buf.len() - 4u32;
+    let expected_csum := try read_u32_be(buf, payload_end) else e { return Err(e); };
+    let actual_csum := varint::fnv1a_32(buf, payload_end);
+    if expected_csum != actual_csum {
+        return Err(varint::make_err(7u32, payload_end, varint::ErrKind::ChecksumMismatch));
+    }
+
+    let (count_u64, pos_after_count) := try varint::read_uvarint(buf, 6u32) else e {
+        return Err(e);
+    };
+    if count_u64 == 0u64 || count_u64 > 0xFFFF_FFFF_u64 {
+        return Err(varint::make_err(3u32, 6u32, varint::ErrKind::CountMismatch));
+    }
+    let count := count_u64 as u32;
+
+    let (first_ts, pos_ts) := try varint::read_svarint(buf, pos_after_count) else e {
+        return Err(e);
+    };
+    let (first_val, pos_val) := try varint::read_svarint(buf, pos_ts) else e {
+        return Err(e);
+    };
+
+    let residual_len := count - 1u32;
+    let ts_pair := try rle::decode_rle(buf, pos_val, residual_len) else e {
+        return Err(e);
+    };
+    let (ts_res, pos_after_ts) := ts_pair;
+    let val_pair := try rle::decode_rle(buf, pos_after_ts, residual_len) else e {
+        return Err(e);
+    };
+    let (val_res, pos_after_val) := val_pair;
+    if pos_after_val != payload_end {
+        return Err(varint::make_err(3u32, pos_after_val, varint::ErrKind::CountMismatch));
+    }
+
+    var samples: List<Sample> = [];
+    samples.push(Sample { ts: first_ts, value: first_val });
+    var cur_ts := first_ts;
+    var cur_val := first_val;
+    var prev_dt: i64 = 0i64;
+    var prev_dv: i64 = 0i64;
+
+    loop i in 0u32..residual_len {
+        match mode.borrow() {
+            EncodingMode::DeltaRle => {
+                cur_ts = cur_ts.wrapping_add(ts_res[i]);
+                cur_val = cur_val.wrapping_add(val_res[i]);
+            }
+            EncodingMode::DeltaOfDeltaRle => {
+                let dt := prev_dt.wrapping_add(ts_res[i]);
+                let dv := prev_dv.wrapping_add(val_res[i]);
+                cur_ts = cur_ts.wrapping_add(dt);
+                cur_val = cur_val.wrapping_add(dv);
+                prev_dt = dt;
+                prev_dv = dv;
+            }
+        }
+        samples.push(Sample { ts: cur_ts, value: cur_val });
+    }
+
+    Ok(
+        DecodedFrame {
+            mode: mode,
+            samples: samples,
+            checksum: actual_csum,
+        },
+    )
+}
+
+// Decodes an optional frame: empty buffer returns `Ok(None)` without failing.
+pub fn decode_optional_frame(buf: borrow List<u8>) -> DecodedFrame ?! varint::CodecError {
+    if buf.len() == 0u32 {
+        return Ok(None);
+    }
+    let frame := try decode_frame(buf) else e { return Err(e); };
+    Ok(Some(frame))
+}
+
+pub fn summarize_frame(buf: borrow List<u8>) -> FrameSummary ! varint::CodecError {
+    let frame := try decode_frame(buf) else e { return Err(e); };
+    let n := frame.samples.len();
+    let first_ts := frame.samples[0u32].ts;
+    let last_ts := frame.samples[n - 1u32].ts;
+    let mode := match frame.mode {
+        EncodingMode::DeltaRle => EncodingMode::DeltaRle,
+        EncodingMode::DeltaOfDeltaRle => EncodingMode::DeltaOfDeltaRle,
+    };
+    Ok(
+        FrameSummary {
+            mode: mode,
+            count: n,
+            raw_bytes: n * 16u32,
+            encoded_bytes: buf.len(),
+            first_ts: first_ts,
+            last_ts: last_ts,
+            checksum: frame.checksum,
+        },
+    )
+}
+
+pub fn chain_total_bytes(chain: borrow SegmentChain) -> u32 {
+    match chain {
+        SegmentChain::End => 0u32,
+        SegmentChain::Chunk(buf, rest) => buf.len() + chain_total_bytes(rest.borrow()),
+    }
+}
+
+pub fn chain_decode_all(chain: borrow SegmentChain) -> List<Sample> ! varint::CodecError {
+    var all: List<Sample> = [];
+    match chain {
+        SegmentChain::End => Ok(all),
+        SegmentChain::Chunk(buf, rest) => {
+            let head := try decode_frame(buf.borrow()) else e { return Err(e); };
+            let tail := try chain_decode_all(rest.borrow()) else e { return Err(e); };
+            loop s in head.samples {
+                all.push(Sample { ts: s.ts, value: s.value });
+            }
+            loop s in tail {
+                all.push(Sample { ts: s.ts, value: s.value });
+            }
+            Ok(all)
+        }
+    }
+}
+
+fn samples_equal(a: borrow List<Sample>, b: borrow List<Sample>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    loop i in 0u32..a.len() {
+        if a[i].ts != b[i].ts || a[i].value != b[i].value {
+            return false;
+        }
+    }
+    true
+}
+
+test fn delta_rle_round_trip() {
+    var samples: List<Sample> = [];
+    loop i in 0u32..24 {
+        let ts := 1_700_000_000_i64 + ((i as i64) * 100i64);
+        let val := 420i64 + (((i / 6u32) as i64) * 5i64);
+        samples.push(Sample { ts: ts, value: val });
+    }
+    let enc_res := encode_frame(samples.borrow(), EncodingMode::DeltaRle);
+    assert(enc_res.is_ok());
+    let encoded := try enc_res else {
+        let empty: List<u8> = [];
+        empty
+    };
+    let dec_res := decode_frame(encoded.borrow());
+    assert(dec_res.is_ok());
+    let dec := try dec_res else {
+        DecodedFrame {
+            mode: EncodingMode::DeltaRle,
+            samples: [],
+            checksum: 0u32,
+        }
+    };
+    assert(samples_equal(samples.borrow(), dec.samples.borrow()));
+}
+
+test fn delta_of_delta_compresses_linear_series() {
+    var samples: List<Sample> = [];
+    loop i in 0u32..64 {
+        let ts := 1_000_000_i64 + ((i as i64) * 1000i64);
+        let val := 100i64 + ((i as i64) * 3i64);
+        samples.push(Sample { ts: ts, value: val });
+    }
+    let encoded := try encode_frame(samples.borrow(), EncodingMode::DeltaOfDeltaRle) else {
+        let empty: List<u8> = [];
+        empty
+    };
+    // Raw size is 64 * 16 = 1024 bytes; DoD + RLE compresses it under 32 bytes.
+    assert(encoded.len() < 32u32);
+    let dec := try decode_frame(encoded.borrow()) else {
+        DecodedFrame {
+            mode: EncodingMode::DeltaOfDeltaRle,
+            samples: [],
+            checksum: 0u32,
+        }
+    };
+    assert(samples_equal(samples.borrow(), dec.samples.borrow()));
+}
+
+test fn optional_frame_and_error_checks() {
+    var empty: List<u8> = [];
+    var empty_samples: List<Sample> = [];
+    let empty_enc := encode_frame(empty_samples.borrow(), EncodingMode::DeltaRle);
+    assert(empty_enc.is_err());
+
+    let opt_empty := decode_optional_frame(empty.borrow());
+    assert(opt_empty.is_ok());
+    let inner_none := try opt_empty else { None };
+    assert(inner_none.is_none());
+
+    var samples: List<Sample> = [
+        Sample { ts: 10i64, value: -5i64 },
+        Sample { ts: 20i64, value: 15i64 },
+    ];
+    var encoded := try encode_frame(samples.borrow(), EncodingMode::DeltaRle) else {
+        let fallback: List<u8> = [];
+        fallback
+    };
+    let opt_some := decode_optional_frame(encoded.borrow());
+    assert(opt_some.is_ok());
+    let inner_some := try opt_some else { None };
+    assert(inner_some.is_some());
+
+    // Flip a payload byte -> ChecksumMismatch.
+    let last := encoded.len() - 5u32;
+    encoded[last] = encoded[last] ^ 0x01_u8;
+    let err_opt := decode_optional_frame(encoded.borrow());
+    assert(err_opt.is_err());
+
+    // Corrupt magic byte -> BadMagic.
+    encoded[0u32] = 0x00_u8;
+    let err_dec := decode_frame(encoded.borrow());
+    assert(err_dec.is_err());
+}
+
+test fn sorted_insert_and_dedup_exercises_list_ops() {
+    var samples: List<Sample> = [];
+    insert_sample_sorted(samples.share(), Sample { ts: 300i64, value: 3i64 });
+    insert_sample_sorted(samples.share(), Sample { ts: 100i64, value: 1i64 });
+    insert_sample_sorted(samples.share(), Sample { ts: 200i64, value: 2i64 });
+    insert_sample_sorted(samples.share(), Sample { ts: 200i64, value: 22i64 });
+    assert(samples.len() == 4u32);
+    assert(samples[0u32].ts == 100i64);
+
+    let removed := deduplicate_timestamps(samples.share());
+    assert(removed == 1u32);
+    assert(samples.len() == 3u32);
+    assert(samples[1u32].value == 22i64);
+}
+
+test fn fold_series_and_segment_chain_box() {
+    var part1: List<Sample> = [
+        Sample { ts: 1000i64, value: 10i64 },
+        Sample { ts: 2000i64, value: 55i64 },
+    ];
+    var part2: List<Sample> = [
+        Sample { ts: 3000i64, value: 12i64 },
+        Sample { ts: 4000i64, value: 80i64 },
+    ];
+    let threshold: i64 = 50i64;
+    let spikes := fold_series(part2.borrow(), 0i64, fn(acc, _ts, val) => if val >= threshold {
+        acc + 1i64
+    } else { acc });
+    assert(spikes == 1i64);
+
+    let f1 := try encode_frame(part1.borrow(), EncodingMode::DeltaRle) else {
+        let empty: List<u8> = [];
+        empty
+    };
+    let f2 := try encode_frame(part2.borrow(), EncodingMode::DeltaOfDeltaRle) else {
+        let empty: List<u8> = [];
+        empty
+    };
+    let expected_bytes := f1.len() + f2.len();
+    let chain := SegmentChain::Chunk(f1, Box(SegmentChain::Chunk(f2, Box(SegmentChain::End))));
+    assert(chain_total_bytes(chain.borrow()) == expected_bytes);
+    let combined := try chain_decode_all(chain.borrow()) else {
+        let empty: List<Sample> = [];
+        empty
+    };
+    assert(combined.len() == 4u32);
+    assert(combined[3u32].value == 80i64);
+}

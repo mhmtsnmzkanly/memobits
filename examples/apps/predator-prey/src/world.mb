@@ -1,0 +1,323 @@
+use alloc::List;
+use rng;
+use types;
+
+use self::types::{Agent, CELLS, GrassTile, HEIGHT, SimConfig, SimError, Species, TickStats, WIDTH};
+
+pub fn init_grass() -> List<GrassTile> {
+    var grid: List<GrassTile> = [];
+    loop i in 0u32..CELLS {
+        if i % 4u32 == 3u32 {
+            grid.push(GrassTile::Regrowing(2u32));
+        } else {
+            grid.push(GrassTile::Grown);
+        }
+    }
+    grid
+}
+
+fn uniform_grass(regrow: u32) -> List<GrassTile> {
+    var grid: List<GrassTile> = [];
+    loop _ in 0u32..CELLS {
+        if regrow == 0u32 {
+            grid.push(GrassTile::Grown);
+        } else {
+            grid.push(GrassTile::Regrowing(regrow));
+        }
+    }
+    grid
+}
+
+pub fn count_grass_ready(grass: borrow List<GrassTile>) -> u32 {
+    var ready: u32 = 0u32;
+    loop tile in grass {
+        match tile {
+            GrassTile::Grown => { ready += 1u32; }
+            GrassTile::Regrowing(_) => {}
+        }
+    }
+    ready
+}
+
+pub fn count_where(agents: borrow List<Agent>, pred: borrow fn(borrow Agent) -> bool) -> u32 {
+    var total: u32 = 0u32;
+    loop a in agents {
+        if pred(a) { total += 1u32; }
+    }
+    total
+}
+
+pub fn count_species(agents: borrow List<Agent>, want_prey: bool) -> u32 {
+    count_where(agents, fn(a) => a.alive && types::is_prey(a.species.borrow()) == want_prey)
+}
+
+// Finds the first alive agent of `kind` at `(x, y)`.
+// Returns Err(SimError) when coordinates are out of bounds.
+pub fn find_agent_at(agents: borrow List<Agent>, x: i32, y: i32, kind: Species) -> u32 ?! SimError {
+    let _ := try types::cell_index(x, y) else err { return Err(err); };
+    let n := agents.len();
+    loop i in 0u32..n {
+        if agents[i]
+            .alive
+            && types::same_species(agents[i].species.borrow(), kind.borrow())
+            && agents[i]
+            .x == x
+            && agents[i]
+            .y == y {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+pub fn spawn_population(
+    cfg: borrow SimConfig,
+    agents: share List<Agent>,
+    rng_fn: share fn() -> u32,
+) -> u32 {
+    var next_id: u32 = 1u32;
+    loop _ in 0u32..cfg.initial_prey {
+        let x := rng::next_bounded(rng_fn, WIDTH as u32) as i32;
+        let y := rng::next_bounded(rng_fn, HEIGHT as u32) as i32;
+        agents.push(types::make_agent(next_id, Species::Prey, x, y, cfg.prey_init_energy));
+        next_id += 1u32;
+    }
+    // Insert predators at the front so hunters take priority in each tick.
+    loop _ in 0u32..cfg.initial_predators {
+        let x := rng::next_bounded(rng_fn, WIDTH as u32) as i32;
+        let y := rng::next_bounded(rng_fn, HEIGHT as u32) as i32;
+        agents
+            .insert(
+            0u32,
+            types::make_agent(next_id, Species::Predator, x, y, cfg.pred_init_energy),
+        );
+        next_id += 1u32;
+    }
+    next_id
+}
+
+fn regrow_grass(grass: share List<GrassTile>) {
+    let n := grass.len();
+    loop i in 0u32..n {
+        let next := match grass[i] {
+            GrassTile::Grown => GrassTile::Grown,
+            GrassTile::Regrowing(rem) => if rem <= 1u32 { GrassTile::Grown } else {
+                GrassTile::Regrowing(rem - 1u32)
+            }
+        };
+        grass[i] = next;
+    }
+}
+
+fn choose_prey_target(x: i32, y: i32, grass: borrow List<GrassTile>, rng_fn: share fn() -> u32) -> (
+    i32,
+    i32,
+) {
+    let start_dir := rng::next_bounded(rng_fn, 4u32);
+    loop offset in 0u32..4u32 {
+        let pos := types::step_dir(x, y, (start_dir + offset) % 4u32);
+        let idx := try types::cell_index(pos.0, pos.1) else { continue; };
+        if types::is_grass_grown(grass[idx].borrow()) { return pos; }
+    }
+    types::step_dir(x, y, start_dir)
+}
+
+fn choose_predator_target(
+    x: i32,
+    y: i32,
+    agents: borrow List<Agent>,
+    rng_fn: share fn() -> u32,
+) -> (i32, i32, u32?) {
+    let here_opt := try find_agent_at(agents, x, y, Species::Prey) else { None };
+    if here_opt.is_some() { return (x, y, here_opt); }
+    let start_dir := rng::next_bounded(rng_fn, 4u32);
+    loop offset in 0u32..4u32 {
+        let pos := types::step_dir(x, y, (start_dir + offset) % 4u32);
+        let probe := try find_agent_at(agents, pos.0, pos.1, Species::Prey) else { None };
+        if probe.is_some() { return (pos.0, pos.1, probe); }
+    }
+    let fallback := types::step_dir(x, y, start_dir);
+    (fallback.0, fallback.1, None)
+}
+
+fn compact_dead(agents: share List<Agent>) {
+    var i := agents.len();
+    loop {
+        if i == 0u32 { break; }
+        i -= 1u32;
+        if !agents[i].alive { agents.remove(i); }
+    }
+}
+
+pub fn step_world(
+    cfg: borrow SimConfig,
+    agents: share List<Agent>,
+    grass: share List<GrassTile>,
+    next_id: share u32,
+    tick: u32,
+    rng_fn: share fn() -> u32,
+) -> TickStats {
+    regrow_grass(grass.share());
+    var births: u32 = 0u32;
+    var predations: u32 = 0u32;
+    var starvations: u32 = 0u32;
+
+    let initial_count := agents.len();
+    loop i in 0u32..initial_count {
+        if !agents[i].alive { continue; }
+        agents[i].age += 1u32;
+        agents[i].energy -= cfg.move_cost;
+
+        let prey_actor := types::is_prey(agents[i].species.borrow());
+        let cur_x := agents[i].x;
+        let cur_y := agents[i].y;
+
+        if prey_actor {
+            let target := choose_prey_target(cur_x, cur_y, grass.borrow(), rng_fn);
+            agents[i].x = target.0;
+            agents[i].y = target.1;
+            let idx := try types::cell_index(target.0, target.1) else { 0u32 };
+            if types::is_grass_grown(grass[idx].borrow()) {
+                grass[idx] = GrassTile::Regrowing(cfg.grass_regrow_ticks);
+                agents[i].energy += cfg.prey_gain_from_grass;
+            }
+        } else {
+            let target := choose_predator_target(cur_x, cur_y, agents.borrow(), rng_fn);
+            agents[i].x = target.0;
+            agents[i].y = target.1;
+            match target.2 {
+                Some(prey_idx) => {
+                    agents[prey_idx].alive = false;
+                    agents[i].energy += cfg.pred_gain_from_prey;
+                    predations += 1u32;
+                }
+                None => {}
+            }
+        }
+
+        if agents[i].energy <= 0 {
+            agents[i].alive = false;
+            starvations += 1u32;
+        } else {
+            let threshold := if prey_actor { cfg.prey_reproduce_threshold } else {
+                cfg.pred_reproduce_threshold
+            };
+            if agents[i].energy >= threshold {
+                let child_energy := agents[i].energy / 2;
+                agents[i].energy -= child_energy;
+                let kind := if prey_actor { Species::Prey } else { Species::Predator };
+                agents
+                    .push(types::make_agent(next_id, kind, agents[i].x, agents[i].y, child_energy));
+                next_id += 1u32;
+                births += 1u32;
+            }
+        }
+    }
+
+    compact_dead(agents.share());
+    TickStats {
+        tick: tick,
+        prey_count: count_species(agents.borrow(), true),
+        predator_count: count_species(agents.borrow(), false),
+        grass_ready: count_grass_ready(grass.borrow()),
+        births: births,
+        predations: predations,
+        starvations: starvations,
+    }
+}
+
+fn step_once(
+    cfg: borrow SimConfig,
+    agents: share List<Agent>,
+    grass: share List<GrassTile>,
+    seed: u32,
+) -> (TickStats, u32) {
+    var next_id := agents.len() + 1u32;
+    var rng_fn := rng::make_rng(seed);
+    let stats := step_world(cfg, agents, grass, next_id.share(), 1u32, rng_fn);
+    (stats, next_id)
+}
+
+test fn prey_grazes_grown_grass_and_gains_energy() {
+    let cfg := types::default_config();
+    var grass := uniform_grass(0u32);
+    var agents: List<Agent> = [types::make_agent(1u32, Species::Prey, 4, 4, 5)];
+    let res := step_once(cfg.borrow(), agents.share(), grass.share(), 42u32);
+    assert(res.0.prey_count == 1u32);
+    assert(agents[0].energy == 5 - cfg.move_cost + cfg.prey_gain_from_grass);
+    assert(res.0.grass_ready == CELLS - 1u32);
+}
+
+test fn predator_hunts_adjacent_prey_and_compacts_dead() {
+    let cfg := types::default_config();
+    var grass := uniform_grass(10u32);
+    var agents: List<Agent> = [
+        types::make_agent(1u32, Species::Predator, 5, 5, 10),
+        types::make_agent(2u32, Species::Prey, 6, 5, 10),
+    ];
+    let res := step_once(cfg.borrow(), agents.share(), grass.share(), 7u32);
+    assert(res.0.predations == 1u32);
+    assert(res.0.prey_count == 0u32);
+    assert(res.0.predator_count == 1u32);
+    assert(agents.len() == 1u32);
+}
+
+test fn agent_starves_and_is_removed() {
+    let cfg := types::default_config();
+    var grass := init_grass();
+    var agents: List<Agent> = [types::make_agent(1u32, Species::Predator, 2, 2, 1)];
+    let res := step_once(cfg.borrow(), agents.share(), grass.share(), 9u32);
+    assert(res.0.starvations == 1u32);
+    assert(agents.len() == 0u32);
+}
+
+test fn agent_reproduces_when_energy_reaches_threshold() {
+    let cfg := types::default_config();
+    var grass := init_grass();
+    var agents: List<Agent> = [
+        types::make_agent(1u32, Species::Prey, 3, 3, cfg.prey_reproduce_threshold + 1),
+    ];
+    let res := step_once(cfg.borrow(), agents.share(), grass.share(), 11u32);
+    assert(res.0.births == 1u32);
+    assert(agents.len() == 2u32);
+    assert(res.1 == 3u32);
+}
+
+test fn spawn_population_orders_predators_first_and_runs_multi_tick() {
+    let cfg := types::default_config();
+    var rng_fn := rng::make_rng(cfg.seed);
+    var grass := init_grass();
+    var agents: List<Agent> = [];
+    var next_id := spawn_population(cfg.borrow(), agents.share(), rng_fn);
+    assert(agents.len() == cfg.initial_prey + cfg.initial_predators);
+    assert(!types::is_prey(agents[0].species.borrow()));
+    assert(types::is_prey(agents[cfg.initial_predators].species.borrow()));
+    var last_grass := count_grass_ready(grass.borrow());
+    loop t in 1u32..=10u32 {
+        let s := step_world(
+            cfg.borrow(),
+            agents.share(),
+            grass.share(),
+            next_id.share(),
+            t,
+            rng_fn,
+        );
+        last_grass = s.grass_ready;
+        assert(s.prey_count + s.predator_count == agents.len());
+    }
+    assert(last_grass <= CELLS);
+}
+
+test fn find_agent_at_reports_found_none_and_out_of_bounds() {
+    let agents: List<Agent> = [types::make_agent(1u32, Species::Prey, 2, 3, 10)];
+    let hit := find_agent_at(agents.borrow(), 2, 3, Species::Prey);
+    let miss := find_agent_at(agents.borrow(), 2, 3, Species::Predator);
+    let oob := find_agent_at(agents.borrow(), -1, 3, Species::Prey);
+    assert(hit.is_ok());
+    assert(miss.is_ok());
+    assert(oob.is_err());
+    let hit_opt := try hit else { None };
+    let miss_opt := try miss else { Some(99u32) };
+    assert(hit_opt.is_some());
+    assert(miss_opt.is_none());
+}

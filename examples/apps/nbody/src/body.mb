@@ -1,0 +1,189 @@
+// Body records, simulation configuration, error types, and snapshot history.
+
+use alloc::Box;
+use alloc::List;
+use fp;
+use self::fp::Vec3;
+
+pub type BodyKind [Star, Planet, Moon, Asteroid]
+
+pub type Integrator [EulerSymplectic, VelocityVerlet]
+
+pub type SimError: Error {
+    pub body_id: u32,
+}
+
+pub type Body {
+    pub id: u32,
+    pub tag: char,
+    pub kind: BodyKind,
+    pub mass: i64,
+    pub pos: Vec3,
+    pub vel: Vec3,
+}
+
+pub type SimConfig {
+    pub g_const: i64,
+    pub dt: i64,
+    pub softening_sq: i64,
+    pub max_radius_sq: i64,
+    pub integrator: Integrator,
+}
+
+// Singly-linked heap chain of recorded energy snapshots.
+pub type SnapshotNode {
+    pub step: u32,
+    pub total_energy: i64,
+    pub active_count: u32,
+    pub next: Box<SnapshotNode>?,
+}
+
+pub fn kind_name(kind: borrow BodyKind) -> string {
+    match kind {
+        BodyKind::Star => "star",
+        BodyKind::Planet => "planet",
+        BodyKind::Moon => "moon",
+        BodyKind::Asteroid => "asteroid",
+    }
+}
+
+pub fn is_star(b: borrow Body) -> bool {
+    match b.kind {
+        BodyKind::Star => true,
+        _ => false,
+    }
+}
+
+pub fn tag_code(b: borrow Body) -> u32 {
+    b.tag as u32
+}
+
+// Looks up a body by non-zero id, returning Ok(None) when absent or Err on id 0.
+pub fn find_body(bodies: borrow List<Body>, id: u32) -> u32 ?! SimError {
+    if id == 0u32 {
+        return Err(SimError { code: 1u32, body_id: 0u32 });
+    }
+    var i: u32 = 0u32;
+    loop {
+        if i >= bodies.len() {
+            break;
+        }
+        if bodies[i].id == id {
+            return Ok(Some(i));
+        }
+        i += 1u32;
+    }
+    Ok(None)
+}
+
+// Inserts a body sorted by id; rejects invalid id, duplicate id, or non-positive mass.
+pub fn insert_body_sorted(bodies: share List<Body>, body: Body) -> u32 ! SimError {
+    if body.id == 0u32 || body.mass <= 0i64 {
+        return Err(SimError { code: 2u32, body_id: body.id });
+    }
+    var pos: u32 = 0u32;
+    loop {
+        if pos >= bodies.len() {
+            break;
+        }
+        if bodies[pos].id == body.id {
+            return Err(SimError { code: 3u32, body_id: body.id });
+        }
+        if bodies[pos].id > body.id {
+            break;
+        }
+        pos += 1u32;
+    }
+    bodies.insert(pos, body);
+    Ok(pos)
+}
+
+// Removes and returns the body with `id` if present.
+pub fn eject_body(bodies: share List<Body>, id: u32) -> Body ?! SimError {
+    let found := try find_body(bodies.borrow(), id) else e {
+        return Err(e);
+    };
+    match found {
+        Some(idx) => Ok(Some(bodies.remove(idx))),
+        None => Ok(None),
+    }
+}
+
+pub fn prepend_snapshot(
+    head: Box<SnapshotNode>?,
+    step: u32,
+    total_energy: i64,
+    active_count: u32,
+) -> Box<SnapshotNode>? {
+    Some(
+        Box(
+            SnapshotNode {
+                step: step,
+                total_energy: total_energy,
+                active_count: active_count,
+                next: head,
+            },
+        ),
+    )
+}
+
+pub fn count_snapshots(head: borrow Box<SnapshotNode>?) -> u32 {
+    match head {
+        Some(node) => 1u32 + count_snapshots(node.next.borrow()),
+        None => 0u32,
+    }
+}
+
+fn make_test_body(id: u32, tag: char, kind: BodyKind, mass: i64) -> Body {
+    Body {
+        id: id,
+        tag: tag,
+        kind: kind,
+        mass: mass,
+        pos: Vec3::zero(),
+        vel: Vec3::zero(),
+    }
+}
+
+test fn find_body_outcomes() {
+    var list: List<Body> = [];
+    list.push(make_test_body(10u32, 'S', BodyKind::Star, fp::FP_ONE));
+    let invalid := find_body(list.borrow(), 0u32);
+    assert(invalid.is_err());
+    let missing := try find_body(list.borrow(), 99u32) else { None };
+    assert(missing.is_none());
+    let present := try find_body(list.borrow(), 10u32) else { None };
+    assert(present.is_some());
+}
+
+test fn insert_sorted_and_eject() {
+    var list: List<Body> = [];
+    let p1 := try insert_body_sorted(
+        list.share(),
+        make_test_body(30u32, 'C', BodyKind::Planet, fp::FP_ONE),
+    ) else { 99u32 };
+    let p2 := try insert_body_sorted(
+        list.share(),
+        make_test_body(10u32, 'A', BodyKind::Star, fp::FP_ONE),
+    ) else { 99u32 };
+    let p3 := try insert_body_sorted(
+        list.share(),
+        make_test_body(20u32, 'B', BodyKind::Moon, fp::FP_ONE),
+    ) else { 99u32 };
+    assert(p1 == 0u32 && p2 == 0u32 && p3 == 1u32);
+    assert(list[0].id == 10u32 && list[1].id == 20u32 && list[2].id == 30u32);
+    let removed := try eject_body(list.share(), 20u32) else { None };
+    assert(removed.is_some());
+    assert(list.len() == 2u32 && list[1].id == 30u32);
+}
+
+test fn body_tag_and_snapshot_chain() {
+    let b := make_test_body(1u32, '*', BodyKind::Star, fp::FP_ONE);
+    assert(tag_code(b.borrow()) == 42u32);
+    assert(is_star(b.borrow()));
+    let label := kind_name(b.kind.borrow());
+    assert(label.starts_with("star"));
+    let c1 := prepend_snapshot(None, 0u32, -fp::FP_ONE, 3u32);
+    let c2 := prepend_snapshot(c1, 100u32, -fp::FP_ONE, 3u32);
+    assert(count_snapshots(c2.borrow()) == 2u32);
+}

@@ -1,0 +1,115 @@
+use alloc::Box;
+use alloc::List;
+use lines;
+use model::DiffOp;
+use model::OpKind;
+
+// 2D suffix LCS table stored in row-major order: cells[i * cols + j] holds
+// the LCS length of old_lines[i..] and new_lines[j..].
+pub type DpTable {
+    pub rows: u32,
+    pub cols: u32,
+    pub cells: List<u32>,
+}
+
+pub fn build_dp_table(
+    old_lines: borrow List<string>,
+    new_lines: borrow List<string>,
+    eq: borrow fn(borrow string, borrow string) -> bool,
+) -> Box<DpTable> {
+    let m := old_lines.len();
+    let n := new_lines.len();
+    let rows := m + 1u32;
+    let cols := n + 1u32;
+    let total := rows * cols;
+    var cells: List<u32> = [];
+    loop k in 0u32..total {
+        let _ := k;
+        cells.push(0u32);
+    }
+
+    var i := m;
+    loop {
+        if i == 0u32 { break; }
+        i -= 1u32;
+        var j := n;
+        loop {
+            if j == 0u32 { break; }
+            j -= 1u32;
+            let cur := i * cols + j;
+            if eq(old_lines[i].borrow(), new_lines[j].borrow()) {
+                cells[cur] = cells[(i + 1u32) * cols + (j + 1u32)] + 1u32;
+            } else {
+                let down := cells[(i + 1u32) * cols + j];
+                let right := cells[i * cols + (j + 1u32)];
+                cells[cur] = if down >= right { down } else { right };
+            }
+        }
+    }
+
+    Box(DpTable { rows: rows, cols: cols, cells: cells })
+}
+
+pub fn lcs_length(old_lines: borrow List<string>, new_lines: borrow List<string>) -> u32 {
+    let table := build_dp_table(old_lines, new_lines, lines::str_eq);
+    table.cells[0u32]
+}
+
+pub fn lcs_diff_with(
+    old_lines: borrow List<string>,
+    new_lines: borrow List<string>,
+    eq: borrow fn(borrow string, borrow string) -> bool,
+) -> List<DiffOp> {
+    let table := build_dp_table(old_lines, new_lines, eq);
+    let m := old_lines.len();
+    let n := new_lines.len();
+    let cols := table.cols;
+    var ops: List<DiffOp> = [];
+    var i := 0u32;
+    var j := 0u32;
+
+    loop {
+        if i >= m && j >= n { break; }
+        if i < m && j < n && eq(old_lines[i].borrow(), new_lines[j].borrow()) {
+            ops.push(DiffOp { kind: OpKind::Keep, old_index: Some(i), new_index: Some(j) });
+            i += 1u32;
+            j += 1u32;
+        } else if j >= n || (i < m && table.cells[(i + 1u32) * cols + j] >= table.cells[i * cols + (j + 1u32)]) {
+            ops.push(DiffOp { kind: OpKind::Delete, old_index: Some(i), new_index: None });
+            i += 1u32;
+        } else {
+            ops.push(DiffOp { kind: OpKind::Insert, old_index: None, new_index: Some(j) });
+            j += 1u32;
+        }
+    }
+    ops
+}
+
+pub fn lcs_diff(old_lines: borrow List<string>, new_lines: borrow List<string>) -> List<DiffOp> {
+    lcs_diff_with(old_lines, new_lines, lines::str_eq)
+}
+
+test fn lcs_length_classic_sequence() {
+    let a_txt := "A\nB\nC\nB\nD\nA\nB";
+    let b_txt := "B\nD\nC\nA\nB\nA";
+    let a := lines::split_lines(a_txt.borrow());
+    let b := lines::split_lines(b_txt.borrow());
+    // LCS of ABCBDAB and BDCABA has length 4 (e.g. BDAB / BCBA).
+    assert(lcs_length(a.borrow(), b.borrow()) == 4u32);
+}
+
+test fn lcs_diff_empty_and_identical() {
+    let empty_txt := "";
+    let one_txt := "only\n";
+    let empty := lines::split_lines(empty_txt.borrow());
+    let one := lines::split_lines(one_txt.borrow());
+    let ins := lcs_diff(empty.borrow(), one.borrow());
+    let del := lcs_diff(one.borrow(), empty.borrow());
+    let same := lcs_diff(one.borrow(), one.borrow());
+    assert(ins.len() == 1u32);
+    assert(model::is_insert(ins[0u32].kind.borrow()));
+    assert(del.len() == 1u32);
+    assert(model::is_delete(del[0u32].kind.borrow()));
+    assert(same.len() == 1u32);
+    assert(model::is_keep(same[0u32].kind.borrow()));
+}

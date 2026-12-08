@@ -1,0 +1,204 @@
+use alloc::Box;
+use types;
+
+use types::{
+    Account,
+    AccountKind,
+    Ledger,
+    LedgerErrKind,
+    LedgerError,
+    kind_label,
+    make_err,
+};
+
+use ledger;
+
+use ledger::{
+    account_debit_credit,
+    find_account_index,
+    normal_balance_from_totals,
+};
+
+pub type TrialBalance {
+    pub total_debits: i64,
+    pub total_credits: i64,
+    pub assets: i64,
+    pub liabilities: i64,
+    pub equity: i64,
+    pub revenue: i64,
+    pub expense: i64,
+}
+
+// Queries an account's normal balance.
+// Returns `Ok(None)` when the account exists but has no postings yet.
+pub fn account_balance(ledger: borrow Ledger, code: u32) -> i64 ?! LedgerError {
+    let idx_opt := find_account_index(ledger.accounts.borrow(), code);
+    let idx := try idx_opt else {
+        return Err(make_err(LedgerErrKind::UnknownAccount, code, 0i64));
+    };
+    let (debits, credits, count) := account_debit_credit(
+        ledger.postings.borrow(),
+        ledger.accounts[idx].id,
+    );
+    if count == 0u32 {
+        return Ok(None);
+    }
+    let bal := normal_balance_from_totals(ledger.accounts[idx].kind.borrow(), debits, credits);
+    Ok(Some(bal))
+}
+
+// Sums normal balances for every account satisfying `pred`.
+pub fn sum_accounts_where(
+    ledger: borrow Ledger,
+    pred: borrow fn(u32, borrow AccountKind, bool) -> bool,
+) -> i64 {
+    var total := 0i64;
+    loop acc in ledger.accounts {
+        if pred(acc.code, acc.kind.borrow(), acc.active) {
+            let (debits, credits, _) := account_debit_credit(ledger.postings.borrow(), acc.id);
+            total += normal_balance_from_totals(acc.kind.borrow(), debits, credits);
+        }
+    }
+    total
+}
+
+// Computes the full trial balance in a heap-allocated `Box<TrialBalance>`.
+pub fn compute_trial_balance(ledger: borrow Ledger) -> Box<TrialBalance> {
+    var total_debits := 0i64;
+    var total_credits := 0i64;
+    var assets := 0i64;
+    var liabilities := 0i64;
+    var equity := 0i64;
+    var revenue := 0i64;
+    var expense := 0i64;
+
+    loop acc in ledger.accounts {
+        let (debits, credits, _) := account_debit_credit(ledger.postings.borrow(), acc.id);
+        total_debits += debits;
+        total_credits += credits;
+        let bal := normal_balance_from_totals(acc.kind.borrow(), debits, credits);
+        match acc.kind {
+            AccountKind::Asset => { assets += bal; }
+            AccountKind::Liability => { liabilities += bal; }
+            AccountKind::Equity => { equity += bal; }
+            AccountKind::Revenue => { revenue += bal; }
+            AccountKind::Expense => { expense += bal; }
+        }
+    }
+
+    Box(
+        TrialBalance {
+            total_debits: total_debits,
+            total_credits: total_credits,
+            assets: assets,
+            liabilities: liabilities,
+            equity: equity,
+            revenue: revenue,
+            expense: expense,
+        },
+    )
+}
+
+pub fn is_balanced(tb: borrow TrialBalance) -> bool {
+    let sides_match := tb.total_debits == tb.total_credits;
+    let eq_match := tb.assets + tb.expense == tb.liabilities + tb.equity + tb.revenue;
+    sides_match && eq_match
+}
+
+pub fn format_cents(cents: i64) -> string {
+    var abs_val := cents;
+    var sign := "";
+    if cents < 0i64 {
+        sign = "-";
+        abs_val = -cents;
+    }
+    let whole := abs_val / 100i64;
+    let frac := abs_val % 100i64;
+    "{sign}${whole}.{frac:02}"
+}
+
+pub fn format_trial_balance(
+    title: string,
+    ledger: borrow Ledger,
+    tb: borrow TrialBalance,
+) -> string {
+    var out := "=== {title} ===\n";
+    loop acc in ledger.accounts {
+        let (debits, credits, _) := account_debit_credit(ledger.postings.borrow(), acc.id);
+        let bal := normal_balance_from_totals(acc.kind.borrow(), debits, credits);
+        let kind_name := kind_label(acc.kind.borrow());
+        let bal_str := format_cents(bal);
+        let code := acc.code;
+        let name := acc.name.borrow();
+        out.push_str("  {code} {name} [{kind_name}]: {bal_str}\n");
+    }
+    let dr_str := format_cents(tb.total_debits);
+    let cr_str := format_cents(tb.total_credits);
+    let eq_ok := is_balanced(tb);
+    out.push_str("  Totals: DR {dr_str} / CR {cr_str} (balanced={eq_ok})\n");
+    out
+}
+
+test fn account_balance_three_outcomes() {
+    var book := ledger::new_ledger();
+    let _ := ledger::open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := ledger::open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+
+    let empty_bal := account_balance(book.borrow(), 1000u32);
+    assert(match empty_bal { Ok(None) => true, _ => false });
+
+    let _ := ledger::post_adjustment(book.share(), 1000u32, 3000u32, 4200i64, "Seed");
+    let filled_bal := account_balance(book.borrow(), 1000u32);
+    assert(match filled_bal { Ok(Some(v)) => v == 4200i64, _ => false });
+
+    let missing_bal := account_balance(book.borrow(), 9999u32);
+    assert(missing_bal.is_err());
+}
+
+test fn trial_balance_box_and_closure_query() {
+    var book := ledger::new_ledger();
+    let _ := ledger::open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := ledger::open_account(book.share(), 2000u32, "AP", AccountKind::Liability);
+    let _ := ledger::open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let _ := ledger::open_account(book.share(), 4000u32, "Revenue", AccountKind::Revenue);
+    let _ := ledger::open_account(book.share(), 5000u32, "Rent", AccountKind::Expense);
+
+    let _ := ledger::post_adjustment(book.share(), 1000u32, 3000u32, 10000i64, "Capital");
+    let _ := ledger::post_adjustment(book.share(), 1000u32, 4000u32, 4000i64, "Income");
+    let _ := ledger::post_adjustment(book.share(), 5000u32, 2000u32, 1500i64, "Rent due");
+
+    let tb := compute_trial_balance(book.borrow());
+    assert(is_balanced(tb.borrow()));
+    assert(tb.assets == 14000i64);
+    assert(tb.liabilities == 1500i64);
+    assert(tb.equity == 10000i64);
+
+    let nominal_net := sum_accounts_where(
+        book.borrow(),
+        fn(_code: u32, kind: borrow AccountKind, _active: bool) -> bool {
+            match kind {
+                AccountKind::Revenue | AccountKind::Expense => true,
+                _ => false,
+            }
+        },
+    );
+    assert(nominal_net == 5500i64);
+}
+
+test fn format_cents_and_report_output() {
+    assert(match format_cents(0i64) { "$0.00" => true, _ => false });
+    assert(match format_cents(5i64) { "$0.05" => true, _ => false });
+    assert(match format_cents(15050i64) { "$150.50" => true, _ => false });
+    assert(match format_cents(-1205i64) { "-$12.05" => true, _ => false });
+
+    var book := ledger::new_ledger();
+    let _ := ledger::open_account(book.share(), 1000u32, "Cash", AccountKind::Asset);
+    let _ := ledger::open_account(book.share(), 3000u32, "Equity", AccountKind::Equity);
+    let _ := ledger::post_adjustment(book.share(), 1000u32, 3000u32, 1000i64, "Open");
+    let tb := compute_trial_balance(book.borrow());
+    let text := format_trial_balance("Test", book.borrow(), tb.borrow());
+    let f1 := text.find("1000 Cash [Asset]: $10.00");
+    assert(f1.is_some());
+    let f2 := text.find("balanced=true");
+    assert(f2.is_some());
+}

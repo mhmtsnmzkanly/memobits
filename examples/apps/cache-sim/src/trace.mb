@@ -1,0 +1,62 @@
+use cache;
+
+// Deterministic address traces; each returns the resulting hit percent.
+
+// Sequential scan of `words` 4-byte words, repeated `passes` times.
+pub fn sequential(c: share cache::Cache, words: u32, passes: u32) -> u32 {
+    loop p in 0..passes {
+        loop w in 0..words {
+            cache::access(c.share(), w * 4u32);
+        }
+    }
+    cache::hit_percent(c.borrow())
+}
+
+// Fixed-stride walk over `count` accesses, wrapping at `span` bytes.
+pub fn strided(c: share cache::Cache, stride: u32, span: u32, count: u32) -> u32 {
+    var addr := 0u32;
+    loop i in 0..count {
+        cache::access(c.share(), addr);
+        addr = (addr + stride) % span;
+    }
+    cache::hit_percent(c.borrow())
+}
+
+// Pseudo-random addresses from a 32-bit LCG (Numerical Recipes constants).
+pub fn random(c: share cache::Cache, seed: u32, span: u32, count: u32) -> u32 {
+    var state := seed;
+    loop i in 0..count {
+        state = state.wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        cache::access(c.share(), (state >> 8) % span);
+    }
+    cache::hit_percent(c.borrow())
+}
+
+test fn sequential_first_pass() {
+    // 64 words = 16 lines: one miss then three hits per line.
+    var c := cache::new_cache(16u32, 1u32);
+    assert(sequential(c.share(), 64u32, 1u32) == 75u32);
+    assert(c.misses == 16u32);
+}
+
+test fn sequential_fits_second_pass_all_hit() {
+    var c := cache::new_cache(16u32, 1u32);
+    sequential(c.share(), 64u32, 2u32);
+    assert(c.misses == 16u32);
+    assert(c.hits == 112u32);
+}
+
+test fn stride_equals_cache_size_thrashes() {
+    // Stride 64 over 4 sets of 16 bytes keeps hitting set 0.
+    var c := cache::new_cache(4u32, 1u32);
+    assert(strided(c.share(), 64u32, 256u32, 40u32) == 0u32);
+}
+
+test fn random_trace_is_deterministic() {
+    var a := cache::new_cache(8u32, 2u32);
+    var b := cache::new_cache(8u32, 2u32);
+    let ra := random(a.share(), 12345u32, 1024u32, 200u32);
+    let rb := random(b.share(), 12345u32, 1024u32, 200u32);
+    assert(ra == rb);
+    assert(a.hits + a.misses == 200u32);
+}

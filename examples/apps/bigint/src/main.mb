@@ -1,0 +1,38 @@
+use bigint;
+use calc;
+
+extern fn write_str(text: string);
+
+fn show(expr: string) {
+    let res := calc::eval_line(expr.borrow());
+    write_str(expr);
+    write_str(" = ");
+    match res {
+        Ok(opt) => match opt {
+            Some(val) => {
+                let s := bigint::to_string(val.borrow());
+                write_str(s);
+            }
+            None => write_str("(empty)"),
+        }
+        Err(err) => {
+            let code := err.code;
+            let pos := err.pos;
+            let msg := "error(code={code}, pos={pos})";
+            write_str(msg);
+        }
+    }
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    show("50!");
+    show("100!");
+    show("fib(1000)");
+    show("2^256 - 1");
+    show("gcd(fact(12), fib(24))");
+    show("(12345678901234567890 * 98765432109876543210) + 5!");
+    show("100 / (5 - 5)");
+    show("# comment only");
+    Ok(0)
+}

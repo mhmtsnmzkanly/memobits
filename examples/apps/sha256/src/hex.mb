@@ -1,0 +1,36 @@
+use sha;
+
+pub type HexBuf = array<u8, 64>;
+
+// Lowercase hex digit as an ASCII code.
+pub fn hex_digit(n: u32) -> u32 {
+    if n < 10 { 48u32 + n } else { 87u32 + n }
+}
+
+// Renders a digest as 64 lowercase hex characters.
+pub fn to_hex(d: borrow sha::Digest, out: share HexBuf) {
+    loop i in 0u32..8 {
+        loop s in 0u32..8 {
+            let nibble := (d[i] >> ((7 - s) * 4)) & 15_u32;
+            out[i * 8 + s] = hex_digit(nibble) as u8;
+        }
+    }
+}
+
+// True when `out` holds exactly the ASCII bytes of `expected`.
+pub fn hex_eq(out: borrow HexBuf, expected: borrow string) -> bool {
+    if expected.len() != 64 {
+        return false;
+    }
+    var same := true;
+    loop i in 0u32..64 {
+        let want := match expected.byte_at(i) {
+            Some(b) => b,
+            None => 0u8,
+        };
+        if out[i] != want {
+            same = false;
+        }
+    }
+    same
+}

@@ -1,0 +1,155 @@
+// Demonstration and verification of partial-pivoting LU decomposition.
+
+use alloc::List;
+use matrix;
+use self::matrix::{Matrix, abs_f64, from_values, identity};
+use lu;
+
+use self::lu::{
+    LuStatus,
+    classify,
+    decompose,
+    det,
+    determinant,
+    extract_l,
+    extract_u,
+    inverse,
+    invert,
+    perm_matrix,
+    solve_vec,
+};
+
+use format;
+use self::format::{format_matrix, format_vec};
+
+extern fn write_str(text: string);
+
+const TOL: f64 = 1e-12;
+
+const SAMPLE_A: array<f64, 9> = [
+    0.0,
+    2.0,
+    1.0,
+    1.0,
+    -2.0,
+    -3.0,
+    -1.0,
+    1.0,
+    2.0,
+];
+
+const SAMPLE_SINGULAR: array<f64, 9> = [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+];
+
+fn list_from_9(arr: array<f64, 9>) -> List<f64> {
+    var xs: List<f64> = [];
+    loop v in arr {
+        xs.push(v);
+    }
+    xs
+}
+
+fn make_hilbert(n: u32) -> Matrix {
+    var vals: List<f64> = [];
+    loop i in 0u32..n {
+        loop j in 0u32..n {
+            vals.push(1.0 / ((i + j + 1) as f64));
+        }
+    }
+    Matrix { rows: n, cols: n, data: vals }
+}
+
+fn max_vec_diff(a: borrow List<f64>, b: borrow List<f64>) -> f64 {
+    var best := 0.0;
+    loop i in 0u32..a.len() {
+        let d := abs_f64(a[i] - b[i]);
+        if d > best {
+            best = d;
+        }
+    }
+    best
+}
+
+fn main() -> i32 ! Error {
+    let a := try from_values(3, 3, list_from_9(SAMPLE_A)) else err {
+        return Err(Error { code: err.code });
+    };
+    write_str(format_matrix("A", a.borrow()));
+
+    let factor_opt := try decompose(a.borrow(), TOL) else err {
+        return Err(Error { code: err.code });
+    };
+    let factor := try factor_opt else {
+        return Err(Error { code: 10 });
+    };
+
+    let l := extract_l(factor.borrow());
+    let u := extract_u(factor.borrow());
+    let p := perm_matrix(factor.borrow());
+    let pa := try p.mul(a.borrow()) else err { return Err(Error { code: err.code }); };
+    let lu_prod := try l.mul(u.borrow()) else err { return Err(Error { code: err.code }); };
+    let lu_err := try pa.max_abs_diff(lu_prod.borrow()) else err {
+        return Err(Error { code: err.code });
+    };
+    let d := determinant(factor.borrow());
+
+    write_str(format_matrix("L", l.borrow()));
+    write_str(format_matrix("U", u.borrow()));
+    let swaps := factor.swap_count;
+    write_str("det(A) = {d:.4}, swaps = {swaps}, ||PA - LU||_max = {lu_err:.2}\n");
+
+    let inv := try inverse(factor.borrow()) else err { return Err(Error { code: err.code }); };
+    write_str(format_matrix("A^-1", inv.borrow()));
+    let prod := try a.mul(inv.borrow()) else err { return Err(Error { code: err.code }); };
+    let id3 := identity(3);
+    let inv_err := try prod.max_abs_diff(id3.borrow()) else err {
+        return Err(Error { code: err.code });
+    };
+    write_str("||A * A^-1 - I||_max = {inv_err:.2}\n");
+
+    var b: List<f64> = [4.0, -6.0, 7.0];
+    let x := try solve_vec(factor.borrow(), b.borrow()) else err {
+        return Err(Error { code: err.code });
+    };
+    let ax := try a.mul_vec(x.borrow()) else err { return Err(Error { code: err.code }); };
+    let res := max_vec_diff(ax.borrow(), b.borrow());
+    write_str(format_vec("x (Ax=b)", x.borrow()));
+    write_str("||Ax - b||_max = {res:.2}\n");
+
+    let h4 := make_hilbert(4);
+    let h_det := try det(h4.borrow(), TOL) else err { return Err(Error { code: err.code }); };
+    let h_inv_opt := try invert(h4.borrow(), TOL) else err {
+        return Err(Error { code: err.code });
+    };
+    let h_inv := try h_inv_opt else { return Err(Error { code: 11 }); };
+    let h_prod := try h4.mul(h_inv.borrow()) else err { return Err(Error { code: err.code }); };
+    let id4 := identity(4);
+    let h_err := try h_prod.max_abs_diff(id4.borrow()) else err {
+        return Err(Error { code: err.code });
+    };
+    write_str("Hilbert(4): det = {h_det:.10}, ||H * H^-1 - I||_max = {h_err:.2}\n");
+
+    let sing := try from_values(3, 3, list_from_9(SAMPLE_SINGULAR)) else err {
+        return Err(Error { code: err.code });
+    };
+    let status := classify(sing.borrow(), TOL);
+    let sing_tag := match status {
+        LuStatus::Regular => "regular",
+        LuStatus::Singular => "singular",
+        LuStatus::NotSquare => "not-square",
+        LuStatus::Empty => "empty",
+    };
+    let sing_det := try det(sing.borrow(), TOL) else err { return Err(Error { code: err.code }); };
+    write_str("Singular 3x3: status = {sing_tag}, det = {sing_det:.4}\n");
+
+    Ok(0)
+}

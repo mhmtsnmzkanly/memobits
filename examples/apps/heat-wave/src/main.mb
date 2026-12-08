@@ -1,0 +1,244 @@
+// Entry point running deterministic 1D/2D heat diffusion and wave propagation scenarios.
+use alloc::Box;
+use model;
+
+use model::{
+    Boundary,
+    Equation,
+    HeatSource,
+    HistoryNode,
+    SimParams,
+    SolverError,
+    check_stability,
+    history_len,
+    push_history,
+};
+
+use render;
+use render::{format_1d_profile, format_2d_grid, format_sample};
+use solver1d;
+use solver1d::{init_heat_1d, init_wave_1d, sample_1d, step_heat_1d, step_wave_1d};
+use solver2d;
+
+use solver2d::{
+    init_heat_2d,
+    init_wave_2d,
+    insert_source,
+    probe_2d,
+    remove_source,
+    sample_2d,
+    step_heat_2d,
+    step_wave_2d,
+};
+
+extern fn write_str(text: string);
+
+fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
+    write_str("== 1D Heat Diffusion (Neumann insulated rod, N=21, r=0.40) ==\n");
+    let cfg := Box(
+        SimParams {
+            width: 21u32,
+            height: 1u32,
+            dx: 1.0,
+            dt: 0.4,
+            coeff: 1.0,
+            eq: Equation::Heat,
+            bc: Boundary::Neumann,
+        },
+    );
+    let r_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let r := match r_opt {
+        Some(v) => v,
+        None => 0.0,
+    };
+    let spike := fn(i: u32) -> f64 {
+        if i >= 9u32 && i <= 11u32 { 10.0 } else { 0.0 }
+    };
+    var field := try init_heat_1d(cfg.width, spike) else err { return Err(err); };
+    var hist := history;
+    let s0 := sample_1d(field.borrow());
+    write_str(format_1d_profile("t= 0", field.curr.borrow(), false, 10.0));
+    write_str(format_sample("  ", s0.borrow()));
+    hist = Some(push_history(hist, s0.borrow()));
+
+    loop t in 1u32..25u32 {
+        step_heat_1d(field.share(), r, cfg.bc.borrow());
+        if t == 6u32 || t == 24u32 {
+            let s := sample_1d(field.borrow());
+            let label := if t == 6u32 { "t= 6" } else { "t=24" };
+            write_str(format_1d_profile(label, field.curr.borrow(), false, 10.0));
+            write_str(format_sample("  ", s.borrow()));
+            hist = Some(push_history(hist, s.borrow()));
+        }
+    }
+    Ok(hist)
+}
+
+fn run_1d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
+    write_str("\n== 1D Wave Propagation (Dirichlet fixed ends, N=17, C=1.00) ==\n");
+    let cfg := Box(
+        SimParams {
+            width: 17u32,
+            height: 1u32,
+            dx: 1.0,
+            dt: 1.0,
+            coeff: 1.0,
+            eq: Equation::Wave,
+            bc: Boundary::Dirichlet(0.0),
+        },
+    );
+    let c_sq_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let c_sq := match c_sq_opt {
+        Some(v) => v,
+        None => 0.0,
+    };
+    let pulse := fn(i: u32) -> f64 {
+        if i == 8u32 {
+            1.0
+        } else if i == 7u32 || i == 9u32 {
+            0.5
+        } else {
+            0.0
+        }
+    };
+    let zero_vel := fn(_i: u32) -> f64 { 0.0 };
+    var wave := try init_wave_1d(
+        cfg.width,
+        pulse,
+        zero_vel,
+        cfg.dt,
+        c_sq,
+        cfg.bc.borrow(),
+    ) else err { return Err(err); };
+    var hist := history;
+    let s1 := sample_1d(wave.borrow());
+    write_str(format_1d_profile("t= 1", wave.curr.borrow(), true, 1.0));
+    write_str(format_sample("  ", s1.borrow()));
+    hist = Some(push_history(hist, s1.borrow()));
+
+    // Step through half-period inversion (step 16) and full return (step 32).
+    loop t in 2u32..33u32 {
+        step_wave_1d(wave.share(), c_sq, cfg.bc.borrow());
+        if t == 8u32 || t == 16u32 || t == 32u32 {
+            let s := sample_1d(wave.borrow());
+            let label := if t == 8u32 {
+                "t= 8"
+            } else if t == 16u32 {
+                "t=16"
+            } else {
+                "t=32"
+            };
+            write_str(format_1d_profile(label, wave.curr.borrow(), true, 1.0));
+            write_str(format_sample("  ", s.borrow()));
+            hist = Some(push_history(hist, s.borrow()));
+        }
+    }
+    Ok(hist)
+}
+
+fn run_2d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
+    write_str("\n== 2D Heat Plate (Neumann 13x7, r=0.20, dynamic HeatSources) ==\n");
+    let cfg := Box(
+        SimParams {
+            width: 13u32,
+            height: 7u32,
+            dx: 1.0,
+            dt: 0.2,
+            coeff: 1.0,
+            eq: Equation::Heat,
+            bc: Boundary::Neumann,
+        },
+    );
+    let r_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let r := match r_opt {
+        Some(v) => v,
+        None => 0.0,
+    };
+    let cold := fn(_x: u32, _y: u32) -> f64 { 0.0 };
+    var plate := try init_heat_2d(cfg.width, cfg.height, cold) else err { return Err(err); };
+    let _ := insert_source(plate.share(), 0u32, HeatSource { x: 6u32, y: 3u32, power: 40.0 });
+    let _ := insert_source(plate.share(), 1u32, HeatSource { x: 2u32, y: 1u32, power: 20.0 });
+
+    var hist := history;
+    loop t in 1u32..17u32 {
+        if t == 9u32 {
+            // Remove the secondary corner heater mid-run.
+            let _ := remove_source(plate.share(), 1u32);
+        }
+        step_heat_2d(plate.share(), r, r, cfg.dt, cfg.bc.borrow());
+    }
+    let s := sample_2d(plate.borrow());
+    write_str(
+        format_2d_grid(
+            "2D Heat t=16 (center heater active, corner removed at t=9):",
+            plate.curr.borrow(),
+            cfg.width,
+            cfg.height,
+            false,
+            16.0,
+        ),
+    );
+    write_str(format_sample("  ", s.borrow()));
+    hist = Some(push_history(hist, s.borrow()));
+
+    let center_probe := try probe_2d(plate.borrow(), 6u32, 3u32) else err { return Err(err); };
+    let center_v := match center_probe {
+        Some(v) => v,
+        None => 0.0,
+    };
+    write_str("  probe(6,3)={center_v:.3}\n");
+    Ok(hist)
+}
+
+fn run_2d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
+    write_str("\n== 2D Wave Membrane (Dirichlet 13x7, C^2=0.40) ==\n");
+    let cfg := Box(
+        SimParams {
+            width: 13u32,
+            height: 7u32,
+            dx: 1.0,
+            dt: 0.6324555320336759,
+            coeff: 1.0,
+            eq: Equation::Wave,
+            bc: Boundary::Dirichlet(0.0),
+        },
+    );
+    let c_sq_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let c_sq := match c_sq_opt {
+        Some(v) => v,
+        None => 0.0,
+    };
+    let drop := fn(x: u32, y: u32) -> f64 {
+        if x == 6u32 && y == 3u32 { 1.0 } else { 0.0 }
+    };
+    let zero_vel := fn(_x: u32, _y: u32) -> f64 { 0.0 };
+    var membrane := try init_wave_2d(
+        cfg.width,
+        cfg.height,
+        drop,
+        zero_vel,
+        cfg.dt,
+        c_sq,
+        cfg.bc.borrow(),
+    ) else err { return Err(err); };
+    loop _ in 2u32..7u32 {
+        step_wave_2d(membrane.share(), c_sq, cfg.bc.borrow());
+    }
+    let s := sample_2d(membrane.borrow());
+    write_str(
+        format_2d_grid("2D Wave t=6:", membrane.curr.borrow(), cfg.width, cfg.height, true, 0.5),
+    );
+    write_str(format_sample("  ", s.borrow()));
+    Ok(Some(push_history(history, s.borrow())))
+}
+
+fn main() -> i32 ! SolverError {
+    var history: Box<HistoryNode>? = None;
+    history = try run_1d_heat(history) else err { return Err(err); };
+    history = try run_1d_wave(history) else err { return Err(err); };
+    history = try run_2d_heat(history) else err { return Err(err); };
+    history = try run_2d_wave(history) else err { return Err(err); };
+    let count := history_len(history.borrow());
+    write_str("\nsummary: snapshots={count}\n");
+    Ok(0)
+}

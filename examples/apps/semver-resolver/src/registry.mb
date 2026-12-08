@@ -1,0 +1,319 @@
+// Package registry storing packages, SemVer releases, and parsed dependency specs.
+
+use alloc::List;
+use semver;
+use self::semver::{Ordering, SemVerErrKind, SemVerError};
+use range;
+use self::range::Comparator;
+
+pub type DepSpec {
+    pub target: u32,
+    pub req_text: string,
+    pub comp_start: u32,
+    pub comp_count: u32,
+}
+
+pub type Release {
+    pub pkg: u32,
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: string,
+    pub yanked: bool,
+    pub dep_start: u32,
+    pub dep_count: u32,
+}
+
+pub type Registry {
+    pub pkg_names: List<string>,
+    pub releases: List<Release>,
+    pub deps: List<DepSpec>,
+    pub comps: List<Comparator>,
+} extend {
+    pub fn pkg_count(borrow self) -> u32 {
+        self.pkg_names.len()
+    }
+
+    pub fn release_count(borrow self) -> u32 {
+        self.releases.len()
+    }
+
+    pub fn find_pkg(borrow self, name: borrow string) -> u32? {
+        loop i in 0u32..self.pkg_names.len() {
+            if semver::str_eq(self.pkg_names[i].borrow(), name) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn intern_pkg(share self, name: borrow string) -> u32 {
+        loop i in 0u32..self.pkg_names.len() {
+            if semver::str_eq(self.pkg_names[i].borrow(), name) {
+                return i;
+            }
+        }
+        let id := self.pkg_names.len();
+        self.pkg_names.push(semver::clone_string(name));
+        id
+    }
+
+    pub fn add_release(
+        share self,
+        pkg_name: borrow string,
+        ver_text: borrow string,
+        yanked: bool,
+    ) -> u32 ! SemVerError {
+        let ver := try semver::parse_version(ver_text) else err {
+            return Err(err);
+        };
+        var pkg_id := self.pkg_names.len();
+        var found := false;
+        loop i in 0u32..self.pkg_names.len() {
+            if semver::str_eq(self.pkg_names[i].borrow(), pkg_name) {
+                pkg_id = i;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            self.pkg_names.push(semver::clone_string(pkg_name));
+        }
+        let rel_id := self.releases.len();
+        self
+            .releases
+            .push(
+            Release {
+                pkg: pkg_id,
+                major: ver.major,
+                minor: ver.minor,
+                patch: ver.patch,
+                pre: semver::clone_string(ver.pre.borrow()),
+                yanked: yanked,
+                dep_start: self.deps.len(),
+                dep_count: 0u32,
+            },
+        );
+        Ok(rel_id)
+    }
+
+    pub fn add_dep(
+        share self,
+        rel_id: u32,
+        dep_name: borrow string,
+        range_expr: borrow string,
+    ) -> u32 ! SemVerError {
+        var parsed := try range::parse_range(range_expr) else err {
+            return Err(err);
+        };
+        let comp_start := self.comps.len();
+        let comp_count := parsed.len();
+        loop {
+            if parsed.len() == 0u32 {
+                break;
+            }
+            self.comps.push(parsed.remove(0u32));
+        }
+        var target := self.pkg_names.len();
+        var found := false;
+        loop i in 0u32..self.pkg_names.len() {
+            if semver::str_eq(self.pkg_names[i].borrow(), dep_name) {
+                target = i;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            self.pkg_names.push(semver::clone_string(dep_name));
+        }
+        let insert_pos := self.releases[rel_id].dep_start + self.releases[rel_id].dep_count;
+        self
+            .deps
+            .insert(
+            insert_pos,
+            DepSpec {
+                target: target,
+                req_text: semver::clone_string(range_expr),
+                comp_start: comp_start,
+                comp_count: comp_count,
+            },
+        );
+        self.releases[rel_id].dep_count += 1u32;
+        loop r in 0u32..self.releases.len() {
+            if r != rel_id && self.releases[r].dep_start >= insert_pos {
+                self.releases[r].dep_start += 1u32;
+            }
+        }
+        Ok(insert_pos)
+    }
+
+    // Returns release IDs for `pkg_id` sorted descending by SemVer precedence.
+    pub fn sorted_candidates(
+        borrow self,
+        pkg_id: u32,
+        allow_yanked: bool,
+        pred: borrow fn(u32, u32, u32, borrow string) -> bool,
+    ) -> List<u32> {
+        var out: List<u32> = [];
+        loop rel_id in 0u32..self.releases.len() {
+            if self.releases[rel_id].pkg != pkg_id {
+                continue;
+            }
+            if !allow_yanked && self.releases[rel_id].yanked {
+                continue;
+            }
+            let keep := pred(
+                self.releases[rel_id].major,
+                self.releases[rel_id].minor,
+                self.releases[rel_id].patch,
+                self.releases[rel_id].pre.borrow(),
+            );
+            if !keep {
+                continue;
+            }
+            var ins := out.len();
+            loop pos in 0u32..out.len() {
+                let existing := out[pos];
+                let ord := semver::cmp_parts(
+                    self.releases[rel_id].major,
+                    self.releases[rel_id].minor,
+                    self.releases[rel_id].patch,
+                    self.releases[rel_id].pre.borrow(),
+                    self.releases[existing].major,
+                    self.releases[existing].minor,
+                    self.releases[existing].patch,
+                    self.releases[existing].pre.borrow(),
+                );
+                let is_higher := match ord {
+                    Ordering::Greater => true,
+                    _ => false,
+                };
+                if is_higher {
+                    ins = pos;
+                    break;
+                }
+            }
+            out.insert(ins, rel_id);
+        }
+        out
+    }
+
+    pub fn dep_matches_release(borrow self, dep_idx: u32, rel_id: u32) -> bool {
+        range::matches_slice(
+            self.comps.borrow(),
+            self.deps[dep_idx].comp_start,
+            self.deps[dep_idx].comp_count,
+            self.releases[rel_id].major,
+            self.releases[rel_id].minor,
+            self.releases[rel_id].patch,
+            self.releases[rel_id].pre.borrow(),
+        )
+    }
+
+    pub fn format_release(borrow self, rel_id: u32) -> string {
+        let p := self.releases[rel_id].pkg;
+        let maj := self.releases[rel_id].major;
+        let min := self.releases[rel_id].minor;
+        let pat := self.releases[rel_id].patch;
+        let at := "@";
+        let base := "{maj}.{min}.{pat}";
+        let name_at := self.pkg_names[p].concat(at.borrow());
+        let with_ver := name_at.concat(base.borrow());
+        if self.releases[rel_id].pre.len() == 0u32 {
+            with_ver
+        } else {
+            let dash := "-";
+            let with_dash := with_ver.concat(dash.borrow());
+            let full := with_dash.concat(self.releases[rel_id].pre.borrow());
+            full
+        }
+    }
+}
+
+pub fn new_registry() -> Registry {
+    Registry {
+        pkg_names: [],
+        releases: [],
+        deps: [],
+        comps: [],
+    }
+}
+
+test fn candidates_sorted_descending_and_skip_yanked() {
+    var reg := new_registry();
+    let pkg := "core";
+    let v1 := "1.0.0";
+    let v2 := "1.5.0";
+    let v3 := "2.0.0";
+    let v4 := "1.2.0-alpha.1";
+    let _ := try reg.add_release(pkg.borrow(), v1.borrow(), false) else {
+        assert(false);
+        return;
+    };
+    let _ := try reg.add_release(pkg.borrow(), v2.borrow(), false) else {
+        assert(false);
+        return;
+    };
+    let _ := try reg.add_release(pkg.borrow(), v3.borrow(), true) else {
+        assert(false);
+        return;
+    };
+    let _ := try reg.add_release(pkg.borrow(), v4.borrow(), false) else {
+        assert(false);
+        return;
+    };
+    let pid := try reg.find_pkg(pkg.borrow()) else {
+        assert(false);
+        return;
+    };
+    let cands := reg.sorted_candidates(pid, false, fn(_maj, _min, _pat, _pre) => true);
+    let ok := cands
+        .len() == 3u32
+        && reg
+        .releases[cands[0u32]]
+        .minor == 5u32
+        && reg
+        .releases[cands[1u32]]
+        .minor == 2u32
+        && reg
+        .releases[cands[2u32]]
+        .minor == 0u32;
+    assert(ok);
+}
+
+test fn add_dep_out_of_order_keeps_dep_slices_valid() {
+    var reg := new_registry();
+    let a := "a";
+    let b := "b";
+    let c := "c";
+    let v1 := "1.0.0";
+    let rng := "^1.0.0";
+    let r0 := try reg.add_release(a.borrow(), v1.borrow(), false) else {
+        assert(false);
+        return;
+    };
+    let r1 := try reg.add_release(b.borrow(), v1.borrow(), false) else {
+        assert(false);
+        return;
+    };
+    let _ := try reg.add_dep(r1, c.borrow(), rng.borrow()) else {
+        assert(false);
+        return;
+    };
+    let _ := try reg.add_dep(r0, b.borrow(), rng.borrow()) else {
+        assert(false);
+        return;
+    };
+    let ok := reg
+        .releases[r0]
+        .dep_count == 1u32
+        && reg
+        .releases[r1]
+        .dep_count == 1u32
+        && reg
+        .releases[r0]
+        .dep_start != reg
+        .releases[r1]
+        .dep_start;
+    assert(ok);
+}

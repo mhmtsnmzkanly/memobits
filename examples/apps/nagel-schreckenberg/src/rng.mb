@@ -1,0 +1,39 @@
+// Deterministic linear congruential generator (Numerical Recipes constants).
+pub type Rng { pub state: u32 }
+
+pub extend Rng {
+    pub fn seeded(seed: u32) -> Self {
+        Rng { state: seed }
+    }
+
+    // Next pseudo-random percentage in 0..100.
+    pub fn percent(share self) -> u32 {
+        self.state = self.state.wrapping_mul(1664525_u32).wrapping_add(1013904223_u32);
+        (self.state >> 16) % 100_u32
+    }
+}
+
+test fn lcg_first_value() {
+    var r := Rng::seeded(0u32);
+    // state = 1013904223; (1013904223 >> 16) % 100 = 15470 % 100 = 70
+    assert(r.percent() == 70_u32);
+    assert(r.state == 1013904223_u32);
+}
+
+test fn lcg_in_range() {
+    var r := Rng::seeded(7u32);
+    var ok := true;
+    loop i in 0u32..200 {
+        if r.percent() >= 100_u32 {
+            ok = false;
+        }
+    }
+    assert(ok);
+}
+
+test fn lcg_reproducible() {
+    var a := Rng::seeded(99u32);
+    var b := Rng::seeded(99u32);
+    assert(a.percent() == b.percent());
+    assert(a.percent() == b.percent());
+}

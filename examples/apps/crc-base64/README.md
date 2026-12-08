@@ -1,0 +1,40 @@
+# crc-base64
+
+Zero-allocation CRC-32 + Base64 + hex helpers (`[build] alloc = false`).
+
+Features exercised: 256-entry `const` u32 table, `const` Base64 alphabet, numeric
+suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a derived error,
+`is_err`, `[val; N]` buffers. The CRC check value `0xCBF43926` and the RFC 4648 vectors are asserted.
+
+Run from the repository root.
+
+```sh
+cargo run -p memobits-cli -- run --project examples/apps/crc-base64/project.toml
+cargo run -p memobits-cli -- build --project examples/apps/crc-base64/project.toml
+cargo run -p memobits-cli -- run examples/apps/crc-base64/target/memobits/app.wasm
+```
+
+## Tests
+
+`test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
+
+```sh
+cargo run -p memobits-cli -- test --project examples/apps/crc-base64/project.toml
+```
+
+The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
+
+```text
+test result: ok. 10 passed; 0 failed; 0 filtered out
+```
+
+## Expected output
+
+Source and standalone Wasm runs print exactly the following on stdout, with empty stderr (this is checked by `crates/memobits-cli/tests/examples_documented.rs`).
+
+```text
+check: crc32=0xcbf43926 base64=MTIzNDU2Nzg5
+hello: crc32=0x7159f5f6 base64=SGVsbG8sIE1lbW9iaXRzIQ==
+fox: crc32=0xb74574de base64=VGhlIHF1aWNrIGJyb3duIGZveA==
+Result: Ok(i32(0))
+```

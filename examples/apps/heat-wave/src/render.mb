@@ -1,0 +1,107 @@
+// ASCII formatting helpers for 1D profiles, 2D heatmaps/wavefields, and probe summaries.
+use alloc::List;
+use model;
+use model::{HEAT_RAMP, ProbeSample, WAVE_RAMP, fabs};
+
+pub fn map_heat_char(val: f64, max_v: f64) -> char {
+    if max_v <= 0.0 || val <= 0.0 {
+        return HEAT_RAMP[0u32];
+    }
+    var ratio := val / max_v;
+    if ratio > 1.0 {
+        ratio = 1.0;
+    }
+    var idx := (ratio * 7.0 + 0.5) as u32;
+    if idx > 7u32 {
+        idx = 7u32;
+    }
+    HEAT_RAMP[idx]
+}
+
+pub fn map_wave_char(val: f64, amp: f64) -> char {
+    if amp <= 0.0 || fabs(val) < amp * 0.06 {
+        return WAVE_RAMP[4u32];
+    }
+    var norm := val / amp;
+    if norm < -1.0 { norm = -1.0; }
+    if norm > 1.0 { norm = 1.0; }
+    var idx := ((norm + 1.0) * 4.0 + 0.5) as u32;
+    if idx > 8u32 {
+        idx = 8u32;
+    }
+    WAVE_RAMP[idx]
+}
+
+pub fn format_sample(tag: string, s: borrow ProbeSample) -> string {
+    let step := s.step;
+    let min_v := s.min_val;
+    let max_v := s.max_val;
+    let energy := s.energy;
+    let center := s.center;
+    "{tag} step={step:>2} min={min_v:.3} max={max_v:.3} center={center:.3} sum={energy:.3}\n"
+}
+
+pub fn format_1d_profile(
+    label: string,
+    values: borrow List<f64>,
+    is_wave: bool,
+    scale: f64,
+) -> string {
+    var line := "{label} [";
+    loop i in 0u32..values.len() {
+        let ch := if is_wave {
+            map_wave_char(values[i], scale)
+        } else {
+            map_heat_char(values[i], scale)
+        };
+        line.push_str("{ch}");
+    }
+    line.push_str("]\n");
+    line
+}
+
+pub fn format_2d_grid(
+    label: string,
+    values: borrow List<f64>,
+    width: u32,
+    height: u32,
+    is_wave: bool,
+    scale: f64,
+) -> string {
+    var out := "{label}\n";
+    var border := "+";
+    loop _ in 0u32..width {
+        border.push_str("-");
+    }
+    border.push_str("+\n");
+    out.push_str(border.borrow());
+    loop y in 0u32..height {
+        out.push_str("|");
+        loop x in 0u32..width {
+            let v := values[y * width + x];
+            let ch := if is_wave {
+                map_wave_char(v, scale)
+            } else {
+                map_heat_char(v, scale)
+            };
+            out.push_str("{ch}");
+        }
+        out.push_str("|\n");
+    }
+    out.push_str(border.borrow());
+    out
+}
+
+test fn ramp_char_codes_are_ascii() {
+    let cold := map_heat_char(0.0, 100.0);
+    let hot := map_heat_char(100.0, 100.0);
+    let zero_wave := map_wave_char(0.0, 1.0);
+    assert((cold as u32) == 32u32 && (hot as u32) == 35u32 && (zero_wave as u32) == 46u32);
+}
+
+test fn format_1d_profile_renders_heat_and_wave() {
+    var vals: List<f64> = [0.0, 5.0, 10.0];
+    let heat_str := format_1d_profile("h", vals.borrow(), false, 10.0);
+    let found := heat_str.find("#");
+    assert(heat_str.starts_with("h [") && found.is_some());
+}

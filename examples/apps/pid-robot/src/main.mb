@@ -1,0 +1,135 @@
+// Entry point: compares clean vs noisy PID line-following and plots lateral error.
+
+use alloc::List;
+use math;
+use sim;
+use types;
+use self::math::abs_f64;
+use self::sim::{build_chicane_track, count_samples, run_simulation, track_length};
+use self::types::{PidGains, RunSummary, TelemetrySample, TrackSegment};
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn write_char(ch: char) {
+    write_scalar(ch as u32);
+}
+
+fn print_summary(label: string, summary: borrow RunSummary, samples: borrow List<TelemetrySample>) {
+    let steps := summary.steps;
+    let rms := summary.rms_error;
+    let max_e := summary.max_abs_error;
+    let lost := summary.lost_count;
+    let final_s := summary.final_s;
+    let within_3mm := count_samples(
+        samples,
+        fn(t: borrow TelemetrySample) -> bool => abs_f64(t.ey) <= 3.0,
+    );
+    let total_samples := samples.len();
+    write_str(
+        "{label}: steps={steps} final_s={final_s:.1}mm rms={rms:.2}mm max={max_e:.2}mm lost={lost} within_3mm={within_3mm}/{total_samples}\n",
+    );
+}
+
+// Renders a 21-column lateral-error trace across sampled track checkpoints.
+fn plot_trace(samples: borrow List<TelemetrySample>) {
+    write_str("Trace (-20mm .. 0mm .. +20mm):\n");
+    var idx: u32 = 0u32;
+    loop {
+        if idx >= samples.len() { break; }
+        let s_mm := samples[idx].s;
+        let ey := samples[idx].ey;
+        write_str("  s={s_mm:>6.0}mm |");
+        loop col in 0i32..21 {
+            let bin_mm := ((col - 10) as f64) * 2.0;
+            let ch := if abs_f64(ey - bin_mm) <= 1.0 {
+                '*'
+            } else if col == 10 {
+                '|'
+            } else {
+                '.'
+            };
+            write_char(ch);
+        }
+        write_str("| ey={ey:>6.2}mm\n");
+        idx += 5u32;
+    }
+}
+
+fn noisy_profile(step: u32) -> f64 {
+    if step >= 200u32 && step < 400u32 { 0.075 } else { 0.045 }
+}
+
+fn run_case(
+    label: string,
+    track: borrow List<TrackSegment>,
+    gains: borrow PidGains,
+    noise_fn: fn(u32) -> f64,
+    spike_prob: f64,
+    window: u32,
+    seed: u32,
+    samples: share List<TelemetrySample>,
+) -> () ! Error {
+    let summary := try run_simulation(
+        track,
+        gains,
+        noise_fn,
+        spike_prob,
+        window,
+        seed,
+        6.0,
+        samples,
+    ) else err {
+        return Err(Error { code: err.code });
+    };
+    print_summary(label, summary.borrow(), samples.borrow());
+    Ok(())
+}
+
+fn main() -> i32 ! Error {
+    let track := build_chicane_track();
+    let len_mm := track_length(track.borrow());
+    write_str("PID line-follower simulation (track={len_mm:.0}mm, 5 IR sensors, dt=10ms)\n");
+
+    let pid_gains := PidGains { kp: 18.0, ki: 12.0, kd: 2.2, i_max: 15.0, d_alpha: 0.30 };
+    let p_gains := PidGains { kp: 18.0, ki: 0.0, kd: 0.0, i_max: 0.0, d_alpha: 1.0 };
+
+    var s_clean: List<TelemetrySample> = [];
+    let _ := try run_case(
+        "clean_pid",
+        track.borrow(),
+        pid_gains.borrow(),
+        fn(_step: u32) -> f64 => 0.0,
+        0.0,
+        1u32,
+        101u32,
+        s_clean.share(),
+    ) else err { return Err(err); };
+
+    var s_p: List<TelemetrySample> = [];
+    let _ := try run_case(
+        "noisy_p_raw",
+        track.borrow(),
+        p_gains.borrow(),
+        fn(step: u32) -> f64 => noisy_profile(step),
+        0.02,
+        1u32,
+        2026u32,
+        s_p.share(),
+    ) else err { return Err(err); };
+
+    var s_noisy: List<TelemetrySample> = [];
+    let _ := try run_case(
+        "noisy_pid_med5",
+        track.borrow(),
+        pid_gains.borrow(),
+        fn(step: u32) -> f64 => noisy_profile(step),
+        0.02,
+        5u32,
+        2026u32,
+        s_noisy.share(),
+    ) else err { return Err(err); };
+    plot_trace(s_noisy.borrow());
+
+    Ok(0)
+}

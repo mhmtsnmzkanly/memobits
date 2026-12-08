@@ -1,0 +1,16 @@
+[package]
+name = "args"
+version = "0.1.0"
+entry = "main::main"
+
+[build]
+alloc = true
+
+[host]
+profile = "cli"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_str"
+params = ["string"]
+result = "unit"

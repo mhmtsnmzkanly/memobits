@@ -1,0 +1,262 @@
+use tables;
+
+pub type CronError: Error { pub position: u32 }
+
+// A parsed schedule: one bit mask per field (bit n set = value n allowed).
+pub type Schedule {
+    pub minutes: u64,
+    pub hours: u64,
+    pub days: u64,
+    pub months: u64,
+    pub weekdays: u64,
+    pub days_any: bool,
+    pub weekdays_any: bool,
+}
+
+fn fail(code: u32, position: u32) -> u32 ! CronError {
+    Err(CronError { code: code, position: position })
+}
+
+fn find(spec: borrow string, from: u32, to: u32, target: u8) -> u32 {
+    var i := from;
+    loop {
+        if i >= to { break; }
+        match spec.byte_at(i) {
+            Some(b) => {
+                if b == target { break; }
+            }
+            None => { break; }
+        }
+        i += 1;
+    }
+    i
+}
+
+fn byte(spec: borrow string, i: u32) -> u8 {
+    match spec.byte_at(i) {
+        Some(b) => b,
+        None => 0u8,
+    }
+}
+
+// Looks up a three-letter name (case-insensitive) in a packed name table.
+fn name_index(spec: borrow string, from: u32, names: borrow string, count: u32) -> u32? {
+    var found: u32? = None;
+    loop k in 0u32..count {
+        var same := true;
+        loop j in 0u32..3 {
+            let want := byte(names, k * 3 + j);
+            if (byte(spec, from + j) & 0xDF_u8) != want { same = false; }
+        }
+        if same { found = Some(k); }
+    }
+    found
+}
+
+// Parses one value in spec[from..to]: digits, or a month/day name when `idx` allows it.
+fn atom(spec: borrow string, from: u32, to: u32, idx: u32) -> u32 ! CronError {
+    if from >= to { return fail(2, from); }
+    if idx == 3 && to - from == 3 {
+        let months := tables::MONTH_NAMES;
+        match name_index(spec, from, months.borrow(), 12) {
+            Some(k) => { return Ok(k + 1); }
+            None => {}
+        }
+    }
+    if idx == 4 && to - from == 3 {
+        let days := tables::DOW_NAMES;
+        match name_index(spec, from, days.borrow(), 7) {
+            Some(k) => { return Ok(k); }
+            None => {}
+        }
+    }
+    var n: u32 = 0;
+    loop i in from..to {
+        let c := byte(spec, i) as u32;
+        if c < 48u32 || c > 57u32 { return fail(2, i); }
+        n = n * 10 + (c - 48u32);
+        if n > 9999 { return fail(3, i); }
+    }
+    Ok(n)
+}
+
+fn set_range(lo: u32, hi: u32, step: u32) -> u64 {
+    var mask: u64 = 0;
+    var v := lo;
+    loop {
+        if v > hi { break; }
+        mask = mask | (1u64 << v);
+        v += step;
+    }
+    mask
+}
+
+// One list item: `*`, `a`, `a-b`, optionally followed by `/step`.
+fn parse_item(spec: borrow string, from: u32, to: u32, idx: u32) -> u64 ! CronError {
+    let lo := tables::FIELD_LO[idx];
+    let hi := tables::FIELD_HI[idx];
+    let slash := find(spec, from, to, 47u8);
+    var step: u32 = 1;
+    if slash < to {
+        step = try atom(spec, slash + 1, to, 0) else error { return Err(error); };
+        if step == 0 { return Err(CronError { code: 4, position: slash + 1 }); }
+    }
+    var a: u32 = lo;
+    var b: u32 = hi;
+    if !(slash - from == 1 && byte(spec, from) == 42u8) {
+        let dash := find(spec, from, slash, 45u8);
+        a = try atom(spec, from, dash, idx) else error { return Err(error); };
+        if dash < slash {
+            b = try atom(spec, dash + 1, slash, idx) else error { return Err(error); };
+        } else if slash < to {
+            b = hi;
+        } else {
+            b = a;
+        }
+    }
+    if a < lo || b > hi { return Err(CronError { code: 3, position: from }); }
+    if a > b { return Err(CronError { code: 4, position: from }); }
+    Ok(set_range(a, b, step))
+}
+
+fn parse_field(spec: borrow string, from: u32, to: u32, idx: u32) -> u64 ! CronError {
+    var mask: u64 = 0;
+    var start := from;
+    loop {
+        let comma := find(spec, start, to, 44u8);
+        let part := try parse_item(spec, start, comma, idx) else error { return Err(error); };
+        mask = mask | part;
+        if comma >= to { break; }
+        start = comma + 1;
+    }
+    // Day of week 7 is an alias for Sunday.
+    if idx == 4 && (mask & 128u64) != 0 { mask = (mask & 127u64) | 1u64; }
+    Ok(mask)
+}
+
+// Parses a five-field cron expression (minute hour day-of-month month day-of-week).
+pub fn parse(spec: borrow string) -> Schedule ! CronError {
+    let n := spec.len();
+    var masks: array<u64, 5> = [0u64; 5];
+    var any: array<bool, 5> = [false; 5];
+    var field: u32 = 0;
+    var i: u32 = 0;
+    loop {
+        loop {
+            if i >= n || byte(spec, i) != 32u8 { break; }
+            i += 1;
+        }
+        if i >= n { break; }
+        if field >= 5 { return Err(CronError { code: 1, position: i }); }
+        let end := find(spec, i, n, 32u8);
+        masks[field] = try parse_field(spec, i, end, field) else error { return Err(error); };
+        any[field] = end - i == 1 && byte(spec, i) == 42u8;
+        field += 1;
+        i = end;
+    }
+    if field != 5 { return Err(CronError { code: 1, position: n }); }
+    Ok(
+        Schedule {
+            minutes: masks[0],
+            hours: masks[1],
+            days: masks[2],
+            months: masks[3],
+            weekdays: masks[4],
+            days_any: any[2],
+            weekdays_any: any[4],
+        },
+    )
+}
+
+fn bits(mask: u64) -> u32 {
+    var n: u32 = 0;
+    loop i in 0u32..64 {
+        if ((mask >> i) & 1u64) != 0 { n += 1; }
+    }
+    n
+}
+
+fn spec_bits(spec: string, which: u32) -> u32 {
+    let s := try parse(spec.borrow()) else { return 9999u32; };
+    if which == 0 {
+        bits(s.minutes)
+    } else if which == 1 {
+        bits(s.hours)
+    } else if which == 2 {
+        bits(s.days)
+    } else if which == 3 {
+        bits(s.months)
+    } else {
+        bits(s.weekdays)
+    }
+}
+
+fn code_of(spec: string) -> u32 {
+    match parse(spec.borrow()) {
+        Ok(_) => 0u32,
+        Err(e) => e.code as u32,
+    }
+}
+
+test fn star_fields() {
+    assert(spec_bits("* * * * *", 0) == 60);
+    assert(spec_bits("* * * * *", 1) == 24);
+    assert(spec_bits("* * * * *", 2) == 31);
+    assert(spec_bits("* * * * *", 3) == 12);
+    assert(spec_bits("* * * * *", 4) == 7);
+}
+
+test fn steps_ranges_lists() {
+    assert(spec_bits("*/15 * * * *", 0) == 4);
+    assert(spec_bits("0 9-17 * * *", 1) == 9);
+    assert(spec_bits("5,10,10,20 * * * *", 0) == 3);
+    assert(spec_bits("10-30/5 * * * *", 0) == 5);
+    assert(spec_bits("0 0 1,15 * *", 2) == 2);
+}
+
+test fn names_and_sunday_alias() {
+    assert(spec_bits("0 0 * jan,Mar,DEC *", 3) == 3);
+    assert(spec_bits("0 0 * * mon-fri", 4) == 5);
+    assert(spec_bits("0 0 * * 0,7", 4) == 1);
+    assert(spec_bits("0 0 * * 7", 4) == 1);
+}
+
+test fn extra_whitespace_is_ok() {
+    assert(spec_bits("  0   12 *  * 1  ", 1) == 1);
+}
+
+test fn rejects_bad_expressions() {
+    assert(code_of("* * * *") == 1);
+    assert(code_of("* * * * * *") == 1);
+    assert(code_of("a * * * *") == 2);
+    assert(code_of("60 * * * *") == 3);
+    assert(code_of("* 24 * * *") == 3);
+    assert(code_of("* * 0 * *") == 3);
+    assert(code_of("*/0 * * * *") == 4);
+    assert(code_of("30-10 * * * *") == 4);
+    assert(code_of("* * * foo *") == 2);
+}
+
+test fn wildcard_flag_distinguishes_step() {
+    let star := "0 0 * * mon";
+    let step := "0 0 */2 * mon";
+    let s1 := try parse(star.borrow()) else {
+        assert(false);
+        return;
+    };
+    let s2 := try parse(step.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(s1.days_any);
+    assert(!s2.days_any);
+}
+
+test fn parse_outcome_predicates() {
+    let good := "0 12 * * 1-5";
+    let bad := "0 12 * *";
+    let r_ok := parse(good.borrow());
+    let r_err := parse(bad.borrow());
+    assert(r_ok.is_ok());
+    assert(r_err.is_err());
+}

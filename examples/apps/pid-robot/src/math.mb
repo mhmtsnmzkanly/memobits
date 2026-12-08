@@ -1,0 +1,112 @@
+// Deterministic PRNG and core floating-point math helpers.
+
+pub const PI: f64 = 3.141592653589793;
+pub const TWO_PI: f64 = 6.283185307179586;
+
+pub type Prng {
+    pub state: u32,
+} extend {
+    pub fn next_u32(share self) -> u32 {
+        var x := self.state;
+        x = x ^ (x << 13u32);
+        x = x ^ (x >> 17u32);
+        x = x ^ (x << 5u32);
+        self.state = x;
+        x
+    }
+
+    pub fn next_f64(share self) -> f64 {
+        (self.next_u32() as f64) / 4294967296.0
+    }
+
+    // Approximate zero-mean unit-variance bell noise via Irwin-Hall (sum of 12 uniforms - 6).
+    pub fn next_gaussian(share self) -> f64 {
+        var sum := 0.0;
+        loop _ in 0u32..12 {
+            sum += self.next_f64();
+        }
+        sum - 6.0
+    }
+}
+
+pub fn make_prng(seed: u32) -> Prng {
+    let safe := if seed == 0u32 { 0x9E37_79B9_u32 } else { seed };
+    Prng { state: safe }
+}
+
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    var g := if x > 1.0 { x * 0.5 } else { 1.0 };
+    loop _ in 0u32..16 {
+        g = 0.5 * (g + x / g);
+    }
+    g
+}
+
+fn wrap_pi(x: f64) -> f64 {
+    var a := x;
+    loop {
+        if a <= PI { break; }
+        a -= TWO_PI;
+    }
+    loop {
+        if a >= -PI { break; }
+        a += TWO_PI;
+    }
+    a
+}
+
+// 13th-order Taylor approximation on [-pi/2, pi/2] after symmetry reduction.
+pub fn sin_f64(x: f64) -> f64 {
+    let half_pi := 1.5707963267948966;
+    var r := wrap_pi(x);
+    if r > half_pi {
+        r = PI - r;
+    } else if r < -half_pi {
+        r = -PI - r;
+    }
+    let r2 := r * r;
+    let t1 := r;
+    let t3 := -t1 * r2 / 6.0;
+    let t5 := -t3 * r2 / 20.0;
+    let t7 := -t5 * r2 / 42.0;
+    let t9 := -t7 * r2 / 72.0;
+    let t11 := -t9 * r2 / 110.0;
+    let t13 := -t11 * r2 / 156.0;
+    let t15 := -t13 * r2 / 210.0;
+    t1 + t3 + t5 + t7 + t9 + t11 + t13 + t15
+}
+
+pub fn cos_f64(x: f64) -> f64 {
+    sin_f64(x + 1.5707963267948966)
+}
+
+test fn prng_is_deterministic() {
+    var a := make_prng(42u32);
+    var b := make_prng(42u32);
+    loop _ in 0u32..8 {
+        assert(a.next_u32() == b.next_u32());
+    }
+}
+
+test fn sqrt_matches_root_two() {
+    assert(abs_f64(sqrt_f64(2.0) - 1.414213562373095) < 1.0e-12);
+}
+
+test fn sin_matches_reference() {
+    assert(abs_f64(sin_f64(0.5) - 0.479425538604203) < 1.0e-12);
+}
+
+test fn cos_matches_reference() {
+    assert(abs_f64(cos_f64(0.5) - 0.8775825618903728) < 1.0e-12);
+}

@@ -1,0 +1,538 @@
+// Generic O(1) LRU cache combining separate-chaining buckets and an
+// arena-indexed doubly-linked list.
+
+use alloc::List;
+use buckets;
+use hash;
+
+pub type EvictReason [Inserted, Replaced, CapacityEvicted]
+
+pub type LruEntry<K, V> {
+    pub key: K,
+    pub value: V,
+    pub prev: u32,
+    pub next: u32,
+}
+
+pub type LruStats {
+    pub len: u32,
+    pub capacity: u32,
+    pub hits: u64,
+    pub misses: u64,
+    pub evictions: u64,
+    pub bucket_count: u32,
+    pub max_chain: u32,
+}
+
+pub type LruCache<K, V>
+    where K: hash::HashKey {
+    buckets: List<u32>,
+    nexts: List<u32>,
+    hashes: List<u64>,
+    alive: List<bool>,
+    free_slots: List<u32>,
+    entries: List<LruEntry<K, V>>,
+    head: u32,
+    tail: u32,
+    capacity: u32,
+    count: u32,
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+    eq_fn: fn(borrow K, borrow K) -> bool,
+} extend {
+    pub fn size(borrow self) -> u32 {
+        self.count
+    }
+
+    pub fn cap(borrow self) -> u32 {
+        self.capacity
+    }
+
+    pub fn peek_copy(borrow self, key: borrow K) -> V? {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.entries[cur].key.borrow(), key) {
+                    return Some(self.entries[cur].value);
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        None
+    }
+
+    pub fn get_copy(share self, key: borrow K) -> V? {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        var found := buckets::NONE_SLOT;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.entries[cur].key.borrow(), key) {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        if found == buckets::NONE_SLOT {
+            self.misses += 1u64;
+            return None;
+        }
+        self.hits += 1u64;
+        if found != self.head {
+            let p := self.entries[found].prev;
+            let n := self.entries[found].next;
+            if p != buckets::NONE_SLOT {
+                self.entries[p].next = n;
+            } else {
+                self.head = n;
+            }
+            if n != buckets::NONE_SLOT {
+                self.entries[n].prev = p;
+            } else {
+                self.tail = p;
+            }
+            let old_head := self.head;
+            self.entries[found].prev = buckets::NONE_SLOT;
+            self.entries[found].next = old_head;
+            if old_head != buckets::NONE_SLOT {
+                self.entries[old_head].prev = found;
+            }
+            self.head = found;
+            if self.tail == buckets::NONE_SLOT {
+                self.tail = found;
+            }
+        }
+        Some(self.entries[found].value)
+    }
+
+    pub fn put(share self, key: K, value: V) -> EvictReason {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        var found := buckets::NONE_SLOT;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.entries[cur].key.borrow(), key.borrow()) {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        if found != buckets::NONE_SLOT {
+            self.entries[found].value = value;
+            if found != self.head {
+                let p := self.entries[found].prev;
+                let n := self.entries[found].next;
+                if p != buckets::NONE_SLOT {
+                    self.entries[p].next = n;
+                } else {
+                    self.head = n;
+                }
+                if n != buckets::NONE_SLOT {
+                    self.entries[n].prev = p;
+                } else {
+                    self.tail = p;
+                }
+                let old_head := self.head;
+                self.entries[found].prev = buckets::NONE_SLOT;
+                self.entries[found].next = old_head;
+                if old_head != buckets::NONE_SLOT {
+                    self.entries[old_head].prev = found;
+                }
+                self.head = found;
+                if self.tail == buckets::NONE_SLOT {
+                    self.tail = found;
+                }
+            }
+            return EvictReason::Replaced;
+        }
+        var reason := EvictReason::Inserted;
+        if self.count == self.capacity {
+            let victim := self.tail;
+            let vp := self.entries[victim].prev;
+            if vp != buckets::NONE_SLOT {
+                self.entries[vp].next = buckets::NONE_SLOT;
+            } else {
+                self.head = buckets::NONE_SLOT;
+            }
+            self.tail = vp;
+            self.entries[victim].prev = buckets::NONE_SLOT;
+            self.entries[victim].next = buckets::NONE_SLOT;
+            let vh := self.hashes[victim];
+            let v_idx := buckets::bucket_index(vh, self.buckets.len());
+            let b_prev := buckets::find_chain_prev(
+                self.buckets.borrow(),
+                self.nexts.borrow(),
+                victim,
+                vh,
+            );
+            let b_after := self.nexts[victim];
+            if b_prev == buckets::NONE_SLOT {
+                self.buckets[v_idx] = b_after;
+            } else if b_prev != buckets::NOT_FOUND {
+                self.nexts[b_prev] = b_after;
+            }
+            self.nexts[victim] = buckets::NONE_SLOT;
+            self.alive[victim] = false;
+            self.free_slots.push(victim);
+            self.count -= 1u32;
+            self.evictions += 1u64;
+            reason = EvictReason::CapacityEvicted;
+        }
+        let target_idx := buckets::bucket_index(h, self.buckets.len());
+        let old_head := self.head;
+        let recycled := self.free_slots.pop();
+        var new_slot := buckets::NONE_SLOT;
+        match recycled {
+            Some(slot) => {
+                new_slot = slot;
+                self
+                    .entries[slot] = LruEntry<K, V> {
+                    key: key,
+                    value: value,
+                    prev: buckets::NONE_SLOT,
+                    next: old_head,
+                };
+                self.hashes[slot] = h;
+                self.alive[slot] = true;
+                self.nexts[slot] = self.buckets[target_idx];
+                self.buckets[target_idx] = slot;
+            }
+            None => {
+                new_slot = self.entries.len();
+                self
+                    .entries
+                    .push(
+                    LruEntry<K, V> {
+                        key: key,
+                        value: value,
+                        prev: buckets::NONE_SLOT,
+                        next: old_head,
+                    },
+                );
+                self.nexts.push(self.buckets[target_idx]);
+                self.hashes.push(h);
+                self.alive.push(true);
+                self.buckets[target_idx] = new_slot;
+            }
+        }
+        if old_head != buckets::NONE_SLOT {
+            self.entries[old_head].prev = new_slot;
+        }
+        self.head = new_slot;
+        if self.tail == buckets::NONE_SLOT {
+            self.tail = new_slot;
+        }
+        self.count += 1u32;
+        reason
+    }
+
+    pub fn remove_copy(share self, key: borrow K) -> V? {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        var found := buckets::NONE_SLOT;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.entries[cur].key.borrow(), key) {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        if found == buckets::NONE_SLOT {
+            return None;
+        }
+        let p := self.entries[found].prev;
+        let n := self.entries[found].next;
+        if p != buckets::NONE_SLOT {
+            self.entries[p].next = n;
+        } else {
+            self.head = n;
+        }
+        if n != buckets::NONE_SLOT {
+            self.entries[n].prev = p;
+        } else {
+            self.tail = p;
+        }
+        self.entries[found].prev = buckets::NONE_SLOT;
+        self.entries[found].next = buckets::NONE_SLOT;
+        let b_prev := buckets::find_chain_prev(
+            self.buckets.borrow(),
+            self.nexts.borrow(),
+            found,
+            h,
+        );
+        let b_after := self.nexts[found];
+        if b_prev == buckets::NONE_SLOT {
+            self.buckets[idx] = b_after;
+        } else if b_prev != buckets::NOT_FOUND {
+            self.nexts[b_prev] = b_after;
+        }
+        self.nexts[found] = buckets::NONE_SLOT;
+        self.alive[found] = false;
+        self.free_slots.push(found);
+        self.count -= 1u32;
+        Some(self.entries[found].value)
+    }
+
+    pub fn mru_map<R>(borrow self, project: borrow fn(borrow K, V) -> R) -> List<R> {
+        var out: List<R> = [];
+        var cur := self.head;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            out.push(project(self.entries[cur].key.borrow(), self.entries[cur].value));
+            cur = self.entries[cur].next;
+        }
+        out
+    }
+
+    pub fn count_matching(borrow self, pred: borrow fn(borrow K, V) -> bool) -> u32 {
+        var matched: u32 = 0;
+        var cur := self.head;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if pred(self.entries[cur].key.borrow(), self.entries[cur].value) {
+                matched += 1u32;
+            }
+            cur = self.entries[cur].next;
+        }
+        matched
+    }
+
+    pub fn stats(borrow self) -> LruStats {
+        let chain := buckets::compute_chain_stats(self.buckets.borrow(), self.nexts.borrow());
+        LruStats {
+            len: self.count,
+            capacity: self.capacity,
+            hits: self.hits,
+            misses: self.misses,
+            evictions: self.evictions,
+            bucket_count: chain.bucket_count,
+            max_chain: chain.max_chain,
+        }
+    }
+}
+
+fn next_pow2_at_least(min_val: u32) -> u32 {
+    var cap: u32 = 4;
+    loop {
+        if cap >= min_val { break; }
+        cap *= 2u32;
+    }
+    cap
+}
+
+pub fn new_lru_cache<K, V>(
+    capacity: u32,
+    eq_fn: fn(borrow K, borrow K) -> bool,
+) -> LruCache<K, V> ! hash::CacheError
+    where K: hash::HashKey {
+    if capacity == 0u32 {
+        return Err(hash::CacheError { code: 1u32, kind: hash::CacheErrKind::ZeroCapacity });
+    }
+    let b_cap := next_pow2_at_least(capacity * 2u32);
+    Ok(
+        LruCache<K, V> {
+            buckets: buckets::make_buckets(b_cap),
+            nexts: [],
+            hashes: [],
+            alive: [],
+            free_slots: [],
+            entries: [],
+            head: buckets::NONE_SLOT,
+            tail: buckets::NONE_SLOT,
+            capacity: capacity,
+            count: 0u32,
+            hits: 0u64,
+            misses: 0u64,
+            evictions: 0u64,
+            eq_fn: eq_fn,
+        },
+    )
+}
+
+test fn lru_basic_eviction_and_promotion() {
+    var cache := try new_lru_cache<hash::Key64, u32>(2u32, hash::key64_eq) else { return; };
+    let k1 := hash::Key64 { id: 1u64 };
+    let k2 := hash::Key64 { id: 2u64 };
+    let k3 := hash::Key64 { id: 3u64 };
+    let _ := cache.put(hash::Key64 { id: 1u64 }, 10u32);
+    let _ := cache.put(hash::Key64 { id: 2u64 }, 20u32);
+    // Touch k1 so k2 becomes the LRU victim.
+    let hit := cache.get_copy(k1.borrow());
+    assert(match hit { Some(v) => v == 10u32, None => false });
+    let r := cache.put(hash::Key64 { id: 3u64 }, 30u32);
+    assert(match r { EvictReason::CapacityEvicted => true, _ => false });
+    let miss2 := cache.peek_copy(k2.borrow());
+    assert(miss2.is_none());
+    let hit1 := cache.peek_copy(k1.borrow());
+    assert(hit1.is_some());
+}
+
+test fn lru_rejects_zero_capacity() {
+    let bad := new_lru_cache<hash::Key64, u32>(0u32, hash::key64_eq);
+    assert(bad.is_err());
+}
+
+test fn lru_capacity_one_replaces_and_evicts() {
+    var cache := try new_lru_cache<hash::Key64, u32>(1u32, hash::key64_eq) else { return; };
+    let r1 := cache.put(hash::Key64 { id: 7u64 }, 70u32);
+    let r2 := cache.put(hash::Key64 { id: 7u64 }, 77u32);
+    let r3 := cache.put(hash::Key64 { id: 8u64 }, 80u32);
+    assert(match r1 { EvictReason::Inserted => true, _ => false });
+    assert(match r2 { EvictReason::Replaced => true, _ => false });
+    assert(match r3 { EvictReason::CapacityEvicted => true, _ => false });
+    let k7 := hash::Key64 { id: 7u64 };
+    let k8 := hash::Key64 { id: 8u64 };
+    let v7 := cache.peek_copy(k7.borrow());
+    let v8 := cache.peek_copy(k8.borrow());
+    assert(v7.is_none());
+    assert(match v8 { Some(v) => v == 80u32, None => false });
+}
+
+test fn lru_remove_head_middle_tail_and_reuse() {
+    var cache := try new_lru_cache<hash::Key64, u32>(4u32, hash::key64_eq) else { return; };
+    // MRU -> LRU after inserts: 4, 3, 2, 1
+    let _ := cache.put(hash::Key64 { id: 1u64 }, 10u32);
+    let _ := cache.put(hash::Key64 { id: 2u64 }, 20u32);
+    let _ := cache.put(hash::Key64 { id: 3u64 }, 30u32);
+    let _ := cache.put(hash::Key64 { id: 4u64 }, 40u32);
+    let k2 := hash::Key64 { id: 2u64 };
+    let k4 := hash::Key64 { id: 4u64 };
+    let k1 := hash::Key64 { id: 1u64 };
+    // Remove middle (2), head (4), tail (1).
+    let rm2 := cache.remove_copy(k2.borrow());
+    let rm4 := cache.remove_copy(k4.borrow());
+    let rm1 := cache.remove_copy(k1.borrow());
+    assert(match rm2 { Some(v) => v == 20u32, None => false });
+    assert(match rm4 { Some(v) => v == 40u32, None => false });
+    assert(match rm1 { Some(v) => v == 10u32, None => false });
+    assert(cache.size() == 1u32);
+    // Reinsert into freed slots and check MRU order: 6, 5, 3
+    let _ := cache.put(hash::Key64 { id: 5u64 }, 50u32);
+    let _ := cache.put(hash::Key64 { id: 6u64 }, 60u32);
+    let order := cache.mru_map(fn(k, _v) => k.id);
+    assert(order.len() == 3u32);
+    assert(order[0] == 6u64 && order[1] == 5u64 && order[2] == 3u64);
+}
+
+test fn lru_tag_keys_and_closure_filter() {
+    var cache := try new_lru_cache<hash::TagKey, u32>(3u32, hash::tag_eq) else { return; };
+    let a := "alpha";
+    let b := "beta";
+    let c := "gamma";
+    let ta := try hash::make_tag(a.borrow()) else { return; };
+    let tb := try hash::make_tag(b.borrow()) else { return; };
+    let tc := try hash::make_tag(c.borrow()) else { return; };
+    let _ := cache.put(ta, 100u32);
+    let _ := cache.put(tb, 250u32);
+    let _ := cache.put(tc, 400u32);
+    let min_val := 200u32;
+    let high := cache.count_matching(fn(_k, v) => v >= min_val);
+    assert(high == 2u32);
+    let st := cache.stats();
+    assert(st.len == 3u32);
+    assert(st.capacity == 3u32);
+}
+
+// Reference linear-scan LRU oracle using `List::insert` and `List::remove`.
+type NaiveLru {
+    keys: List<u64>,
+    vals: List<u32>,
+    cap: u32,
+} extend {
+    fn get_val(share self, key: u64) -> u32? {
+        let idx := self.keys.index_of(key);
+        match idx {
+            Some(i) => {
+                let k := self.keys.remove(i);
+                let v := self.vals.remove(i);
+                self.keys.insert(0u32, k);
+                self.vals.insert(0u32, v);
+                Some(v)
+            }
+            None => None,
+        }
+    }
+
+    fn put_val(share self, key: u64, val: u32) {
+        let idx := self.keys.index_of(key);
+        match idx {
+            Some(i) => {
+                let _ := self.keys.remove(i);
+                let _ := self.vals.remove(i);
+            }
+            None => {
+                if self.keys.len() == self.cap {
+                    let _ := self.keys.pop();
+                    let _ := self.vals.pop();
+                }
+            }
+        }
+        self.keys.insert(0u32, key);
+        self.vals.insert(0u32, val);
+    }
+
+    fn remove_val(share self, key: u64) -> u32? {
+        let idx := self.keys.index_of(key);
+        match idx {
+            Some(i) => {
+                let _ := self.keys.remove(i);
+                Some(self.vals.remove(i))
+            }
+            None => None,
+        }
+    }
+}
+
+test fn lru_matches_naive_oracle_trace() {
+    var fast := try new_lru_cache<hash::Key64, u32>(4u32, hash::key64_eq) else { return; };
+    var oracle := NaiveLru { keys: [], vals: [], cap: 4u32 };
+    var rng: u32 = 0x1357_9BDF_u32;
+    loop step in 0u32..64u32 {
+        rng ^= rng << 13u32;
+        rng ^= rng >> 17u32;
+        rng ^= rng << 5u32;
+        let key_num := ((rng >> 4u32) % 7u32) as u64;
+        let op := rng % 5u32;
+        let k := hash::Key64 { id: key_num };
+        if op < 2u32 {
+            let val := step * 3u32 + 1u32;
+            let _ := fast.put(hash::Key64 { id: key_num }, val);
+            oracle.put_val(key_num, val);
+        } else if op < 4u32 {
+            let f_got := fast.get_copy(k.borrow());
+            let o_got := oracle.get_val(key_num);
+            let same := match f_got {
+                Some(fv) => match o_got { Some(ov) => fv == ov, None => false }
+                None => o_got.is_none(),
+            };
+            assert(same);
+        } else {
+            let f_rm := fast.remove_copy(k.borrow());
+            let o_rm := oracle.remove_val(key_num);
+            let same := match f_rm {
+                Some(fv) => match o_rm { Some(ov) => fv == ov, None => false }
+                None => o_rm.is_none(),
+            };
+            assert(same);
+        }
+        let fast_order := fast.mru_map(fn(key, _v) => key.id);
+        assert(fast_order.len() == oracle.keys.len());
+        loop j in 0u32..fast_order.len() {
+            assert(fast_order[j] == oracle.keys[j]);
+        }
+    }
+}

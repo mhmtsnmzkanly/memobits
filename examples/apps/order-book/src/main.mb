@@ -1,0 +1,162 @@
+use alloc::List;
+use analytics;
+use book;
+use types::{OrderAck, OrderType, PriceLevel, Side, status_label};
+
+extern fn write_str(text: string);
+
+fn format_price(ticks: u64) -> string {
+    let whole := ticks / 100;
+    let frac := ticks % 100;
+    "{whole}.{frac:02}"
+}
+
+fn log_ack(tag: string, ack: borrow OrderAck) {
+    let id := ack.id;
+    let st := status_label(ack.status.borrow());
+    let filled := ack.filled_qty;
+    let rem := ack.remaining_qty;
+    let fills := ack.fill_count;
+    let line := "{tag} id={id} status={st} filled={filled} rem={rem} fills={fills}\n";
+    write_str(line);
+}
+
+fn log_levels(label: string, levels: borrow List<PriceLevel>) {
+    write_str(label);
+    if levels.len() == 0 {
+        write_str(" (empty)\n");
+        return;
+    }
+    loop lvl in levels {
+        let px := format_price(lvl.price);
+        let qty := lvl.total_qty;
+        let cnt := lvl.order_count;
+        let chunk := " {px}x{qty}({cnt})";
+        write_str(chunk);
+    }
+    write_str("\n");
+}
+
+fn log_book_summary(b: borrow book::OrderBook) {
+    let bid_str := if b.bids.len() > 0 { format_price(b.bids[0].price) } else { "---" };
+    let ask_str := if b.asks.len() > 0 { format_price(b.asks[0].price) } else { "---" };
+    let spr_str := if b.bids.len() > 0 && b.asks.len() > 0 {
+        format_price(b.asks[0].price - b.bids[0].price)
+    } else {
+        "---"
+    };
+    let bid_lvls := analytics::aggregate_side(b.bids.borrow(), 5);
+    let ask_lvls := analytics::aggregate_side(b.asks.borrow(), 5);
+    let tf := b.fills.len();
+    let tv := analytics::total_volume(b.fills.borrow());
+    let header := "Book: bid={bid_str} ask={ask_str} spread={spr_str} fills={tf} vol={tv}\n";
+    write_str(header);
+    log_levels("  Bids:", bid_lvls.borrow());
+    log_levels("  Asks:", ask_lvls.borrow());
+}
+
+fn log_fills(b: borrow book::OrderBook) {
+    write_str("Trade tape:\n");
+    loop f in b.fills {
+        let seq := f.seq;
+        let px := format_price(f.price);
+        let qty := f.qty;
+        let buy_id := f.buy_id;
+        let sell_id := f.sell_id;
+        let line := "  seq={seq} buy={buy_id} sell={sell_id} px={px} qty={qty}\n";
+        write_str(line);
+    }
+}
+
+fn main() -> i32 ! Error {
+    var ob := book::new_book();
+
+    let a1 := try book::submit_order(
+        ob.share(),
+        101,
+        Side::Bid,
+        OrderType::Limit,
+        10000,
+        10,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT BID", a1.borrow());
+    let a2 := try book::submit_order(
+        ob.share(),
+        102,
+        Side::Bid,
+        OrderType::Limit,
+        10050,
+        12,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT BID", a2.borrow());
+    let a3 := try book::submit_order(
+        ob.share(),
+        201,
+        Side::Ask,
+        OrderType::Limit,
+        10100,
+        8,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT ASK", a3.borrow());
+    let a4 := try book::submit_order(
+        ob.share(),
+        202,
+        Side::Ask,
+        OrderType::Limit,
+        10100,
+        6,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT ASK", a4.borrow());
+    let a5 := try book::submit_order(
+        ob.share(),
+        203,
+        Side::Ask,
+        OrderType::Limit,
+        10200,
+        10,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT ASK", a5.borrow());
+
+    log_book_summary(ob.borrow());
+
+    let r1 := try book::reduce_order(ob.share(), 102, 5) else e {
+        return Err(Error { code: e.code });
+    };
+    match r1 {
+        Some(ack) => log_ack("REDUCE ", ack.borrow()),
+        None => write_str("REDUCE  missing\n"),
+    }
+    let cancelled := book::cancel_order(ob.share(), 101);
+    let has_c := cancelled.is_some();
+    let c_line := "CANCEL  id=101 removed={has_c}\n";
+    write_str(c_line);
+
+    let a6 := try book::submit_order(
+        ob.share(),
+        103,
+        Side::Bid,
+        OrderType::Limit,
+        10100,
+        10,
+    ) else e { return Err(Error { code: e.code }); };
+    log_ack("LMT BID", a6.borrow());
+    let a7 := try book::submit_order(ob.share(), 104, Side::Bid, OrderType::Ioc, 10150, 9) else e {
+        return Err(Error { code: e.code });
+    };
+    log_ack("IOC BID", a7.borrow());
+    let a8 := try book::submit_order(ob.share(), 105, Side::Bid, OrderType::Market, 0, 6) else e {
+        return Err(Error { code: e.code });
+    };
+    log_ack("MKT BID", a8.borrow());
+
+    log_book_summary(ob.borrow());
+    log_fills(ob.borrow());
+
+    let notional := analytics::total_notional(ob.fills.borrow());
+    let high_px := analytics::count_fills(ob.fills.borrow(), fn(f) => f.price >= 10200);
+    let valid := analytics::verify_invariants(ob.borrow());
+    let tail := "Notional={notional} ticks, fills>=102.00={high_px}, invariants={valid}\n";
+    write_str(tail);
+
+    Ok(0)
+}

@@ -1,0 +1,380 @@
+// Partial-pivoting Doolittle LU decomposition, determinant, linear solve, and inverse.
+
+use alloc::{Box, List};
+use matrix;
+use self::matrix::{Matrix, MatrixError, abs_f64, approx_eq, from_values, identity, zeros};
+
+pub type LuStatus [Regular, Singular, NotSquare, Empty]
+
+pub type LuFactor {
+    pub n: u32,
+    pub data: List<f64>,
+    pub perm: List<u32>,
+    pub swap_count: u32,
+    pub sign: f64,
+}
+
+fn decompose_fields(
+    rows: u32,
+    cols: u32,
+    src: borrow List<f64>,
+    tol: f64,
+) -> LuFactor ?! MatrixError {
+    if rows == 0 || cols == 0 {
+        return Err(MatrixError { code: 1, row: rows, col: cols });
+    }
+    if rows != cols {
+        return Err(MatrixError { code: 2, row: rows, col: cols });
+    }
+    let n := rows;
+    var lu: List<f64> = [];
+    loop i in 0u32..src.len() {
+        lu.push(src[i]);
+    }
+    var perm: List<u32> = [];
+    loop i in 0u32..n {
+        perm.push(i);
+    }
+    var swaps := 0u32;
+    var sign := 1.0;
+
+    loop k in 0u32..n {
+        var piv := k;
+        var max_val := abs_f64(lu[k * n + k]);
+        loop r in (k + 1)..n {
+            let cand := abs_f64(lu[r * n + k]);
+            if cand > max_val {
+                max_val = cand;
+                piv = r;
+            }
+        }
+        if max_val <= tol {
+            return Ok(None);
+        }
+        if piv != k {
+            let row_k := k * n;
+            let row_p := piv * n;
+            loop c in 0u32..n {
+                let tmp := lu[row_k + c];
+                lu[row_k + c] = lu[row_p + c];
+                lu[row_p + c] = tmp;
+            }
+            let tmp_p := perm[k];
+            perm[k] = perm[piv];
+            perm[piv] = tmp_p;
+            swaps += 1;
+            sign = -sign;
+        }
+        let diag := lu[k * n + k];
+        loop i in (k + 1)..n {
+            let factor := lu[i * n + k] / diag;
+            lu[i * n + k] = factor;
+            loop j in (k + 1)..n {
+                let idx := i * n + j;
+                lu[idx] = lu[idx] - factor * lu[k * n + j];
+            }
+        }
+    }
+
+    Ok(Some(LuFactor { n: n, data: lu, perm: perm, swap_count: swaps, sign: sign }))
+}
+
+// Computes PA = LU using partial pivoting.
+// Returns Ok(None) when square but singular, Err(MatrixError) on bad shape.
+pub fn decompose(a: borrow Matrix, tol: f64) -> LuFactor ?! MatrixError {
+    decompose_fields(a.rows, a.cols, a.data.borrow(), tol)
+}
+
+pub fn classify(a: borrow Matrix, tol: f64) -> LuStatus {
+    if a.rows == 0 || a.cols == 0 {
+        return LuStatus::Empty;
+    }
+    if a.rows != a.cols {
+        return LuStatus::NotSquare;
+    }
+    let opt := try decompose_fields(a.rows, a.cols, a.data.borrow(), tol) else {
+        return LuStatus::NotSquare;
+    };
+    if opt.is_some() { LuStatus::Regular } else { LuStatus::Singular }
+}
+
+pub fn extract_l(factor: borrow LuFactor) -> Matrix {
+    let n := factor.n;
+    var l := identity(n);
+    loop i in 0u32..n {
+        loop j in 0u32..i {
+            l.set(i, j, factor.data[i * n + j]);
+        }
+    }
+    l
+}
+
+pub fn extract_u(factor: borrow LuFactor) -> Matrix {
+    let n := factor.n;
+    var u := zeros(n, n);
+    loop i in 0u32..n {
+        loop j in i..n {
+            u.set(i, j, factor.data[i * n + j]);
+        }
+    }
+    u
+}
+
+pub fn perm_matrix(factor: borrow LuFactor) -> Matrix {
+    let n := factor.n;
+    var p := zeros(n, n);
+    loop i in 0u32..n {
+        p.set(i, factor.perm[i], 1.0);
+    }
+    p
+}
+
+pub fn determinant(factor: borrow LuFactor) -> f64 {
+    let n := factor.n;
+    var prod := factor.sign;
+    loop i in 0u32..n {
+        prod *= factor.data[i * n + i];
+    }
+    prod
+}
+
+fn solve_fields(
+    n: u32,
+    lu_data: borrow List<f64>,
+    perm: borrow List<u32>,
+    b: borrow List<f64>,
+) -> List<f64> ! MatrixError {
+    if b.len() != n {
+        return Err(MatrixError { code: 3, row: n, col: b.len() });
+    }
+    var y: List<f64> = [];
+    loop i in 0u32..n {
+        var sum := b[perm[i]];
+        loop j in 0u32..i {
+            sum -= lu_data[i * n + j] * y[j];
+        }
+        y.push(sum);
+    }
+
+    var x: List<f64> = [];
+    loop _ in 0u32..n {
+        x.push(0.0);
+    }
+    var idx := n;
+    loop {
+        if idx == 0 {
+            break;
+        }
+        idx -= 1;
+        var sum := y[idx];
+        loop j in (idx + 1)..n {
+            sum -= lu_data[idx * n + j] * x[j];
+        }
+        x[idx] = sum / lu_data[idx * n + idx];
+    }
+    Ok(x)
+}
+
+// Solves A * x = b using an existing LU factorization (L * U * x = P * b).
+pub fn solve_vec(factor: borrow LuFactor, b: borrow List<f64>) -> List<f64> ! MatrixError {
+    solve_fields(factor.n, factor.data.borrow(), factor.perm.borrow(), b)
+}
+
+pub fn inverse(factor: borrow LuFactor) -> Matrix ! MatrixError {
+    let n := factor.n;
+    var inv := zeros(n, n);
+    loop col in 0u32..n {
+        var e: List<f64> = [];
+        loop row in 0u32..n {
+            e.push(if row == col { 1.0 } else { 0.0 });
+        }
+        let x := try solve_fields(
+            n,
+            factor.data.borrow(),
+            factor.perm.borrow(),
+            e.borrow(),
+        ) else err {
+            return Err(err);
+        };
+        loop row in 0u32..n {
+            inv.set(row, col, x[row]);
+        }
+    }
+    Ok(inv)
+}
+
+pub fn det(a: borrow Matrix, tol: f64) -> f64 ! MatrixError {
+    let opt := try decompose_fields(a.rows, a.cols, a.data.borrow(), tol) else err {
+        return Err(err);
+    };
+    match opt {
+        Some(factor) => Ok(determinant(factor.borrow())),
+        None => Ok(0.0),
+    }
+}
+
+pub fn solve(a: borrow Matrix, b: borrow List<f64>, tol: f64) -> List<f64> ?! MatrixError {
+    let opt := try decompose_fields(a.rows, a.cols, a.data.borrow(), tol) else err {
+        return Err(err);
+    };
+    match opt {
+        Some(factor) => {
+            let x := try solve_vec(factor.borrow(), b) else err { return Err(err); };
+            Ok(Some(x))
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn invert(a: borrow Matrix, tol: f64) -> Matrix ?! MatrixError {
+    let opt := try decompose_fields(a.rows, a.cols, a.data.borrow(), tol) else err {
+        return Err(err);
+    };
+    match opt {
+        Some(factor) => {
+            let inv := try inverse(factor.borrow()) else err { return Err(err); };
+            Ok(Some(inv))
+        }
+        None => Ok(None),
+    }
+}
+
+fn sample_pivot_matrix() -> Matrix {
+    var vals: List<f64> = [0.0, 2.0, 1.0, 1.0, -2.0, -3.0, -1.0, 1.0, 2.0];
+    let m := try from_values(3, 3, vals) else { identity(3) };
+    m
+}
+
+const HILBERT4_INV: array<f64, 16> = [
+    16.0,
+    -120.0,
+    240.0,
+    -140.0,
+    -120.0,
+    1200.0,
+    -2700.0,
+    1680.0,
+    240.0,
+    -2700.0,
+    6480.0,
+    -4200.0,
+    -140.0,
+    1680.0,
+    -4200.0,
+    2800.0,
+];
+
+test fn lu_pivoting_pa_equals_lu() {
+    let a := sample_pivot_matrix();
+    let res := decompose(a.borrow(), 1e-12);
+    assert(res.is_ok());
+    let opt := try res else { None };
+    assert(opt.is_some());
+    let factor := try opt else {
+        LuFactor { n: 0, data: [], perm: [], swap_count: 0, sign: 1.0 }
+    };
+    assert(factor.swap_count == 1);
+    let l := extract_l(factor.borrow());
+    let u := extract_u(factor.borrow());
+    let p := perm_matrix(factor.borrow());
+    let pa := try p.mul(a.borrow()) else { identity(1) };
+    let lu_prod := try l.mul(u.borrow()) else { identity(1) };
+    let diff := try pa.max_abs_diff(lu_prod.borrow()) else { 1.0 };
+    assert(diff < 1e-12);
+    assert(approx_eq(l.at(0, 0), 1.0, 1e-12));
+    assert(approx_eq(u.at(2, 0), 0.0, 1e-12));
+}
+
+test fn lu_known_determinant_and_inverse() {
+    let a := sample_pivot_matrix();
+    let d := try det(a.borrow(), 1e-12) else { 0.0 };
+    assert(approx_eq(d, 1.0, 1e-12));
+
+    let inv_opt := try invert(a.borrow(), 1e-12) else { None };
+    let inv := try inv_opt else { identity(1) };
+    var exp_vals: List<f64> = [-1.0, -3.0, -4.0, 1.0, 1.0, 1.0, -1.0, -2.0, -2.0];
+    let expected := try from_values(3, 3, exp_vals) else { identity(1) };
+    let diff := try inv.max_abs_diff(expected.borrow()) else { 1.0 };
+    assert(diff < 1e-12);
+}
+
+test fn lu_solve_linear_system() {
+    let a := sample_pivot_matrix();
+    var b: List<f64> = [4.0, -6.0, 7.0];
+    let x_opt := try solve(a.borrow(), b.borrow(), 1e-12) else { None };
+    assert(x_opt.is_some());
+    let x := try x_opt else { [] };
+    assert(approx_eq(x[0], -14.0, 1e-12));
+    assert(approx_eq(x[1], 5.0, 1e-12));
+    assert(approx_eq(x[2], -6.0, 1e-12));
+}
+
+test fn hilbert4_exact_det_and_inverse() {
+    var h_vals: List<f64> = [];
+    loop i in 0u32..4 {
+        loop j in 0u32..4 {
+            h_vals.push(1.0 / ((i + j + 1) as f64));
+        }
+    }
+    let h := try from_values(4, 4, h_vals) else { identity(1) };
+    let d := try det(h.borrow(), 1e-12) else { 0.0 };
+    let exact_det := 1.0 / 6048000.0;
+    assert(abs_f64(d - exact_det) / exact_det < 1e-8);
+
+    let inv_opt := try invert(h.borrow(), 1e-12) else { None };
+    let inv := try inv_opt else { identity(1) };
+    var exp_vals: List<f64> = [];
+    loop v in HILBERT4_INV {
+        exp_vals.push(v);
+    }
+    let expected := try from_values(4, 4, exp_vals) else { identity(1) };
+    let err := try inv.max_abs_diff(expected.borrow()) else { 1.0 };
+    assert(err < 1e-6);
+}
+
+test fn singular_matrix_returns_ok_none() {
+    var vals: List<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+    let sing := try from_values(3, 3, vals) else { identity(1) };
+    let res := decompose(sing.borrow(), 1e-12);
+    assert(res.is_ok());
+    let opt := try res else { None };
+    assert(opt.is_none());
+    let sing_status := classify(sing.borrow(), 1e-12);
+    let is_sing := match sing_status { LuStatus::Singular => true, _ => false };
+    assert(is_sing);
+    let d := try det(sing.borrow(), 1e-12) else { -1.0 };
+    assert(d == 0.0);
+}
+
+test fn non_square_and_empty_return_err() {
+    var rect_vals: List<f64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let rect := try from_values(2, 3, rect_vals) else { identity(1) };
+    let rect_res := decompose(rect.borrow(), 1e-12);
+    assert(rect_res.is_err());
+    let rect_status := classify(rect.borrow(), 1e-12);
+    let is_not_sq := match rect_status { LuStatus::NotSquare => true, _ => false };
+    assert(is_not_sq);
+
+    let empty := zeros(0, 0);
+    let empty_res := decompose(empty.borrow(), 1e-12);
+    assert(empty_res.is_err());
+    let empty_status := classify(empty.borrow(), 1e-12);
+    let is_empty := match empty_status { LuStatus::Empty => true, _ => false };
+    assert(is_empty);
+
+    let a := sample_pivot_matrix();
+    var bad_b: List<f64> = [1.0, 2.0];
+    let bad_solve := solve(a.borrow(), bad_b.borrow(), 1e-12);
+    assert(bad_solve.is_err());
+}
+
+test fn box_wraps_lu_factor_transparently() {
+    let a := sample_pivot_matrix();
+    let opt := try decompose(a.borrow(), 1e-12) else { None };
+    let factor := try opt else {
+        LuFactor { n: 0, data: [], perm: [], swap_count: 0, sign: 1.0 }
+    };
+    let boxed := Box(factor);
+    assert(boxed.n == 3);
+    assert(approx_eq(determinant(boxed.borrow()), 1.0, 1e-12));
+}

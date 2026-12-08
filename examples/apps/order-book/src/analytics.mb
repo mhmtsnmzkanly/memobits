@@ -1,0 +1,151 @@
+// Book analytics, L2 level aggregation, closures, and structural invariant verification.
+
+use alloc::List;
+use book::{OrderBook, new_book, submit_order};
+use types::{Fill, Order, OrderType, PriceLevel, Side, has_higher_priority, same_side};
+
+pub fn spread(book: borrow OrderBook) -> u64? {
+    if book.bids.len() == 0 || book.asks.len() == 0 { return None; }
+    Some(book.asks[0].price - book.bids[0].price)
+}
+
+// Returns `best_bid + best_ask` (twice the mid price) to avoid integer rounding loss.
+pub fn mid_price_x2(book: borrow OrderBook) -> u64? {
+    if book.bids.len() == 0 || book.asks.len() == 0 { return None; }
+    Some(book.bids[0].price + book.asks[0].price)
+}
+
+pub fn depth_at(book: borrow OrderBook, side: borrow Side, price: u64) -> u64 {
+    var total: u64 = 0;
+    match side {
+        Side::Bid => {
+            loop o in book.bids { if o.price == price { total += o.remaining; } }
+        }
+        Side::Ask => {
+            loop o in book.asks { if o.price == price { total += o.remaining; } }
+        }
+    }
+    total
+}
+
+pub fn aggregate_side(orders: borrow List<Order>, max_levels: u32) -> List<PriceLevel> {
+    var levels: List<PriceLevel> = [];
+    loop o in orders {
+        let n := levels.len();
+        if n > 0 && levels[n - 1].price == o.price {
+            levels[n - 1].total_qty += o.remaining;
+            levels[n - 1].order_count += 1;
+        } else if n < max_levels {
+            let lvl := PriceLevel { price: o.price, total_qty: o.remaining, order_count: 1 };
+            levels.push(lvl);
+        } else {
+            break;
+        }
+    }
+    levels
+}
+
+pub fn aggregate_levels(
+    book: borrow OrderBook,
+    side: borrow Side,
+    max_levels: u32,
+) -> List<PriceLevel> {
+    match side {
+        Side::Bid => aggregate_side(book.bids.borrow(), max_levels),
+        Side::Ask => aggregate_side(book.asks.borrow(), max_levels),
+    }
+}
+
+pub fn count_orders(orders: borrow List<Order>, pred: borrow fn(borrow Order) -> bool) -> u32 {
+    var count: u32 = 0;
+    loop o in orders { if pred(o) { count += 1; } }
+    count
+}
+
+pub fn count_fills(fills: borrow List<Fill>, pred: borrow fn(borrow Fill) -> bool) -> u32 {
+    var count: u32 = 0;
+    loop f in fills { if pred(f) { count += 1; } }
+    count
+}
+
+pub fn total_volume(fills: borrow List<Fill>) -> u64 {
+    var vol: u64 = 0;
+    loop f in fills { vol += f.qty; }
+    vol
+}
+
+pub fn total_notional(fills: borrow List<Fill>) -> u64 {
+    var notional: u64 = 0;
+    loop f in fills { notional += f.price * f.qty; }
+    notional
+}
+
+fn side_sorted_valid(orders: borrow List<Order>, side: borrow Side) -> bool {
+    let n := orders.len();
+    loop i in 0u32..n {
+        if !same_side(orders[i].side.borrow(), side) { return false; }
+        if orders[i].remaining == 0 || orders[i].remaining > orders[i].qty { return false; }
+        if i + 1 < n {
+            if !has_higher_priority(side, orders[i].borrow(), orders[i + 1].borrow()) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Verifies uncrossed book, strict price-time sorting on both sides, and positive remaining qtys.
+pub fn verify_invariants(book: borrow OrderBook) -> bool {
+    let bid := Side::Bid;
+    let ask := Side::Ask;
+    if !side_sorted_valid(book.bids.borrow(), bid.borrow()) { return false; }
+    if !side_sorted_valid(book.asks.borrow(), ask.borrow()) { return false; }
+    if book.bids.len() > 0 && book.asks.len() > 0 {
+        if book.bids[0].price >= book.asks[0].price { return false; }
+    }
+    true
+}
+
+test fn top_of_book_and_levels() {
+    var ob := new_book();
+    let initial_spread := spread(ob.borrow());
+    assert(initial_spread.is_none());
+    try submit_order(ob.share(), 1, Side::Bid, OrderType::Limit, 10050, 5);
+    try submit_order(ob.share(), 2, Side::Bid, OrderType::Limit, 10050, 7);
+    try submit_order(ob.share(), 3, Side::Bid, OrderType::Limit, 10000, 10);
+    try submit_order(ob.share(), 4, Side::Ask, OrderType::Limit, 10100, 8);
+    let bid := Side::Bid;
+    let lvls := aggregate_levels(ob.borrow(), bid.borrow(), 5);
+    assert(lvls.len() == 2);
+    assert(lvls[0].total_qty == 12);
+    assert(lvls[0].order_count == 2);
+    let sp := match spread(ob.borrow()) { Some(v) => v, None => 0u64 };
+    assert(sp == 50);
+    let mid2 := match mid_price_x2(ob.borrow()) { Some(v) => v, None => 0u64 };
+    assert(mid2 == 20150);
+    assert(depth_at(ob.borrow(), bid.borrow(), 10050) == 12);
+}
+
+test fn closure_predicates_and_notional() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Ask, OrderType::Limit, 10100, 4);
+    try submit_order(ob.share(), 2, Side::Ask, OrderType::Limit, 10200, 6);
+    try submit_order(ob.share(), 3, Side::Bid, OrderType::Market, 0, 10);
+    try submit_order(ob.share(), 4, Side::Bid, OrderType::Limit, 9950, 15);
+    let min_price: u64 = 10150;
+    let high_fills := count_fills(ob.fills.borrow(), fn(f) => f.price >= min_price);
+    let big_bids := count_orders(ob.bids.borrow(), fn(o) => o.remaining >= 10);
+    assert(high_fills == 1);
+    assert(big_bids == 1);
+    assert(total_volume(ob.fills.borrow()) == 10);
+    assert(total_notional(ob.fills.borrow()) == 101600);
+}
+
+test fn invariants_detect_crossed_and_valid_books() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Bid, OrderType::Limit, 10000, 5);
+    try submit_order(ob.share(), 2, Side::Ask, OrderType::Limit, 10100, 5);
+    assert(verify_invariants(ob.borrow()));
+    ob.bids[0].price = 10150;
+    assert(!verify_invariants(ob.borrow()));
+}

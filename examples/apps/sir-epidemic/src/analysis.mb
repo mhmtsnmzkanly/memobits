@@ -1,0 +1,274 @@
+// Trajectory analysis, peak detection, closure predicates, and ASCII report formatting.
+
+use alloc::{Box, List};
+use model;
+
+use model::{
+    COMPARTMENT_TAGS,
+    ModelKind,
+    Params,
+    Policy,
+    SimError,
+    Snapshot,
+    basic_r0,
+    herd_immunity_threshold,
+    policy_label,
+    sir_params,
+};
+
+pub type Summary {
+    pub peak_day: u32,
+    pub peak_i: f64,
+    pub s_at_peak: f64,
+    pub final_r: f64,
+    pub attack_rate: f64,
+    pub peak_incidence: f64,
+    pub hit: f64?,
+}
+
+pub type Scenario {
+    pub params: Params,
+    pub policy: Policy,
+    pub e0: f64,
+    pub i0: f64,
+    pub days: u32,
+}
+
+pub fn summarize(history: borrow List<Snapshot>, params: borrow Params) -> Summary ! SimError {
+    if history.len() == 0u32 {
+        return Err(SimError { code: 10, step: 0 });
+    }
+    var peak_day: u32 = 0u32;
+    var peak_i: f64 = -1.0;
+    var s_at_peak: f64 = 0.0;
+    var peak_incidence: f64 = 0.0;
+
+    loop snap in history {
+        if snap.state.i > peak_i {
+            peak_i = snap.state.i;
+            peak_day = snap.day_index;
+            s_at_peak = snap.state.s;
+        }
+        if snap.incidence > peak_incidence {
+            peak_incidence = snap.incidence;
+        }
+    }
+
+    let last_idx := history.len() - 1u32;
+    let final_r := history[last_idx].state.r;
+    Ok(
+        Summary {
+            peak_day: peak_day,
+            peak_i: peak_i,
+            s_at_peak: s_at_peak,
+            final_r: final_r,
+            attack_rate: final_r / params.population,
+            peak_incidence: peak_incidence,
+            hit: herd_immunity_threshold(params),
+        },
+    )
+}
+
+pub fn first_day_where(
+    history: borrow List<Snapshot>,
+    pred: borrow fn(borrow Snapshot) -> bool,
+) -> u32 ?! SimError {
+    if history.len() == 0u32 {
+        return Err(SimError { code: 11, step: 0 });
+    }
+    loop snap in history {
+        if pred(snap.borrow()) {
+            return Ok(Some(snap.day_index));
+        }
+    }
+    Ok(None)
+}
+
+pub fn count_days_where(
+    history: borrow List<Snapshot>,
+    pred: borrow fn(borrow Snapshot) -> bool,
+) -> u32 {
+    var count: u32 = 0u32;
+    loop snap in history {
+        if pred(snap.borrow()) {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+// Returns the top-`k` days ordered by descending daily incidence using `insert` and `remove`.
+pub fn top_incidence_days(history: borrow List<Snapshot>, k: u32) -> List<u32> {
+    var top: List<u32> = [];
+    if k == 0u32 {
+        return top;
+    }
+    loop snap in history {
+        if snap.day_index == 0u32 {
+            continue;
+        }
+        var pos: u32 = top.len();
+        loop idx in 0u32..top.len() {
+            let existing_day := top[idx];
+            if snap.incidence > history[existing_day].incidence {
+                pos = idx;
+                break;
+            }
+        }
+        if pos < k {
+            top.insert(pos, snap.day_index);
+            if top.len() > k {
+                top.remove(k);
+            }
+        }
+    }
+    top
+}
+
+pub fn compartment_code(index: u32) -> u32 {
+    COMPARTMENT_TAGS[index] as u32
+}
+
+pub fn format_bar(fraction: f64, width: u32) -> string {
+    var clamped := fraction;
+    if clamped < 0.0 { clamped = 0.0; }
+    if clamped > 1.0 { clamped = 1.0; }
+    let filled := (clamped * (width as f64) + 0.5) as u32;
+    var out := "";
+    loop col in 0u32..width {
+        if col < filled {
+            out.push_str("#");
+        } else {
+            out.push_str(".");
+        }
+    }
+    out
+}
+
+pub fn format_scenario_report(
+    name: borrow string,
+    sc: borrow Scenario,
+    history: borrow List<Snapshot>,
+    summary: borrow Box<Summary>,
+    checkpoints: borrow array<u32, 5>,
+) -> string {
+    let kind_str := sc.params.kind.label();
+    let pol_str := policy_label(sc.policy.borrow());
+    let r0 := basic_r0(sc.params.borrow());
+    let hit_pct := match summary.hit {
+        Some(v) => {
+            let pct := v * 100.0;
+            "{pct:.1}%"
+        }
+        None => "n/a",
+    };
+    let attack_pct := summary.attack_rate * 100.0;
+    let peak_day := summary.peak_day;
+    let peak_i := summary.peak_i;
+    let s_peak := summary.s_at_peak;
+    let final_r := summary.final_r;
+
+    let first_surge := match first_day_where(history, fn(s: borrow Snapshot) -> bool {
+        s.state.i >= 50.0
+    }) {
+        Ok(Some(d)) => "d{d}",
+        Ok(None) => "none",
+        Err(_) => "err",
+    };
+    let days_over_50 := count_days_where(history, fn(s: borrow Snapshot) -> bool {
+        s.state.i >= 50.0
+    });
+    let top3 := top_incidence_days(history, 3u32);
+    let top_str := if top3.len() == 3u32 {
+        let d0 := top3[0];
+        let d1 := top3[1];
+        let d2 := top3[2];
+        "d{d0},d{d1},d{d2}"
+    } else {
+        "n/a"
+    };
+
+    var out := "=== {name} [{kind_str}, {pol_str}] ===\n";
+    out
+        .push_str(
+        "R0={r0:.2}  HIT={hit_pct}  peak_I={peak_i:.1} @ d{peak_day} (S={s_peak:.1})  attack={attack_pct:.1}% (R={final_r:.1})\n",
+    );
+    out.push_str("I>=50: first={first_surge} ({days_over_50}d)  top_incidence=[{top_str}]\n");
+    out.push_str("day |      S |      E |      I |      R |   Rt | infected_bar\n");
+
+    loop cp in checkpoints {
+        if cp < history.len() {
+            let snap := history[cp].borrow();
+            let day := snap.day_index;
+            let s := snap.state.s;
+            let e := snap.state.e;
+            let i := snap.state.i;
+            let r := snap.state.r;
+            let rt := snap.rt;
+            let bar := format_bar(i / sc.params.population, 12u32);
+            out
+                .push_str(
+                "{day:>3} | {s:>6.1} | {e:>6.1} | {i:>6.1} | {r:>6.1} | {rt:>4.2} | {bar}\n",
+            );
+        }
+    }
+    out
+}
+
+test fn test_first_day_where_tri_outcome() {
+    var empty: List<Snapshot> = [];
+    let err_res := first_day_where(empty.borrow(), fn(s: borrow Snapshot) -> bool {
+        s.state.i > 0.0
+    });
+    assert(err_res.is_err());
+
+    let p := sir_params(100.0, 0.5, 0.2, 0.25);
+    let pol := Policy::Unmitigated;
+    let hist := try solver::simulate(p.borrow(), pol.borrow(), 0.0, 5.0, 10u32) else {
+        assert(false);
+        return;
+    };
+
+    let found := first_day_where(
+        hist.borrow(),
+        fn(s: borrow Snapshot) -> bool { s.state.i >= 10.0 },
+    );
+    assert(found.is_ok());
+    let opt := try found else {
+        assert(false);
+        return;
+    };
+    assert(opt.is_some());
+
+    let missing := try first_day_where(hist.borrow(), fn(s: borrow Snapshot) -> bool {
+        s.state.i > 999.0
+    }) else {
+        assert(false);
+        return;
+    };
+    assert(missing.is_none());
+}
+
+test fn test_top_incidence_days_insert_and_remove() {
+    let p := sir_params(1000.0, 0.5, 0.2, 0.25);
+    let pol := Policy::Unmitigated;
+    let hist := try solver::simulate(p.borrow(), pol.borrow(), 0.0, 1.0, 50u32) else {
+        assert(false);
+        return;
+    };
+    let top := top_incidence_days(hist.borrow(), 3u32);
+    assert(top.len() == 3u32);
+    assert(hist[top[0]].incidence >= hist[top[1]].incidence);
+    assert(hist[top[1]].incidence >= hist[top[2]].incidence);
+}
+
+test fn test_compartment_codes_and_bar() {
+    assert(compartment_code(0u32) == 83u32);
+    assert(compartment_code(1u32) == 69u32);
+    assert(compartment_code(2u32) == 73u32);
+    assert(compartment_code(3u32) == 82u32);
+    let half := format_bar(0.5, 6u32);
+    assert(half.len() == 6u32);
+    assert(half.starts_with("###"));
+    assert(half.ends_with("..."));
+}

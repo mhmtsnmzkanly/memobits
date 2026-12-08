@@ -1,0 +1,52 @@
+use fire;
+use grid;
+use rng;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+// Print a value below 100 as two decimal digits.
+fn write_dec2(n: u32) {
+    write_scalar(48u32 + n / 10u32);
+    write_scalar(48u32 + n % 10u32);
+}
+
+fn show(g: borrow grid::Grid) {
+    loop row in 0u32..grid::SIDE {
+        loop col in 0u32..grid::SIDE {
+            write_scalar(grid::glyph(g[row * grid::SIDE + col]));
+        }
+        write_str("\n");
+    }
+}
+
+fn report(label: string, g: borrow grid::Grid) {
+    write_str(label);
+    write_str(": trees=");
+    write_dec2(grid::count(g, grid::TREE));
+    write_str(" fire=");
+    write_dec2(grid::count(g, grid::BURNING));
+    write_str(" ash=");
+    write_dec2(grid::count(g, grid::ASH));
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    var r := rng::Rng::seeded(2024u32);
+    var g: grid::Grid = [0u8; 64];
+    grid::plant(g.share(), r.share(), 75u32);
+    g[27] = grid::BURNING;
+    show(g.borrow());
+    write_str("--\n");
+    fire::step(g.share(), r.share(), 60u32);
+    fire::step(g.share(), r.share(), 60u32);
+    show(g.borrow());
+    let steps := fire::burn_out(g.share(), r.share(), 60u32);
+    write_str("--\n");
+    show(g.borrow());
+    report("final", g.borrow());
+    write_str("steps=");
+    write_dec2(steps);
+    write_str("\n");
+    Ok(0)
+}

@@ -1,0 +1,248 @@
+// Fourth-order Runge-Kutta (RK4) ODE solver for Kermack-McKendrick SIR
+// and SEIR compartmental systems.
+
+use alloc::List;
+use model;
+
+use model::{
+    ModelKind,
+    Params,
+    Policy,
+    SimError,
+    Snapshot,
+    State,
+    effective_rt,
+    make_initial_state,
+    policy_factor,
+    seir_params,
+    sir_params,
+    validate_params,
+    validate_policy,
+};
+
+type Deriv {
+    ds: f64,
+    de: f64,
+    di: f64,
+    dr: f64,
+}
+
+fn derivatives(p: borrow Params, policy: borrow Policy, st: borrow State) -> Deriv {
+    let beta_eff := p.beta * policy_factor(policy, st.day);
+    let infection := beta_eff * st.s * st.i / p.population;
+    let recovery := p.gamma * st.i;
+    match p.kind {
+        ModelKind::Sir => Deriv {
+            ds: -infection,
+            de: 0.0,
+            di: infection - recovery,
+            dr: recovery,
+        },
+        ModelKind::Seir => {
+            let progression := p.sigma * st.e;
+            Deriv {
+                ds: -infection,
+                de: infection - progression,
+                di: progression - recovery,
+                dr: recovery,
+            }
+        }
+    }
+}
+
+fn advance_scaled(st: borrow State, d: borrow Deriv, h: f64) -> State {
+    State {
+        s: st.s + h * d.ds,
+        e: st.e + h * d.de,
+        i: st.i + h * d.di,
+        r: st.r + h * d.dr,
+        day: st.day + h,
+    }
+}
+
+// Advances one time step of length `p.dt` using classical RK4.
+pub fn rk4_step(p: borrow Params, policy: borrow Policy, st: borrow State) -> State {
+    let dt := p.dt;
+    let k1 := derivatives(p, policy, st);
+    let s2 := advance_scaled(st, k1.borrow(), 0.5 * dt);
+    let k2 := derivatives(p, policy, s2.borrow());
+    let s3 := advance_scaled(st, k2.borrow(), 0.5 * dt);
+    let k3 := derivatives(p, policy, s3.borrow());
+    let s4 := advance_scaled(st, k3.borrow(), dt);
+    let k4 := derivatives(p, policy, s4.borrow());
+
+    let scale := dt / 6.0;
+    State {
+        s: st.s + scale * (k1.ds + 2.0 * k2.ds + 2.0 * k3.ds + k4.ds),
+        e: st.e + scale * (k1.de + 2.0 * k2.de + 2.0 * k3.de + k4.de),
+        i: st.i + scale * (k1.di + 2.0 * k2.di + 2.0 * k3.di + k4.di),
+        r: st.r + scale * (k1.dr + 2.0 * k2.dr + 2.0 * k3.dr + k4.dr),
+        day: st.day + dt,
+    }
+}
+
+pub fn simulate(
+    p: borrow Params,
+    policy: borrow Policy,
+    e0: f64,
+    i0: f64,
+    days: u32,
+) -> List<Snapshot> ! SimError {
+    let _ := try validate_params(p) else err { return Err(err); };
+    let _ := try validate_policy(policy) else err { return Err(err); };
+
+    var st := try make_initial_state(p.kind.borrow(), p.population, e0, i0) else err {
+        return Err(err);
+    };
+
+    let substeps := (1.0 / p.dt + 0.5) as u32;
+    if substeps == 0u32 {
+        return Err(SimError { code: 7, step: 0 });
+    }
+
+    var history: List<Snapshot> = [];
+    history
+        .push(
+        Snapshot {
+            day_index: 0u32,
+            state: st.clone(),
+            rt: effective_rt(p, policy, st.borrow()),
+            incidence: 0.0,
+        },
+    );
+
+    loop day in 1u32..(days + 1u32) {
+        let prev_s := st.s;
+        loop _ in 0u32..substeps {
+            st = rk4_step(p, policy, st.borrow());
+        }
+        let new_inf := prev_s - st.s;
+        history
+            .push(
+            Snapshot {
+                day_index: day,
+                state: st.clone(),
+                rt: effective_rt(p, policy, st.borrow()),
+                incidence: new_inf,
+            },
+        );
+    }
+
+    Ok(history)
+}
+
+pub fn for_each_snapshot(history: borrow List<Snapshot>, visit: share fn(borrow Snapshot)) {
+    loop snap in history {
+        visit(snap.borrow());
+    }
+}
+
+fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+test fn test_sir_population_conservation_and_monotonicity() {
+    let p := sir_params(1000.0, 0.5, 0.2, 0.25);
+    let pol := Policy::Unmitigated;
+    let hist := try simulate(p.borrow(), pol.borrow(), 0.0, 1.0, 60u32) else {
+        assert(false);
+        return;
+    };
+    assert(hist.len() == 61u32);
+    var prev_s := 1000.0;
+    var prev_r := -1.0;
+    var conserved := true;
+    var monotone := true;
+    for_each_snapshot(hist.borrow(), fn(snap: borrow Snapshot) {
+        if abs_f64(snap.state.total() - 1000.0) > 1.0e-9 {
+            conserved = false;
+        }
+        if snap.state.e != 0.0 {
+            conserved = false;
+        }
+        if snap.state.s > prev_s || snap.state.r < prev_r {
+            monotone = false;
+        }
+        prev_s = snap.state.s;
+        prev_r = snap.state.r;
+    });
+    assert(conserved);
+    assert(monotone);
+}
+
+test fn test_sir_peak_matches_r0_threshold() {
+    // At the continuous-time SIR peak of I(t), dI/dt = 0 => S = N / R0 and Rt = 1.
+    // Here N = 1000, R0 = 2.5 => S(peak) ~ 400.
+    let p := sir_params(1000.0, 0.5, 0.2, 0.1);
+    let pol := Policy::Unmitigated;
+    let hist := try simulate(p.borrow(), pol.borrow(), 0.0, 1.0, 60u32) else {
+        assert(false);
+        return;
+    };
+    var peak_idx: u32 = 0;
+    var best_i: f64 = -1.0;
+    loop idx in 0u32..hist.len() {
+        if hist[idx].state.i > best_i {
+            best_i = hist[idx].state.i;
+            peak_idx = idx;
+        }
+    }
+    let s_peak := hist[peak_idx].state.s;
+    let rt_peak := hist[peak_idx].rt;
+    assert(abs_f64(s_peak - 400.0) < 35.0);
+    assert(abs_f64(rt_peak - 1.0) < 0.09);
+}
+
+test fn test_disease_free_equilibrium_remains_unchanged() {
+    let p := seir_params(500.0, 0.6, 0.25, 0.2, 0.25);
+    let pol := Policy::Unmitigated;
+    let hist := try simulate(p.borrow(), pol.borrow(), 0.0, 0.0, 30u32) else {
+        assert(false);
+        return;
+    };
+    let last := hist[30u32].borrow();
+    assert(last.state.s == 500.0);
+    assert(last.state.active() == 0.0);
+    assert(last.state.r == 0.0);
+}
+
+test fn test_sub_threshold_r0_decays_monotonically() {
+    let p := sir_params(1000.0, 0.1, 0.2, 0.25);
+    let pol := Policy::Unmitigated;
+    let hist := try simulate(p.borrow(), pol.borrow(), 0.0, 50.0, 40u32) else {
+        assert(false);
+        return;
+    };
+    var decays := true;
+    loop d in 1u32..41u32 {
+        if hist[d].state.i >= hist[d - 1u32].state.i {
+            decays = false;
+        }
+    }
+    assert(decays);
+    assert(hist[40u32].state.i < 1.0);
+}
+
+test fn test_seir_lockdown_flattens_curve() {
+    let p := seir_params(1000.0, 0.5, 0.25, 0.2, 0.25);
+    let unmit := Policy::Unmitigated;
+    let lock := Policy::TimedLockdown(20u32, 45u32, 0.35);
+    let h_free := try simulate(p.borrow(), unmit.borrow(), 2.0, 1.0, 60u32) else {
+        assert(false);
+        return;
+    };
+    let h_lock := try simulate(p.borrow(), lock.borrow(), 2.0, 1.0, 60u32) else {
+        assert(false);
+        return;
+    };
+    var peak_free := 0.0;
+    var peak_lock := 0.0;
+    loop snap in h_free {
+        if snap.state.i > peak_free { peak_free = snap.state.i; }
+    }
+    loop snap in h_lock {
+        if snap.state.i > peak_lock { peak_lock = snap.state.i; }
+    }
+    assert(peak_lock < peak_free);
+    assert(h_lock[60u32].state.r < h_free[60u32].state.r);
+}

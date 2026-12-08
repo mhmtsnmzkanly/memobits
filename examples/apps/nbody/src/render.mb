@@ -1,0 +1,107 @@
+// ASCII orbital projection and telemetry formatting.
+
+use alloc::List;
+use body;
+use self::body::Body;
+use fp;
+use physics;
+use self::physics::Diagnostics;
+use presets;
+
+const GRID_W: u32 = 33u32;
+const GRID_H: u32 = 13u32;
+const VIEW_HALF_X: i64 = 6_291_456_i64; // 6.0 units in Q43.20
+const VIEW_HALF_Y: i64 = 6_291_456_i64; // 6.0 units in Q43.20
+
+pub fn format_step_line(step: u32, count: u32, diag: borrow Diagnostics) -> string {
+    let ke := fp::format_fp3(diag.kinetic_energy);
+    let pe := fp::format_fp3(diag.potential_energy);
+    let te := fp::format_fp3(diag.total_energy);
+    let lz := fp::format_fp3(diag.angular_momentum.z);
+    "step={step:4} n={count} KE={ke} PE={pe} E={te} Lz={lz}\n"
+}
+
+fn coord_to_col(x: i64) -> u32? {
+    if x < -VIEW_HALF_X || x > VIEW_HALF_X {
+        return None;
+    }
+    let norm := fp::fp_div(x + VIEW_HALF_X, VIEW_HALF_X << 1u32);
+    let col := (
+        fp::fp_mul(norm, fp::from_int((GRID_W - 1u32) as i64)) + fp::FP_HALF
+    ) >> fp::FP_SHIFT;
+    if col < 0i64 || col >= (GRID_W as i64) {
+        None
+    } else {
+        Some(col as u32)
+    }
+}
+
+fn coord_to_row(y: i64) -> u32? {
+    if y < -VIEW_HALF_Y || y > VIEW_HALF_Y {
+        return None;
+    }
+    let norm := fp::fp_div(VIEW_HALF_Y - y, VIEW_HALF_Y << 1u32);
+    let row := (
+        fp::fp_mul(norm, fp::from_int((GRID_H - 1u32) as i64)) + fp::FP_HALF
+    ) >> fp::FP_SHIFT;
+    if row < 0i64 || row >= (GRID_H as i64) {
+        None
+    } else {
+        Some(row as u32)
+    }
+}
+
+// Renders a bounded top-down XY projection of active bodies.
+pub fn render_plane(bodies: borrow List<Body>) -> string {
+    var cells: array<char, 429> = [' '; 429];
+    loop b in bodies {
+        let col_opt := coord_to_col(b.pos.x);
+        let row_opt := coord_to_row(b.pos.y);
+        match col_opt {
+            Some(c) => {
+                match row_opt {
+                    Some(r) => {
+                        let idx := r * GRID_W + c;
+                        // Prefer stars/planets over asteroid dots when sharing a cell.
+                        if (cells[idx] as u32) == 32u32 || (cells[idx] as u32) == 46u32 {
+                            cells[idx] = b.tag;
+                        }
+                    }
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+
+    var out := "+";
+    loop _ in 0u32..GRID_W {
+        out.push_str("-");
+    }
+    out.push_str("+\n");
+
+    loop r in 0u32..GRID_H {
+        out.push_str("|");
+        loop c in 0u32..GRID_W {
+            let ch := cells[r * GRID_W + c];
+            out.push_str("{ch}");
+        }
+        out.push_str("|\n");
+    }
+
+    out.push_str("+");
+    loop _ in 0u32..GRID_W {
+        out.push_str("-");
+    }
+    out.push_str("+\n");
+    out
+}
+
+test fn render_plane_plots_star_and_planet() {
+    let bodies := presets::make_two_body_circular();
+    let plane := render_plane(bodies.borrow());
+    let has_star := plane.find("*");
+    let has_planet := plane.find("p");
+    assert(has_star.is_some());
+    assert(has_planet.is_some());
+}

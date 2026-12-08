@@ -1,0 +1,46 @@
+use rng;
+use stats;
+
+// Count points of n uniform samples that land inside the unit quarter circle.
+pub fn count_inside(r: share rng::Rng, n: u32) -> u32 {
+    var inside := 0u32;
+    loop i in 0..n {
+        let x := r.next_f64();
+        let y := r.next_f64();
+        if x * x + y * y < 1.0 {
+            inside += 1;
+        }
+    }
+    inside
+}
+
+pub fn estimate_pi(r: share rng::Rng, n: u32) -> f64 {
+    4.0 * (count_inside(r, n) as f64) / (n as f64)
+}
+
+// Generic Monte Carlo mean of f(U) for U uniform in [0, 1).
+pub fn integrate(r: share rng::Rng, n: u32, f: fn(f64) -> f64) -> f64 {
+    var acc := stats::Running::empty();
+    loop i in 0..n {
+        acc.observe(f(r.next_f64()));
+    }
+    acc.mean
+}
+
+test fn pi_estimate_is_close() {
+    var r := rng::Rng::seeded(2024u64);
+    let p := estimate_pi(r.share(), 20000);
+    assert(p > 3.08 && p < 3.20);
+}
+
+test fn pi_is_reproducible() {
+    var a := rng::Rng::seeded(99u64);
+    var b := rng::Rng::seeded(99u64);
+    assert(count_inside(a.share(), 500) == count_inside(b.share(), 500));
+}
+
+test fn integrate_square_is_one_third() {
+    var r := rng::Rng::seeded(5u64);
+    let m := integrate(r.share(), 20000, fn(x) => x * x);
+    assert(m > 0.31 && m < 0.36);
+}

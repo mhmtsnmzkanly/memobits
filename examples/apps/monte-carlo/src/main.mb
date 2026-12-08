@@ -1,0 +1,35 @@
+use pi;
+use rng;
+use stats;
+
+extern fn write_str(text: string);
+
+fn line(text: string) {
+    write_str(text);
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    var r := rng::Rng::seeded(12345u64);
+    let n := 20000u32;
+    let inside := pi::count_inside(r.share(), n);
+    let est := 4.0 * (inside as f64) / (n as f64);
+    line("samples={n} inside={inside} pi~{est:.4}");
+
+    var h := stats::Histogram::make(5, 0.0, 1.0);
+    var run := stats::Running::empty();
+    loop i in 0..n {
+        let u := r.next_f64();
+        h.add(u);
+        run.observe(u);
+    }
+    loop i in 0..5 {
+        let c := h.bins[i];
+        line("bin {i}: {c}");
+    }
+    let mean := run.mean;
+    let total := h.total();
+    let spread := run.variance();
+    line("mean={mean:.3} variance={spread:.3} total={total}");
+    Ok(0)
+}

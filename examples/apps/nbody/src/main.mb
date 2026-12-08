@@ -1,0 +1,90 @@
+// Fixed-point N-body gravitational simulation driver.
+
+use alloc::{Box, List};
+use body;
+use self::body::{Body, SnapshotNode};
+use fp;
+use physics;
+use presets;
+use render;
+
+extern fn write_str(text: string);
+
+const TOTAL_STEPS: u32 = 384u32;
+const REPORT_EVERY: u32 = 96u32;
+
+fn main() -> i32 ! Error {
+    let cfg := Box(presets::default_config());
+    var bodies := presets::make_planetary_system(0x2026_0023_u32);
+
+    let init_diag := try physics::compute_diagnostics(bodies.borrow(), cfg.borrow()) else e {
+        let code := e.code;
+        let id := e.body_id;
+        write_str("init error code={code} body={id}\n");
+        return Ok(1);
+    };
+    let e0 := init_diag.total_energy;
+
+    write_str("nbody fixed-point Q43.20 (Velocity Verlet, dt=1/128)\n");
+    write_str(render::format_step_line(0u32, bodies.len(), init_diag.borrow()));
+    write_str(render::render_plane(bodies.borrow()));
+
+    var history: Box<SnapshotNode>? = Some(
+        Box(
+            SnapshotNode {
+                step: 0u32,
+                total_energy: e0,
+                active_count: bodies.len(),
+                next: None,
+            },
+        ),
+    );
+    var total_ejected: u32 = 0u32;
+    var last_energy: i64 = e0;
+
+    loop step in 1u32..=TOTAL_STEPS {
+        let _ := try physics::step_simulation(bodies.share(), cfg.borrow()) else e {
+            let code := e.code;
+            let id := e.body_id;
+            write_str("step {step} failed code={code} body={id}\n");
+            return Ok(1);
+        };
+        let escaped := physics::prune_escaped(bodies.share(), cfg.max_radius_sq);
+        total_ejected += escaped.len();
+
+        if step % REPORT_EVERY == 0u32 {
+            let diag := try physics::compute_diagnostics(bodies.borrow(), cfg.borrow()) else e {
+                let code := e.code;
+                let id := e.body_id;
+                write_str("diag error code={code} body={id}\n");
+                return Ok(1);
+            };
+            last_energy = diag.total_energy;
+            write_str(render::format_step_line(step, bodies.len(), diag.borrow()));
+            history = Some(
+                Box(
+                    SnapshotNode {
+                        step: step,
+                        total_energy: diag.total_energy,
+                        active_count: bodies.len(),
+                        next: replace(history, None),
+                    },
+                ),
+            );
+        }
+    }
+
+    write_str(render::render_plane(bodies.borrow()));
+
+    let inner_bound := fp::from_int(9i64);
+    let inner_count := physics::count_matching(bodies.borrow(), fn(b: borrow Body) -> bool {
+        b.pos.norm_sq() <= inner_bound
+    });
+    let snapshots := body::count_snapshots(history.borrow());
+    let drift := (last_energy - e0).abs();
+    let drift_str := fp::format_fp3(drift);
+    write_str(
+        "summary: snapshots={snapshots} inner={inner_count} ejected={total_ejected} |dE|={drift_str}\n",
+    );
+    Ok(0)
+}

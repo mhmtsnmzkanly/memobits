@@ -1,0 +1,163 @@
+use calendar;
+use parse;
+
+pub type Time { pub year: u32, pub month: u32, pub day: u32, pub hour: u32, pub minute: u32 }
+
+fn has(mask: u64, n: u32) -> bool {
+    ((mask >> n) & 1u64) != 0
+}
+
+// Carries overflowing minutes, hours, days and months into the next unit.
+fn normalize(t: Time) -> Time {
+    var year := t.year;
+    var month := t.month;
+    var day := t.day;
+    var hour := t.hour;
+    var minute := t.minute;
+    if minute >= 60 { minute = 0; hour += 1; }
+    if hour >= 24 { hour = 0; day += 1; }
+    if day > calendar::days_in_month(year, month) { day = 1; month += 1; }
+    if month > 12 { month = 1; year += 1; }
+    Time { year: year, month: month, day: day, hour: hour, minute: minute }
+}
+
+// Classic cron rule: when both day fields are restricted, either may match.
+fn day_matches(s: borrow parse::Schedule, t: borrow Time) -> bool {
+    let dom := has(s.days, t.day);
+    let dow := has(s.weekdays, calendar::day_of_week(t.year, t.month, t.day));
+    if s.days_any || s.weekdays_any { dom && dow } else { dom || dow }
+}
+
+pub fn matches(s: borrow parse::Schedule, t: borrow Time) -> bool {
+    has(s.months, t.month) && day_matches(s, t) && has(s.hours, t.hour) && has(s.minutes, t.minute)
+}
+
+// First matching minute strictly after `from`; None if nothing matches within 8 years.
+pub fn next_after(s: borrow parse::Schedule, from: Time) -> Time? {
+    let limit := from.year + 8;
+    var t := normalize(
+        Time {
+            year: from.year,
+            month: from.month,
+            day: from.day,
+            hour: from.hour,
+            minute: from.minute + 1,
+        },
+    );
+    loop {
+        if t.year > limit { return None; }
+        if !has(s.months, t.month) {
+            t = normalize(Time { year: t.year, month: t.month, day: 32, hour: 0, minute: 0 });
+        } else if !day_matches(s, t.borrow()) {
+            t = normalize(
+                Time { year: t.year, month: t.month, day: t.day + 1, hour: 0, minute: 0 },
+            );
+        } else if !has(s.hours, t.hour) {
+            t = normalize(
+                Time { year: t.year, month: t.month, day: t.day, hour: t.hour + 1, minute: 0 },
+            );
+        } else if !has(s.minutes, t.minute) {
+            t = normalize(
+                Time {
+                    year: t.year,
+                    month: t.month,
+                    day: t.day,
+                    hour: t.hour,
+                    minute: t.minute + 1,
+                },
+            );
+        } else {
+            return Some(t);
+        }
+    }
+    None
+}
+
+fn at(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Time {
+    Time { year: year, month: month, day: day, hour: hour, minute: minute }
+}
+
+fn same(a: borrow Time, b: borrow Time) -> bool {
+    a
+        .year == b
+        .year
+        && a
+        .month == b
+        .month
+        && a
+        .day == b
+        .day
+        && a
+        .hour == b
+        .hour
+        && a
+        .minute == b
+        .minute
+}
+
+// Asserts that `spec` fires next at `want` after `from`.
+fn expect_next(spec: string, from: Time, want: Time) -> bool {
+    let s := try parse::parse(spec.borrow()) else { return false; };
+    match next_after(s.borrow(), from) {
+        Some(t) => same(t.borrow(), want.borrow()),
+        None => false,
+    }
+}
+
+test fn every_minute() {
+    assert(expect_next("* * * * *", at(2026, 12, 8, 7, 6), at(2026, 12, 8, 7, 7)));
+    assert(expect_next("* * * * *", at(2026, 12, 31, 23, 59), at(2027, 1, 1, 0, 0)));
+}
+
+test fn step_minutes() {
+    assert(expect_next("*/15 * * * *", at(2026, 12, 8, 7, 6), at(2026, 12, 8, 7, 15)));
+    assert(expect_next("*/15 * * * *", at(2026, 12, 8, 7, 45), at(2026, 12, 8, 8, 0)));
+}
+
+test fn daily_and_hourly() {
+    assert(expect_next("30 2 * * *", at(2026, 12, 8, 7, 6), at(2026, 12, 9, 2, 30)));
+    assert(expect_next("0 9-17 * * *", at(2026, 12, 8, 17, 0), at(2026, 12, 9, 9, 0)));
+}
+
+test fn weekday_rules() {
+    // 2026-12-08 is a Tuesday; the next Monday is the 14th.
+    assert(expect_next("0 8 * * mon", at(2026, 12, 8, 7, 6), at(2026, 12, 14, 8, 0)));
+    assert(expect_next("0 0 * * sat,sun", at(2026, 12, 8, 7, 6), at(2026, 12, 12, 0, 0)));
+}
+
+test fn month_and_year_rollover() {
+    assert(expect_next("0 0 1 jan *", at(2026, 12, 8, 7, 6), at(2027, 1, 1, 0, 0)));
+    assert(expect_next("0 0 1 1 *", at(2027, 1, 1, 0, 0), at(2028, 1, 1, 0, 0)));
+}
+
+test fn leap_day_schedule() {
+    assert(expect_next("0 0 29 2 *", at(2026, 12, 8, 7, 6), at(2028, 2, 29, 0, 0)));
+    assert(expect_next("0 0 29 2 *", at(2096, 2, 29, 0, 0), at(2104, 2, 29, 0, 0)));
+}
+
+test fn dom_or_dow_when_both_restricted() {
+    // Friday the 13th semantics: day 13 OR any Friday. 2026-12-08 -> Friday the 11th.
+    assert(expect_next("0 0 13 * fri", at(2026, 12, 8, 7, 6), at(2026, 12, 11, 0, 0)));
+}
+
+test fn impossible_date_gives_none() {
+    let spec := "0 0 31 2 *";
+    let s := try parse::parse(spec.borrow()) else {
+        assert(false);
+        return;
+    };
+    let res := next_after(s.borrow(), at(2026, 1, 1, 0, 0));
+    assert(res.is_none());
+}
+
+test fn matches_checks_one_minute() {
+    let spec := "5 4 * * *";
+    let s := try parse::parse(spec.borrow()) else {
+        assert(false);
+        return;
+    };
+    let hit := at(2026, 6, 1, 4, 5);
+    let miss := at(2026, 6, 1, 4, 6);
+    assert(matches(s.borrow(), hit.borrow()));
+    assert(!matches(s.borrow(), miss.borrow()));
+}

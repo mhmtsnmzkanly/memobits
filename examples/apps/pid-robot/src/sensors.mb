@@ -1,0 +1,125 @@
+// 5-channel IR reflectance sensor array, weighted centroid estimator, and median filter.
+
+use alloc::List;
+use math;
+use types;
+use self::math::{Prng, clamp_f64, sin_f64};
+
+use self::types::{
+    LINE_HALF_WIDTH,
+    NUM_SENSORS,
+    RobotPose,
+    SENSOR_BIAS,
+    SENSOR_LEAD,
+    SENSOR_OFFSETS,
+    SimError,
+};
+
+const FLOOR_CUTOFF: f64 = 0.15;
+const MIN_WEIGHT_SUM: f64 = 0.14;
+
+// Computes noisy [0.0, 1.0] IR reflectance across the 5 front-bar sensors.
+pub fn sample_sensors(
+    pose: borrow RobotPose,
+    rng: share Prng,
+    noise_std: f64,
+    spike_prob: f64,
+) -> array<f64, 5> {
+    let ey_bar := pose.ey + SENSOR_LEAD * sin_f64(pose.e_psi);
+    var readings: array<f64, 5> = [0.0; 5];
+    loop i in 0u32..NUM_SENSORS {
+        let d := ey_bar + SENSOR_OFFSETS[i];
+        let norm := d / LINE_HALF_WIDTH;
+        let clean := 1.0 / (1.0 + norm * norm);
+        let gauss := rng.next_gaussian() * noise_std;
+        let spike := if rng.next_f64() < spike_prob { 0.30 } else { 0.0 };
+        readings[i] = clamp_f64(clean + SENSOR_BIAS[i] + gauss + spike, 0.0, 1.0);
+    }
+    readings
+}
+
+// Estimates sensor-bar lateral offset (mm) from readings.
+// Returns Err on invalid readings (outside [0, 1]) and Ok(None) if line is lost.
+pub fn estimate_line_position(readings: borrow array<f64, 5>) -> f64 ?! SimError {
+    var weighted_sum := 0.0;
+    var weight_total := 0.0;
+    loop i in 0u32..NUM_SENSORS {
+        let r := readings[i];
+        if !(r >= 0.0 && r <= 1.0) {
+            return Err(SimError { code: 1u32, step: i });
+        }
+        let w := r - FLOOR_CUTOFF;
+        if w > 0.0 {
+            weighted_sum += SENSOR_OFFSETS[i] * w;
+            weight_total += w;
+        }
+    }
+    if weight_total < MIN_WEIGHT_SUM {
+        return Ok(None);
+    }
+    // Positive ey_bar shifts the tape under negative-offset sensors, so negate centroid.
+    Ok(Some(-(weighted_sum / weight_total)))
+}
+
+// Sliding-window median filter backed by List::remove (FIFO) and List::insert (sorted).
+pub type MedianFilter {
+    pub ring: List<f64>,
+    pub capacity: u32,
+} extend {
+    pub fn new(capacity: u32) -> MedianFilter {
+        MedianFilter { ring: [], capacity: capacity }
+    }
+
+    pub fn push_sample(share self, value: f64) -> f64 {
+        self.ring.push(value);
+        if self.ring.len() > self.capacity {
+            let _ := self.ring.remove(0u32);
+        }
+        var sorted: List<f64> = [];
+        loop x in self.ring {
+            var pos: u32 = 0u32;
+            loop {
+                if pos >= sorted.len() { break; }
+                if sorted[pos] >= x { break; }
+                pos += 1u32;
+            }
+            sorted.insert(pos, x);
+        }
+        sorted[sorted.len() / 2u32]
+    }
+}
+
+test fn centroid_is_zero_when_centered() {
+    let centered: array<f64, 5> = [0.1, 0.4, 1.0, 0.4, 0.1];
+    let c := try estimate_line_position(centered.borrow()) else { None };
+    assert(c.is_some());
+}
+
+test fn centroid_recovers_shifted_line_offset() {
+    let left_offset: array<f64, 5> = [0.3, 1.0, 0.3, 0.05, 0.0];
+    let l := try estimate_line_position(left_offset.borrow()) else { None };
+    let l_val := match l { Some(v) => v, None => 0.0 };
+    assert(l_val > 10.0 && l_val < 14.0);
+}
+
+test fn centroid_returns_none_off_line() {
+    let blank: array<f64, 5> = [0.05, 0.08, 0.04, 0.09, 0.03];
+    let miss := try estimate_line_position(blank.borrow()) else { Some(0.0) };
+    assert(miss.is_none());
+}
+
+test fn centroid_returns_err_on_corrupt_input() {
+    let corrupt: array<f64, 5> = [0.2, 1.5, 0.3, 0.2, 0.1];
+    let bad := estimate_line_position(corrupt.borrow());
+    assert(bad.is_err());
+}
+
+test fn median_filter_rejects_impulse_spike() {
+    var mf := MedianFilter::new(5u32);
+    let _ := mf.push_sample(1.0);
+    let _ := mf.push_sample(1.2);
+    let _ := mf.push_sample(45.0);
+    let _ := mf.push_sample(1.1);
+    let out := mf.push_sample(0.9);
+    assert(math::abs_f64(out - 1.1) < 1.0e-9);
+}

@@ -1,0 +1,501 @@
+use alloc::{Box, List};
+use controller;
+use controller::SignalController;
+use types;
+
+use types::{
+    Approach,
+    ControllerMode,
+    JunctionError,
+    PhaseId,
+    PhaseLog,
+    SimConfig,
+    Turn,
+    Vehicle,
+    VehicleKind,
+};
+
+pub type JunctionStats {
+    pub arrived: u32,
+    pub departed: u32,
+    pub total_wait_ticks: u64,
+    pub max_wait_ticks: u32,
+    pub emergency_served: u32,
+}
+
+pub type JunctionMetrics {
+    pub arrived: u32,
+    pub departed: u32,
+    pub queued: u32,
+    pub total_wait_ticks: u64,
+    pub max_wait_ticks: u32,
+    pub emergency_served: u32,
+    pub phases_completed: u32,
+    pub cycles: u32,
+}
+
+pub fn new_stats() -> JunctionStats {
+    JunctionStats {
+        arrived: 0u32,
+        departed: 0u32,
+        total_wait_ticks: 0u64,
+        max_wait_ticks: 0u32,
+        emergency_served: 0u32,
+    }
+}
+
+pub fn make_rng(seed: u32) -> var fn() -> u32 {
+    var state := seed;
+    fn() -> u32 {
+        state = state.wrapping_mul(1664525u32).wrapping_add(1013904223u32);
+        (state >> 16) & 0x7FFF_u32
+    }
+}
+
+pub fn count_matching(queue: borrow List<Vehicle>, pred: fn(borrow Vehicle) -> bool) -> u32 {
+    var count: u32 = 0u32;
+    loop v in queue {
+        if pred(v) {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+fn count_lane(queue: borrow List<Vehicle>, lane_idx: u32) -> u32 {
+    var n: u32 = 0u32;
+    loop v in queue {
+        if types::lane_index(v.approach.borrow(), v.turn.borrow()) == lane_idx {
+            n += 1u32;
+        }
+    }
+    n
+}
+
+fn find_insert_index(queue: borrow List<Vehicle>, lane_idx: u32, emergency: bool) -> u32 {
+    var pos: u32 = 0u32;
+    loop i in 0u32..queue.len() {
+        let cur_lane := types::lane_index(queue[i].approach.borrow(), queue[i].turn.borrow());
+        if cur_lane < lane_idx {
+            pos = i + 1u32;
+        } else if cur_lane == lane_idx {
+            if emergency {
+                if types::is_emergency(queue[i].borrow()) {
+                    pos = i + 1u32;
+                } else {
+                    return i;
+                }
+            } else {
+                pos = i + 1u32;
+            }
+        } else {
+            return pos;
+        }
+    }
+    pos
+}
+
+// Inserts a vehicle into its lane slice; Emergency vehicles jump ahead of
+// non-emergency vehicles in the same lane.
+pub fn enqueue_vehicle(
+    queue: share List<Vehicle>,
+    v: Vehicle,
+    max_cap: u32,
+) -> u32 ! JunctionError {
+    let lane := types::lane_index(v.approach.borrow(), v.turn.borrow());
+    if count_lane(queue.borrow(), lane) >= max_cap {
+        return Err(JunctionError { code: 4u32, phase_idx: 0u32, lane_idx: lane });
+    }
+    let emerg := types::is_emergency(v.borrow());
+    let idx := find_insert_index(queue.borrow(), lane, emerg);
+    queue.insert(idx, v);
+    Ok(idx)
+}
+
+fn find_lane_front(queue: borrow List<Vehicle>, lane_idx: u32) -> u32? {
+    loop i in 0u32..queue.len() {
+        if types::lane_index(queue[i].approach.borrow(), queue[i].turn.borrow()) == lane_idx {
+            return Some(i);
+        }
+    }
+    None
+}
+
+// Pops the front vehicle of `lane_idx` using List::remove.
+pub fn try_pop_lane_front(queue: share List<Vehicle>, lane_idx: u32) -> Vehicle ?! JunctionError {
+    if lane_idx >= types::NUM_LANES {
+        return Err(JunctionError { code: 2u32, phase_idx: 0u32, lane_idx: lane_idx });
+    }
+    let hit := find_lane_front(queue.borrow(), lane_idx);
+    match hit {
+        Some(idx) => Ok(Some(queue.remove(idx))),
+        None => Ok(None),
+    }
+}
+
+pub fn compute_lane_demands(queue: borrow List<Vehicle>) -> array<u32, 8> {
+    var demands: array<u32, 8> = [0u32; 8];
+    loop v in queue {
+        let lane := types::lane_index(v.approach.borrow(), v.turn.borrow());
+        demands[lane] += 1u32;
+    }
+    demands
+}
+
+fn find_emergency_phase(queue: borrow List<Vehicle>) -> PhaseId? {
+    loop v in queue {
+        if types::is_emergency(v) {
+            let lane := types::lane_index(v.approach.borrow(), v.turn.borrow());
+            let ph := try types::lane_phase(lane) else { PhaseId::NsThrough };
+            return Some(ph);
+        }
+    }
+    None
+}
+
+fn approach_from_u32(idx: u32) -> Approach {
+    let m := idx % 4u32;
+    if m == 0u32 {
+        Approach::North
+    } else if m == 1u32 {
+        Approach::South
+    } else if m == 2u32 {
+        Approach::East
+    } else {
+        Approach::West
+    }
+}
+
+fn turn_from_roll(r: u32) -> Turn {
+    let m := r % 10u32;
+    if m < 6u32 {
+        Turn::Through
+    } else if m < 8u32 {
+        Turn::Left
+    } else {
+        Turn::Right
+    }
+}
+
+fn kind_from_roll(r: u32) -> VehicleKind {
+    if r % 12u32 == 0u32 {
+        VehicleKind::Bus
+    } else {
+        VehicleKind::Car
+    }
+}
+
+// Builds a deterministic arrival stream with a mid-run Eastbound platoon
+// and a scheduled Emergency ambulance at tick 26.
+pub fn build_arrival_schedule(cfg: borrow SimConfig) -> List<Vehicle> {
+    var stream: List<Vehicle> = [];
+    var rng := make_rng(cfg.seed);
+    var vid: u32 = 1u32;
+    loop tick in 0u32..cfg.total_ticks {
+        let r1 := rng();
+        if r1 % 100u32 < 65u32 {
+            let app := approach_from_u32(r1 / 7u32);
+            let turn := turn_from_roll(r1 / 11u32);
+            let kind := kind_from_roll(r1);
+            let clr := types::vehicle_clearance(kind.borrow());
+            stream
+                .push(
+                Vehicle {
+                    id: vid,
+                    kind: kind,
+                    approach: app,
+                    turn: turn,
+                    arrival_tick: tick,
+                    wait_ticks: 0u32,
+                    clearance_ticks: clr,
+                },
+            );
+            vid += 1u32;
+        }
+        // Asymmetric Eastbound rush platoon during ticks 12..20.
+        if tick >= 12u32 && tick < 20u32 && tick % 2u32 == 0u32 {
+            stream
+                .push(
+                Vehicle {
+                    id: vid,
+                    kind: VehicleKind::Car,
+                    approach: Approach::East,
+                    turn: Turn::Through,
+                    arrival_tick: tick,
+                    wait_ticks: 0u32,
+                    clearance_ticks: 1u32,
+                },
+            );
+            vid += 1u32;
+        }
+        // Emergency vehicle arriving on Eastbound Left at tick 26.
+        if tick == 26u32 {
+            stream
+                .push(
+                Vehicle {
+                    id: vid,
+                    kind: VehicleKind::Emergency,
+                    approach: Approach::East,
+                    turn: Turn::Left,
+                    arrival_tick: tick,
+                    wait_ticks: 0u32,
+                    clearance_ticks: 1u32,
+                },
+            );
+            vid += 1u32;
+        }
+    }
+    stream
+}
+
+// Executes vehicle arrivals, green-lane discharges, and wait accumulation for `tick`.
+// Returns updated `(SignalController, PhaseTransition?)`.
+pub fn step_queues_and_signal(
+    ctrl: SignalController,
+    queue: share List<Vehicle>,
+    stats: share JunctionStats,
+    arrivals: borrow List<Vehicle>,
+    tick: u32,
+    cfg: borrow SimConfig,
+) -> (SignalController, controller::PhaseTransition?) {
+    // 1. Enqueue arrivals for this tick.
+    loop v in arrivals {
+        if v.arrival_tick == tick {
+            let cloned := types::clone_vehicle(v);
+            let res := enqueue_vehicle(queue, cloned, cfg.max_lane_capacity);
+            if res.is_ok() {
+                stats.arrived += 1u32;
+            }
+        }
+    }
+
+    // 2. Discharge up to 1 vehicle per active green lane if startup lost time elapsed.
+    if controller::is_discharge_ready(ctrl.borrow()) {
+        loop lane in 0u32..types::NUM_LANES {
+            if types::lane_served_by(ctrl.phase.borrow(), lane) {
+                let front_opt := find_lane_front(queue.borrow(), lane);
+                match front_opt {
+                    Some(idx) => {
+                        if queue[idx].clearance_ticks > 1u32 {
+                            queue[idx].clearance_ticks -= 1u32;
+                        } else {
+                            let dep := queue.remove(idx);
+                            stats.departed += 1u32;
+                            stats.total_wait_ticks += dep.wait_ticks as u64;
+                            if dep.wait_ticks > stats.max_wait_ticks {
+                                stats.max_wait_ticks = dep.wait_ticks;
+                            }
+                            if types::is_emergency(dep.borrow()) {
+                                stats.emergency_served += 1u32;
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    // 3. Accumulate 1 wait tick for all remaining queued vehicles.
+    loop i in 0u32..queue.len() {
+        queue[i].wait_ticks += 1u32;
+    }
+
+    // 4. Advance controller using post-discharge queue demands.
+    let demands := compute_lane_demands(queue.borrow());
+    let emerg := find_emergency_phase(queue.borrow());
+    controller::step_controller(ctrl, demands.borrow(), emerg, tick, cfg.startup_lost)
+}
+
+pub fn collect_metrics(
+    stats: borrow JunctionStats,
+    queue: borrow List<Vehicle>,
+    history: borrow PhaseLog,
+    cycles: u32,
+) -> JunctionMetrics {
+    var pending_wait: u64 = 0u64;
+    var cur_max := stats.max_wait_ticks;
+    loop v in queue {
+        pending_wait += v.wait_ticks as u64;
+        if v.wait_ticks > cur_max {
+            cur_max = v.wait_ticks;
+        }
+    }
+    JunctionMetrics {
+        arrived: stats.arrived,
+        departed: stats.departed,
+        queued: queue.len(),
+        total_wait_ticks: stats.total_wait_ticks + pending_wait,
+        max_wait_ticks: cur_max,
+        emergency_served: stats.emergency_served,
+        phases_completed: types::phase_log_len(history),
+        cycles: cycles,
+    }
+}
+
+test fn emergency_vehicle_jumps_ahead_in_lane() {
+    var q: List<Vehicle> = [];
+    let c1 := Vehicle {
+        id: 1u32,
+        kind: VehicleKind::Car,
+        approach: Approach::East,
+        turn: Turn::Left,
+        arrival_tick: 0u32,
+        wait_ticks: 0u32,
+        clearance_ticks: 1u32,
+    };
+    let c2 := Vehicle {
+        id: 2u32,
+        kind: VehicleKind::Car,
+        approach: Approach::East,
+        turn: Turn::Left,
+        arrival_tick: 1u32,
+        wait_ticks: 0u32,
+        clearance_ticks: 1u32,
+    };
+    let amb := Vehicle {
+        id: 3u32,
+        kind: VehicleKind::Emergency,
+        approach: Approach::East,
+        turn: Turn::Left,
+        arrival_tick: 2u32,
+        wait_ticks: 0u32,
+        clearance_ticks: 1u32,
+    };
+    let r1 := enqueue_vehicle(q.share(), c1, 8u32);
+    let r2 := enqueue_vehicle(q.share(), c2, 8u32);
+    let r3 := enqueue_vehicle(q.share(), amb, 8u32);
+    assert(r1.is_ok() && r2.is_ok() && r3.is_ok());
+    assert(q[0].id == 3u32);
+    assert(q[1].id == 1u32);
+    assert(q[2].id == 2u32);
+}
+
+test fn enqueue_rejects_full_lane_and_pop_handles_empty() {
+    var q: List<Vehicle> = [];
+    let v1 := Vehicle {
+        id: 10u32,
+        kind: VehicleKind::Car,
+        approach: Approach::North,
+        turn: Turn::Through,
+        arrival_tick: 0u32,
+        wait_ticks: 0u32,
+        clearance_ticks: 1u32,
+    };
+    let v2 := Vehicle {
+        id: 11u32,
+        kind: VehicleKind::Bus,
+        approach: Approach::North,
+        turn: Turn::Through,
+        arrival_tick: 0u32,
+        wait_ticks: 0u32,
+        clearance_ticks: 2u32,
+    };
+    let ok1 := enqueue_vehicle(q.share(), v1, 1u32);
+    assert(ok1.is_ok());
+    let full := enqueue_vehicle(q.share(), v2, 1u32);
+    assert(full.is_err());
+
+    let popped := try_pop_lane_front(q.share(), 0u32);
+    assert(popped.is_ok());
+    let empty_pop := try_pop_lane_front(q.share(), 0u32);
+    let opt := try empty_pop else { None };
+    assert(opt.is_none());
+}
+
+test fn closure_counts_buses_and_conservation_holds() {
+    let cfg := Box(types::default_config(ControllerMode::Actuated));
+    let arrivals := build_arrival_schedule(cfg.borrow());
+    let mode := types::clone_mode(cfg.mode.borrow());
+    var ctrl := controller::new_controller(mode, cfg.startup_lost);
+    var queue: List<Vehicle> = [];
+    var stats := new_stats();
+    var history := PhaseLog::Empty;
+    loop t in 0u32..cfg.total_ticks {
+        let (next_ctrl, tr) := step_queues_and_signal(
+            ctrl,
+            queue.share(),
+            stats.share(),
+            arrivals.borrow(),
+            t,
+            cfg.borrow(),
+        );
+        ctrl = next_ctrl;
+        match tr {
+            Some(info) => {
+                let logged_phase := types::clone_phase(info.completed_phase.borrow());
+                history = PhaseLog::Entry(
+                    logged_phase,
+                    info.start_tick,
+                    info.end_tick,
+                    info.green_ticks,
+                    Box(replace(history, PhaseLog::Empty)),
+                );
+            }
+            None => {}
+        }
+    }
+    let m := collect_metrics(stats.borrow(), queue.borrow(), history.borrow(), ctrl.cycle_count);
+    assert(m.arrived == m.departed + m.queued);
+    assert(m.emergency_served == 1u32);
+
+    let bus_pred := fn(v: borrow Vehicle) -> bool {
+        match v.kind {
+            VehicleKind::Bus => true,
+            _ => false,
+        }
+    };
+    let queued_buses := count_matching(queue.borrow(), bus_pred);
+    assert(queued_buses <= m.queued);
+}
+
+test fn bus_takes_two_green_ticks_after_startup_lost() {
+    let cfg := types::default_config(ControllerMode::Actuated);
+    var ctrl := controller::new_controller(ControllerMode::Actuated, cfg.startup_lost);
+    var queue: List<Vehicle> = [];
+    var stats := new_stats();
+    var arrivals: List<Vehicle> = [];
+    arrivals
+        .push(
+        Vehicle {
+            id: 50u32,
+            kind: VehicleKind::Bus,
+            approach: Approach::North,
+            turn: Turn::Through,
+            arrival_tick: 0u32,
+            wait_ticks: 0u32,
+            clearance_ticks: 2u32,
+        },
+    );
+    // Tick 0: startup_lost=1 blocks discharge.
+    let (c0, _) := step_queues_and_signal(
+        ctrl,
+        queue.share(),
+        stats.share(),
+        arrivals.borrow(),
+        0u32,
+        cfg.borrow(),
+    );
+    assert(stats.departed == 0u32);
+    // Tick 1: bus clearance drops from 2 -> 1, still queued.
+    let (c1, _) := step_queues_and_signal(
+        c0,
+        queue.share(),
+        stats.share(),
+        arrivals.borrow(),
+        1u32,
+        cfg.borrow(),
+    );
+    assert(stats.departed == 0u32);
+    // Tick 2: bus finishes clearing and departs with wait_ticks=2.
+    let (_c2, _) := step_queues_and_signal(
+        c1,
+        queue.share(),
+        stats.share(),
+        arrivals.borrow(),
+        2u32,
+        cfg.borrow(),
+    );
+    assert(stats.departed == 1u32);
+    assert(stats.total_wait_ticks == 2u64);
+}

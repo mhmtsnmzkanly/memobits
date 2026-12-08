@@ -1,0 +1,307 @@
+// Track builder, differential-drive kinematics, and closed-loop simulation runner.
+
+use alloc::Box;
+use alloc::List;
+use math;
+use pid;
+use sensors;
+use types;
+use self::math::{Prng, abs_f64, clamp_f64, cos_f64, make_prng, sin_f64, sqrt_f64};
+use self::pid::{PidController, step_controller, validate_gains};
+use self::sensors::{MedianFilter, estimate_line_position, sample_sensors};
+
+use self::types::{
+    BASE_SPEED,
+    DT,
+    MAX_WHEEL_SPEED,
+    PidGains,
+    RobotPose,
+    RobotState,
+    RunSummary,
+    SimError,
+    TelemetrySample,
+    TrackKind,
+    TrackSegment,
+    WHEEL_BASE,
+    make_segment,
+};
+
+const MAX_LOST_STEPS: u32 = 35u32;
+const MAX_SIM_STEPS: u32 = 2500u32;
+const SEARCH_STEER: f64 = 160.0;
+
+// Builds a 2400 mm S-curve chicane test course.
+pub fn build_chicane_track() -> List<TrackSegment> {
+    var track: List<TrackSegment> = [];
+    track.push(make_segment(TrackKind::Straight, 400.0, 1.0));
+    track.push(make_segment(TrackKind::CurveLeft, 500.0, 260.0));
+    track.push(make_segment(TrackKind::Straight, 300.0, 1.0));
+    track.push(make_segment(TrackKind::CurveRight, 600.0, 220.0));
+    track.push(make_segment(TrackKind::CurveLeft, 300.0, 300.0));
+    track.push(make_segment(TrackKind::Straight, 300.0, 1.0));
+    track
+}
+
+pub fn track_length(track: borrow List<TrackSegment>) -> f64 {
+    var total := 0.0;
+    loop seg in track {
+        total += seg.length;
+    }
+    total
+}
+
+pub fn curvature_at(track: borrow List<TrackSegment>, s: f64) -> f64 {
+    var acc := 0.0;
+    loop seg in track {
+        acc += seg.length;
+        if s <= acc {
+            return seg.curvature;
+        }
+    }
+    0.0
+}
+
+pub fn count_samples(
+    samples: borrow List<TelemetrySample>,
+    pred: fn(borrow TelemetrySample) -> bool,
+) -> u32 {
+    var hits: u32 = 0u32;
+    loop item in samples {
+        if pred(item.borrow()) {
+            hits += 1u32;
+        }
+    }
+    hits
+}
+
+pub fn run_simulation(
+    track: borrow List<TrackSegment>,
+    gains: borrow PidGains,
+    noise_std_fn: fn(u32) -> f64,
+    spike_prob: f64,
+    filter_window: u32,
+    seed: u32,
+    initial_ey: f64,
+    samples: share List<TelemetrySample>,
+) -> RunSummary ! SimError {
+    if track.len() == 0u32 {
+        return Err(SimError { code: 5u32, step: 0u32 });
+    }
+    let _ := try validate_gains(gains) else err {
+        return Err(err);
+    };
+    var ctrl := Box(PidController::new(gains));
+    ctrl.reset();
+    let total_len := track_length(track);
+    let u_max := MAX_WHEEL_SPEED - BASE_SPEED;
+    var rng := make_prng(seed);
+    var filter := MedianFilter::new(filter_window);
+    var pose := RobotPose { s: 0.0, ey: initial_ey, e_psi: 0.0 };
+    var state := RobotState::Following;
+    var lost_streak: u32 = 0u32;
+    var lost_total: u32 = 0u32;
+    var last_err := 0.0;
+    var sum_sq_err := 0.0;
+    var max_abs_err := 0.0;
+    var step: u32 = 0u32;
+
+    loop {
+        if pose.s >= total_len || step >= MAX_SIM_STEPS {
+            state = RobotState::Finished;
+            break;
+        }
+        let n_std := noise_std_fn(step);
+        let raw := sample_sensors(pose.borrow(), rng.share(), n_std, spike_prob);
+        let maybe_ey := try estimate_line_position(raw.borrow()) else err {
+            return Err(SimError { code: err.code, step: step });
+        };
+
+        var est_ey := pose.ey;
+        var steer := 0.0;
+        var is_lost := false;
+        var pid_err := 0.0;
+        var has_meas := false;
+        match maybe_ey {
+            Some(meas) => {
+                let smoothed := filter.push_sample(meas);
+                est_ey = smoothed;
+                pid_err = -smoothed;
+                last_err = pid_err;
+                lost_streak = 0u32;
+                state = RobotState::Following;
+                has_meas = true;
+            }
+            None => {
+                is_lost = true;
+                lost_streak += 1u32;
+                lost_total += 1u32;
+                if lost_streak > MAX_LOST_STEPS {
+                    return Err(SimError { code: 2u32, step: step });
+                }
+                if last_err >= 0.0 {
+                    state = RobotState::SearchLeft;
+                    steer = SEARCH_STEER;
+                } else {
+                    state = RobotState::SearchRight;
+                    steer = -SEARCH_STEER;
+                }
+            }
+        }
+        if has_meas {
+            steer = step_controller(ctrl.share(), pid_err, DT, u_max);
+        }
+
+        let v_left := clamp_f64(BASE_SPEED - steer, 0.0, MAX_WHEEL_SPEED);
+        let v_right := clamp_f64(BASE_SPEED + steer, 0.0, MAX_WHEEL_SPEED);
+        let v := 0.5 * (v_left + v_right);
+        let omega := (v_right - v_left) / WHEEL_BASE;
+
+        let kappa := curvature_at(track, pose.s);
+        let denom := clamp_f64(1.0 - kappa * pose.ey, 0.25, 4.0);
+        let cos_p := cos_f64(pose.e_psi);
+        let sin_p := sin_f64(pose.e_psi);
+        let ds_dt := v * cos_p / denom;
+
+        pose.s += ds_dt * DT;
+        pose.ey += v * sin_p * DT;
+        pose.e_psi += (omega - kappa * ds_dt) * DT;
+
+        let ae := abs_f64(pose.ey);
+        sum_sq_err += pose.ey * pose.ey;
+        if ae > max_abs_err { max_abs_err = ae; }
+
+        if step % 10u32 == 0u32 {
+            samples
+                .push(
+                TelemetrySample {
+                    step: step,
+                    s: pose.s,
+                    ey: pose.ey,
+                    est_ey: est_ey,
+                    steer: steer,
+                    lost: is_lost,
+                },
+            );
+        }
+        step += 1u32;
+    }
+
+    let completed := match state {
+        RobotState::Finished => pose.s >= total_len,
+        RobotState::Following => false,
+        RobotState::SearchLeft => false,
+        RobotState::SearchRight => false,
+    };
+    let rms := if step > 0u32 { sqrt_f64(sum_sq_err / (step as f64)) } else { 0.0 };
+    Ok(
+        RunSummary {
+            completed: completed,
+            steps: step,
+            rms_error: rms,
+            max_abs_error: max_abs_err,
+            lost_count: lost_total,
+            final_s: pose.s,
+        },
+    )
+}
+
+fn empty_summary() -> RunSummary {
+    RunSummary {
+        completed: false,
+        steps: 0u32,
+        rms_error: 999.0,
+        max_abs_error: 999.0,
+        lost_count: 0u32,
+        final_s: 0.0,
+    }
+}
+
+test fn clean_run_completes_track_with_low_rms() {
+    let track := build_chicane_track();
+    let gains := PidGains { kp: 18.0, ki: 12.0, kd: 2.2, i_max: 15.0, d_alpha: 0.30 };
+    var samples: List<TelemetrySample> = [];
+    let zero_noise := fn(_s: u32) -> f64 => 0.0;
+    let res := run_simulation(
+        track.borrow(),
+        gains.borrow(),
+        zero_noise,
+        0.0,
+        1u32,
+        1u32,
+        6.0,
+        samples.share(),
+    );
+    let summary := try res else { empty_summary() };
+    assert(summary.completed && summary.rms_error < 4.0);
+}
+
+test fn noisy_filtered_pid_beats_unfiltered_p_only() {
+    let track := build_chicane_track();
+    let pid_gains := PidGains { kp: 18.0, ki: 12.0, kd: 2.2, i_max: 15.0, d_alpha: 0.30 };
+    let p_gains := PidGains { kp: 18.0, ki: 0.0, kd: 0.0, i_max: 0.0, d_alpha: 1.0 };
+    var s_pid: List<TelemetrySample> = [];
+    var s_p: List<TelemetrySample> = [];
+
+    let r_pid := try run_simulation(
+        track.borrow(),
+        pid_gains.borrow(),
+        fn(_step: u32) -> f64 => 0.045,
+        0.02,
+        5u32,
+        77u32,
+        6.0,
+        s_pid.share(),
+    ) else { empty_summary() };
+    let r_p := try run_simulation(
+        track.borrow(),
+        p_gains.borrow(),
+        fn(_step: u32) -> f64 => 0.045,
+        0.02,
+        1u32,
+        77u32,
+        6.0,
+        s_p.share(),
+    ) else { empty_summary() };
+
+    assert(r_pid.completed && r_pid.rms_error < r_p.rms_error);
+}
+
+test fn extreme_initial_offset_loses_line_and_errors() {
+    let track := build_chicane_track();
+    let gains := PidGains { kp: 1.0, ki: 0.0, kd: 0.0, i_max: 1.0, d_alpha: 0.5 };
+    var samples: List<TelemetrySample> = [];
+    let noise := fn(_step: u32) -> f64 => 0.05;
+    let res := run_simulation(
+        track.borrow(),
+        gains.borrow(),
+        noise,
+        0.0,
+        1u32,
+        9u32,
+        85.0,
+        samples.share(),
+    );
+    assert(res.is_err());
+}
+
+test fn count_samples_closure_filter() {
+    let track := build_chicane_track();
+    let gains := PidGains { kp: 18.0, ki: 12.0, kd: 2.2, i_max: 15.0, d_alpha: 0.30 };
+    var samples: List<TelemetrySample> = [];
+    let zero_noise := fn(_s: u32) -> f64 => 0.0;
+    let _ := run_simulation(
+        track.borrow(),
+        gains.borrow(),
+        zero_noise,
+        0.0,
+        1u32,
+        1u32,
+        4.0,
+        samples.share(),
+    );
+    let tight := count_samples(
+        samples.borrow(),
+        fn(t: borrow TelemetrySample) -> bool => abs_f64(t.ey) < 5.0,
+    );
+    assert(tight > 0u32);
+}

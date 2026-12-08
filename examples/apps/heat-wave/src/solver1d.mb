@@ -1,0 +1,282 @@
+// 1D finite-difference solvers for the heat (FTCS) and wave (leapfrog) equations.
+use alloc::List;
+use model;
+use model::{Boundary, ProbeSample, SolverError, approx_eq, ERR_INVALID_GRID};
+
+pub type Field1D {
+    pub len: u32,
+    pub curr: List<f64>,
+    pub prev: List<f64>,
+    pub next: List<f64>,
+    pub steps: u32,
+}
+
+// Helper for 1D boundary-aware neighbor lookup on `buf`.
+fn left_val_1d(buf: borrow List<f64>, i: u32, n: u32, bc: borrow Boundary) -> f64 {
+    if i > 0u32 {
+        return buf[i - 1u32];
+    }
+    match bc {
+        Boundary::Dirichlet(v) => v,
+        Boundary::Neumann => buf[0u32],
+        Boundary::Periodic => buf[n - 1u32],
+    }
+}
+
+fn right_val_1d(buf: borrow List<f64>, i: u32, n: u32, bc: borrow Boundary) -> f64 {
+    if i + 1u32 < n {
+        return buf[i + 1u32];
+    }
+    match bc {
+        Boundary::Dirichlet(v) => v,
+        Boundary::Neumann => buf[n - 1u32],
+        Boundary::Periodic => buf[0u32],
+    }
+}
+
+pub fn init_heat_1d(len: u32, init_fn: borrow fn(u32) -> f64) -> Field1D ! SolverError {
+    if len < 3u32 {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_GRID,
+                detail: len,
+            },
+        );
+    }
+    var curr: List<f64> = [];
+    var prev: List<f64> = [];
+    var next: List<f64> = [];
+    loop i in 0u32..len {
+        let v := init_fn(i);
+        curr.push(v);
+        prev.push(v);
+        next.push(0.0);
+    }
+    Ok(
+        Field1D {
+            len: len,
+            curr: curr,
+            prev: prev,
+            next: next,
+            steps: 0u32,
+        },
+    )
+}
+
+// Initializes 1D wave with displacement `pos_fn` (u^0) and velocity `vel_fn` (v^0).
+// Computes u^1 via Taylor half-step so subsequent leapfrog steps are second-order.
+pub fn init_wave_1d(
+    len: u32,
+    pos_fn: borrow fn(u32) -> f64,
+    vel_fn: borrow fn(u32) -> f64,
+    dt: f64,
+    c_sq: f64,
+    bc: borrow Boundary,
+) -> Field1D ! SolverError {
+    if len < 3u32 {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_GRID,
+                detail: len,
+            },
+        );
+    }
+    var u0: List<f64> = [];
+    var u1: List<f64> = [];
+    var next: List<f64> = [];
+    loop i in 0u32..len {
+        let val := match bc {
+            Boundary::Dirichlet(v) => if i == 0u32 || i == len - 1u32 { v } else { pos_fn(i) }
+            Boundary::Neumann => pos_fn(i),
+            Boundary::Periodic => pos_fn(i),
+        };
+        u0.push(val);
+        u1.push(0.0);
+        next.push(0.0);
+    }
+    loop i in 0u32..len {
+        let is_fixed := match bc {
+            Boundary::Dirichlet(v) => if i == 0u32 || i == len - 1u32 {
+                u1[i] = v;
+                true
+            } else {
+                false
+            }
+            Boundary::Neumann => false,
+            Boundary::Periodic => false,
+        };
+        if !is_fixed {
+            let l := left_val_1d(u0.borrow(), i, len, bc);
+            let r := right_val_1d(u0.borrow(), i, len, bc);
+            let lap := l - 2.0 * u0[i] + r;
+            u1[i] = u0[i] + dt * vel_fn(i) + 0.5 * c_sq * lap;
+        }
+    }
+    Ok(
+        Field1D {
+            len: len,
+            curr: u1,
+            prev: u0,
+            next: next,
+            steps: 1u32,
+        },
+    )
+}
+
+pub fn step_heat_1d(field: share Field1D, r: f64, bc: borrow Boundary) {
+    let n := field.len;
+    loop i in 0u32..n {
+        let fixed := match bc {
+            Boundary::Dirichlet(v) => if i == 0u32 || i == n - 1u32 {
+                field.next[i] = v;
+                true
+            } else {
+                false
+            }
+            Boundary::Neumann => false,
+            Boundary::Periodic => false,
+        };
+        if !fixed {
+            let l := left_val_1d(field.curr.borrow(), i, n, bc);
+            let c := field.curr[i];
+            let rt := right_val_1d(field.curr.borrow(), i, n, bc);
+            field.next[i] = c + r * (l - 2.0 * c + rt);
+        }
+    }
+    swap(field.curr, field.next);
+    field.steps += 1u32;
+}
+
+pub fn step_wave_1d(field: share Field1D, c_sq: f64, bc: borrow Boundary) {
+    let n := field.len;
+    loop i in 0u32..n {
+        let fixed := match bc {
+            Boundary::Dirichlet(v) => if i == 0u32 || i == n - 1u32 {
+                field.next[i] = v;
+                true
+            } else {
+                false
+            }
+            Boundary::Neumann => false,
+            Boundary::Periodic => false,
+        };
+        if !fixed {
+            let l := left_val_1d(field.curr.borrow(), i, n, bc);
+            let c := field.curr[i];
+            let rt := right_val_1d(field.curr.borrow(), i, n, bc);
+            let lap := l - 2.0 * c + rt;
+            field.next[i] = 2.0 * c - field.prev[i] + c_sq * lap;
+        }
+    }
+    swap(field.prev, field.curr);
+    swap(field.curr, field.next);
+    field.steps += 1u32;
+}
+
+pub fn probe_1d(field: borrow Field1D, idx: u32) -> f64? {
+    field.curr.get(idx)
+}
+
+pub fn sample_1d(field: borrow Field1D) -> ProbeSample {
+    let n := field.len;
+    var min_v := field.curr[0u32];
+    var max_v := field.curr[0u32];
+    var total := 0.0;
+    loop i in 0u32..n {
+        let v := field.curr[i];
+        if v < min_v { min_v = v; }
+        if v > max_v { max_v = v; }
+        total += v;
+    }
+    ProbeSample {
+        step: field.steps,
+        min_val: min_v,
+        max_val: max_v,
+        energy: total,
+        center: field.curr[n / 2u32],
+    }
+}
+
+test fn heat_1d_constant_dirichlet_steady_state() {
+    let bc50 := Boundary::Dirichlet(50.0);
+    let const50 := fn(_i: u32) -> f64 { 50.0 };
+    var f50 := try init_heat_1d(7u32, const50) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..20u32 {
+        step_heat_1d(f50.share(), 0.25, bc50.borrow());
+    }
+    assert(approx_eq(f50.curr[3u32], 50.0, 1e-12));
+}
+
+test fn heat_1d_neumann_conserves_energy() {
+    let bc := Boundary::Neumann;
+    let spike := fn(i: u32) -> f64 { if i == 5u32 { 100.0 } else { 0.0 } };
+    var field := try init_heat_1d(11u32, spike) else {
+        assert(false);
+        return;
+    };
+    let before := sample_1d(field.borrow());
+    let initial_energy := before.energy;
+    loop _ in 0u32..40u32 {
+        step_heat_1d(field.share(), 0.4, bc.borrow());
+    }
+    let after := sample_1d(field.borrow());
+    assert(approx_eq(after.energy, initial_energy, 1e-9));
+}
+
+test fn heat_1d_peak_remains_symmetric() {
+    let bc := Boundary::Neumann;
+    let spike := fn(i: u32) -> f64 { if i == 5u32 { 100.0 } else { 0.0 } };
+    var field := try init_heat_1d(11u32, spike) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..10u32 {
+        step_heat_1d(field.share(), 0.4, bc.borrow());
+    }
+    assert(approx_eq(field.curr[3u32], field.curr[7u32], 1e-12));
+}
+
+test fn wave_1d_magic_cfl_inverts_at_half_period() {
+    // On a 5-point fixed-end string with C = 1.0 (c_sq = 1.0),
+    // a center spike inverts at step N-1 = 4.
+    let bc := Boundary::Dirichlet(0.0);
+    let pos := fn(i: u32) -> f64 { if i == 2u32 { 1.0 } else { 0.0 } };
+    let vel := fn(_i: u32) -> f64 { 0.0 };
+    var wave := try init_wave_1d(5u32, pos, vel, 1.0, 1.0, bc.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..3u32 {
+        step_wave_1d(wave.share(), 1.0, bc.borrow());
+    }
+    assert(approx_eq(wave.curr[2u32], -1.0, 1e-12));
+}
+
+test fn wave_1d_magic_cfl_returns_at_full_period() {
+    // On a 5-point fixed-end string with C = 1.0 (c_sq = 1.0),
+    // a center spike returns to its initial shape at step 2*(N-1) = 8.
+    let bc := Boundary::Dirichlet(0.0);
+    let pos := fn(i: u32) -> f64 { if i == 2u32 { 1.0 } else { 0.0 } };
+    let vel := fn(_i: u32) -> f64 { 0.0 };
+    var wave := try init_wave_1d(5u32, pos, vel, 1.0, 1.0, bc.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..7u32 {
+        step_wave_1d(wave.share(), 1.0, bc.borrow());
+    }
+    assert(approx_eq(wave.curr[2u32], 1.0, 1e-12));
+}
+
+test fn probe_1d_out_of_bounds_is_none() {
+    let init := fn(i: u32) -> f64 { i as f64 };
+    let field := try init_heat_1d(4u32, init) else {
+        assert(false);
+        return;
+    };
+    let out := probe_1d(field.borrow(), 10u32);
+    assert(out.is_none());
+}

@@ -1,0 +1,455 @@
+use alloc::{Box, List};
+
+use text::{
+    byte_or_zero,
+    count_run,
+    escape_html,
+    is_escapable_byte,
+    is_space_or_tab,
+    slice_or_empty,
+};
+
+use types::Inline;
+
+fn is_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+fn find_closing_ticks(src: borrow string, from: u32, end: u32, tick_len: u32) -> u32? {
+    var i := from;
+    loop {
+        if i >= end { break; }
+        if byte_or_zero(src, i) == 96u8 {
+            let run := count_run(src, i, end, 96u8);
+            if run == tick_len {
+                return Some(i);
+            }
+            i += run;
+        } else {
+            i += 1u32;
+        }
+    }
+    None
+}
+
+fn normalize_code_span(raw: borrow string) -> string {
+    let n := raw.len();
+    if n >= 2u32 && byte_or_zero(raw, 0u32) == 32u8 && byte_or_zero(raw, n - 1u32) == 32u8 {
+        var all_spaces := true;
+        var i: u32 = 0u32;
+        loop {
+            if i >= n { break; }
+            if byte_or_zero(raw, i) != 32u8 {
+                all_spaces = false;
+                break;
+            }
+            i += 1u32;
+        }
+        if !all_spaces {
+            return slice_or_empty(raw, 1u32, n - 1u32);
+        }
+    }
+    slice_or_empty(raw, 0u32, n)
+}
+
+fn find_closing_delim(src: borrow string, from: u32, end: u32, marker: u8, width: u32) -> u32? {
+    var i := from;
+    loop {
+        if i + width > end { break; }
+        let b := byte_or_zero(src, i);
+        if b == 92u8 && i + 1u32 < end {
+            i += 2u32;
+        } else if b == 96u8 {
+            let tick_len := count_run(src, i, end, 96u8);
+            let close := find_closing_ticks(src, i + tick_len, end, tick_len);
+            match close {
+                Some(pos) => { i = pos + tick_len; }
+                None => { i += tick_len; }
+            }
+        } else if b == marker {
+            let run := count_run(src, i, end, marker);
+            if width == 1u32 {
+                // Skip double runs when looking for single * or _ unless odd length >= 3.
+                if run == 1u32 || run >= 3u32 {
+                    if marker == 95u8 && i + 1u32 < end && is_alnum(byte_or_zero(src, i + 1u32)) {
+                        i += run;
+                    } else {
+                        return Some(i);
+                    }
+                } else {
+                    i += run;
+                }
+            } else if run >= width {
+                return Some(i + (run - width));
+            } else {
+                i += run;
+            }
+        } else {
+            i += 1u32;
+        }
+    }
+    None
+}
+
+type LinkBounds {
+    close_bracket: u32,
+    close_paren: u32,
+}
+
+fn find_link_end(src: borrow string, open_bracket: u32, end: u32) -> LinkBounds? {
+    var depth: u32 = 1u32;
+    var i := open_bracket + 1u32;
+    var close_bracket: u32 = end;
+    loop {
+        if i >= end { break; }
+        let b := byte_or_zero(src, i);
+        if b == 92u8 && i + 1u32 < end {
+            i += 2u32;
+        } else if b == 91u8 {
+            depth += 1u32;
+            i += 1u32;
+        } else if b == 93u8 {
+            depth -= 1u32;
+            if depth == 0u32 {
+                close_bracket = i;
+                break;
+            }
+            i += 1u32;
+        } else {
+            i += 1u32;
+        }
+    }
+    if close_bracket >= end || close_bracket + 1u32 >= end {
+        return None;
+    }
+    if byte_or_zero(src, close_bracket + 1u32) != 40u8 {
+        return None;
+    }
+    var j := close_bracket + 2u32;
+    var paren_depth: u32 = 1u32;
+    loop {
+        if j >= end { break; }
+        let c := byte_or_zero(src, j);
+        if c == 92u8 && j + 1u32 < end {
+            j += 2u32;
+        } else if c == 40u8 {
+            paren_depth += 1u32;
+            j += 1u32;
+        } else if c == 41u8 {
+            paren_depth -= 1u32;
+            if paren_depth == 0u32 {
+                return Some(LinkBounds { close_bracket: close_bracket, close_paren: j });
+            }
+            j += 1u32;
+        } else {
+            j += 1u32;
+        }
+    }
+    None
+}
+
+fn parse_inline_range(src: borrow string, start: u32, end: u32) -> List<Inline> {
+    var out: List<Inline> = [];
+    var i := start;
+    var text_buf := "";
+    loop {
+        if i >= end { break; }
+        let b := byte_or_zero(src, i);
+
+        // Backslash escape for ASCII punctuation.
+        if b == 92u8 && i + 1u32 < end {
+            let next_b := byte_or_zero(src, i + 1u32);
+            if is_escapable_byte(next_b) {
+                match src.view(i + 1u32, i + 2u32) {
+                    Some(ch_view) => { text_buf.push_str(ch_view); }
+                    None => {}
+                }
+                i += 2u32;
+                continue;
+            }
+        }
+
+        // Code span: `...` or ``...``
+        if b == 96u8 {
+            let tick_len := count_run(src, i, end, 96u8);
+            let close := find_closing_ticks(src, i + tick_len, end, tick_len);
+            match close {
+                Some(close_pos) => {
+                    if text_buf.len() > 0u32 {
+                        out.push(Inline::Text(replace(text_buf, "")));
+                    }
+                    let raw := slice_or_empty(src, i + tick_len, close_pos);
+                    out.push(Inline::Code(normalize_code_span(raw.borrow())));
+                    i = close_pos + tick_len;
+                    continue;
+                }
+                None => {}
+            }
+        }
+
+        // Image: ![alt](url)
+        if b == 33u8 && i + 1u32 < end && byte_or_zero(src, i + 1u32) == 91u8 {
+            let bounds := find_link_end(src, i + 1u32, end);
+            match bounds {
+                Some(pair) => {
+                    if text_buf.len() > 0u32 {
+                        out.push(Inline::Text(replace(text_buf, "")));
+                    }
+                    let alt := slice_or_empty(src, i + 2u32, pair.close_bracket);
+                    let url := slice_or_empty(src, pair.close_bracket + 2u32, pair.close_paren);
+                    out.push(Inline::Image(alt, url));
+                    i = pair.close_paren + 1u32;
+                    continue;
+                }
+                None => {}
+            }
+        }
+
+        // Link: [label](url)
+        if b == 91u8 {
+            let bounds := find_link_end(src, i, end);
+            match bounds {
+                Some(pair) => {
+                    if text_buf.len() > 0u32 {
+                        out.push(Inline::Text(replace(text_buf, "")));
+                    }
+                    let label_nodes := parse_inline_range(src, i + 1u32, pair.close_bracket);
+                    let url := slice_or_empty(src, pair.close_bracket + 2u32, pair.close_paren);
+                    out.push(Inline::Link(Box(label_nodes), url));
+                    i = pair.close_paren + 1u32;
+                    continue;
+                }
+                None => {}
+            }
+        }
+
+        // Strikethrough: ~~...~~
+        if b == 126u8 && i + 1u32 < end && byte_or_zero(src, i + 1u32) == 126u8 {
+            let close := find_closing_delim(src, i + 2u32, end, 126u8, 2u32);
+            match close {
+                Some(close_pos) => {
+                    if close_pos > i + 2u32 {
+                        if text_buf.len() > 0u32 {
+                            out.push(Inline::Text(replace(text_buf, "")));
+                        }
+                        let inner := parse_inline_range(src, i + 2u32, close_pos);
+                        out.push(Inline::Strike(Box(inner)));
+                        i = close_pos + 2u32;
+                        continue;
+                    }
+                }
+                None => {}
+            }
+        }
+
+        // Emphasis / strong: ***...***, **...**, __...__, *...*, _..._
+        if b == 42u8 || b == 95u8 {
+            let run := count_run(src, i, end, b);
+            let intraword := b == 95u8 && i > start && is_alnum(byte_or_zero(src, i - 1u32));
+            if !intraword {
+                if run >= 3u32 {
+                    let close := find_closing_delim(src, i + 3u32, end, b, 3u32);
+                    match close {
+                        Some(close_pos) => {
+                            if close_pos > i + 3u32 {
+                                if text_buf.len() > 0u32 {
+                                    out.push(Inline::Text(replace(text_buf, "")));
+                                }
+                                let inner := parse_inline_range(src, i + 3u32, close_pos);
+                                var emph_wrap: List<Inline> = [];
+                                emph_wrap.push(Inline::Emph(Box(inner)));
+                                out.push(Inline::Strong(Box(emph_wrap)));
+                                i = close_pos + 3u32;
+                                continue;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if run >= 2u32 {
+                    let close := find_closing_delim(src, i + 2u32, end, b, 2u32);
+                    match close {
+                        Some(close_pos) => {
+                            if close_pos > i + 2u32 {
+                                if text_buf.len() > 0u32 {
+                                    out.push(Inline::Text(replace(text_buf, "")));
+                                }
+                                let inner := parse_inline_range(src, i + 2u32, close_pos);
+                                out.push(Inline::Strong(Box(inner)));
+                                i = close_pos + 2u32;
+                                continue;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if run == 1u32 && i + 1u32 < end && !is_space_or_tab(byte_or_zero(src, i + 1u32)) {
+                    let close := find_closing_delim(src, i + 1u32, end, b, 1u32);
+                    match close {
+                        Some(close_pos) => {
+                            if close_pos > i + 1u32 {
+                                if text_buf.len() > 0u32 {
+                                    out.push(Inline::Text(replace(text_buf, "")));
+                                }
+                                let inner := parse_inline_range(src, i + 1u32, close_pos);
+                                out.push(Inline::Emph(Box(inner)));
+                                i = close_pos + 1u32;
+                                continue;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+
+        // Plain byte: append single UTF-8 scalar or ASCII byte.
+        match src.next_scalar(i) {
+            Some(step) => {
+                match src.view(i, step.1) {
+                    Some(ch_view) => { text_buf.push_str(ch_view); }
+                    None => {}
+                }
+                i = step.1;
+            }
+            None => { i += 1u32; }
+        }
+    }
+    if text_buf.len() > 0u32 {
+        out.push(Inline::Text(replace(text_buf, "")));
+    }
+    out
+}
+
+pub fn parse_inlines(src: borrow string) -> List<Inline> {
+    parse_inline_range(src, 0u32, src.len())
+}
+
+pub fn render_inlines(items: borrow List<Inline>) -> string {
+    var out := "";
+    loop item in items {
+        match item {
+            Inline::Text(t) => {
+                let esc := escape_html(t);
+                out.push_str(esc.borrow());
+            }
+            Inline::Code(c) => {
+                out.push_str("<code>");
+                let esc := escape_html(c);
+                out.push_str(esc.borrow());
+                out.push_str("</code>");
+            }
+            Inline::Emph(inner) => {
+                out.push_str("<em>");
+                let body := render_inlines(inner.borrow());
+                out.push_str(body.borrow());
+                out.push_str("</em>");
+            }
+            Inline::Strong(inner) => {
+                out.push_str("<strong>");
+                let body := render_inlines(inner.borrow());
+                out.push_str(body.borrow());
+                out.push_str("</strong>");
+            }
+            Inline::Strike(inner) => {
+                out.push_str("<del>");
+                let body := render_inlines(inner.borrow());
+                out.push_str(body.borrow());
+                out.push_str("</del>");
+            }
+            Inline::Link(inner, url) => {
+                out.push_str("<a href=\"");
+                let esc_url := escape_html(url);
+                out.push_str(esc_url.borrow());
+                out.push_str("\">");
+                let body := render_inlines(inner.borrow());
+                out.push_str(body.borrow());
+                out.push_str("</a>");
+            }
+            Inline::Image(alt, url) => {
+                out.push_str("<img src=\"");
+                let esc_url := escape_html(url);
+                out.push_str(esc_url.borrow());
+                out.push_str("\" alt=\"");
+                let esc_alt := escape_html(alt);
+                out.push_str(esc_alt.borrow());
+                out.push_str("\" />");
+            }
+        }
+    }
+    out
+}
+
+pub fn count_inlines_where(
+    items: borrow List<Inline>,
+    pred: borrow fn(borrow Inline) -> bool,
+) -> u32 {
+    var total: u32 = 0u32;
+    loop item in items {
+        if pred(item) {
+            total += 1u32;
+        }
+        match item {
+            Inline::Emph(inner) => { total += count_inlines_where(inner.borrow(), pred); }
+            Inline::Strong(inner) => { total += count_inlines_where(inner.borrow(), pred); }
+            Inline::Strike(inner) => { total += count_inlines_where(inner.borrow(), pred); }
+            Inline::Link(inner, _) => { total += count_inlines_where(inner.borrow(), pred); }
+            Inline::Text(_) => {}
+            Inline::Code(_) => {}
+            Inline::Image(_, _) => {}
+        }
+    }
+    total
+}
+
+fn render_inline_str(src: string) -> string {
+    let nodes := parse_inlines(src.borrow());
+    render_inlines(nodes.borrow())
+}
+
+test fn inline_emphasis_and_code_span() {
+    let html := render_inline_str("Use `**raw**` and **bold *and* ~~old~~**.");
+    assert(
+        text::str_eq_lit(
+            html.borrow(),
+            "Use <code>**raw**</code> and <strong>bold <em>and</em> <del>old</del></strong>.",
+        ),
+    );
+}
+
+test fn inline_links_images_and_escapes() {
+    let html := render_inline_str(
+        "See [*docs*](https://x.dev?a=1&b=2) and ![pic](a.png) \\*ok\\*.",
+    );
+    assert(
+        text::str_eq_lit(
+            html.borrow(),
+            "See <a href=\"https://x.dev?a=1&amp;b=2\"><em>docs</em></a> and <img src=\"a.png\" alt=\"pic\" /> *ok*.",
+        ),
+    );
+}
+
+test fn inline_intraword_underscore_preserved() {
+    let html := render_inline_str("snake_case_name and _italic_");
+    assert(text::str_eq_lit(html.borrow(), "snake_case_name and <em>italic</em>"));
+}
+
+test fn inline_triple_emphasis_and_double_ticks() {
+    let html := render_inline_str("***both*** and ``a ` b``");
+    assert(
+        text::str_eq_lit(html.borrow(), "<strong><em>both</em></strong> and <code>a ` b</code>"),
+    );
+}
+
+fn is_strong_node(node: borrow Inline) -> bool {
+    match node {
+        Inline::Strong(_) => true,
+        _ => false,
+    }
+}
+
+test fn inline_closure_counts_nested_strong() {
+    let s := "start **[link](u)** and __end__";
+    let nodes := parse_inlines(s.borrow());
+    assert(count_inlines_where(nodes.borrow(), is_strong_node) == 2u32);
+}

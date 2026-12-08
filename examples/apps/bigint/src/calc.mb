@@ -1,0 +1,411 @@
+use alloc::List;
+use bigint;
+use self::bigint::{BigInt, CalcError};
+use math;
+
+pub type TokKind [Num, Ident, Op, LParen, RParen, Comma]
+
+pub type Token {
+    pub kind: TokKind,
+    pub op: u32,
+    pub pos: u32,
+    pub text: string,
+}
+
+type ParseRes {
+    val: BigInt,
+    pos: u32,
+}
+
+fn is_space(c: u32) -> bool {
+    c == 32u32 || c == 9u32 || c == 13u32 || c == 10u32
+}
+
+fn is_digit(c: u32) -> bool {
+    c >= 48u32 && c <= 57u32
+}
+
+fn is_alpha(c: u32) -> bool {
+    (c >= 97u32 && c <= 122u32) || (c >= 65u32 && c <= 90u32) || c == 95u32
+}
+
+fn flush_word(
+    tokens: share List<Token>,
+    word: share string,
+    is_num: share bool,
+    is_id: share bool,
+    start_pos: u32,
+) {
+    if word.len() > 0u32 {
+        let kind := if is_num { TokKind::Num } else { TokKind::Ident };
+        tokens.push(Token { kind: kind, op: 0u32, pos: start_pos, text: replace(word, "") });
+    }
+    is_num = false;
+    is_id = false;
+}
+
+fn tokenize(src: borrow string) -> List<Token> ! CalcError {
+    var tokens: List<Token> = [];
+    var acc := "";
+    var in_num := false;
+    var in_id := false;
+    var acc_pos: u32 = 0u32;
+    var idx: u32 = 0u32;
+
+    loop ch in src {
+        let code := ch as u32;
+        if code == 35u32 {
+            break;
+        }
+        if is_space(code) {
+            flush_word(tokens.share(), acc.share(), in_num.share(), in_id.share(), acc_pos);
+        } else if is_digit(code) {
+            if in_id {
+                return Err(CalcError { code: 31u32, pos: idx });
+            }
+            if !in_num {
+                in_num = true;
+                acc_pos = idx;
+            }
+            let s := "{ch}";
+            acc.push_str(s.borrow());
+        } else if is_alpha(code) {
+            if in_num {
+                return Err(CalcError { code: 31u32, pos: idx });
+            }
+            if !in_id {
+                in_id = true;
+                acc_pos = idx;
+            }
+            let s := "{ch}";
+            acc.push_str(s.borrow());
+        } else {
+            flush_word(tokens.share(), acc.share(), in_num.share(), in_id.share(), acc_pos);
+            let kind := if code == 40u32 {
+                TokKind::LParen
+            } else if code == 41u32 {
+                TokKind::RParen
+            } else if code == 44u32 {
+                TokKind::Comma
+            } else if code == 43u32 || code == 45u32 || code == 42u32 || code == 47u32 || code == 37u32 || code == 94u32 || code == 33u32 {
+                TokKind::Op
+            } else {
+                return Err(CalcError { code: 30u32, pos: idx });
+            };
+            let s := "{ch}";
+            tokens.push(Token { kind: kind, op: code, pos: idx, text: s });
+        }
+        idx += 1u32;
+    }
+    flush_word(tokens.share(), acc.share(), in_num.share(), in_id.share(), acc_pos);
+    Ok(tokens)
+}
+
+fn tok_op(tokens: borrow List<Token>, pos: u32) -> u32 {
+    if pos >= tokens.len() {
+        return 0u32;
+    }
+    match tokens[pos].kind {
+        TokKind::Op => tokens[pos].op,
+        _ => 0u32,
+    }
+}
+
+fn is_kind(tokens: borrow List<Token>, pos: u32, target: u32) -> bool {
+    if pos >= tokens.len() {
+        return false;
+    }
+    let k := match tokens[pos].kind {
+        TokKind::Num => 1u32,
+        TokKind::Ident => 2u32,
+        TokKind::Op => 3u32,
+        TokKind::LParen => 4u32,
+        TokKind::RParen => 5u32,
+        TokKind::Comma => 6u32,
+    };
+    k == target
+}
+
+fn expect_rparen(tokens: borrow List<Token>, pos: u32) -> u32 ! CalcError {
+    if is_kind(tokens, pos, 5u32) {
+        return Ok(pos + 1u32);
+    }
+    let err_pos := if pos < tokens.len() { tokens[pos].pos } else { tokens.len() };
+    Err(CalcError { code: 32u32, pos: err_pos })
+}
+
+fn parse_call(tokens: borrow List<Token>, name_idx: u32, start_pos: u32) -> ParseRes ! CalcError {
+    let name_pos := tokens[name_idx].pos;
+    if !is_kind(tokens, start_pos, 4u32) {
+        let err_pos := if start_pos < tokens.len() { tokens[start_pos].pos } else { name_pos };
+        return Err(CalcError { code: 33u32, pos: err_pos });
+    }
+    var first_res := try parse_expr(tokens, start_pos + 1u32) else err {
+        return Err(err);
+    };
+    var cur := first_res.pos;
+
+    if is_kind(tokens, cur, 6u32) {
+        var second_res := try parse_expr(tokens, cur + 1u32) else err {
+            return Err(err);
+        };
+        cur = try expect_rparen(tokens, second_res.pos) else err {
+            return Err(err);
+        };
+        let fn_gcd := "gcd";
+        let fn_pow := "pow";
+        if bigint::str_eq(tokens[name_idx].text.borrow(), fn_gcd.borrow()) {
+            return Ok(
+                ParseRes {
+                    val: math::gcd(first_res.val.borrow(), second_res.val.borrow()),
+                    pos: cur,
+                },
+            );
+        }
+        if bigint::str_eq(tokens[name_idx].text.borrow(), fn_pow.borrow()) {
+            let exp := try math::to_bounded_u32(
+                second_res.val.borrow(),
+                4096u32,
+                name_pos,
+            ) else err {
+                return Err(err);
+            };
+            return Ok(ParseRes { val: math::pow(first_res.val.borrow(), exp), pos: cur });
+        }
+        return Err(CalcError { code: 34u32, pos: name_pos });
+    }
+
+    cur = try expect_rparen(tokens, cur) else err {
+        return Err(err);
+    };
+    let fn_fact := "fact";
+    let fn_fib := "fib";
+    let fn_abs := "abs";
+    if bigint::str_eq(tokens[name_idx].text.borrow(), fn_fact.borrow()) {
+        let n := try math::to_bounded_u32(first_res.val.borrow(), 1000u32, name_pos) else err {
+            return Err(err);
+        };
+        return Ok(ParseRes { val: math::factorial(n), pos: cur });
+    }
+    if bigint::str_eq(tokens[name_idx].text.borrow(), fn_fib.borrow()) {
+        let n := try math::to_bounded_u32(first_res.val.borrow(), 20000u32, name_pos) else err {
+            return Err(err);
+        };
+        return Ok(ParseRes { val: math::fib(n), pos: cur });
+    }
+    if bigint::str_eq(tokens[name_idx].text.borrow(), fn_abs.borrow()) {
+        return Ok(ParseRes { val: first_res.val.abs_val(), pos: cur });
+    }
+    Err(CalcError { code: 34u32, pos: name_pos })
+}
+
+fn parse_primary(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    if pos >= tokens.len() {
+        return Err(CalcError { code: 35u32, pos: tokens.len() });
+    }
+    if is_kind(tokens, pos, 1u32) {
+        let v := try bigint::parse(tokens[pos].text.borrow()) else err {
+            return Err(err);
+        };
+        return Ok(ParseRes { val: v, pos: pos + 1u32 });
+    }
+    if is_kind(tokens, pos, 2u32) {
+        return parse_call(tokens, pos, pos + 1u32);
+    }
+    if is_kind(tokens, pos, 4u32) {
+        var inner := try parse_expr(tokens, pos + 1u32) else err {
+            return Err(err);
+        };
+        let next_pos := try expect_rparen(tokens, inner.pos) else err {
+            return Err(err);
+        };
+        return Ok(ParseRes { val: replace(inner.val, bigint::zero()), pos: next_pos });
+    }
+    Err(CalcError { code: 36u32, pos: tokens[pos].pos })
+}
+
+fn parse_postfix(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    var cur_res := try parse_primary(tokens, pos) else err {
+        return Err(err);
+    };
+    var val := replace(cur_res.val, bigint::zero());
+    var cur := cur_res.pos;
+    loop {
+        if tok_op(tokens, cur) != 33u32 {
+            break;
+        }
+        let op_pos := tokens[cur].pos;
+        cur += 1u32;
+        let n := try math::to_bounded_u32(val.borrow(), 1000u32, op_pos) else err {
+            return Err(err);
+        };
+        val = math::factorial(n);
+    }
+    Ok(ParseRes { val: val, pos: cur })
+}
+
+fn parse_power(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    var base_res := try parse_postfix(tokens, pos) else err {
+        return Err(err);
+    };
+    if tok_op(tokens, base_res.pos) != 94u32 {
+        return Ok(base_res);
+    }
+    let op_pos := tokens[base_res.pos].pos;
+    var exp_res := try parse_unary(tokens, base_res.pos + 1u32) else err {
+        return Err(err);
+    };
+    let exp := try math::to_bounded_u32(exp_res.val.borrow(), 4096u32, op_pos) else err {
+        return Err(err);
+    };
+    Ok(ParseRes { val: math::pow(base_res.val.borrow(), exp), pos: exp_res.pos })
+}
+
+fn parse_unary(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    let op := tok_op(tokens, pos);
+    if op == 45u32 {
+        let inner := try parse_unary(tokens, pos + 1u32) else err {
+            return Err(err);
+        };
+        return Ok(ParseRes { val: inner.val.negate(), pos: inner.pos });
+    }
+    if op == 43u32 {
+        return parse_unary(tokens, pos + 1u32);
+    }
+    parse_power(tokens, pos)
+}
+
+fn parse_mul_div(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    var acc_res := try parse_unary(tokens, pos) else err {
+        return Err(err);
+    };
+    var acc := replace(acc_res.val, bigint::zero());
+    var cur := acc_res.pos;
+    loop {
+        let op := tok_op(tokens, cur);
+        if op != 42u32 && op != 47u32 && op != 37u32 {
+            break;
+        }
+        cur += 1u32;
+        let rhs_res := try parse_unary(tokens, cur) else err {
+            return Err(err);
+        };
+        cur = rhs_res.pos;
+        if op == 42u32 {
+            acc = bigint::mul(acc.borrow(), rhs_res.val.borrow());
+        } else {
+            var dr := try bigint::div_rem(acc.borrow(), rhs_res.val.borrow()) else err {
+                return Err(err);
+            };
+            acc = if op == 47u32 { replace(dr.quot, bigint::zero()) } else {
+                replace(dr.rem, bigint::zero())
+            };
+        }
+    }
+    Ok(ParseRes { val: acc, pos: cur })
+}
+
+fn parse_expr(tokens: borrow List<Token>, pos: u32) -> ParseRes ! CalcError {
+    var acc_res := try parse_mul_div(tokens, pos) else err {
+        return Err(err);
+    };
+    var acc := replace(acc_res.val, bigint::zero());
+    var cur := acc_res.pos;
+    loop {
+        let op := tok_op(tokens, cur);
+        if op != 43u32 && op != 45u32 {
+            break;
+        }
+        cur += 1u32;
+        let rhs_res := try parse_mul_div(tokens, cur) else err {
+            return Err(err);
+        };
+        cur = rhs_res.pos;
+        if op == 43u32 {
+            acc = bigint::add(acc.borrow(), rhs_res.val.borrow());
+        } else {
+            acc = bigint::sub(acc.borrow(), rhs_res.val.borrow());
+        }
+    }
+    Ok(ParseRes { val: acc, pos: cur })
+}
+
+// Evaluates one source line. Blank lines and `# comments` yield `Ok(None)`.
+pub fn eval_line(line: borrow string) -> BigInt ?! CalcError {
+    let tokens := try tokenize(line) else err {
+        return Err(err);
+    };
+    if tokens.len() == 0u32 {
+        return Ok(None);
+    }
+    var res := try parse_expr(tokens.borrow(), 0u32) else err {
+        return Err(err);
+    };
+    if res.pos < tokens.len() {
+        return Err(CalcError { code: 37u32, pos: tokens[res.pos].pos });
+    }
+    Ok(Some(replace(res.val, bigint::zero())))
+}
+
+pub fn eval(expr: borrow string) -> BigInt ! CalcError {
+    let res := try eval_line(expr) else err {
+        return Err(err);
+    };
+    match res {
+        Some(v) => Ok(v),
+        None => Err(CalcError { code: 38u32, pos: 0u32 }),
+    }
+}
+
+fn eval_matches(expr: string, expected: string) -> bool {
+    let r := eval(expr.borrow());
+    match r {
+        Ok(val) => {
+            let s := bigint::to_string(val.borrow());
+            bigint::str_eq(s.borrow(), expected.borrow())
+        }
+        Err(_) => false,
+    }
+}
+
+test fn calculator_precedence_and_parens() {
+    assert(eval_matches("2 + 3 * 4^2 - 10 / 3", "47"));
+    assert(eval_matches("(2 + 3) * (4 - 7)", "-15"));
+    assert(eval_matches("-2^4 + 20", "4"));
+    assert(eval_matches("2^3^2", "512"));
+}
+
+test fn calculator_postfix_factorial_and_functions() {
+    assert(eval_matches("5! + 4!", "144"));
+    assert(eval_matches("(2 + 3)! / 10", "12"));
+    assert(eval_matches("fact(20) + fib(10)", "2432902008176640055"));
+    assert(eval_matches("gcd(fact(12), fib(24))", "2016"));
+    assert(eval_matches("pow(2, 64) - 1", "18446744073709551615"));
+    assert(eval_matches("abs(-99999999999999999999)", "99999999999999999999"));
+}
+
+test fn calculator_blank_comment_and_errors() {
+    let blank_str := "   # comment only";
+    let blank := eval_line(blank_str.borrow());
+    assert(blank.is_ok());
+    let inner := try blank else { None };
+    assert(inner.is_none());
+
+    let bad_div := "100 / (5 - 5)";
+    let r1 := eval_line(bad_div.borrow());
+    assert(r1.is_err());
+
+    let bad_syn := "1 + * 2";
+    let r2 := eval_line(bad_syn.borrow());
+    assert(r2.is_err());
+
+    let neg_fact := "(-3)!";
+    let r3 := eval_line(neg_fact.borrow());
+    assert(r3.is_err());
+
+    let valid_expr := "7 * 6";
+    let r4 := eval_line(valid_expr.borrow());
+    assert(r4.is_ok());
+    let opt4 := try r4 else { None };
+    assert(opt4.is_some());
+}

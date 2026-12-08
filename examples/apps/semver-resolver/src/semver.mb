@@ -1,0 +1,434 @@
+// SemVer 2.0.0 version representation, parser, formatter, and precedence rules.
+
+use alloc::List;
+
+pub type SemVerErrKind [
+    Empty,
+    BadDigit,
+    LeadingZero,
+    BadParts,
+    BadPrerelease,
+    BadRange,
+    UnknownPkg,
+]
+
+pub type SemVerError: Error {
+    pub kind: SemVerErrKind,
+    pub pos: u32,
+}
+
+pub type Ordering [Less, Equal, Greater]
+
+pub type Version {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: string,
+}
+
+pub fn make_err(kind: SemVerErrKind, pos: u32) -> SemVerError {
+    SemVerError { code: 1u32, kind: kind, pos: pos }
+}
+
+pub fn clone_string(s: borrow string) -> string {
+    let empty := "";
+    let out := empty.concat(s);
+    out
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    loop i in 0u32..a.len() {
+        let ba := try a.byte_at(i) else { 0u8 };
+        let bb := try b.byte_at(i) else { 0u8 };
+        if ba != bb {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn is_pre_char_code(code: u32) -> bool {
+    let is_digit := code >= 48u32 && code <= 57u32;
+    let is_upper := code >= 65u32 && code <= 90u32;
+    let is_lower := code >= 97u32 && code <= 122u32;
+    let is_dash := code == 45u32;
+    is_digit || is_upper || is_lower || is_dash
+}
+
+pub fn parse_u32_range(s: borrow string, start: u32, end: u32) -> u32 ! SemVerError {
+    if start >= end || end > s.len() {
+        return Err(make_err(SemVerErrKind::BadParts, start));
+    }
+    let first := try s.byte_at(start) else {
+        return Err(make_err(SemVerErrKind::BadParts, start));
+    };
+    if end - start > 1u32 && first == 48u8 {
+        return Err(make_err(SemVerErrKind::LeadingZero, start));
+    }
+    var acc := 0u32;
+    loop i in start..end {
+        let b := try s.byte_at(i) else {
+            return Err(make_err(SemVerErrKind::BadDigit, i));
+        };
+        if !is_ascii_digit(b) {
+            return Err(make_err(SemVerErrKind::BadDigit, i));
+        }
+        let digit := (b - 48u8) as u32;
+        let scaled := try acc.checked_mul(10u32) else {
+            return Err(make_err(SemVerErrKind::BadDigit, i));
+        };
+        acc = try scaled.checked_add(digit) else {
+            return Err(make_err(SemVerErrKind::BadDigit, i));
+        };
+    }
+    Ok(acc)
+}
+
+fn try_parse_numeric_ident(s: borrow string, start: u32, end: u32) -> u32? {
+    if start >= end {
+        return None;
+    }
+    var acc := 0u32;
+    loop i in start..end {
+        let b := try s.byte_at(i) else { return None; };
+        if !is_ascii_digit(b) {
+            return None;
+        }
+        let digit := (b - 48u8) as u32;
+        let scaled := try acc.checked_mul(10u32) else { return None; };
+        acc = try scaled.checked_add(digit) else { return None; };
+    }
+    Some(acc)
+}
+
+fn validate_ident_range(s: borrow string, start: u32, end: u32) -> bool {
+    if start >= end {
+        return false;
+    }
+    var off := start;
+    loop {
+        if off >= end {
+            break;
+        }
+        match s.next_scalar(off) {
+            Some((cp, next_off)) => {
+                if !is_pre_char_code(cp) {
+                    return false;
+                }
+                off = next_off;
+            }
+            None => { return false; }
+        }
+    }
+    true
+}
+
+fn validate_prerelease(pre: borrow string, base_pos: u32) -> u32 ! SemVerError {
+    if pre.len() == 0u32 {
+        return Err(make_err(SemVerErrKind::BadPrerelease, base_pos));
+    }
+    var pos := 0u32;
+    let dot := ".";
+    loop {
+        let step := pre.split_next(dot.borrow(), pos);
+        if step.is_none() {
+            return Err(make_err(SemVerErrKind::BadPrerelease, base_pos + pos));
+        }
+        var seg_end := 0u32;
+        var seg_next := 0u32;
+        var has_next := false;
+        match step {
+            Some((end, next, hn)) => {
+                seg_end = end;
+                seg_next = next;
+                has_next = hn;
+            }
+            None => {}
+        }
+        if seg_end == pos || !validate_ident_range(pre, pos, seg_end) {
+            return Err(make_err(SemVerErrKind::BadPrerelease, base_pos + pos));
+        }
+        let num_opt := try_parse_numeric_ident(pre, pos, seg_end);
+        if num_opt.is_some() && seg_end - pos > 1u32 {
+            let first := try pre.byte_at(pos) else { 0u8 };
+            if first == 48u8 {
+                return Err(make_err(SemVerErrKind::LeadingZero, base_pos + pos));
+            }
+        }
+        if !has_next {
+            break;
+        }
+        pos = seg_next;
+    }
+    Ok(0u32)
+}
+
+// Parses a strict SemVer 2.0.0 string: MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD].
+pub fn parse_version(text: borrow string) -> Version ! SemVerError {
+    let n := text.len();
+    if n == 0u32 {
+        return Err(make_err(SemVerErrKind::Empty, 0u32));
+    }
+    let plus := "+";
+    let main_end := match text.find(plus.borrow()) {
+        Some(idx) => {
+            if idx + 1u32 >= n {
+                return Err(make_err(SemVerErrKind::BadParts, idx));
+            }
+            idx
+        }
+        None => n,
+    };
+    let dash := "-";
+    var core_end := main_end;
+    var pre_str := "";
+    match text.find(dash.borrow()) {
+        Some(d_idx) => {
+            if d_idx < main_end {
+                core_end = d_idx;
+                let pre_slice := match text.slice(d_idx + 1u32, main_end) {
+                    Some(s) => s,
+                    None => { return Err(make_err(SemVerErrKind::BadPrerelease, d_idx)); }
+                };
+                let _ := try validate_prerelease(pre_slice.borrow(), d_idx + 1u32) else err {
+                    return Err(err);
+                };
+                pre_str = pre_slice;
+            }
+        }
+        None => {}
+    }
+
+    var dots: List<u32> = [];
+    loop i in 0u32..core_end {
+        let b := try text.byte_at(i) else { 0u8 };
+        if b == 46u8 {
+            dots.push(i);
+        }
+    }
+    if dots.len() != 2u32 {
+        return Err(make_err(SemVerErrKind::BadParts, 0u32));
+    }
+    let d0 := dots[0u32];
+    let d1 := dots[1u32];
+    let major := try parse_u32_range(text, 0u32, d0) else err { return Err(err); };
+    let minor := try parse_u32_range(text, d0 + 1u32, d1) else err { return Err(err); };
+    let patch := try parse_u32_range(text, d1 + 1u32, core_end) else err { return Err(err); };
+    Ok(Version { major: major, minor: minor, patch: patch, pre: pre_str })
+}
+
+// Returns Ok(None) for empty text, Ok(Some(v)) on valid SemVer, or Err on invalid text.
+pub fn try_parse_version(text: borrow string) -> Version ?! SemVerError {
+    if text.len() == 0u32 {
+        return Ok(None);
+    }
+    let v := try parse_version(text) else err { return Err(err); };
+    Ok(Some(v))
+}
+
+fn cmp_u32(a: u32, b: u32) -> Ordering {
+    if a < b {
+        Ordering::Less
+    } else if a > b {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+fn cmp_lex(a: borrow string, a0: u32, a1: u32, b: borrow string, b0: u32, b1: u32) -> Ordering {
+    let la := a1 - a0;
+    let lb := b1 - b0;
+    let min_l := if la < lb { la } else { lb };
+    loop i in 0u32..min_l {
+        let ca := try a.byte_at(a0 + i) else { 0u8 };
+        let cb := try b.byte_at(b0 + i) else { 0u8 };
+        if ca < cb {
+            return Ordering::Less;
+        }
+        if ca > cb {
+            return Ordering::Greater;
+        }
+    }
+    cmp_u32(la, lb)
+}
+
+fn cmp_prerelease(a: borrow string, b: borrow string) -> Ordering {
+    var pa := 0u32;
+    var pb := 0u32;
+    let dot := ".";
+    loop {
+        let sa := a.split_next(dot.borrow(), pa);
+        let sb := b.split_next(dot.borrow(), pb);
+        match sa {
+            Some((a_end, a_next, a_has)) => match sb {
+                Some((b_end, b_next, b_has)) => {
+                    let na := try_parse_numeric_ident(a, pa, a_end);
+                    let nb := try_parse_numeric_ident(b, pb, b_end);
+                    let seg_ord := match na {
+                        Some(va) => match nb {
+                            Some(vb) => cmp_u32(va, vb),
+                            None => Ordering::Less,
+                        }
+                        None => match nb {
+                            Some(_vb) => Ordering::Greater,
+                            None => cmp_lex(a, pa, a_end, b, pb, b_end),
+                        }
+                    };
+                    match seg_ord {
+                        Ordering::Equal => {}
+                        Ordering::Less => { return Ordering::Less; }
+                        Ordering::Greater => { return Ordering::Greater; }
+                    }
+                    if !a_has && !b_has {
+                        return Ordering::Equal;
+                    }
+                    if !a_has {
+                        return Ordering::Less;
+                    }
+                    if !b_has {
+                        return Ordering::Greater;
+                    }
+                    pa = a_next;
+                    pb = b_next;
+                }
+                None => { return Ordering::Greater; }
+            }
+            None => match sb {
+                Some(_x) => { return Ordering::Less; }
+                None => { return Ordering::Equal; }
+            }
+        }
+    }
+}
+
+pub fn cmp_parts(
+    a_maj: u32,
+    a_min: u32,
+    a_pat: u32,
+    a_pre: borrow string,
+    b_maj: u32,
+    b_min: u32,
+    b_pat: u32,
+    b_pre: borrow string,
+) -> Ordering {
+    match cmp_u32(a_maj, b_maj) {
+        Ordering::Less => { return Ordering::Less; }
+        Ordering::Greater => { return Ordering::Greater; }
+        Ordering::Equal => {}
+    }
+    match cmp_u32(a_min, b_min) {
+        Ordering::Less => { return Ordering::Less; }
+        Ordering::Greater => { return Ordering::Greater; }
+        Ordering::Equal => {}
+    }
+    match cmp_u32(a_pat, b_pat) {
+        Ordering::Less => { return Ordering::Less; }
+        Ordering::Greater => { return Ordering::Greater; }
+        Ordering::Equal => {}
+    }
+    let a_has_pre := a_pre.len() > 0u32;
+    let b_has_pre := b_pre.len() > 0u32;
+    if !a_has_pre && !b_has_pre {
+        Ordering::Equal
+    } else if a_has_pre && !b_has_pre {
+        Ordering::Less
+    } else if !a_has_pre && b_has_pre {
+        Ordering::Greater
+    } else {
+        cmp_prerelease(a_pre, b_pre)
+    }
+}
+
+pub fn version_eq(a: borrow Version, b: borrow Version) -> bool {
+    match cmp_parts(
+        a.major,
+        a.minor,
+        a.patch,
+        a.pre.borrow(),
+        b.major,
+        b.minor,
+        b.patch,
+        b.pre.borrow(),
+    ) {
+        Ordering::Equal => true,
+        _ => false,
+    }
+}
+
+pub fn version_lt(a: borrow Version, b: borrow Version) -> bool {
+    match cmp_parts(
+        a.major,
+        a.minor,
+        a.patch,
+        a.pre.borrow(),
+        b.major,
+        b.minor,
+        b.patch,
+        b.pre.borrow(),
+    ) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+fn check_lt(left: string, right: string) -> bool {
+    let a := try parse_version(left.borrow()) else { return false; };
+    let b := try parse_version(right.borrow()) else { return false; };
+    version_lt(a.borrow(), b.borrow())
+}
+
+// SemVer 2.0.0 Section 11 precedence chain.
+test fn prerelease_precedence_chain() {
+    let ok := check_lt("1.0.0-alpha", "1.0.0-alpha.1")
+        && check_lt("1.0.0-alpha.1", "1.0.0-alpha.beta")
+        && check_lt("1.0.0-alpha.beta", "1.0.0-beta")
+        && check_lt("1.0.0-beta", "1.0.0-beta.2")
+        && check_lt("1.0.0-beta.2", "1.0.0-beta.11")
+        && check_lt("1.0.0-beta.11", "1.0.0-rc.1")
+        && check_lt("1.0.0-rc.1", "1.0.0");
+    assert(ok);
+}
+
+test fn build_metadata_ignored_in_eq() {
+    let s1 := "1.2.3+build.1";
+    let s2 := "1.2.3+20130313";
+    let a := try parse_version(s1.borrow()) else {
+        assert(false);
+        return;
+    };
+    let b := try parse_version(s2.borrow()) else {
+        assert(false);
+        return;
+    };
+    assert(version_eq(a.borrow(), b.borrow()));
+}
+
+test fn reject_leading_zero_major() {
+    let s := "01.2.3";
+    let res := parse_version(s.borrow());
+    assert(res.is_err());
+}
+
+test fn reject_leading_zero_prerelease() {
+    let s := "1.2.3-01";
+    let res := parse_version(s.borrow());
+    assert(res.is_err());
+}
+
+test fn try_parse_empty_returns_none() {
+    let s := "";
+    let res := try_parse_version(s.borrow());
+    let is_ok_none := match res {
+        Ok(opt) => opt.is_none(),
+        Err(_e) => false,
+    };
+    assert(is_ok_none);
+}

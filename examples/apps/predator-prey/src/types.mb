@@ -1,0 +1,172 @@
+use alloc::Box;
+
+pub const WIDTH: i32 = 16;
+pub const HEIGHT: i32 = 10;
+pub const CELLS: u32 = 160u32;
+
+// Cardinal direction offsets (N, E, S, W).
+pub const DX: array<i32, 4> = [0, 1, 0, -1];
+pub const DY: array<i32, 4> = [-1, 0, 1, 0];
+
+pub type Species [Prey, Predator]
+
+pub fn is_prey(s: borrow Species) -> bool {
+    match s {
+        Species::Prey => true,
+        Species::Predator => false,
+    }
+}
+
+pub fn same_species(a: borrow Species, b: borrow Species) -> bool {
+    match a {
+        Species::Prey => is_prey(b),
+        Species::Predator => !is_prey(b),
+    }
+}
+
+pub type GrassTile [Grown, Regrowing(u32)]
+
+pub fn is_grass_grown(tile: borrow GrassTile) -> bool {
+    match tile {
+        GrassTile::Grown => true,
+        GrassTile::Regrowing(_) => false,
+    }
+}
+
+pub fn step_dir(x: i32, y: i32, dir: u32) -> (i32, i32) {
+    (wrap_coord(x + DX[dir], WIDTH), wrap_coord(y + DY[dir], HEIGHT))
+}
+
+pub type SimError: Error {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub type SimConfig {
+    pub initial_prey: u32,
+    pub initial_predators: u32,
+    pub grass_regrow_ticks: u32,
+    pub prey_init_energy: i32,
+    pub pred_init_energy: i32,
+    pub prey_gain_from_grass: i32,
+    pub pred_gain_from_prey: i32,
+    pub prey_reproduce_threshold: i32,
+    pub pred_reproduce_threshold: i32,
+    pub move_cost: i32,
+    pub seed: u32,
+}
+
+pub type Agent {
+    pub id: u32,
+    pub species: Species,
+    pub x: i32,
+    pub y: i32,
+    pub energy: i32,
+    pub age: u32,
+    pub alive: bool,
+}
+
+pub type TickStats {
+    pub tick: u32,
+    pub prey_count: u32,
+    pub predator_count: u32,
+    pub grass_ready: u32,
+    pub births: u32,
+    pub predations: u32,
+    pub starvations: u32,
+}
+
+pub type HistoryChain [Empty, Entry(TickStats, Box<HistoryChain>)]
+
+pub fn make_agent(id: u32, species: Species, x: i32, y: i32, energy: i32) -> Agent {
+    Agent { id: id, species: species, x: x, y: y, energy: energy, age: 0u32, alive: true }
+}
+
+pub fn default_config() -> SimConfig {
+    SimConfig {
+        initial_prey: 32u32,
+        initial_predators: 5u32,
+        grass_regrow_ticks: 4u32,
+        prey_init_energy: 8,
+        pred_init_energy: 14,
+        prey_gain_from_grass: 3,
+        pred_gain_from_prey: 7,
+        prey_reproduce_threshold: 14,
+        pred_reproduce_threshold: 34,
+        move_cost: 1,
+        seed: 0x1357_2468_u32,
+    }
+}
+
+pub fn wrap_coord(value: i32, size: i32) -> i32 {
+    let r := value % size;
+    if r < 0 { r + size } else { r }
+}
+
+pub fn cell_index(x: i32, y: i32) -> u32 ! SimError {
+    if x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT {
+        return Err(SimError { code: 1u32, x: x, y: y });
+    }
+    Ok((y * WIDTH + x) as u32)
+}
+
+pub fn history_len(node: borrow HistoryChain) -> u32 {
+    match node {
+        HistoryChain::Empty => 0u32,
+        HistoryChain::Entry(_, rest) => 1u32 + history_len(rest.borrow()),
+    }
+}
+
+pub fn peak_counts(node: borrow HistoryChain) -> (u32, u32) {
+    match node {
+        HistoryChain::Empty => (0u32, 0u32),
+        HistoryChain::Entry(stats, rest) => {
+            let tail := peak_counts(rest.borrow());
+            let mp := if stats.prey_count > tail.0 { stats.prey_count } else { tail.0 };
+            let md := if stats.predator_count > tail.1 { stats.predator_count } else { tail.1 };
+            (mp, md)
+        }
+    }
+}
+
+test fn wrap_coord_handles_negative_and_overflow() {
+    assert(wrap_coord(-1, WIDTH) == WIDTH - 1);
+    assert(wrap_coord(WIDTH, WIDTH) == 0);
+    assert(wrap_coord(-17, WIDTH) == WIDTH - 1);
+    assert(wrap_coord(5, HEIGHT) == 5);
+}
+
+test fn cell_index_checks_bounds() {
+    let ok_idx := cell_index(3, 2);
+    assert(ok_idx.is_ok());
+    let val := try ok_idx else { 999u32 };
+    assert(val == 35u32);
+    let e1 := cell_index(-1, 0);
+    let e2 := cell_index(WIDTH, 0);
+    let e3 := cell_index(0, HEIGHT);
+    assert(e1.is_err());
+    assert(e2.is_err());
+    assert(e3.is_err());
+}
+
+pub fn make_stats(tick: u32, prey: u32, pred: u32, grass: u32) -> TickStats {
+    TickStats {
+        tick: tick,
+        prey_count: prey,
+        predator_count: pred,
+        grass_ready: grass,
+        births: 0u32,
+        predations: 0u32,
+        starvations: 0u32,
+    }
+}
+
+test fn history_chain_tracks_length_and_peaks() {
+    let s1 := make_stats(0u32, 10u32, 3u32, 100u32);
+    let s2 := make_stats(1u32, 14u32, 2u32, 95u32);
+    let chain := HistoryChain::Entry(s2, Box(HistoryChain::Entry(s1, Box(HistoryChain::Empty))));
+    let peaks := peak_counts(chain.borrow());
+    assert(history_len(chain.borrow()) == 2u32);
+    assert(peaks.0 == 14u32);
+    assert(peaks.1 == 3u32);
+}

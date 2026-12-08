@@ -1,0 +1,65 @@
+use alloc::{Box, List};
+use render;
+use rng;
+use types;
+use world;
+use self::types::{Agent, HistoryChain};
+
+extern fn write_str(text: string);
+
+const TOTAL_TICKS: u32 = 24u32;
+
+fn main() -> i32 ! Error {
+    let cfg := Box(types::default_config());
+    var rng_fn := rng::make_rng(cfg.seed);
+    var grass := world::init_grass();
+    var agents: List<Agent> = [];
+    var next_id := world::spawn_population(cfg.borrow(), agents.share(), rng_fn);
+
+    let init_stats := types::make_stats(
+        0u32,
+        world::count_species(agents.borrow(), true),
+        world::count_species(agents.borrow(), false),
+        world::count_grass_ready(grass.borrow()),
+    );
+
+    write_str("predator-prey ecosystem (16x10 torus)\n");
+    let init_line := render::format_stats(init_stats.borrow());
+    write_str(init_line);
+    let init_map := render::render_grid(agents.borrow(), grass.borrow());
+    write_str(init_map);
+
+    var history := HistoryChain::Entry(init_stats, Box(HistoryChain::Empty));
+    var total_births: u32 = 0u32;
+    var total_hunted: u32 = 0u32;
+    var total_starved: u32 = 0u32;
+
+    loop t in 1u32..=TOTAL_TICKS {
+        let stats := world::step_world(
+            cfg.borrow(),
+            agents.share(),
+            grass.share(),
+            next_id.share(),
+            t,
+            rng_fn,
+        );
+        total_births += stats.births;
+        total_hunted += stats.predations;
+        total_starved += stats.starvations;
+        let line := render::format_stats(stats.borrow());
+        write_str(line);
+        if t % 8u32 == 0u32 {
+            let map := render::render_grid(agents.borrow(), grass.borrow());
+            write_str(map);
+        }
+        history = HistoryChain::Entry(stats, Box(replace(history, HistoryChain::Empty)));
+    }
+
+    let steps := types::history_len(history.borrow());
+    let peaks := types::peak_counts(history.borrow());
+    let max_prey := peaks.0;
+    let max_pred := peaks.1;
+    let summary := "summary: records={steps} peak_prey={max_prey} peak_pred={max_pred} births={total_births} hunted={total_hunted} starved={total_starved}\n";
+    write_str(summary);
+    Ok(0)
+}

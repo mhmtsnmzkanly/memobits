@@ -1,0 +1,35 @@
+// Deterministic xorshift32 PRNG wrapped in a mutable-capture closure.
+
+pub fn make_rng(seed: u32) -> var fn() -> u32 {
+    var state: u32 = if seed == 0u32 { 0x6D2B_79F5_u32 } else { seed };
+    fn() -> u32 {
+        state ^= state << 13u32;
+        state ^= state >> 17u32;
+        state ^= state << 5u32;
+        state
+    }
+}
+
+pub fn next_bounded(rng: share fn() -> u32, limit: u32) -> u32 {
+    if limit == 0u32 { 0u32 } else { rng() % limit }
+}
+
+test fn rng_sequence_is_deterministic_and_non_zero() {
+    var r1 := make_rng(12345u32);
+    var r2 := make_rng(12345u32);
+    let a1 := r1();
+    let b1 := r1();
+    let a2 := r2();
+    let b2 := r2();
+    assert(a1 != 0u32);
+    assert(a1 == a2);
+    assert(b1 == b2);
+}
+
+test fn next_bounded_respects_limit() {
+    var rng := make_rng(0u32);
+    loop _ in 0u32..32 {
+        let v := next_bounded(rng, 7u32);
+        assert(v < 7u32);
+    }
+}

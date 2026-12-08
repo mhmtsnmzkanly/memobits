@@ -1,0 +1,255 @@
+// Generic separate-chaining hash map with dynamic rehashing and slot reuse.
+
+use alloc::List;
+use buckets;
+use hash;
+
+pub type PutStatus [Inserted, Updated]
+
+pub type KeyVal<K, V> {
+    pub key: K,
+    pub value: V,
+}
+
+pub type HashMap<K, V>
+    where K: hash::HashKey {
+    buckets: List<u32>,
+    nexts: List<u32>,
+    hashes: List<u64>,
+    alive: List<bool>,
+    items: List<KeyVal<K, V>>,
+    free_slots: List<u32>,
+    count: u32,
+    rehashes: u32,
+    eq_fn: fn(borrow K, borrow K) -> bool,
+} extend {
+    pub fn size(borrow self) -> u32 {
+        self.count
+    }
+
+    pub fn bucket_count(borrow self) -> u32 {
+        self.buckets.len()
+    }
+
+    pub fn rehash_count(borrow self) -> u32 {
+        self.rehashes
+    }
+
+    pub fn put(share self, key: K, value: V) -> PutStatus {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        var found := buckets::NONE_SLOT;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.items[cur].key.borrow(), key.borrow()) {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        if found != buckets::NONE_SLOT {
+            self.items[found].value = value;
+            return PutStatus::Updated;
+        }
+        if (self.count + 1u32) * 4u32 >= self.buckets.len() * 3u32 {
+            let new_cap := self.buckets.len() * 2u32;
+            self.buckets.clear();
+            loop i in 0u32..new_cap {
+                self.buckets.push(buckets::NONE_SLOT);
+            }
+            loop slot in 0u32..self.alive.len() {
+                if self.alive[slot] {
+                    let b_idx := buckets::bucket_index(self.hashes[slot], new_cap);
+                    self.nexts[slot] = self.buckets[b_idx];
+                    self.buckets[b_idx] = slot;
+                } else {
+                    self.nexts[slot] = buckets::NONE_SLOT;
+                }
+            }
+            self.rehashes += 1u32;
+        }
+        let target_idx := buckets::bucket_index(h, self.buckets.len());
+        let recycled := self.free_slots.pop();
+        match recycled {
+            Some(slot) => {
+                self.items[slot] = KeyVal<K, V> { key: key, value: value };
+                self.hashes[slot] = h;
+                self.alive[slot] = true;
+                self.nexts[slot] = self.buckets[target_idx];
+                self.buckets[target_idx] = slot;
+            }
+            None => {
+                let slot := self.items.len();
+                self.items.push(KeyVal<K, V> { key: key, value: value });
+                self.nexts.push(self.buckets[target_idx]);
+                self.hashes.push(h);
+                self.alive.push(true);
+                self.buckets[target_idx] = slot;
+            }
+        }
+        self.count += 1u32;
+        PutStatus::Inserted
+    }
+
+    pub fn get_copy(borrow self, key: borrow K) -> V? {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.items[cur].key.borrow(), key) {
+                    return Some(self.items[cur].value);
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        None
+    }
+
+    pub fn contains_key(borrow self, key: borrow K) -> bool {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.items[cur].key.borrow(), key) {
+                    return true;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        false
+    }
+
+    pub fn remove_copy(share self, key: borrow K) -> V? {
+        let h := key.hash_key() of hash::HashKey;
+        let idx := buckets::bucket_index(h, self.buckets.len());
+        var cur := self.buckets[idx];
+        var found := buckets::NONE_SLOT;
+        loop {
+            if cur == buckets::NONE_SLOT { break; }
+            if self.alive[cur] && self.hashes[cur] == h {
+                if (self.eq_fn)(self.items[cur].key.borrow(), key) {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = self.nexts[cur];
+        }
+        if found == buckets::NONE_SLOT {
+            return None;
+        }
+        let prev := buckets::find_chain_prev(self.buckets.borrow(), self.nexts.borrow(), found, h);
+        let after := self.nexts[found];
+        if prev == buckets::NONE_SLOT {
+            self.buckets[idx] = after;
+        } else if prev != buckets::NOT_FOUND {
+            self.nexts[prev] = after;
+        }
+        self.nexts[found] = buckets::NONE_SLOT;
+        self.alive[found] = false;
+        self.free_slots.push(found);
+        self.count -= 1u32;
+        Some(self.items[found].value)
+    }
+
+    pub fn chain_stats(borrow self) -> buckets::ChainStats {
+        buckets::compute_chain_stats(self.buckets.borrow(), self.nexts.borrow())
+    }
+
+    pub fn count_where(borrow self, pred: borrow fn(borrow K, V) -> bool) -> u32 {
+        var matched: u32 = 0;
+        loop i in 0u32..self.items.len() {
+            if self.alive[i] {
+                if pred(self.items[i].key.borrow(), self.items[i].value) {
+                    matched += 1u32;
+                }
+            }
+        }
+        matched
+    }
+}
+
+pub fn new_hash_map<K, V>(
+    initial_buckets: u32,
+    eq_fn: fn(borrow K, borrow K) -> bool,
+) -> HashMap<K, V>
+    where K: hash::HashKey {
+    let cap := if initial_buckets < 4u32 { 4u32 } else { initial_buckets };
+    HashMap<K, V> {
+        buckets: buckets::make_buckets(cap),
+        nexts: [],
+        hashes: [],
+        alive: [],
+        items: [],
+        free_slots: [],
+        count: 0u32,
+        rehashes: 0u32,
+        eq_fn: eq_fn,
+    }
+}
+
+// Key whose hash deliberately collides mod 4 to exercise separate chaining.
+type CollideKey {
+    pub id: u32,
+}
+
+extend CollideKey of hash::HashKey {
+    fn hash_key(borrow self) -> u64 {
+        (self.id / 10u32) as u64
+    }
+}
+
+fn collide_eq(a: borrow CollideKey, b: borrow CollideKey) -> bool {
+    a.id == b.id
+}
+
+test fn hashmap_insert_update_and_remove() {
+    var m := new_hash_map<hash::Key64, i32>(4u32, hash::key64_eq);
+    let s1 := m.put(hash::Key64 { id: 10u64 }, 100);
+    let s2 := m.put(hash::Key64 { id: 10u64 }, 250);
+    assert(match s1 { PutStatus::Inserted => true, PutStatus::Updated => false });
+    assert(match s2 { PutStatus::Updated => true, PutStatus::Inserted => false });
+    let k := hash::Key64 { id: 10u64 };
+    let v := m.get_copy(k.borrow());
+    assert(match v { Some(n) => n == 250, None => false });
+    let removed := m.remove_copy(k.borrow());
+    assert(match removed { Some(n) => n == 250, None => false });
+    assert(m.size() == 0u32);
+    assert(!m.contains_key(k.borrow()));
+}
+
+test fn hashmap_resolves_bucket_collisions() {
+    var m := new_hash_map<CollideKey, u32>(8u32, collide_eq);
+    // Keys 1, 2, 3 all hash to 0; bucket 0 holds a 3-node chain.
+    let _ := m.put(CollideKey { id: 1u32 }, 11u32);
+    let _ := m.put(CollideKey { id: 2u32 }, 22u32);
+    let _ := m.put(CollideKey { id: 3u32 }, 33u32);
+    let stats := m.chain_stats();
+    assert(stats.max_chain == 3u32);
+    let k2 := CollideKey { id: 2u32 };
+    let k3 := CollideKey { id: 3u32 };
+    let r2 := m.remove_copy(k2.borrow());
+    assert(match r2 { Some(v) => v == 22u32, None => false });
+    let g3 := m.get_copy(k3.borrow());
+    assert(match g3 { Some(v) => v == 33u32, None => false });
+    assert(m.size() == 2u32);
+}
+
+test fn hashmap_rehashes_at_load_threshold() {
+    var m := new_hash_map<hash::Key64, u32>(4u32, hash::key64_eq);
+    loop i in 0u32..10u32 {
+        let _ := m.put(hash::Key64 { id: i as u64 }, i * 10u32);
+    }
+    assert(m.bucket_count() == 16u32);
+    assert(m.rehash_count() == 2u32);
+    assert(m.size() == 10u32);
+    let threshold := 50u32;
+    let high := m.count_where(fn(k, v) => v >= threshold);
+    assert(high == 5u32);
+}

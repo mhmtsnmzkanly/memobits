@@ -1,0 +1,198 @@
+use alloc::Box;
+use alloc::List;
+use du;
+use find;
+use glob;
+use tree;
+use types;
+use self::du::{DuEntry, DuOptions};
+use self::find::{CmpOp, Expr, FindOptions};
+use self::types::{FsError, FsTree, Node, NodeKind};
+
+extern fn write_str(text: borrow string);
+
+fn println(text: borrow string) {
+    write_str(text);
+    let nl := "\n";
+    write_str(nl.borrow());
+}
+
+fn build_sample_fs() -> FsTree ! FsError {
+    var fs := tree::new_fs();
+    let d1 := "/etc/nginx";
+    let d2 := "/var/log/nginx";
+    let d3 := "/usr/bin";
+    let d4 := "/home/alice";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d1.borrow()) else err { return Err(err); };
+    let _ := try tree::mkdir_p(fs.nodes.share(), d2.borrow()) else err { return Err(err); };
+    let _ := try tree::mkdir_p(fs.nodes.share(), d3.borrow()) else err { return Err(err); };
+    let _ := try tree::mkdir_p(fs.nodes.share(), d4.borrow()) else err { return Err(err); };
+
+    let f_nginx := "/etc/nginx/nginx.conf";
+    let f_hosts := "/etc/hosts";
+    let f_access := "/var/log/nginx/access.log";
+    let f_error := "/var/log/nginx/error.log";
+    let f_syslog := "/var/log/syslog";
+    let f_mb := "/usr/bin/mb";
+    let l_fmt := "/usr/bin/mb-fmt";
+    let f_notes := "/home/alice/notes.md";
+    let f_empty := "/home/alice/empty.txt";
+
+    let _ := try tree::put_file(fs.nodes.share(), f_nginx.borrow(), 1280u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_hosts.borrow(), 248u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_access.borrow(), 18432u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_error.borrow(), 512u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_syslog.borrow(), 9000u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_mb.borrow(), 262144u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_symlink(fs.nodes.share(), l_fmt.borrow(), f_mb.borrow()) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_notes.borrow(), 1536u64) else err {
+        return Err(err);
+    };
+    let _ := try tree::put_file(fs.nodes.share(), f_empty.borrow(), 0u64) else err {
+        return Err(err);
+    };
+    Ok(fs)
+}
+
+fn print_du_list(entries: borrow List<DuEntry>) {
+    loop i in 0u32..entries.len() {
+        let human := du::format_human(entries[i].bytes);
+        let bytes := entries[i].bytes;
+        let files := entries[i].files;
+        let path := glob::clone_str(entries[i].path.borrow());
+        let line := "  {human:>6}  ({bytes:>7} B, {files} entries)  {path}";
+        println(line.borrow());
+    }
+}
+
+fn print_find_list(nodes: borrow List<Node>, paths: borrow List<string>) {
+    loop i in 0u32..paths.len() {
+        let p := glob::clone_str(paths[i].borrow());
+        let id := try tree::resolve(nodes, p.borrow()) else { 0u32 };
+        let klabel := types::kind_label(nodes[id].kind.borrow());
+        let sz := nodes[id].size;
+        let line := "  [{klabel:>7}] {sz:>7} B  {p}";
+        println(line.borrow());
+    }
+}
+
+fn main() -> i32 ! FsError {
+    var fs := try build_sample_fs() else err { return Err(err); };
+    let root := "/";
+    let var_path := "/var";
+
+    let h1 := "=== du -h --max-depth=1 / ===";
+    println(h1.borrow());
+    let du_depth1 := DuOptions {
+        apparent: false,
+        block_size: 4096u64,
+        max_depth: Some(1u32),
+        summarize: false,
+    };
+    let entries1 := try du::disk_usage(
+        fs.nodes.borrow(),
+        root.borrow(),
+        du_depth1.borrow(),
+    ) else err {
+        return Err(err);
+    };
+    print_du_list(entries1.borrow());
+
+    let h2 := "=== du -s -b / ===";
+    println(h2.borrow());
+    let du_apparent := DuOptions {
+        apparent: true,
+        block_size: 4096u64,
+        max_depth: None,
+        summarize: true,
+    };
+    let entries2 := try du::disk_usage(
+        fs.nodes.borrow(),
+        root.borrow(),
+        du_apparent.borrow(),
+    ) else err {
+        return Err(err);
+    };
+    print_du_list(entries2.borrow());
+
+    let h3 := "=== find / -type f ( *.conf || *.log ) ===";
+    println(h3.borrow());
+    let conf_or_log := Expr::And(
+        Box(Expr::TypeIs(NodeKind::File)),
+        Box(Expr::Or(Box(Expr::Name("*.conf")), Box(Expr::Name("*.log")))),
+    );
+    let f_opts := find::default_options();
+    let hits1 := try find::find(
+        fs.nodes.borrow(),
+        root.borrow(),
+        conf_or_log.borrow(),
+        f_opts.borrow(),
+    ) else err {
+        return Err(err);
+    };
+    print_find_list(fs.nodes.borrow(), hits1.borrow());
+
+    let h4 := "=== find / -size +4096 ===";
+    println(h4.borrow());
+    let hits2 := try find::find_with(
+        fs.nodes.borrow(),
+        root.borrow(),
+        f_opts.borrow(),
+        fn(name: borrow string, kind: borrow NodeKind, size: u64) -> bool {
+            types::kind_tag(kind) == 0u32 && size > 4096u64 && name.len() > 0u32
+        },
+    ) else err {
+        return Err(err);
+    };
+    print_find_list(fs.nodes.borrow(), hits2.borrow());
+
+    let h5 := "=== find / -type l ===";
+    println(h5.borrow());
+    let sym_expr := Expr::TypeIs(NodeKind::Symlink);
+    let hits3 := try find::find(
+        fs.nodes.borrow(),
+        root.borrow(),
+        sym_expr.borrow(),
+        f_opts.borrow(),
+    ) else err {
+        return Err(err);
+    };
+    print_find_list(fs.nodes.borrow(), hits3.borrow());
+
+    let rm_target := "/var/log/nginx";
+    let removed := try tree::remove(fs.nodes.share(), rm_target.borrow(), true) else err {
+        return Err(err);
+    };
+    let h6 := "=== after rm -r /var/log/nginx (removed {removed} entries): du -s /var ===";
+    println(h6.borrow());
+    let du_var := DuOptions {
+        apparent: false,
+        block_size: 4096u64,
+        max_depth: None,
+        summarize: true,
+    };
+    let entries3 := try du::disk_usage(
+        fs.nodes.borrow(),
+        var_path.borrow(),
+        du_var.borrow(),
+    ) else err {
+        return Err(err);
+    };
+    print_du_list(entries3.borrow());
+
+    Ok(0)
+}

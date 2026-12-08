@@ -1,0 +1,231 @@
+// Compartmental SIR and SEIR epidemic model definitions, policy schedules,
+// and parameter validation.
+
+pub const COMPARTMENT_TAGS: array<char, 4> = ['S', 'E', 'I', 'R'];
+pub const CHECKPOINT_DAYS: array<u32, 5> = [0u32, 15u32, 30u32, 45u32, 60u32];
+
+pub type ModelKind = enum [Sir, Seir];
+
+pub extend ModelKind {
+    pub fn label(borrow self) -> string {
+        match self {
+            ModelKind::Sir => "SIR",
+            ModelKind::Seir => "SEIR",
+        }
+    }
+}
+
+pub type Policy [
+    Unmitigated,
+    SocialDistancing(f64),
+    TimedLockdown(u32, u32, f64),
+]
+
+pub type SimError: Error {
+    pub step: u32,
+}
+
+pub type Params {
+    pub kind: ModelKind,
+    pub population: f64,
+    pub beta: f64,
+    pub sigma: f64,
+    pub gamma: f64,
+    pub dt: f64,
+}
+
+pub type State {
+    pub s: f64,
+    pub e: f64,
+    pub i: f64,
+    pub r: f64,
+    pub day: f64,
+}
+
+pub extend State {
+    pub fn total(borrow self) -> f64 {
+        self.s + self.e + self.i + self.r
+    }
+
+    pub fn active(borrow self) -> f64 {
+        self.e + self.i
+    }
+
+    pub fn clone(borrow self) -> State {
+        State {
+            s: self.s,
+            e: self.e,
+            i: self.i,
+            r: self.r,
+            day: self.day,
+        }
+    }
+}
+
+pub type Snapshot {
+    pub day_index: u32,
+    pub state: State,
+    pub rt: f64,
+    pub incidence: f64,
+}
+
+pub fn policy_factor(policy: borrow Policy, day: f64) -> f64 {
+    match policy {
+        Policy::Unmitigated => 1.0,
+        Policy::SocialDistancing(factor) => factor,
+        Policy::TimedLockdown(start_day, end_day, factor) => {
+            if day >= (start_day as f64) && day < (end_day as f64) {
+                factor
+            } else {
+                1.0
+            }
+        }
+    }
+}
+
+pub fn policy_label(policy: borrow Policy) -> string {
+    match policy {
+        Policy::Unmitigated => "unmitigated",
+        Policy::SocialDistancing(factor) => "distancing({factor:.2})",
+        Policy::TimedLockdown(start_day, end_day, factor) => {
+            "lockdown(d{start_day}..{end_day}, x{factor:.2})"
+        }
+    }
+}
+
+pub fn validate_params(p: borrow Params) -> () ! SimError {
+    if p.population <= 0.0 || p.beta < 0.0 || p.gamma <= 0.0 {
+        return Err(SimError { code: 1, step: 0 });
+    }
+    if p.dt <= 0.0 || p.dt > 1.0 {
+        return Err(SimError { code: 2, step: 0 });
+    }
+    match p.kind {
+        ModelKind::Sir => {
+            if p.sigma < 0.0 {
+                return Err(SimError { code: 3, step: 0 });
+            }
+        }
+        ModelKind::Seir => {
+            if p.sigma <= 0.0 {
+                return Err(SimError { code: 3, step: 0 });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_policy(policy: borrow Policy) -> () ! SimError {
+    match policy {
+        Policy::Unmitigated => Ok(()),
+        Policy::SocialDistancing(factor) => {
+            if factor < 0.0 || factor > 1.0 {
+                Err(SimError { code: 4, step: 0 })
+            } else {
+                Ok(())
+            }
+        }
+        Policy::TimedLockdown(start_day, end_day, factor) => {
+            if start_day >= end_day || factor < 0.0 || factor > 1.0 {
+                Err(SimError { code: 4, step: 0 })
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+pub fn make_initial_state(kind: borrow ModelKind, pop: f64, e0: f64, i0: f64) -> State ! SimError {
+    if pop <= 0.0 || e0 < 0.0 || i0 < 0.0 || e0 + i0 > pop {
+        return Err(SimError { code: 5, step: 0 });
+    }
+    let is_sir := match kind {
+        ModelKind::Sir => true,
+        ModelKind::Seir => false,
+    };
+    if is_sir && e0 > 0.0 {
+        return Err(SimError { code: 6, step: 0 });
+    }
+    Ok(
+        State {
+            s: pop - e0 - i0,
+            e: e0,
+            i: i0,
+            r: 0.0,
+            day: 0.0,
+        },
+    )
+}
+
+pub fn sir_params(pop: f64, beta: f64, gamma: f64, dt: f64) -> Params {
+    Params { kind: ModelKind::Sir, population: pop, beta: beta, sigma: 0.0, gamma: gamma, dt: dt }
+}
+
+pub fn seir_params(pop: f64, beta: f64, sigma: f64, gamma: f64, dt: f64) -> Params {
+    Params {
+        kind: ModelKind::Seir,
+        population: pop,
+        beta: beta,
+        sigma: sigma,
+        gamma: gamma,
+        dt: dt,
+    }
+}
+
+pub fn basic_r0(p: borrow Params) -> f64 {
+    p.beta / p.gamma
+}
+
+pub fn effective_rt(p: borrow Params, policy: borrow Policy, st: borrow State) -> f64 {
+    let factor := policy_factor(policy, st.day);
+    (p.beta * factor / p.gamma) * (st.s / p.population)
+}
+
+pub fn herd_immunity_threshold(p: borrow Params) -> f64? {
+    let r0 := basic_r0(p);
+    if r0 > 1.0 {
+        Some(1.0 - 1.0 / r0)
+    } else {
+        None
+    }
+}
+
+test fn test_r0_and_herd_immunity() {
+    let sir := sir_params(1000.0, 0.5, 0.2, 0.25);
+    assert(basic_r0(sir.borrow()) == 2.5);
+    let hit := herd_immunity_threshold(sir.borrow());
+    assert(hit.is_some());
+    match hit {
+        Some(v) => assert(v > 0.599999 && v < 0.600001),
+        None => assert(false),
+    }
+
+    let sub := sir_params(1000.0, 0.1, 0.2, 0.25);
+    let sub_hit := herd_immunity_threshold(sub.borrow());
+    assert(sub_hit.is_none());
+}
+
+test fn test_validation_rejects_invalid_inputs() {
+    let bad_seir := seir_params(1000.0, 0.5, 0.0, 0.2, 0.25);
+    let r_params := validate_params(bad_seir.borrow());
+    assert(r_params.is_err());
+
+    let bad_policy := Policy::TimedLockdown(30u32, 20u32, 0.5);
+    let r_policy := validate_policy(bad_policy.borrow());
+    assert(r_policy.is_err());
+
+    let sir_kind := ModelKind::Sir;
+    let seir_kind := ModelKind::Seir;
+    let r_sir := make_initial_state(sir_kind.borrow(), 1000.0, 5.0, 1.0);
+    let r_seir := make_initial_state(seir_kind.borrow(), 1000.0, 5.0, 1.0);
+    assert(r_sir.is_err());
+    assert(r_seir.is_ok());
+}
+
+test fn test_policy_factor_windows() {
+    let lock := Policy::TimedLockdown(20u32, 45u32, 0.35);
+    assert(policy_factor(lock.borrow(), 19.5) == 1.0);
+    assert(policy_factor(lock.borrow(), 20.0) == 0.35);
+    assert(policy_factor(lock.borrow(), 44.75) == 0.35);
+    assert(policy_factor(lock.borrow(), 45.0) == 1.0);
+}

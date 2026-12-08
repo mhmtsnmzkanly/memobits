@@ -1,0 +1,471 @@
+// SemVer constraint parser and matcher (^, ~, =, <, <=, >, >=, *, ||).
+
+use alloc::List;
+use semver;
+use self::semver::{Ordering, SemVerErrKind, SemVerError, Version};
+
+pub type CompOp [Eq, Lt, Le, Gt, Ge]
+
+pub type Comparator {
+    pub clause: u32,
+    pub op: CompOp,
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: string,
+}
+
+pub type Range = List<Comparator>;
+
+pub type PartialVer {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: string,
+    pub parts: u32,
+}
+
+fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+fn is_sep(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 44u8
+}
+
+fn is_wildcard(s: borrow string, start: u32, end: u32) -> bool {
+    if end - start != 1u32 {
+        return false;
+    }
+    let b := try s.byte_at(start) else { 0u8 };
+    b == 42u8 || b == 120u8 || b == 88u8
+}
+
+fn parse_partial(s: borrow string, start: u32, end: u32) -> PartialVer ! SemVerError {
+    if start >= end {
+        return Err(semver::make_err(SemVerErrKind::BadRange, start));
+    }
+    if is_wildcard(s, start, end) {
+        return Ok(PartialVer { major: 0u32, minor: 0u32, patch: 0u32, pre: "", parts: 0u32 });
+    }
+    var dash_pos := end;
+    var plus_pos := end;
+    loop i in start..end {
+        let b := try s.byte_at(i) else { 0u8 };
+        if b == 43u8 && plus_pos == end {
+            plus_pos = i;
+        }
+        if b == 45u8 && dash_pos == end && plus_pos == end {
+            dash_pos = i;
+        }
+    }
+    let core_end := if dash_pos < plus_pos { dash_pos } else { plus_pos };
+    var pre := "";
+    if dash_pos < plus_pos {
+        if dash_pos + 1u32 >= plus_pos {
+            return Err(semver::make_err(SemVerErrKind::BadPrerelease, dash_pos));
+        }
+        pre = try s.slice(dash_pos + 1u32, plus_pos) else {
+            return Err(semver::make_err(SemVerErrKind::BadPrerelease, dash_pos));
+        };
+    }
+
+    var dots: List<u32> = [];
+    loop i in start..core_end {
+        let b := try s.byte_at(i) else { 0u8 };
+        if b == 46u8 {
+            dots.push(i);
+        }
+    }
+    if dots.len() > 2u32 {
+        return Err(semver::make_err(SemVerErrKind::BadParts, start));
+    }
+    if dots.len() == 0u32 {
+        let maj := try semver::parse_u32_range(s, start, core_end) else err {
+            return Err(err);
+        };
+        if pre.len() > 0u32 {
+            return Err(semver::make_err(SemVerErrKind::BadPrerelease, dash_pos));
+        }
+        return Ok(PartialVer { major: maj, minor: 0u32, patch: 0u32, pre: "", parts: 1u32 });
+    }
+    if dots.len() == 1u32 {
+        let d0 := dots[0u32];
+        let maj := try semver::parse_u32_range(s, start, d0) else err {
+            return Err(err);
+        };
+        if is_wildcard(s, d0 + 1u32, core_end) {
+            return Ok(PartialVer { major: maj, minor: 0u32, patch: 0u32, pre: "", parts: 1u32 });
+        }
+        let min := try semver::parse_u32_range(s, d0 + 1u32, core_end) else err {
+            return Err(err);
+        };
+        if pre.len() > 0u32 {
+            return Err(semver::make_err(SemVerErrKind::BadPrerelease, dash_pos));
+        }
+        return Ok(PartialVer { major: maj, minor: min, patch: 0u32, pre: "", parts: 2u32 });
+    }
+    let d0 := dots[0u32];
+    let d1 := dots[1u32];
+    let maj := try semver::parse_u32_range(s, start, d0) else err { return Err(err); };
+    let min := try semver::parse_u32_range(s, d0 + 1u32, d1) else err { return Err(err); };
+    if is_wildcard(s, d1 + 1u32, core_end) {
+        return Ok(PartialVer { major: maj, minor: min, patch: 0u32, pre: "", parts: 2u32 });
+    }
+    let pat := try semver::parse_u32_range(s, d1 + 1u32, core_end) else err { return Err(err); };
+    Ok(PartialVer { major: maj, minor: min, patch: pat, pre: pre, parts: 3u32 })
+}
+
+fn make_comp(clause: u32, op: CompOp, maj: u32, min: u32, pat: u32, pre: string) -> Comparator {
+    Comparator {
+        clause: clause,
+        op: op,
+        major: maj,
+        minor: min,
+        patch: pat,
+        pre: semver::clone_string(pre.borrow()),
+    }
+}
+
+fn build_caret(clause: u32, pv: borrow PartialVer) -> Range {
+    var out: Range = [];
+    if pv.parts == 0u32 {
+        out.push(make_comp(clause, CompOp::Ge, 0u32, 0u32, 0u32, ""));
+        return out;
+    }
+    if pv.parts == 1u32 {
+        out.push(make_comp(clause, CompOp::Ge, pv.major, 0u32, 0u32, ""));
+        out.push(make_comp(clause, CompOp::Lt, pv.major + 1u32, 0u32, 0u32, ""));
+        return out;
+    }
+    if pv.parts == 2u32 {
+        out.push(make_comp(clause, CompOp::Ge, pv.major, pv.minor, 0u32, ""));
+        if pv.major > 0u32 {
+            out.push(make_comp(clause, CompOp::Lt, pv.major + 1u32, 0u32, 0u32, ""));
+        } else {
+            out.push(make_comp(clause, CompOp::Lt, 0u32, pv.minor + 1u32, 0u32, ""));
+        }
+        return out;
+    }
+    out
+        .push(
+        make_comp(
+            clause,
+            CompOp::Ge,
+            pv.major,
+            pv.minor,
+            pv.patch,
+            semver::clone_string(pv.pre.borrow()),
+        ),
+    );
+    if pv.major > 0u32 {
+        out.push(make_comp(clause, CompOp::Lt, pv.major + 1u32, 0u32, 0u32, ""));
+    } else if pv.minor > 0u32 {
+        out.push(make_comp(clause, CompOp::Lt, 0u32, pv.minor + 1u32, 0u32, ""));
+    } else {
+        out.push(make_comp(clause, CompOp::Lt, 0u32, 0u32, pv.patch + 1u32, ""));
+    }
+    out
+}
+
+fn build_tilde(clause: u32, pv: borrow PartialVer) -> Range {
+    var out: Range = [];
+    if pv.parts == 0u32 {
+        out.push(make_comp(clause, CompOp::Ge, 0u32, 0u32, 0u32, ""));
+        return out;
+    }
+    if pv.parts == 1u32 {
+        out.push(make_comp(clause, CompOp::Ge, pv.major, 0u32, 0u32, ""));
+        out.push(make_comp(clause, CompOp::Lt, pv.major + 1u32, 0u32, 0u32, ""));
+        return out;
+    }
+    out
+        .push(
+        make_comp(
+            clause,
+            CompOp::Ge,
+            pv.major,
+            pv.minor,
+            pv.patch,
+            semver::clone_string(pv.pre.borrow()),
+        ),
+    );
+    out.push(make_comp(clause, CompOp::Lt, pv.major, pv.minor + 1u32, 0u32, ""));
+    out
+}
+
+fn parse_clause(
+    s: borrow string,
+    start: u32,
+    end: u32,
+    clause: u32,
+    out: share Range,
+) -> u32 ! SemVerError {
+    var p := start;
+    var count := 0u32;
+    loop {
+        loop {
+            if p >= end { break; }
+            let b := try s.byte_at(p) else { 0u8 };
+            if !is_sep(b) { break; }
+            p += 1u32;
+        }
+        if p >= end {
+            break;
+        }
+        let b0 := try s.byte_at(p) else { 0u8 };
+        let b1 := if p + 1u32 < end {
+            let next_b := try s.byte_at(p + 1u32) else { 0u8 };
+            next_b
+        } else {
+            0u8
+        };
+        // Prefix tag: 0=bare, 1=Eq, 2=Lt, 3=Le, 4=Gt, 5=Ge, 6=Caret, 7=Tilde
+        var mode := 0u32;
+        if b0 == 60u8 && b1 == 61u8 {
+            mode = 3u32;
+            p += 2u32;
+        } else if b0 == 62u8 && b1 == 61u8 {
+            mode = 5u32;
+            p += 2u32;
+        } else if b0 == 60u8 {
+            mode = 2u32;
+            p += 1u32;
+        } else if b0 == 62u8 {
+            mode = 4u32;
+            p += 1u32;
+        } else if b0 == 61u8 {
+            mode = 1u32;
+            p += 1u32;
+        } else if b0 == 94u8 {
+            mode = 6u32;
+            p += 1u32;
+        } else if b0 == 126u8 {
+            mode = 7u32;
+            p += 1u32;
+        }
+        loop {
+            if p >= end { break; }
+            let b := try s.byte_at(p) else { 0u8 };
+            if !is_space(b) { break; }
+            p += 1u32;
+        }
+        let tok_start := p;
+        loop {
+            if p >= end { break; }
+            let b := try s.byte_at(p) else { 0u8 };
+            if is_sep(b) { break; }
+            p += 1u32;
+        }
+        let pv := try parse_partial(s, tok_start, p) else err { return Err(err); };
+        if mode == 6u32 {
+            var chunk := build_caret(clause, pv.borrow());
+            loop {
+                if chunk.len() == 0u32 { break; }
+                out.push(chunk.remove(0u32));
+            }
+        } else if mode == 7u32 {
+            var chunk := build_tilde(clause, pv.borrow());
+            loop {
+                if chunk.len() == 0u32 { break; }
+                out.push(chunk.remove(0u32));
+            }
+        } else if mode == 0u32 && pv.parts < 3u32 {
+            var chunk := build_tilde(clause, pv.borrow());
+            loop {
+                if chunk.len() == 0u32 { break; }
+                out.push(chunk.remove(0u32));
+            }
+        } else {
+            let op := if mode == 2u32 {
+                CompOp::Lt
+            } else if mode == 3u32 {
+                CompOp::Le
+            } else if mode == 4u32 {
+                CompOp::Gt
+            } else if mode == 5u32 {
+                CompOp::Ge
+            } else {
+                CompOp::Eq
+            };
+            out
+                .push(
+                make_comp(
+                    clause,
+                    op,
+                    pv.major,
+                    pv.minor,
+                    pv.patch,
+                    semver::clone_string(pv.pre.borrow()),
+                ),
+            );
+        }
+        count += 1u32;
+    }
+    if count == 0u32 {
+        return Err(semver::make_err(SemVerErrKind::BadRange, start));
+    }
+    Ok(count)
+}
+
+fn find_or_sep(s: borrow string, start: u32) -> u32 {
+    let n := s.len();
+    var i := start;
+    loop {
+        if i + 1u32 >= n {
+            return n;
+        }
+        let b0 := try s.byte_at(i) else { 0u8 };
+        let b1 := try s.byte_at(i + 1u32) else { 0u8 };
+        if b0 == 124u8 && b1 == 124u8 {
+            return i;
+        }
+        i += 1u32;
+    }
+}
+
+pub fn parse_range(expr: borrow string) -> Range ! SemVerError {
+    var out: Range = [];
+    let n := expr.len();
+    if n == 0u32 {
+        return Err(semver::make_err(SemVerErrKind::Empty, 0u32));
+    }
+    var pos := 0u32;
+    var clause := 0u32;
+    loop {
+        let end := find_or_sep(expr, pos);
+        let _ := try parse_clause(expr, pos, end, clause, out.share()) else err {
+            return Err(err);
+        };
+        if end >= n {
+            break;
+        }
+        clause += 1u32;
+        pos = end + 2u32;
+    }
+    Ok(out)
+}
+
+pub fn matches_slice(
+    comps: borrow List<Comparator>,
+    start: u32,
+    count: u32,
+    v_maj: u32,
+    v_min: u32,
+    v_pat: u32,
+    v_pre: borrow string,
+) -> bool {
+    if count == 0u32 {
+        return false;
+    }
+    var max_clause := 0u32;
+    loop i in 0u32..count {
+        let cl := comps[start + i].clause;
+        if cl > max_clause {
+            max_clause = cl;
+        }
+    }
+    let is_pre := v_pre.len() > 0u32;
+    loop cl in 0u32..(max_clause + 1u32) {
+        var all_ok := true;
+        var has_any := false;
+        var pre_allowed := !is_pre;
+        loop i in 0u32..count {
+            let idx := start + i;
+            if comps[idx].clause == cl {
+                has_any = true;
+                let ord := semver::cmp_parts(
+                    v_maj,
+                    v_min,
+                    v_pat,
+                    v_pre,
+                    comps[idx].major,
+                    comps[idx].minor,
+                    comps[idx].patch,
+                    comps[idx].pre.borrow(),
+                );
+                let matched := match comps[idx].op {
+                    CompOp::Eq => match ord {
+                        Ordering::Equal => true,
+                        _ => false,
+                    }
+                    CompOp::Lt => match ord {
+                        Ordering::Less => true,
+                        _ => false,
+                    }
+                    CompOp::Le => match ord {
+                        Ordering::Greater => false,
+                        _ => true,
+                    }
+                    CompOp::Gt => match ord {
+                        Ordering::Greater => true,
+                        _ => false,
+                    }
+                    CompOp::Ge => match ord {
+                        Ordering::Less => false,
+                        _ => true,
+                    }
+                };
+                if !matched {
+                    all_ok = false;
+                }
+                if is_pre && comps[idx].pre.len() > 0u32 {
+                    if comps[idx]
+                        .major == v_maj
+                        && comps[idx]
+                        .minor == v_min
+                        && comps[idx]
+                        .patch == v_pat {
+                        pre_allowed = true;
+                    }
+                }
+            }
+        }
+        if has_any && all_ok && pre_allowed {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn matches(range: borrow Range, v: borrow Version) -> bool {
+    matches_slice(range, 0u32, range.len(), v.major, v.minor, v.patch, v.pre.borrow())
+}
+
+fn check_match(expr: string, ver: string) -> bool {
+    let r := try parse_range(expr.borrow()) else { return false; };
+    let v := try semver::parse_version(ver.borrow()) else { return false; };
+    matches(r.borrow(), v.borrow())
+}
+
+test fn caret_major_and_zero_minor() {
+    let ok := check_match("^1.2.3", "1.9.0")
+        && !check_match("^1.2.3", "2.0.0")
+        && check_match("^0.2.3", "0.2.9")
+        && !check_match("^0.2.3", "0.3.0")
+        && check_match("^0.0.3", "0.0.3")
+        && !check_match("^0.0.3", "0.0.4");
+    assert(ok);
+}
+
+test fn tilde_and_compound_or_ranges() {
+    let ok := check_match("~1.2.3", "1.2.9")
+        && !check_match("~1.2.3", "1.3.0")
+        && check_match("^1.0.0 || >=2.1.0, <2.3.0", "2.2.5")
+        && !check_match("^1.0.0 || >=2.1.0, <2.3.0", "2.3.0");
+    assert(ok);
+}
+
+test fn prerelease_opt_in_rule() {
+    let ok := !check_match("^1.0.0", "1.2.0-alpha.1")
+        && check_match(">=1.2.0-alpha.1, <2.0.0", "1.2.0-alpha.2")
+        && !check_match(">=1.2.0-alpha.1, <2.0.0", "1.3.0-beta.1");
+    assert(ok);
+}
+
+test fn wildcard_and_partial_versions() {
+    let ok := check_match("*", "3.4.5")
+        && check_match("1.2.*", "1.2.99")
+        && !check_match("1.2.*", "1.3.0");
+    assert(ok);
+}

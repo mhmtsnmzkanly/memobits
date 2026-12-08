@@ -1,0 +1,302 @@
+// Price-time priority matching engine backed by sorted bid/ask Lists.
+// `bids` is sorted best-first (highest price, then lowest seq); `asks` is lowest price, then lowest seq.
+
+use alloc::List;
+use types;
+use types::{BookError, Fill, Order, OrderAck, OrderStatus, OrderType, Side};
+
+pub type OrderBook {
+    pub bids: List<Order>,
+    pub asks: List<Order>,
+    pub fills: List<Fill>,
+    pub next_seq: u64,
+}
+
+pub fn new_book() -> OrderBook {
+    let bids: List<Order> = [];
+    let asks: List<Order> = [];
+    let fills: List<Fill> = [];
+    OrderBook { bids: bids, asks: asks, fills: fills, next_seq: 1 }
+}
+
+fn index_in_side(orders: borrow List<Order>, id: u64) -> u32? {
+    loop i in 0u32..orders.len() {
+        if orders[i].id == id { return Some(i); }
+    }
+    None
+}
+
+fn find_insert_index(
+    orders: borrow List<Order>,
+    side: borrow Side,
+    candidate: borrow Order,
+) -> u32 {
+    var lo: u32 = 0;
+    var hi: u32 = orders.len();
+    loop {
+        if lo >= hi { break; }
+        let mid := (lo + hi) / 2;
+        if types::has_higher_priority(side, orders[mid].borrow(), candidate) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+pub fn submit_order(
+    book: share OrderBook,
+    id: u64,
+    side: Side,
+    kind: OrderType,
+    price: u64,
+    qty: u64,
+) -> OrderAck ! BookError {
+    if qty == 0 { return Err(BookError { code: types::ERR_ZERO_QTY, order_id: id }); }
+    let is_market := types::is_market_type(kind.borrow());
+    let is_limit := types::is_limit_type(kind.borrow());
+    if !is_market && price == 0 {
+        return Err(BookError { code: types::ERR_ZERO_PRICE, order_id: id });
+    }
+    let bid_hit := index_in_side(book.bids.borrow(), id);
+    if bid_hit.is_some() { return Err(BookError { code: types::ERR_DUPLICATE_ID, order_id: id }); }
+    let ask_hit := index_in_side(book.asks.borrow(), id);
+    if ask_hit.is_some() { return Err(BookError { code: types::ERR_DUPLICATE_ID, order_id: id }); }
+
+    let order_seq := book.next_seq;
+    book.next_seq += 1;
+    let is_bid := match side { Side::Bid => true, Side::Ask => false };
+    let incoming_side := if is_bid { Side::Bid } else { Side::Ask };
+    var remaining := qty;
+    var fill_count: u32 = 0;
+
+    loop {
+        if remaining == 0 { break; }
+        let opp_len := if is_bid { book.asks.len() } else { book.bids.len() };
+        if opp_len == 0 { break; }
+        let maker_price := if is_bid { book.asks[0].price } else { book.bids[0].price };
+        if !is_market && !types::crosses(incoming_side.borrow(), price, maker_price) { break; }
+        let maker_rem := if is_bid { book.asks[0].remaining } else { book.bids[0].remaining };
+        let maker_id := if is_bid { book.asks[0].id } else { book.bids[0].id };
+        let exec_qty := if remaining < maker_rem { remaining } else { maker_rem };
+        let buy_id := if is_bid { id } else { maker_id };
+        let sell_id := if is_bid { maker_id } else { id };
+        let fill_seq := book.next_seq;
+        book.next_seq += 1;
+        let fill := Fill {
+            buy_id: buy_id,
+            sell_id: sell_id,
+            price: maker_price,
+            qty: exec_qty,
+            seq: fill_seq,
+        };
+        book.fills.push(fill);
+        fill_count += 1;
+        remaining -= exec_qty;
+        if is_bid {
+            book.asks[0].remaining = maker_rem - exec_qty;
+            if book.asks[0].remaining == 0 { let _done := book.asks.remove(0); }
+        } else {
+            book.bids[0].remaining = maker_rem - exec_qty;
+            if book.bids[0].remaining == 0 { let _done := book.bids.remove(0); }
+        }
+    }
+
+    let filled_qty := qty - remaining;
+    var resting_qty: u64 = 0;
+    if remaining > 0 && is_limit {
+        resting_qty = remaining;
+        let resting_side := if is_bid { Side::Bid } else { Side::Ask };
+        let resting := Order {
+            id: id,
+            side: resting_side,
+            price: price,
+            qty: qty,
+            remaining: remaining,
+            seq: order_seq,
+        };
+        if is_bid {
+            let s := Side::Bid;
+            let idx := find_insert_index(book.bids.borrow(), s.borrow(), resting.borrow());
+            book.bids.insert(idx, resting);
+        } else {
+            let s := Side::Ask;
+            let idx := find_insert_index(book.asks.borrow(), s.borrow(), resting.borrow());
+            book.asks.insert(idx, resting);
+        }
+    }
+
+    let status := if remaining == 0 {
+        OrderStatus::Filled
+    } else if is_limit {
+        if filled_qty > 0 { OrderStatus::Partial } else { OrderStatus::Open }
+    } else if filled_qty > 0 {
+        OrderStatus::Partial
+    } else {
+        OrderStatus::Cancelled
+    };
+    let ack := OrderAck {
+        id: id,
+        status: status,
+        filled_qty: filled_qty,
+        remaining_qty: resting_qty,
+        fill_count: fill_count,
+    };
+    Ok(ack)
+}
+
+pub fn cancel_order(book: share OrderBook, id: u64) -> Order? {
+    let bid_idx := index_in_side(book.bids.borrow(), id);
+    match bid_idx { Some(i) => { return Some(book.bids.remove(i)); }, None => {} }
+    let ask_idx := index_in_side(book.asks.borrow(), id);
+    match ask_idx { Some(i) => Some(book.asks.remove(i)), None => None }
+}
+
+// Reduces remaining quantity in place (preserving FIFO priority). Returns Ok(None) if absent.
+pub fn reduce_order(book: share OrderBook, id: u64, new_qty: u64) -> OrderAck ?! BookError {
+    if new_qty == 0 { return Err(BookError { code: types::ERR_ZERO_QTY, order_id: id }); }
+    let bid_idx := index_in_side(book.bids.borrow(), id);
+    match bid_idx {
+        Some(i) => {
+            if new_qty > book.bids[i].remaining {
+                return Err(BookError { code: types::ERR_INVALID_REDUCE, order_id: id });
+            }
+            book.bids[i].remaining = new_qty;
+            let ack := OrderAck {
+                id: id,
+                status: OrderStatus::Open,
+                filled_qty: 0,
+                remaining_qty: new_qty,
+                fill_count: 0,
+            };
+            return Ok(Some(ack));
+        }
+        None => {}
+    }
+    let ask_idx := index_in_side(book.asks.borrow(), id);
+    match ask_idx {
+        Some(i) => {
+            if new_qty > book.asks[i].remaining {
+                return Err(BookError { code: types::ERR_INVALID_REDUCE, order_id: id });
+            }
+            book.asks[i].remaining = new_qty;
+            let ack := OrderAck {
+                id: id,
+                status: OrderStatus::Open,
+                filled_qty: 0,
+                remaining_qty: new_qty,
+                fill_count: 0,
+            };
+            return Ok(Some(ack));
+        }
+        None => Ok(None),
+    }
+}
+
+test fn price_time_fifo_order() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Bid, OrderType::Limit, 10000, 10);
+    try submit_order(ob.share(), 2, Side::Bid, OrderType::Limit, 10050, 5);
+    try submit_order(ob.share(), 3, Side::Bid, OrderType::Limit, 10050, 7);
+    try submit_order(ob.share(), 4, Side::Ask, OrderType::Limit, 10200, 8);
+    try submit_order(ob.share(), 5, Side::Ask, OrderType::Limit, 10100, 6);
+    assert(ob.bids[0].id == 2);
+    assert(ob.bids[1].id == 3);
+    assert(ob.bids[2].id == 1);
+    assert(ob.asks[0].id == 5);
+    assert(ob.asks[1].id == 4);
+}
+
+test fn crossing_limit_partial_and_full_fills() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Ask, OrderType::Limit, 10100, 5);
+    try submit_order(ob.share(), 2, Side::Ask, OrderType::Limit, 10100, 7);
+    let ack := try submit_order(ob.share(), 3, Side::Bid, OrderType::Limit, 10150, 8) else {
+        assert(false);
+        return;
+    };
+    assert(ack.filled_qty == 8);
+    assert(ack.remaining_qty == 0);
+    assert(ack.fill_count == 2);
+    assert(ob.fills[0].sell_id == 1);
+    assert(ob.fills[0].price == 10100);
+    assert(ob.fills[1].sell_id == 2);
+    assert(ob.asks[0].remaining == 4);
+}
+
+test fn ioc_fills_and_cancels_remainder() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Ask, OrderType::Limit, 10100, 4);
+    try submit_order(ob.share(), 2, Side::Ask, OrderType::Limit, 10200, 6);
+    let ack := try submit_order(ob.share(), 3, Side::Bid, OrderType::Ioc, 10150, 10) else {
+        assert(false);
+        return;
+    };
+    assert(ack.filled_qty == 4);
+    assert(ack.remaining_qty == 0);
+    assert(ob.bids.len() == 0);
+    assert(ob.asks.len() == 1);
+}
+
+test fn market_order_sweeps_levels() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Ask, OrderType::Limit, 10100, 4);
+    try submit_order(ob.share(), 2, Side::Ask, OrderType::Limit, 10200, 6);
+    let ack := try submit_order(ob.share(), 3, Side::Bid, OrderType::Market, 0, 12) else {
+        assert(false);
+        return;
+    };
+    assert(ack.filled_qty == 10);
+    assert(ack.remaining_qty == 0);
+    assert(ack.fill_count == 2);
+    assert(ob.asks.len() == 0);
+}
+
+test fn cancel_order_removes_middle_entry() {
+    var ob := new_book();
+    try submit_order(ob.share(), 10, Side::Bid, OrderType::Limit, 10100, 5);
+    try submit_order(ob.share(), 11, Side::Bid, OrderType::Limit, 10050, 8);
+    try submit_order(ob.share(), 12, Side::Bid, OrderType::Limit, 10000, 3);
+    let removed := cancel_order(ob.share(), 11);
+    assert(removed.is_some());
+    assert(ob.bids.len() == 2);
+    assert(ob.bids[1].id == 12);
+    let missing := cancel_order(ob.share(), 11);
+    assert(missing.is_none());
+}
+
+test fn reduce_order_preserves_fifo_and_checks_bounds() {
+    var ob := new_book();
+    try submit_order(ob.share(), 1, Side::Bid, OrderType::Limit, 10050, 10);
+    try submit_order(ob.share(), 2, Side::Bid, OrderType::Limit, 10050, 10);
+    let ok_res := reduce_order(ob.share(), 1, 4);
+    assert(ok_res.is_ok());
+    assert(ob.bids[0].id == 1);
+    assert(ob.bids[0].remaining == 4);
+    let missing := try reduce_order(ob.share(), 999, 4) else {
+        Some(
+            OrderAck {
+                id: 0,
+                status: OrderStatus::Cancelled,
+                filled_qty: 0,
+                remaining_qty: 0,
+                fill_count: 0,
+            },
+        )
+    };
+    assert(missing.is_none());
+    let too_big := reduce_order(ob.share(), 1, 8);
+    assert(too_big.is_err());
+}
+
+test fn validation_rejects_bad_orders() {
+    var ob := new_book();
+    let zero_qty := submit_order(ob.share(), 1, Side::Bid, OrderType::Limit, 10000, 0);
+    assert(zero_qty.is_err());
+    let zero_px := submit_order(ob.share(), 2, Side::Bid, OrderType::Limit, 0, 5);
+    assert(zero_px.is_err());
+    try submit_order(ob.share(), 3, Side::Bid, OrderType::Limit, 10000, 5);
+    let dup := submit_order(ob.share(), 3, Side::Ask, OrderType::Limit, 10100, 5);
+    assert(dup.is_err());
+}

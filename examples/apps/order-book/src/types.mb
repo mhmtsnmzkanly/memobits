@@ -1,0 +1,106 @@
+// Domain types, errors, and priority rules for the limit order book.
+
+pub type Side [Bid, Ask]
+
+pub type OrderType [Limit, Market, Ioc]
+
+pub type OrderStatus [Open, Partial, Filled, Cancelled]
+
+pub type Order {
+    pub id: u64,
+    pub side: Side,
+    pub price: u64,
+    pub qty: u64,
+    pub remaining: u64,
+    pub seq: u64,
+}
+
+pub type Fill {
+    pub buy_id: u64,
+    pub sell_id: u64,
+    pub price: u64,
+    pub qty: u64,
+    pub seq: u64,
+}
+
+pub type OrderAck {
+    pub id: u64,
+    pub status: OrderStatus,
+    pub filled_qty: u64,
+    pub remaining_qty: u64,
+    pub fill_count: u32,
+}
+
+pub type PriceLevel {
+    pub price: u64,
+    pub total_qty: u64,
+    pub order_count: u32,
+}
+
+pub type BookError: Error { pub order_id: u64 }
+
+pub const ERR_ZERO_QTY: u32 = 1;
+pub const ERR_ZERO_PRICE: u32 = 2;
+pub const ERR_DUPLICATE_ID: u32 = 3;
+pub const ERR_INVALID_REDUCE: u32 = 4;
+
+pub fn same_side(a: borrow Side, b: borrow Side) -> bool {
+    match a {
+        Side::Bid => match b { Side::Bid => true, Side::Ask => false }
+        Side::Ask => match b { Side::Bid => false, Side::Ask => true }
+    }
+}
+
+pub fn is_market_type(kind: borrow OrderType) -> bool {
+    match kind { OrderType::Market => true, _ => false }
+}
+
+pub fn is_limit_type(kind: borrow OrderType) -> bool {
+    match kind { OrderType::Limit => true, _ => false }
+}
+
+pub fn status_label(status: borrow OrderStatus) -> string {
+    match status {
+        OrderStatus::Open => "OPEN",
+        OrderStatus::Partial => "PARTIAL",
+        OrderStatus::Filled => "FILLED",
+        OrderStatus::Cancelled => "CANCELLED",
+    }
+}
+
+pub fn crosses(incoming_side: borrow Side, incoming_price: u64, resting_price: u64) -> bool {
+    match incoming_side {
+        Side::Bid => incoming_price >= resting_price,
+        Side::Ask => incoming_price <= resting_price,
+    }
+}
+
+// Bids rank higher price first; asks rank lower price first; ties break by earlier seq.
+pub fn has_higher_priority(side: borrow Side, a: borrow Order, b: borrow Order) -> bool {
+    if a.price != b.price {
+        match side { Side::Bid => a.price > b.price, Side::Ask => a.price < b.price }
+    } else {
+        a.seq < b.seq
+    }
+}
+
+test fn priority_rules() {
+    let b1 := Order { id: 1, side: Side::Bid, price: 10050, qty: 10, remaining: 10, seq: 1 };
+    let b2 := Order { id: 2, side: Side::Bid, price: 10050, qty: 10, remaining: 10, seq: 2 };
+    let b3 := Order { id: 3, side: Side::Bid, price: 10100, qty: 10, remaining: 10, seq: 3 };
+    let bid := Side::Bid;
+    assert(has_higher_priority(bid.borrow(), b3.borrow(), b1.borrow()));
+    assert(has_higher_priority(bid.borrow(), b1.borrow(), b2.borrow()));
+    assert(!has_higher_priority(bid.borrow(), b2.borrow(), b1.borrow()));
+}
+
+test fn cross_checks() {
+    let bid := Side::Bid;
+    let ask := Side::Ask;
+    assert(crosses(bid.borrow(), 10050, 10050));
+    assert(crosses(bid.borrow(), 10100, 10050));
+    assert(!crosses(bid.borrow(), 10000, 10050));
+    assert(crosses(ask.borrow(), 10050, 10050));
+    assert(crosses(ask.borrow(), 10000, 10050));
+    assert(!crosses(ask.borrow(), 10100, 10050));
+}

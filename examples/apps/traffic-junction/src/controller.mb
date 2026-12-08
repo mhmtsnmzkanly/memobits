@@ -1,0 +1,374 @@
+use types;
+use types::{ControllerMode, JunctionError, PhaseId, SignalColor};
+
+// Fixed-time green durations (ticks) for Fixed controller mode comparison.
+const FIXED_GREEN: array<u32, 4> = [6u32, 12u32, 6u32, 12u32];
+const PREEMPT_MIN_GREEN: u32 = 2u32;
+
+pub type SignalController {
+    pub phase: PhaseId,
+    pub color: SignalColor,
+    pub phase_elapsed: u32,
+    pub green_ticks: u32,
+    pub phase_start_tick: u32,
+    pub startup_rem: u32,
+    pub preempt_target: PhaseId?,
+    pub mode: ControllerMode,
+    pub cycle_count: u32,
+}
+
+pub type PhaseTransition {
+    pub completed_phase: PhaseId,
+    pub start_tick: u32,
+    pub end_tick: u32,
+    pub green_ticks: u32,
+    pub next_phase: PhaseId,
+}
+
+pub fn new_controller(mode: ControllerMode, startup_lost: u32) -> SignalController {
+    SignalController {
+        phase: PhaseId::NsThrough,
+        color: SignalColor::Green,
+        phase_elapsed: 0u32,
+        green_ticks: 0u32,
+        phase_start_tick: 0u32,
+        startup_rem: startup_lost,
+        preempt_target: None,
+        mode: mode,
+        cycle_count: 0u32,
+    }
+}
+
+pub fn is_discharge_ready(ctrl: borrow SignalController) -> bool {
+    match ctrl.color {
+        SignalColor::Green => ctrl.startup_rem == 0u32,
+        _ => false,
+    }
+}
+
+pub fn lane_signal(ctrl: borrow SignalController, lane_idx: u32) -> SignalColor {
+    if types::lane_served_by(ctrl.phase.borrow(), lane_idx) {
+        types::clone_color(ctrl.color.borrow())
+    } else {
+        SignalColor::Red
+    }
+}
+
+// Checks whether `lane_idx` receives green in `phase_idx`.
+// Returns Ok(Some(Green)) if served, Ok(None) if red, Err on invalid index.
+pub fn validate_phase_green(phase_idx: u32, lane_idx: u32) -> SignalColor ?! JunctionError {
+    if phase_idx >= types::NUM_PHASES || lane_idx >= types::NUM_LANES {
+        return Err(JunctionError { code: 3u32, phase_idx: phase_idx, lane_idx: lane_idx });
+    }
+    let phase := try types::phase_from_index(phase_idx) else err {
+        return Err(err);
+    };
+    if types::lane_served_by(phase.borrow(), lane_idx) {
+        Ok(Some(SignalColor::Green))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn phase_demand(phase: borrow PhaseId, lane_demands: borrow array<u32, 8>) -> u32 {
+    var sum: u32 = 0u32;
+    loop lane in 0u32..types::NUM_LANES {
+        if types::lane_served_by(phase, lane) {
+            sum += lane_demands[lane];
+        }
+    }
+    sum
+}
+
+fn other_demand(active: borrow PhaseId, lane_demands: borrow array<u32, 8>) -> u32 {
+    var sum: u32 = 0u32;
+    loop lane in 0u32..types::NUM_LANES {
+        if !types::lane_served_by(active, lane) {
+            sum += lane_demands[lane];
+        }
+    }
+    sum
+}
+
+fn choose_next_phase(
+    current: borrow PhaseId,
+    lane_demands: borrow array<u32, 8>,
+    mode: borrow ControllerMode,
+) -> PhaseId {
+    match mode {
+        ControllerMode::Fixed => types::next_phase(current),
+        ControllerMode::Actuated => {
+            var candidate := types::next_phase(current);
+            loop _step in 0u32..types::NUM_PHASES {
+                if phase_demand(candidate.borrow(), lane_demands) > 0u32 {
+                    return candidate;
+                }
+                candidate = types::next_phase(candidate.borrow());
+            }
+            types::next_phase(current)
+        }
+    }
+}
+
+fn should_end_green(
+    ctrl: borrow SignalController,
+    lane_demands: borrow array<u32, 8>,
+    has_preempt: bool,
+) -> bool {
+    let idx := types::phase_index(ctrl.phase.borrow());
+    let timing := types::default_timing(ctrl.phase.borrow());
+    let elapsed := ctrl.phase_elapsed + 1u32;
+    if has_preempt && elapsed >= PREEMPT_MIN_GREEN {
+        return true;
+    }
+    match ctrl.mode {
+        ControllerMode::Fixed => elapsed >= FIXED_GREEN[idx],
+        ControllerMode::Actuated => {
+            if elapsed >= timing.max_green {
+                return true;
+            }
+            let active := phase_demand(ctrl.phase.borrow(), lane_demands);
+            let waiting := other_demand(ctrl.phase.borrow(), lane_demands);
+            elapsed >= timing.min_green && active == 0u32 && waiting > 0u32
+        }
+    }
+}
+
+fn build_ctrl(
+    phase: PhaseId,
+    color: SignalColor,
+    elapsed: u32,
+    green: u32,
+    start: u32,
+    startup_rem: u32,
+    preempt: PhaseId?,
+    mode: ControllerMode,
+    cycles: u32,
+) -> SignalController {
+    SignalController {
+        phase: phase,
+        color: color,
+        phase_elapsed: elapsed,
+        green_ticks: green,
+        phase_start_tick: start,
+        startup_rem: startup_rem,
+        preempt_target: preempt,
+        mode: mode,
+        cycle_count: cycles,
+    }
+}
+
+// Advances the signal controller by one tick and returns the updated state
+// plus an optional PhaseTransition when AllRed completes.
+pub fn step_controller(
+    ctrl: SignalController,
+    lane_demands: borrow array<u32, 8>,
+    emergency_phase: PhaseId?,
+    tick: u32,
+    startup_lost: u32,
+) -> (SignalController, PhaseTransition?) {
+    let preempt: PhaseId? = match ctrl.preempt_target {
+        Some(ep) => Some(types::clone_phase(ep)),
+        None => match emergency_phase {
+            Some(ep) => {
+                if !types::same_phase(ep.borrow(), ctrl.phase.borrow()) {
+                    Some(ep)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    };
+    let has_preempt := preempt.is_some();
+
+    let timing := types::default_timing(ctrl.phase.borrow());
+    let mode := types::clone_mode(ctrl.mode.borrow());
+    let cur_phase := types::clone_phase(ctrl.phase.borrow());
+
+    match ctrl.color {
+        SignalColor::Green => {
+            if should_end_green(ctrl.borrow(), lane_demands, has_preempt) {
+                let next_ctrl := build_ctrl(
+                    cur_phase,
+                    SignalColor::Yellow,
+                    0u32,
+                    ctrl.phase_elapsed + 1u32,
+                    ctrl.phase_start_tick,
+                    0u32,
+                    preempt,
+                    mode,
+                    ctrl.cycle_count,
+                );
+                (next_ctrl, None)
+            } else {
+                let rem := if ctrl.startup_rem > 0u32 { ctrl.startup_rem - 1u32 } else { 0u32 };
+                let next_ctrl := build_ctrl(
+                    cur_phase,
+                    SignalColor::Green,
+                    ctrl.phase_elapsed + 1u32,
+                    ctrl.green_ticks,
+                    ctrl.phase_start_tick,
+                    rem,
+                    preempt,
+                    mode,
+                    ctrl.cycle_count,
+                );
+                (next_ctrl, None)
+            }
+        }
+        SignalColor::Yellow => {
+            let next_elapsed := ctrl.phase_elapsed + 1u32;
+            let next_color := if next_elapsed >= timing.yellow { SignalColor::AllRed } else {
+                SignalColor::Yellow
+            };
+            let out_elapsed := if next_elapsed >= timing.yellow { 0u32 } else { next_elapsed };
+            let next_ctrl := build_ctrl(
+                cur_phase,
+                next_color,
+                out_elapsed,
+                ctrl.green_ticks,
+                ctrl.phase_start_tick,
+                0u32,
+                preempt,
+                mode,
+                ctrl.cycle_count,
+            );
+            (next_ctrl, None)
+        }
+        SignalColor::AllRed => {
+            let next_elapsed := ctrl.phase_elapsed + 1u32;
+            if next_elapsed >= timing.all_red {
+                let target := match preempt {
+                    Some(ep) => ep,
+                    None => choose_next_phase(cur_phase.borrow(), lane_demands, mode.borrow()),
+                };
+                let wrapped := types::phase_index(target.borrow()) <= types::phase_index(
+                    cur_phase.borrow(),
+                );
+                let next_cycle := if wrapped { ctrl.cycle_count + 1u32 } else { ctrl.cycle_count };
+                let next_phase_copy := types::clone_phase(target.borrow());
+                let tr := PhaseTransition {
+                    completed_phase: cur_phase,
+                    start_tick: ctrl.phase_start_tick,
+                    end_tick: tick,
+                    green_ticks: ctrl.green_ticks,
+                    next_phase: target,
+                };
+                let next_ctrl := build_ctrl(
+                    next_phase_copy,
+                    SignalColor::Green,
+                    0u32,
+                    0u32,
+                    tick + 1u32,
+                    startup_lost,
+                    None,
+                    mode,
+                    next_cycle,
+                );
+                (next_ctrl, Some(tr))
+            } else {
+                let next_ctrl := build_ctrl(
+                    cur_phase,
+                    SignalColor::AllRed,
+                    next_elapsed,
+                    ctrl.green_ticks,
+                    ctrl.phase_start_tick,
+                    0u32,
+                    preempt,
+                    mode,
+                    ctrl.cycle_count,
+                );
+                (next_ctrl, None)
+            }
+        }
+        SignalColor::Red => (ctrl, None),
+    }
+}
+
+test fn fixed_phase_transitions_pass_through_yellow_and_all_red() {
+    var ctrl := new_controller(ControllerMode::Fixed, 1u32);
+    let empty_demands: array<u32, 8> = [0u32; 8];
+    var saw_yellow := false;
+    var saw_all_red := false;
+    var switched := false;
+    let expected := PhaseId::EwLeft;
+    loop t in 0u32..20u32 {
+        let (next_ctrl, tr) := step_controller(ctrl, empty_demands.borrow(), None, t, 1u32);
+        ctrl = next_ctrl;
+        match ctrl.color {
+            SignalColor::Yellow => { saw_yellow = true; }
+            SignalColor::AllRed => { saw_all_red = true; }
+            SignalColor::Green => {}
+            SignalColor::Red => {}
+        }
+        if tr.is_some() {
+            switched = true;
+            assert(types::same_phase(ctrl.phase.borrow(), expected.borrow()));
+            break;
+        }
+    }
+    assert(saw_yellow);
+    assert(saw_all_red);
+    assert(switched);
+}
+
+test fn actuated_gaps_out_and_skips_empty_phases() {
+    var ctrl := new_controller(ControllerMode::Actuated, 1u32);
+    // Demand only on East-West Through (lane 4), none on NsThrough or Lefts.
+    var demands: array<u32, 8> = [0u32; 8];
+    demands[4] = 3u32;
+    var switched := false;
+    let expected := PhaseId::EwThrough;
+    loop t in 0u32..16u32 {
+        let (next_ctrl, tr) := step_controller(ctrl, demands.borrow(), None, t, 1u32);
+        ctrl = next_ctrl;
+        if tr.is_some() {
+            switched = true;
+            assert(types::same_phase(ctrl.phase.borrow(), expected.borrow()));
+            assert(t == 11u32);
+            break;
+        }
+    }
+    assert(switched);
+}
+
+test fn emergency_preemption_cuts_green_after_safety_min() {
+    var ctrl := new_controller(ControllerMode::Actuated, 1u32);
+    var demands: array<u32, 8> = [0u32; 8];
+    demands[0] = 5u32;
+    demands[5] = 1u32;
+    var switched_to_ew_left := false;
+    let expected := PhaseId::EwLeft;
+    loop t in 0u32..10u32 {
+        let (next_ctrl, tr) := step_controller(
+            ctrl,
+            demands.borrow(),
+            Some(PhaseId::EwLeft),
+            t,
+            1u32,
+        );
+        ctrl = next_ctrl;
+        if tr.is_some() {
+            switched_to_ew_left = true;
+            assert(types::same_phase(ctrl.phase.borrow(), expected.borrow()));
+            break;
+        }
+    }
+    assert(switched_to_ew_left);
+}
+
+test fn validate_phase_green_returns_attempt_outcomes() {
+    let ok_green := validate_phase_green(1u32, 0u32);
+    assert(ok_green.is_ok());
+    let opt_green := try ok_green else { None };
+    assert(opt_green.is_some());
+
+    let ok_red := validate_phase_green(1u32, 1u32);
+    assert(ok_red.is_ok());
+    let opt_red := try ok_red else { None };
+    assert(opt_red.is_none());
+
+    let bad := validate_phase_green(9u32, 0u32);
+    assert(bad.is_err());
+}

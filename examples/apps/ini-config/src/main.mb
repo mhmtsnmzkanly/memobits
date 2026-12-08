@@ -1,0 +1,230 @@
+use alloc::{Box, List};
+use parser::parse_ini_into;
+use types::{ConfigLayer, FieldKind, FieldRule, IniDoc, IniError, IniSection, format_error};
+
+use validator::{
+    count_entries_where,
+    get_bool,
+    get_int,
+    get_port,
+    remove_entry,
+    resolve_int,
+    resolve_string_into,
+    set_entry,
+    validate_schema,
+    visit_entries,
+};
+
+extern fn write_str(text: borrow string);
+
+fn put(s: string) {
+    write_str(s.borrow());
+}
+
+fn add_rule(
+    rules: share List<FieldRule>,
+    section: string,
+    key: string,
+    kind: FieldKind,
+    required: bool,
+    min_val: i64,
+    max_val: i64,
+) {
+    let sec := "".concat(section.borrow());
+    let k := "".concat(key.borrow());
+    rules
+        .push(
+        FieldRule {
+            section: sec,
+            key: k,
+            kind: kind,
+            required: required,
+            min_val: min_val,
+            max_val: max_val,
+        },
+    );
+}
+
+fn build_rules() -> List<FieldRule> {
+    var rules: List<FieldRule> = [];
+    add_rule(rules.share(), "server", "host", FieldKind::Text, true, 0i64, 0i64);
+    add_rule(rules.share(), "server", "port", FieldKind::Port, true, 1i64, 65535i64);
+    add_rule(rules.share(), "server", "workers", FieldKind::Integer, true, 1i64, 64i64);
+    add_rule(rules.share(), "server", "tls", FieldKind::Boolean, false, 0i64, 0i64);
+    add_rule(rules.share(), "database", "pool_size", FieldKind::Integer, true, 1i64, 128i64);
+    add_rule(rules.share(), "database", "read_only", FieldKind::Boolean, false, 0i64, 0i64);
+    rules
+}
+
+fn tour_parse(label: string, src: string) {
+    var sections: List<IniSection> = [];
+    match parse_ini_into(src.borrow(), sections.share()) {
+        Ok(n) => {
+            let msg := "  {label}: unexpected Ok({n})\n";
+            write_str(msg.borrow());
+        }
+        Err(err) => {
+            let formatted := format_error(err.borrow());
+            let msg := "  {label}: {formatted}\n";
+            write_str(msg.borrow());
+        }
+    }
+}
+
+fn tour_validate(label: string, src: string, rules: borrow List<FieldRule>, strict: bool) {
+    var sections: List<IniSection> = [];
+    let res := parse_ini_into(src.borrow(), sections.share());
+    if res.is_err() { return; }
+    var errors: List<IniError> = [];
+    let count := validate_schema(sections.borrow(), rules, strict, errors.share());
+    let head := "  {label}: {count} validation error(s)\n";
+    write_str(head.borrow());
+    loop err in errors {
+        let formatted := format_error(err);
+        let msg := "    {formatted}\n";
+        write_str(msg.borrow());
+    }
+}
+
+fn main() -> i32 ! Error {
+    let base_ini := "# Base service configuration\n[server]\nhost = \"127.0.0.1\"\nport = 8080 ; default HTTP port\nworkers = 4\ntls = off\n\n[database]\npool_size = 16\nread_only = no\n";
+
+    var base_sections: List<IniSection> = [];
+    let parsed_entries := try parse_ini_into(base_ini.borrow(), base_sections.share()) else err {
+        let msg := format_error(err.borrow());
+        write_str(msg.borrow());
+        put("\n");
+        return Ok(1);
+    };
+
+    let rules := build_rules();
+    var schema_errs: List<IniError> = [];
+    let err_count := validate_schema(
+        base_sections.borrow(),
+        rules.borrow(),
+        true,
+        schema_errs.share(),
+    );
+    let summary := "Parsed {parsed_entries} entries, schema errors: {err_count}\n";
+    write_str(summary.borrow());
+
+    let sec_server := "server";
+    let key_port := "port";
+    let key_tls := "tls";
+    let key_missing := "timeout";
+    let port_opt := try get_port(
+        base_sections.borrow(),
+        sec_server.borrow(),
+        key_port.borrow(),
+    ) else { None };
+    let port := match port_opt { Some(p) => p, None => 0u16 };
+    let tls_opt := try get_bool(
+        base_sections.borrow(),
+        sec_server.borrow(),
+        key_tls.borrow(),
+    ) else { None };
+    let tls := match tls_opt { Some(b) => b, None => false };
+    let timeout_opt := try get_int(
+        base_sections.borrow(),
+        sec_server.borrow(),
+        key_missing.borrow(),
+    ) else { None };
+    let has_timeout := timeout_opt.is_some();
+    let typed_line := "Resolved server: port={port}, tls={tls}, has_timeout={has_timeout}\n";
+    write_str(typed_line.borrow());
+
+    let server_count := count_entries_where(
+        base_sections.borrow(),
+        fn(sec, key, _val, _line) => sec.len() == 6u32 && key.len() > 0u32,
+    );
+    let count_line := "Entries in 6-char sections: {server_count}\n";
+    write_str(count_line.borrow());
+
+    put("Entries dump:\n");
+    visit_entries(base_sections.borrow(), fn(sec, key, val, line_no) {
+        let line := "  [{sec}] {key} = {val} (line {line_no})\n";
+        write_str(line.borrow());
+    });
+
+    let k_banner := "banner";
+    let v_banner := "hello_world";
+    set_entry(
+        base_sections.share(),
+        sec_server.borrow(),
+        k_banner.borrow(),
+        v_banner.borrow(),
+        7u32,
+    );
+    let removed := remove_entry(base_sections.share(), sec_server.borrow(), key_tls.borrow());
+    let srv_count := base_sections[1].entries.len();
+    let edit_line := "After insert/remove (removed tls={removed}), server entries={srv_count}\n";
+    write_str(edit_line.borrow());
+
+    let base_layer := ConfigLayer {
+        name: "base",
+        doc: IniDoc { sections: base_sections },
+        parent: None,
+    };
+    let prod_ini := "[server]\nport = 443\nhost = \"prod.internal\"\n";
+    var prod_sections: List<IniSection> = [];
+    let _ := try parse_ini_into(prod_ini.borrow(), prod_sections.share()) else { 0u32 };
+    let prod_layer := ConfigLayer {
+        name: "prod",
+        doc: IniDoc { sections: prod_sections },
+        parent: Some(Box(base_layer)),
+    };
+
+    let key_workers := "workers";
+    let key_host := "host";
+    let eff_port_opt := try resolve_int(
+        prod_layer.borrow(),
+        sec_server.borrow(),
+        key_port.borrow(),
+    ) else { None };
+    let eff_workers_opt := try resolve_int(
+        prod_layer.borrow(),
+        sec_server.borrow(),
+        key_workers.borrow(),
+    ) else { None };
+    let eff_port := match eff_port_opt { Some(v) => v, None => 0i64 };
+    let eff_workers := match eff_workers_opt { Some(v) => v, None => 0i64 };
+    var host_val := "";
+    var host_src := "";
+    let _ := resolve_string_into(
+        prod_layer.borrow(),
+        sec_server.borrow(),
+        key_host.borrow(),
+        host_val.share(),
+        host_src.share(),
+    );
+    let layer_line := "Layered lookup: host={host_val} (from {host_src}), port={eff_port}, workers={eff_workers}\n";
+    write_str(layer_line.borrow());
+
+    put("Syntax error tour:\n");
+    tour_parse("unterminated_section", "[server\nhost = localhost\n");
+    tour_parse("empty_section", "[   ]\nhost = localhost\n");
+    tour_parse("trailing_section", "[server] extra\nhost = localhost\n");
+    tour_parse("missing_equals", "[server]\nhost localhost\n");
+    tour_parse("empty_key", "[server]\n= localhost\n");
+    tour_parse("duplicate_section", "[server]\na = 1\n[server]\nb = 2\n");
+    tour_parse("duplicate_key", "[server]\nport = 80\nport = 443\n");
+    tour_parse("unterminated_quote", "[server]\nhost = \"unclosed\n");
+    tour_parse("invalid_escape", "[server]\nhost = \"bad\\q\"\n");
+
+    put("Validation error tour:\n");
+    tour_validate(
+        "bad_types",
+        "[server]\nhost = \"app\"\nport = 70000\nworkers = abc\ntls = maybe\n[database]\npool_size = 0\n",
+        rules.borrow(),
+        false,
+    );
+    tour_validate("missing_required", "[server]\nhost = \"app\"\n", rules.borrow(), false);
+    tour_validate(
+        "strict_unknowns",
+        "[server]\nhost = \"app\"\nport = 8080\nworkers = 2\nrogue = true\n[database]\npool_size = 4\n[extra]\nx = 1\n",
+        rules.borrow(),
+        true,
+    );
+
+    Ok(0)
+}

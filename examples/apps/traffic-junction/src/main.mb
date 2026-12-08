@@ -1,0 +1,87 @@
+use alloc::{Box, List};
+use controller;
+use junction;
+use junction::JunctionMetrics;
+use render;
+use types;
+use types::{ControllerMode, PhaseLog, SimConfig, Vehicle};
+
+extern fn write_str(text: string);
+
+fn run_simulation(
+    cfg: borrow SimConfig,
+    arrivals: borrow List<Vehicle>,
+    verbose: bool,
+) -> JunctionMetrics {
+    let mode := types::clone_mode(cfg.mode.borrow());
+    var ctrl := controller::new_controller(mode, cfg.startup_lost);
+    var queue: List<Vehicle> = [];
+    var stats := junction::new_stats();
+    var history := PhaseLog::Empty;
+    loop t in 0u32..cfg.total_ticks {
+        let (next_ctrl, tr) := junction::step_queues_and_signal(
+            ctrl,
+            queue.share(),
+            stats.share(),
+            arrivals,
+            t,
+            cfg,
+        );
+        ctrl = next_ctrl;
+        if verbose && (t == 0u32 || t == 19u32 || t == 26u32 || t == 32u32 || t == 59u32) {
+            let demands := junction::compute_lane_demands(queue.borrow());
+            let snap := render::format_tick_snapshot(
+                t,
+                ctrl.borrow(),
+                demands.borrow(),
+                stats.departed,
+            );
+            write_str(snap);
+            if t == 26u32 || t == 59u32 {
+                let diag := render::format_junction_diagram(ctrl.borrow(), demands.borrow());
+                write_str(diag);
+            }
+        }
+        match tr {
+            Some(info) => {
+                if verbose {
+                    let line := render::format_phase_transition(info.borrow());
+                    write_str(line);
+                }
+                let logged_phase := types::clone_phase(info.completed_phase.borrow());
+                history = PhaseLog::Entry(
+                    logged_phase,
+                    info.start_tick,
+                    info.end_tick,
+                    info.green_ticks,
+                    Box(replace(history, PhaseLog::Empty)),
+                );
+            }
+            None => {}
+        }
+    }
+    junction::collect_metrics(stats.borrow(), queue.borrow(), history.borrow(), ctrl.cycle_count)
+}
+
+fn main() -> i32 ! Error {
+    let act_cfg := Box(types::default_config(ControllerMode::Actuated));
+    let fix_cfg := Box(types::default_config(ControllerMode::Fixed));
+    let arrivals := junction::build_arrival_schedule(act_cfg.borrow());
+    let total_stream := arrivals.len();
+
+    write_str("traffic-junction (4-phase NEMA signal, 60 ticks)\n");
+    write_str("arrival stream: {total_stream} vehicles (incl. EW rush & tick-26 emergency)\n");
+
+    let act_metrics := run_simulation(act_cfg.borrow(), arrivals.borrow(), true);
+    let fix_metrics := run_simulation(fix_cfg.borrow(), arrivals.borrow(), false);
+
+    let act_line := render::format_metrics("actuated", act_metrics.borrow());
+    let fix_line := render::format_metrics("fixed   ", fix_metrics.borrow());
+    write_str(act_line);
+    write_str(fix_line);
+
+    assert(act_metrics.arrived == total_stream);
+    assert(fix_metrics.arrived == total_stream);
+    assert(act_metrics.total_wait_ticks < fix_metrics.total_wait_ticks);
+    Ok(0)
+}

@@ -1,0 +1,87 @@
+use alloc::Box;
+use alloc::List;
+use log;
+use log::LogLevel;
+use pipeline;
+use pipeline::{FilterExpr, SortOrder};
+use text_ops;
+
+extern fn write_str(text: string);
+
+fn sample_corpus() -> string {
+    `# Edge gateway log sample
+2026-12-08T10:00:01Z [INFO] api: healthcheck ok status=200
+
+2026-12-08T10:00:02Z [ERROR] auth: token expired status=401
+2026-12-08T10:00:03Z [WARN] db: slow query status=200
+2026-12-08T10:00:04Z [ERROR] db: connection Timeout status=504
+2026-12-08T10:00:05Z [ERROR] auth: token expired status=401
+2026-12-08T10:00:06Z [INFO] api: healthcheck ok status=200
+2026-12-08T10:00:07Z [ERROR] db: connection timeout status=504
+2026-12-08T10:00:08Z [FATAL] db: pool exhausted status=503
+2026-12-08T10:00:09Z [ERROR] auth: token expired status=401
+2026-12-08T10:00:10Z [BADLINE] missing separator
+`
+}
+
+fn main() -> i32 ! Error {
+    let raw := sample_corpus();
+    let lines := text_ops::split_lines(raw.borrow());
+
+    var signatures: List<string> = [];
+    var skipped := 0u32;
+    var parse_errors := 0u32;
+    var max_weight := 0u32;
+
+    loop i in 0u32..lines.len() {
+        let line_no := i + 1u32;
+        let parsed := try log::parse_entry(lines[i].borrow(), line_no) else err {
+            parse_errors += 1u32;
+            let err_line := err.line_no;
+            let err_code := err.code;
+            write_str("parse error line={err_line} code={err_code}\n");
+            continue;
+        };
+        match parsed {
+            Some(entry) => {
+                let w := log::level_weight(entry.level.borrow());
+                if w > max_weight { max_weight = w; }
+                signatures.push(log::format_signature(entry.borrow()));
+            }
+            None => { skipped += 1u32; }
+        }
+    }
+
+    let valid_count := signatures.len();
+    write_str(
+        "parsed={valid_count} skipped={skipped} errors={parse_errors} max_weight={max_weight}\n",
+    );
+
+    let timeout_pat := "timeout";
+    var timeout_hits := pipeline::grep_smart_case(signatures.borrow(), timeout_pat.borrow());
+    pipeline::sort_lines(timeout_hits.share(), SortOrder::Ascending);
+    let th_len := timeout_hits.len();
+    write_str("grep -S timeout ({th_len}):\n");
+    loop hit in timeout_hits {
+        write_str("  {hit}\n");
+    }
+
+    let expr := FilterExpr::And(
+        Box(
+            FilterExpr::Or(
+                Box(FilterExpr::MinLevel(LogLevel::Error)),
+                Box(FilterExpr::HasTextCi("slow")),
+            ),
+        ),
+        Box(FilterExpr::Not(Box(FilterExpr::HasText("healthcheck")))),
+    );
+    let summary := pipeline::run_pipeline(signatures.borrow(), expr.borrow(), SortOrder::Ascending);
+    write_str("pipeline | sort | uniq -c:\n");
+    loop item in summary {
+        let c := item.count;
+        let s := item.line.borrow();
+        write_str("  {c} {s}\n");
+    }
+
+    Ok(0)
+}

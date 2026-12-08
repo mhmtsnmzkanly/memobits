@@ -1,0 +1,34 @@
+use alloc::List;
+use props;
+use rng;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn write_num(value: u32) {
+    if value >= 10 {
+        write_num(value / 10);
+    }
+    write_scalar(48 + value % 10);
+}
+
+fn line(label: string, value: u32) {
+    write_str(label);
+    write_str(": ");
+    write_num(value);
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    var x := rng::Xorshift32 { state: 1u32 };
+    line("xorshift32", x.next());
+    var p := rng::Pcg32::new(42u64, 54u64);
+    line("pcg32", p.next());
+    var q := rng::Pcg32::new(5u64, 5u64);
+    line("failures", props::check(q.share(), 100, fn(v) => v % 4 != 0));
+    var xs: List<u32> = [9, 3, 7, 1, 8];
+    props::sort(xs.share());
+    line("sorted first", xs[0]);
+    line("sorted last", xs[4]);
+    Ok(42)
+}

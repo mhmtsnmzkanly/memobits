@@ -1,0 +1,160 @@
+use rules;
+
+// An 8x8 torus; each row is a bit row (bit c = column c).
+pub type Grid = array<u32, 8>;
+
+pub fn get(g: borrow Grid, r: u32, c: u32) -> u32 {
+    (g[r % 8] >> (c % 8)) & 1u32
+}
+
+pub fn set(g: share Grid, r: u32, c: u32) {
+    g[r] = g[r] | (1u32 << c);
+}
+
+pub fn neighbours(g: borrow Grid, r: u32, c: u32) -> u32 {
+    var n: u32 = 0u32;
+    loop dr in 0u32..3 {
+        loop dc in 0u32..3 {
+            if dr != 1 || dc != 1 {
+                n = n + get(g, r + 7 + dr, c + 7 + dc);
+            }
+        }
+    }
+    n
+}
+
+pub fn step(src: borrow Grid, dst: share Grid, rule: u32) {
+    loop r in 0u32..8 {
+        var row: u32 = 0u32;
+        loop c in 0u32..8 {
+            let alive := get(src, r, c);
+            let next := rules::next_state(rule, alive, neighbours(src, r, c));
+            row = row | (next << c);
+        }
+        dst[r] = row;
+    }
+}
+
+// Advance `gens` generations in place.
+pub fn run(g: share Grid, rule: u32, gens: u32) {
+    var tmp: Grid = [0u32; 8];
+    loop i in 0..gens {
+        step(g.borrow(), tmp.share(), rule);
+        loop r in 0u32..8 {
+            g[r] = tmp[r];
+        }
+    }
+}
+
+pub fn population(g: borrow Grid) -> u32 {
+    var n: u32 = 0u32;
+    loop r in 0u32..8 {
+        loop c in 0u32..8 {
+            n = n + get(g, r, c);
+        }
+    }
+    n
+}
+
+pub fn same(a: borrow Grid, b: borrow Grid) -> bool {
+    var eq := true;
+    loop r in 0u32..8 {
+        if a[r] != b[r] {
+            eq = false;
+        }
+    }
+    eq
+}
+
+// Row of the first live row, if any.
+pub fn first_live_row(g: borrow Grid) -> u32? {
+    var found: u32? = None;
+    loop r in 0u32..8 {
+        if found.is_none() && g[r] != 0 {
+            found = Some(r);
+        }
+    }
+    found
+}
+
+test fn blinker_period_two() {
+    var g: Grid = [0u32; 8];
+    set(g.share(), 3, 2);
+    set(g.share(), 3, 3);
+    set(g.share(), 3, 4);
+    var start: Grid = [0u32; 8];
+    loop r in 0u32..8 {
+        start[r] = g[r];
+    }
+    run(g.share(), rules::LIFE, 1);
+    assert(!same(g.borrow(), start.borrow()));
+    assert(get(g.borrow(), 2, 3) == 1u32);
+    assert(population(g.borrow()) == 3u32);
+    run(g.share(), rules::LIFE, 1);
+    assert(same(g.borrow(), start.borrow()));
+}
+
+test fn block_is_still() {
+    var g: Grid = [0u32; 8];
+    set(g.share(), 1, 1);
+    set(g.share(), 1, 2);
+    set(g.share(), 2, 1);
+    set(g.share(), 2, 2);
+    run(g.share(), rules::LIFE, 5);
+    assert(population(g.borrow()) == 4u32);
+    assert(g[1] == 6u32);
+    assert(g[2] == 6u32);
+}
+
+test fn glider_moves_diagonally() {
+    var g: Grid = [0u32; 8];
+    set(g.share(), 0, 1);
+    set(g.share(), 1, 2);
+    set(g.share(), 2, 0);
+    set(g.share(), 2, 1);
+    set(g.share(), 2, 2);
+    run(g.share(), rules::LIFE, 4);
+    assert(population(g.borrow()) == 5u32);
+    assert(get(g.borrow(), 1, 2) == 1u32);
+    assert(get(g.borrow(), 3, 3) == 1u32);
+    run(g.share(), rules::LIFE, 28);
+    assert(get(g.borrow(), 0, 1) == 1u32);
+}
+
+test fn lonely_cell_dies() {
+    var g: Grid = [0u32; 8];
+    set(g.share(), 4, 4);
+    let before := first_live_row(g.borrow());
+    assert(before.is_some());
+    run(g.share(), rules::HIGHLIFE, 1);
+    assert(population(g.borrow()) == 0u32);
+    let after := first_live_row(g.borrow());
+    assert(after.is_none());
+}
+
+test fn neighbour_count_wraps() {
+    var g: Grid = [0u32; 8];
+    set(g.share(), 7, 7);
+    assert(neighbours(g.borrow(), 0, 0) == 1u32);
+    assert(neighbours(g.borrow(), 7, 7) == 0u32);
+}
+
+test fn highlife_birth_on_six() {
+    var g: Grid = [0u32; 8];
+    // Six live neighbours around (3,3): born under HighLife only.
+    set(g.share(), 2, 2);
+    set(g.share(), 2, 3);
+    set(g.share(), 2, 4);
+    set(g.share(), 3, 2);
+    set(g.share(), 4, 2);
+    set(g.share(), 4, 3);
+    assert(neighbours(g.borrow(), 3, 3) == 6u32);
+    var h: Grid = [0u32; 8];
+    loop r in 0u32..8 {
+        h[r] = g[r];
+    }
+    run(g.share(), rules::LIFE, 1);
+    run(h.share(), rules::HIGHLIFE, 1);
+    assert(get(g.borrow(), 3, 3) == 0u32);
+    assert(get(h.borrow(), 3, 3) == 1u32);
+}

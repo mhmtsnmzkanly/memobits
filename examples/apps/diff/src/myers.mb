@@ -1,0 +1,191 @@
+use alloc::List;
+use lines;
+use model::DiffOp;
+use model::OpKind;
+
+// Myers O((N + M) * D) shortest edit script with a flattened step trace.
+// Each edit distance `d` stores a snapshot of the `V` diagonal array of
+// width `stride = 2 * max_d + 1`, indexed dynamically as `d * stride + (k + max_d)`.
+pub fn myers_diff_with(
+    old_lines: borrow List<string>,
+    new_lines: borrow List<string>,
+    eq: borrow fn(borrow string, borrow string) -> bool,
+) -> List<DiffOp> {
+    let n := old_lines.len() as i32;
+    let m := new_lines.len() as i32;
+    if n == 0 && m == 0 {
+        let empty: List<DiffOp> = [];
+        return empty;
+    }
+
+    let max_d := n + m;
+    let stride := 2 * max_d + 1;
+    var v: List<i32> = [];
+    loop idx in 0..(stride) {
+        let _ := idx;
+        v.push(0);
+    }
+
+    var trace: List<i32> = [];
+    var found_d := 0;
+    var d := 0;
+    loop {
+        if d > max_d { break; }
+        // Snapshot `v` before step `d` updates it (used when backtracking step `d`).
+        loop val in v {
+            trace.push(val);
+        }
+
+        var done := false;
+        var k := -d;
+        loop {
+            if k > d { break; }
+            let go_down := k == -d
+                || (k != d && v[(k - 1 + max_d) as u32] < v[(k + 1 + max_d) as u32]);
+            var x := if go_down {
+                v[(k + 1 + max_d) as u32]
+            } else {
+                v[(k - 1 + max_d) as u32] + 1
+            };
+            var y := x - k;
+
+            loop {
+                if x >= n || y >= m { break; }
+                if !eq(old_lines[x as u32].borrow(), new_lines[y as u32].borrow()) { break; }
+                x += 1;
+                y += 1;
+            }
+            v[(k + max_d) as u32] = x;
+
+            if x >= n && y >= m {
+                found_d = d;
+                done = true;
+                break;
+            }
+            k += 2;
+        }
+        if done { break; }
+        d += 1;
+    }
+
+    // Backtrack from (n, m) down to (0, 0) using the saved trace snapshots.
+    var rev_ops: List<DiffOp> = [];
+    var cx := n;
+    var cy := m;
+    var step := found_d;
+    loop {
+        if step <= 0 { break; }
+        let base := step * stride;
+        let k := cx - cy;
+        let down := k == -step
+            || (
+            k != step && trace[(base + k - 1 + max_d) as u32] < trace[(base + k + 1 + max_d) as u32]
+        );
+        let prev_k := if down { k + 1 } else { k - 1 };
+        let prev_x := trace[(base + prev_k + max_d) as u32];
+        let prev_y := prev_x - prev_k;
+
+        loop {
+            if cx <= prev_x || cy <= prev_y { break; }
+            cx -= 1;
+            cy -= 1;
+            rev_ops
+                .push(
+                DiffOp {
+                    kind: OpKind::Keep,
+                    old_index: Some(cx as u32),
+                    new_index: Some(cy as u32),
+                },
+            );
+        }
+
+        if cx == prev_x {
+            cy -= 1;
+            rev_ops
+                .push(
+                DiffOp {
+                    kind: OpKind::Insert,
+                    old_index: None,
+                    new_index: Some(cy as u32),
+                },
+            );
+        } else {
+            cx -= 1;
+            rev_ops
+                .push(
+                DiffOp {
+                    kind: OpKind::Delete,
+                    old_index: Some(cx as u32),
+                    new_index: None,
+                },
+            );
+        }
+        step -= 1;
+    }
+
+    loop {
+        if cx <= 0 || cy <= 0 { break; }
+        cx -= 1;
+        cy -= 1;
+        rev_ops
+            .push(
+            DiffOp {
+                kind: OpKind::Keep,
+                old_index: Some(cx as u32),
+                new_index: Some(cy as u32),
+            },
+        );
+    }
+
+    var ops: List<DiffOp> = [];
+    loop {
+        match rev_ops.pop() {
+            Some(op) => ops.push(op),
+            None => break,
+        }
+    }
+    ops
+}
+
+pub fn myers_diff(old_lines: borrow List<string>, new_lines: borrow List<string>) -> List<DiffOp> {
+    myers_diff_with(old_lines, new_lines, lines::str_eq)
+}
+
+test fn myers_diff_classic_abcabba_cbabac() {
+    let a_txt := "A\nB\nC\nA\nB\nB\nA";
+    let b_txt := "C\nB\nA\nB\nA\nC";
+    let a := lines::split_lines(a_txt.borrow());
+    let b := lines::split_lines(b_txt.borrow());
+    let ops := myers_diff(a.borrow(), b.borrow());
+    let stats := model::compute_stats(ops.borrow());
+    // Classic Myers 1986 paper example: D = 5 edit steps (LCS = 4).
+    assert(model::edit_distance(stats.borrow()) == 5u32);
+    assert(stats.kept == 4u32);
+}
+
+test fn myers_with_trimmed_closure_ignores_indent() {
+    let a_txt := "  alpha\n\tbeta\ngamma";
+    let b_txt := "alpha\nbeta\ndelta";
+    let a := lines::split_lines(a_txt.borrow());
+    let b := lines::split_lines(b_txt.borrow());
+    let ops := myers_diff_with(a.borrow(), b.borrow(), fn(x, y) => lines::str_eq_trimmed(x, y));
+    let stats := model::compute_stats(ops.borrow());
+    assert(stats.kept == 2u32);
+    assert(model::edit_distance(stats.borrow()) == 2u32);
+}
+
+test fn myers_diff_handles_empty_and_identical() {
+    let empty_txt := "";
+    let two_txt := "x\ny\n";
+    let empty := lines::split_lines(empty_txt.borrow());
+    let two := lines::split_lines(two_txt.borrow());
+    let both_empty := myers_diff(empty.borrow(), empty.borrow());
+    let all_ins := myers_diff(empty.borrow(), two.borrow());
+    let all_del := myers_diff(two.borrow(), empty.borrow());
+    let same := myers_diff(two.borrow(), two.borrow());
+    assert(both_empty.len() == 0u32);
+    assert(all_ins.len() == 2u32);
+    assert(all_del.len() == 2u32);
+    let same_stats := model::compute_stats(same.borrow());
+    assert(same_stats.kept == 2u32);
+}

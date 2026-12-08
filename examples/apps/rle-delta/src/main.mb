@@ -1,0 +1,160 @@
+use alloc::Box;
+use alloc::List;
+use series;
+use varint;
+
+extern fn write_str(text: string);
+
+fn build_heartbeat(count: u32) -> List<series::Sample> {
+    var out: List<series::Sample> = [];
+    loop i in 0u32..count {
+        out
+            .push(
+            series::Sample {
+                ts: 1_700_000_000_i64 + ((i as i64) * 1000i64),
+                value: 100i64,
+            },
+        );
+    }
+    out
+}
+
+fn build_counter(count: u32) -> List<series::Sample> {
+    var out: List<series::Sample> = [];
+    loop i in 0u32..count {
+        out
+            .push(
+            series::Sample {
+                ts: 1_700_000_000_i64 + ((i as i64) * 500i64),
+                value: 100i64 + ((i as i64) * 3i64),
+            },
+        );
+    }
+    out
+}
+
+fn build_jitter_temp(count: u32) -> List<series::Sample> {
+    var out: List<series::Sample> = [];
+    var ts: i64 = 1_700_000_000_i64;
+    loop i in 0u32..count {
+        let jitter: i64 = if i % 2u32 == 0u32 { 10i64 } else { -10i64 };
+        ts += 1000i64 + jitter;
+        let plateau := ((i / 8u32) as i64) * 5i64;
+        let ripple: i64 = if i % 4u32 == 0u32 { 1i64 } else { 0i64 };
+        out.push(series::Sample { ts: ts, value: 215i64 + plateau + ripple });
+    }
+    out
+}
+
+fn build_burst_spikes(count: u32) -> List<series::Sample> {
+    var out: List<series::Sample> = [];
+    loop i in 0u32..count {
+        let val := if i == 10u32 || i == 25u32 { 950i64 } else { 200i64 };
+        out
+            .push(
+            series::Sample {
+                ts: 1_700_000_000_i64 + ((i as i64) * 250i64),
+                value: val,
+            },
+        );
+    }
+    out
+}
+
+fn run_workload(
+    name: string,
+    samples: borrow List<series::Sample>,
+    mode: series::EncodingMode,
+) -> List<u8> ! varint::CodecError {
+    let encoded := try series::encode_frame(samples, mode) else e { return Err(e); };
+    let summary := try series::summarize_frame(encoded.borrow()) else e { return Err(e); };
+    let ratio_x10 := (summary.raw_bytes * 10u32) / summary.encoded_bytes;
+    let whole := ratio_x10 / 10u32;
+    let frac := ratio_x10 % 10u32;
+    let mode_lbl := summary.mode.label();
+    let count := summary.count;
+    let raw_bytes := summary.raw_bytes;
+    let enc_bytes := summary.encoded_bytes;
+    let csum := summary.checksum;
+    write_str(
+        "{name}: mode={mode_lbl} samples={count} raw={raw_bytes}B enc={enc_bytes}B ratio={whole}.{frac}x csum={csum:#010x}\n",
+    );
+    Ok(encoded)
+}
+
+fn main() -> i32 ! varint::CodecError {
+    let s_heartbeat := build_heartbeat(64u32);
+    let s_counter := build_counter(48u32);
+    let s_jitter := build_jitter_temp(32u32);
+    let s_burst := build_burst_spikes(40u32);
+
+    let f1 := try run_workload(
+        "heartbeat",
+        s_heartbeat.borrow(),
+        series::EncodingMode::DeltaOfDeltaRle,
+    ) else e {
+        return Err(e);
+    };
+    let f2 := try run_workload(
+        "counter",
+        s_counter.borrow(),
+        series::EncodingMode::DeltaOfDeltaRle,
+    ) else e {
+        return Err(e);
+    };
+    let _ := try run_workload(
+        "jitter_delta",
+        s_jitter.borrow(),
+        series::EncodingMode::DeltaRle,
+    ) else e {
+        return Err(e);
+    };
+    let f3 := try run_workload(
+        "jitter_dod",
+        s_jitter.borrow(),
+        series::EncodingMode::DeltaOfDeltaRle,
+    ) else e {
+        return Err(e);
+    };
+    let f4 := try run_workload(
+        "burst_spikes",
+        s_burst.borrow(),
+        series::EncodingMode::DeltaRle,
+    ) else e {
+        return Err(e);
+    };
+
+    let empty_buf: List<u8> = [];
+    let empty_opt := try series::decode_optional_frame(empty_buf.borrow()) else e {
+        return Err(e);
+    };
+    let empty_status := if empty_opt.is_none() { "none" } else { "some" };
+
+    let chain := series::SegmentChain::Chunk(
+        f1,
+        Box(
+            series::SegmentChain::Chunk(
+                f2,
+                Box(
+                    series::SegmentChain::Chunk(
+                        f3,
+                        Box(series::SegmentChain::Chunk(f4, Box(series::SegmentChain::End))),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let total_chain_bytes := series::chain_total_bytes(chain.borrow());
+    let recovered := try series::chain_decode_all(chain.borrow()) else e { return Err(e); };
+    let recovered_count := recovered.len();
+    let spike_count := series::fold_series(
+        recovered.borrow(),
+        0i64,
+        fn(acc, _ts, v) => if v >= 900i64 { acc + 1i64 } else { acc },
+    );
+
+    write_str(
+        "chain: frames=4 bytes={total_chain_bytes} recovered={recovered_count} spikes={spike_count} empty_frame={empty_status}\n",
+    );
+    Ok(0)
+}

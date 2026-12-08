@@ -1,0 +1,53 @@
+// Formatting helpers for matrices and vectors.
+
+use alloc::List;
+use matrix;
+use self::matrix::Matrix;
+
+pub fn format_matrix(label: string, mat: borrow Matrix) -> string {
+    let rows := mat.rows;
+    let cols := mat.cols;
+    var out := "{label} ({rows}x{cols}):\n";
+    loop r in 0u32..mat.rows {
+        out.push_str("  [");
+        loop c in 0u32..mat.cols {
+            let v := mat.data[r * cols + c];
+            if c > 0 {
+                out.push_str(" ");
+            }
+            let cell := "{v:>8.4}";
+            out.push_str(cell.borrow());
+        }
+        out.push_str("]\n");
+    }
+    out
+}
+
+pub fn format_vec(label: string, vec: borrow List<f64>) -> string {
+    var out := "{label}: [";
+    loop i in 0u32..vec.len() {
+        let v := vec[i];
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let item := "{v:.4}";
+        out.push_str(item.borrow());
+    }
+    out.push_str("]\n");
+    out
+}
+
+test fn format_matrix_and_vec_output() {
+    var mat := matrix::identity(2);
+    mat.set(0, 1, 2.5);
+    let ms := format_matrix("M", mat.borrow());
+    let f1 := ms.find("M (2x2):");
+    let f2 := ms.find("2.5000");
+    assert(f1.is_some());
+    assert(f2.is_some());
+
+    var vec: List<f64> = [1.0, -3.5];
+    let vs := format_vec("v", vec.borrow());
+    let f3 := vs.find("v: [1.0000, -3.5000]");
+    assert(f3.is_some());
+}

@@ -1,0 +1,144 @@
+// Hashing primitives, key interfaces, and concrete key types.
+
+pub const FNV64_OFFSET: u64 = 0xcbf29ce484222325_u64;
+pub const FNV64_PRIME: u64 = 0x100000001b3_u64;
+pub const TAG_MAX_LEN: u32 = 16;
+
+pub type CacheErrKind [ZeroCapacity, EmptyKey, KeyTooLong]
+
+pub type CacheError: Error {
+    pub kind: CacheErrKind,
+}
+
+pub interface HashKey {
+    fn hash_key(borrow self) -> u64;
+}
+
+// SplitMix64 bit mixer for integer keys.
+pub fn mix64(value: u64) -> u64 {
+    var x := value;
+    x = (x ^ (x >> 30u32)).wrapping_mul(0xbf58476d1ce4e5b9_u64);
+    x = (x ^ (x >> 27u32)).wrapping_mul(0x94d049bb133111eb_u64);
+    x ^ (x >> 31u32)
+}
+
+// Standard 64-bit FNV-1a over UTF-8 bytes.
+pub fn fnv1a_text(text: borrow string) -> u64 {
+    var h := FNV64_OFFSET;
+    loop i in 0u32..text.len() {
+        match text.byte_at(i) {
+            Some(b) => {
+                h = (h ^ (b as u64)).wrapping_mul(FNV64_PRIME);
+            }
+            None => {}
+        }
+    }
+    h
+}
+
+// Mixes Unicode scalar code points via `char as u32`.
+pub fn hash_scalars(text: borrow string) -> u64 {
+    var h := FNV64_OFFSET;
+    loop ch in text {
+        let cp := ch as u32;
+        h = (h ^ (cp as u64)).wrapping_mul(FNV64_PRIME);
+    }
+    h
+}
+
+pub type Key64 {
+    pub id: u64,
+}
+
+pub extend Key64 of HashKey {
+    fn hash_key(borrow self) -> u64 {
+        mix64(self.id)
+    }
+}
+
+pub fn key64_eq(a: borrow Key64, b: borrow Key64) -> bool {
+    a.id == b.id
+}
+
+// Fixed-capacity inline byte key (up to 16 UTF-8 bytes, zero per-key heap alloc).
+pub type TagKey {
+    pub bytes: array<u8, 16>,
+    pub len: u32,
+}
+
+pub extend TagKey of HashKey {
+    fn hash_key(borrow self) -> u64 {
+        var h := FNV64_OFFSET;
+        loop i in 0u32..self.len {
+            h = (h ^ (self.bytes[i] as u64)).wrapping_mul(FNV64_PRIME);
+        }
+        h
+    }
+}
+
+pub fn tag_eq(a: borrow TagKey, b: borrow TagKey) -> bool {
+    if a.len != b.len { return false; }
+    loop i in 0u32..a.len {
+        if a.bytes[i] != b.bytes[i] { return false; }
+    }
+    true
+}
+
+// Builds a TagKey: Ok(None) on empty text, Err(KeyTooLong) past 16 bytes.
+pub fn try_make_tag(text: borrow string) -> TagKey ?! CacheError {
+    let n := text.len();
+    if n == 0u32 {
+        return Ok(None);
+    }
+    if n > TAG_MAX_LEN {
+        return Err(CacheError { code: 3u32, kind: CacheErrKind::KeyTooLong });
+    }
+    var buf: array<u8, 16> = [0u8; 16];
+    loop i in 0u32..n {
+        match text.byte_at(i) {
+            Some(b) => { buf[i] = b; }
+            None => {}
+        }
+    }
+    Ok(Some(TagKey { bytes: buf, len: n }))
+}
+
+pub fn make_tag(text: borrow string) -> TagKey ! CacheError {
+    let maybe := try try_make_tag(text) else err { return Err(err); };
+    match maybe {
+        Some(tag) => Ok(tag),
+        None => Err(CacheError { code: 2u32, kind: CacheErrKind::EmptyKey }),
+    }
+}
+
+test fn fnv1a_reference_vectors() {
+    let empty := "";
+    let single := "a";
+    let foobar := "foobar";
+    let hello := "hello";
+    assert(fnv1a_text(empty.borrow()) == 0xcbf29ce484222325_u64);
+    assert(fnv1a_text(single.borrow()) == 0xaf63dc4c8601ec8c_u64);
+    assert(fnv1a_text(foobar.borrow()) == 0x85944171f73967e8_u64);
+    assert(fnv1a_text(hello.borrow()) == 0xa430d84680aabd0b_u64);
+}
+
+test fn tag_key_validation_outcomes() {
+    let empty := "";
+    let ok_txt := "session:42";
+    let too_long := "0123456789abcdefX";
+    let r_empty := try_make_tag(empty.borrow());
+    let r_ok := try_make_tag(ok_txt.borrow());
+    let r_long := try_make_tag(too_long.borrow());
+    assert(r_empty.is_ok());
+    assert(r_long.is_err());
+    let opt_empty := try r_empty else { None };
+    let opt_ok := try r_ok else { None };
+    assert(opt_empty.is_none());
+    assert(opt_ok.is_some());
+}
+
+test fn scalar_hash_distinguishes_multibyte_chars() {
+    let a := "α";
+    let b := "β";
+    assert(hash_scalars(a.borrow()) != hash_scalars(b.borrow()));
+}

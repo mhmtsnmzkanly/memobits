@@ -1,0 +1,113 @@
+// String slicing, comparison, and integer parsing helpers for argument tokens.
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+pub fn clone_str(s: borrow string) -> string {
+    match s.slice(0u32, s.len()) {
+        Some(copy) => copy,
+        None => "",
+    }
+}
+
+pub fn slice_str(s: borrow string, start: u32, end: u32) -> string {
+    match s.slice(start, end) {
+        Some(part) => part,
+        None => "",
+    }
+}
+
+pub fn is_valid_short_char(ch: char) -> bool {
+    let cp := ch as u32;
+    cp >= 33u32 && cp <= 126u32 && cp != 45u32 && cp != 61u32
+}
+
+pub fn utf8_char_len(ch: char) -> u32 {
+    let cp := ch as u32;
+    if cp < 0x80u32 {
+        1u32
+    } else if cp < 0x800u32 {
+        2u32
+    } else if cp < 0x10000u32 {
+        3u32
+    } else {
+        4u32
+    }
+}
+
+// Splits a `--name` or `--name=value` token (without leading `--`) at the first `=`.
+pub fn split_long_name_value(rest: borrow string) -> (string, string?) {
+    match rest.find("=") {
+        Some(eq_pos) => {
+            let name := slice_str(rest, 0u32, eq_pos);
+            let value := slice_str(rest, eq_pos + 1u32, rest.len());
+            (name, Some(value))
+        }
+        None => (clone_str(rest), None),
+    }
+}
+
+// Parses a non-empty unsigned decimal integer string, returning None on invalid digits or overflow.
+pub fn parse_u32(text: borrow string) -> u32? {
+    if text.len() == 0u32 {
+        return None;
+    }
+    var acc: u32 = 0;
+    loop ch in text {
+        let cp := ch as u32;
+        if cp < 48u32 || cp > 57u32 {
+            return None;
+        }
+        let digit := cp - 48u32;
+        let scaled := match acc.checked_mul(10u32) {
+            Some(v) => v,
+            None => { return None; }
+        };
+        acc = match scaled.checked_add(digit) {
+            Some(v) => v,
+            None => { return None; }
+        };
+    }
+    Some(acc)
+}
+
+test fn split_long_token_cases() {
+    let a := "output=out.txt";
+    let res1 := split_long_name_value(a.borrow());
+    let (n1, v1) := res1;
+    let exp_n1 := "output";
+    assert(str_eq(n1.borrow(), exp_n1.borrow()));
+    assert(v1.is_some());
+    let exp_v1 := "out.txt";
+    match v1 {
+        Some(val) => assert(str_eq(val.borrow(), exp_v1.borrow())),
+        None => assert(false),
+    }
+    let b := "verbose";
+    let res2 := split_long_name_value(b.borrow());
+    let (n2, v2) := res2;
+    let exp_n2 := "verbose";
+    assert(str_eq(n2.borrow(), exp_n2.borrow()));
+    assert(v2.is_none());
+}
+
+test fn parse_u32_valid_and_invalid() {
+    let s0 := "0";
+    let s420 := "420";
+    let sempty := "";
+    let sbad := "12a";
+    let sbig := "99999999999";
+    let r0 := parse_u32(s0.borrow());
+    assert(r0.is_some());
+    match parse_u32(s420.borrow()) {
+        Some(n) => assert(n == 420u32),
+        None => assert(false),
+    }
+    let r_empty := parse_u32(sempty.borrow());
+    assert(r_empty.is_none());
+    let r_bad := parse_u32(sbad.borrow());
+    assert(r_bad.is_none());
+    let r_big := parse_u32(sbig.borrow());
+    assert(r_big.is_none());
+}

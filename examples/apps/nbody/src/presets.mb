@@ -1,0 +1,204 @@
+// Deterministic initial conditions, orbital presets, and PRNG perturbation.
+
+use alloc::List;
+use body;
+use self::body::{Body, BodyKind, Integrator, SimConfig};
+use fp;
+use self::fp::Vec3;
+
+const PLANET_RADII_MILLI: array<i64, 4> = [1200i64, 2100i64, 3400i64, 4800i64];
+const PLANET_MASS_MILLI: array<i64, 4> = [20i64, 45i64, 80i64, 15i64];
+const PLANET_TAGS: array<char, 4> = ['a', 'b', 'c', 'd'];
+
+// Deterministic xorshift32 PRNG returning centered Q43.20 jitter in [-amp, +amp].
+pub fn make_jitter_rng(seed: u32, amp_milli: i64) -> var fn() -> i64 {
+    var state: u32 = if seed == 0u32 { 0x9E37_79B9_u32 } else { seed };
+    fn() -> i64 {
+        state ^= state << 13u32;
+        state ^= state >> 17u32;
+        state ^= state << 5u32;
+        let centered := ((state % 2001u32) as i64) - 1000i64;
+        fp::fp_mul(fp::from_milli(centered), fp::from_milli(amp_milli))
+    }
+}
+
+pub fn default_config() -> SimConfig {
+    SimConfig {
+        g_const: fp::FP_ONE,
+        dt: fp::FP_ONE >> 7u32,
+        softening_sq: fp::from_milli(10i64),
+        max_radius_sq: fp::from_int(100i64),
+        integrator: Integrator::VelocityVerlet,
+    }
+}
+
+// Analytic 2-body circular Kepler system: star m=16 at origin, planet at r=2, v=sqrt(8).
+pub fn make_two_body_circular() -> List<Body> {
+    var bodies: List<Body> = [];
+    let m_star := fp::from_int(16i64);
+    let m_planet := fp::from_milli(1i64);
+    let r := fp::from_int(2i64);
+    // sqrt(G * M / r) = sqrt(16 / 2) = sqrt(8)
+    let v := try fp::fp_sqrt(fp::from_int(8i64)) else { fp::from_milli(2828i64) };
+    bodies
+        .push(
+        Body {
+            id: 1u32,
+            tag: '*',
+            kind: BodyKind::Star,
+            mass: m_star,
+            pos: Vec3::zero(),
+            vel: Vec3::zero(),
+        },
+    );
+    bodies
+        .push(
+        Body {
+            id: 2u32,
+            tag: 'p',
+            kind: BodyKind::Planet,
+            mass: m_planet,
+            pos: Vec3 { x: r, y: 0i64, z: 0i64 },
+            vel: Vec3 { x: 0i64, y: v, z: 0i64 },
+        },
+    );
+    bodies
+}
+
+// Chenciner-Montgomery figure-8 3-body choreography (G = 1, m = 1, T ~ 6.326).
+pub fn make_figure_eight() -> List<Body> {
+    var bodies: List<Body> = [];
+    let m := fp::FP_ONE;
+    let x1 := fp::from_milli(-970i64);
+    let y1 := fp::from_milli(243i64);
+    let vx3 := fp::from_milli(-932i64);
+    let vy3 := fp::from_milli(-865i64);
+    let vx1 := -vx3 >> 1u32;
+    let vy1 := -vy3 >> 1u32;
+
+    bodies
+        .push(
+        Body {
+            id: 1u32,
+            tag: '1',
+            kind: BodyKind::Star,
+            mass: m,
+            pos: Vec3 { x: x1, y: y1, z: 0i64 },
+            vel: Vec3 { x: vx1, y: vy1, z: 0i64 },
+        },
+    );
+    bodies
+        .push(
+        Body {
+            id: 2u32,
+            tag: '2',
+            kind: BodyKind::Star,
+            mass: m,
+            pos: Vec3 { x: -x1, y: -y1, z: 0i64 },
+            vel: Vec3 { x: vx1, y: vy1, z: 0i64 },
+        },
+    );
+    bodies
+        .push(
+        Body {
+            id: 3u32,
+            tag: '3',
+            kind: BodyKind::Star,
+            mass: m,
+            pos: Vec3::zero(),
+            vel: Vec3 { x: vx3, y: vy3, z: 0i64 },
+        },
+    );
+    bodies
+}
+
+// 5-body miniature planetary system around a central star + 2 seeded asteroids.
+pub fn make_planetary_system(seed: u32) -> List<Body> {
+    var bodies: List<Body> = [];
+    let m_star := fp::from_int(12i64);
+    bodies
+        .push(
+        Body {
+            id: 1u32,
+            tag: '*',
+            kind: BodyKind::Star,
+            mass: m_star,
+            pos: Vec3::zero(),
+            vel: Vec3::zero(),
+        },
+    );
+
+    var rng := make_jitter_rng(seed, 35i64);
+    var mom_x: i64 = 0i64;
+    var mom_y: i64 = 0i64;
+
+    loop k in 0u32..4u32 {
+        let r := fp::from_milli(PLANET_RADII_MILLI[k]);
+        let m := fp::from_milli(PLANET_MASS_MILLI[k]);
+        let v_sq := fp::fp_div(m_star, r);
+        let v_circ := try fp::fp_sqrt(v_sq) else { fp::FP_ONE };
+        // Place planets along alternating axes for immediate non-collinear interaction.
+        let px := if k % 2u32 == 0u32 { r } else { -r };
+        let vy := if k % 2u32 == 0u32 { v_circ } else { -v_circ };
+        let vx := rng();
+        mom_x += fp::fp_mul(m, vx);
+        mom_y += fp::fp_mul(m, vy);
+        bodies
+            .push(
+            Body {
+                id: k + 2u32,
+                tag: PLANET_TAGS[k],
+                kind: BodyKind::Planet,
+                mass: m,
+                pos: Vec3 { x: px, y: 0i64, z: rng() },
+                vel: Vec3 { x: vx, y: vy, z: 0i64 },
+            },
+        );
+    }
+
+    // Two light asteroids placed in the inner belt.
+    loop a in 0u32..2u32 {
+        let m := fp::from_milli(2i64);
+        let y := if a == 0u32 { fp::from_milli(1650i64) } else { fp::from_milli(-2600i64) };
+        let v_sq := fp::fp_div(m_star, y.abs());
+        let v_circ := try fp::fp_sqrt(v_sq) else { fp::FP_ONE };
+        let vx := if a == 0u32 { -v_circ } else { v_circ };
+        mom_x += fp::fp_mul(m, vx);
+        bodies
+            .push(
+            Body {
+                id: a + 6u32,
+                tag: '.',
+                kind: BodyKind::Asteroid,
+                mass: m,
+                pos: Vec3 { x: rng(), y: y, z: 0i64 },
+                vel: Vec3 { x: vx, y: rng(), z: 0i64 },
+            },
+        );
+    }
+
+    // Balance initial momentum in the star so COM stays fixed at the origin.
+    bodies[0].vel.x = -fp::fp_div(mom_x, m_star);
+    bodies[0].vel.y = -fp::fp_div(mom_y, m_star);
+    bodies
+}
+
+test fn planetary_system_has_seven_bodies_and_balanced_momentum() {
+    let bodies := make_planetary_system(0x2026_0023_u32);
+    assert(bodies.len() == 7u32);
+    var px: i64 = 0i64;
+    var py: i64 = 0i64;
+    loop b in bodies {
+        px += fp::fp_mul(b.mass, b.vel.x);
+        py += fp::fp_mul(b.mass, b.vel.y);
+    }
+    assert(px.abs() < fp::from_milli(1i64));
+    assert(py.abs() < fp::from_milli(1i64));
+}
+
+test fn jitter_rng_is_deterministic() {
+    var r1 := make_jitter_rng(42u32, 50i64);
+    var r2 := make_jitter_rng(42u32, 50i64);
+    assert(r1() == r2());
+    assert(r1() == r2());
+}

@@ -1,0 +1,98 @@
+use alloc::List;
+
+pub fn clone_str(s: borrow string) -> string {
+    match s.slice(0u32, s.len()) {
+        Some(copy) => copy,
+        None => "",
+    }
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+fn is_space_or_tab(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+pub fn trim_ws(s: borrow string) -> string {
+    let len := s.len();
+    var start := 0u32;
+    loop {
+        if start >= len { break; }
+        let b := match s.byte_at(start) {
+            Some(v) => v,
+            None => break,
+        };
+        if !is_space_or_tab(b) { break; }
+        start += 1u32;
+    }
+    var end := len;
+    loop {
+        if end <= start { break; }
+        let b := match s.byte_at(end - 1u32) {
+            Some(v) => v,
+            None => break,
+        };
+        if !is_space_or_tab(b) { break; }
+        end -= 1u32;
+    }
+    match s.slice(start, end) {
+        Some(out) => out,
+        None => "",
+    }
+}
+
+pub fn str_eq_trimmed(a: borrow string, b: borrow string) -> bool {
+    let ta := trim_ws(a);
+    let tb := trim_ws(b);
+    str_eq(ta.borrow(), tb.borrow())
+}
+
+// Splits `text` into lines separated by `\n`. A trailing `\n` terminates the
+// final line rather than producing a trailing empty element.
+pub fn split_lines(text: borrow string) -> List<string> {
+    var out: List<string> = [];
+    let total := text.len();
+    if total == 0u32 {
+        return out;
+    }
+    let sep := "\n";
+    var offset := 0u32;
+    loop {
+        if offset >= total { break; }
+        match text.split_next(sep.borrow(), offset) {
+            Some((field_end, next_start, has_next)) => {
+                let line := match text.slice(offset, field_end) {
+                    Some(s) => s,
+                    None => "",
+                };
+                out.push(line);
+                if !has_next { break; }
+                offset = next_start;
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+test fn split_lines_handles_trailing_and_blank_lines() {
+    let a := "alpha\nbeta\n";
+    let b := "alpha\n\ngamma";
+    let empty := "";
+    let la := split_lines(a.borrow());
+    let lb := split_lines(b.borrow());
+    let le := split_lines(empty.borrow());
+    assert(la.len() == 2u32);
+    assert(lb.len() == 3u32);
+    assert(lb[1u32].len() == 0u32);
+    assert(le.len() == 0u32);
+}
+
+test fn trimmed_equality_ignores_outer_spaces() {
+    let left := "  port = 8080\t";
+    let right := "port = 8080";
+    assert(!str_eq(left.borrow(), right.borrow()));
+    assert(str_eq_trimmed(left.borrow(), right.borrow()));
+}

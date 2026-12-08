@@ -1,0 +1,115 @@
+use alloc::List;
+
+pub type NodeKind [File, Dir, Symlink]
+
+pub type FsErrorKind [
+    EmptyPath,
+    NotFound,
+    NotADirectory,
+    AlreadyExists,
+    DirNotEmpty,
+    InvalidName,
+    RemoveRoot,
+]
+
+pub type FsError: Error {
+    pub kind: FsErrorKind,
+}
+
+pub type Node {
+    pub name: string,
+    pub kind: NodeKind,
+    pub size: u64,
+    pub target: string,
+    pub parent: u32,
+    pub children: List<u32>,
+    pub active: bool,
+}
+
+pub type FsTree {
+    pub nodes: List<Node>,
+}
+
+pub fn err_from_code(code: u32) -> FsError {
+    let kind := if code == 1u32 {
+        FsErrorKind::EmptyPath
+    } else if code == 2u32 {
+        FsErrorKind::NotFound
+    } else if code == 3u32 {
+        FsErrorKind::NotADirectory
+    } else if code == 4u32 {
+        FsErrorKind::AlreadyExists
+    } else if code == 5u32 {
+        FsErrorKind::DirNotEmpty
+    } else if code == 6u32 {
+        FsErrorKind::InvalidName
+    } else {
+        FsErrorKind::RemoveRoot
+    };
+    FsError { code: code, kind: kind }
+}
+
+pub fn make_err(kind: FsErrorKind) -> FsError {
+    let code := match kind.borrow() {
+        FsErrorKind::EmptyPath => 1u32,
+        FsErrorKind::NotFound => 2u32,
+        FsErrorKind::NotADirectory => 3u32,
+        FsErrorKind::AlreadyExists => 4u32,
+        FsErrorKind::DirNotEmpty => 5u32,
+        FsErrorKind::InvalidName => 6u32,
+        FsErrorKind::RemoveRoot => 7u32,
+    };
+    FsError { code: code, kind: kind }
+}
+
+pub fn kind_tag(kind: borrow NodeKind) -> u32 {
+    match kind {
+        NodeKind::File => 0u32,
+        NodeKind::Dir => 1u32,
+        NodeKind::Symlink => 2u32,
+    }
+}
+
+pub fn is_dir(kind: borrow NodeKind) -> bool {
+    kind_tag(kind) == 1u32
+}
+
+pub fn kind_eq(a: borrow NodeKind, b: borrow NodeKind) -> bool {
+    kind_tag(a) == kind_tag(b)
+}
+
+pub fn err_kind_tag(kind: borrow FsErrorKind) -> u32 {
+    match kind {
+        FsErrorKind::EmptyPath => 1u32,
+        FsErrorKind::NotFound => 2u32,
+        FsErrorKind::NotADirectory => 3u32,
+        FsErrorKind::AlreadyExists => 4u32,
+        FsErrorKind::DirNotEmpty => 5u32,
+        FsErrorKind::InvalidName => 6u32,
+        FsErrorKind::RemoveRoot => 7u32,
+    }
+}
+
+pub fn err_kind_eq(a: borrow FsErrorKind, b: borrow FsErrorKind) -> bool {
+    err_kind_tag(a) == err_kind_tag(b)
+}
+
+pub fn kind_label(kind: borrow NodeKind) -> string {
+    match kind {
+        NodeKind::File => "file",
+        NodeKind::Dir => "dir",
+        NodeKind::Symlink => "symlink",
+    }
+}
+
+pub fn error_message(kind: FsErrorKind) -> string {
+    match kind {
+        FsErrorKind::EmptyPath => "empty path",
+        FsErrorKind::NotFound => "path not found",
+        FsErrorKind::NotADirectory => "not a directory",
+        FsErrorKind::AlreadyExists => "entry already exists",
+        FsErrorKind::DirNotEmpty => "directory not empty",
+        FsErrorKind::InvalidName => "invalid entry name",
+        FsErrorKind::RemoveRoot => "cannot remove root directory",
+    }
+}

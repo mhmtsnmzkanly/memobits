@@ -1,0 +1,104 @@
+// SIR/SEIR epidemic benchmark runner.
+
+use alloc::{Box, List};
+use analysis;
+use analysis::{Scenario, Summary, format_scenario_report, summarize};
+use model;
+use model::{CHECKPOINT_DAYS, Policy, SimError, seir_params, sir_params};
+use solver;
+
+extern fn write_str(text: string);
+
+fn build_scenarios() -> List<(string, Box<Scenario>)> {
+    var list: List<(string, Box<Scenario>)> = [];
+    list
+        .push(
+        (
+            "Baseline SIR",
+            Box(
+                Scenario {
+                    params: sir_params(1000.0, 0.5, 0.2, 0.25),
+                    policy: Policy::Unmitigated,
+                    e0: 0.0,
+                    i0: 1.0,
+                    days: 60u32,
+                },
+            ),
+        ),
+    );
+    list
+        .push(
+        (
+            "Latent SEIR",
+            Box(
+                Scenario {
+                    params: seir_params(1000.0, 0.5, 0.25, 0.2, 0.25),
+                    policy: Policy::Unmitigated,
+                    e0: 2.0,
+                    i0: 1.0,
+                    days: 60u32,
+                },
+            ),
+        ),
+    );
+    list
+        .push(
+        (
+            "Timed Lockdown SEIR",
+            Box(
+                Scenario {
+                    params: seir_params(1000.0, 0.5, 0.25, 0.2, 0.25),
+                    policy: Policy::TimedLockdown(20u32, 45u32, 0.35),
+                    e0: 2.0,
+                    i0: 1.0,
+                    days: 60u32,
+                },
+            ),
+        ),
+    );
+    list
+}
+
+fn run_all() -> () ! SimError {
+    let scenarios := build_scenarios();
+    var attack_rates: List<f64> = [];
+
+    let checkpoints := CHECKPOINT_DAYS;
+    loop entry in scenarios {
+        let history := try solver::simulate(
+            entry.1.params.borrow(),
+            entry.1.policy.borrow(),
+            entry.1.e0,
+            entry.1.i0,
+            entry.1.days,
+        ) else err {
+            return Err(err);
+        };
+        let summary := Box(try summarize(history.borrow(), entry.1.params.borrow()) else err {
+            return Err(err);
+        });
+        attack_rates.push(summary.attack_rate);
+        let block := format_scenario_report(
+            entry.0.borrow(),
+            entry.1.borrow(),
+            history.borrow(),
+            summary.borrow(),
+            checkpoints.borrow(),
+        );
+        write_str(block);
+    }
+
+    let delta_pct := (attack_rates[1] - attack_rates[2]) * 100.0;
+    write_str(
+        "Lockdown attack-rate reduction vs unmitigated SEIR: {delta_pct:.1} percentage points\n",
+    );
+    Ok(())
+}
+
+fn main() -> i32 ! Error {
+    let _ := try run_all() else err {
+        write_str("Simulation error\n");
+        return Err(Error { code: err.code });
+    };
+    Ok(0)
+}

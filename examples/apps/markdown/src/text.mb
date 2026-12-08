@@ -1,0 +1,231 @@
+use alloc::List;
+
+// ASCII punctuation characters that may be backslash-escaped in Markdown.
+const ESCAPABLE_BYTES: array<u8, 21> = [
+    92u8,
+    96u8,
+    42u8,
+    95u8,
+    123u8,
+    125u8,
+    91u8,
+    93u8,
+    40u8,
+    41u8,
+    35u8,
+    43u8,
+    45u8,
+    46u8,
+    33u8,
+    126u8,
+    124u8,
+    62u8,
+    60u8,
+    38u8,
+    34u8,
+];
+
+pub fn is_space_or_tab(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+pub fn is_escapable_byte(b: u8) -> bool {
+    ESCAPABLE_BYTES.contains(b)
+}
+
+pub fn byte_or_zero(s: borrow string, i: u32) -> u8 {
+    match s.byte_at(i) {
+        Some(b) => b,
+        None => 0u8,
+    }
+}
+
+pub fn slice_or_empty(s: borrow string, start: u32, end: u32) -> string {
+    if end <= start || end > s.len() {
+        return "";
+    }
+    match s.slice(start, end) {
+        Some(chunk) => chunk,
+        None => "",
+    }
+}
+
+pub fn trim_left_pos(s: borrow string, start: u32, end: u32) -> u32 {
+    var i := start;
+    loop {
+        if i >= end { break; }
+        if !is_space_or_tab(byte_or_zero(s, i)) { break; }
+        i += 1u32;
+    }
+    i
+}
+
+pub fn trim_right_pos(s: borrow string, start: u32, end: u32) -> u32 {
+    var i := end;
+    loop {
+        if i <= start { break; }
+        if !is_space_or_tab(byte_or_zero(s, i - 1u32)) { break; }
+        i -= 1u32;
+    }
+    i
+}
+
+pub fn trim_range(s: borrow string, start: u32, end: u32) -> string {
+    let l := trim_left_pos(s, start, end);
+    let r := trim_right_pos(s, l, end);
+    slice_or_empty(s, l, r)
+}
+
+pub fn trim_str(s: borrow string) -> string {
+    trim_range(s, 0u32, s.len())
+}
+
+pub fn is_blank(s: borrow string) -> bool {
+    trim_left_pos(s, 0u32, s.len()) >= s.len()
+}
+
+pub fn count_run(s: borrow string, start: u32, end: u32, target: u8) -> u32 {
+    var i := start;
+    loop {
+        if i >= end || byte_or_zero(s, i) != target { break; }
+        i += 1u32;
+    }
+    i - start
+}
+
+// Returns `s` with HTML special characters (`&`, `<`, `>`, `"`) escaped.
+pub fn escape_html(s: borrow string) -> string {
+    let n := s.len();
+    var out := "";
+    var run_start: u32 = 0u32;
+    var i: u32 = 0u32;
+    loop {
+        if i >= n { break; }
+        let b := byte_or_zero(s, i);
+        if b == 38u8 || b == 60u8 || b == 62u8 || b == 34u8 {
+            if i > run_start {
+                let chunk := slice_or_empty(s, run_start, i);
+                out.push_str(chunk.borrow());
+            }
+            if b == 38u8 {
+                out.push_str("&amp;");
+            } else if b == 60u8 {
+                out.push_str("&lt;");
+            } else if b == 62u8 {
+                out.push_str("&gt;");
+            } else {
+                out.push_str("&quot;");
+            }
+            run_start = i + 1u32;
+        }
+        i += 1u32;
+    }
+    if n > run_start {
+        let chunk := slice_or_empty(s, run_start, n);
+        out.push_str(chunk.borrow());
+    }
+    out
+}
+
+// Counts Unicode scalars in `s`, exercising `loop ch in s` and `char as u32`.
+pub fn count_non_ascii_scalars(s: borrow string) -> u32 {
+    var count: u32 = 0u32;
+    loop ch in s {
+        if (ch as u32) > 127u32 {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+// Splits `src` on LF (stripping trailing CR) into `lines`.
+pub fn split_lines(src: borrow string, lines: share List<string>) {
+    let n := src.len();
+    if n == 0u32 {
+        return;
+    }
+    var pos: u32 = 0u32;
+    loop {
+        match src.split_next("\n", pos) {
+            Some(step) => {
+                let raw_end := step.0;
+                let next_pos := step.1;
+                let has_next := step.2;
+                var end := raw_end;
+                if end > pos && byte_or_zero(src, end - 1u32) == 13u8 {
+                    end -= 1u32;
+                }
+                // Omit a trailing empty line caused solely by a final '\n'.
+                if !(pos == n && !has_next) {
+                    lines.push(slice_or_empty(src, pos, end));
+                }
+                if !has_next { break; }
+                pos = next_pos;
+            }
+            None => { break; }
+        }
+    }
+}
+
+pub type U32Match {
+    pub value: u32,
+    pub next: u32,
+}
+
+// Parses up to 6 decimal ASCII digits starting at `start`.
+pub fn parse_u32_prefix(s: borrow string, start: u32) -> U32Match? {
+    let n := s.len();
+    var i := start;
+    var val: u32 = 0u32;
+    var digits: u32 = 0u32;
+    loop {
+        if i >= n || digits >= 6u32 { break; }
+        let b := byte_or_zero(s, i);
+        if b < 48u8 || b > 57u8 { break; }
+        val = val * 10u32 + (b as u32 - 48u32);
+        digits += 1u32;
+        i += 1u32;
+    }
+    if digits == 0u32 {
+        return None;
+    }
+    Some(U32Match { value: val, next: i })
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    let n := a.len();
+    if n != b.len() {
+        return false;
+    }
+    var i: u32 = 0u32;
+    loop {
+        if i >= n { break; }
+        if byte_or_zero(a, i) != byte_or_zero(b, i) {
+            return false;
+        }
+        i += 1u32;
+    }
+    true
+}
+
+pub fn str_eq_lit(a: borrow string, b: string) -> bool {
+    str_eq(a, b.borrow())
+}
+
+test fn escape_html_handles_specials_and_utf8() {
+    let input := "<a title=\"x & y\">café</a>";
+    let out := escape_html(input.borrow());
+    assert(str_eq_lit(out.borrow(), "&lt;a title=&quot;x &amp; y&quot;&gt;café&lt;/a&gt;"));
+}
+
+test fn split_lines_handles_crlf_and_trailing_newline() {
+    var lines: List<string> = [];
+    let src := "first\r\nsecond\n";
+    split_lines(src.borrow(), lines.share());
+    assert(lines.len() == 2u32);
+}
+
+test fn scalar_count_checks_utf8() {
+    let s := "hi café";
+    assert(count_non_ascii_scalars(s.borrow()) == 1u32);
+}

@@ -1,0 +1,119 @@
+use alloc::Box;
+use alloc::List;
+use buckets;
+use hash;
+use hashmap;
+use lru;
+
+extern fn write_str(text: string);
+
+const PAGE_TRACE: array<u64, 14> = [
+    101u64,
+    102u64,
+    103u64,
+    101u64,
+    104u64,
+    105u64,
+    102u64,
+    101u64,
+    106u64,
+    103u64,
+    101u64,
+    107u64,
+    105u64,
+    102u64,
+];
+
+type TraceReport {
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+    final_len: u32,
+    buckets: u32,
+    max_chain: u32,
+}
+
+fn write_report(report: borrow TraceReport) {
+    let hits := report.hits;
+    let misses := report.misses;
+    let evictions := report.evictions;
+    let len := report.final_len;
+    let b := report.buckets;
+    let chain := report.max_chain;
+    write_str(
+        "lru: hits={hits} misses={misses} evictions={evictions} len={len} buckets={b} max_chain={chain}\n",
+    );
+}
+
+fn demo_hashmap() -> i32 ! hash::CacheError {
+    var routes := hashmap::new_hash_map<hash::TagKey, u32>(4u32, hash::tag_eq);
+    let r1 := "auth";
+    let r2 := "billing";
+    let r3 := "search";
+    let r4 := "metrics";
+    let r5 := "admin";
+    let r6 := "health";
+    let _ := routes.put(try hash::make_tag(r1.borrow()) else err { return Err(err); }, 10u32);
+    let _ := routes.put(try hash::make_tag(r2.borrow()) else err { return Err(err); }, 20u32);
+    let _ := routes.put(try hash::make_tag(r3.borrow()) else err { return Err(err); }, 30u32);
+    let _ := routes.put(try hash::make_tag(r4.borrow()) else err { return Err(err); }, 40u32);
+    let _ := routes.put(try hash::make_tag(r5.borrow()) else err { return Err(err); }, 50u32);
+    let _ := routes.put(try hash::make_tag(r6.borrow()) else err { return Err(err); }, 60u32);
+
+    let k_admin := try hash::make_tag(r5.borrow()) else err { return Err(err); };
+    let _ := routes.remove_copy(k_admin.borrow());
+    let stats := routes.chain_stats();
+    let count := routes.size();
+    let rehashes := routes.rehash_count();
+    let buckets_n := stats.bucket_count;
+    let max_c := stats.max_chain;
+    let high := routes.count_where(fn(_k, v) => v >= 30u32);
+    write_str(
+        "hashmap: len={count} buckets={buckets_n} rehashes={rehashes} max_chain={max_c} ge30={high}\n",
+    );
+    Ok(0)
+}
+
+fn demo_lru() -> i32 ! hash::CacheError {
+    var cache := try lru::new_lru_cache<hash::Key64, u32>(4u32, hash::key64_eq) else err {
+        return Err(err);
+    };
+    loop step in 0u32..14u32 {
+        let page := PAGE_TRACE[step];
+        let k := hash::Key64 { id: page };
+        let got := cache.get_copy(k.borrow());
+        if got.is_none() {
+            let _ := cache.put(hash::Key64 { id: page }, (page as u32) * 10u32);
+        }
+    }
+    let st := cache.stats();
+    let report_box := Box(
+        TraceReport {
+            hits: st.hits,
+            misses: st.misses,
+            evictions: st.evictions,
+            final_len: st.len,
+            buckets: st.bucket_count,
+            max_chain: st.max_chain,
+        },
+    );
+    write_report(report_box.borrow());
+
+    let mru := cache.mru_map(fn(k, _v) => k.id);
+    write_str("mru_order:");
+    loop p in mru {
+        write_str(" {p}");
+    }
+    write_str("\n");
+    Ok(0)
+}
+
+fn main() -> i32 ! Error {
+    let _ := try demo_hashmap() else err {
+        return Err(Error { code: err.code });
+    };
+    let _ := try demo_lru() else err {
+        return Err(Error { code: err.code });
+    };
+    Ok(0)
+}

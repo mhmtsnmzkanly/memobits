@@ -1,0 +1,99 @@
+// Pseudo-random generators with published reference outputs.
+
+// Marsaglia xorshift32. State must be non-zero.
+pub type Xorshift32 { pub state: u32 }
+
+pub extend Xorshift32 {
+    pub fn next(share self) -> u32 {
+        var x: u32 = self.state;
+        x = x ^ (x << 13);
+        x = x ^ (x >> 17);
+        x = x ^ (x << 5);
+        self.state = x;
+        x
+    }
+}
+
+// SplitMix64 (Steele, Lea, Flood), the usual seeder for other generators.
+pub type SplitMix64 { pub state: u64 }
+
+pub extend SplitMix64 {
+    pub fn next(share self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15_u64);
+        var z: u64 = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9_u64);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB_u64);
+        z ^ (z >> 31)
+    }
+}
+
+// PCG32 (XSH-RR 64/32, O'Neill) with the reference seeding routine.
+pub type Pcg32 { pub state: u64, pub inc: u64 }
+
+pub extend Pcg32 {
+    pub fn new(seed: u64, seq: u64) -> Self {
+        var g := Pcg32 { state: 0u64, inc: (seq << 1) | 1u64 };
+        g.next();
+        g.state = g.state.wrapping_add(seed);
+        g.next();
+        g
+    }
+
+    pub fn next(share self) -> u32 {
+        let old: u64 = self.state;
+        self.state = old.wrapping_mul(6364136223846793005_u64).wrapping_add(self.inc);
+        let xorshifted := (((old >> 18) ^ old) >> 27) as u32;
+        let rot := (old >> 59) as u32;
+        (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31_u32))
+    }
+
+    // Unbiased value in 0..bound using the reference rejection loop.
+    pub fn bounded(share self, bound: u32) -> u32 {
+        let threshold := bound.wrapping_neg() % bound;
+        var r: u32 = self.next();
+        loop {
+            if r >= threshold {
+                break;
+            }
+            r = self.next();
+        }
+        r % bound
+    }
+}
+
+test fn xorshift32_reference_sequence() {
+    var g := Xorshift32 { state: 1u32 };
+    assert(g.next() == 270369_u32);
+    assert(g.next() == 67634689_u32);
+    assert(g.next() == 2647435461_u32);
+    assert(g.next() == 307599695_u32);
+    assert(g.next() == 2398689233_u32);
+}
+
+test fn splitmix64_reference_sequence() {
+    var g := SplitMix64 { state: 0u64 };
+    assert(g.next() == 0xE220A8397B1DCDAF_u64);
+    assert(g.next() == 0x6E789E6AA1B965F4_u64);
+    assert(g.next() == 0x06C45D188009454F_u64);
+}
+
+test fn pcg32_reference_sequence() {
+    var g := Pcg32::new(42u64, 54u64);
+    assert(g.next() == 0xA15C02B7_u32);
+    assert(g.next() == 0x7B47F409_u32);
+    assert(g.next() == 0xBA1D3330_u32);
+    assert(g.next() == 0x83D2F293_u32);
+    assert(g.next() == 0xBFA4784B_u32);
+    assert(g.next() == 0xCBED606E_u32);
+}
+
+test fn pcg32_bounded_in_range() {
+    var g := Pcg32::new(7u64, 1u64);
+    var ok := true;
+    loop i in 0..200 {
+        if g.bounded(6) >= 6 {
+            ok = false;
+        }
+    }
+    assert(ok);
+}

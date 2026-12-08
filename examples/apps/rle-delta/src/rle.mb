@@ -1,0 +1,230 @@
+use alloc::List;
+use varint;
+
+pub type RleOp [
+    Repeat(u32, i64),
+    Literals(List<i64>),
+]
+
+pub type RleStats {
+    pub input_len: u32,
+    pub repeat_runs: u32,
+    pub literal_runs: u32,
+    pub literal_items: u32,
+}
+
+fn flush_literals(literals: share List<i64>, out: share List<u8>) {
+    let count := literals.len();
+    if count == 0u32 {
+        return;
+    }
+    let header := ((count as u64) << 1) | 1u64;
+    varint::write_uvarint(out.share(), header);
+    loop i in 0u32..count {
+        varint::write_svarint(out.share(), literals[i]);
+    }
+    literals.clear();
+}
+
+// Encodes `values` into `out` using hybrid RLE + ZigZag varints.
+// Even header `(count << 1)` denotes `count` repetitions of one svarint.
+// Odd header `(count << 1) | 1` denotes `count` literal svarints.
+pub fn encode_rle(values: borrow List<i64>, out: share List<u8>) -> RleStats {
+    let n := values.len();
+    var buf: List<u8> = [];
+    var literals: List<i64> = [];
+    var repeat_runs: u32 = 0u32;
+    var literal_runs: u32 = 0u32;
+    var literal_items: u32 = 0u32;
+    var i: u32 = 0u32;
+
+    loop {
+        if i >= n {
+            break;
+        }
+        let head := values[i];
+        var run_len: u32 = 1u32;
+        loop {
+            if i + run_len >= n {
+                break;
+            }
+            if values[i + run_len] != head {
+                break;
+            }
+            run_len += 1u32;
+        }
+        if run_len >= 2u32 {
+            if literals.len() > 0u32 {
+                literal_runs += 1u32;
+                literal_items += literals.len();
+                flush_literals(literals.share(), buf.share());
+            }
+            let header := (run_len as u64) << 1;
+            varint::write_uvarint(buf.share(), header);
+            varint::write_svarint(buf.share(), head);
+            repeat_runs += 1u32;
+            i += run_len;
+        } else {
+            literals.push(head);
+            i += 1u32;
+        }
+    }
+
+    if literals.len() > 0u32 {
+        literal_runs += 1u32;
+        literal_items += literals.len();
+        flush_literals(literals.share(), buf.share());
+    }
+
+    loop b in buf {
+        out.push(b);
+    }
+
+    RleStats {
+        input_len: n,
+        repeat_runs: repeat_runs,
+        literal_runs: literal_runs,
+        literal_items: literal_items,
+    }
+}
+
+// Decodes `expected_len` signed 64-bit values from `buf` starting at `start`.
+pub fn decode_rle(buf: borrow List<u8>, start: u32, expected_len: u32) -> (
+    List<i64>,
+    u32,
+) ! varint::CodecError {
+    var out: List<i64> = [];
+    var pos := start;
+    loop {
+        if out.len() >= expected_len {
+            break;
+        }
+        let (header, next_pos) := try varint::read_uvarint(buf, pos) else e { return Err(e); };
+        pos = next_pos;
+        let count_u64 := header >> 1;
+        if count_u64 == 0u64 || count_u64 > ((expected_len - out.len()) as u64) {
+            return Err(varint::make_err(3u32, pos, varint::ErrKind::CountMismatch));
+        }
+        let count := count_u64 as u32;
+        if (header & 1u64) == 0u64 {
+            let (val, after_val) := try varint::read_svarint(buf, pos) else e { return Err(e); };
+            pos = after_val;
+            loop _ in 0u32..count {
+                out.push(val);
+            }
+        } else {
+            loop _ in 0u32..count {
+                let (val, after_val) := try varint::read_svarint(buf, pos) else e {
+                    return Err(e);
+                };
+                pos = after_val;
+                out.push(val);
+            }
+        }
+    }
+    Ok((out, pos))
+}
+
+// Parses the encoded RLE block starting at `start` into inspectable `RleOp` tokens.
+pub fn inspect_ops(
+    buf: borrow List<u8>,
+    start: u32,
+    expected_len: u32,
+) -> List<RleOp> ! varint::CodecError {
+    var ops: List<RleOp> = [];
+    var seen: u32 = 0u32;
+    var pos := start;
+    loop {
+        if seen >= expected_len {
+            break;
+        }
+        let (header, next_pos) := try varint::read_uvarint(buf, pos) else e { return Err(e); };
+        pos = next_pos;
+        let count_u64 := header >> 1;
+        if count_u64 == 0u64 || count_u64 > ((expected_len - seen) as u64) {
+            return Err(varint::make_err(3u32, pos, varint::ErrKind::CountMismatch));
+        }
+        let count := count_u64 as u32;
+        if (header & 1u64) == 0u64 {
+            let (val, after_val) := try varint::read_svarint(buf, pos) else e { return Err(e); };
+            pos = after_val;
+            ops.push(RleOp::Repeat(count, val));
+        } else {
+            var lits: List<i64> = [];
+            loop _ in 0u32..count {
+                let (val, after_val) := try varint::read_svarint(buf, pos) else e {
+                    return Err(e);
+                };
+                pos = after_val;
+                lits.push(val);
+            }
+            ops.push(RleOp::Literals(lits));
+        }
+        seen += count;
+    }
+    Ok(ops)
+}
+
+test fn rle_constant_stream_collapses() {
+    var input: List<i64> = [];
+    loop _ in 0u32..60 {
+        input.push(0i64);
+    }
+    var encoded: List<u8> = [];
+    let stats := encode_rle(input.borrow(), encoded.share());
+    assert(stats.repeat_runs == 1u32);
+    assert(stats.literal_runs == 0u32);
+    assert(encoded.len() == 2u32);
+
+    let dec_pair := try decode_rle(encoded.borrow(), 0u32, 60u32) else {
+        let empty: List<i64> = [];
+        (empty, 0u32)
+    };
+    let (decoded, end_pos) := dec_pair;
+    assert(end_pos == 2u32);
+    assert(decoded.len() == 60u32);
+    assert(decoded[59u32] == 0i64);
+}
+
+test fn rle_mixed_runs_and_literals() {
+    var input: List<i64> = [5i64, 5i64, 5i64, 1i64, 2i64, -3i64, -4i64, -4i64, 9i64];
+    var encoded: List<u8> = [];
+    let stats := encode_rle(input.borrow(), encoded.share());
+    assert(stats.repeat_runs == 2u32);
+    assert(stats.literal_runs == 2u32);
+    assert(stats.literal_items == 4u32);
+
+    let dec_pair := try decode_rle(encoded.borrow(), 0u32, input.len()) else {
+        let empty: List<i64> = [];
+        (empty, 0u32)
+    };
+    let (decoded, end_pos) := dec_pair;
+    assert(end_pos == encoded.len());
+    assert(decoded.len() == input.len());
+    loop i in 0u32..input.len() {
+        assert(decoded[i] == input[i]);
+    }
+}
+
+test fn rle_inspect_ops_and_error_cases() {
+    var input: List<i64> = [7i64, 7i64, 7i64, 10i64, 11i64];
+    var encoded: List<u8> = [];
+    encode_rle(input.borrow(), encoded.share());
+
+    let ops_res := inspect_ops(encoded.borrow(), 0u32, 5u32);
+    assert(ops_res.is_ok());
+    let ops := try ops_res else {
+        let empty: List<RleOp> = [];
+        empty
+    };
+    assert(ops.len() == 2u32);
+    let first_ok := match ops[0u32] {
+        RleOp::Repeat(c, v) => c == 3u32 && v == 7i64,
+        RleOp::Literals(_) => false,
+    };
+    assert(first_ok);
+
+    // Asking for fewer elements than the encoded run triggers CountMismatch.
+    let bad := decode_rle(encoded.borrow(), 0u32, 2u32);
+    assert(bad.is_err());
+}

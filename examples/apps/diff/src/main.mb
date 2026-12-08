@@ -1,0 +1,110 @@
+use alloc::List;
+use lcs;
+use lines;
+use model;
+use myers;
+use unified;
+
+extern fn write_str(text: string);
+
+fn docs_match(a: borrow List<string>, b: borrow List<string>) -> bool {
+    if a.len() != b.len() { return false; }
+    var i := 0u32;
+    loop {
+        if i >= a.len() { break; }
+        if !lines::str_eq(a[i].borrow(), b[i].borrow()) { return false; }
+        i += 1u32;
+    }
+    true
+}
+
+fn main() -> i32 ! Error {
+    let old_text := "host = localhost\nport = 8080\nworkers = 2\nlog_level = info\ntimeout = 30s\nmetrics = off\n";
+    let new_text := "host = 0.0.0.0\nport = 8080\nworkers = 4\ntls = true\nlog_level = info\ntimeout = 30s\nmetrics = prometheus\n";
+
+    let old_lines := lines::split_lines(old_text.borrow());
+    let new_lines := lines::split_lines(new_text.borrow());
+
+    let myers_ops := myers::myers_diff(old_lines.borrow(), new_lines.borrow());
+    let lcs_ops := lcs::lcs_diff(old_lines.borrow(), new_lines.borrow());
+    let stats := model::compute_stats(myers_ops.borrow());
+    let lcs_stats := model::compute_stats(lcs_ops.borrow());
+
+    let old_name := "a/service.cfg";
+    let new_name := "b/service.cfg";
+    let hunks := try unified::build_hunks(myers_ops.borrow(), 1u32) else err {
+        return Err(Error { code: err.code });
+    };
+    let rendered := unified::format_unified(
+        old_name.borrow(),
+        new_name.borrow(),
+        old_lines.borrow(),
+        new_lines.borrow(),
+        hunks.borrow(),
+    );
+    write_str(rendered);
+
+    let patched := try unified::apply_patch(
+        old_lines.borrow(),
+        new_lines.borrow(),
+        myers_ops.borrow(),
+    ) else err {
+        return Err(Error { code: err.code });
+    };
+    let roundtrip_ok := docs_match(patched.borrow(), new_lines.borrow());
+    let first_idx := try model::first_change_index(myers_ops.borrow(), 100u32) else err {
+        return Err(Error { code: err.code });
+    };
+    let first_change := match first_idx { Some(v) => v, None => 0u32 };
+    let dist_myers := model::edit_distance(stats.borrow());
+    let dist_lcs := model::edit_distance(lcs_stats.borrow());
+    let kept := stats.kept;
+    let ins := stats.inserted;
+    let del := stats.deleted;
+
+    let summary := "summary: lcs={kept} inserted={ins} deleted={del} myers_dist={dist_myers} lcs_dist={dist_lcs} first_op={first_change} patch_ok={roundtrip_ok}\n";
+    write_str(summary);
+    Ok(0)
+}
+
+test fn myers_and_lcs_agree_and_patch_roundtrips() {
+    let a_txt := "one\ntwo\nthree\nfour\nfive\n";
+    let b_txt := "one\ntwo_v2\nthree\nfive\nsix\n";
+    let a := lines::split_lines(a_txt.borrow());
+    let b := lines::split_lines(b_txt.borrow());
+
+    let m_ops := myers::myers_diff(a.borrow(), b.borrow());
+    let l_ops := lcs::lcs_diff(a.borrow(), b.borrow());
+    let m_stats := model::compute_stats(m_ops.borrow());
+    let l_stats := model::compute_stats(l_ops.borrow());
+
+    assert(model::edit_distance(m_stats.borrow()) == model::edit_distance(l_stats.borrow()));
+    assert(m_stats.kept == lcs::lcs_length(a.borrow(), b.borrow()));
+
+    let patched_m := try unified::apply_patch(a.borrow(), b.borrow(), m_ops.borrow()) else { [] };
+    let patched_l := try unified::apply_patch(a.borrow(), b.borrow(), l_ops.borrow()) else { [] };
+    assert(docs_match(patched_m.borrow(), b.borrow()));
+    assert(docs_match(patched_l.borrow(), b.borrow()));
+}
+
+test fn unified_format_renders_expected_headers() {
+    let a_txt := "a\nb\nc\n";
+    let b_txt := "a\nx\nc\n";
+    let a := lines::split_lines(a_txt.borrow());
+    let b := lines::split_lines(b_txt.borrow());
+    let ops := myers::myers_diff(a.borrow(), b.borrow());
+    let hunks := try unified::build_hunks(ops.borrow(), 1u32) else { [] };
+    let old_n := "a.txt";
+    let new_n := "b.txt";
+    let text := unified::format_unified(
+        old_n.borrow(),
+        new_n.borrow(),
+        a.borrow(),
+        b.borrow(),
+        hunks.borrow(),
+    );
+    let h_pos := text.find("@@ -1,3 +1,3 @@");
+    let c_pos := text.find("-b\n+x\n");
+    assert(h_pos.is_some());
+    assert(c_pos.is_some());
+}

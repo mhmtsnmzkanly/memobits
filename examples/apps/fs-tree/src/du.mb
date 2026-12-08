@@ -1,0 +1,241 @@
+use alloc::List;
+use glob;
+use tree;
+use types;
+use self::types::{FsError, Node, NodeKind};
+
+const UNIT_DIVISORS: array<u64, 4> = [1u64, 1024u64, 1048576u64, 1073741824u64];
+
+pub type DuOptions {
+    pub apparent: bool,
+    pub block_size: u64,
+    pub max_depth: u32?,
+    pub summarize: bool,
+}
+
+pub type DuEntry {
+    pub path: string,
+    pub bytes: u64,
+    pub files: u32,
+    pub dirs: u32,
+}
+
+type DuTotals {
+    bytes: u64,
+    files: u32,
+    dirs: u32,
+}
+
+pub fn default_options() -> DuOptions {
+    DuOptions {
+        apparent: false,
+        block_size: 4096u64,
+        max_depth: None,
+        summarize: false,
+    }
+}
+
+pub fn entry_usage(kind: borrow NodeKind, size: u64, apparent: bool, block_size: u64) -> u64 {
+    let tag := types::kind_tag(kind);
+    if tag == 1u32 {
+        return 0u64;
+    }
+    if apparent || block_size == 0u64 {
+        return size;
+    }
+    if tag == 2u32 || size == 0u64 {
+        return 0u64;
+    }
+    ((size + block_size - 1u64) / block_size) * block_size
+}
+
+fn within_depth(max_depth: borrow u32?, depth: u32) -> bool {
+    match max_depth {
+        Some(limit) => depth <= limit.copy(),
+        None => true,
+    }
+}
+
+fn walk_du(
+    nodes: borrow List<Node>,
+    node_id: u32,
+    depth: u32,
+    opts: borrow DuOptions,
+    out: share List<DuEntry>,
+) -> DuTotals {
+    if !types::is_dir(nodes[node_id].kind.borrow()) {
+        let used := entry_usage(
+            nodes[node_id].kind.borrow(),
+            nodes[node_id].size,
+            opts.apparent,
+            opts.block_size,
+        );
+        if depth == 0u32 {
+            out
+                .push(
+                DuEntry {
+                    path: tree::full_path(nodes, node_id),
+                    bytes: used,
+                    files: 1u32,
+                    dirs: 0u32,
+                },
+            );
+        }
+        return DuTotals {
+            bytes: used,
+            files: 1u32,
+            dirs: 0u32,
+        };
+    }
+
+    var total_bytes := 0u64;
+    var total_files := 0u32;
+    var total_dirs := 1u32;
+
+    let count := nodes[node_id].children.len();
+    loop i in 0u32..count {
+        let child_id := nodes[node_id].children[i];
+        if !nodes[child_id].active {
+            continue;
+        }
+        let sub := walk_du(nodes, child_id, depth + 1u32, opts, out);
+        total_bytes += sub.bytes;
+        total_files += sub.files;
+        total_dirs += sub.dirs;
+    }
+
+    let emit := if opts.summarize {
+        depth == 0u32
+    } else {
+        within_depth(opts.max_depth.borrow(), depth)
+    };
+    if emit {
+        out
+            .push(
+            DuEntry {
+                path: tree::full_path(nodes, node_id),
+                bytes: total_bytes,
+                files: total_files,
+                dirs: total_dirs,
+            },
+        );
+    }
+
+    DuTotals {
+        bytes: total_bytes,
+        files: total_files,
+        dirs: total_dirs,
+    }
+}
+
+pub fn disk_usage(
+    nodes: borrow List<Node>,
+    start_path: borrow string,
+    opts: borrow DuOptions,
+) -> List<DuEntry> ! FsError {
+    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    var out: List<DuEntry> = [];
+    let _ := walk_du(nodes, start_id, 0u32, opts, out.share());
+    Ok(out)
+}
+
+fn unit_suffix(idx: u32) -> string {
+    if idx == 0u32 {
+        "B"
+    } else if idx == 1u32 {
+        "K"
+    } else if idx == 2u32 {
+        "M"
+    } else {
+        "G"
+    }
+}
+
+// Formats a byte count in human-readable units (B, K, M, G) using binary 1024-byte steps.
+pub fn format_human(bytes: u64) -> string {
+    var idx := 0u32;
+    loop i in 1u32..4u32 {
+        if bytes >= UNIT_DIVISORS[i] {
+            idx = i;
+        }
+    }
+    let div := UNIT_DIVISORS[idx];
+    let suffix := unit_suffix(idx);
+    if idx == 0u32 {
+        return "{bytes}{suffix}";
+    }
+    let whole := bytes / div;
+    if whole < 10u64 {
+        let rem := bytes % div;
+        let tenth := (rem * 10u64) / div;
+        return "{whole}.{tenth}{suffix}";
+    }
+    "{whole}{suffix}"
+}
+
+test fn test_du_block_rounding() {
+    let kind := NodeKind::File;
+    let used := entry_usage(kind.borrow(), 1u64, false, 4096u64);
+    assert(used == 4096u64);
+}
+
+test fn test_du_zero_file_takes_zero_blocks() {
+    let kind := NodeKind::File;
+    let used := entry_usage(kind.borrow(), 0u64, false, 4096u64);
+    assert(used == 0u64);
+}
+
+test fn test_du_summarize_and_apparent() {
+    var fs := tree::new_fs();
+    let d1 := "/var/log";
+    let d2 := "/etc";
+    let f1 := "/var/log/syslog";
+    let f2 := "/etc/hosts";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d1.borrow()) else { 0u32 };
+    let _ := try tree::mkdir_p(fs.nodes.share(), d2.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f1.borrow(), 500u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f2.borrow(), 100u64) else { 0u32 };
+
+    let root := "/";
+    let opts := DuOptions {
+        apparent: true,
+        block_size: 4096u64,
+        max_depth: None,
+        summarize: true,
+    };
+    let entries := try disk_usage(fs.nodes.borrow(), root.borrow(), opts.borrow()) else { [] };
+    assert(entries.len() == 1u32 && entries[0].bytes == 600u64);
+}
+
+test fn test_du_max_depth_limits_output_but_keeps_totals() {
+    var fs := tree::new_fs();
+    let d := "/var/log/nginx";
+    let f := "/var/log/nginx/access.log";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f.borrow(), 5000u64) else { 0u32 };
+
+    let root := "/";
+    let opts := DuOptions {
+        apparent: false,
+        block_size: 4096u64,
+        max_depth: Some(1u32),
+        summarize: false,
+    };
+    let entries := try disk_usage(fs.nodes.borrow(), root.borrow(), opts.borrow()) else { [] };
+    // Post-order at depth <= 1: "/var" then "/". Both account for 8192 bytes (2 * 4K).
+    assert(entries.len() == 2u32 && entries[0].bytes == 8192u64 && entries[1].bytes == 8192u64);
+}
+
+test fn test_format_human_units() {
+    let s1 := format_human(512u64);
+    let s2 := format_human(1536u64);
+    let s3 := format_human(12u64 * 1024u64 * 1024u64);
+    let e1 := "512B";
+    let e2 := "1.5K";
+    let e3 := "12M";
+    assert(
+        glob::str_eq(s1.borrow(), e1.borrow())
+            && glob::str_eq(s2.borrow(), e2.borrow())
+            && glob::str_eq(s3.borrow(), e3.borrow()),
+    );
+}

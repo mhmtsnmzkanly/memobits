@@ -1,0 +1,536 @@
+use alloc::List;
+
+pub const BASE: u32 = 1_000_000_000_u32;
+
+pub type Sign [Zero, Positive, Negative]
+
+pub type Ord [Less, Equal, Greater]
+
+pub type CalcError: Error {
+    pub pos: u32,
+}
+
+pub type BigInt {
+    pub sign: Sign,
+    pub limbs: List<u32>,
+}
+
+pub type DivResult {
+    pub quot: BigInt,
+    pub rem: BigInt,
+}
+
+pub fn sign_tag(s: borrow Sign) -> i32 {
+    match s {
+        Sign::Zero => 0,
+        Sign::Positive => 1,
+        Sign::Negative => -1,
+    }
+}
+
+fn tag_to_sign(tag: i32) -> Sign {
+    if tag > 0 { Sign::Positive } else if tag < 0 { Sign::Negative } else { Sign::Zero }
+}
+
+fn trim_limbs(limbs: share List<u32>) {
+    loop {
+        let n := limbs.len();
+        if n == 0u32 || limbs[n - 1u32] != 0u32 {
+            break;
+        }
+        let _ := limbs.pop();
+    }
+}
+
+pub fn clone_limbs(src: borrow List<u32>) -> List<u32> {
+    var out: List<u32> = [];
+    loop item in src {
+        out.push(item);
+    }
+    out
+}
+
+pub fn make_bigint(sign: Sign, limbs: List<u32>) -> BigInt {
+    var clean := limbs;
+    trim_limbs(clean.share());
+    if clean.len() == 0u32 {
+        BigInt { sign: Sign::Zero, limbs: clean }
+    } else {
+        let s := match sign { Sign::Negative => Sign::Negative, _ => Sign::Positive };
+        BigInt { sign: s, limbs: clean }
+    }
+}
+
+pub fn clone_parts(sign: borrow Sign, limbs: borrow List<u32>) -> BigInt {
+    make_bigint(tag_to_sign(sign_tag(sign)), clone_limbs(limbs))
+}
+
+pub fn zero() -> BigInt {
+    let empty: List<u32> = [];
+    BigInt { sign: Sign::Zero, limbs: empty }
+}
+
+pub fn one() -> BigInt {
+    let limbs: List<u32> = [1u32];
+    BigInt { sign: Sign::Positive, limbs: limbs }
+}
+
+pub fn from_u64(value: u64) -> BigInt {
+    if value == 0u64 {
+        return zero();
+    }
+    var limbs: List<u32> = [];
+    var rem := value;
+    let base64 := BASE as u64;
+    loop {
+        if rem == 0u64 {
+            break;
+        }
+        limbs.push((rem % base64) as u32);
+        rem = rem / base64;
+    }
+    BigInt { sign: Sign::Positive, limbs: limbs }
+}
+
+pub fn from_i64(value: i64) -> BigInt {
+    if value == 0i64 {
+        return zero();
+    }
+    if value < 0i64 {
+        let mag := if value == -9_223_372_036_854_775_808_i64 {
+            9_223_372_036_854_775_808_u64
+        } else {
+            (0i64 - value) as u64
+        };
+        var res := from_u64(mag);
+        res.sign = Sign::Negative;
+        res
+    } else {
+        from_u64(value as u64)
+    }
+}
+
+fn cmp_mag(a: borrow List<u32>, b: borrow List<u32>) -> i32 {
+    let na := a.len();
+    let nb := b.len();
+    if na < nb {
+        return -1;
+    }
+    if na > nb {
+        return 1;
+    }
+    var i := na;
+    loop {
+        if i == 0u32 {
+            break;
+        }
+        i -= 1u32;
+        if a[i] < b[i] {
+            return -1;
+        }
+        if a[i] > b[i] {
+            return 1;
+        }
+    }
+    0
+}
+
+fn add_mag(a: borrow List<u32>, b: borrow List<u32>) -> List<u32> {
+    let na := a.len();
+    let nb := b.len();
+    let max_len := if na > nb { na } else { nb };
+    var out: List<u32> = [];
+    var carry: u64 = 0u64;
+    let base64 := BASE as u64;
+    loop i in 0u32..max_len {
+        let av := if i < na { a[i] as u64 } else { 0u64 };
+        let bv := if i < nb { b[i] as u64 } else { 0u64 };
+        let sum := av + bv + carry;
+        out.push((sum % base64) as u32);
+        carry = sum / base64;
+    }
+    if carry > 0u64 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+fn sub_mag(a: borrow List<u32>, b: borrow List<u32>) -> List<u32> {
+    let na := a.len();
+    let nb := b.len();
+    var out: List<u32> = [];
+    var borrow_val: i64 = 0i64;
+    let base64 := BASE as i64;
+    loop i in 0u32..na {
+        let av := a[i] as i64;
+        let bv := if i < nb { b[i] as i64 } else { 0i64 };
+        var diff := av - bv - borrow_val;
+        if diff < 0i64 {
+            diff += base64;
+            borrow_val = 1i64;
+        } else {
+            borrow_val = 0i64;
+        }
+        out.push(diff as u32);
+    }
+    trim_limbs(out.share());
+    out
+}
+
+fn mul_u32_mag(a: borrow List<u32>, k: u32) -> List<u32> {
+    if k == 0u32 || a.len() == 0u32 {
+        let empty: List<u32> = [];
+        return empty;
+    }
+    var out: List<u32> = [];
+    var carry: u64 = 0u64;
+    let k64 := k as u64;
+    let base64 := BASE as u64;
+    loop limb in a {
+        let prod := (limb as u64) * k64 + carry;
+        out.push((prod % base64) as u32);
+        carry = prod / base64;
+    }
+    if carry > 0u64 {
+        out.push(carry as u32);
+    }
+    out
+}
+
+fn mul_mag(a: borrow List<u32>, b: borrow List<u32>) -> List<u32> {
+    let na := a.len();
+    let nb := b.len();
+    if na == 0u32 || nb == 0u32 {
+        let empty: List<u32> = [];
+        return empty;
+    }
+    var out: List<u32> = [];
+    loop _ in 0u32..(na + nb) {
+        out.push(0u32);
+    }
+    let base64 := BASE as u64;
+    loop i in 0u32..na {
+        let av := a[i] as u64;
+        var carry: u64 = 0u64;
+        loop j in 0u32..nb {
+            let idx := i + j;
+            let prod := av * (b[j] as u64) + (out[idx] as u64) + carry;
+            out[idx] = (prod % base64) as u32;
+            carry = prod / base64;
+        }
+        var k := i + nb;
+        loop {
+            if carry == 0u64 {
+                break;
+            }
+            let sum := (out[k] as u64) + carry;
+            out[k] = (sum % base64) as u32;
+            carry = sum / base64;
+            k += 1u32;
+        }
+    }
+    trim_limbs(out.share());
+    out
+}
+
+pub extend BigInt {
+    pub fn is_zero(borrow self) -> bool {
+        sign_tag(self.sign.borrow()) == 0
+    }
+
+    pub fn negate(borrow self) -> BigInt {
+        BigInt {
+            sign: tag_to_sign(0 - sign_tag(self.sign.borrow())),
+            limbs: clone_limbs(self.limbs.borrow()),
+        }
+    }
+
+    pub fn abs_val(borrow self) -> BigInt {
+        let s := if sign_tag(self.sign.borrow()) == 0 { Sign::Zero } else { Sign::Positive };
+        BigInt { sign: s, limbs: clone_limbs(self.limbs.borrow()) }
+    }
+}
+
+pub fn cmp(a: borrow BigInt, b: borrow BigInt) -> Ord {
+    let sa := sign_tag(a.sign.borrow());
+    let sb := sign_tag(b.sign.borrow());
+    if sa < sb {
+        return Ord::Less;
+    }
+    if sa > sb {
+        return Ord::Greater;
+    }
+    if sa == 0 {
+        return Ord::Equal;
+    }
+    let mag := cmp_mag(a.limbs.borrow(), b.limbs.borrow()) * sa;
+    if mag < 0 { Ord::Less } else if mag > 0 { Ord::Greater } else { Ord::Equal }
+}
+
+fn add_parts(sa: i32, la: borrow List<u32>, sb: i32, lb: borrow List<u32>) -> BigInt {
+    if sa == 0 {
+        return make_bigint(tag_to_sign(sb), clone_limbs(lb));
+    }
+    if sb == 0 {
+        return make_bigint(tag_to_sign(sa), clone_limbs(la));
+    }
+    if sa == sb {
+        return make_bigint(tag_to_sign(sa), add_mag(la, lb));
+    }
+    let c := cmp_mag(la, lb);
+    if c == 0 {
+        zero()
+    } else if c > 0 {
+        make_bigint(tag_to_sign(sa), sub_mag(la, lb))
+    } else {
+        make_bigint(tag_to_sign(sb), sub_mag(lb, la))
+    }
+}
+
+pub fn add(a: borrow BigInt, b: borrow BigInt) -> BigInt {
+    add_parts(
+        sign_tag(a.sign.borrow()),
+        a.limbs.borrow(),
+        sign_tag(b.sign.borrow()),
+        b.limbs.borrow(),
+    )
+}
+
+pub fn sub(a: borrow BigInt, b: borrow BigInt) -> BigInt {
+    add_parts(
+        sign_tag(a.sign.borrow()),
+        a.limbs.borrow(),
+        0 - sign_tag(b.sign.borrow()),
+        b.limbs.borrow(),
+    )
+}
+
+pub fn mul(a: borrow BigInt, b: borrow BigInt) -> BigInt {
+    let sa := sign_tag(a.sign.borrow());
+    let sb := sign_tag(b.sign.borrow());
+    if sa == 0 || sb == 0 {
+        return zero();
+    }
+    make_bigint(tag_to_sign(sa * sb), mul_mag(a.limbs.borrow(), b.limbs.borrow()))
+}
+
+pub fn mul_u32(a: borrow BigInt, k: u32) -> BigInt {
+    let sa := sign_tag(a.sign.borrow());
+    if k == 0u32 || sa == 0 {
+        return zero();
+    }
+    make_bigint(tag_to_sign(sa), mul_u32_mag(a.limbs.borrow(), k))
+}
+
+pub fn div_rem(a: borrow BigInt, b: borrow BigInt) -> DivResult ! CalcError {
+    let sa := sign_tag(a.sign.borrow());
+    let sb := sign_tag(b.sign.borrow());
+    if sb == 0 {
+        return Err(CalcError { code: 10u32, pos: 0u32 });
+    }
+    if sa == 0 {
+        return Ok(DivResult { quot: zero(), rem: zero() });
+    }
+    if cmp_mag(a.limbs.borrow(), b.limbs.borrow()) < 0 {
+        return Ok(DivResult { quot: zero(), rem: clone_parts(a.sign.borrow(), a.limbs.borrow()) });
+    }
+    var q_limbs: List<u32> = [];
+    var rem_limbs: List<u32> = [];
+    var i := a.limbs.len();
+    loop {
+        if i == 0u32 {
+            break;
+        }
+        i -= 1u32;
+        let digit := a.limbs[i];
+        if !(rem_limbs.len() == 0u32 && digit == 0u32) {
+            rem_limbs.insert(0u32, digit);
+        }
+        if cmp_mag(rem_limbs.borrow(), b.limbs.borrow()) < 0 {
+            if q_limbs.len() > 0u32 {
+                q_limbs.insert(0u32, 0u32);
+            }
+        } else {
+            var lo: u32 = 1u32;
+            var hi: u32 = BASE - 1u32;
+            loop {
+                if lo >= hi {
+                    break;
+                }
+                let mid := lo + (hi - lo + 1u32) / 2u32;
+                let prod := mul_u32_mag(b.limbs.borrow(), mid);
+                if cmp_mag(prod.borrow(), rem_limbs.borrow()) > 0 {
+                    hi = mid - 1u32;
+                } else {
+                    lo = mid;
+                }
+            }
+            let prod := mul_u32_mag(b.limbs.borrow(), lo);
+            rem_limbs = sub_mag(rem_limbs.borrow(), prod.borrow());
+            q_limbs.insert(0u32, lo);
+        }
+    }
+    let quot := make_bigint(tag_to_sign(sa * sb), q_limbs);
+    let rem := make_bigint(tag_to_sign(sa), rem_limbs);
+    Ok(DivResult { quot: quot, rem: rem })
+}
+
+fn byte_or_zero(s: borrow string, i: u32) -> u8 {
+    match s.byte_at(i) { Some(b) => b, None => 0u8 }
+}
+
+pub fn parse(text: borrow string) -> BigInt ! CalcError {
+    let n := text.len();
+    if n == 0u32 {
+        return Err(CalcError { code: 1u32, pos: 0u32 });
+    }
+    var idx: u32 = 0u32;
+    var sign := Sign::Positive;
+    let first_byte := byte_or_zero(text, 0u32);
+    if first_byte == 45u8 {
+        sign = Sign::Negative;
+        idx = 1u32;
+    } else if first_byte == 43u8 {
+        idx = 1u32;
+    }
+    if idx >= n {
+        return Err(CalcError { code: 2u32, pos: idx });
+    }
+    loop j in idx..n {
+        let b := byte_or_zero(text, j);
+        if b < 48u8 || b > 57u8 {
+            return Err(CalcError { code: 3u32, pos: j });
+        }
+    }
+    var first := idx;
+    loop {
+        if first >= n || byte_or_zero(text, first) != 48u8 {
+            break;
+        }
+        first += 1u32;
+    }
+    if first == n {
+        return Ok(zero());
+    }
+    var limbs: List<u32> = [];
+    var end := n;
+    loop {
+        if end <= first {
+            break;
+        }
+        let chunk_start := if end - first >= 9u32 { end - 9u32 } else { first };
+        var val: u32 = 0u32;
+        loop k in chunk_start..end {
+            val = val * 10u32 + (byte_or_zero(text, k) - 48u8) as u32;
+        }
+        limbs.push(val);
+        end = chunk_start;
+    }
+    Ok(make_bigint(sign, limbs))
+}
+
+pub fn to_string(a: borrow BigInt) -> string {
+    let sa := sign_tag(a.sign.borrow());
+    if sa == 0 || a.limbs.len() == 0u32 {
+        return "0";
+    }
+    var out := if sa < 0 { "-" } else { "" };
+    let n := a.limbs.len();
+    let top := a.limbs[n - 1u32];
+    let top_str := "{top}";
+    out.push_str(top_str.borrow());
+    var i := n - 1u32;
+    loop {
+        if i == 0u32 {
+            break;
+        }
+        i -= 1u32;
+        let limb := a.limbs[i];
+        let part := "{limb:09}";
+        out.push_str(part.borrow());
+    }
+    out
+}
+
+fn parse_unwrap(text: string) -> BigInt {
+    let val := try parse(text.borrow()) else { zero() };
+    val
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    var same := true;
+    loop i in 0u32..a.len() {
+        if byte_or_zero(a, i) != byte_or_zero(b, i) {
+            same = false;
+        }
+    }
+    same
+}
+
+test fn parse_and_format_round_trip() {
+    let a := parse_unwrap("-00012345678901234567890");
+    let s := to_string(a.borrow());
+    let expected := "-12345678901234567890";
+    assert(str_eq(s.borrow(), expected.borrow()));
+}
+
+test fn add_sub_mul_signed() {
+    let a := parse_unwrap("99999999999999999999");
+    let b := parse_unwrap("-12345678901234567890");
+    let sum := add(a.borrow(), b.borrow());
+    let diff := sub(a.borrow(), b.borrow());
+    let prod := mul(a.borrow(), b.borrow());
+    let s1 := to_string(sum.borrow());
+    let s2 := to_string(diff.borrow());
+    let s3 := to_string(prod.borrow());
+    let e1 := "87654321098765432109";
+    let e2 := "112345678901234567889";
+    let e3 := "-1234567890123456788987654321098765432110";
+    assert(str_eq(s1.borrow(), e1.borrow()));
+    assert(str_eq(s2.borrow(), e2.borrow()));
+    assert(str_eq(s3.borrow(), e3.borrow()));
+}
+
+test fn div_rem_large() {
+    let a := parse_unwrap("1000000000000000000000000000003");
+    let b := parse_unwrap("-1000000000000000000000");
+    let res := div_rem(a.borrow(), b.borrow());
+    assert(res.is_ok());
+    let d := try res else { DivResult { quot: zero(), rem: zero() } };
+    let qs := to_string(d.quot.borrow());
+    let rs := to_string(d.rem.borrow());
+    let eq_q := "-1000000000";
+    let eq_r := "3";
+    assert(str_eq(qs.borrow(), eq_q.borrow()));
+    assert(str_eq(rs.borrow(), eq_r.borrow()));
+}
+
+test fn div_by_zero_errors() {
+    let a := from_i64(42i64);
+    let z := zero();
+    let res := div_rem(a.borrow(), z.borrow());
+    assert(res.is_err());
+}
+
+test fn cmp_ordering() {
+    let neg := from_i64(-9_223_372_036_854_775_808_i64);
+    let z := zero();
+    let small := from_i64(42i64);
+    let big := parse_unwrap("1000000000000");
+
+    let c1 := match cmp(neg.borrow(), z.borrow()) { Ord::Less => true, _ => false };
+    let c2 := match cmp(z.borrow(), small.borrow()) { Ord::Less => true, _ => false };
+    let c3 := match cmp(big.borrow(), small.borrow()) { Ord::Greater => true, _ => false };
+    let c4 := match cmp(neg.borrow(), neg.borrow()) { Ord::Equal => true, _ => false };
+    assert(c1);
+    assert(c2);
+    assert(c3);
+    assert(c4);
+
+    let ns := to_string(neg.borrow());
+    let expected_min := "-9223372036854775808";
+    assert(str_eq(ns.borrow(), expected_min.borrow()));
+}

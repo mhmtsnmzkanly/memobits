@@ -1,0 +1,139 @@
+use alloc::{Box, List};
+
+// Syntax and schema validation error categories for INI documents.
+pub type IniErrorKind [
+    UnterminatedSection,
+    EmptySectionName,
+    UnexpectedTrailing,
+    MissingEquals,
+    EmptyKey,
+    DuplicateSection,
+    DuplicateKey,
+    UnterminatedQuote,
+    InvalidEscape,
+    InvalidInteger,
+    InvalidBoolean,
+    OutOfRange,
+    MissingRequiredKey,
+    UnknownSection,
+    UnknownKey,
+]
+
+pub type IniError: Error {
+    pub kind: IniErrorKind,
+    pub line: u32,
+    pub column: u32,
+}
+
+pub fn kind_code(kind: borrow IniErrorKind) -> u32 {
+    match kind {
+        IniErrorKind::UnterminatedSection => 1u32,
+        IniErrorKind::EmptySectionName => 2u32,
+        IniErrorKind::UnexpectedTrailing => 3u32,
+        IniErrorKind::MissingEquals => 4u32,
+        IniErrorKind::EmptyKey => 5u32,
+        IniErrorKind::DuplicateSection => 6u32,
+        IniErrorKind::DuplicateKey => 7u32,
+        IniErrorKind::UnterminatedQuote => 8u32,
+        IniErrorKind::InvalidEscape => 9u32,
+        IniErrorKind::InvalidInteger => 10u32,
+        IniErrorKind::InvalidBoolean => 11u32,
+        IniErrorKind::OutOfRange => 12u32,
+        IniErrorKind::MissingRequiredKey => 13u32,
+        IniErrorKind::UnknownSection => 14u32,
+        IniErrorKind::UnknownKey => 15u32,
+    }
+}
+
+pub fn fail(kind: IniErrorKind, line: u32, column: u32) -> IniError {
+    IniError { code: kind_code(kind.borrow()), kind: kind, line: line, column: column }
+}
+
+pub fn kind_name(kind: borrow IniErrorKind) -> string {
+    match kind {
+        IniErrorKind::UnterminatedSection => "UnterminatedSection",
+        IniErrorKind::EmptySectionName => "EmptySectionName",
+        IniErrorKind::UnexpectedTrailing => "UnexpectedTrailing",
+        IniErrorKind::MissingEquals => "MissingEquals",
+        IniErrorKind::EmptyKey => "EmptyKey",
+        IniErrorKind::DuplicateSection => "DuplicateSection",
+        IniErrorKind::DuplicateKey => "DuplicateKey",
+        IniErrorKind::UnterminatedQuote => "UnterminatedQuote",
+        IniErrorKind::InvalidEscape => "InvalidEscape",
+        IniErrorKind::InvalidInteger => "InvalidInteger",
+        IniErrorKind::InvalidBoolean => "InvalidBoolean",
+        IniErrorKind::OutOfRange => "OutOfRange",
+        IniErrorKind::MissingRequiredKey => "MissingRequiredKey",
+        IniErrorKind::UnknownSection => "UnknownSection",
+        IniErrorKind::UnknownKey => "UnknownKey",
+    }
+}
+
+pub fn kind_message(kind: borrow IniErrorKind) -> string {
+    match kind {
+        IniErrorKind::UnterminatedSection => "missing closing ']'",
+        IniErrorKind::EmptySectionName => "section name cannot be empty",
+        IniErrorKind::UnexpectedTrailing => "unexpected trailing text after ']'",
+        IniErrorKind::MissingEquals => "expected '=' in key-value entry",
+        IniErrorKind::EmptyKey => "key name cannot be empty",
+        IniErrorKind::DuplicateSection => "duplicate section header",
+        IniErrorKind::DuplicateKey => "duplicate key in section",
+        IniErrorKind::UnterminatedQuote => "unterminated quoted string",
+        IniErrorKind::InvalidEscape => "unsupported escape sequence",
+        IniErrorKind::InvalidInteger => "expected signed integer value",
+        IniErrorKind::InvalidBoolean => "expected boolean (true/false/yes/no/on/off/1/0)",
+        IniErrorKind::OutOfRange => "numeric value out of allowed range",
+        IniErrorKind::MissingRequiredKey => "missing required key",
+        IniErrorKind::UnknownSection => "unknown section in strict mode",
+        IniErrorKind::UnknownKey => "unknown key in strict mode",
+    }
+}
+
+pub fn format_error(err: borrow IniError) -> string {
+    let label := kind_name(err.kind.borrow());
+    let msg := kind_message(err.kind.borrow());
+    let ln := err.line;
+    let col := err.column;
+    "line {ln}:{col} [{label}] {msg}"
+}
+
+pub type IniEntry {
+    pub key: string,
+    pub value: string,
+    pub line: u32,
+}
+
+pub type IniSection {
+    pub name: string,
+    pub line: u32,
+    pub entries: List<IniEntry>,
+}
+
+pub type IniDoc {
+    pub sections: List<IniSection>,
+}
+
+// Linked configuration layers (e.g. environment overrides -> base defaults).
+pub type ConfigLayer {
+    pub name: string,
+    pub doc: IniDoc,
+    pub parent: Box<ConfigLayer>?,
+}
+
+pub type FieldKind [Text, Integer, Boolean, Port]
+
+pub type FieldRule {
+    pub section: string,
+    pub key: string,
+    pub kind: FieldKind,
+    pub required: bool,
+    pub min_val: i64,
+    pub max_val: i64,
+}
+
+test fn error_codes_match_variants() {
+    let err := fail(IniErrorKind::OutOfRange, 7u32, 3u32);
+    assert(err.code == 12u32);
+    assert(err.line == 7u32);
+    assert(err.column == 3u32);
+}

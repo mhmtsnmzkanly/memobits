@@ -1,0 +1,162 @@
+use alloc::List;
+
+// Lexicographic UTF-8 comparison: -1 if a < b, 0 if a == b, 1 if a > b.
+pub fn str_cmp(a: borrow string, b: borrow string) -> i32 {
+    let na := a.len();
+    let nb := b.len();
+    let min_len := if na < nb { na } else { nb };
+    loop i in 0u32..min_len {
+        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
+        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        if ba < bb { return -1; }
+        if ba > bb { return 1; }
+    }
+    if na < nb { -1 } else if na > nb { 1 } else { 0 }
+}
+
+pub fn str_eq(a: borrow string, b: borrow string) -> bool {
+    str_cmp(a, b) == 0
+}
+
+pub fn str_eq_lit(a: borrow string, b: string) -> bool {
+    str_cmp(a, b.borrow()) == 0
+}
+
+// Returns true when `text` contains at least one ASCII uppercase letter.
+pub fn has_uppercase(text: borrow string) -> bool {
+    loop ch in text {
+        let code := ch as u32;
+        if code >= 65u32 && code <= 90u32 { return true; }
+    }
+    false
+}
+
+fn ascii_lower(cp: u32) -> u32 {
+    if cp >= 65u32 && cp <= 90u32 { cp + 32u32 } else { cp }
+}
+
+// ASCII case-insensitive substring match over Unicode scalars.
+pub fn contains_ci(haystack: borrow string, needle: borrow string) -> bool {
+    let nlen := needle.len();
+    if nlen == 0u32 { return true; }
+    let hlen := haystack.len();
+    if nlen > hlen { return false; }
+    var start := 0u32;
+    loop {
+        if start >= hlen { break; }
+        var h_off := start;
+        var n_off := 0u32;
+        var matched := true;
+        loop {
+            if n_off >= nlen { break; }
+            match (haystack.next_scalar(h_off), needle.next_scalar(n_off)) {
+                (Some((hc, hnext)), Some((nc, nnext))) => {
+                    if ascii_lower(hc) != ascii_lower(nc) { matched = false; break; }
+                    h_off = hnext;
+                    n_off = nnext;
+                }
+                _ => { matched = false; break; }
+            }
+        }
+        if matched { return true; }
+        match haystack.next_scalar(start) {
+            Some((_, next)) => { start = next; }
+            None => { break; }
+        }
+    }
+    false
+}
+
+// Splits `text` into lines, stripping trailing `\r` on CRLF inputs.
+pub fn split_lines(text: borrow string) -> List<string> {
+    var lines: List<string> = [];
+    if text.len() == 0u32 { return lines; }
+    let delim := "\n";
+    var start := 0u32;
+    loop {
+        match text.split_next(delim.borrow(), start) {
+            Some((field_end, next_start, has_next)) => {
+                var end := field_end;
+                if end > start {
+                    match text.byte_at(end - 1u32) {
+                        Some(b) => { if b == 13u8 { end -= 1u32; } }
+                        None => {}
+                    }
+                }
+                if !has_next && start == text.len() { break; }
+                match text.slice(start, end) {
+                    Some(line) => lines.push(line),
+                    None => {}
+                }
+                if !has_next { break; }
+                start = next_start;
+            }
+            None => { break; }
+        }
+    }
+    lines
+}
+
+// Parses an unsigned decimal integer; returns None on empty, non-digit, or overflow.
+pub fn parse_u32(text: borrow string) -> u32? {
+    if text.len() == 0u32 { return None; }
+    var acc := 0u32;
+    loop i in 0u32..text.len() {
+        let b := match text.byte_at(i) { Some(v) => v, None => { return None; } };
+        if b < 48u8 || b > 57u8 { return None; }
+        let digit := (b - 48u8) as u32;
+        let scaled := match acc.checked_mul(10u32) { Some(v) => v, None => { return None; } };
+        acc = match scaled.checked_add(digit) { Some(v) => v, None => { return None; } };
+    }
+    Some(acc)
+}
+
+fn eq_owned(a: string, b: string) -> bool { str_eq(a.borrow(), b.borrow()) }
+fn cmp_owned(a: string, b: string) -> i32 { str_cmp(a.borrow(), b.borrow()) }
+fn has_ci_owned(h: string, n: string) -> bool { contains_ci(h.borrow(), n.borrow()) }
+
+test fn test_str_eq_and_cmp() {
+    assert(eq_owned("alpha", "alpha"));
+    assert(!eq_owned("alpha", "beta"));
+    assert(cmp_owned("abc", "abd") < 0);
+    assert(cmp_owned("ab", "abc") < 0);
+    assert(cmp_owned("xyz", "abc") > 0);
+    assert(cmp_owned("same", "same") == 0);
+}
+
+test fn test_has_uppercase_char_cast() {
+    let lower := "timeout error";
+    let mixed := "Timeout error";
+    assert(!has_uppercase(lower.borrow()));
+    assert(has_uppercase(mixed.borrow()));
+}
+
+test fn test_contains_ci() {
+    assert(has_ci_owned("[ERROR] Auth: Timeout", "timeout"));
+    assert(has_ci_owned("Connection Reset", "TION r"));
+    assert(!has_ci_owned("Connection Reset", "timeout"));
+    assert(has_ci_owned("abc", ""));
+}
+
+test fn test_split_lines_crlf() {
+    let raw := "one\r\ntwo\nthree\n";
+    let lines := split_lines(raw.borrow());
+    assert(lines.len() == 3u32);
+    assert(str_eq_lit(lines[0].borrow(), "one"));
+    assert(str_eq_lit(lines[1].borrow(), "two"));
+    assert(str_eq_lit(lines[2].borrow(), "three"));
+}
+
+test fn test_parse_u32_cases() {
+    let ok := "404";
+    let bad := "40a";
+    let empty := "";
+    let huge := "99999999999";
+    assert(match parse_u32(ok.borrow()) { Some(v) => v == 404u32, None => false });
+    let r_bad := parse_u32(bad.borrow());
+    let r_empty := parse_u32(empty.borrow());
+    let r_huge := parse_u32(huge.borrow());
+    assert(r_bad.is_none());
+    assert(r_empty.is_none());
+    assert(r_huge.is_none());
+}

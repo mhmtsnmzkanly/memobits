@@ -1,0 +1,70 @@
+// Domain types, constants, and error definitions for the PID line-follower.
+
+pub const NUM_SENSORS: u32 = 5u32;
+pub const WHEEL_BASE: f64 = 120.0;
+pub const SENSOR_LEAD: f64 = 50.0;
+pub const LINE_HALF_WIDTH: f64 = 10.0;
+pub const BASE_SPEED: f64 = 400.0;
+pub const MAX_WHEEL_SPEED: f64 = 750.0;
+pub const DT: f64 = 0.01;
+
+// Lateral positions (mm) of the 5 IR reflectance sensors across the front bar.
+pub const SENSOR_OFFSETS: array<f64, 5> = [-24.0, -12.0, 0.0, 12.0, 24.0];
+
+// Static per-sensor reflectance calibration bias.
+pub const SENSOR_BIAS: array<f64, 5> = [0.015, -0.012, 0.005, -0.010, 0.018];
+
+pub type SimError: Error {
+    pub step: u32,
+}
+
+pub type TrackKind [Straight, CurveLeft, CurveRight]
+
+pub type RobotState [Following, SearchLeft, SearchRight, Finished]
+
+pub type TrackSegment {
+    pub kind: TrackKind,
+    pub length: f64,
+    pub curvature: f64,
+}
+
+pub type PidGains {
+    pub kp: f64,
+    pub ki: f64,
+    pub kd: f64,
+    pub i_max: f64,
+    pub d_alpha: f64,
+}
+
+pub type RobotPose {
+    pub s: f64,
+    pub ey: f64,
+    pub e_psi: f64,
+}
+
+pub type TelemetrySample {
+    pub step: u32,
+    pub s: f64,
+    pub ey: f64,
+    pub est_ey: f64,
+    pub steer: f64,
+    pub lost: bool,
+}
+
+pub type RunSummary {
+    pub completed: bool,
+    pub steps: u32,
+    pub rms_error: f64,
+    pub max_abs_error: f64,
+    pub lost_count: u32,
+    pub final_s: f64,
+}
+
+pub fn make_segment(kind: TrackKind, length: f64, radius: f64) -> TrackSegment {
+    let k := match kind.borrow() {
+        TrackKind::Straight => 0.0,
+        TrackKind::CurveLeft => 1.0 / radius,
+        TrackKind::CurveRight => -1.0 / radius,
+    };
+    TrackSegment { kind: kind, length: length, curvature: k }
+}

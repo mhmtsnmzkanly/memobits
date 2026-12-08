@@ -1,0 +1,23 @@
+[package]
+name = "forest-fire"
+version = "0.1.0"
+entry = "main::main"
+
+# Core-only: no allocator and no heap. All data lives in arrays and consts.
+[build]
+alloc = false
+
+[host]
+profile = "cli"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_str"
+params = ["string"]
+result = "unit"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_scalar"
+params = ["u32"]
+result = "unit"

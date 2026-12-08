@@ -1,0 +1,235 @@
+// Signed Q43.20 fixed-point arithmetic and 3D vector math.
+
+use core::ops::{Add, AddAssign, PartialEq, Sub, SubAssign};
+
+pub const FP_SHIFT: u32 = 20u32;
+pub const FP_ONE: i64 = 1_048_576_i64;
+pub const FP_HALF: i64 = 524_288_i64;
+
+pub type MathError: Error {
+    pub detail: u32,
+}
+
+// Converts a whole integer into Q43.20 fixed-point.
+pub fn from_int(n: i64) -> i64 {
+    n << FP_SHIFT
+}
+
+// Converts milli-units (thousandths) into Q43.20 with symmetric rounding.
+pub fn from_milli(milli: i64) -> i64 {
+    let sign := if milli < 0i64 { -1i64 } else { 1i64 };
+    let mag := milli.abs();
+    let scaled := (mag * FP_ONE + 500i64) / 1000i64;
+    scaled * sign
+}
+
+// Fixed-point multiplication with overflow checking via `checked_mul`.
+pub fn fp_mul_checked(a: i64, b: i64) -> i64 ! MathError {
+    let prod := try a.checked_mul(b) else {
+        return Err(MathError { code: 1u32, detail: 1u32 });
+    };
+    Ok(prod >> FP_SHIFT)
+}
+
+// Fast fixed-point multiplication (truncating toward -inf via arithmetic shift).
+pub fn fp_mul(a: i64, b: i64) -> i64 {
+    (a * b) >> FP_SHIFT
+}
+
+// Fixed-point division with zero-divisor and overflow check.
+pub fn fp_div_checked(a: i64, b: i64) -> i64 ! MathError {
+    if b == 0i64 {
+        return Err(MathError { code: 2u32, detail: 0u32 });
+    }
+    let shifted := try a.checked_shl(FP_SHIFT) else {
+        return Err(MathError { code: 1u32, detail: 2u32 });
+    };
+    let quot := try shifted.checked_div(b) else {
+        return Err(MathError { code: 1u32, detail: 3u32 });
+    };
+    Ok(quot)
+}
+
+// Fast fixed-point division.
+pub fn fp_div(a: i64, b: i64) -> i64 {
+    (a << FP_SHIFT) / b
+}
+
+// Exact bit-by-bit integer square root: floor(sqrt(n)).
+pub fn isqrt_u64(n: u64) -> u64 {
+    if n == 0u64 {
+        return 0u64;
+    }
+    var rem: u64 = n;
+    var root: u64 = 0u64;
+    var bit: u64 = 1u64 << 62u32;
+    loop {
+        if bit <= rem {
+            break;
+        }
+        bit = bit >> 2u32;
+    }
+    loop {
+        if bit == 0u64 {
+            break;
+        }
+        let trial := root + bit;
+        if rem >= trial {
+            rem -= trial;
+            root = (root >> 1u32) + bit;
+        } else {
+            root = root >> 1u32;
+        }
+        bit = bit >> 2u32;
+    }
+    root
+}
+
+// Fixed-point square root for non-negative Q43.20 values.
+pub fn fp_sqrt(x: i64) -> i64 ! MathError {
+    if x < 0i64 {
+        return Err(MathError { code: 3u32, detail: 0u32 });
+    }
+    if x == 0i64 {
+        return Ok(0i64);
+    }
+    let ux := x as u64;
+    let shifted := ux << FP_SHIFT;
+    Ok(isqrt_u64(shifted) as i64)
+}
+
+// Formats a Q43.20 value as a decimal string with 3 fractional digits.
+pub fn format_fp3(v: i64) -> string {
+    var out := "";
+    var mag := v;
+    if v < 0i64 {
+        out.push_str("-");
+        mag = -v;
+    }
+    let scaled := (mag * 1000i64 + FP_HALF) >> FP_SHIFT;
+    let whole := scaled / 1000i64;
+    let frac := scaled % 1000i64;
+    out.push_str("{whole}.{frac:03}");
+    out
+}
+
+pub type Vec3 {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+pub extend Vec3 {
+    pub fn zero() -> Vec3 {
+        Vec3 { x: 0i64, y: 0i64, z: 0i64 }
+    }
+
+    pub fn clone_vec(borrow self) -> Vec3 {
+        Vec3 { x: self.x, y: self.y, z: self.z }
+    }
+
+    pub fn scale(borrow self, s: i64) -> Vec3 {
+        Vec3 {
+            x: fp_mul(self.x, s),
+            y: fp_mul(self.y, s),
+            z: fp_mul(self.z, s),
+        }
+    }
+
+    pub fn dot(borrow self, other: borrow Vec3) -> i64 {
+        fp_mul(self.x, other.x) + fp_mul(self.y, other.y) + fp_mul(self.z, other.z)
+    }
+
+    pub fn norm_sq(borrow self) -> i64 {
+        self.dot(self)
+    }
+
+    pub fn cross(borrow self, other: borrow Vec3) -> Vec3 {
+        Vec3 {
+            x: fp_mul(self.y, other.z) - fp_mul(self.z, other.y),
+            y: fp_mul(self.z, other.x) - fp_mul(self.x, other.z),
+            z: fp_mul(self.x, other.y) - fp_mul(self.y, other.x),
+        }
+    }
+}
+
+pub extend Vec3 of Add {
+    type Rhs = Vec3;
+    type Output = Vec3;
+    fn add(self, rhs: Vec3) -> Vec3 {
+        Vec3 { x: self.x + rhs.x, y: self.y + rhs.y, z: self.z + rhs.z }
+    }
+}
+
+pub extend Vec3 of Sub {
+    type Rhs = Vec3;
+    type Output = Vec3;
+    fn sub(self, rhs: Vec3) -> Vec3 {
+        Vec3 { x: self.x - rhs.x, y: self.y - rhs.y, z: self.z - rhs.z }
+    }
+}
+
+pub extend Vec3 of AddAssign {
+    type Rhs = Vec3;
+    fn add_assign(share self, rhs: Vec3) {
+        self.x += rhs.x;
+        self.y += rhs.y;
+        self.z += rhs.z;
+    }
+}
+
+pub extend Vec3 of SubAssign {
+    type Rhs = Vec3;
+    fn sub_assign(share self, rhs: Vec3) {
+        self.x -= rhs.x;
+        self.y -= rhs.y;
+        self.z -= rhs.z;
+    }
+}
+
+pub extend Vec3 of PartialEq {
+    type Rhs = Vec3;
+    fn eq(borrow self, rhs: Vec3) -> bool {
+        self.x == rhs.x && self.y == rhs.y && self.z == rhs.z
+    }
+}
+
+test fn fp_milli_and_mul_div() {
+    let a := from_milli(1500i64);
+    let b := from_milli(-2500i64);
+    let p := fp_mul(a, b);
+    assert(p == from_milli(-3750i64));
+    let q := try fp_div_checked(p, a) else { 0i64 };
+    assert(q == b);
+}
+
+test fn fp_checked_div_by_zero() {
+    let r := fp_div_checked(FP_ONE, 0i64);
+    assert(r.is_err());
+}
+
+test fn fp_sqrt_exact_values() {
+    let s4 := try fp_sqrt(from_int(4i64)) else { 0i64 };
+    assert(s4 == from_int(2i64));
+    let s2 := try fp_sqrt(from_int(2i64)) else { 0i64 };
+    // floor(sqrt(2) * 2^20) = floor(1.41421356237 * 1048576) = 1482910
+    assert(s2 == 1_482_910_i64);
+    let neg := fp_sqrt(-FP_ONE);
+    assert(neg.is_err());
+}
+
+test fn vec3_operators_and_cross() {
+    let a := Vec3 { x: from_int(1i64), y: from_int(2i64), z: from_int(3i64) };
+    let b := Vec3 { x: from_int(4i64), y: from_int(5i64), z: from_int(6i64) };
+    let c := a.cross(b.borrow());
+    assert(c == Vec3 { x: from_int(-3i64), y: from_int(6i64), z: from_int(-3i64) });
+    let acc := (a + b) - Vec3 { x: from_int(2i64), y: from_int(2i64), z: from_int(2i64) };
+    assert(acc == Vec3 { x: from_int(3i64), y: from_int(5i64), z: from_int(7i64) });
+}
+
+test fn fp_format_negative_and_positive() {
+    let s1 := format_fp3(from_milli(-1250i64));
+    assert(s1.starts_with("-1.250"));
+    let s2 := format_fp3(from_milli(50i64));
+    assert(s2.starts_with("0.050"));
+}

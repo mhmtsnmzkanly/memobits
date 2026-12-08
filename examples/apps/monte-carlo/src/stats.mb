@@ -1,0 +1,107 @@
+use alloc::List;
+
+// Histogram over [lo, hi) with equal-width bins.
+pub type Histogram { pub bins: List<u32>, pub lo: f64, pub hi: f64 }
+
+pub extend Histogram {
+    pub fn make(bins: u32, lo: f64, hi: f64) -> Self {
+        var counts: List<u32> = [];
+        loop i in 0..bins {
+            counts.push(0u32);
+        }
+        Histogram { bins: counts, lo: lo, hi: hi }
+    }
+
+    // Returns false when the value falls outside [lo, hi).
+    pub fn add(share self, x: f64) -> bool {
+        if x < self.lo || x >= self.hi {
+            return false;
+        }
+        let n := self.bins.len();
+        var idx := (((x - self.lo) / (self.hi - self.lo)) * (n as f64)) as u32;
+        if idx >= n {
+            idx = n - 1;
+        }
+        self.bins[idx] = self.bins[idx] + 1;
+        true
+    }
+
+    pub fn total(borrow self) -> u32 {
+        var t := 0u32;
+        loop c in self.bins {
+            t += c;
+        }
+        t
+    }
+
+    pub fn peak_bin(borrow self) -> u32 {
+        var best := 0u32;
+        loop i in 1..self.bins.len() {
+            if self.bins[i] > self.bins[best] {
+                best = i;
+            }
+        }
+        best
+    }
+}
+
+// Online mean/variance (Welford).
+pub type Running { pub n: u32, pub mean: f64, pub m2: f64 }
+
+pub extend Running {
+    pub fn empty() -> Self {
+        Running { n: 0, mean: 0.0, m2: 0.0 }
+    }
+
+    pub fn observe(share self, x: f64) {
+        self.n += 1;
+        let delta := x - self.mean;
+        self.mean += delta / (self.n as f64);
+        self.m2 += delta * (x - self.mean);
+    }
+
+    // Sample variance; 0 for fewer than two samples.
+    pub fn variance(borrow self) -> f64 {
+        if self.n < 2 {
+            return 0.0;
+        }
+        self.m2 / ((self.n - 1) as f64)
+    }
+}
+
+test fn histogram_counts_and_bounds() {
+    var h := Histogram::make(4, 0.0, 1.0);
+    assert(h.add(0.1));
+    assert(h.add(0.3));
+    assert(h.add(0.99));
+    assert(!h.add(1.0));
+    assert(!h.add(-0.5));
+    assert(h.total() == 3);
+    assert(h.bins[0] == 1);
+    assert(h.bins[3] == 1);
+}
+
+test fn histogram_peak() {
+    var h := Histogram::make(3, 0.0, 3.0);
+    h.add(1.5);
+    h.add(1.1);
+    h.add(0.2);
+    assert(h.peak_bin() == 1);
+}
+
+test fn running_stats_known_values() {
+    var r := Running::empty();
+    loop x in [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0] {
+        r.observe(x);
+    }
+    assert(r.n == 8);
+    assert(r.mean == 5.0);
+    assert(r.variance() > 4.571 && r.variance() < 4.572);
+}
+
+test fn running_stats_single_sample() {
+    var r := Running::empty();
+    r.observe(3.0);
+    assert(r.variance() == 0.0);
+    assert(r.mean == 3.0);
+}

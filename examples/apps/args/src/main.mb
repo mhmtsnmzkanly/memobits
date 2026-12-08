@@ -1,0 +1,102 @@
+// Demo CLI driver for the getopt-style argument parser.
+
+use alloc::List;
+use parser;
+use text;
+use types;
+use types::{ArgRequirement, OptionSpec, ParseMode, ParseResult};
+
+extern fn write_str(text: string);
+
+fn build_cli_specs() -> List<OptionSpec> {
+    var specs: List<OptionSpec> = [];
+    specs.push(types::flag_spec(Some('v'), "verbose"));
+    specs.push(types::flag_spec(Some('h'), "help"));
+    specs.push(types::value_spec(Some('o'), "output"));
+    specs.push(types::value_spec(Some('n'), "count"));
+    specs.push(types::opt_spec(Some('c'), "color", ArgRequirement::OptionalArg));
+    specs
+}
+
+fn print_parsed(label: string, res: borrow ParseResult) {
+    write_str(label);
+    write_str(": ");
+    let v_count := parser::count_option(res.options.borrow(), "verbose");
+    let out_val := match parser::last_value(res.options.borrow(), "output") {
+        Some(v) => v,
+        None => "(none)",
+    };
+    let color_val := match parser::last_value(res.options.borrow(), "color") {
+        Some(v) => v,
+        None => "(none)",
+    };
+    let count_str := match parser::parse_u32_option(res.options.borrow(), "count") {
+        Ok(opt_n) => match opt_n {
+            Some(n) => "{n}",
+            None => "(none)",
+        }
+        Err(_) => "(invalid)",
+    };
+    let mb_only := parser::filter_strings(
+        res.positionals.borrow(),
+        fn(item: borrow string) -> bool { item.ends_with(".mb") },
+    );
+    let pos_count := res.positionals.len();
+    let mb_count := mb_only.len();
+    write_str(
+        "verbose={v_count} output={out_val} color={color_val} count={count_str} pos={pos_count} mb={mb_count}",
+    );
+    if pos_count > 0u32 {
+        write_str(" [");
+        loop i in 0u32..pos_count {
+            if i > 0u32 {
+                write_str(", ");
+            }
+            write_str(text::clone_str(res.positionals[i].borrow()));
+        }
+        write_str("]");
+    }
+    write_str("\n");
+}
+
+fn run_demo(
+    label: string,
+    specs: borrow List<OptionSpec>,
+    argv: borrow List<string>,
+    mode: ParseMode,
+) {
+    match parser::parse_args(specs, argv, mode) {
+        Ok(res) => print_parsed(label, res.borrow()),
+        Err(err) => {
+            let msg := types::format_error(err.borrow(), argv);
+            write_str("{label}: error={msg}\n");
+        }
+    }
+}
+
+fn main() -> i32 ! Error {
+    let specs := build_cli_specs();
+
+    var argv1: List<string> = [
+        "-vv",
+        "-o",
+        "report.txt",
+        "--count=12",
+        "--col=always",
+        "alpha.mb",
+        "--",
+        "-literal",
+    ];
+    var defaults: List<string> = ["--help"];
+    parser::prepend_defaults(argv1.share(), defaults.borrow());
+    let _ := parser::strip_first_flag(argv1.share(), "--help");
+    run_demo("gnu", specs.borrow(), argv1.borrow(), ParseMode::Permute);
+
+    var argv2: List<string> = ["-vn4", "-c", "first.mb", "-v", "second.mb"];
+    run_demo("posix", specs.borrow(), argv2.borrow(), ParseMode::PosixStop);
+
+    var argv3: List<string> = ["--output"];
+    run_demo("missing", specs.borrow(), argv3.borrow(), ParseMode::Permute);
+
+    Ok(0)
+}

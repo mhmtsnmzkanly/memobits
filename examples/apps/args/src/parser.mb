@@ -1,0 +1,471 @@
+// Getopt-style long and short option parser, query helpers, and argv transforms.
+
+use alloc::List;
+use text;
+use types;
+
+use types::{
+    ArgError,
+    ArgErrorKind,
+    ArgRequirement,
+    OptionSpec,
+    ParseMode,
+    ParseResult,
+    ParsedOption,
+};
+
+fn copy_opt_char(opt: borrow char?) -> char? {
+    match opt {
+        Some(c) => Some(c.copy()),
+        None => None,
+    }
+}
+
+fn find_short_spec(specs: borrow List<OptionSpec>, ch: char) -> u32? {
+    loop i in 0u32..specs.len() {
+        match specs[i].short_opt {
+            Some(spec_ch) => {
+                if spec_ch == ch {
+                    return Some(i);
+                }
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+// Matches exact long option name first, then falls back to unique prefix matching.
+fn find_long_spec(
+    specs: borrow List<OptionSpec>,
+    name: borrow string,
+    arg_index: u32,
+) -> u32 ?! ArgError {
+    if name.len() == 0u32 {
+        return Ok(None);
+    }
+    var prefix_idx: u32 = 0;
+    var prefix_hits: u32 = 0;
+    loop i in 0u32..specs.len() {
+        if text::str_eq(specs[i].long_opt.borrow(), name) {
+            return Ok(Some(i));
+        }
+        if specs[i].long_opt.starts_with(name) {
+            prefix_idx = i;
+            prefix_hits += 1u32;
+        }
+    }
+    if prefix_hits == 1u32 {
+        Ok(Some(prefix_idx))
+    } else if prefix_hits > 1u32 {
+        Err(types::make_error(ArgErrorKind::AmbiguousOption, arg_index, 0u32))
+    } else {
+        Ok(None)
+    }
+}
+
+fn make_opt(long_name: borrow string, short_opt: char?, value: string?) -> ParsedOption {
+    let owned := text::clone_str(long_name);
+    ParsedOption { long_opt: owned, short_opt: short_opt, value: value }
+}
+
+fn parse_long_option(
+    specs: borrow List<OptionSpec>,
+    argv: borrow List<string>,
+    cur: u32,
+    options: share List<ParsedOption>,
+) -> u32 ! ArgError {
+    let token := argv[cur].borrow();
+    let rest := text::slice_str(token, 2u32, token.len());
+    let split_res := text::split_long_name_value(rest.borrow());
+    let (name, inline_val) := split_res;
+
+    let found := try find_long_spec(specs, name.borrow(), cur) else err {
+        return Err(err);
+    };
+    let spec_idx := match found {
+        Some(i) => i,
+        None => {
+            return Err(types::make_error(ArgErrorKind::UnknownLongOption, cur, 0u32));
+        }
+    };
+
+    let long_name := specs[spec_idx].long_opt.borrow();
+    let short_opt := copy_opt_char(specs[spec_idx].short_opt.borrow());
+
+    match specs[spec_idx].arg_req {
+        ArgRequirement::NoArg => {
+            if inline_val.is_some() {
+                return Err(types::make_error(ArgErrorKind::UnexpectedArgument, cur, 0u32));
+            }
+            options.push(make_opt(long_name, short_opt, None));
+            Ok(cur + 1u32)
+        }
+        ArgRequirement::RequiredArg => {
+            match inline_val {
+                Some(v) => {
+                    options.push(make_opt(long_name, short_opt, Some(v)));
+                    Ok(cur + 1u32)
+                }
+                None => {
+                    if cur + 1u32 >= argv.len() {
+                        return Err(types::make_error(ArgErrorKind::MissingArgument, cur, 0u32));
+                    }
+                    let next_val := text::clone_str(argv[cur + 1u32].borrow());
+                    options.push(make_opt(long_name, short_opt, Some(next_val)));
+                    Ok(cur + 2u32)
+                }
+            }
+        }
+        ArgRequirement::OptionalArg => {
+            options.push(make_opt(long_name, short_opt, inline_val));
+            Ok(cur + 1u32)
+        }
+    }
+}
+
+fn parse_short_cluster(
+    specs: borrow List<OptionSpec>,
+    argv: borrow List<string>,
+    cur: u32,
+    options: share List<ParsedOption>,
+) -> u32 ! ArgError {
+    let token := argv[cur].borrow();
+    let cluster := text::slice_str(token, 1u32, token.len());
+    var pos: u32 = 1u32;
+
+    loop ch in cluster {
+        let cp := ch as u32;
+        let next_pos := pos + text::utf8_char_len(ch);
+        if !text::is_valid_short_char(ch) {
+            return Err(types::make_error(ArgErrorKind::UnknownShortOption, cur, cp));
+        }
+        let spec_idx := match find_short_spec(specs, ch) {
+            Some(i) => i,
+            None => {
+                return Err(types::make_error(ArgErrorKind::UnknownShortOption, cur, cp));
+            }
+        };
+        let long_name := specs[spec_idx].long_opt.borrow();
+
+        match specs[spec_idx].arg_req {
+            ArgRequirement::NoArg => {
+                options.push(make_opt(long_name, Some(ch), None));
+                pos = next_pos;
+            }
+            ArgRequirement::RequiredArg => {
+                if next_pos < token.len() {
+                    let attached := text::slice_str(token, next_pos, token.len());
+                    options.push(make_opt(long_name, Some(ch), Some(attached)));
+                    return Ok(cur + 1u32);
+                }
+                if cur + 1u32 >= argv.len() {
+                    return Err(types::make_error(ArgErrorKind::MissingArgument, cur, cp));
+                }
+                let next_val := text::clone_str(argv[cur + 1u32].borrow());
+                options.push(make_opt(long_name, Some(ch), Some(next_val)));
+                return Ok(cur + 2u32);
+            }
+            ArgRequirement::OptionalArg => {
+                let maybe_val := if next_pos < token.len() {
+                    Some(text::slice_str(token, next_pos, token.len()))
+                } else {
+                    None
+                };
+                options.push(make_opt(long_name, Some(ch), maybe_val));
+                return Ok(cur + 1u32);
+            }
+        }
+    }
+
+    Ok(cur + 1u32)
+}
+
+// Parses `argv` (without program name) according to `specs` and `mode`.
+pub fn parse_args(
+    specs: borrow List<OptionSpec>,
+    argv: borrow List<string>,
+    mode: ParseMode,
+) -> ParseResult ! ArgError {
+    var options: List<ParsedOption> = [];
+    var positionals: List<string> = [];
+    var idx: u32 = 0u32;
+    var stop_options := false;
+    let end_marker := "--";
+    let stop_on_positional := match mode {
+        ParseMode::PosixStop => true,
+        ParseMode::Permute => false,
+    };
+
+    loop {
+        if idx >= argv.len() {
+            break;
+        }
+        let token := argv[idx].borrow();
+        if stop_options {
+            positionals.push(text::clone_str(token));
+            idx += 1u32;
+        } else if text::str_eq(token, end_marker.borrow()) {
+            stop_options = true;
+            idx += 1u32;
+        } else if token.starts_with("--") {
+            idx = try parse_long_option(specs, argv, idx, options.share()) else err {
+                return Err(err);
+            };
+        } else if token.starts_with("-") && token.len() > 1u32 {
+            idx = try parse_short_cluster(specs, argv, idx, options.share()) else err {
+                return Err(err);
+            };
+        } else {
+            positionals.push(text::clone_str(token));
+            idx += 1u32;
+            if stop_on_positional {
+                stop_options = true;
+            }
+        }
+    }
+
+    Ok(ParseResult { options: options, positionals: positionals })
+}
+
+pub fn has_option(options: borrow List<ParsedOption>, long_opt: string) -> bool {
+    loop opt in options {
+        if text::str_eq(opt.long_opt.borrow(), long_opt.borrow()) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn count_option(options: borrow List<ParsedOption>, long_opt: string) -> u32 {
+    var count: u32 = 0u32;
+    loop opt in options {
+        if text::str_eq(opt.long_opt.borrow(), long_opt.borrow()) {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+pub fn last_value(options: borrow List<ParsedOption>, long_opt: string) -> string? {
+    var found: string? = None;
+    loop opt in options {
+        if text::str_eq(opt.long_opt.borrow(), long_opt.borrow()) {
+            match opt.value {
+                Some(v) => { found = Some(text::clone_str(v.borrow())); }
+                None => { found = None; }
+            }
+        }
+    }
+    found
+}
+
+pub fn parse_u32_option(options: borrow List<ParsedOption>, long_opt: string) -> u32 ?! ArgError {
+    match last_value(options, long_opt) {
+        None => Ok(None),
+        Some(raw) => {
+            match text::parse_u32(raw.borrow()) {
+                Some(n) => Ok(Some(n)),
+                None => Err(types::make_error(ArgErrorKind::InvalidValue, 0u32, 0u32)),
+            }
+        }
+    }
+}
+
+// Prepends default arguments before existing args using List::insert.
+pub fn prepend_defaults(argv: share List<string>, defaults: borrow List<string>) {
+    var pos: u32 = 0u32;
+    loop d in defaults {
+        argv.insert(pos, text::clone_str(d));
+        pos += 1u32;
+    }
+}
+
+// Removes the first exact occurrence of `flag` from `argv`, returning true if removed.
+pub fn strip_first_flag(argv: share List<string>, flag: string) -> bool {
+    loop i in 0u32..argv.len() {
+        if text::str_eq(argv[i].borrow(), flag.borrow()) {
+            let _ := argv.remove(i);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn filter_strings(items: borrow List<string>, keep: fn(borrow string) -> bool) -> List<string> {
+    var out: List<string> = [];
+    loop item in items {
+        if keep(item) {
+            out.push(text::clone_str(item));
+        }
+    }
+    out
+}
+
+fn sample_specs() -> List<OptionSpec> {
+    var specs: List<OptionSpec> = [];
+    specs.push(types::flag_spec(Some('v'), "verbose"));
+    specs.push(types::flag_spec(Some('h'), "help"));
+    specs.push(types::value_spec(Some('o'), "output"));
+    specs.push(types::value_spec(Some('n'), "count"));
+    specs.push(types::opt_spec(Some('c'), "color", ArgRequirement::OptionalArg));
+    specs
+}
+
+test fn parses_long_options_and_optional_arg() {
+    let specs := sample_specs();
+    var argv: List<string> = ["--output=out.txt", "--count", "7", "--color", "--color=always"];
+    let res := try parse_args(specs.borrow(), argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    assert(res.options.len() == 4u32);
+    let out := last_value(res.options.borrow(), "output");
+    match out {
+        Some(v) => assert(v.starts_with("out.txt")),
+        None => assert(false),
+    }
+    let col := last_value(res.options.borrow(), "color");
+    match col {
+        Some(v) => assert(v.starts_with("always")),
+        None => assert(false),
+    }
+}
+
+test fn parses_unique_long_prefix_and_rejects_ambiguous() {
+    var specs := sample_specs();
+    var ok_argv: List<string> = ["--verb"];
+    let ok_res := parse_args(specs.borrow(), ok_argv.borrow(), ParseMode::Permute);
+    assert(ok_res.is_ok());
+
+    specs.push(types::flag_spec(None, "version"));
+    var amb_argv: List<string> = ["--ver"];
+    let amb_res := parse_args(specs.borrow(), amb_argv.borrow(), ParseMode::Permute);
+    assert(amb_res.is_err());
+    match amb_res {
+        Ok(_) => assert(false),
+        Err(err) => assert(err.code == 5u32),
+    }
+}
+
+test fn parses_short_clusters_and_attached_values() {
+    let specs := sample_specs();
+    var argv: List<string> = ["-vv", "-vn4", "-oout.log", "-c"];
+    let res := try parse_args(specs.borrow(), argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    assert(count_option(res.options.borrow(), "verbose") == 3u32);
+    let n_res := parse_u32_option(res.options.borrow(), "count");
+    assert(n_res.is_ok());
+    let n_opt := try n_res else {
+        assert(false);
+        return;
+    };
+    match n_opt {
+        Some(n) => assert(n == 4u32),
+        None => assert(false),
+    }
+    let col := last_value(res.options.borrow(), "color");
+    assert(col.is_none());
+}
+
+test fn handles_double_dash_and_single_dash() {
+    let specs := sample_specs();
+    var argv: List<string> = ["-", "--", "--verbose", "-x"];
+    let res := try parse_args(specs.borrow(), argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    assert(!has_option(res.options.borrow(), "verbose"));
+    assert(res.positionals.len() == 3u32);
+    assert(res.positionals[0].starts_with("-"));
+    assert(res.positionals[1].starts_with("--verbose"));
+    assert(res.positionals[2].starts_with("-x"));
+}
+
+test fn permute_vs_posix_stop_mode() {
+    let specs := sample_specs();
+    var argv: List<string> = ["a.mb", "-v", "b.mb"];
+    let gnu := try parse_args(specs.borrow(), argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    assert(has_option(gnu.options.borrow(), "verbose"));
+    assert(gnu.positionals.len() == 2u32);
+
+    let posix := try parse_args(specs.borrow(), argv.borrow(), ParseMode::PosixStop) else {
+        assert(false);
+        return;
+    };
+    assert(!has_option(posix.options.borrow(), "verbose"));
+    assert(posix.positionals.len() == 3u32);
+}
+
+test fn rejects_unknown_missing_and_unexpected_args() {
+    let specs := sample_specs();
+    var u_short: List<string> = ["-z"];
+    let r1 := parse_args(specs.borrow(), u_short.borrow(), ParseMode::Permute);
+    match r1 {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.code == 1u32),
+    }
+
+    var u_long: List<string> = ["--unknown"];
+    let r2 := parse_args(specs.borrow(), u_long.borrow(), ParseMode::Permute);
+    match r2 {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.code == 2u32),
+    }
+
+    var miss: List<string> = ["-o"];
+    let r3 := parse_args(specs.borrow(), miss.borrow(), ParseMode::Permute);
+    match r3 {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.code == 3u32),
+    }
+
+    var unexp: List<string> = ["--verbose=yes"];
+    let r4 := parse_args(specs.borrow(), unexp.borrow(), ParseMode::Permute);
+    match r4 {
+        Ok(_) => assert(false),
+        Err(e) => assert(e.code == 4u32),
+    }
+}
+
+test fn typed_u32_option_handles_absent_valid_and_invalid() {
+    let specs := sample_specs();
+    var empty_argv: List<string> = [];
+    let empty_res := try parse_args(specs.borrow(), empty_argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    let absent := try parse_u32_option(empty_res.options.borrow(), "count") else {
+        assert(false);
+        return;
+    };
+    assert(absent.is_none());
+
+    var bad_argv: List<string> = ["--count=abc"];
+    let bad_res := try parse_args(specs.borrow(), bad_argv.borrow(), ParseMode::Permute) else {
+        assert(false);
+        return;
+    };
+    let invalid := parse_u32_option(bad_res.options.borrow(), "count");
+    assert(invalid.is_err());
+}
+
+test fn defaults_strip_and_closure_filter() {
+    var argv: List<string> = ["-v", "readme.md", "main.mb", "parser.mb"];
+    var defaults: List<string> = ["--color=auto", "--count=3"];
+    prepend_defaults(argv.share(), defaults.borrow());
+    assert(argv.len() == 6u32);
+    assert(argv[0].starts_with("--color=auto"));
+    assert(strip_first_flag(argv.share(), "-v"));
+    assert(!strip_first_flag(argv.share(), "-v"));
+    let only_mb := filter_strings(argv.borrow(), fn(item: borrow string) -> bool {
+        item.ends_with(".mb")
+    });
+    assert(only_mb.len() == 2u32);
+    assert(only_mb[0].starts_with("main.mb"));
+}

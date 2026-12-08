@@ -1,0 +1,38 @@
+use base64;
+use crc;
+use hex;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn write_hex32(value: u32) {
+    write_str("0x");
+    loop shift in 0u32..8 {
+        let nibble := (value >> ((7 - shift) * 4)) & 15_u32;
+        write_scalar(hex::hex_digit(nibble));
+    }
+}
+
+fn write_buf(buf: borrow base64::Buf, len: u32) {
+    loop i in 0..len {
+        write_scalar(buf[i] as u32);
+    }
+}
+
+fn demo(label: string, text: string) {
+    var enc: base64::Buf = [0u8; 64];
+    let n := base64::encode(text.borrow(), enc.share());
+    write_str(label);
+    write_str(": crc32=");
+    write_hex32(crc::crc32(text.borrow()));
+    write_str(" base64=");
+    write_buf(enc.borrow(), n);
+    write_str("\n");
+}
+
+fn main() -> i32 ! Error {
+    demo("check", "123456789");
+    demo("hello", "Hello, Memobits!");
+    demo("fox", "The quick brown fox");
+    Ok(0)
+}

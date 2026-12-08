@@ -1,0 +1,195 @@
+use types;
+use types::{AccountKind, Ledger, LedgerError, Side, err_label};
+use ledger;
+
+use ledger::{
+    add_line,
+    close_to_equity,
+    insert_line,
+    new_draft,
+    new_ledger,
+    open_account,
+    post_adjustment,
+    post_draft,
+    remove_line,
+    void_entry,
+};
+
+use report;
+
+use report::{
+    account_balance,
+    compute_trial_balance,
+    format_cents,
+    format_trial_balance,
+    is_balanced,
+    sum_accounts_where,
+};
+
+extern fn write_str(text: string);
+
+fn build_demo_ledger() -> Ledger ! LedgerError {
+    var book := new_ledger();
+
+    // Open accounts out of order to exercise sorted List::insert.
+    let _ := try open_account(
+        book.share(),
+        4000u32,
+        "Consulting Revenue",
+        AccountKind::Revenue,
+    ) else e {
+        return Err(e);
+    };
+    let _ := try open_account(book.share(), 1000u32, "Cash", AccountKind::Asset) else e {
+        return Err(e);
+    };
+    let _ := try open_account(book.share(), 5000u32, "Rent Expense", AccountKind::Expense) else e {
+        return Err(e);
+    };
+    let _ := try open_account(book.share(), 3000u32, "Owner Equity", AccountKind::Equity) else e {
+        return Err(e);
+    };
+    let _ := try open_account(
+        book.share(),
+        1200u32,
+        "Accounts Receivable",
+        AccountKind::Asset,
+    ) else e {
+        return Err(e);
+    };
+    let _ := try open_account(
+        book.share(),
+        2000u32,
+        "Accounts Payable",
+        AccountKind::Liability,
+    ) else e {
+        return Err(e);
+    };
+    let _ := try open_account(
+        book.share(),
+        5100u32,
+        "Supplies Expense",
+        AccountKind::Expense,
+    ) else e {
+        return Err(e);
+    };
+
+    // 1. Owner capital contribution: $5,000.00
+    let _ := try post_adjustment(
+        book.share(),
+        1000u32,
+        3000u32,
+        500000i64,
+        "Initial owner capital",
+    ) else e {
+        return Err(e);
+    };
+
+    // 2. Split client invoice ($1,500.00 Cash + $1,000.00 AR = $2,500.00 Revenue)
+    //    Stage via Draft using insert_line and remove_line before posting.
+    var invoice := new_draft("Client advisory milestone");
+    add_line(invoice.share(), 1200u32, Side::Debit, 100000i64);
+    add_line(invoice.share(), 9999u32, Side::Debit, 100i64);
+    insert_line(invoice.share(), 0u32, 1000u32, Side::Debit, 150000i64);
+    let _ := remove_line(invoice.share(), 2u32);
+    add_line(invoice.share(), 4000u32, Side::Credit, 250000i64);
+    let _ := try post_draft(book.share(), invoice.borrow()) else e {
+        return Err(e);
+    };
+
+    // 3. Rent expense ($1,200.00) and Supplies on credit ($150.50)
+    let _ := try post_adjustment(book.share(), 5000u32, 1000u32, 120000i64, "Office rent") else e {
+        return Err(e);
+    };
+    let supplies_res := try post_adjustment(
+        book.share(),
+        5100u32,
+        2000u32,
+        15050i64,
+        "Office supplies",
+    ) else e {
+        return Err(e);
+    };
+
+    // 4. Duplicate supplies entry posted by mistake, then voided cleanly.
+    let dup_res := try post_adjustment(
+        book.share(),
+        5100u32,
+        2000u32,
+        15050i64,
+        "Duplicate office supplies",
+    ) else e {
+        return Err(e);
+    };
+    match dup_res {
+        Some(dup_id) => {
+            let void_res := try void_entry(book.share(), dup_id, "Void duplicate supplies") else e {
+                return Err(e);
+            };
+            let _ := void_res;
+        }
+        None => {}
+    }
+
+    // 5. Zero-amount adjustment is a valid no-op (Ok(None)).
+    let noop := try post_adjustment(book.share(), 1000u32, 3000u32, 0i64, "No-op accrual") else e {
+        return Err(e);
+    };
+    let _ := noop;
+    let _ := supplies_res;
+
+    Ok(book)
+}
+
+fn fail_with(err: LedgerError) -> Error {
+    let msg := err_label(err.kind.borrow());
+    let ref_id := err.ref_id;
+    write_str("Ledger error ({msg}) at ref={ref_id}\n");
+    Error { code: err.code }
+}
+
+fn main() -> i32 ! Error {
+    var book := try build_demo_ledger() else e { return Err(fail_with(e)); };
+
+    let pre_tb := compute_trial_balance(book.borrow());
+    write_str(format_trial_balance("Pre-Close Trial Balance", book.borrow(), pre_tb.borrow()));
+
+    let total_assets := sum_accounts_where(
+        book.borrow(),
+        fn(_code: u32, kind: borrow AccountKind, _active: bool) -> bool {
+            match kind {
+                AccountKind::Asset => true,
+                _ => false,
+            }
+        },
+    );
+    let assets_str := format_cents(total_assets);
+    write_str("Total Assets (closure query): {assets_str}\n");
+
+    // Period-end close: transfer Revenue and Expenses into Owner Equity.
+    let _ := try close_to_equity(book.share(), 4000u32, 3000u32, "Close revenue") else e {
+        return Err(Error { code: e.code });
+    };
+    let _ := try close_to_equity(book.share(), 5000u32, 3000u32, "Close rent") else e {
+        return Err(Error { code: e.code });
+    };
+    let _ := try close_to_equity(book.share(), 5100u32, 3000u32, "Close supplies") else e {
+        return Err(Error { code: e.code });
+    };
+
+    let post_tb := compute_trial_balance(book.borrow());
+    write_str(format_trial_balance("Post-Close Trial Balance", book.borrow(), post_tb.borrow()));
+
+    let eq_bal_res := try account_balance(book.borrow(), 3000u32) else e {
+        return Err(Error { code: e.code });
+    };
+    let eq_bal := match eq_bal_res { Some(v) => v, None => 0i64 };
+    let eq_str := format_cents(eq_bal);
+    write_str("Ending Equity: {eq_str}\n");
+
+    if is_balanced(post_tb.borrow()) {
+        Ok(0)
+    } else {
+        Ok(1)
+    }
+}

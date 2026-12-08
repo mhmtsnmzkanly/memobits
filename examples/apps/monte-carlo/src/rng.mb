@@ -1,0 +1,60 @@
+// Deterministic pseudo-random generators (no wall clock).
+
+pub type Rng { pub state: u64 }
+
+pub extend Rng {
+    pub fn seeded(seed: u64) -> Self {
+        Rng { state: seed }
+    }
+
+    // SplitMix64 (Vigna); seed 0 starts with 0xE220A8397B1DCDAF.
+    pub fn next_u64(share self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15_u64);
+        var z := self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9_u64);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB_u64);
+        z ^ (z >> 31)
+    }
+
+    // Uniform in [0, 1) from the top 53 bits.
+    pub fn next_f64(share self) -> f64 {
+        let bits := self.next_u64() >> 11;
+        (bits as f64) / 9007199254740992.0
+    }
+}
+
+// Marsaglia xorshift64 step, kept as a free function over a plain state.
+pub fn xorshift64(x: u64) -> u64 {
+    var s := x;
+    s = s ^ (s << 13);
+    s = s ^ (s >> 7);
+    s ^ (s << 17)
+}
+
+test fn splitmix_reference_vector() {
+    var r := Rng::seeded(0u64);
+    assert(r.next_u64() == 0xE220A8397B1DCDAF_u64);
+}
+
+test fn splitmix_is_deterministic() {
+    var a := Rng::seeded(42u64);
+    var b := Rng::seeded(42u64);
+    assert(a.next_u64() == b.next_u64());
+    assert(a.next_u64() == b.next_u64());
+}
+
+test fn xorshift_first_step_from_one() {
+    assert(xorshift64(1u64) == 1082269761_u64);
+}
+
+test fn unit_interval_bounds() {
+    var r := Rng::seeded(7u64);
+    var ok := true;
+    loop i in 0..1000 {
+        let x := r.next_f64();
+        if x < 0.0 || x >= 1.0 {
+            ok = false;
+        }
+    }
+    assert(ok);
+}

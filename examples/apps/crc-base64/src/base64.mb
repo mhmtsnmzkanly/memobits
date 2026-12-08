@@ -1,0 +1,141 @@
+use tables;
+
+pub type Buf = array<u8, 64>;
+
+pub type CodecError: Error { pub position: u32 }
+
+fn sextet(src: borrow string, i: u32) -> u32 {
+    match src.byte_at(i) {
+        Some(b) => b as u32,
+        None => 0u32,
+    }
+}
+
+// Encodes `src` into `out` (RFC 4648, with padding). Returns the length.
+pub fn encode(src: borrow string, out: share Buf) -> u32 {
+    let n := src.len();
+    var o: u32 = 0;
+    var i: u32 = 0;
+    loop {
+        if i >= n { break; }
+        let b0 := sextet(src, i);
+        let b1 := sextet(src, i + 1);
+        let b2 := sextet(src, i + 2);
+        let word := (b0 << 16) | (b1 << 8) | b2;
+        out[o] = tables::B64_ALPHABET[(word >> 18) & 63_u32];
+        out[o + 1] = tables::B64_ALPHABET[(word >> 12) & 63_u32];
+        out[o + 2] = if i + 1 < n { tables::B64_ALPHABET[(word >> 6) & 63_u32] } else { 61u8 };
+        out[o + 3] = if i + 2 < n { tables::B64_ALPHABET[word & 63_u32] } else { 61u8 };
+        o += 4;
+        i += 3;
+    }
+    o
+}
+
+fn value_of(c: u8) -> u32 {
+    let v := c as u32;
+    if v >= 65u32 && v <= 90u32 {
+        v - 65u32
+    } else if v >= 97u32 && v <= 122u32 {
+        v - 71u32
+    } else if v >= 48u32 && v <= 57u32 {
+        v + 4u32
+    } else if v == 43u32 {
+        62u32
+    } else if v == 47u32 {
+        63u32
+    } else {
+        255u32
+    }
+}
+
+// Decodes `len` Base64 bytes from `src` into `out`. Returns the byte count.
+pub fn decode(src: borrow Buf, len: u32, out: share Buf) -> u32 ! CodecError {
+    if len % 4 != 0 {
+        return Err(CodecError { code: 1, position: len });
+    }
+    var o: u32 = 0;
+    var i: u32 = 0;
+    loop {
+        if i >= len { break; }
+        var word: u32 = 0;
+        var pad: u32 = 0;
+        loop k in 0u32..4 {
+            let c := src[i + k];
+            if c == 61u8 {
+                pad += 1;
+                word = word << 6;
+            } else {
+                let v := value_of(c);
+                if v == 255u32 || pad > 0 {
+                    return Err(CodecError { code: 2, position: i + k });
+                }
+                word = (word << 6) | v;
+            }
+        }
+        out[o] = ((word >> 16) & 255_u32) as u8;
+        if pad < 2 { out[o + 1] = ((word >> 8) & 255_u32) as u8; }
+        if pad < 1 { out[o + 2] = (word & 255_u32) as u8; }
+        o += 3 - pad;
+        i += 4;
+    }
+    Ok(o)
+}
+
+fn text_matches(buf: borrow Buf, len: u32, expected: borrow string) -> bool {
+    if expected.len() != len { return false; }
+    var same := true;
+    loop i in 0..len {
+        match expected.byte_at(i) {
+            Some(b) => { if b != buf[i] { same = false; } }
+            None => { same = false; }
+        }
+    }
+    same
+}
+
+fn encode_matches(plain: string, expected: string) -> bool {
+    var out: Buf = [0u8; 64];
+    let n := encode(plain.borrow(), out.share());
+    text_matches(out.borrow(), n, expected.borrow())
+}
+
+// RFC 4648 section 10 test vectors.
+test fn rfc4648_vectors() {
+    assert(encode_matches("", ""));
+    assert(encode_matches("f", "Zg=="));
+    assert(encode_matches("fo", "Zm8="));
+    assert(encode_matches("foo", "Zm9v"));
+    assert(encode_matches("foob", "Zm9vYg=="));
+    assert(encode_matches("fooba", "Zm9vYmE="));
+    assert(encode_matches("foobar", "Zm9vYmFy"));
+}
+
+test fn decode_round_trip() {
+    var enc: Buf = [0u8; 64];
+    let plain := "Hello, Memobits!";
+    let n := encode(plain.borrow(), enc.share());
+    var dec: Buf = [0u8; 64];
+    let m := try decode(enc.borrow(), n, dec.share()) else { 0u32 };
+    assert(m == 16);
+    assert(dec[0] == 72u8);
+    assert(dec[15] == 33u8);
+}
+
+test fn decode_rejects_bad_length() {
+    var enc: Buf = [0u8; 64];
+    enc[0] = 65u8;
+    enc[1] = 65u8;
+    enc[2] = 65u8;
+    var dec: Buf = [0u8; 64];
+    let r := decode(enc.borrow(), 3, dec.share());
+    assert(r.is_err());
+}
+
+test fn decode_rejects_bad_symbol() {
+    var enc: Buf = [65u8; 64];
+    enc[2] = 33u8;
+    var dec: Buf = [0u8; 64];
+    let r := decode(enc.borrow(), 4, dec.share());
+    assert(r.is_err());
+}

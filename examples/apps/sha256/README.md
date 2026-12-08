@@ -1,0 +1,42 @@
+# sha256
+
+Heap-free SHA-256 (`[build] alloc = false`) over UTF-8 strings of up to 119 bytes
+(one or two 64-byte blocks, fixed 128-byte buffer; longer input is rejected).
+
+Features exercised: `u32::rotate_right/rotate_left`, `wrapping_add`, const `u32` arrays
+(K and H0), numeric suffixes, `u64` length encoding, type aliases for arrays,
+`write_str`/`write_scalar`. Tests cover the NIST vectors (empty, `abc`, two-block),
+the fox strings and the 55/56/64-byte padding boundaries.
+
+Run from the repository root.
+
+```sh
+cargo run -p memobits-cli -- run --project examples/apps/sha256/project.toml
+cargo run -p memobits-cli -- build --project examples/apps/sha256/project.toml
+cargo run -p memobits-cli -- run examples/apps/sha256/target/memobits/app.wasm
+```
+
+## Tests
+
+`test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
+
+```sh
+cargo run -p memobits-cli -- test --project examples/apps/sha256/project.toml
+```
+
+The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
+
+```text
+test result: ok. 12 passed; 0 failed; 0 filtered out
+```
+
+## Expected output
+
+Source and standalone Wasm runs print exactly the following on stdout, with empty stderr (this is checked by `crates/memobits-cli/tests/examples_documented.rs`).
+
+```text
+empty: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+abc: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+nist: 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+Result: Ok(i32(0))
+```

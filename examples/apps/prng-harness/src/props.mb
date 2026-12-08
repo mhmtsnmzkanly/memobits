@@ -1,0 +1,165 @@
+use alloc::List;
+use rng;
+
+// Property-style harness: run `prop` on `cases` generated inputs and
+// return the number of failing cases.
+pub fn check(g: share rng::Pcg32, cases: u32, prop: fn(u32) -> bool) -> u32 {
+    var failures: u32 = 0;
+    loop i in 0..cases {
+        if !prop(g.next()) {
+            failures = failures + 1;
+        }
+    }
+    failures
+}
+
+pub fn first_failure(g: share rng::Pcg32, cases: u32, prop: fn(u32) -> bool) -> u32? {
+    loop i in 0..cases {
+        let x := g.next();
+        if !prop(x) {
+            return Some(x);
+        }
+    }
+    None
+}
+
+// Fisher-Yates shuffle driven by the generator.
+pub fn shuffle(items: share List<u32>, g: share rng::Pcg32) {
+    var i: u32 = items.len();
+    loop {
+        if i < 2 {
+            break;
+        }
+        let j := g.bounded(i);
+        i = i - 1;
+        let tmp := items[i];
+        items[i] = items[j];
+        items[j] = tmp;
+    }
+}
+
+// Insertion sort using List::insert / List::remove.
+pub fn sort(items: share List<u32>) {
+    var i: u32 = 1;
+    loop {
+        if i >= items.len() {
+            break;
+        }
+        let v := items.remove(i);
+        var j: u32 = 0;
+        loop {
+            if j >= i {
+                break;
+            }
+            if items[j] > v {
+                break;
+            }
+            j = j + 1;
+        }
+        items.insert(j, v);
+        i = i + 1;
+    }
+}
+
+pub fn is_sorted(items: borrow List<u32>) -> bool {
+    var i: u32 = 1;
+    loop {
+        if i >= items.len() {
+            break;
+        }
+        if items[i - 1] > items[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+pub fn sum(items: borrow List<u32>) -> u32 {
+    var total: u32 = 0;
+    loop x in items {
+        total = total + x;
+    }
+    total
+}
+
+fn make_perm(n: u32) -> List<u32> {
+    var xs: List<u32> = [];
+    loop i in 0u32..n {
+        xs.push(i);
+    }
+    xs
+}
+
+test fn prop_xor_involution() {
+    var g := rng::Pcg32::new(1u64, 1u64);
+    let key := 0xDEADBEEF_u32;
+    assert(check(g.share(), 500, fn(x) => ((x ^ key) ^ key) == x) == 0);
+}
+
+test fn prop_detects_false_property() {
+    var g := rng::Pcg32::new(1u64, 1u64);
+    let failures := check(g.share(), 500, fn(x) => x % 2 == 0);
+    assert(failures > 0);
+    assert(failures < 500);
+}
+
+test fn prop_first_failure() {
+    var g := rng::Pcg32::new(3u64, 9u64);
+    let none := first_failure(g.share(), 100, fn(x) => x == x);
+    assert(none.is_none());
+    var h := rng::Pcg32::new(3u64, 9u64);
+    let bad := first_failure(h.share(), 100, fn(x) => x < 0x1000_u32);
+    assert(bad.is_some());
+}
+
+test fn prop_shuffle_preserves_sum() {
+    var g := rng::Pcg32::new(11u64, 5u64);
+    var xs := make_perm(50);
+    shuffle(xs.share(), g.share());
+    assert(xs.len() == 50);
+    assert(sum(xs.borrow()) == 1225);
+    assert(!is_sorted(xs.borrow()));
+}
+
+test fn prop_sort_orders_random_lists() {
+    var g := rng::Pcg32::new(99u64, 3u64);
+    var ok := true;
+    loop round in 0..20 {
+        var xs := make_perm(30);
+        shuffle(xs.share(), g.share());
+        sort(xs.share());
+        if !is_sorted(xs.borrow()) {
+            ok = false;
+        }
+        if xs[0] != 0 {
+            ok = false;
+        }
+        if xs[29] != 29 {
+            ok = false;
+        }
+    }
+    assert(ok);
+}
+
+test fn prop_sort_edge_cases() {
+    var empty: List<u32> = [];
+    sort(empty.share());
+    assert(empty.len() == 0);
+    assert(is_sorted(empty.borrow()));
+    var one: List<u32> = [5];
+    sort(one.share());
+    assert(one[0] == 5);
+}
+
+test fn prop_same_seed_same_stream() {
+    var a := rng::Pcg32::new(2024u64, 7u64);
+    var b := rng::Pcg32::new(2024u64, 7u64);
+    var same := true;
+    loop i in 0..100 {
+        if a.next() != b.next() {
+            same = false;
+        }
+    }
+    assert(same);
+}

@@ -1,0 +1,212 @@
+// Core types, boundary conditions, stability checks, and lookup constants
+// for 1D/2D finite-difference heat and wave solvers.
+use alloc::Box;
+
+pub const ERR_INVALID_GRID: u32 = 1u32;
+pub const ERR_INVALID_STEP: u32 = 2u32;
+pub const ERR_UNSTABLE_CFL: u32 = 3u32;
+pub const ERR_OUT_OF_BOUNDS: u32 = 4u32;
+
+// 8-level thermal intensity ramp from cold (' ') to hot ('#').
+pub const HEAT_RAMP: array<char, 8> = [' ', '.', ':', '-', '=', '+', '*', '#'];
+
+// 9-level signed wave displacement ramp centered at '.' (index 4 = zero).
+pub const WAVE_RAMP: array<char, 9> = ['v', 'u', '~', '-', '.', '+', '^', '*', '#'];
+
+pub type Equation [Heat, Wave]
+
+pub type Boundary [Dirichlet(f64), Neumann, Periodic]
+
+pub type SolverError: Error {
+    pub detail: u32,
+}
+
+pub type SimParams {
+    pub width: u32,
+    pub height: u32,
+    pub dx: f64,
+    pub dt: f64,
+    pub coeff: f64,
+    pub eq: Equation,
+    pub bc: Boundary,
+}
+
+pub type ProbeSample {
+    pub step: u32,
+    pub min_val: f64,
+    pub max_val: f64,
+    pub energy: f64,
+    pub center: f64,
+}
+
+pub type HeatSource {
+    pub x: u32,
+    pub y: u32,
+    pub power: f64,
+}
+
+pub type HistoryNode {
+    pub step: u32,
+    pub min_val: f64,
+    pub max_val: f64,
+    pub energy: f64,
+    pub center: f64,
+    pub prev: Box<HistoryNode>?,
+}
+
+pub fn fabs(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    fabs(a - b) <= tol
+}
+
+// Validates grid dimensions, step sizes, and explicit stability limits.
+// Returns:
+// - Err(SolverError) if invalid or unstable (von Neumann / CFL violated)
+// - Ok(None) if coeff == 0.0 (valid stationary field with zero evolution)
+// - Ok(Some(number)) with diffusion number r (Heat) or Courant squared C^2 (Wave)
+pub fn check_stability(params: borrow SimParams) -> f64 ?! SolverError {
+    if params.width < 3u32 || (params.height != 1u32 && params.height < 3u32) {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_GRID,
+                detail: params.width,
+            },
+        );
+    }
+    if params.dx <= 0.0 || params.dt <= 0.0 || params.coeff < 0.0 {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_STEP,
+                detail: 1u32,
+            },
+        );
+    }
+    let is_2d := params.height > 1u32;
+    match params.eq {
+        Equation::Heat => {
+            let r := params.coeff * params.dt / (params.dx * params.dx);
+            if r == 0.0 {
+                return Ok(None);
+            }
+            let limit := if is_2d { 0.25f64 } else { 0.5f64 };
+            if r > limit {
+                return Err(
+                    SolverError {
+                        code: ERR_UNSTABLE_CFL,
+                        detail: if is_2d { 2u32 } else { 1u32 },
+                    },
+                );
+            }
+            Ok(Some(r))
+        }
+        Equation::Wave => {
+            let c := params.coeff * params.dt / params.dx;
+            let c_sq := c * c;
+            if c_sq == 0.0 {
+                return Ok(None);
+            }
+            let limit := if is_2d { 0.5f64 } else { 1.0f64 };
+            if c_sq > limit {
+                return Err(
+                    SolverError {
+                        code: ERR_UNSTABLE_CFL,
+                        detail: if is_2d { 2u32 } else { 1u32 },
+                    },
+                );
+            }
+            Ok(Some(c_sq))
+        }
+    }
+}
+
+pub fn push_history(head: Box<HistoryNode>?, sample: borrow ProbeSample) -> Box<HistoryNode> {
+    Box(
+        HistoryNode {
+            step: sample.step,
+            min_val: sample.min_val,
+            max_val: sample.max_val,
+            energy: sample.energy,
+            center: sample.center,
+            prev: head,
+        },
+    )
+}
+
+pub fn history_len(head: borrow Box<HistoryNode>?) -> u32 {
+    match head {
+        Some(node) => 1u32 + history_len(node.prev.borrow()),
+        None => 0u32,
+    }
+}
+
+test fn stability_heat_1d_ok() {
+    let p1 := SimParams {
+        width: 11u32,
+        height: 1u32,
+        dx: 1.0,
+        dt: 0.4,
+        coeff: 1.0,
+        eq: Equation::Heat,
+        bc: Boundary::Neumann,
+    };
+    let r1 := check_stability(p1.borrow());
+    assert(r1.is_ok());
+}
+
+test fn stability_heat_2d_rejects_unstable_r() {
+    let bad2 := SimParams {
+        width: 9u32,
+        height: 9u32,
+        dx: 1.0,
+        dt: 0.3,
+        coeff: 1.0,
+        eq: Equation::Heat,
+        bc: Boundary::Neumann,
+    };
+    let r2 := check_stability(bad2.borrow());
+    assert(r2.is_err());
+}
+
+test fn stability_wave_zero_coeff_returns_none() {
+    let static_wave := SimParams {
+        width: 9u32,
+        height: 1u32,
+        dx: 1.0,
+        dt: 0.5,
+        coeff: 0.0,
+        eq: Equation::Wave,
+        bc: Boundary::Dirichlet(0.0),
+    };
+    let res := check_stability(static_wave.borrow());
+    let opt := try res else {
+        assert(false);
+        None
+    };
+    assert(opt.is_none());
+}
+
+test fn stability_wave_2d_rejects_unstable_cfl() {
+    let bad_wave := SimParams {
+        width: 9u32,
+        height: 9u32,
+        dx: 1.0,
+        dt: 0.8,
+        coeff: 1.0,
+        eq: Equation::Wave,
+        bc: Boundary::Dirichlet(0.0),
+    };
+    let r := check_stability(bad_wave.borrow());
+    assert(r.is_err());
+}
+
+test fn history_box_chain_tracks_count() {
+    var head: Box<HistoryNode>? = None;
+    let s0 := ProbeSample { step: 0u32, min_val: 0.0, max_val: 1.0, energy: 1.0, center: 1.0 };
+    let s1 := ProbeSample { step: 5u32, min_val: 0.1, max_val: 0.5, energy: 1.0, center: 0.5 };
+    head = Some(push_history(head, s0.borrow()));
+    head = Some(push_history(head, s1.borrow()));
+    assert(history_len(head.borrow()) == 2u32);
+}

@@ -1,0 +1,238 @@
+use alloc::Box;
+use alloc::List;
+use glob;
+use tree;
+use types;
+use self::types::{FsError, Node, NodeKind};
+
+pub type CmpOp [Eq, Gt, Lt]
+
+pub type Expr [
+    True,
+    Name(string),
+    TypeIs(NodeKind),
+    Size(CmpOp, u64),
+    Not(Box<Expr>),
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
+]
+
+pub type FindOptions {
+    pub min_depth: u32,
+    pub max_depth: u32?,
+}
+
+pub fn default_options() -> FindOptions {
+    FindOptions {
+        min_depth: 0u32,
+        max_depth: None,
+    }
+}
+
+fn cmp_u64(op: borrow CmpOp, actual: u64, target: u64) -> bool {
+    match op {
+        CmpOp::Eq => actual == target,
+        CmpOp::Gt => actual > target,
+        CmpOp::Lt => actual < target,
+    }
+}
+
+pub fn eval_expr(expr: borrow Expr, name: borrow string, kind: borrow NodeKind, size: u64) -> bool {
+    match expr {
+        Expr::True => true,
+        Expr::Name(pattern) => glob::glob_match(pattern, name),
+        Expr::TypeIs(expected_kind) => types::kind_eq(kind, expected_kind),
+        Expr::Size(op, threshold) => cmp_u64(op, size, threshold.copy()),
+        Expr::Not(inner) => !eval_expr(inner.borrow(), name, kind, size),
+        Expr::And(lhs, rhs) => {
+            eval_expr(lhs.borrow(), name, kind, size) && eval_expr(rhs.borrow(), name, kind, size)
+        }
+        Expr::Or(lhs, rhs) => {
+            eval_expr(lhs.borrow(), name, kind, size) || eval_expr(rhs.borrow(), name, kind, size)
+        }
+    }
+}
+
+fn can_descend(max_depth: borrow u32?, depth: u32) -> bool {
+    match max_depth {
+        Some(limit) => depth < limit.copy(),
+        None => true,
+    }
+}
+
+fn walk_find(
+    nodes: borrow List<Node>,
+    node_id: u32,
+    depth: u32,
+    expr: borrow Expr,
+    opts: borrow FindOptions,
+    out: share List<string>,
+) {
+    if depth >= opts
+        .min_depth
+        && eval_expr(
+        expr,
+        nodes[node_id].name.borrow(),
+        nodes[node_id].kind.borrow(),
+        nodes[node_id].size,
+    ) {
+        out.push(tree::full_path(nodes, node_id));
+    }
+    if !types::is_dir(nodes[node_id].kind.borrow())
+        || !can_descend(opts.max_depth.borrow(), depth) {
+        return;
+    }
+    let count := nodes[node_id].children.len();
+    loop i in 0u32..count {
+        let child_id := nodes[node_id].children[i];
+        if nodes[child_id].active {
+            walk_find(nodes, child_id, depth + 1u32, expr, opts, out);
+        }
+    }
+}
+
+pub fn find(
+    nodes: borrow List<Node>,
+    start_path: borrow string,
+    expr: borrow Expr,
+    opts: borrow FindOptions,
+) -> List<string> ! FsError {
+    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    var out: List<string> = [];
+    walk_find(nodes, start_id, 0u32, expr, opts, out.share());
+    Ok(out)
+}
+
+fn walk_find_with(
+    nodes: borrow List<Node>,
+    node_id: u32,
+    depth: u32,
+    opts: borrow FindOptions,
+    pred: borrow fn(borrow string, borrow NodeKind, u64) -> bool,
+    out: share List<string>,
+) {
+    if depth >= opts
+        .min_depth
+        && pred(nodes[node_id].name.borrow(), nodes[node_id].kind.borrow(), nodes[node_id].size) {
+        out.push(tree::full_path(nodes, node_id));
+    }
+    if !types::is_dir(nodes[node_id].kind.borrow())
+        || !can_descend(opts.max_depth.borrow(), depth) {
+        return;
+    }
+    let count := nodes[node_id].children.len();
+    loop i in 0u32..count {
+        let child_id := nodes[node_id].children[i];
+        if nodes[child_id].active {
+            walk_find_with(nodes, child_id, depth + 1u32, opts, pred, out);
+        }
+    }
+}
+
+// Walks the tree using a custom predicate closure over (name, kind, size).
+pub fn find_with(
+    nodes: borrow List<Node>,
+    start_path: borrow string,
+    opts: borrow FindOptions,
+    pred: borrow fn(borrow string, borrow NodeKind, u64) -> bool,
+) -> List<string> ! FsError {
+    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    var out: List<string> = [];
+    walk_find_with(nodes, start_id, 0u32, opts, pred, out.share());
+    Ok(out)
+}
+
+test fn test_find_and_or_not_expr() {
+    var fs := tree::new_fs();
+    let d1 := "/etc";
+    let d2 := "/var/log";
+    let f1 := "/etc/app.conf";
+    let f2 := "/var/log/app.log";
+    let f3 := "/var/log/readme.txt";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d1.borrow()) else { 0u32 };
+    let _ := try tree::mkdir_p(fs.nodes.share(), d2.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f1.borrow(), 256u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f2.borrow(), 2048u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f3.borrow(), 512u64) else { 0u32 };
+
+    let query := Expr::And(
+        Box(Expr::Or(Box(Expr::Name("*.conf")), Box(Expr::Name("*.log")))),
+        Box(Expr::Not(Box(Expr::TypeIs(NodeKind::Dir)))),
+    );
+    let root := "/";
+    let opts := default_options();
+    let hits := try find(fs.nodes.borrow(), root.borrow(), query.borrow(), opts.borrow()) else {
+        []
+    };
+    assert(
+        hits
+            .len() == 2u32
+            && glob::str_eq(hits[0].borrow(), f1.borrow())
+            && glob::str_eq(hits[1].borrow(), f2.borrow()),
+    );
+}
+
+test fn test_find_size_gt_and_depth_bounds() {
+    var fs := tree::new_fs();
+    let d := "/usr/local/bin";
+    let f1 := "/usr/small";
+    let f2 := "/usr/local/mid";
+    let f3 := "/usr/local/bin/tool";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f1.borrow(), 100u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f2.borrow(), 4096u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f3.borrow(), 8192u64) else { 0u32 };
+
+    let query := Expr::And(Box(Expr::TypeIs(NodeKind::File)), Box(Expr::Size(CmpOp::Gt, 1000u64)));
+    let start := "/usr";
+    let opts := FindOptions {
+        min_depth: 1u32,
+        max_depth: Some(2u32),
+    };
+    let hits := try find(fs.nodes.borrow(), start.borrow(), query.borrow(), opts.borrow()) else {
+        []
+    };
+    // depth 1 is /usr/small (too small); depth 2 is /usr/local/mid (matches); depth 3 is excluded.
+    assert(hits.len() == 1u32 && glob::str_eq(hits[0].borrow(), f2.borrow()));
+}
+
+test fn test_find_symlinks_only() {
+    var fs := tree::new_fs();
+    let d := "/usr/bin";
+    let f := "/usr/bin/python3.12";
+    let l := "/usr/bin/python3";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f.borrow(), 1024u64) else { 0u32 };
+    let _ := try tree::put_symlink(fs.nodes.share(), l.borrow(), f.borrow()) else { 0u32 };
+
+    let query := Expr::TypeIs(NodeKind::Symlink);
+    let root := "/";
+    let opts := default_options();
+    let hits := try find(fs.nodes.borrow(), root.borrow(), query.borrow(), opts.borrow()) else {
+        []
+    };
+    assert(hits.len() == 1u32 && glob::str_eq(hits[0].borrow(), l.borrow()));
+}
+
+test fn test_find_with_closure() {
+    var fs := tree::new_fs();
+    let d := "/src";
+    let f1 := "/src/main.mb";
+    let f2 := "/src/notes.md";
+    let _ := try tree::mkdir_p(fs.nodes.share(), d.borrow()) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f1.borrow(), 400u64) else { 0u32 };
+    let _ := try tree::put_file(fs.nodes.share(), f2.borrow(), 400u64) else { 0u32 };
+
+    let root := "/";
+    let opts := default_options();
+    let hits := try find_with(
+        fs.nodes.borrow(),
+        root.borrow(),
+        opts.borrow(),
+        fn(name: borrow string, kind: borrow NodeKind, size: u64) -> bool {
+            let suffix := ".mb";
+            types::kind_tag(kind) == 0u32 && name.ends_with(suffix.borrow()) && size >= 100u64
+        },
+    ) else { [] };
+    assert(hits.len() == 1u32 && glob::str_eq(hits[0].borrow(), f1.borrow()));
+}

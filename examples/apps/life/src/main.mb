@@ -1,0 +1,41 @@
+use grid;
+use rules;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn show(g: borrow grid::Grid) {
+    loop r in 0u32..8 {
+        loop c in 0u32..8 {
+            if grid::get(g, r, c) == 1 {
+                write_str("#");
+            } else {
+                write_str(".");
+            }
+        }
+        write_str("\n");
+    }
+}
+
+fn demo(label: string, rule: u32, gens: u32) {
+    var g: grid::Grid = [0u32; 8];
+    grid::set(g.share(), 0, 1);
+    grid::set(g.share(), 1, 2);
+    grid::set(g.share(), 2, 0);
+    grid::set(g.share(), 2, 1);
+    grid::set(g.share(), 2, 2);
+    grid::run(g.share(), rule, gens);
+    write_str(label);
+    write_str(" after ");
+    write_scalar(48u32 + gens);
+    write_str(" gens, population ");
+    write_scalar(48u32 + grid::population(g.borrow()));
+    write_str(":\n");
+    show(g.borrow());
+}
+
+fn main() -> i32 ! Error {
+    demo("life glider", rules::LIFE, 6);
+    demo("highlife glider", rules::HIGHLIFE, 6);
+    Ok(0)
+}

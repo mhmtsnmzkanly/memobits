@@ -1,0 +1,128 @@
+// Set-associative cache model with true LRU replacement.
+// ways == 1 gives a direct-mapped cache. Line size is 16 bytes.
+pub const MAX_LINES: u32 = 64;
+pub const LINE_SHIFT: u32 = 4;
+
+pub type Cache {
+    pub sets: u32,
+    pub ways: u32,
+    // Tag + 1 per line; 0 marks an invalid line.
+    pub tags: array<u32, 64>,
+    // Last-use stamp per line (larger is more recent).
+    pub stamps: array<u32, 64>,
+    pub clock: u32,
+    pub hits: u32,
+    pub misses: u32,
+}
+
+pub fn new_cache(sets: u32, ways: u32) -> Cache {
+    Cache {
+        sets: sets,
+        ways: ways,
+        tags: [0u32; 64],
+        stamps: [0u32; 64],
+        clock: 0u32,
+        hits: 0u32,
+        misses: 0u32,
+    }
+}
+
+// Simulate one access; returns true on a hit.
+pub fn access(c: share Cache, addr: u32) -> bool {
+    let block := addr >> LINE_SHIFT;
+    let set := block % c.sets;
+    let tag := block / c.sets + 1u32;
+    let base := set * c.ways;
+    c.clock = c.clock + 1u32;
+    var victim := base;
+    loop w in 0..c.ways {
+        let i := base + w;
+        if c.tags[i] == tag {
+            c.stamps[i] = c.clock;
+            c.hits = c.hits + 1u32;
+            return true;
+        }
+        // Prefer an invalid line, else the least recently used one.
+        if c.tags[victim] != 0u32 {
+            if c.tags[i] == 0u32 || c.stamps[i] < c.stamps[victim] {
+                victim = i;
+            }
+        }
+    }
+    c.tags[victim] = tag;
+    c.stamps[victim] = c.clock;
+    c.misses = c.misses + 1u32;
+    false
+}
+
+// Hit rate in whole percent (0 when nothing was accessed).
+pub fn hit_percent(c: borrow Cache) -> u32 {
+    let total := c.hits + c.misses;
+    if total == 0u32 {
+        0u32
+    } else {
+        c.hits * 100u32 / total
+    }
+}
+
+test fn cold_miss_then_hit() {
+    var c := new_cache(4u32, 1u32);
+    assert(access(c.share(), 0u32) == false);
+    assert(access(c.share(), 0u32));
+}
+
+test fn same_line_hits() {
+    var c := new_cache(4u32, 1u32);
+    access(c.share(), 0u32);
+    assert(access(c.share(), 15u32));
+    assert(access(c.share(), 16u32) == false);
+}
+
+test fn direct_mapped_conflict_thrashes() {
+    // 0 and 64 map to set 0 of a 4-set direct-mapped cache.
+    var c := new_cache(4u32, 1u32);
+    loop i in 0..10 {
+        access(c.share(), 0u32);
+        access(c.share(), 64u32);
+    }
+    assert(c.hits == 0u32);
+    assert(c.misses == 20u32);
+}
+
+test fn two_way_resolves_conflict() {
+    var c := new_cache(2u32, 2u32);
+    loop i in 0..10 {
+        access(c.share(), 0u32);
+        access(c.share(), 32u32);
+    }
+    assert(c.misses == 2u32);
+    assert(c.hits == 18u32);
+    assert(hit_percent(c.borrow()) == 90u32);
+}
+
+test fn lru_evicts_least_recent() {
+    // One set, two ways: blocks A=0, B=16, C=32.
+    var c := new_cache(1u32, 2u32);
+    access(c.share(), 0u32);
+    access(c.share(), 16u32);
+    access(c.share(), 0u32);
+    access(c.share(), 32u32);
+    assert(access(c.share(), 0u32));
+    assert(access(c.share(), 16u32) == false);
+}
+
+test fn lru_cyclic_overflow_never_hits() {
+    // Cycling ways+1 blocks defeats LRU entirely.
+    var c := new_cache(1u32, 2u32);
+    loop i in 0..9 {
+        access(c.share(), 0u32);
+        access(c.share(), 16u32);
+        access(c.share(), 32u32);
+    }
+    assert(c.hits == 0u32);
+}
+
+test fn empty_hit_rate_is_zero() {
+    let c := new_cache(4u32, 1u32);
+    assert(hit_percent(c.borrow()) == 0u32);
+}

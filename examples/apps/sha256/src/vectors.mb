@@ -1,0 +1,83 @@
+use hex;
+use sha;
+
+// Hashes `text` and compares the hex digest with `expected`.
+fn matches(text: string, expected: string) -> bool {
+    var d: sha::Digest = [0u32; 8];
+    var h: hex::HexBuf = [0u8; 64];
+    let ok := sha::hash(text.borrow(), d.share());
+    hex::to_hex(d.borrow(), h.share());
+    ok && hex::hex_eq(h.borrow(), expected.borrow())
+}
+
+test fn vector_empty() {
+    assert(matches("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+}
+
+test fn vector_abc() {
+    assert(matches("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+
+test fn vector_two_block_nist() {
+    assert(
+        matches(
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+        ),
+    );
+}
+
+test fn vector_fox() {
+    assert(
+        matches(
+            "The quick brown fox jumps over the lazy dog",
+            "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592",
+        ),
+    );
+}
+
+test fn vector_fox_with_period() {
+    assert(
+        matches(
+            "The quick brown fox jumps over the lazy dog.",
+            "ef537f25c895bfa782526529a9b63d97aa631564d5d789c2b765448c8635fb6c",
+        ),
+    );
+}
+
+test fn vector_55_bytes_single_block() {
+    // 55 bytes is the longest message whose padding still fits one block.
+    let text := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert(text.len() == 55);
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+        ),
+    );
+}
+
+test fn vector_56_bytes_two_blocks() {
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+        ),
+    );
+}
+
+test fn vector_64_bytes() {
+    assert(
+        matches(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+        ),
+    );
+}
+
+test fn too_long_is_rejected() {
+    var d: sha::Digest = [0u32; 8];
+    let text := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert(!sha::hash(text.borrow(), d.share()));
+    assert(d[0] == 0u32);
+}

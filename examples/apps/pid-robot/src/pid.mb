@@ -1,0 +1,115 @@
+// Anti-windup PID controller with low-pass filtered derivative.
+
+use math;
+use types;
+use self::math::clamp_f64;
+use self::types::{PidGains, SimError};
+
+pub type PidController {
+    pub gains: PidGains,
+    pub integral: f64,
+    pub prev_error: f64,
+    pub filtered_d: f64,
+    pub has_prev: bool,
+} extend {
+    pub fn new(gains: borrow PidGains) -> PidController {
+        PidController {
+            gains: PidGains {
+                kp: gains.kp,
+                ki: gains.ki,
+                kd: gains.kd,
+                i_max: gains.i_max,
+                d_alpha: gains.d_alpha,
+            },
+            integral: 0.0,
+            prev_error: 0.0,
+            filtered_d: 0.0,
+            has_prev: false,
+        }
+    }
+
+    pub fn reset(share self) {
+        self.integral = 0.0;
+        self.prev_error = 0.0;
+        self.filtered_d = 0.0;
+        self.has_prev = false;
+    }
+
+    // Computes clamped steering command from tracking error (target - measurement).
+    pub fn step(share self, error: f64, dt: f64, u_max: f64) -> f64 {
+        self.integral = clamp_f64(self.integral + error * dt, -self.gains.i_max, self.gains.i_max);
+        let raw_d := if self.has_prev {
+            (error - self.prev_error) / dt
+        } else {
+            0.0
+        };
+        let a := self.gains.d_alpha;
+        self.filtered_d = a * raw_d + (1.0 - a) * self.filtered_d;
+        self.prev_error = error;
+        self.has_prev = true;
+
+        let u := self
+            .gains
+            .kp * error
+            + self
+            .gains
+            .ki * self
+            .integral
+            + self
+            .gains
+            .kd * self
+            .filtered_d;
+        clamp_f64(u, -u_max, u_max)
+    }
+}
+
+pub fn step_controller(ctrl: share PidController, error: f64, dt: f64, u_max: f64) -> f64 {
+    ctrl.step(error, dt, u_max)
+}
+
+pub fn validate_gains(gains: borrow PidGains) -> () ! SimError {
+    if gains.kp < 0.0 || gains.ki < 0.0 || gains.kd < 0.0 || gains.i_max < 0.0 {
+        return Err(SimError { code: 3u32, step: 0u32 });
+    }
+    if gains.d_alpha <= 0.0 || gains.d_alpha > 1.0 {
+        return Err(SimError { code: 4u32, step: 0u32 });
+    }
+    Ok(())
+}
+
+test fn pid_proportional_plus_integral_step() {
+    let gains := PidGains { kp: 8.0, ki: 2.0, kd: 0.0, i_max: 5.0, d_alpha: 1.0 };
+    var pid := PidController::new(gains.borrow());
+    let u1 := pid.step(2.0, 0.5, 50.0);
+    assert(math::abs_f64(u1 - 18.0) < 1.0e-9);
+}
+
+test fn pid_anti_windup_clamps_integral() {
+    let gains := PidGains { kp: 8.0, ki: 2.0, kd: 0.0, i_max: 5.0, d_alpha: 1.0 };
+    var pid := PidController::new(gains.borrow());
+    loop _ in 0u32..20 {
+        let _ := pid.step(10.0, 0.5, 100.0);
+    }
+    assert(math::abs_f64(pid.integral - 5.0) < 1.0e-9);
+}
+
+test fn pid_derivative_damps_step_change() {
+    let gains := PidGains { kp: 1.0, ki: 0.0, kd: 0.5, i_max: 1.0, d_alpha: 0.5 };
+    var pid := PidController::new(gains.borrow());
+    let _ := pid.step(0.0, 0.1, 100.0);
+    // raw_d = 10.0, filtered_d = 0.5 * 10.0 = 5.0, D = 2.5, P = 1.0 -> 3.5
+    let u := pid.step(1.0, 0.1, 100.0);
+    assert(math::abs_f64(u - 3.5) < 1.0e-9);
+}
+
+test fn validate_gains_rejects_negative_kp() {
+    let bad_kp := PidGains { kp: -1.0, ki: 0.0, kd: 0.0, i_max: 1.0, d_alpha: 0.5 };
+    let r1 := validate_gains(bad_kp.borrow());
+    assert(r1.is_err());
+}
+
+test fn validate_gains_rejects_zero_alpha() {
+    let bad_alpha := PidGains { kp: 1.0, ki: 0.0, kd: 0.0, i_max: 1.0, d_alpha: 0.0 };
+    let r2 := validate_gains(bad_alpha.borrow());
+    assert(r2.is_err());
+}

@@ -1,0 +1,123 @@
+use tables;
+
+pub type Digest = array<u32, 8>;
+pub type Buf = array<u8, 128>;
+type Schedule = array<u32, 64>;
+
+// Largest message this fixed, heap-free buffer can hold (two blocks incl. padding).
+pub const MAX_LEN: u32 = 119;
+
+fn big_sigma0(x: u32) -> u32 {
+    x.rotate_right(2) ^ x.rotate_right(13) ^ x.rotate_right(22)
+}
+
+fn big_sigma1(x: u32) -> u32 {
+    x.rotate_right(6) ^ x.rotate_right(11) ^ x.rotate_right(25)
+}
+
+fn small_sigma0(x: u32) -> u32 {
+    x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3)
+}
+
+fn small_sigma1(x: u32) -> u32 {
+    x.rotate_right(17) ^ x.rotate_right(19) ^ (x >> 10)
+}
+
+fn choose(e: u32, f: u32, g: u32) -> u32 {
+    (e & f) ^ ((e ^ 0xFFFF_FFFF_u32) & g)
+}
+
+fn majority(a: u32, b: u32, c: u32) -> u32 {
+    (a & b) ^ (a & c) ^ (b & c)
+}
+
+// Processes the 64-byte block starting at `base` and folds it into `state`.
+fn compress(state: share Digest, buf: borrow Buf, base: u32) {
+    var w: Schedule = [0u32; 64];
+    loop t in 0u32..16 {
+        let i := base + t * 4;
+        w[t] = ((buf[i] as u32) << 24) | ((buf[i + 1] as u32) << 16) | (
+            (buf[i + 2] as u32) << 8
+        ) | (buf[i + 3] as u32);
+    }
+    loop t in 16u32..64 {
+        w[t] = small_sigma1(w[t - 2])
+            .wrapping_add(w[t - 7])
+            .wrapping_add(small_sigma0(w[t - 15]))
+            .wrapping_add(w[t - 16]);
+    }
+    var a := state[0];
+    var b := state[1];
+    var c := state[2];
+    var d := state[3];
+    var e := state[4];
+    var f := state[5];
+    var g := state[6];
+    var h := state[7];
+    loop t in 0u32..64 {
+        let t1 := h
+            .wrapping_add(big_sigma1(e))
+            .wrapping_add(choose(e, f, g))
+            .wrapping_add(tables::K[t])
+            .wrapping_add(w[t]);
+        let t2 := big_sigma0(a).wrapping_add(majority(a, b, c));
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+    }
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
+    state[5] = state[5].wrapping_add(f);
+    state[6] = state[6].wrapping_add(g);
+    state[7] = state[7].wrapping_add(h);
+}
+
+// SHA-256 of the UTF-8 bytes of `data` into `out`. Returns false (leaving `out`
+// untouched) when the message is longer than MAX_LEN bytes.
+pub fn hash(data: borrow string, out: share Digest) -> bool {
+    let n := data.len();
+    if n > MAX_LEN {
+        return false;
+    }
+    var buf: Buf = [0u8; 128];
+    loop i in 0..n {
+        buf[i] = match data.byte_at(i) {
+            Some(b) => b,
+            None => 0u8,
+        };
+    }
+    buf[n] = 0x80_u8;
+    let blocks := if n + 9 <= 64 { 1u32 } else { 2u32 };
+    let end := blocks * 64;
+    let bits := (n as u64) * 8u64;
+    loop k in 0u32..8 {
+        buf[end - 1 - k] = ((bits >> (k * 8)) & 0xFF_u64) as u8;
+    }
+    loop i in 0u32..8 {
+        out[i] = tables::H0[i];
+    }
+    loop blk in 0..blocks {
+        compress(out.share(), buf.borrow(), blk * 64);
+    }
+    true
+}
+
+test fn rotation_wraps_bits() {
+    assert(0x80000001_u32.rotate_right(1) == 0xC0000000_u32);
+    assert(0x80000001_u32.rotate_left(1) == 0x00000003_u32);
+}
+
+test fn sigma_and_choice_functions() {
+    assert(choose(0xFFFF_FFFF_u32, 0x1234_5678_u32, 0u32) == 0x1234_5678_u32);
+    assert(choose(0u32, 0u32, 0x1234_5678_u32) == 0x1234_5678_u32);
+    assert(majority(1u32, 1u32, 0u32) == 1u32);
+    assert(small_sigma0(0u32) == 0u32);
+}

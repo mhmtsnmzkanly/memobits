@@ -1,0 +1,30 @@
+use cache;
+use trace;
+
+extern fn write_str(text: string);
+extern fn write_scalar(value: u32);
+
+fn report(label: string, percent: u32) {
+    write_str(label);
+    write_str(": ");
+    if percent >= 100u32 {
+        write_scalar(49u32);
+    }
+    if percent >= 10u32 {
+        write_scalar(48u32 + percent / 10u32 % 10u32);
+    }
+    write_scalar(48u32 + percent % 10u32);
+    write_str("%\n");
+}
+
+fn main() -> i32 ! Error {
+    var seq := cache::new_cache(16u32, 1u32);
+    report("sequential direct", trace::sequential(seq.share(), 64u32, 4u32));
+    var dm := cache::new_cache(8u32, 1u32);
+    report("random direct-mapped", trace::random(dm.share(), 7u32, 2048u32, 500u32));
+    var lru := cache::new_cache(4u32, 2u32);
+    report("random 2-way lru", trace::random(lru.share(), 7u32, 2048u32, 500u32));
+    var big := cache::new_cache(1u32, 8u32);
+    report("random 8-way lru", trace::random(big.share(), 7u32, 2048u32, 500u32));
+    Ok(0)
+}

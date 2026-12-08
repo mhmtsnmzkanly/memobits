@@ -1,0 +1,99 @@
+use alloc::List;
+use block::{count_blocks_where, insert_title_if_missing, parse_blocks, remove_thematic_breaks};
+use html::{collect_stats, convert_markdown, render_blocks};
+use types::{Block, RenderOptions, default_options, error_label};
+
+extern fn write_str(text: string);
+
+fn put(s: string) {
+    write_str(s);
+}
+
+fn is_heading_block(blk: borrow Block) -> bool {
+    match blk {
+        Block::Heading(_, _) => true,
+        _ => false,
+    }
+}
+
+fn sample_document() -> string {
+    var md := "# Memobits Markdown\n\n";
+    md.push_str("Convert **bold**, *italic*, ***both***, ~~old~~, and `code` spans.\n");
+    md
+        .push_str(
+        "Visit [the guide](https://example.org/docs?v=1&lang=mb) or ![logo](logo.svg).\n\n",
+    );
+    md.push_str("## Features\n\n");
+    md.push_str("- ATX headings & thematic breaks\n");
+    md.push_str("- Ordered & unordered lists\n");
+    md.push_str("- Escaped punctuation: \\*literal\\* and snake_case_id\n\n");
+    md.push_str("1. Parse blocks\n");
+    md.push_str("2. Parse inline AST\n");
+    md.push_str("3. Render escaped HTML\n\n");
+    md.push_str("> Note: `<script>` tags in text & code are escaped.\n\n");
+    md.push_str("```rust\nfn greet() {{ println!(\"hi & bye\"); }}\n```\n\n");
+    md.push_str("---\n");
+    md
+}
+
+fn report_strict_error(label: string, src: string) {
+    let opts := RenderOptions {
+        wrap_document: false,
+        title: "Strict",
+        strict: true,
+    };
+    let res := convert_markdown(src.borrow(), opts.borrow());
+    match res {
+        Ok(_) => put("  {label}: unexpected ok\n"),
+        Err(err) => {
+            let name := error_label(err.kind.borrow());
+            let line := err.line;
+            put("  {label}: [{name}] line {line}\n");
+        }
+    }
+}
+
+fn main() -> i32 ! Error {
+    let md := sample_document();
+    let blocks := try parse_blocks(md.borrow(), true) else err {
+        let name := error_label(err.kind.borrow());
+        let line := err.line;
+        put("Parse error: [{name}] line {line}\n");
+        return Ok(1);
+    };
+
+    let stats := collect_stats(blocks.borrow());
+    let heading_count := count_blocks_where(blocks.borrow(), is_heading_block);
+    let n_blocks := stats.blocks;
+    let n_paras := stats.paragraphs;
+    let n_lists := stats.lists;
+    let n_quotes := stats.quotes;
+    let n_code := stats.code_blocks;
+    let n_rules := stats.rules;
+    let n_links := stats.links;
+    put("=== Stats ===\n");
+    put(
+        "blocks={n_blocks} headings={heading_count} paragraphs={n_paras} lists={n_lists} quotes={n_quotes} code={n_code} rules={n_rules} links={n_links}\n",
+    );
+
+    let html_out := render_blocks(blocks.borrow());
+    put("=== HTML ===\n");
+    put(html_out);
+
+    let snippet := "Body line.\n\n---\n\nTail line.";
+    var edited := try parse_blocks(snippet.borrow(), false) else { [] };
+    let before := edited.len();
+    let added := insert_title_if_missing(edited.share(), "Overview");
+    let removed := remove_thematic_breaks(edited.share());
+    let after := edited.len();
+    put("=== AST Transform ===\n");
+    put("before={before} inserted_h1={added} removed_rules={removed} after={after}\n");
+
+    put("=== Strict Error Tour ===\n");
+    report_strict_error("empty", "   \n");
+    report_strict_error("heading_depth", "####### Level 7\n");
+    report_strict_error("unclosed_fence", "# Head\n\n```mb\nlet a := 1;\n");
+
+    let _ := default_options();
+    Ok(0)
+}

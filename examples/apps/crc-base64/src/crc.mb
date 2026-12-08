@@ -1,0 +1,40 @@
+use tables;
+
+// CRC-32 (IEEE) of the UTF-8 bytes of `data`, table driven.
+pub fn crc32(data: borrow string) -> u32 {
+    var crc: u32 = 0xFFFF_FFFF_u32;
+    loop i in 0..data.len() {
+        let byte := match data.byte_at(i) {
+            Some(b) => b as u32,
+            None => 0u32,
+        };
+        let index := (crc ^ byte) & 0xFF_u32;
+        crc = (crc >> 8) ^ tables::CRC_TABLE[index];
+    }
+    crc ^ 0xFFFF_FFFF_u32
+}
+
+// Owned-string wrapper: LANG-12 forbids literals for `borrow string`.
+fn crc_of(text: string) -> u32 {
+    crc32(text.borrow())
+}
+
+test fn crc_check_value() {
+    assert(crc_of("123456789") == 0xCBF43926_u32);
+}
+
+test fn crc_empty() {
+    assert(crc_of("") == 0u32);
+}
+
+test fn crc_known_strings() {
+    assert(crc_of("a") == 0xE8B7BE43_u32);
+    assert(crc_of("abc") == 0x352441C2_u32);
+    assert(crc_of("The quick brown fox jumps over the lazy dog") == 0x414FA339_u32);
+}
+
+test fn crc_table_anchors() {
+    assert(tables::CRC_TABLE[0] == 0u32);
+    assert(tables::CRC_TABLE[1] == 0x77073096_u32);
+    assert(tables::CRC_TABLE[255] == 0x2D02EF8D_u32);
+}

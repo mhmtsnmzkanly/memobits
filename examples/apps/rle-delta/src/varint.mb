@@ -1,0 +1,167 @@
+use alloc::List;
+
+pub type ErrKind [
+    TruncatedVarint,
+    VarintOverflow,
+    BadMagic,
+    UnsupportedVersion,
+    ChecksumMismatch,
+    EmptySeries,
+    CountMismatch,
+]
+
+pub type CodecError: Error {
+    pub offset: u32,
+    pub kind: ErrKind,
+}
+
+pub fn make_err(code: u32, offset: u32, kind: ErrKind) -> CodecError {
+    CodecError { code: code, offset: offset, kind: kind }
+}
+
+const FNV_OFFSET: u32 = 0x811C9DC5_u32;
+const FNV_PRIME: u32 = 0x01000193_u32;
+
+// Computes FNV-1a 32-bit checksum over `buf[0..len]`.
+pub fn fnv1a_32(buf: borrow List<u8>, len: u32) -> u32 {
+    var hash := FNV_OFFSET;
+    loop i in 0u32..len {
+        hash = (hash ^ (buf[i] as u32)).wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+// ZigZag encodes signed 64-bit integer so small magnitudes become small unsigned integers.
+pub fn encode_zigzag(v: i64) -> u64 {
+    ((v << 1) ^ (v >> 63)) as u64
+}
+
+// Decodes a ZigZag-encoded unsigned 64-bit integer back to `i64`.
+pub fn decode_zigzag(u: u64) -> i64 {
+    let shifted := (u >> 1) as i64;
+    let sign := -((u & 1u64) as i64);
+    shifted ^ sign
+}
+
+// Appends an unsigned LEB128 varint (1..=10 bytes) to `out`.
+pub fn write_uvarint(out: share List<u8>, value: u64) {
+    var v := value;
+    loop {
+        let low := (v & 0x7F_u64) as u8;
+        v = v >> 7;
+        if v == 0u64 {
+            out.push(low);
+            break;
+        }
+        out.push(low | 0x80_u8);
+    }
+}
+
+// Reads an unsigned LEB128 varint starting at `pos`, returning `(value, next_pos)`.
+pub fn read_uvarint(buf: borrow List<u8>, pos: u32) -> (u64, u32) ! CodecError {
+    var result: u64 = 0u64;
+    var shift: u32 = 0u32;
+    var idx := pos;
+    let limit := buf.len();
+    loop {
+        if idx >= limit {
+            return Err(make_err(1u32, idx, ErrKind::TruncatedVarint));
+        }
+        let byte := buf[idx];
+        idx += 1u32;
+        if shift == 63u32 && byte > 1u8 {
+            return Err(make_err(2u32, idx - 1u32, ErrKind::VarintOverflow));
+        }
+        let payload := (byte & 0x7F_u8) as u64;
+        result = result | (payload << shift);
+        if (byte & 0x80_u8) == 0u8 {
+            return Ok((result, idx));
+        }
+        shift += 7u32;
+        if shift > 63u32 {
+            return Err(make_err(2u32, idx - 1u32, ErrKind::VarintOverflow));
+        }
+    }
+}
+
+// Appends a ZigZag-encoded signed varint to `out`.
+pub fn write_svarint(out: share List<u8>, value: i64) {
+    write_uvarint(out.share(), encode_zigzag(value));
+}
+
+// Reads a ZigZag-encoded signed varint starting at `pos`.
+pub fn read_svarint(buf: borrow List<u8>, pos: u32) -> (i64, u32) ! CodecError {
+    let pair := try read_uvarint(buf, pos) else e { return Err(e); };
+    let (raw, next_pos) := pair;
+    Ok((decode_zigzag(raw), next_pos))
+}
+
+test fn zigzag_known_vectors() {
+    assert(encode_zigzag(0i64) == 0u64);
+    assert(encode_zigzag(-1i64) == 1u64);
+    assert(encode_zigzag(1i64) == 2u64);
+    assert(encode_zigzag(-2i64) == 3u64);
+    assert(encode_zigzag(2147483647i64) == 4294967294u64);
+    assert(encode_zigzag(-2147483648i64) == 4294967295u64);
+    assert(encode_zigzag(9223372036854775807i64) == 0xFFFF_FFFF_FFFF_FFFE_u64);
+    assert(encode_zigzag(-9223372036854775807i64 - 1i64) == 0xFFFF_FFFF_FFFF_FFFF_u64);
+    assert(decode_zigzag(0xFFFF_FFFF_FFFF_FFFF_u64) == (-9223372036854775807i64 - 1i64));
+}
+
+test fn uvarint_known_vectors() {
+    var buf: List<u8> = [];
+    write_uvarint(buf.share(), 624485u64);
+    assert(buf.len() == 3u32);
+    assert(buf[0] == 0xE5_u8);
+    assert(buf[1] == 0x8E_u8);
+    assert(buf[2] == 0x26_u8);
+    let decoded := try read_uvarint(buf.borrow(), 0u32) else { (0u64, 0u32) };
+    let (val, next_pos) := decoded;
+    assert(val == 624485u64);
+    assert(next_pos == 3u32);
+}
+
+test fn svarint_round_trip_extremes() {
+    var buf: List<u8> = [];
+    let values := [
+        0i64,
+        -1i64,
+        1i64,
+        -64i64,
+        64i64,
+        -8192i64,
+        123456789i64,
+        9223372036854775807i64,
+        -9223372036854775807i64 - 1i64,
+    ];
+    loop v in values {
+        write_svarint(buf.share(), v);
+    }
+    var pos: u32 = 0u32;
+    loop expected in values {
+        let res := read_svarint(buf.borrow(), pos);
+        assert(res.is_ok());
+        let (actual, next_pos) := try res else { (0i64, 0u32) };
+        assert(actual == expected);
+        pos = next_pos;
+    }
+    assert(pos == buf.len());
+}
+
+test fn varint_rejects_truncated_and_overflow() {
+    var empty: List<u8> = [];
+    let r_empty := read_uvarint(empty.borrow(), 0u32);
+    assert(r_empty.is_err());
+
+    var truncated: List<u8> = [0x80_u8];
+    let r_trunc := read_uvarint(truncated.borrow(), 0u32);
+    assert(r_trunc.is_err());
+
+    var over: List<u8> = [];
+    loop _ in 0u32..10 {
+        over.push(0x80_u8);
+    }
+    over[9] = 0x02_u8;
+    let r_over := read_uvarint(over.borrow(), 0u32);
+    assert(r_over.is_err());
+}

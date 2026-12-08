@@ -1,0 +1,342 @@
+use alloc::Box;
+
+// Four incoming approaches at the intersection.
+// Lane indices: 0=N_Thru, 1=N_Left, 2=S_Thru, 3=S_Left,
+//               4=E_Thru, 5=E_Left, 6=W_Thru, 7=W_Left.
+pub type Approach [North, South, East, West]
+
+pub type Turn [Through, Left, Right]
+
+pub type VehicleKind [Car, Bus, Emergency]
+
+// Four-phase NEMA-style signal sequence with protected left turns.
+pub type PhaseId [NsLeft, NsThrough, EwLeft, EwThrough]
+
+pub type SignalColor [Red, Yellow, Green, AllRed]
+
+pub type ControllerMode [Fixed, Actuated]
+
+pub type JunctionError: Error {
+    pub phase_idx: u32,
+    pub lane_idx: u32,
+}
+
+pub const NUM_PHASES: u32 = 4u32;
+pub const NUM_LANES: u32 = 8u32;
+
+// Timing parameters (ticks) per phase: [min_green, max_green, yellow, all_red].
+pub const PHASE_MIN_GREEN: array<u32, 4> = [4u32, 8u32, 4u32, 8u32];
+pub const PHASE_MAX_GREEN: array<u32, 4> = [10u32, 18u32, 10u32, 18u32];
+pub const PHASE_YELLOW: array<u32, 4> = [2u32, 3u32, 2u32, 3u32];
+pub const PHASE_ALL_RED: array<u32, 4> = [1u32, 1u32, 1u32, 1u32];
+
+// Lane-to-phase green mask: 1 = lane gets green during phase (phase * 8 + lane).
+// Lanes: 0=N_Thru, 1=N_Left, 2=S_Thru, 3=S_Left, 4=E_Thru, 5=E_Left, 6=W_Thru, 7=W_Left.
+pub const PHASE_LANE_MASK: array<u8, 32> = [
+    0u8,
+    1u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8, // NsLeft
+    1u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8, // NsThrough
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    1u8, // EwLeft
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    1u8,
+    0u8, // EwThrough
+];
+
+// Single-character ASCII codes for phase/signal rendering.
+pub const COLOR_CHARS: array<char, 4> = ['R', 'Y', 'G', 'A'];
+
+pub type Vehicle {
+    pub id: u32,
+    pub kind: VehicleKind,
+    pub approach: Approach,
+    pub turn: Turn,
+    pub arrival_tick: u32,
+    pub wait_ticks: u32,
+    pub clearance_ticks: u32,
+}
+
+pub type PhaseTiming {
+    pub min_green: u32,
+    pub max_green: u32,
+    pub yellow: u32,
+    pub all_red: u32,
+}
+
+pub type SimConfig {
+    pub seed: u32,
+    pub total_ticks: u32,
+    pub startup_lost: u32,
+    pub max_lane_capacity: u32,
+    pub mode: ControllerMode,
+}
+
+// Recursive log of completed signal phases (boxed singly-linked history).
+pub type PhaseLog [
+    Empty,
+    Entry(PhaseId, u32, u32, u32, Box<PhaseLog>),
+]
+
+pub fn clone_approach(a: borrow Approach) -> Approach {
+    match a {
+        Approach::North => Approach::North,
+        Approach::South => Approach::South,
+        Approach::East => Approach::East,
+        Approach::West => Approach::West,
+    }
+}
+
+pub fn clone_turn(t: borrow Turn) -> Turn {
+    match t {
+        Turn::Through => Turn::Through,
+        Turn::Left => Turn::Left,
+        Turn::Right => Turn::Right,
+    }
+}
+
+pub fn clone_kind(k: borrow VehicleKind) -> VehicleKind {
+    match k {
+        VehicleKind::Car => VehicleKind::Car,
+        VehicleKind::Bus => VehicleKind::Bus,
+        VehicleKind::Emergency => VehicleKind::Emergency,
+    }
+}
+
+pub fn clone_phase(p: borrow PhaseId) -> PhaseId {
+    match p {
+        PhaseId::NsLeft => PhaseId::NsLeft,
+        PhaseId::NsThrough => PhaseId::NsThrough,
+        PhaseId::EwLeft => PhaseId::EwLeft,
+        PhaseId::EwThrough => PhaseId::EwThrough,
+    }
+}
+
+pub fn clone_color(c: borrow SignalColor) -> SignalColor {
+    match c {
+        SignalColor::Red => SignalColor::Red,
+        SignalColor::Yellow => SignalColor::Yellow,
+        SignalColor::Green => SignalColor::Green,
+        SignalColor::AllRed => SignalColor::AllRed,
+    }
+}
+
+pub fn clone_mode(m: borrow ControllerMode) -> ControllerMode {
+    match m {
+        ControllerMode::Fixed => ControllerMode::Fixed,
+        ControllerMode::Actuated => ControllerMode::Actuated,
+    }
+}
+
+pub fn clone_vehicle(v: borrow Vehicle) -> Vehicle {
+    Vehicle {
+        id: v.id,
+        kind: clone_kind(v.kind.borrow()),
+        approach: clone_approach(v.approach.borrow()),
+        turn: clone_turn(v.turn.borrow()),
+        arrival_tick: v.arrival_tick,
+        wait_ticks: v.wait_ticks,
+        clearance_ticks: v.clearance_ticks,
+    }
+}
+
+pub fn phase_index(p: borrow PhaseId) -> u32 {
+    match p {
+        PhaseId::NsLeft => 0u32,
+        PhaseId::NsThrough => 1u32,
+        PhaseId::EwLeft => 2u32,
+        PhaseId::EwThrough => 3u32,
+    }
+}
+
+pub fn same_phase(a: borrow PhaseId, b: borrow PhaseId) -> bool {
+    phase_index(a) == phase_index(b)
+}
+
+pub fn phase_from_index(idx: u32) -> PhaseId ! JunctionError {
+    if idx == 0u32 {
+        Ok(PhaseId::NsLeft)
+    } else if idx == 1u32 {
+        Ok(PhaseId::NsThrough)
+    } else if idx == 2u32 {
+        Ok(PhaseId::EwLeft)
+    } else if idx == 3u32 {
+        Ok(PhaseId::EwThrough)
+    } else {
+        Err(JunctionError { code: 1u32, phase_idx: idx, lane_idx: 0u32 })
+    }
+}
+
+pub fn next_phase(p: borrow PhaseId) -> PhaseId {
+    match p {
+        PhaseId::NsLeft => PhaseId::NsThrough,
+        PhaseId::NsThrough => PhaseId::EwLeft,
+        PhaseId::EwLeft => PhaseId::EwThrough,
+        PhaseId::EwThrough => PhaseId::NsLeft,
+    }
+}
+
+pub fn phase_name(p: borrow PhaseId) -> string {
+    match p {
+        PhaseId::NsLeft => "NS-L",
+        PhaseId::NsThrough => "NS-T",
+        PhaseId::EwLeft => "EW-L",
+        PhaseId::EwThrough => "EW-T",
+    }
+}
+
+pub fn color_char(c: borrow SignalColor) -> char {
+    match c {
+        SignalColor::Red => COLOR_CHARS[0],
+        SignalColor::Yellow => COLOR_CHARS[1],
+        SignalColor::Green => COLOR_CHARS[2],
+        SignalColor::AllRed => COLOR_CHARS[3],
+    }
+}
+
+pub fn color_code(c: borrow SignalColor) -> u32 {
+    color_char(c) as u32
+}
+
+pub fn approach_index(a: borrow Approach) -> u32 {
+    match a {
+        Approach::North => 0u32,
+        Approach::South => 1u32,
+        Approach::East => 2u32,
+        Approach::West => 3u32,
+    }
+}
+
+pub fn lane_index(a: borrow Approach, t: borrow Turn) -> u32 {
+    let base := approach_index(a) * 2u32;
+    match t {
+        Turn::Left => base + 1u32,
+        Turn::Through => base,
+        Turn::Right => base,
+    }
+}
+
+pub fn lane_phase(lane: u32) -> PhaseId ! JunctionError {
+    if lane >= NUM_LANES {
+        return Err(JunctionError { code: 2u32, phase_idx: 0u32, lane_idx: lane });
+    }
+    if lane == 1u32 || lane == 3u32 {
+        Ok(PhaseId::NsLeft)
+    } else if lane == 0u32 || lane == 2u32 {
+        Ok(PhaseId::NsThrough)
+    } else if lane == 5u32 || lane == 7u32 {
+        Ok(PhaseId::EwLeft)
+    } else {
+        Ok(PhaseId::EwThrough)
+    }
+}
+
+pub fn lane_served_by(phase: borrow PhaseId, lane: u32) -> bool {
+    if lane >= NUM_LANES {
+        return false;
+    }
+    let idx := phase_index(phase) * NUM_LANES + lane;
+    PHASE_LANE_MASK[idx] == 1u8
+}
+
+pub fn vehicle_clearance(kind: borrow VehicleKind) -> u32 {
+    match kind {
+        VehicleKind::Car => 1u32,
+        VehicleKind::Bus => 2u32,
+        VehicleKind::Emergency => 1u32,
+    }
+}
+
+pub fn is_emergency(v: borrow Vehicle) -> bool {
+    match v.kind {
+        VehicleKind::Emergency => true,
+        _ => false,
+    }
+}
+
+pub fn default_timing(phase: borrow PhaseId) -> PhaseTiming {
+    let i := phase_index(phase);
+    PhaseTiming {
+        min_green: PHASE_MIN_GREEN[i],
+        max_green: PHASE_MAX_GREEN[i],
+        yellow: PHASE_YELLOW[i],
+        all_red: PHASE_ALL_RED[i],
+    }
+}
+
+pub fn default_config(mode: ControllerMode) -> SimConfig {
+    SimConfig {
+        seed: 0x5A17_C0DE_u32,
+        total_ticks: 60u32,
+        startup_lost: 1u32,
+        max_lane_capacity: 16u32,
+        mode: mode,
+    }
+}
+
+pub fn phase_log_len(log: borrow PhaseLog) -> u32 {
+    match log {
+        PhaseLog::Empty => 0u32,
+        PhaseLog::Entry(_, _, _, _, rest) => 1u32 + phase_log_len(rest.borrow()),
+    }
+}
+
+test fn phase_lane_mask_is_conflict_free() {
+    loop lane in 0u32..NUM_LANES {
+        var green_phases: u32 = 0u32;
+        loop p in 0u32..NUM_PHASES {
+            let phase := try phase_from_index(p) else { PhaseId::NsLeft };
+            if lane_served_by(phase.borrow(), lane) {
+                green_phases += 1u32;
+            }
+        }
+        assert(green_phases == 1u32);
+    }
+}
+
+test fn lane_mapping_and_errors() {
+    let n := Approach::North;
+    let w := Approach::West;
+    let t := Turn::Through;
+    let l := Turn::Left;
+    let r := Turn::Right;
+    assert(lane_index(n.borrow(), t.borrow()) == 0u32);
+    assert(lane_index(n.borrow(), l.borrow()) == 1u32);
+    assert(lane_index(w.borrow(), r.borrow()) == 6u32);
+    let bad_phase := phase_from_index(9u32);
+    assert(bad_phase.is_err());
+    let bad_lane := lane_phase(8u32);
+    assert(bad_lane.is_err());
+    let g := SignalColor::Green;
+    assert(color_code(g.borrow()) == 71u32);
+}
+
+test fn phase_log_counts_chained_entries() {
+    let e0 := PhaseLog::Empty;
+    let e1 := PhaseLog::Entry(PhaseId::NsThrough, 0u32, 11u32, 8u32, Box(e0));
+    let e2 := PhaseLog::Entry(PhaseId::EwThrough, 12u32, 23u32, 8u32, Box(e1));
+    assert(phase_log_len(e2.borrow()) == 2u32);
+}

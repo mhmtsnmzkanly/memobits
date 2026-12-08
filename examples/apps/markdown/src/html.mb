@@ -1,0 +1,189 @@
+use alloc::List;
+use block::parse_blocks;
+use inline::{count_inlines_where, parse_inlines, render_inlines};
+use text::escape_html;
+use types::{Block, DocStats, Inline, MdError, RenderOptions, default_options, empty_stats};
+
+fn is_link_node(node: borrow Inline) -> bool {
+    match node {
+        Inline::Link(_, _) => true,
+        _ => false,
+    }
+}
+
+fn render_inline_html(src: borrow string) -> string {
+    let nodes := parse_inlines(src);
+    render_inlines(nodes.borrow())
+}
+
+fn join_lines(lines: borrow List<string>) -> string {
+    var out := "";
+    var i: u32 = 0u32;
+    loop {
+        if i >= lines.len() { break; }
+        if i > 0u32 {
+            out.push_str("\n");
+        }
+        out.push_str(lines[i].borrow());
+        i += 1u32;
+    }
+    out
+}
+
+pub fn render_blocks(blocks: borrow List<Block>) -> string {
+    var out := "";
+    loop blk in blocks {
+        match blk {
+            Block::Heading(lvl, text) => {
+                let inner := render_inline_html(text);
+                let line := "<h{lvl}>{inner}</h{lvl}>\n";
+                out.push_str(line.borrow());
+            }
+            Block::Paragraph(text) => {
+                let inner := render_inline_html(text);
+                let line := "<p>{inner}</p>\n";
+                out.push_str(line.borrow());
+            }
+            Block::CodeBlock(lang, code) => {
+                let esc_code := escape_html(code);
+                if lang.len() > 0u32 {
+                    let esc_lang := escape_html(lang);
+                    let snippet := "<pre><code class=\"language-{esc_lang}\">{esc_code}</code></pre>\n";
+                    out.push_str(snippet.borrow());
+                } else {
+                    let snippet := "<pre><code>{esc_code}</code></pre>\n";
+                    out.push_str(snippet.borrow());
+                }
+            }
+            Block::BlockQuote(lines) => {
+                let joined := join_lines(lines);
+                let inner_blocks := try parse_blocks(joined.borrow(), false) else { [] };
+                let inner_html := render_blocks(inner_blocks.borrow());
+                out.push_str("<blockquote>\n");
+                out.push_str(inner_html.borrow());
+                out.push_str("</blockquote>\n");
+            }
+            Block::BulletList(items) => {
+                out.push_str("<ul>\n");
+                loop item in items {
+                    let inner := render_inline_html(item);
+                    let li := "  <li>{inner}</li>\n";
+                    out.push_str(li.borrow());
+                }
+                out.push_str("</ul>\n");
+            }
+            Block::OrderedList(start_num, items) => {
+                if start_num == 1u32 {
+                    out.push_str("<ol>\n");
+                } else {
+                    let open_tag := "<ol start=\"{start_num}\">\n";
+                    out.push_str(open_tag.borrow());
+                }
+                loop item in items {
+                    let inner := render_inline_html(item);
+                    let li := "  <li>{inner}</li>\n";
+                    out.push_str(li.borrow());
+                }
+                out.push_str("</ol>\n");
+            }
+            Block::ThematicBreak => {
+                out.push_str("<hr />\n");
+            }
+        }
+    }
+    out
+}
+
+fn count_links_in_text(src: borrow string) -> u32 {
+    let nodes := parse_inlines(src);
+    count_inlines_where(nodes.borrow(), is_link_node)
+}
+
+pub fn collect_stats(blocks: borrow List<Block>) -> DocStats {
+    var stats := empty_stats();
+    loop blk in blocks {
+        stats.blocks += 1u32;
+        match blk {
+            Block::Heading(_, text) => {
+                stats.headings += 1u32;
+                stats.links += count_links_in_text(text);
+            }
+            Block::Paragraph(text) => {
+                stats.paragraphs += 1u32;
+                stats.links += count_links_in_text(text);
+            }
+            Block::CodeBlock(_, _) => {
+                stats.code_blocks += 1u32;
+            }
+            Block::BlockQuote(lines) => {
+                stats.quotes += 1u32;
+                let joined := join_lines(lines);
+                let inner_blocks := try parse_blocks(joined.borrow(), false) else { [] };
+                let inner_stats := collect_stats(inner_blocks.borrow());
+                stats.links += inner_stats.links;
+            }
+            Block::BulletList(items) => {
+                stats.lists += 1u32;
+                loop item in items {
+                    stats.links += count_links_in_text(item);
+                }
+            }
+            Block::OrderedList(_, items) => {
+                stats.lists += 1u32;
+                loop item in items {
+                    stats.links += count_links_in_text(item);
+                }
+            }
+            Block::ThematicBreak => {
+                stats.rules += 1u32;
+            }
+        }
+    }
+    stats
+}
+
+pub fn convert_markdown(src: borrow string, opts: borrow RenderOptions) -> string ! MdError {
+    let blocks := try parse_blocks(src, opts.strict) else err {
+        return Err(err);
+    };
+    let body := render_blocks(blocks.borrow());
+    if !opts.wrap_document {
+        return Ok(body);
+    }
+    let esc_title := escape_html(opts.title.borrow());
+    let full := "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\" /><title>{esc_title}</title></head>\n<body>\n{body}</body>\n</html>\n";
+    Ok(full)
+}
+
+test fn render_full_block_mix() {
+    let md := "# Title\n\nHello **world** and [site](https://a.test).\n\n> Quoted *line*.\n\n- one\n- two\n\n3. third\n4. fourth\n\n---\n\n```mb\nlet x := 1 < 2;\n```\n";
+    let opts := default_options();
+    let blocks := try parse_blocks(md.borrow(), false) else { [] };
+    let stats := collect_stats(blocks.borrow());
+    let html := try convert_markdown(md.borrow(), opts.borrow()) else { "" };
+    let expected := "<h1>Title</h1>\n<p>Hello <strong>world</strong> and <a href=\"https://a.test\">site</a>.</p>\n<blockquote>\n<p>Quoted <em>line</em>.</p>\n</blockquote>\n<ul>\n  <li>one</li>\n  <li>two</li>\n</ul>\n<ol start=\"3\">\n  <li>third</li>\n  <li>fourth</li>\n</ol>\n<hr />\n<pre><code class=\"language-mb\">let x := 1 &lt; 2;\n</code></pre>\n";
+    assert(text::str_eq(html.borrow(), expected.borrow()));
+    assert(stats.headings == 1u32);
+    assert(stats.lists == 2u32);
+    assert(stats.links == 1u32);
+}
+
+test fn render_document_wrapper_escapes_title() {
+    let md := "Body text.";
+    let opts := RenderOptions {
+        wrap_document: true,
+        title: "A & B",
+        strict: false,
+    };
+    let html := try convert_markdown(md.borrow(), opts.borrow()) else { "" };
+    let expected := "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\" /><title>A &amp; B</title></head>\n<body>\n<p>Body text.</p>\n</body>\n</html>\n";
+    assert(text::str_eq(html.borrow(), expected.borrow()));
+}
+
+test fn render_nested_blockquote_with_list() {
+    let md := "> ## Sub\n>\n> - alpha\n> - beta\n";
+    let opts := default_options();
+    let html := try convert_markdown(md.borrow(), opts.borrow()) else { "" };
+    let expected := "<blockquote>\n<h2>Sub</h2>\n<ul>\n  <li>alpha</li>\n  <li>beta</li>\n</ul>\n</blockquote>\n";
+    assert(text::str_eq(html.borrow(), expected.borrow()));
+}

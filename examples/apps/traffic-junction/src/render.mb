@@ -1,0 +1,98 @@
+use controller;
+use controller::SignalController;
+use junction::JunctionMetrics;
+use types;
+use types::SignalColor;
+
+fn color_char(c: SignalColor) -> char {
+    types::color_char(c.borrow())
+}
+
+pub fn format_phase_transition(tr: borrow controller::PhaseTransition) -> string {
+    let from_name := types::phase_name(tr.completed_phase.borrow());
+    let to_name := types::phase_name(tr.next_phase.borrow());
+    let start := tr.start_tick;
+    let end := tr.end_tick;
+    let g := tr.green_ticks;
+    "  phase {from_name} [{start:>2}..{end:>2}] green={g:>2} -> {to_name}\n"
+}
+
+pub fn format_tick_snapshot(
+    tick: u32,
+    ctrl: borrow SignalController,
+    demands: borrow array<u32, 8>,
+    departed: u32,
+) -> string {
+    let pname := types::phase_name(ctrl.phase.borrow());
+    let nt := color_char(controller::lane_signal(ctrl, 0u32));
+    let nl := color_char(controller::lane_signal(ctrl, 1u32));
+    let et := color_char(controller::lane_signal(ctrl, 4u32));
+    let el := color_char(controller::lane_signal(ctrl, 5u32));
+    let n_q := demands[0] + demands[1];
+    let s_q := demands[2] + demands[3];
+    let e_q := demands[4] + demands[5];
+    let w_q := demands[6] + demands[7];
+    let tot := n_q + s_q + e_q + w_q;
+    "t={tick:>2} {pname} NS({nt}/{nl}) EW({et}/{el}) q=[N:{n_q} S:{s_q} E:{e_q} W:{w_q}] tot={tot:>2} dep={departed:>2}\n"
+}
+
+pub fn format_junction_diagram(
+    ctrl: borrow SignalController,
+    demands: borrow array<u32, 8>,
+) -> string {
+    let nt := color_char(controller::lane_signal(ctrl, 0u32));
+    let nl := color_char(controller::lane_signal(ctrl, 1u32));
+    let st := color_char(controller::lane_signal(ctrl, 2u32));
+    let sl := color_char(controller::lane_signal(ctrl, 3u32));
+    let et := color_char(controller::lane_signal(ctrl, 4u32));
+    let el := color_char(controller::lane_signal(ctrl, 5u32));
+    let wt := color_char(controller::lane_signal(ctrl, 6u32));
+    let wl := color_char(controller::lane_signal(ctrl, 7u32));
+    let d0 := demands[0];
+    let d1 := demands[1];
+    let d2 := demands[2];
+    let d3 := demands[3];
+    let d4 := demands[4];
+    let d5 := demands[5];
+    let d6 := demands[6];
+    let d7 := demands[7];
+    let l1 := "         | N T:{d0:>2}({nt}) L:{d1:>2}({nl}) |\n";
+    let l2 := "  W T:{d6:>2}({wt}) L:{d7:>2}({wl}) +-------+ E T:{d4:>2}({et}) L:{d5:>2}({el})\n";
+    let l3 := "         | S T:{d2:>2}({st}) L:{d3:>2}({sl}) |\n";
+    var out := l1;
+    out.push_str(l2.borrow());
+    out.push_str(l3.borrow());
+    out
+}
+
+pub fn format_metrics(label: string, m: borrow JunctionMetrics) -> string {
+    let arr := m.arrived;
+    let dep := m.departed;
+    let q := m.queued;
+    let wait := m.total_wait_ticks;
+    let max_w := m.max_wait_ticks;
+    let emg := m.emergency_served;
+    let ph := m.phases_completed;
+    let cyc := m.cycles;
+    let avg_x10 := if arr > 0u32 { (wait * 10u64) / (arr as u64) } else { 0u64 };
+    let avg_whole := avg_x10 / 10u64;
+    let avg_frac := avg_x10 % 10u64;
+    "{label}: arrived={arr} departed={dep} queued={q} total_wait={wait} avg_wait={avg_whole}.{avg_frac} max_wait={max_w} emerg={emg} phases={ph} cycles={cyc}\n"
+}
+
+test fn format_snapshot_reflects_signal_colors() {
+    let ctrl := controller::new_controller(types::ControllerMode::Actuated, 1u32);
+    var demands: array<u32, 8> = [0u32; 8];
+    demands[0] = 2u32;
+    demands[4] = 3u32;
+    let snap := format_tick_snapshot(5u32, ctrl.borrow(), demands.borrow(), 4u32);
+    let m1 := "NS(G/R)";
+    let m2 := "EW(R/R)";
+    let m3 := "tot= 5";
+    let h1 := snap.find(m1.borrow());
+    let h2 := snap.find(m2.borrow());
+    let h3 := snap.find(m3.borrow());
+    assert(h1.is_some());
+    assert(h2.is_some());
+    assert(h3.is_some());
+}

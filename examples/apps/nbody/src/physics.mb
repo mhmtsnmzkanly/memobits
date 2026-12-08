@@ -1,0 +1,308 @@
+// Pairwise fixed-point gravitational solver, integrators, and invariants.
+
+use alloc::List;
+use body;
+use self::body::{Body, Integrator, SimConfig, SimError};
+use fp;
+use self::fp::Vec3;
+use presets;
+
+pub type Diagnostics {
+    pub kinetic_energy: i64,
+    pub potential_energy: i64,
+    pub total_energy: i64,
+    pub momentum: Vec3,
+    pub angular_momentum: Vec3,
+    pub center_of_mass: Vec3,
+}
+
+// Computes pairwise Newtonian gravitational accelerations with softening.
+pub fn compute_accelerations(
+    bodies: borrow List<Body>,
+    cfg: borrow SimConfig,
+) -> List<Vec3> ! SimError {
+    let n := bodies.len();
+    var acc: List<Vec3> = [];
+    loop _ in 0u32..n {
+        acc.push(Vec3::zero());
+    }
+    var i: u32 = 0u32;
+    loop {
+        if i >= n {
+            break;
+        }
+        var j: u32 = i + 1u32;
+        loop {
+            if j >= n {
+                break;
+            }
+            let d := bodies[j].pos.clone_vec() - bodies[i].pos.clone_vec();
+            let r2 := d.norm_sq() + cfg.softening_sq;
+            let r := try fp::fp_sqrt(r2) else e {
+                return Err(SimError { code: e.code, body_id: bodies[i].id });
+            };
+            let denom := try fp::fp_mul_checked(r2, r) else e {
+                return Err(SimError { code: e.code, body_id: bodies[i].id });
+            };
+            let inv_r3_g := try fp::fp_div_checked(cfg.g_const, denom) else e {
+                return Err(SimError { code: e.code, body_id: bodies[j].id });
+            };
+            let f := d.scale(inv_r3_g);
+            acc[i] += f.scale(bodies[j].mass);
+            acc[j] -= f.scale(bodies[i].mass);
+            j += 1u32;
+        }
+        i += 1u32;
+    }
+    Ok(acc)
+}
+
+// Advances all bodies by one timestep using the configured integrator.
+pub fn step_simulation(bodies: share List<Body>, cfg: borrow SimConfig) -> u32 ! SimError {
+    let use_verlet := match cfg.integrator {
+        Integrator::EulerSymplectic => false,
+        Integrator::VelocityVerlet => true,
+    };
+    let acc0 := try compute_accelerations(bodies.borrow(), cfg) else e {
+        return Err(e);
+    };
+    let n := bodies.len();
+    if !use_verlet {
+        loop i in 0u32..n {
+            let dv := acc0[i].scale(cfg.dt);
+            bodies[i].vel.x += dv.x;
+            bodies[i].vel.y += dv.y;
+            bodies[i].vel.z += dv.z;
+            let dr := bodies[i].vel.scale(cfg.dt);
+            bodies[i].pos.x += dr.x;
+            bodies[i].pos.y += dr.y;
+            bodies[i].pos.z += dr.z;
+        }
+        return Ok(n);
+    }
+    let half_dt := cfg.dt >> 1u32;
+    loop i in 0u32..n {
+        let dv0 := acc0[i].scale(half_dt);
+        bodies[i].vel.x += dv0.x;
+        bodies[i].vel.y += dv0.y;
+        bodies[i].vel.z += dv0.z;
+        let dr := bodies[i].vel.scale(cfg.dt);
+        bodies[i].pos.x += dr.x;
+        bodies[i].pos.y += dr.y;
+        bodies[i].pos.z += dr.z;
+    }
+    let acc1 := try compute_accelerations(bodies.borrow(), cfg) else e {
+        return Err(e);
+    };
+    loop i in 0u32..n {
+        let dv1 := acc1[i].scale(half_dt);
+        bodies[i].vel.x += dv1.x;
+        bodies[i].vel.y += dv1.y;
+        bodies[i].vel.z += dv1.z;
+    }
+    Ok(n)
+}
+
+// Removes bodies beyond `max_radius_sq` from the origin using List::remove.
+pub fn prune_escaped(bodies: share List<Body>, max_radius_sq: i64) -> List<Body> {
+    var ejected: List<Body> = [];
+    var i: u32 = 0u32;
+    loop {
+        if i >= bodies.len() {
+            break;
+        }
+        if bodies[i].pos.norm_sq() > max_radius_sq {
+            ejected.push(bodies.remove(i));
+        } else {
+            i += 1u32;
+        }
+    }
+    ejected
+}
+
+// Counts bodies matching a caller-supplied predicate closure.
+pub fn count_matching(bodies: borrow List<Body>, pred: borrow fn(borrow Body) -> bool) -> u32 {
+    var count: u32 = 0u32;
+    loop b in bodies {
+        if pred(b) {
+            count += 1u32;
+        }
+    }
+    count
+}
+
+// Computes kinetic, potential, total energy, momentum, angular momentum, and COM.
+pub fn compute_diagnostics(
+    bodies: borrow List<Body>,
+    cfg: borrow SimConfig,
+) -> Diagnostics ! SimError {
+    var ke: i64 = 0i64;
+    var pe: i64 = 0i64;
+    var mom := Vec3::zero();
+    var ang := Vec3::zero();
+    var weighted_pos := Vec3::zero();
+    var total_mass: i64 = 0i64;
+
+    let n := bodies.len();
+    loop i in 0u32..n {
+        let m := bodies[i].mass;
+        let v2 := bodies[i].vel.norm_sq();
+        ke += fp::fp_mul(fp::FP_HALF, fp::fp_mul(m, v2));
+        mom += bodies[i].vel.scale(m);
+        let r_cross_v := bodies[i].pos.cross(bodies[i].vel.borrow());
+        ang += r_cross_v.scale(m);
+        weighted_pos += bodies[i].pos.scale(m);
+        total_mass += m;
+
+        var j: u32 = i + 1u32;
+        loop {
+            if j >= n {
+                break;
+            }
+            let d := bodies[j].pos.clone_vec() - bodies[i].pos.clone_vec();
+            let r2 := d.norm_sq() + cfg.softening_sq;
+            let r := try fp::fp_sqrt(r2) else e {
+                return Err(SimError { code: e.code, body_id: bodies[i].id });
+            };
+            let g_mm := fp::fp_mul(cfg.g_const, fp::fp_mul(m, bodies[j].mass));
+            let pair_pe := try fp::fp_div_checked(g_mm, r) else e {
+                return Err(SimError { code: e.code, body_id: bodies[j].id });
+            };
+            pe -= pair_pe;
+            j += 1u32;
+        }
+    }
+
+    let com := if total_mass > 0i64 {
+        Vec3 {
+            x: fp::fp_div(weighted_pos.x, total_mass),
+            y: fp::fp_div(weighted_pos.y, total_mass),
+            z: fp::fp_div(weighted_pos.z, total_mass),
+        }
+    } else {
+        Vec3::zero()
+    };
+
+    Ok(
+        Diagnostics {
+            kinetic_energy: ke,
+            potential_energy: pe,
+            total_energy: ke + pe,
+            momentum: mom,
+            angular_momentum: ang,
+            center_of_mass: com,
+        },
+    )
+}
+
+test fn kepler_circular_orbit_conserves_energy_and_radius() {
+    var cfg := presets::default_config();
+    cfg.softening_sq = 0i64;
+    var bodies := presets::make_two_body_circular();
+    let d0 := try compute_diagnostics(bodies.borrow(), cfg.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..256u32 {
+        let _ := try step_simulation(bodies.share(), cfg.borrow()) else {
+            assert(false);
+            return;
+        };
+    }
+    let d1 := try compute_diagnostics(bodies.borrow(), cfg.borrow()) else {
+        assert(false);
+        return;
+    };
+    let drift := (d1.total_energy - d0.total_energy).abs();
+    assert(drift < fp::from_milli(1i64));
+    let dist_sq := (bodies[1].pos.clone_vec() - bodies[0].pos.clone_vec()).norm_sq();
+    assert(dist_sq >= fp::from_milli(3990i64) && dist_sq <= fp::from_milli(4010i64));
+}
+
+test fn figure_eight_conserves_zero_momentum_and_energy() {
+    let cfg := presets::default_config();
+    var bodies := presets::make_figure_eight();
+    let d0 := try compute_diagnostics(bodies.borrow(), cfg.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..256u32 {
+        let _ := try step_simulation(bodies.share(), cfg.borrow()) else {
+            assert(false);
+            return;
+        };
+    }
+    let d1 := try compute_diagnostics(bodies.borrow(), cfg.borrow()) else {
+        assert(false);
+        return;
+    };
+    let drift := (d1.total_energy - d0.total_energy).abs();
+    assert(drift < fp::from_milli(5i64));
+    assert(d1.momentum.x.abs() < fp::from_milli(1i64));
+    assert(d1.momentum.y.abs() < fp::from_milli(1i64));
+}
+
+test fn verlet_outperforms_euler_on_energy_drift() {
+    var cfg_v := presets::default_config();
+    cfg_v.dt = fp::FP_ONE >> 6u32;
+    var cfg_e := presets::default_config();
+    cfg_e.dt = fp::FP_ONE >> 6u32;
+    cfg_e.integrator = Integrator::EulerSymplectic;
+
+    var b_v := presets::make_figure_eight();
+    var b_e := presets::make_figure_eight();
+    let dv0 := try compute_diagnostics(b_v.borrow(), cfg_v.borrow()) else {
+        assert(false);
+        return;
+    };
+    let de0 := try compute_diagnostics(b_e.borrow(), cfg_e.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..256u32 {
+        let _ := try step_simulation(b_v.share(), cfg_v.borrow()) else {
+            assert(false);
+            return;
+        };
+        let _ := try step_simulation(b_e.share(), cfg_e.borrow()) else {
+            assert(false);
+            return;
+        };
+    }
+    let dv1 := try compute_diagnostics(b_v.borrow(), cfg_v.borrow()) else {
+        assert(false);
+        return;
+    };
+    let de1 := try compute_diagnostics(b_e.borrow(), cfg_e.borrow()) else {
+        assert(false);
+        return;
+    };
+    let drift_v := (dv1.total_energy - dv0.total_energy).abs();
+    let drift_e := (de1.total_energy - de0.total_energy).abs();
+    assert(drift_v < drift_e);
+}
+
+test fn prune_escaped_removes_far_bodies() {
+    var bodies := presets::make_two_body_circular();
+    bodies
+        .push(
+        Body {
+            id: 99u32,
+            tag: 'x',
+            kind: body::BodyKind::Asteroid,
+            mass: fp::from_milli(1i64),
+            pos: Vec3 { x: fp::from_int(15i64), y: 0i64, z: 0i64 },
+            vel: Vec3::zero(),
+        },
+    );
+    let ejected := prune_escaped(bodies.share(), fp::from_int(100i64));
+    assert(ejected.len() == 1u32);
+    assert(bodies.len() == 2u32);
+    assert(ejected[0].id == 99u32);
+}
+
+test fn count_matching_closure_counts_stars() {
+    let bodies := presets::make_planetary_system(0x2026_0023_u32);
+    let stars := count_matching(bodies.borrow(), fn(b: borrow Body) -> bool { body::is_star(b) });
+    assert(stars == 1u32);
+}

@@ -1,0 +1,81 @@
+use alloc::List;
+use types;
+use self::types::{Agent, GrassTile, HEIGHT, TickStats, WIDTH};
+
+pub fn cell_glyph(has_grass: bool, has_prey: bool, has_predator: bool) -> char {
+    if has_prey && has_predator {
+        '@'
+    } else if has_predator {
+        'X'
+    } else if has_prey {
+        'o'
+    } else if has_grass {
+        ','
+    } else {
+        '.'
+    }
+}
+
+pub fn glyph_code(ch: char) -> u32 {
+    ch as u32
+}
+
+pub fn render_grid(agents: borrow List<Agent>, grass: borrow List<GrassTile>) -> string {
+    var out := "+----------------+\n".concat("");
+    loop y in 0..HEIGHT {
+        out.push_str("|");
+        loop x in 0..WIDTH {
+            var has_prey := false;
+            var has_pred := false;
+            loop a in agents {
+                if a.alive && a.x == x && a.y == y {
+                    if types::is_prey(a.species.borrow()) {
+                        has_prey = true;
+                    } else {
+                        has_pred = true;
+                    }
+                }
+            }
+            let idx := try types::cell_index(x, y) else { 0u32 };
+            let grown := types::is_grass_grown(grass[idx].borrow());
+            let glyph := cell_glyph(grown, has_prey, has_pred);
+            let cell := "{glyph}";
+            out.push_str(cell.borrow());
+        }
+        out.push_str("|\n");
+    }
+    out.push_str("+----------------+\n");
+    out
+}
+
+pub fn format_stats(stats: borrow TickStats) -> string {
+    let t := stats.tick;
+    let prey := stats.prey_count;
+    let pred := stats.predator_count;
+    let gr := stats.grass_ready;
+    let b := stats.births;
+    let p := stats.predations;
+    let st := stats.starvations;
+    "tick={t:>2} prey={prey:>2} pred={pred:>2} grass={gr:>3} births={b} hunted={p} starved={st}\n"
+}
+
+test fn cell_glyph_precedence_and_scalar_codes() {
+    assert(glyph_code(cell_glyph(false, false, false)) == 46u32);
+    assert(glyph_code(cell_glyph(true, false, false)) == 44u32);
+    assert(glyph_code(cell_glyph(true, true, false)) == 111u32);
+    assert(glyph_code(cell_glyph(true, false, true)) == 88u32);
+    assert(glyph_code(cell_glyph(false, true, true)) == 64u32);
+}
+
+test fn render_grid_includes_border_and_agents() {
+    let agents: List<Agent> = [
+        types::make_agent(1u32, types::Species::Prey, 0, 0, 10),
+        types::make_agent(2u32, types::Species::Predator, 1, 0, 10),
+    ];
+    var grass: List<GrassTile> = [];
+    loop _ in 0u32..types::CELLS {
+        grass.push(GrassTile::Grown);
+    }
+    let map := render_grid(agents.borrow(), grass.borrow());
+    assert(map.starts_with("+----------------+\n|oX,"));
+}

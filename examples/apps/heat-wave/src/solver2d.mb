@@ -1,0 +1,363 @@
+// 2D finite-difference solvers for the heat and wave equations with dynamic HeatSources.
+use alloc::List;
+use model;
+
+use model::{
+    Boundary,
+    HeatSource,
+    ProbeSample,
+    SolverError,
+    approx_eq,
+    ERR_INVALID_GRID,
+    ERR_OUT_OF_BOUNDS,
+};
+
+pub type Field2D {
+    pub width: u32,
+    pub height: u32,
+    pub curr: List<f64>,
+    pub prev: List<f64>,
+    pub next: List<f64>,
+    pub sources: List<HeatSource>,
+    pub steps: u32,
+}
+
+fn idx(w: u32, x: u32, y: u32) -> u32 {
+    y * w + x
+}
+
+fn neighbor_x(buf: borrow List<f64>, x: u32, y: u32, w: u32, dx: i32, bc: borrow Boundary) -> f64 {
+    let nx := (x as i32) + dx;
+    if nx >= 0 && nx < (w as i32) {
+        return buf[idx(w, nx as u32, y)];
+    }
+    match bc {
+        Boundary::Dirichlet(v) => v,
+        Boundary::Neumann => if nx < 0 { buf[idx(w, 0u32, y)] } else { buf[idx(w, w - 1u32, y)] }
+        Boundary::Periodic => if nx < 0 { buf[idx(w, w - 1u32, y)] } else { buf[idx(w, 0u32, y)] }
+    }
+}
+
+fn neighbor_y(
+    buf: borrow List<f64>,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    dy: i32,
+    bc: borrow Boundary,
+) -> f64 {
+    let ny := (y as i32) + dy;
+    if ny >= 0 && ny < (h as i32) {
+        return buf[idx(w, x, ny as u32)];
+    }
+    match bc {
+        Boundary::Dirichlet(v) => v,
+        Boundary::Neumann => if ny < 0 { buf[idx(w, x, 0u32)] } else { buf[idx(w, x, h - 1u32)] }
+        Boundary::Periodic => if ny < 0 { buf[idx(w, x, h - 1u32)] } else { buf[idx(w, x, 0u32)] }
+    }
+}
+
+fn is_dirichlet_edge(x: u32, y: u32, w: u32, h: u32, bc: borrow Boundary) -> f64? {
+    match bc {
+        Boundary::Dirichlet(v) => if x == 0u32 || x == w - 1u32 || y == 0u32 || y == h - 1u32 {
+            Some(v)
+        } else {
+            None
+        }
+        Boundary::Neumann => None,
+        Boundary::Periodic => None,
+    }
+}
+
+pub fn init_heat_2d(
+    width: u32,
+    height: u32,
+    init_fn: borrow fn(u32, u32) -> f64,
+) -> Field2D ! SolverError {
+    if width < 3u32 || height < 3u32 {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_GRID,
+                detail: width,
+            },
+        );
+    }
+    var curr: List<f64> = [];
+    var prev: List<f64> = [];
+    var next: List<f64> = [];
+    loop y in 0u32..height {
+        loop x in 0u32..width {
+            let v := init_fn(x, y);
+            curr.push(v);
+            prev.push(v);
+            next.push(0.0);
+        }
+    }
+    let sources: List<HeatSource> = [];
+    Ok(
+        Field2D {
+            width: width,
+            height: height,
+            curr: curr,
+            prev: prev,
+            next: next,
+            sources: sources,
+            steps: 0u32,
+        },
+    )
+}
+
+pub fn init_wave_2d(
+    width: u32,
+    height: u32,
+    pos_fn: borrow fn(u32, u32) -> f64,
+    vel_fn: borrow fn(u32, u32) -> f64,
+    dt: f64,
+    c_sq: f64,
+    bc: borrow Boundary,
+) -> Field2D ! SolverError {
+    if width < 3u32 || height < 3u32 {
+        return Err(
+            SolverError {
+                code: ERR_INVALID_GRID,
+                detail: width,
+            },
+        );
+    }
+    var u0: List<f64> = [];
+    var u1: List<f64> = [];
+    var next: List<f64> = [];
+    loop y in 0u32..height {
+        loop x in 0u32..width {
+            let v := match is_dirichlet_edge(x, y, width, height, bc) {
+                Some(edge_v) => edge_v,
+                None => pos_fn(x, y),
+            };
+            u0.push(v);
+            u1.push(0.0);
+            next.push(0.0);
+        }
+    }
+    loop y in 0u32..height {
+        loop x in 0u32..width {
+            let k := idx(width, x, y);
+            match is_dirichlet_edge(x, y, width, height, bc) {
+                Some(edge_v) => { u1[k] = edge_v; }
+                None => {
+                    let c := u0[k];
+                    let l := neighbor_x(u0.borrow(), x, y, width, -1, bc);
+                    let r := neighbor_x(u0.borrow(), x, y, width, 1, bc);
+                    let d := neighbor_y(u0.borrow(), x, y, width, height, -1, bc);
+                    let u := neighbor_y(u0.borrow(), x, y, width, height, 1, bc);
+                    let lap := l + r + d + u - 4.0 * c;
+                    u1[k] = c + dt * vel_fn(x, y) + 0.5 * c_sq * lap;
+                }
+            }
+        }
+    }
+    let sources: List<HeatSource> = [];
+    Ok(
+        Field2D {
+            width: width,
+            height: height,
+            curr: u1,
+            prev: u0,
+            next: next,
+            sources: sources,
+            steps: 1u32,
+        },
+    )
+}
+
+pub fn insert_source(field: share Field2D, index: u32, src: HeatSource) -> bool {
+    if index > field.sources.len() || src.x >= field.width || src.y >= field.height {
+        return false;
+    }
+    field.sources.insert(index, src);
+    true
+}
+
+pub fn remove_source(field: share Field2D, index: u32) -> HeatSource? {
+    if index >= field.sources.len() {
+        return None;
+    }
+    Some(field.sources.remove(index))
+}
+
+pub fn step_heat_2d(field: share Field2D, rx: f64, ry: f64, dt: f64, bc: borrow Boundary) {
+    let w := field.width;
+    let h := field.height;
+    loop y in 0u32..h {
+        loop x in 0u32..w {
+            let k := idx(w, x, y);
+            match is_dirichlet_edge(x, y, w, h, bc) {
+                Some(edge_v) => { field.next[k] = edge_v; }
+                None => {
+                    let c := field.curr[k];
+                    let l := neighbor_x(field.curr.borrow(), x, y, w, -1, bc);
+                    let r := neighbor_x(field.curr.borrow(), x, y, w, 1, bc);
+                    let d := neighbor_y(field.curr.borrow(), x, y, w, h, -1, bc);
+                    let u := neighbor_y(field.curr.borrow(), x, y, w, h, 1, bc);
+                    field.next[k] = c + rx * (l - 2.0 * c + r) + ry * (d - 2.0 * c + u);
+                }
+            }
+        }
+    }
+    loop src in field.sources {
+        if src.x < w && src.y < h {
+            let edge := is_dirichlet_edge(src.x, src.y, w, h, bc);
+            if edge.is_none() {
+                let k := idx(w, src.x, src.y);
+                field.next[k] += src.power * dt;
+            }
+        }
+    }
+    swap(field.curr, field.next);
+    field.steps += 1u32;
+}
+
+pub fn step_wave_2d(field: share Field2D, c_sq: f64, bc: borrow Boundary) {
+    let w := field.width;
+    let h := field.height;
+    loop y in 0u32..h {
+        loop x in 0u32..w {
+            let k := idx(w, x, y);
+            match is_dirichlet_edge(x, y, w, h, bc) {
+                Some(edge_v) => { field.next[k] = edge_v; }
+                None => {
+                    let c := field.curr[k];
+                    let l := neighbor_x(field.curr.borrow(), x, y, w, -1, bc);
+                    let r := neighbor_x(field.curr.borrow(), x, y, w, 1, bc);
+                    let d := neighbor_y(field.curr.borrow(), x, y, w, h, -1, bc);
+                    let u := neighbor_y(field.curr.borrow(), x, y, w, h, 1, bc);
+                    let lap := l + r + d + u - 4.0 * c;
+                    field.next[k] = 2.0 * c - field.prev[k] + c_sq * lap;
+                }
+            }
+        }
+    }
+    swap(field.prev, field.curr);
+    swap(field.curr, field.next);
+    field.steps += 1u32;
+}
+
+// Queries a 2D cell using T ?! E:
+// - Err(SolverError) if field dimensions are invalid
+// - Ok(None) if (x, y) is outside the valid grid bounds
+// - Ok(Some(val)) for an in-bounds cell
+pub fn probe_2d(field: borrow Field2D, x: u32, y: u32) -> f64 ?! SolverError {
+    if field.width == 0u32 || field.height == 0u32 {
+        return Err(
+            SolverError {
+                code: ERR_OUT_OF_BOUNDS,
+                detail: 0u32,
+            },
+        );
+    }
+    if x >= field.width || y >= field.height {
+        return Ok(None);
+    }
+    Ok(Some(field.curr[idx(field.width, x, y)]))
+}
+
+pub fn sample_2d(field: borrow Field2D) -> ProbeSample {
+    let n := field.width * field.height;
+    var min_v := field.curr[0u32];
+    var max_v := field.curr[0u32];
+    var total := 0.0;
+    loop i in 0u32..n {
+        let v := field.curr[i];
+        if v < min_v { min_v = v; }
+        if v > max_v { max_v = v; }
+        total += v;
+    }
+    let cx := field.width / 2u32;
+    let cy := field.height / 2u32;
+    ProbeSample {
+        step: field.steps,
+        min_val: min_v,
+        max_val: max_v,
+        energy: total,
+        center: field.curr[idx(field.width, cx, cy)],
+    }
+}
+
+test fn heat_2d_neumann_conserves_total_heat() {
+    let bc := Boundary::Neumann;
+    let init := fn(x: u32, y: u32) -> f64 { if x == 3u32 && y == 3u32 { 64.0 } else { 0.0 } };
+    var field := try init_heat_2d(7u32, 7u32, init) else {
+        assert(false);
+        return;
+    };
+    let s0 := sample_2d(field.borrow());
+    let e0 := s0.energy;
+    loop _ in 0u32..15u32 {
+        step_heat_2d(field.share(), 0.2, 0.2, 0.2, bc.borrow());
+    }
+    let s1 := sample_2d(field.borrow());
+    let e1 := s1.energy;
+    assert(approx_eq(e1, e0, 1e-9));
+}
+
+test fn heat_2d_four_fold_symmetry() {
+    let bc := Boundary::Dirichlet(0.0);
+    let init := fn(x: u32, y: u32) -> f64 { if x == 3u32 && y == 3u32 { 100.0 } else { 0.0 } };
+    var field := try init_heat_2d(7u32, 7u32, init) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..6u32 {
+        step_heat_2d(field.share(), 0.2, 0.2, 0.2, bc.borrow());
+    }
+    let a := field.curr[idx(7u32, 2u32, 3u32)];
+    let b := field.curr[idx(7u32, 4u32, 3u32)];
+    let c := field.curr[idx(7u32, 3u32, 2u32)];
+    let d := field.curr[idx(7u32, 3u32, 4u32)];
+    assert(approx_eq(a, b, 1e-12) && approx_eq(b, c, 1e-12) && approx_eq(c, d, 1e-12));
+}
+
+test fn wave_2d_symmetric_ripple() {
+    let bc := Boundary::Dirichlet(0.0);
+    let pos := fn(x: u32, y: u32) -> f64 { if x == 3u32 && y == 3u32 { 1.0 } else { 0.0 } };
+    let vel := fn(_x: u32, _y: u32) -> f64 { 0.0 };
+    var wave := try init_wave_2d(7u32, 7u32, pos, vel, 0.5, 0.25, bc.borrow()) else {
+        assert(false);
+        return;
+    };
+    loop _ in 0u32..5u32 {
+        step_wave_2d(wave.share(), 0.25, bc.borrow());
+    }
+    let p1 := wave.curr[idx(7u32, 1u32, 2u32)];
+    let p2 := wave.curr[idx(7u32, 5u32, 4u32)];
+    assert(approx_eq(p1, p2, 1e-12));
+}
+
+test fn heat_2d_source_insert_and_remove() {
+    let init := fn(_x: u32, _y: u32) -> f64 { 0.0 };
+    var field := try init_heat_2d(5u32, 5u32, init) else {
+        assert(false);
+        return;
+    };
+    let ok1 := insert_source(field.share(), 0u32, HeatSource { x: 2u32, y: 2u32, power: 10.0 });
+    let ok2 := insert_source(field.share(), 0u32, HeatSource { x: 1u32, y: 1u32, power: 5.0 });
+    let removed := remove_source(field.share(), 0u32);
+    assert(ok1 && ok2 && removed.is_some() && field.sources.len() == 1u32);
+}
+
+test fn probe_2d_returns_optional_in_result() {
+    let init := fn(x: u32, y: u32) -> f64 { (x + y) as f64 };
+    let field := try init_heat_2d(5u32, 5u32, init) else {
+        assert(false);
+        return;
+    };
+    let in_bounds := try probe_2d(field.borrow(), 2u32, 3u32) else {
+        assert(false);
+        None
+    };
+    let out_bounds := try probe_2d(field.borrow(), 9u32, 1u32) else {
+        assert(false);
+        None
+    };
+    assert(in_bounds.is_some() && out_bounds.is_none());
+}

@@ -1,0 +1,491 @@
+// Iterative backtracking SemVer dependency resolver with conflict tracking.
+
+use alloc::Box;
+use alloc::List;
+use semver;
+use self::semver::{Ordering, SemVerErrKind, SemVerError};
+use range;
+use self::range::Comparator;
+use registry;
+use self::registry::Registry;
+
+pub type ResolveStatus [Solved, Unsatisfiable]
+
+pub type SelectedPkg {
+    pub pkg: u32,
+    pub rel_id: u32,
+}
+
+pub type ResolveStats {
+    pub steps: u32,
+    pub backtracks: u32,
+    pub conflict_pkg: i32,
+}
+
+pub type RootSet {
+    pub targets: List<u32>,
+    pub comp_starts: List<u32>,
+    pub comp_counts: List<u32>,
+    pub comps: List<Comparator>,
+} extend {
+    pub fn add_req_id(share self, pkg_id: u32, range_expr: borrow string) -> u32 ! SemVerError {
+        var parsed := try range::parse_range(range_expr) else err {
+            return Err(err);
+        };
+        let start := self.comps.len();
+        let count := parsed.len();
+        loop {
+            if parsed.len() == 0u32 {
+                break;
+            }
+            self.comps.push(parsed.remove(0u32));
+        }
+        self.targets.push(pkg_id);
+        self.comp_starts.push(start);
+        self.comp_counts.push(count);
+        Ok(pkg_id)
+    }
+}
+
+pub fn new_root_set() -> RootSet {
+    RootSet {
+        targets: [],
+        comp_starts: [],
+        comp_counts: [],
+        comps: [],
+    }
+}
+
+pub type ResolvePlan {
+    pub status: ResolveStatus,
+    pub selected: List<SelectedPkg>,
+    pub stats: Box<ResolveStats>,
+}
+
+type ChoiceFrame {
+    pkg: u32,
+    cand_start: u32,
+    cand_count: u32,
+    cursor: u32,
+}
+
+pub fn resolve_deps(
+    reg: borrow Registry,
+    roots: borrow RootSet,
+    allow_yanked: bool,
+    pred: borrow fn(u32, u32, u32, borrow string) -> bool,
+) -> ResolvePlan {
+    let n_pkgs := reg.pkg_names.len();
+    var chosen: List<i32> = [];
+    loop _i in 0u32..n_pkgs {
+        chosen.push(-1i32);
+    }
+    var order: List<u32> = [];
+    var stack: List<ChoiceFrame> = [];
+    var cand_pool: List<u32> = [];
+    var stats := ResolveStats {
+        steps: 0u32,
+        backtracks: 0u32,
+        conflict_pkg: -1i32,
+    };
+    var solved := false;
+
+    loop {
+        var next_pkg := -1i32;
+        loop i in 0u32..roots.targets.len() {
+            let t := roots.targets[i];
+            if chosen[t] == -1i32 {
+                next_pkg = t as i32;
+                break;
+            }
+        }
+        if next_pkg == -1i32 {
+            loop oi in 0u32..order.len() {
+                let p := order[oi];
+                let rel := chosen[p] as u32;
+                let ds := reg.releases[rel].dep_start;
+                let dc := reg.releases[rel].dep_count;
+                loop di in 0u32..dc {
+                    let target := reg.deps[ds + di].target;
+                    if chosen[target] == -1i32 {
+                        next_pkg = target as i32;
+                        break;
+                    }
+                }
+                if next_pkg != -1i32 {
+                    break;
+                }
+            }
+        }
+
+        if next_pkg == -1i32 {
+            solved = true;
+            break;
+        }
+
+        let target_pkg := next_pkg as u32;
+        // Collect and insertion-sort matching candidates descending by SemVer.
+        var raw_cands: List<u32> = [];
+        loop rel_id in 0u32..reg.releases.len() {
+            if reg.releases[rel_id].pkg != target_pkg {
+                continue;
+            }
+            if !allow_yanked && reg.releases[rel_id].yanked {
+                continue;
+            }
+            let keep := pred(
+                reg.releases[rel_id].major,
+                reg.releases[rel_id].minor,
+                reg.releases[rel_id].patch,
+                reg.releases[rel_id].pre.borrow(),
+            );
+            if !keep {
+                continue;
+            }
+            var ins := raw_cands.len();
+            loop pos in 0u32..raw_cands.len() {
+                let existing := raw_cands[pos];
+                let ord := semver::cmp_parts(
+                    reg.releases[rel_id].major,
+                    reg.releases[rel_id].minor,
+                    reg.releases[rel_id].patch,
+                    reg.releases[rel_id].pre.borrow(),
+                    reg.releases[existing].major,
+                    reg.releases[existing].minor,
+                    reg.releases[existing].patch,
+                    reg.releases[existing].pre.borrow(),
+                );
+                let is_higher := match ord {
+                    Ordering::Greater => true,
+                    _ => false,
+                };
+                if is_higher {
+                    ins = pos;
+                    break;
+                }
+            }
+            raw_cands.insert(ins, rel_id);
+        }
+
+        let pool_start := cand_pool.len();
+        var valid_count := 0u32;
+
+        loop ci in 0u32..raw_cands.len() {
+            let cand_rel := raw_cands[ci];
+            var ok := true;
+
+            // Check root requirements on `target_pkg`.
+            loop ri in 0u32..roots.targets.len() {
+                if roots.targets[ri] == target_pkg {
+                    let matched := range::matches_slice(
+                        roots.comps.borrow(),
+                        roots.comp_starts[ri],
+                        roots.comp_counts[ri],
+                        reg.releases[cand_rel].major,
+                        reg.releases[cand_rel].minor,
+                        reg.releases[cand_rel].patch,
+                        reg.releases[cand_rel].pre.borrow(),
+                    );
+                    if !matched {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+
+            // Check constraints from already-chosen releases targeting `target_pkg`.
+            if ok {
+                loop oi in 0u32..order.len() {
+                    let owner_pkg := order[oi];
+                    let owner_rel := chosen[owner_pkg] as u32;
+                    let ds := reg.releases[owner_rel].dep_start;
+                    let dc := reg.releases[owner_rel].dep_count;
+                    loop di in 0u32..dc {
+                        let dep_idx := ds + di;
+                        if reg.deps[dep_idx].target == target_pkg {
+                            let matched := range::matches_slice(
+                                reg.comps.borrow(),
+                                reg.deps[dep_idx].comp_start,
+                                reg.deps[dep_idx].comp_count,
+                                reg.releases[cand_rel].major,
+                                reg.releases[cand_rel].minor,
+                                reg.releases[cand_rel].patch,
+                                reg.releases[cand_rel].pre.borrow(),
+                            );
+                            if !matched {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok {
+                        break;
+                    }
+                }
+            }
+
+            // Check `cand_rel`'s own deps whose targets are already chosen.
+            if ok {
+                let cds := reg.releases[cand_rel].dep_start;
+                let cdc := reg.releases[cand_rel].dep_count;
+                loop di in 0u32..cdc {
+                    let dep_idx := cds + di;
+                    let dt := reg.deps[dep_idx].target;
+                    if chosen[dt] >= 0i32 {
+                        let dt_rel := chosen[dt] as u32;
+                        let matched := range::matches_slice(
+                            reg.comps.borrow(),
+                            reg.deps[dep_idx].comp_start,
+                            reg.deps[dep_idx].comp_count,
+                            reg.releases[dt_rel].major,
+                            reg.releases[dt_rel].minor,
+                            reg.releases[dt_rel].patch,
+                            reg.releases[dt_rel].pre.borrow(),
+                        );
+                        if !matched {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ok {
+                cand_pool.push(cand_rel);
+                valid_count += 1u32;
+            }
+        }
+
+        if valid_count > 0u32 {
+            let first_rel := cand_pool[pool_start];
+            stack
+                .push(
+                ChoiceFrame {
+                    pkg: target_pkg,
+                    cand_start: pool_start,
+                    cand_count: valid_count,
+                    cursor: 1u32,
+                },
+            );
+            chosen[target_pkg] = first_rel as i32;
+            order.push(target_pkg);
+            stats.steps += 1u32;
+        } else {
+            if stats.conflict_pkg == -1i32 {
+                stats.conflict_pkg = target_pkg as i32;
+            }
+            var resumed := false;
+            loop {
+                if stack.len() == 0u32 {
+                    break;
+                }
+                let top_idx := stack.len() - 1u32;
+                let f_pkg := stack[top_idx].pkg;
+                chosen[f_pkg] = -1i32;
+                let _ := order.pop();
+                if stack[top_idx].cursor < stack[top_idx].cand_count {
+                    let next_rel := cand_pool[stack[top_idx].cand_start + stack[top_idx].cursor];
+                    stack[top_idx].cursor += 1u32;
+                    chosen[f_pkg] = next_rel as i32;
+                    order.push(f_pkg);
+                    stats.steps += 1u32;
+                    stats.backtracks += 1u32;
+                    resumed = true;
+                    break;
+                } else {
+                    let frame := stack.remove(top_idx);
+                    loop {
+                        if cand_pool.len() <= frame.cand_start {
+                            break;
+                        }
+                        let _ := cand_pool.pop();
+                    }
+                    stats.backtracks += 1u32;
+                }
+            }
+            if !resumed {
+                solved = false;
+                break;
+            }
+        }
+    }
+
+    var selected: List<SelectedPkg> = [];
+    if solved {
+        loop oi in 0u32..order.len() {
+            let p := order[oi];
+            selected.push(SelectedPkg { pkg: p, rel_id: chosen[p] as u32 });
+        }
+        ResolvePlan {
+            status: ResolveStatus::Solved,
+            selected: selected,
+            stats: Box(stats),
+        }
+    } else {
+        ResolvePlan {
+            status: ResolveStatus::Unsatisfiable,
+            selected: selected,
+            stats: Box(stats),
+        }
+    }
+}
+
+// Looks up the selected release ID for `pkg_id`, returning Err if unsatisfiable.
+pub fn try_selected_rel(plan: borrow ResolvePlan, pkg_id: u32) -> u32 ?! SemVerError {
+    let ok := match plan.status {
+        ResolveStatus::Solved => true,
+        ResolveStatus::Unsatisfiable => false,
+    };
+    if !ok {
+        return Err(semver::make_err(SemVerErrKind::UnknownPkg, pkg_id));
+    }
+    loop i in 0u32..plan.selected.len() {
+        if plan.selected[i].pkg == pkg_id {
+            return Ok(Some(plan.selected[i].rel_id));
+        }
+    }
+    Ok(None)
+}
+
+test fn diamond_backtracks_to_compatible_minor() {
+    var reg := registry::new_registry();
+    let http_n := "http";
+    let auth_n := "auth";
+    let crypto_n := "crypto";
+    let v11 := "1.1.0";
+    let v12 := "1.2.0";
+    let v10 := "1.0.0";
+    let v14 := "1.4.0";
+    let v20 := "2.0.0";
+    let c10 := "^1.0.0";
+    let c12 := "^1.2.0";
+    let c20 := "^2.0.0";
+
+    let http11 := try reg.add_release(http_n.borrow(), v11.borrow(), false) else { 0u32 };
+    let http12 := try reg.add_release(http_n.borrow(), v12.borrow(), false) else { 0u32 };
+    let auth10 := try reg.add_release(auth_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let _c12 := try reg.add_release(crypto_n.borrow(), v12.borrow(), false) else { 0u32 };
+    let _c14 := try reg.add_release(crypto_n.borrow(), v14.borrow(), false) else { 0u32 };
+    let _c20 := try reg.add_release(crypto_n.borrow(), v20.borrow(), false) else { 0u32 };
+
+    let _ := try reg.add_dep(http12, crypto_n.borrow(), c20.borrow()) else { 0u32 };
+    let _ := try reg.add_dep(http11, crypto_n.borrow(), c10.borrow()) else { 0u32 };
+    let _ := try reg.add_dep(auth10, crypto_n.borrow(), c12.borrow()) else { 0u32 };
+
+    let http_pid := try reg.find_pkg(http_n.borrow()) else { 99u32 };
+    let auth_pid := try reg.find_pkg(auth_n.borrow()) else { 99u32 };
+    let crypto_pid := try reg.find_pkg(crypto_n.borrow()) else { 99u32 };
+
+    var roots := new_root_set();
+    let _ := try roots.add_req_id(http_pid, c10.borrow()) else { 0u32 };
+    let _ := try roots.add_req_id(auth_pid, c10.borrow()) else { 0u32 };
+
+    let plan := resolve_deps(
+        reg.borrow(),
+        roots.borrow(),
+        false,
+        fn(_maj, _min, _pat, pre) => pre.len() == 0u32,
+    );
+    let http_sel := try try_selected_rel(plan.borrow(), http_pid) else { None };
+    let crypto_sel := try try_selected_rel(plan.borrow(), crypto_pid) else { None };
+    let ok := match (http_sel, crypto_sel) {
+        (Some(hr), Some(cr)) => {
+            reg
+                .releases[hr]
+                .minor == 1u32
+                && reg
+                .releases[cr]
+                .minor == 4u32
+                && plan
+                .stats
+                .backtracks >= 1u32
+        }
+        _ => false,
+    };
+    assert(ok);
+}
+
+test fn cycle_with_compatible_ranges_succeeds() {
+    var reg := registry::new_registry();
+    let a_n := "a";
+    let b_n := "b";
+    let v10 := "1.0.0";
+    let c10 := "^1.0.0";
+    let a10 := try reg.add_release(a_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let b10 := try reg.add_release(b_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let _ := try reg.add_dep(a10, b_n.borrow(), c10.borrow()) else { 0u32 };
+    let _ := try reg.add_dep(b10, a_n.borrow(), c10.borrow()) else { 0u32 };
+
+    let a_pid := try reg.find_pkg(a_n.borrow()) else { 99u32 };
+    var roots := new_root_set();
+    let _ := try roots.add_req_id(a_pid, c10.borrow()) else { 0u32 };
+
+    let plan := resolve_deps(
+        reg.borrow(),
+        roots.borrow(),
+        false,
+        fn(_maj, _min, _pat, pre) => pre.len() == 0u32,
+    );
+    let solved := match plan.status {
+        ResolveStatus::Solved => plan.selected.len() == 2u32,
+        ResolveStatus::Unsatisfiable => false,
+    };
+    assert(solved);
+}
+
+test fn incompatible_diamond_reports_unsatisfiable() {
+    var reg := registry::new_registry();
+    let a_n := "a";
+    let b_n := "b";
+    let c_n := "c";
+    let v10 := "1.0.0";
+    let v20 := "2.0.0";
+    let c10 := "^1.0.0";
+    let c20 := "^2.0.0";
+    let a10 := try reg.add_release(a_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let b10 := try reg.add_release(b_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let _c10 := try reg.add_release(c_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let _c20 := try reg.add_release(c_n.borrow(), v20.borrow(), false) else { 0u32 };
+    let _ := try reg.add_dep(a10, c_n.borrow(), c10.borrow()) else { 0u32 };
+    let _ := try reg.add_dep(b10, c_n.borrow(), c20.borrow()) else { 0u32 };
+
+    let a_pid := try reg.find_pkg(a_n.borrow()) else { 99u32 };
+    let b_pid := try reg.find_pkg(b_n.borrow()) else { 99u32 };
+    var roots := new_root_set();
+    let _ := try roots.add_req_id(a_pid, c10.borrow()) else { 0u32 };
+    let _ := try roots.add_req_id(b_pid, c10.borrow()) else { 0u32 };
+
+    let plan := resolve_deps(
+        reg.borrow(),
+        roots.borrow(),
+        false,
+        fn(_maj, _min, _pat, pre) => pre.len() == 0u32,
+    );
+    let lookup_res := try_selected_rel(plan.borrow(), a_pid);
+    assert(lookup_res.is_err());
+}
+
+test fn yanked_release_is_skipped_by_resolver() {
+    var reg := registry::new_registry();
+    let p_n := "pkg";
+    let v10 := "1.0.0";
+    let v11 := "1.1.0";
+    let c10 := "^1.0.0";
+    let _r10 := try reg.add_release(p_n.borrow(), v10.borrow(), false) else { 0u32 };
+    let _r11 := try reg.add_release(p_n.borrow(), v11.borrow(), true) else { 0u32 };
+    let pid := try reg.find_pkg(p_n.borrow()) else { 99u32 };
+    var roots := new_root_set();
+    let _ := try roots.add_req_id(pid, c10.borrow()) else { 0u32 };
+    let plan := resolve_deps(
+        reg.borrow(),
+        roots.borrow(),
+        false,
+        fn(_maj, _min, _pat, pre) => pre.len() == 0u32,
+    );
+    let sel := try try_selected_rel(plan.borrow(), pid) else { None };
+    let ok := match sel {
+        Some(rel_id) => reg.releases[rel_id].minor == 0u32,
+        None => false,
+    };
+    assert(ok);
+}

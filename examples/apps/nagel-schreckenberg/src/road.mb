@@ -1,0 +1,151 @@
+use rng;
+
+pub const LEN: u32 = 30;
+pub const VMAX: i32 = 5;
+pub const EMPTY: i32 = -1;
+
+// One lane on a ring. Each cell is EMPTY or holds the speed of the car there.
+pub type Cells = array<i32, LEN>;
+
+pub fn empty_road() -> Cells {
+    [-1; LEN]
+}
+
+// Place `count` cars evenly spaced with speed 0.
+pub fn place_cars(cells: share Cells, count: u32) {
+    loop i in 0u32..count {
+        cells[(i * LEN) / count] = 0;
+    }
+}
+
+// Arrays move on assignment, so copy cell by cell.
+pub fn copy_cells(src: borrow Cells, dst: share Cells) {
+    loop i in 0u32..LEN {
+        dst[i] = src[i];
+    }
+}
+
+pub fn car_count(cells: borrow Cells) -> u32 {
+    var n := 0u32;
+    loop i in 0u32..LEN {
+        if cells[i] >= 0 {
+            n += 1;
+        }
+    }
+    n
+}
+
+pub fn total_speed(cells: borrow Cells) -> i32 {
+    var s := 0;
+    loop i in 0u32..LEN {
+        if cells[i] >= 0 {
+            s += cells[i];
+        }
+    }
+    s
+}
+
+// Empty cells in front of the car at `pos` (capped at VMAX).
+pub fn gap_ahead(cells: borrow Cells, pos: u32) -> i32 {
+    var gap := 0;
+    loop {
+        if gap >= VMAX {
+            break;
+        }
+        if cells[(pos + (gap as u32) + 1_u32) % LEN] >= 0 {
+            break;
+        }
+        gap += 1;
+    }
+    gap
+}
+
+// One parallel update of the four NaSch rules. Returns total distance moved.
+pub fn step(cur: borrow Cells, next: share Cells, r: share rng::Rng, slow_percent: u32) -> i32 {
+    loop i in 0u32..LEN {
+        next[i] = -1;
+    }
+    var moved := 0;
+    loop i in 0u32..LEN {
+        if cur[i] >= 0 {
+            // 1. accelerate
+            var v := cur[i] + 1;
+            if v > VMAX {
+                v = VMAX;
+            }
+            // 2. brake to the gap
+            let gap := gap_ahead(cur, i);
+            if v > gap {
+                v = gap;
+            }
+            // 3. random slowdown
+            if v > 0 {
+                if r.percent() < slow_percent {
+                    v -= 1;
+                }
+            }
+            // 4. move
+            next[(i + (v as u32)) % LEN] = v;
+            moved += v;
+        }
+    }
+    moved
+}
+
+test fn place_even() {
+    var c := empty_road();
+    place_cars(c.share(), 3u32);
+    assert(car_count(c.borrow()) == 3_u32);
+    assert(c[0] == 0);
+    assert(c[10] == 0);
+    assert(c[20] == 0);
+}
+
+test fn free_flow_accelerates() {
+    var a := empty_road();
+    var b := empty_road();
+    var r := rng::Rng::seeded(1u32);
+    place_cars(a.share(), 1u32);
+    let moved := step(a.borrow(), b.share(), r.share(), 0_u32);
+    assert(moved == 1);
+    assert(b[1] == 1);
+}
+
+test fn gap_limits_speed() {
+    var a := empty_road();
+    var b := empty_road();
+    var r := rng::Rng::seeded(1u32);
+    a[0] = 4;
+    a[2] = 0;
+    assert(gap_ahead(a.borrow(), 0u32) == 1);
+    step(a.borrow(), b.share(), r.share(), 0_u32);
+    assert(b[1] == 1);
+}
+
+test fn gap_wraps_around_ring() {
+    var a := empty_road();
+    a[29] = 0;
+    a[1] = 0;
+    assert(gap_ahead(a.borrow(), 29u32) == 1);
+}
+
+test fn cars_are_conserved() {
+    var a := empty_road();
+    var b := empty_road();
+    var r := rng::Rng::seeded(5u32);
+    place_cars(a.share(), 12u32);
+    loop t in 0u32..50 {
+        step(a.borrow(), b.share(), r.share(), 30_u32);
+        copy_cells(b.borrow(), a.share());
+        assert(car_count(a.borrow()) == 12_u32);
+    }
+}
+
+test fn full_road_stands_still() {
+    var a := [0; LEN];
+    var b := empty_road();
+    var r := rng::Rng::seeded(2u32);
+    let moved := step(a.borrow(), b.share(), r.share(), 0_u32);
+    assert(moved == 0);
+    assert(total_speed(b.borrow()) == 0);
+}

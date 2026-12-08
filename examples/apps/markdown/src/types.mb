@@ -1,0 +1,82 @@
+use alloc::{Box, List};
+
+pub type MdErrorKind [
+    EmptyInput,
+    InvalidHeadingLevel,
+    UnterminatedCodeFence,
+]
+
+pub type MdError: Error {
+    pub kind: MdErrorKind,
+    pub line: u32,
+}
+
+pub fn make_error(kind: MdErrorKind, line: u32) -> MdError {
+    MdError { code: 1u32, kind: kind, line: line }
+}
+
+pub fn error_label(kind: borrow MdErrorKind) -> string {
+    match kind {
+        MdErrorKind::EmptyInput => "EmptyInput",
+        MdErrorKind::InvalidHeadingLevel => "InvalidHeadingLevel",
+        MdErrorKind::UnterminatedCodeFence => "UnterminatedCodeFence",
+    }
+}
+
+pub type Inline [
+    Text(string),
+    Code(string),
+    Emph(Box<List<Inline>>),
+    Strong(Box<List<Inline>>),
+    Strike(Box<List<Inline>>),
+    Link(Box<List<Inline>>, string),
+    Image(string, string),
+]
+
+pub type Block [
+    Heading(u32, string),
+    Paragraph(string),
+    CodeBlock(string, string),
+    BlockQuote(List<string>),
+    BulletList(List<string>),
+    OrderedList(u32, List<string>),
+    ThematicBreak,
+]
+
+pub type RenderOptions {
+    pub wrap_document: bool,
+    pub title: string,
+    pub strict: bool,
+}
+
+pub fn default_options() -> RenderOptions {
+    RenderOptions {
+        wrap_document: false,
+        title: "Document",
+        strict: false,
+    }
+}
+
+pub type DocStats {
+    pub blocks: u32,
+    pub headings: u32,
+    pub paragraphs: u32,
+    pub code_blocks: u32,
+    pub lists: u32,
+    pub quotes: u32,
+    pub rules: u32,
+    pub links: u32,
+}
+
+pub fn empty_stats() -> DocStats {
+    DocStats {
+        blocks: 0u32,
+        headings: 0u32,
+        paragraphs: 0u32,
+        code_blocks: 0u32,
+        lists: 0u32,
+        quotes: 0u32,
+        rules: 0u32,
+        links: 0u32,
+    }
+}

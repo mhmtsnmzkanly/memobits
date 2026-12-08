@@ -1,0 +1,176 @@
+use bigint;
+use self::bigint::{BigInt, CalcError, Sign};
+
+const SMALL_FACT: array<u64, 13> = [
+    1u64,
+    1u64,
+    2u64,
+    6u64,
+    24u64,
+    120u64,
+    720u64,
+    5040u64,
+    40320u64,
+    362880u64,
+    3628800u64,
+    39916800u64,
+    479001600u64,
+];
+
+pub fn pow(base: borrow BigInt, exp: u32) -> BigInt {
+    var acc := bigint::one();
+    var b := bigint::clone_parts(base.sign.borrow(), base.limbs.borrow());
+    var e := exp;
+    loop {
+        if e == 0u32 {
+            break;
+        }
+        if (e & 1u32) != 0u32 {
+            acc = bigint::mul(acc.borrow(), b.borrow());
+        }
+        e = e >> 1u32;
+        if e > 0u32 {
+            b = bigint::mul(b.borrow(), b.borrow());
+        }
+    }
+    acc
+}
+
+pub fn factorial(n: u32) -> BigInt {
+    if n <= 12u32 {
+        return bigint::from_u64(SMALL_FACT[n]);
+    }
+    var acc := bigint::from_u64(SMALL_FACT[12u32]);
+    loop k in 13u32..=n {
+        acc = bigint::mul_u32(acc.borrow(), k);
+    }
+    acc
+}
+
+// Fast-doubling Fibonacci:
+// F(2k) = F(k) * (2*F(k+1) - F(k)), F(2k+1) = F(k+1)^2 + F(k)^2.
+pub fn fib(n: u32) -> BigInt {
+    if n == 0u32 {
+        return bigint::zero();
+    }
+    var a := bigint::zero();
+    var b := bigint::one();
+    let top_bit := 31u32 - n.leading_zeros();
+    var i := top_bit + 1u32;
+    loop {
+        if i == 0u32 {
+            break;
+        }
+        i -= 1u32;
+        let two_b := bigint::add(b.borrow(), b.borrow());
+        let diff := bigint::sub(two_b.borrow(), a.borrow());
+        let c := bigint::mul(a.borrow(), diff.borrow());
+        let a2 := bigint::mul(a.borrow(), a.borrow());
+        let b2 := bigint::mul(b.borrow(), b.borrow());
+        let d := bigint::add(a2.borrow(), b2.borrow());
+        if ((n >> i) & 1u32) != 0u32 {
+            let next_b := bigint::add(c.borrow(), d.borrow());
+            a = d;
+            b = next_b;
+        } else {
+            a = c;
+            b = d;
+        }
+    }
+    a
+}
+
+pub fn gcd(a: borrow BigInt, b: borrow BigInt) -> BigInt {
+    var x := bigint::make_bigint(Sign::Positive, bigint::clone_limbs(a.limbs.borrow()));
+    var y := bigint::make_bigint(Sign::Positive, bigint::clone_limbs(b.limbs.borrow()));
+    loop {
+        if y.is_zero() {
+            break;
+        }
+        var dr := try bigint::div_rem(x.borrow(), y.borrow()) else {
+            return bigint::zero();
+        };
+        x = y;
+        y = replace(dr.rem, bigint::zero());
+    }
+    x
+}
+
+pub fn to_bounded_u32(a: borrow BigInt, max_val: u32, err_pos: u32) -> u32 ! CalcError {
+    let tag := bigint::sign_tag(a.sign.borrow());
+    if tag == 0 {
+        return Ok(0u32);
+    }
+    if tag < 0 || a.limbs.len() > 1u32 {
+        return Err(CalcError { code: 20u32, pos: err_pos });
+    }
+    let v := a.limbs[0u32];
+    if v > max_val {
+        return Err(CalcError { code: 21u32, pos: err_pos });
+    }
+    Ok(v)
+}
+
+test fn factorial_known_values() {
+    let v0 := factorial(0u32);
+    let v1 := factorial(1u32);
+    let v10 := factorial(10u32);
+    let v20 := factorial(20u32);
+    let v50 := factorial(50u32);
+    let f0 := bigint::to_string(v0.borrow());
+    let f1 := bigint::to_string(v1.borrow());
+    let f10 := bigint::to_string(v10.borrow());
+    let f20 := bigint::to_string(v20.borrow());
+    let f50 := bigint::to_string(v50.borrow());
+    let e0 := "1";
+    let e10 := "3628800";
+    let e20 := "2432902008176640000";
+    let e50 := "30414093201713378043612608166064768844377641568960512000000000000";
+    assert(bigint::str_eq(f0.borrow(), e0.borrow()));
+    assert(bigint::str_eq(f1.borrow(), e0.borrow()));
+    assert(bigint::str_eq(f10.borrow(), e10.borrow()));
+    assert(bigint::str_eq(f20.borrow(), e20.borrow()));
+    assert(bigint::str_eq(f50.borrow(), e50.borrow()));
+}
+
+test fn fib_small_and_100() {
+    let v0 := fib(0u32);
+    let v1 := fib(1u32);
+    let v10 := fib(10u32);
+    let v100 := fib(100u32);
+    let f0 := bigint::to_string(v0.borrow());
+    let f1 := bigint::to_string(v1.borrow());
+    let f10 := bigint::to_string(v10.borrow());
+    let f100 := bigint::to_string(v100.borrow());
+    let e0 := "0";
+    let e1 := "1";
+    let e10 := "55";
+    let e100 := "354224848179261915075";
+    assert(bigint::str_eq(f0.borrow(), e0.borrow()));
+    assert(bigint::str_eq(f1.borrow(), e1.borrow()));
+    assert(bigint::str_eq(f10.borrow(), e10.borrow()));
+    assert(bigint::str_eq(f100.borrow(), e100.borrow()));
+}
+
+test fn fib_1000_exact() {
+    let f1000 := fib(1000u32);
+    let s := bigint::to_string(f1000.borrow());
+    assert(s.len() == 209u32);
+    let prefix := "43466557686937456435688527675040625802564660517371780402481729089536555417949051890403879840079255169295922593080322634775209689623239873322471161642996440906533187938298969649928516003704476137795166849228875";
+    assert(bigint::str_eq(s.borrow(), prefix.borrow()));
+}
+
+test fn pow_and_gcd() {
+    let two := bigint::from_i64(2i64);
+    let p := pow(two.borrow(), 128u32);
+    let ps := bigint::to_string(p.borrow());
+    let ep := "340282366920938463463374607431768211456";
+    assert(bigint::str_eq(ps.borrow(), ep.borrow()));
+
+    let a := factorial(12u32);
+    let b := fib(24u32);
+    let g := gcd(a.borrow(), b.borrow());
+    let gs := bigint::to_string(g.borrow());
+    let eg := "2016";
+    assert(bigint::str_eq(gs.borrow(), eg.borrow()));
+}

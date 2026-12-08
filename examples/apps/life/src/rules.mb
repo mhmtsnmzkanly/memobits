@@ -1,0 +1,32 @@
+// Life-like rule tables, indexed by [rule][neighbour count 0..=8].
+pub const LIFE: u32 = 0;
+pub const HIGHLIFE: u32 = 1;
+
+// Life is B3/S23; HighLife is B36/S23.
+pub const BIRTH: array<array<u32, 9>, 2> = [
+    [0, 0, 0, 1, 0, 0, 0, 0, 0],
+    [0, 0, 0, 1, 0, 0, 1, 0, 0],
+];
+
+pub const SURVIVE: array<array<u32, 9>, 2> = [
+    [0, 0, 1, 1, 0, 0, 0, 0, 0],
+    [0, 0, 1, 1, 0, 0, 0, 0, 0],
+];
+
+// Next state of a cell given its current state and live neighbour count.
+pub fn next_state(rule: u32, alive: u32, neighbours: u32) -> u32 {
+    if alive == 1 { SURVIVE[rule][neighbours] } else { BIRTH[rule][neighbours] }
+}
+
+test fn life_table() {
+    assert(next_state(LIFE, 1u32, 2u32) == 1u32);
+    assert(next_state(LIFE, 1u32, 4u32) == 0u32);
+    assert(next_state(LIFE, 0u32, 3u32) == 1u32);
+    assert(next_state(LIFE, 0u32, 6u32) == 0u32);
+}
+
+test fn highlife_differs_on_six() {
+    assert(next_state(HIGHLIFE, 0u32, 6u32) == 1u32);
+    assert(next_state(HIGHLIFE, 0u32, 3u32) == 1u32);
+    assert(next_state(HIGHLIFE, 1u32, 6u32) == 0u32);
+}
