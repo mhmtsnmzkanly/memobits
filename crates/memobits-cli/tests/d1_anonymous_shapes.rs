@@ -512,3 +512,86 @@ fn generic_nominal_method_visibility_rejects_symbol_transitive_and_private_exten
         "{stderr}"
     );
 }
+
+#[test]
+fn cross_module_anonymous_enum_alias_qualified_variants_run_and_reject_unknown_variants() {
+    let f = Fixture::new("memobits-d1-shapes");
+    f.write(
+        "project.toml",
+        "[package]\nname='d1-cross-module-anon-enum'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/defs.mb",
+        "pub type State = enum [Ready, Stopped];\npub type Event = enum [Ping(i32), Idle];\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"use defs::State;
+use defs::Event as Ev;
+
+fn score_state(s: State) -> i32 {
+    match s {
+        State::Ready => 20,
+        State::Stopped => 2,
+    }
+}
+
+fn score_event(e: Ev) -> i32 {
+    match e {
+        Ev::Ping(v) => v,
+        Ev::Idle => 0,
+    }
+}
+
+fn main() -> i32 {
+    let a := State::Ready;
+    let b := defs::State::Stopped;
+    let c := Ev::Ping(20);
+    score_state(a) + score_state(b) + score_event(c)
+}
+"#,
+    );
+
+    let source = f.run(&["run"]);
+    assert!(
+        source.status.success(),
+        "source failed: {}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = f.run(&["build", "--output", "cross-anon-enum.wasm"]);
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let wasm = f.run(&["run", "cross-anon-enum.wasm"]);
+    assert!(
+        wasm.status.success(),
+        "Wasm run failed: {}",
+        String::from_utf8_lossy(&wasm.stderr)
+    );
+    assert_eq!(wasm.stdout, source.stdout);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "cross-anon-enum.wasm"]);
+        assert!(
+            exec.status.success(),
+            "Wasmtime run failed: {}",
+            String::from_utf8_lossy(&exec.stderr)
+        );
+        assert_eq!(exec.stdout, source.stdout);
+    }
+
+    // Unknown variant on a cross-module anonymous enum alias must still be rejected with ME006.
+    f.write(
+        "src/main.mb",
+        "use defs::State;\nfn main() -> i32 { let s := State::Missing; 0 }\n",
+    );
+    let invalid = f.run(&["check"]);
+    assert!(!invalid.status.success(), "{invalid:?}");
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    assert!(stderr.contains("ME006"), "{stderr}");
+}

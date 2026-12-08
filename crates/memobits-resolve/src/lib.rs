@@ -327,6 +327,13 @@ fn variant_exists(
                 return variants.iter().any(|candidate| candidate.name == variant);
             }
             Some(TypeDefinition::Alias(target)) => {
+                if target.path.first().is_some_and(|head| head == "\0enum") {
+                    return target
+                        .path
+                        .iter()
+                        .skip(1)
+                        .any(|candidate| candidate == variant);
+                }
                 if let Some(template) = templates::lookup_type(target) {
                     return template.variant_index(variant).is_some();
                 }

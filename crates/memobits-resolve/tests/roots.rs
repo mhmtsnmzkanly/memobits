@@ -814,3 +814,34 @@ fn reference_arguments_participate_in_name_and_visibility_checks() {
         );
     }
 }
+
+#[test]
+fn cross_module_anonymous_enum_alias_qualified_variant_lookup() {
+    let f = Fixture::new(
+        "pub type State = enum [Ready, Stopped];
+         pub type Event = enum [Ping(i32), Idle];
+         type HiddenState = enum [Secret];",
+    );
+    for (source, expected) in [
+        (
+            "use math::State; use math::Event as Ev; \
+             fn main() { let a := State::Ready; let b := Ev::Ping(7); let c := math::State::Stopped; }",
+            None,
+        ),
+        ("fn main() { math::State::Missing; }", Some("ME006")),
+        (
+            "use math::State; fn main() { State::Missing; }",
+            Some("ME006"),
+        ),
+        ("fn main() { math::HiddenState::Secret; }", Some("ME007")),
+    ] {
+        fs::write(f.0.join("src/main.mb"), source).unwrap();
+        let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+        let codes: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect();
+        assert_eq!(codes, expected.into_iter().collect::<Vec<_>>(), "{source}");
+    }
+}
