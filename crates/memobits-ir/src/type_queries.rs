@@ -74,42 +74,15 @@ impl Program {
             .is_some_and(|payload| self.is_borrow_string_option(payload))
     }
 
-    pub(crate) fn borrowed_string_option_count(&self, ty: &Type) -> usize {
-        self.borrowed_string_option_count_inner(ty, &mut HashSet::new())
+    /// Return the option nesting depth if `ty` is one or more option layers
+    /// wrapping a borrowed string (`&str?`, `&str??`, ...).
+    pub fn borrowed_string_option_depth(&self, ty: &Type) -> Option<u32> {
+        borrowed_string_option_depth_in(&self.types, ty)
     }
 
-    fn borrowed_string_option_count_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> usize {
-        if self.is_borrow_string_option(ty) {
-            return 1;
-        }
-        match ty {
-            Type::Struct(id) | Type::Enum(id) => {
-                if !active.insert(*id) {
-                    return 0;
-                }
-                let count = self.types.get(id.0 as usize).map_or(0, |definition| {
-                    let payloads = match &definition.kind {
-                        TypeDefKind::Struct { fields } => {
-                            fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
-                        }
-                        TypeDefKind::Enum { variants } => variants
-                            .iter()
-                            .flat_map(|variant| variant.payload.iter())
-                            .collect::<Vec<_>>(),
-                    };
-                    payloads
-                        .into_iter()
-                        .map(|payload| self.borrowed_string_option_count_inner(payload, active))
-                        .fold(0usize, usize::saturating_add)
-                });
-                active.remove(id);
-                count
-            }
-            Type::Array { element, len } => self
-                .borrowed_string_option_count_inner(element, active)
-                .saturating_mul(*len as usize),
-            _ => 0,
-        }
+    /// Count borrowed-string option slots reachable by value inside `ty`.
+    pub fn borrowed_string_option_count(&self, ty: &Type) -> usize {
+        borrowed_string_option_count_in(&self.types, ty)
     }
 
     pub(crate) fn contains_borrow_option(&self, ty: &Type) -> bool {
@@ -245,5 +218,173 @@ pub(crate) fn field_type_is_valid(ty: &Type, type_count: usize) -> bool {
             field_type_is_valid(element, type_count)
         }
         _ => false,
+    }
+}
+
+/// Return the option nesting depth if `ty` is one or more option layers
+/// wrapping a borrowed string (`&str?`, `&str??`, ...).
+pub fn borrowed_string_option_depth_in(types: &[TypeDef], ty: &Type) -> Option<u32> {
+    let Type::Enum(id) = ty else {
+        return None;
+    };
+    let payload = types.get(id.0 as usize)?.option_payload()?;
+    match payload {
+        Type::Reference {
+            access: Access::Borrow,
+            inner,
+        } if **inner == Type::String => Some(1),
+        Type::Enum(_) => borrowed_string_option_depth_in(types, payload).map(|depth| depth + 1),
+        _ => None,
+    }
+}
+
+/// Count borrowed-string option slots reachable by value inside `ty`.
+pub fn borrowed_string_option_count_in(types: &[TypeDef], ty: &Type) -> usize {
+    borrowed_string_option_count_inner(types, ty, &mut HashSet::new())
+}
+
+fn borrowed_string_option_count_inner(
+    types: &[TypeDef],
+    ty: &Type,
+    active: &mut HashSet<TypeId>,
+) -> usize {
+    if borrowed_string_option_depth_in(types, ty).is_some() {
+        return 1;
+    }
+    match ty {
+        Type::Struct(id) | Type::Enum(id) => {
+            if !active.insert(*id) {
+                return 0;
+            }
+            let count = types.get(id.0 as usize).map_or(0, |definition| {
+                let payloads = match &definition.kind {
+                    TypeDefKind::Struct { fields } => {
+                        fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
+                    }
+                    TypeDefKind::Enum { variants } => variants
+                        .iter()
+                        .flat_map(|variant| variant.payload.iter())
+                        .collect::<Vec<_>>(),
+                };
+                payloads
+                    .into_iter()
+                    .map(|payload| borrowed_string_option_count_inner(types, payload, active))
+                    .fold(0usize, usize::saturating_add)
+            });
+            active.remove(id);
+            count
+        }
+        Type::Array { element, len } => {
+            borrowed_string_option_count_inner(types, element, active).saturating_mul(*len as usize)
+        }
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::CanonicalType;
+    use crate::types::{FieldDef, VariantDef};
+    use memobits_diagnostics::{SourceId, Span};
+
+    fn test_span() -> Span {
+        Span {
+            source: SourceId(0),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    fn option_type(name: &str, payload: Type) -> TypeDef {
+        TypeDef {
+            path: CanonicalType {
+                package: "test".into(),
+                module: vec!["main".into()],
+                name: name.into(),
+            },
+            span: test_span(),
+            kind: TypeDefKind::Enum {
+                variants: vec![
+                    VariantDef {
+                        name: "Some".into(),
+                        payload: vec![payload],
+                    },
+                    VariantDef {
+                        name: "None".into(),
+                        payload: vec![],
+                    },
+                ],
+            },
+            error_ancestry: None,
+            entry_outcome: Some(EntryOutcome::Option),
+        }
+    }
+
+    #[test]
+    fn borrowed_string_option_depth_and_count_cover_nested_types() {
+        let borrow_str = Type::Reference {
+            access: Access::Borrow,
+            inner: Box::new(Type::String),
+        };
+        let opt1 = Type::Enum(TypeId(0));
+        let opt2 = Type::Enum(TypeId(1));
+        let holder = Type::Struct(TypeId(2));
+        let outer_enum = Type::Enum(TypeId(3));
+
+        let types = vec![
+            option_type("(borrow str)?", borrow_str),
+            option_type("((borrow str)?)?", opt1.clone()),
+            TypeDef {
+                path: CanonicalType {
+                    package: "test".into(),
+                    module: vec!["main".into()],
+                    name: "Holder".into(),
+                },
+                span: test_span(),
+                kind: TypeDefKind::Struct {
+                    fields: vec![
+                        FieldDef {
+                            name: "a".into(),
+                            ty: opt1.clone(),
+                            public: true,
+                        },
+                        FieldDef {
+                            name: "b".into(),
+                            ty: Type::Array {
+                                element: Box::new(opt2.clone()),
+                                len: 3,
+                            },
+                            public: true,
+                        },
+                    ],
+                },
+                error_ancestry: None,
+                entry_outcome: None,
+            },
+            TypeDef {
+                path: CanonicalType {
+                    package: "test".into(),
+                    module: vec!["main".into()],
+                    name: "Outer".into(),
+                },
+                span: test_span(),
+                kind: TypeDefKind::Enum {
+                    variants: vec![VariantDef {
+                        name: "Wrap".into(),
+                        payload: vec![holder.clone()],
+                    }],
+                },
+                error_ancestry: None,
+                entry_outcome: None,
+            },
+        ];
+
+        assert_eq!(borrowed_string_option_depth_in(&types, &opt1), Some(1));
+        assert_eq!(borrowed_string_option_depth_in(&types, &opt2), Some(2));
+        assert_eq!(borrowed_string_option_depth_in(&types, &holder), None);
+        assert_eq!(borrowed_string_option_count_in(&types, &opt2), 1);
+        assert_eq!(borrowed_string_option_count_in(&types, &holder), 4);
+        assert_eq!(borrowed_string_option_count_in(&types, &outer_enum), 4);
     }
 }

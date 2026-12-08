@@ -82,7 +82,7 @@ fn component_value_type(
     resolution: &Resolution,
     records: &mut HashMap<TypeId, u32>,
 ) -> Result<ComponentValType, String> {
-    if let Some(depth) = borrowed_string_option_depth(program, ty) {
+    if let Some(depth) = program.borrowed_string_option_depth(ty) {
         let mut value = ComponentValType::Primitive(PrimitiveValType::String);
         for _ in 0..depth {
             let (option_type, definition) = component.type_defined(None);
@@ -243,35 +243,7 @@ fn component_value_type(
 }
 
 fn is_borrowed_string_option(program: &Program, ty: &Type) -> bool {
-    borrowed_string_option_depth(program, ty).is_some()
-}
-
-pub(super) fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
-    let Type::Enum(id) = ty else { return None };
-    let definition = program.types.get(id.0 as usize)?;
-    if definition.error_ancestry.is_some() {
-        return None;
-    }
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return None;
-    };
-    let [some, none] = variants.as_slice() else {
-        return None;
-    };
-    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-        return None;
-    }
-    let [payload] = some.payload.as_slice() else {
-        return None;
-    };
-    match payload {
-        Type::Reference {
-            access: Access::Borrow,
-            inner,
-        } if **inner == Type::String => Some(1),
-        Type::Enum(_) => borrowed_string_option_depth(program, payload).map(|depth| depth + 1),
-        _ => None,
-    }
+    program.borrowed_string_option_depth(ty).is_some()
 }
 
 fn has_wit_string_element(ty: &Type) -> bool {

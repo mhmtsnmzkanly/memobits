@@ -25,6 +25,7 @@ pub use owner_model::{
     is_nominal_string_owner, is_string_owner_transport, OwnerStructDef, OwnerTyView, OwnerTypeModel,
 };
 pub use program::{Block, Function, Local, LocalKind, Program, ValidationError};
+pub use type_queries::{borrowed_string_option_count_in, borrowed_string_option_depth_in};
 pub use types::{
     Access, EntryOutcome, ErrorAncestry, FieldDef, ParameterType, Primitive, Signature, Type,
     TypeDef, TypeDefKind, VariantDef,

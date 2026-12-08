@@ -117,7 +117,7 @@ pub(super) fn enumeration(
     for variant in variants {
         let payload_ty = variant.payload.first();
         let borrowed_option_depth =
-            payload_ty.and_then(|ty| super::borrowed_string_option_depth(program, ty));
+            payload_ty.and_then(|ty| program.borrowed_string_option_depth(ty));
         let is_borrowed_option_payload = borrowed_option_depth.is_some();
         let is_string_payload = payload_ty == Some(&Type::String);
         let case_list_type = payload_ty

@@ -102,8 +102,8 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new(), None)
                 }
-                Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => {
-                    let depth = borrowed_string_option_depth(program, element).unwrap();
+                Type::Enum(_) if program.borrowed_string_option_depth(element).is_some() => {
+                    let depth = program.borrowed_string_option_depth(element).unwrap();
                     (
                         depth * 4 + 4,
                         4,
@@ -203,7 +203,7 @@ fn record_inner(
                         .ok_or("fixed array flattening exceeds the canonical ABI limit")?,
                     children: children.clone(),
                     enum_layout: enum_layout.clone(),
-                    borrowed_option_depth: borrowed_string_option_depth(program, element),
+                    borrowed_option_depth: program.borrowed_string_option_depth(element),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -255,8 +255,8 @@ fn record_inner(
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
-                Type::Enum(_) if borrowed_string_option_depth(program, &field.ty).is_some() => {
-                    let depth = borrowed_string_option_depth(program, &field.ty).unwrap();
+                Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => {
+                    let depth = program.borrowed_string_option_depth(&field.ty).unwrap();
                     (
                         depth * 4 + 4,
                         4,
@@ -298,7 +298,7 @@ fn record_inner(
             flat_offset,
             children,
             enum_layout: None,
-            borrowed_option_depth: borrowed_string_option_depth(program, &field.ty),
+            borrowed_option_depth: program.borrowed_string_option_depth(&field.ty),
         });
         offset = offset
             .checked_add(guest_size)
@@ -460,28 +460,6 @@ fn field_has_string(field: &Field) -> bool {
 
 fn field_has_borrowed_option(field: &Field) -> bool {
     field.borrowed_option_depth.is_some()
-}
-
-fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
-    let Type::Enum(id) = ty else { return None };
-    let definition = program.types.get(id.0 as usize)?;
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return None;
-    };
-    let [some, none] = variants.as_slice() else {
-        return None;
-    };
-    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-        return None;
-    }
-    match some.payload.as_slice() {
-        [Type::Reference {
-            access: Access::Borrow,
-            inner,
-        }] if **inner == Type::String => Some(1),
-        [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
-        _ => None,
-    }
 }
 
 fn field_has_list(field: &Field) -> bool {

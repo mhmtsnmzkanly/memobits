@@ -1,6 +1,6 @@
 //! Core adapter for owned Memobits String values at a canonical WIT boundary.
 
-use memobits_ir::{Function, Primitive, Type, TypeDef, TypeDefKind};
+use memobits_ir::{Function, Primitive, Type, TypeDef};
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction, FunctionSection,
     ImportSection, Instruction as I, MemArg, MemoryType, Module, TypeSection, ValType,
@@ -44,7 +44,7 @@ pub(super) fn encode(
         .any(|parameter| parameter.ty == Type::String);
     let borrowed_string_result = borrowed_source.is_some();
     let borrowed_result_depth = if borrowed_string_result {
-        borrowed_string_option_depth(types, &function.signature.result)
+        memobits_ir::borrowed_string_option_depth_in(types, &function.signature.result)
             .ok_or("borrowed String result is not a nested Option chain")?
     } else {
         0
@@ -761,34 +761,6 @@ fn reserve_for_value(body: &mut WasmFunction, local: u32, size_local: u32) {
         .unreachable()
         .end()
         .end();
-}
-
-fn borrowed_string_option_depth(types: &[TypeDef], ty: &Type) -> Option<u32> {
-    let Type::Enum(id) = ty else { return None };
-    let definition = types.get(id.0 as usize)?;
-    if !definition.path.name.ends_with('?') || definition.error_ancestry.is_some() {
-        return None;
-    }
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return None;
-    };
-    let [some, none] = variants.as_slice() else {
-        return None;
-    };
-    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-        return None;
-    }
-    let [payload] = some.payload.as_slice() else {
-        return None;
-    };
-    match payload {
-        Type::Reference {
-            access: memobits_ir::Access::Borrow,
-            inner,
-        } if **inner == Type::String => Some(1),
-        Type::Enum(_) => borrowed_string_option_depth(types, payload).map(|depth| depth + 1),
-        _ => None,
-    }
 }
 
 fn core_type(ty: &Type) -> Result<ValType, String> {

@@ -1,7 +1,7 @@
 use super::diagnostics::{print_warnings, source_error};
 use super::errors::{CliError, CliResult};
 use memobits_diagnostics::Span;
-use memobits_ir::{Access, FunctionId, Program, Type, TypeDefKind};
+use memobits_ir::{FunctionId, Program, Type, TypeDefKind};
 use memobits_project::{PackageCompilation, Project};
 use memobits_resolve::{resolve_packages, Target};
 use std::collections::BTreeMap;
@@ -86,7 +86,7 @@ pub(super) fn package_interface(
         if depth > 16 {
             return None;
         }
-        if let Some(depth) = borrowed_string_option_depth(program, ty) {
+        if let Some(depth) = program.borrowed_string_option_depth(ty) {
             return Some(ValueType::BorrowedStringOptionField { depth });
         }
         if *ty == Type::String {
@@ -181,7 +181,7 @@ pub(super) fn package_interface(
         let result = if function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit) {
             None
         } else if let Some(source_parameter) = function.signature.borrowed_result_source {
-            if let Some(depth) = borrowed_string_option_depth(program, &function.signature.result) {
+            if let Some(depth) = program.borrowed_string_option_depth(&function.signature.result) {
                 Some(if depth == 1 {
                     memobits_package_abi::ValueType::BorrowedStringOption {
                         source_parameter: source_parameter as u32,
@@ -242,8 +242,8 @@ pub(super) fn package_interface(
     fn field_layout(program: &Program, ty: &Type, active: &mut Vec<u32>) -> Option<(u32, u32)> {
         use memobits_ir::Primitive;
         match ty {
-            Type::Enum(_) if borrowed_string_option_depth(program, ty).is_some() => {
-                let depth = borrowed_string_option_depth(program, ty)?;
+            Type::Enum(_) if program.borrowed_string_option_depth(ty).is_some() => {
+                let depth = program.borrowed_string_option_depth(ty)?;
                 Some((depth.checked_add(1)?.checked_mul(4)?, 4))
             }
             Type::String | Type::List(_) => Some((12, 4)),
@@ -383,7 +383,7 @@ pub(super) fn package_interface(
         records: &mut Vec<PackageType>,
         enums: &mut Vec<PackageEnum>,
     ) -> bool {
-        if borrowed_string_option_depth(program, ty).is_some() {
+        if program.borrowed_string_option_depth(ty).is_some() {
             return true;
         }
         match ty {
@@ -513,35 +513,11 @@ pub(super) fn package_interface(
     .map_err(|error| CliError::export(error.to_string()))
 }
 
-fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
-    let Type::Enum(id) = ty else {
-        return None;
-    };
-    let definition = program.types.get(id.0 as usize)?;
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return None;
-    };
-    let [some, none] = variants.as_slice() else {
-        return None;
-    };
-    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-        return None;
-    }
-    match some.payload.as_slice() {
-        [Type::Reference {
-            access: Access::Borrow,
-            inner,
-        }] if **inner == Type::String => Some(1),
-        [nested] => borrowed_string_option_depth(program, nested).map(|depth| depth + 1),
-        _ => None,
-    }
-}
-
 fn borrowed_string_array_shape(program: &Program, ty: &Type) -> Option<(u32, u32)> {
     let Type::Array { element, len } = ty else {
         return None;
     };
-    Some((borrowed_string_option_depth(program, element)?, *len))
+    Some((program.borrowed_string_option_depth(element)?, *len))
 }
 
 fn borrowed_string_enum_path(
@@ -558,7 +534,7 @@ fn borrowed_string_enum_path(
     let mut matches = Vec::new();
     for (variant_index, variant) in variants.iter().enumerate() {
         for (field_index, field) in variant.payload.iter().enumerate() {
-            if let Some(depth) = borrowed_string_option_depth(program, field) {
+            if let Some(depth) = program.borrowed_string_option_depth(field) {
                 matches.push((variant_index as u32, field_index as u32, depth));
             }
         }
@@ -601,7 +577,7 @@ fn borrowed_string_record_path(
         };
         active.push(id.0);
         for (index, field) in fields.iter().enumerate() {
-            if let Some(depth) = borrowed_string_option_depth(program, &field.ty) {
+            if let Some(depth) = program.borrowed_string_option_depth(&field.ty) {
                 path.push(index as u32);
                 matches.push((path.clone(), depth));
                 path.pop();

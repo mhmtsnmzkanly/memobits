@@ -1124,10 +1124,11 @@ impl FrameLayout {
                     span: instruction.span,
                 })?;
             returned_views.insert(output.0, offset);
-            let descriptor_count = function
-                .values
-                .get(output.0 as usize)
-                .map_or(1, |ty| borrowed_string_option_count(types, ty).max(1));
+            let descriptor_count = function.values.get(output.0 as usize).map_or(1, |ty| {
+                u32::try_from(memobits_ir::borrowed_string_option_count_in(types, ty))
+                    .unwrap_or(u32::MAX)
+                    .max(1)
+            });
             offset = offset
                 .checked_add(
                     string_descriptor::SIZE
@@ -1569,7 +1570,7 @@ fn component_array_supported(program: &Program, ty: &Type) -> bool {
             Type::String => true,
             Type::List(_) => component_list_supported(element),
             Type::Struct(_) => component_record_supported(program, element),
-            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => true,
+            Type::Enum(_) if program.borrowed_string_option_depth(element).is_some() => true,
             Type::Enum(_) => component_array_enum_supported(program, element),
             Type::Array { .. } => component_array_supported(program, element),
             _ => false,
@@ -1615,7 +1616,7 @@ fn component_unit_enum_supported(program: &Program, ty: &Type) -> bool {
 }
 
 fn component_enum_supported(program: &Program, ty: &Type) -> bool {
-    if borrowed_string_option_depth(program, ty).is_some() {
+    if program.borrowed_string_option_depth(ty).is_some() {
         return true;
     }
     let Type::Enum(id) = ty else {
@@ -1687,7 +1688,7 @@ fn component_enum_supported(program: &Program, ty: &Type) -> bool {
                 true
             }
             Some(borrow_ty @ Type::Enum(_))
-                if borrowed_string_option_depth(program, borrow_ty).is_some() =>
+                if program.borrowed_string_option_depth(borrow_ty).is_some() =>
             {
                 if payload_shape.is_some_and(|previous| previous != 5) {
                     return false;
@@ -1708,76 +1709,6 @@ fn component_enum_supported(program: &Program, ty: &Type) -> bool {
             }
             Some(_) => false,
         })
-}
-
-fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
-    borrowed_string_option_depth_in(&program.types, ty)
-}
-
-fn borrowed_string_option_depth_in(types: &[TypeDef], ty: &Type) -> Option<u32> {
-    let Type::Enum(id) = ty else { return None };
-    let definition = types.get(id.0 as usize)?;
-    if !definition.path.name.ends_with('?')
-        || definition.error_ancestry.is_some()
-        || !matches!(
-            definition.entry_outcome,
-            None | Some(memobits_ir::EntryOutcome::Option)
-        )
-    {
-        return None;
-    }
-    let TypeDefKind::Enum { variants } = &definition.kind else {
-        return None;
-    };
-    let [some, none] = variants.as_slice() else {
-        return None;
-    };
-    if some.name != "Some" || none.name != "None" || !none.payload.is_empty() {
-        return None;
-    }
-    let [payload] = some.payload.as_slice() else {
-        return None;
-    };
-    match payload {
-        Type::Reference {
-            access: memobits_ir::Access::Borrow,
-            inner,
-        } if **inner == Type::String => Some(1),
-        Type::Enum(_) => borrowed_string_option_depth_in(types, payload).map(|depth| depth + 1),
-        _ => None,
-    }
-}
-
-fn borrowed_string_option_count(types: &[TypeDef], ty: &Type) -> u32 {
-    fn count(types: &[TypeDef], ty: &Type, active: &mut HashSet<u32>) -> u32 {
-        if borrowed_string_option_depth_in(types, ty).is_some() {
-            return 1;
-        }
-        match ty {
-            Type::Array { element, len } => count(types, element, active).saturating_mul(*len),
-            Type::Struct(id) => {
-                if !active.insert(id.0) {
-                    return 0;
-                }
-                let total = types
-                    .get(id.0 as usize)
-                    .and_then(|definition| match &definition.kind {
-                        TypeDefKind::Struct { fields } => Some(fields),
-                        _ => None,
-                    })
-                    .map_or(0, |fields| {
-                        fields.iter().fold(0u32, |total, field| {
-                            total.saturating_add(count(types, &field.ty, active))
-                        })
-                    });
-                active.remove(&id.0);
-                total
-            }
-            _ => 0,
-        }
-    }
-
-    count(types, ty, &mut HashSet::new())
 }
 
 fn component_record_supported(program: &Program, ty: &Type) -> bool {
@@ -1841,7 +1772,7 @@ fn package_record_supported_inner(
             Type::Struct(_) => {
                 package_record_supported_inner(program, &field.ty, active_records, active_enums)
             }
-            Type::Enum(_) if borrowed_string_option_depth(program, &field.ty).is_some() => true,
+            Type::Enum(_) if program.borrowed_string_option_depth(&field.ty).is_some() => true,
             Type::Enum(_) => {
                 package_enum_supported_inner(program, &field.ty, active_records, active_enums)
             }
@@ -1929,7 +1860,7 @@ fn package_array_supported_inner(
             Type::Struct(_) => {
                 package_record_supported_inner(program, element, active_records, active_enums)
             }
-            Type::Enum(_) if borrowed_string_option_depth(program, element).is_some() => true,
+            Type::Enum(_) if program.borrowed_string_option_depth(element).is_some() => true,
             Type::Enum(_) => {
                 package_enum_supported_inner(program, element, active_records, active_enums)
             }
@@ -2006,7 +1937,7 @@ fn borrowed_string_option_paths(
             return Ok(paths);
         }
         if let Type::Enum(type_id) = ty {
-            if borrowed_string_option_depth_in(types, ty).is_none() {
+            if memobits_ir::borrowed_string_option_depth_in(types, ty).is_none() {
                 if !active.insert(type_id.0) {
                     return Err("borrowed result enum is recursive".into());
                 }
@@ -2085,7 +2016,7 @@ fn borrowed_string_option_paths(
             active.remove(&type_id.0);
             return Ok(paths);
         }
-        let Some(depth) = borrowed_string_option_depth_in(types, ty) else {
+        let Some(depth) = memobits_ir::borrowed_string_option_depth_in(types, ty) else {
             return Ok(Vec::new());
         };
         let Type::Enum(type_id) = ty else {
