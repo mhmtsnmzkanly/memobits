@@ -919,7 +919,7 @@ Status: verified locally and pushed to `main`. Source: 28 example programs
 (now `examples/apps/`) and their finding notes, re-run against the current
 compiler (34 of 70 reproducers already passed).
 
-Fixed, each with a guide `test fn` (guide count 249 → 259):
+Fixed, each with a guide `test fn` (guide count 249 → 260):
 
 | Area | Change | Where |
 |---|---|---|
@@ -934,6 +934,7 @@ Fixed, each with a guide `test fn` (guide count 249 → 259):
 | Formatter | `try ... else { }` inside a `match` scrutinee | `memobits-syntax` `format.rs` `brace_kind` |
 | LE900 | any named owned `string` (owned parameter, literal binding, call result) moves into a struct field | `memobits-wasm` `StructNew` field check |
 | LE900 | a derived `Error` with `string` fields is returned and passed by value | `memobits-ir` `scoped_string.rs` `admitted` |
+| TE018 | `head = f(head)` on a `var` heap-owning enum (`Box<T>?`, `string?`) | `lower.rs` `stage_replacement` |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory
@@ -954,13 +955,19 @@ made both reproducers build; a loop returning, moving and matching heap and
 literal messages ran 100k and 1M iterations at the same peak memory
 (28.5–28.8 MB) on source, Wasmi and Wasmtime.
 
+`head = f(head)` on a `var Box<T>?` failed because whole-owner replacement
+staged a heap-owning enum through the array-element path, which captured the
+hidden call-result local again. A single replacement value has no element
+order to keep, so the call-result local is now the staged value. Rebuilding a
+four-node chain and replacing it each round ran 100k and 1M rounds at the
+same peak memory (28.4–28.6 MB); full workspace tests 1954 passed, 0 failed.
+
 Open (not fixed):
 
-- `LE900` for `Box<T>?` beside a plain nested struct, and a whole `.borrow()` of a
-  String-owning struct taken from a `share List<T>` element.
-- TE018: reassigning a `var Box<T>?` from a call (`head = f(head)`; use a
-  `let` first) and destructuring a `List`-owning struct returned by
-  `try ... else`.
+- `LE900` for a whole `.borrow()` of a String-owning struct taken from a
+  `share List<T>` element. (`Box<T>?` beside a plain nested struct already
+  builds since the plain-nested-struct layout fix.)
+- TE018: destructuring a `List`-owning struct returned by `try ... else`.
 - Design limits: `borrow fn` parameters, assignment to a captured `var` in a
   `var fn`, copying a `fn` struct field, arrays move on assignment, `extern fn`
   only in the root module (call root wrappers through `use main::name`).

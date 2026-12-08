@@ -689,6 +689,32 @@ test fn boxes_deref_share_and_forward_more_methods() {
     assert(match text.scalar_at(0) { Some(s) => s == 233, None => false });
 }
 
+// A `var` holding a heap-owning optional (`Box<T>?`, `string?`) can be
+// reassigned from a call that moves the old value in: `head = push(head, n)`.
+// The right-hand side runs first, and the local then owns the new value.
+type StackNode { value: i32, below: Box<StackNode>? }
+
+fn push_node(below: Box<StackNode>?, value: i32) -> Box<StackNode>? {
+    Some(Box(StackNode { value: value, below: below }))
+}
+
+fn stack_total(node: borrow Box<StackNode>?) -> i32 {
+    match node {
+        Some(top) => top.value + stack_total(top.below.borrow()),
+        None => 0,
+    }
+}
+
+test fn reassign_optional_box_from_call() {
+    var head: Box<StackNode>? = None;
+    var i: i32 = 1;
+    loop if i <= 4 {
+        head = push_node(head, i);
+        i += 1;
+    }
+    assert(stack_total(head.borrow()) == 10);
+}
+
 type Links { head: Chain }
 
 test fn releasing_a_long_chain_does_not_recurse() {

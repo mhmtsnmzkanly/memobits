@@ -3153,10 +3153,24 @@ impl<'a> Builder<'a> {
         } else if *place_ty == Type::String && self.is_direct_string_call(value) {
             self.lower_with_temporary_owner(value)?
         } else if !matches!(value.kind, ExprKind::Path(_))
-            && (self.is_string_transport_owner(place_ty)
-                || (matches!(place_ty, Type::Enum(_)) && self.is_string_owner_struct(place_ty)))
+            && self.is_string_transport_owner(place_ty)
         {
             self.owned_element(value, place_ty)?
+        } else if !matches!(value.kind, ExprKind::Path(_))
+            && matches!(place_ty, Type::Enum(_))
+            && self.is_string_owner_struct(place_ty)
+        {
+            // A heap-owning enum (`string?`, `Box<T>?`) from a call is bound
+            // to its hidden call-result local, which is the staged value: a
+            // single replacement value has no element order to preserve, so
+            // it is not captured again (`head = push(head, value)`).
+            let rhs = self.lower_expr(value)?;
+            let rhs = self.stage_fresh_call(rhs, place_ty, span);
+            if matches!(rhs.source, Source::Local(_)) {
+                rhs
+            } else {
+                self.owned_to(rhs, place_ty)?
+            }
         } else {
             let rhs = self.lower_expr(value)?;
             self.owned_to(rhs, place_ty)?
