@@ -2687,7 +2687,7 @@ impl<'a> Builder<'a> {
                             let result = self.function.signature.result.as_ref().clone();
                             self.lower_expr(expr)
                                 .and_then(|value| self.owned_result(value, &result))
-                                .and_then(|value| {
+                                .map(|value| {
                                     // A list literal such as `[]` is bound to a
                                     // named local first: a list result must
                                     // leave as a whole local.
@@ -2710,9 +2710,9 @@ impl<'a> Builder<'a> {
                                             None,
                                         );
                                         self.owned_locals.push(local);
-                                        Some(op(Source::Local(local), expr.span))
+                                        op(Source::Local(local), expr.span)
                                     } else {
-                                        Some(value)
+                                        value
                                     }
                                 })
                         }
