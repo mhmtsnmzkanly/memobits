@@ -32,7 +32,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
 | FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
-| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; TOOL-07 pending (needs owner approval) | FW-05 |
+| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; FW-06d (owner-requested stdin extension: `read_line`, `read_into`, `read_line_into`, `view_str`) verified locally; TOOL-07 (FW-06c) pending (needs owner approval) | FW-05 |
 | DG-1 | Gate | FW-00 to FW-06 |
 | 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
 | 01b | Planned | 01a |
@@ -799,12 +799,13 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
 - Deviations / risks: stripped artifacts lose `RE007` locations by design;
   previously built artifacts keep absolute paths until rebuilt.
 
-## FW-06c — `read_line() -> string?` host capability (2026-12-08)
+## FW-06d — stdin input: `read_line`, `read_into`, `read_line_into`, `view_str` (2026-12-08)
 
-- Package / child: stdin improvement requested by the owner (alloc layer first;
-  the alloc-free `read_into` / `read_line_into` variant is not started). Branch
-  `feat/stdin-read`.
-- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Package / child: owner-requested stdin improvement outside the three FW-06
+  children (the name FW-06c stays reserved for TOOL-07). Delivered in four
+  commits: `read_line` (alloc layer), the `repl` / `minisql` example move,
+  `read_into` / `read_line_into` (alloc-free) and `view_str`.
+- Status: committed locally on `main`, verified below; not pushed, no PR, no CI link.
 - Owner decision: bind it as an `extern fn read_line() -> string?;` host import
   (the risky owned-result path) rather than a compiler built-in.
 - Design: manifest result type `"string?"` (`HostValueType::OptionString`). The

@@ -328,6 +328,8 @@ byte length, `.is_char_boundary(offset)` to test a byte offset, and
 to decode a Unicode scalar at a byte offset as `u32?`.
 `bytes.validate_utf8(length)` borrows a fixed `array<u8, N>` prefix and returns
 a scalar count or a typed error with a byte offset.
+`bytes.view_str(start, end)` validates a range and borrows it as a `string`
+without copying (it also works with `[build] alloc = false`).
 `bytes.to_utf8_string(length)` validates the same prefix and copies it
 into an owned String on success. Its Result uses the immediate consuming
 match rules for heap Strings. See the
@@ -455,7 +457,7 @@ a note names the import. Renaming it (`use alloc::List as X;`) is not supported.
 With `alloc = false` the build is core-only: any `alloc` import is ME012 and
 every heap-producing string operation (`concat`, `push_str`, `to_utf8_string`)
 and every interpolating string literal is TE033, both naming `[build] alloc`; string literals and read-only string
-operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`, `validate_utf8`)
+operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`, `validate_utf8`, `view_str`)
 keep working, and the emitted module contains no allocator function, no
 `memory.grow` and a memory whose maximum equals its minimum. The setting
 applies to `check`, `build`, `run` and `test` and is independent of

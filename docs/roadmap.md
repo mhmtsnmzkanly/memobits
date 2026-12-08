@@ -30,7 +30,7 @@ come before architecture work.
 | FW-02 small additions | Done locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
 | FW-04a read-only ownership audit | Verified locally (`audit/ownership-slice.md`) |
 | FW-05 control flow and propagation | Done locally: LANG-09 (`loop if`) and LANG-14 (postfix `?`) |
-| FW-06 host and tooling | In progress: TOOL-04 (`write_str`) and TOOL-06 (`mb fmt` idempotence) done locally; TOOL-07 pending owner approval |
+| FW-06 host and tooling | In progress: TOOL-04 (`write_str`), TOOL-06 (`mb fmt` idempotence) and the owner-requested stdin extension (`read_line`, `read_into`, `read_line_into`, `view_str`; ledger FW-06d) done locally; TOOL-07 pending owner approval |
 
 ## Next
 
@@ -46,8 +46,9 @@ come before architecture work.
   behind DG-2, an owner decision.
 - Stage 5 S5-2c host capabilities: choose from concrete applications; file
   access stays deferred until an application demonstrates the need. The
-  current CSV host-input path uses a Component `string` parameter and the
-  text workflow uses console scalar I/O.
+  current CSV host-input path uses a Component `string` parameter; console
+  text input offers `read_scalar`, `read_line() -> string?` (alloc layer) and
+  alloc-free `read_into` / `read_line_into` buffers read through `view_str`.
 - Deferred language ideas (`after`, `@no_alloc`, Map/Set and others) are
   tracked in [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07).
 

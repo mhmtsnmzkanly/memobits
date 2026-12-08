@@ -293,6 +293,19 @@ receiver. Wasm checks the length before any byte load and validates without
 allocating or changing the input. The guest validator uses this operation
 for its boundary and malformed-byte fixtures.
 
+## Borrowed text from fixed bytes
+
+`bytes.view_str(start, end)` lends the half-open range `[start, end)` of a
+fixed `array<u8, N>` as a `(borrow string)?` without copying or allocating, so
+it works with `[build] alloc = false`. It is `None` when `start > end`, when
+`end > N`, or when the range is not strictly valid UTF-8; an empty range is
+`Some("")`. The receiver must be a stable named local or reference, and the
+array cannot be written while the view is live (the same loan rules as
+`string.view`). The IR reuses `StringView` with a byte-array source; the backend
+checks the bounds and validates the range with the same validator as
+`validate_utf8`. A view cannot be returned from a function yet. Use it with the
+alloc-free `read_into` / `read_line_into` host imports.
+
 ## Fallible construction from fixed bytes
 
 `bytes.to_utf8_string(length)` returns `string ! Utf8Error` from

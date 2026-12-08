@@ -5,7 +5,10 @@
 // other supported source imports include Unicode scalar read_scalar() and
 // write_scalar(u32) (see ../apps/text-io/README.md) and UTF-8 write_str(string)
 // (binds as `extern fn write_str(text: string);` or `borrow string`; no guest
-// allocation, works with `[build] alloc = false`).
+// allocation, works with `[build] alloc = false`), line input with
+// `extern fn read_line() -> string?;` (alloc layer) and alloc-free
+// `read_line_into` / `read_into` into an `array<u8, N>`, whose bytes
+// `view_str` borrows as a `string` (see ../apps/repl and ../apps/minisql).
 // For a locally built binary package with a primitive function export, see
 // ../apps/binary-package/README.md. Its build step bundles the package Wasm.
 //
@@ -66,7 +69,8 @@ use text::byte_length;
 //   outcome errors use exact root Error. Call parameterized exports from a
 //   host. Source host linking supports the CLI profile's typed
 //   memobits:console.write_i32(i32) -> unit, Unicode scalar read_scalar() /
-//   write_scalar(u32), and UTF-8 write_str(string) -> unit imports; see
+//   write_scalar(u32), UTF-8 write_str(string) -> unit, and line-input
+//   read_line / read_line_into / read_into imports; see
 //   examples/topics/host-capability and examples/apps/text-io. Type exports are unsupported.
 // - docs/ideas/proposed-language-guide.mb (a historical proposal) explores
 //   target syntax. Default arguments and aggregate `.copy()` remain gated.

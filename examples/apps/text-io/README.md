@@ -6,6 +6,11 @@ Unicode scalar at a time. `read_scalar()` returns the scalar value and uses
 without adding a newline. CR and LF are preserved as separate input scalars.
 Invalid or truncated UTF-8 traps with a runtime diagnostic.
 
+For line-oriented input prefer `read_line() -> string?` (see the
+[repl](../repl/README.md) and [minisql](../minisql/README.md) examples); this
+example keeps `read_scalar` because it shows the scalar API and exact CR/LF
+preservation.
+
 Run it with input redirected from a file or pipe:
 
 ```sh

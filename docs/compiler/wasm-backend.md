@@ -247,6 +247,24 @@ reservation that cannot grow memory returns zero without touching any list.
 Programs that never use the heap emit no allocator (byte-identical Wasm); heap
 programs grow by about 450 bytes of code plus the 216-byte table.
 
+## Host import wrappers
+
+A body-less `memobits:console` import is called through a generated wrapper
+function when its guest signature differs from the host's core signature. The
+wrappers live in one ordered list (`HostWrapper` in `lib.rs`) because their
+bodies must follow their function-section entries. `write_str` unpacks a String
+descriptor into `(ptr, len)`; `read_into` / `read_line_into` pass an array
+address and its declared length. `read_line` is the only import that maps to two
+raw imports: `read_line_len() -> i32` and `read_line_copy(ptr, len)`. Its wrapper
+receives the caller's hidden result pointer, asks for the length, reserves a
+block with the allocator's reservation helper (a failed reservation traps), has
+the host copy the line into `block + 8`, and writes the `string?` cell (tag `0`
+is `Some`, `1` is `None`, descriptor at the payload offset). Because one IR
+function owns two import indices, every later function index shifts by one;
+`read_line_imports` carries that shift through the helper indices.
+`Program::heap_strings` treats the `read_line` import as a heap source, so a
+bound `Some(line)` is released at scope exit.
+
 ## Recursive owner release (H4, H4b)
 
 A type that reaches itself through a `List` or `Box` element cannot have its
