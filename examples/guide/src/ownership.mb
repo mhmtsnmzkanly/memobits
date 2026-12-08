@@ -76,6 +76,25 @@ test fn local_heap_string_fields() {
     }
 }
 
+// Any named owned `string` moves into a field: an owned parameter, a local
+// bound to a literal, or a call result. The value may hold static literal
+// text or heap text; the struct's final owner releases heap text only.
+fn label_from(text: string, number: u32) -> TextLabel {
+    TextLabel { number: number, text: text }
+}
+
+test fn owned_string_names_move_into_fields() {
+    let from_literal := label_from("ab", 1);
+    let heap := "c".concat("d!");
+    let from_heap := label_from(heap, 2);
+    let word := "xyz";
+    let from_local := TextLabel { number: 3, text: word };
+    assert(from_literal.text.len() == 2);
+    assert(from_heap.text.len() == 3);
+    assert(from_local.text.len() == 3);
+    assert(from_heap.number + from_local.number == 5);
+}
+
 type StringShelf {
     cells: array<string, 2>,
     number: u32,

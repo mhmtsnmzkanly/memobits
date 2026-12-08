@@ -973,16 +973,9 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "heap String call result must be assigned directly",
         ),
         (
-            include_str!(
-                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_02.mb"
-            ),
+            r#"fn main() { let c := true; let label := Label { text: if c { "a" } else { "b" } }; }"#,
             "LE900",
-            "requires a direct String literal",
-        ),
-        (
-            r#"fn main() { let text := "a"; let label := Label { text: text }; }"#,
-            "LE900",
-            "requires a direct String literal",
+            "requires a String literal, a move of a named String",
         ),
         (
             include_str!(
@@ -1019,6 +1012,60 @@ fn wasm_gates_unsupported_string_struct_uses() {
         assert!(diagnostic.contains(code), "{source}: {diagnostic}");
         assert!(diagnostic.contains(message), "{source}: {diagnostic}");
     }
+}
+
+/// An owned `string` local moves into a struct field whether it holds static
+/// literal text or heap text: an owned parameter, a literal binding, and a call
+/// result all build on source and standalone Wasm, and a mixed loop releases
+/// each heap name exactly once.
+#[test]
+fn owned_string_locals_move_into_struct_fields() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='labels'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"type Label { text: string, size: u32 }
+fn make(text: string) -> Label { Label { text: text, size: 1 } }
+fn bind(text: string) -> Label { let label := Label { text: text, size: 2 }; label }
+fn literal() -> string { "abc" }
+fn width(label: borrow Label) -> u32 { label.text.len() + label.size }
+fn main() -> i32 ! Error {
+    var total: u32 = 0;
+    var round: u32 = 0;
+    loop if round < 200 {
+        let from_literal := make("ab");
+        let heap := "n{round}";
+        let from_heap := bind(heap);
+        let text := "xyz";
+        let from_local := Label { text: text, size: 3 };
+        let named := literal();
+        let from_call := Label { text: named, size: 4 };
+        total = total + width(from_literal.borrow()) + width(from_local.borrow())
+            + width(from_call.borrow());
+        if width(from_heap.borrow()) < 4 { return Err(Error { code: 1 }); }
+        round = round + 1;
+    }
+    Ok((total / round) as i32)
+}
+"#,
+    );
+    // 3 (\"ab\" + 1) + 6 (\"xyz\" + 3) + 7 (\"abc\" + 4) per round.
+    let run = f.run(&["run"]);
+    assert!(run.status.success(), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("Result: Ok(i32(16))"),
+        "{run:?}"
+    );
+    let build = f.run(&["build", "--output", "labels.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "labels.wasm"]);
+    assert!(
+        String::from_utf8_lossy(&wasm.stdout).contains("Result: Ok(i32(16))"),
+        "{wasm:?}"
+    );
 }
 
 #[test]

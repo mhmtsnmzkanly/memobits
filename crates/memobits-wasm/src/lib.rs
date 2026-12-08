@@ -547,7 +547,7 @@ fn compile_target(
             ));
         }
     }
-    for (function, heap) in program.functions.iter().zip(&heap_strings) {
+    for function in &program.functions {
         if let Some((module, name)) = host_import(function) {
             let parameters = &function.signature.parameters;
             let owned = |index: usize, ty: Type| {
@@ -677,9 +677,14 @@ fn compile_target(
                             }
                             let message = match operand.source {
                                 Source::Value(id) if string_literals.contains(&id) => continue,
+                                // An owned String local holds either a static
+                                // literal descriptor (zero allocation, released
+                                // as a no-op) or heap text the facts track, so a
+                                // move is sound whether or not it is a heap owner:
+                                // owned parameters, literal bindings, and call
+                                // results alike.
                                 Source::Local(local)
-                                    if (heap.locals.contains(&local)
-                                        || heap.string_call_bindings.contains(&local))
+                                    if function.locals[local.0 as usize].ty == Type::String
                                         && operand.mode == memobits_ir::UseMode::Consume =>
                                 {
                                     if instruction
@@ -691,7 +696,7 @@ fn compile_target(
                                     "a struct initialized from a String move or call requires a direct new local binding"
                                 }
                                 _ => {
-                                    "a String struct field requires a direct String literal, a named heap String move, concat, or a direct internal String-returning call"
+                                    "a String struct field requires a String literal, a move of a named String, concat, or a direct internal String-returning call"
                                 }
                             };
                             errors.push(diagnostic(message, operand.span.or(instruction.span)));

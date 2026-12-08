@@ -919,7 +919,7 @@ Status: verified locally and pushed to `main`. Source: 28 example programs
 (now `examples/apps/`) and their finding notes, re-run against the current
 compiler (34 of 70 reproducers already passed).
 
-Fixed, each with a guide `test fn` (guide count 249 → 257):
+Fixed, each with a guide `test fn` (guide count 249 → 258):
 
 | Area | Change | Where |
 |---|---|---|
@@ -932,15 +932,21 @@ Fixed, each with a guide `test fn` (guide count 249 → 257):
 | BE005 | fixpoint skips blocks no state has reached | `memobits-ownership` `loans.rs` `provenance` |
 | Layout | plain nested struct inside a String/List-owning struct | `memobits-ir` `scoped_string.rs` `plain_struct` |
 | Formatter | `try ... else { }` inside a `match` scrutinee | `memobits-syntax` `format.rs` `brace_kind` |
+| LE900 | any named owned `string` (owned parameter, literal binding, call result) moves into a struct field | `memobits-wasm` `StructNew` field check |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory
 (38.5 MB) on source, Wasmi and Wasmtime.
+The owned-`string` field move needs no new heap seeding: a named owned
+String holds either a static literal descriptor (zero allocation, so its
+release is a no-op) or heap text the existing may-heap facts already track,
+so the backend check now accepts any consumed `string` local. A loop mixing
+literal and heap arguments ran 100k and 1M iterations at the same peak
+memory (28.3 MB) with correct results on source and standalone Wasm; full
+workspace tests 1954 passed, 0 failed.
 
 Open (not fixed):
 
-- Moving an owned `string` parameter into a struct field (LE900). Seeding
-  owned `string` parameters as heap owners broke 26 tests; needs a design.
 - `LE900` for a derived `Error` with a `string` field returned by value,
   `Box<T>?` beside a plain nested struct, and a whole `.borrow()` of a
   String-owning struct taken from a `share List<T>` element.

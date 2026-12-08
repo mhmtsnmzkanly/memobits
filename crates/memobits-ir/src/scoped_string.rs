@@ -10,8 +10,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[derive(Default, Clone)]
 pub struct HeapStrings {
     pub locals: HashSet<LocalId>,
-    /// Direct call result bindings, including calls that only return static text.
-    pub string_call_bindings: HashSet<LocalId>,
     pub(super) returns_heap: bool,
     pub returns_heap_ok: bool,
     pub(super) writes_heap: HashSet<usize>,
@@ -477,13 +475,6 @@ impl super::Program {
                                 &block.instructions[position..],
                             ) {
                                 let (_, target) = result;
-                                if function
-                                    .locals
-                                    .get(target.0 as usize)
-                                    .is_some_and(|local| local.ty == Type::String)
-                                {
-                                    facts[index].string_call_bindings.insert(target);
-                                }
                                 for callee in &targets {
                                     moves
                                         .entry(Slot::Return(*callee))

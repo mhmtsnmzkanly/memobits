@@ -206,10 +206,13 @@ No host allocator imports or new manifest setting are needed for this slice.
 ### Local structs with String fields
 
 A plain local struct can own String fields alongside primitive fields. A
-String field initializer can be a direct literal, a named heap String move,
-a direct concat, or a direct internal String-returning call. Bind a
-constructor that uses a String move, concat, or call directly to a new
-local. A whole-local move into another new binding transfers cleanup to
+String field initializer can be a direct literal, a move of a named owned
+String (an owned parameter, a literal binding, or heap text), a direct
+concat, or a direct internal String-returning call. A named String holds
+either a static literal descriptor, whose zero allocation makes release a
+no-op, or heap text tracked by the heap facts, so the move is sound in both
+cases. Bind a constructor that uses a String move, concat, or call directly
+to a new local or return it. A whole-local move into another new binding transfers cleanup to
 that binding. Read a String field by borrowing it from a named struct local.
 A live field loan blocks moving or ending the heap-owning struct.
 
