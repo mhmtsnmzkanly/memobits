@@ -27,9 +27,9 @@ merge and main status. Each parent may have numbered child WPs.
 | 00 | Merged — green main | — |
 | FW-00 | Verified — baseline recorded | 00 |
 | FW-01 | Merged — closed (a–e) | FW-00 |
-| FW-02 | In progress — FW-02a (LANG-16) merged locally, awaiting CI | FW-01 |
+| FW-02 | Verified locally — FW-02a (LANG-16), FW-02b (LANG-13 part), FW-02c (LANG-15), and FW-02d (COL-08 remove/insert) done locally, awaiting CI | FW-01 |
 | FW-03 | Planned | FW-02 |
-| FW-04a | Planned (read-only audit) | FW-00 |
+| FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
 | FW-05 | Planned | FW-03 |
 | FW-06 | Planned (TOOL-07 needs owner approval) | FW-05 |
@@ -396,6 +396,267 @@ or equivalence script.
 - Deviations / risks: a Box receiver and non-enum receivers are not special
   cased; call-result receivers use a hidden temporary owner (verified for
   `string?` via a function call in a scratch program, not in the guide).
+
+## FW-02b — LANG-13: `char as u32` and numeric literal suffixes (2026-12-08)
+
+- Package / child: FW-02 child 2, LANG-13 `char as u32` and numeric literal
+  suffixes (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, e.g. `1u64`, `0xFF_u8`,
+  `1.5f32`, `0u32..6`, `0..=5u32`). `char::from_u32 -> char?` is deferred to
+  FW-03 (needs LANG-11). FW-02 stays In progress.
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `b645f03` (FW-02a on `main`).
+- Design and scope:
+  - Syntax (`crates/memobits-syntax/src/literals.rs`, `lib.rs`, `numeric.rs`):
+    `NumberLiteral` carries `suffix: Option<&'static str>`, `is_float()`, and
+    `is_untyped_integer()`. `lex_number` and `lex_radix` accept valid numeric
+    suffixes (including an optional `_` separator before the suffix; integer
+    suffixes on integer/radix literals, float suffixes on decimal literals;
+    `0x1f32` stays an unsuffixed hex integer because `f` is a hex digit) and
+    report SE001 for invalid suffixes, integer suffixes on float literals, and
+    float suffixes on radix literals. Tuple projections (`t.0u32`) and
+    type-level integer arguments (`array<i32, 4u32>`) require unsuffixed
+    integers. Token-based `mb fmt` preserves suffixes verbatim.
+  - Const evaluation (`crates/memobits-resolve/src/consts.rs`): suffixed
+    literals fix their type and range-check against the suffix (negating an
+    unsigned suffixed literal is TE007); `char as u32` evaluates to the scalar
+    code point; untyped-literal inference in binary expressions skips suffixed
+    literals.
+  - Analysis, IR and Wasm (`crates/memobits-analysis/src/types.rs`, `lower.rs`,
+    `constants.rs`, `crates/memobits-ir/src/lib.rs`,
+    `crates/memobits-wasm/src/operations.rs`): suffixed literals fix their type
+    in expressions, unary `-`, binary expressions, range loop bounds
+    (`0u32..6`, `0..6u32`), and `match` literal/range patterns; out-of-range
+    values report TE008, mismatched types report TE002/TE030, and unsigned
+    negation reports TE007. `char as u32` is admitted in type checking, static
+    constant folding, lowering (`InstructionKind::Cast` from `Primitive::Char`
+    to `Primitive::U32`), IR validation, and Wasm emission (no-op on the 32-bit
+    scalar representation); other `char` casts (`char as u8`, `char as i32`,
+    `u32 as char`, `char as char`) stay TE007.
+- Changed files: `crates/memobits-syntax/src/literals.rs`, `lib.rs`,
+  `numeric.rs`, `crates/memobits-syntax/tests/f3_literals.rs`,
+  `crates/memobits-resolve/src/consts.rs`,
+  `crates/memobits-analysis/src/types.rs`, `lower.rs`, `constants.rs`,
+  `crates/memobits-analysis/tests/types.rs`,
+  `crates/memobits-ir/src/lib.rs`,
+  `crates/memobits-wasm/src/operations.rs`,
+  `crates/memobits-cli/tests/f1_followups.rs`,
+  `examples/guide/src/numbers.mb`, `examples/guide/src/text.mb`,
+  `examples/guide/README.md`, and docs (`docs/language/feature-inventory.md`,
+  `known-limits.md`, `quick-reference.md`, `decisions.md`, and this ledger).
+- Replaced test case: in `crates/memobits-cli/tests/f1_followups.rs`
+  (`malformed_numeric_literals_are_lexer_errors`), replaced `"0xFF_u8"` (now a
+  valid suffixed hex literal) with `"0xFF_u128"` (`invalid numeric literal
+  suffix`).
+- Tests added: 4 guide `test fn`s (guide 192 -> 196: 3 in `numbers.mb`, 1 in
+  `text.mb`); +3 syntax tests (`f3_literals.rs`, including formatter
+  idempotence); +3 analysis tests (`types.rs`); +2 CLI tests
+  (`f1_followups.rs`). Workspace: 1900 -> 1908 passed (+8 net).
+- Commands / results: `cargo fmt --all -- --check` exit 0;
+  `cargo test --locked --workspace --no-fail-fast` 147 suites, 1908 passed,
+  0 failed (includes `examples_documented`);
+  `mb test --project examples/guide/project.toml` 196 passed;
+  `mb run --project examples/guide/project.toml`, standalone `guide.wasm`
+  (`mb run` and Wasmtime `mb exec`) all print `Result: Ok(i32(42))`;
+  standalone `guide-tests.wasm` (`mb build --tests`, then `mb test`) runs
+  196 passed. Clippy, lightweight CLI, smoke scripts and hosted CI were not
+  run.
+- Deviations / risks: `char::from_u32` is intentionally omitted until FW-03
+  (LANG-11). `0x1f32` remains an unsuffixed hex integer because `f` is a hex
+  digit (matching Rust).
+
+## FW-02c — LANG-15: module-level `const` arrays (2026-12-08)
+
+- Package / child: FW-02 child 3, LANG-15 module-level `const` arrays
+  (`const T: array<i32, N> = [...]`, `[val; N]`, nested const arrays, `const`
+  length `N`, cross-module `pub const` arrays, constant indexing, `loop`
+  iteration, `let` bindings, function arguments, and `[build] alloc = false`).
+  FW-02 stays In progress (COL-08 `List::remove`/`List::insert` next).
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `b645f03` (with FW-02b local changes on top).
+- Design and scope:
+  - Const evaluation and inlining (`crates/memobits-resolve/src/consts.rs`,
+    `crates/memobits-syntax/src/lib.rs`, `self_type.rs`,
+    `crates/memobits-resolve/src/names.rs`, `crates/memobits-cli/src/lsp.rs`):
+    extended `CTy` with `CTy::Array(Box<CTy>, u32)` and `CVal` with
+    `CVal::Array(Vec<CVal>)`. Allowed element types are copy scalars
+    (`i8`..`u64`, `f32`, `f64`, `bool`, `char`) and nested const arrays; owned
+    and non-scalar elements (`string`, `List`, `Box`, structs, enums, tuples,
+    outcomes) are rejected with `TE017`. Enforced explicit boundary limits with
+    `LE006`: `MAX_CONST_ARRAY_ELEMENTS = 4096` (total leaf scalars across
+    nested dimensions, per-dimension `N`, and repeat counts),
+    `MAX_CONST_ARRAY_DEPTH = 8`, and `MAX_CONST_EXPR_DEPTH = 64`. Extended
+    `Folder::eval` for `ExprKind::Array`, `ExprKind::RepeatArray` (including
+    `const` `u32` repeat counts), and `ExprKind::Index` (constant out-of-bounds
+    -> `TE008`). Inlined `const` arrays via `ExprKind::ConstArray(Box<Expr>)`
+    (wrapping `ExprKind::Array` or `ExprKind::RepeatArray` for empty/uniform
+    arrays) so existing user-written array-literal place gates (`TE017`) remain
+    unchanged. Kept `TE004` on `CONST_ARRAY = ...` / `CONST_ARRAY[0] = ...`,
+    and rejected const-array interpolation and match patterns cleanly with
+    `TE017`.
+  - Analysis and lowering (`crates/memobits-analysis/src/types.rs`,
+    `types/arrays.rs`, `lower.rs`, `constants.rs`, `lib.rs`): allowed
+    `ExprKind::ConstArray` for read indexing (`TABLE[i]`, `MATRIX[r][c]`) and
+    nested-array `loop` iteration (`loop row in MATRIX`), plus `char` elements
+    in array `loop` iteration. No IR, ownership, or Wasm changes were needed;
+    `ElementAddr` on `ArrayNew` (`Source::Value`) and `lower_repeat` validate
+    and emit cleanly on both Wasmi and Wasmtime, including with `alloc = false`.
+- Changed files: `crates/memobits-syntax/src/lib.rs`, `self_type.rs`,
+  `crates/memobits-resolve/src/consts.rs`, `names.rs`,
+  `crates/memobits-analysis/src/types.rs`, `types/arrays.rs`, `lower.rs`,
+  `constants.rs`, `lib.rs`, `crates/memobits-cli/src/lsp.rs`,
+  `crates/memobits-cli/tests/g5_const.rs`,
+  `examples/guide/src/numbers.mb`, `examples/guide/README.md`, and docs
+  (`docs/language/feature-inventory.md`, `known-limits.md`,
+  `quick-reference.md`, `decisions.md`, `docs/roadmap.md`, and this ledger).
+- Updated existing negative tests in `crates/memobits-cli/tests/g5_const.rs`:
+  replaced `"array<u8, 2>"` in the invalid const-type loop with
+  `"array<string, 2>"`, `"array<List<u8>, 2>"`, and `"array<Foo, 2>"`, and
+  replaced `const A: u32 = [1, 2][0];` (now valid const indexing) with
+  `Point { x: 1 }.x` (`LE005`).
+- Tests added: 3 guide `test fn`s in `examples/guide/src/numbers.mb` (guide
+  196 -> 199); +2 CLI integration tests in `crates/memobits-cli/tests/g5_const.rs`
+  (`const_arrays_work_from_source_wasm_and_no_alloc`,
+  `const_array_limits_and_rejections_use_exact_codes`). Workspace: 1908 -> 1910
+  passed (+2 net).
+- Commands / results: `cargo fmt --all -- --check` exit 0;
+  `cargo test --locked --workspace --no-fail-fast` 147 suites, 1910 passed,
+  0 failed (includes `examples_documented` and all existing `memobits-analysis`
+  array/lowering/type gate tests);
+  `mb test --project examples/guide/project.toml` 199 passed;
+  `mb run --project examples/guide/project.toml`, standalone `guide.wasm`
+  (`mb run` and Wasmtime `mb exec`) all print `Result: Ok(i32(42))`;
+  standalone `guide-tests.wasm` (`mb build --tests`, then `mb test`) runs
+  199 passed. Clippy, lightweight CLI, smoke scripts and hosted CI were not
+  run.
+- Deviations / risks: none. User-written array-literal indexing (`[1, 2][0]`)
+  and literal nested-array iteration stay gated (`TE017`) as before via
+  `ExprKind::ConstArray`.
+
+## FW-02d — COL-08 part: `List::remove(i)` and `List::insert(i, x)` (2026-12-08)
+
+- Package / child: FW-02 child 4, COL-08 part (`List::remove(i) -> T` and
+  `List::insert(i, x)`). Dynamic-index `swap(i, j)` stays in FW-04. All four
+  FW-02 children (a–d) are now implemented and verified locally.
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `b645f03` (with FW-02b and FW-02c local changes on top).
+- Design and scope:
+  - Type checking (`crates/memobits-analysis/src/types.rs`, `types/lists.rs`):
+    extended `list_mutation` dispatch to `"push" | "pop" | "clear" | "remove" | "insert"`.
+    `remove(i)` expects one `u32` index and returns `*element` (`T` directly, not
+    `T?`, for both scalars and non-copyable owners). `insert(i, x)` expects a
+    `u32` index and an element of type `*element` (with `allow_array_value` and
+    `reject_extraction`, matching `push`) and returns `()` (or `Never` if an
+    argument diverges). Both require a mutable List place (`var` local, `share`
+    parameter, or mutable field/element/Box place; immutable receivers fail with
+    `TE017`).
+  - IR & scoped heap ownership (`crates/memobits-ir/src/lib.rs`,
+    `scoped_string.rs`): added `InstructionKind::ListRemove { target, index }`
+    and `InstructionKind::ListInsert { target, index, value }` with dedicated
+    `mutable_list_only_element` validation (rejecting raw `Box` targets), move
+    and escape tracking (`consumes`, `feeds_owned_list_push`, `moved_owner`),
+    and scope checks. Recognized `ListRemove` initializing a local of any
+    `owns_string_storage` type as a fresh heap owner so ignored results release
+    at scope exit and bound/returned/moved results transfer ownership cleanly.
+  - Lowering (`crates/memobits-analysis/src/lower.rs`): preserved left-to-right
+    evaluation order (`list_place` -> `index` -> `value` -> `list_target`),
+    staged non-scalar `ListRemove` results into a `hidden_local` via
+    `initialize_local`, and closed temporary `owned_locals` scopes on the RHS of
+    `lower_short_circuit` (`&&`/`||`) before the CFG join.
+  - Ownership (`crates/memobits-ownership/src/lib.rs`, `loans.rs`): tracked
+    operand transfers, liveness, and `Access::Share` loan conflicts (`BE005`,
+    reporting `"remove from"` / `"insert into"`).
+  - Wasm (`crates/memobits-wasm/src/lib.rs`, `validation.rs`): counted operand
+    uses, included `ListInsert` in `has_list_push` so inserting into an empty
+    List pulls in the allocator and `list_descriptor::append`, emitted
+    `ListRemove` (`index >= len` traps `IndexOutOfBounds` / `RE007`, copies
+    element out, overlap-safe `memory.copy` shift left, stores `len - 1`), and
+    emitted `ListInsert` (`index > len` traps `IndexOutOfBounds` before growing,
+    `list_descriptor::append` trapping `HeapAllocation` on 0, overlap-safe
+    `memory.copy` shift right, stores element + `clear_moved_heap_source` for
+    heap-owning elements).
+- Changed files: `crates/memobits-ir/src/lib.rs`, `scoped_string.rs`,
+  `crates/memobits-analysis/src/types.rs`, `types/lists.rs`, `lower.rs`,
+  `crates/memobits-ownership/src/lib.rs`, `loans.rs`,
+  `crates/memobits-wasm/src/lib.rs`, `validation.rs`,
+  `crates/memobits-cli/tests/cli_cases/lists.rs`,
+  `crates/memobits-cli/tests/e1b_lists.rs`,
+  `examples/guide/src/collections.mb`, `examples/guide/README.md`, and docs
+  (`docs/language/feature-inventory.md`, `known-limits.md`,
+  `quick-reference.md`, `decisions.md`, `docs/roadmap.md`, and this ledger).
+- Tests added: 3 guide `test fn`s in `examples/guide/src/collections.mb` (guide
+  199 -> 202); +3 CLI tests in `crates/memobits-cli/tests/cli_cases/lists.rs`
+  (scalars & owners on source/Wasmi/Wasmtime + `wasmparser` validation, bounds
+  traps on both engines, invalid receivers/arity/types/loans/moves); +1 capped-memory
+  no-leak test in `crates/memobits-cli/tests/e1b_lists.rs` (4,096 iterations of
+  insert + ignored/bound remove of heap strings). Workspace: 1910 -> 1914 passed
+  (+4 net).
+- Commands / results: `cargo fmt --all -- --check` exit 0;
+  `cargo test --locked --workspace --no-fail-fast` 147 suites, 1914 passed,
+  0 failed (includes `examples_documented`);
+  `mb test --project examples/guide/project.toml` 202 passed;
+  `mb run --project examples/guide/project.toml`, standalone `guide.wasm`
+  (`mb run` and Wasmtime `mb exec`) all print `Result: Ok(i32(42))`;
+  standalone `guide-tests.wasm` (`mb build --tests`, then `mb test`) runs
+  202 passed. Clippy, lightweight CLI, smoke scripts and hosted CI were not
+  run.
+- Deviations / risks: none. Dynamic-index `swap(i, j)` remains in FW-04.
+
+## FW-04a — Ownership slice audit (2026-12-08)
+
+- Package / child: FW-04a read-only ownership slice audit (`LE900` and `BE005`).
+- Status: completed locally; no production changes in this slice.
+- Baseline SHA: `b645f03` (verified against `crates/memobits-ownership/`,
+  `crates/memobits-wasm/src/layout.rs` and `validation.rs`,
+  `crates/memobits-ir/src/scoped_string.rs`, and `crates/memobits-analysis/`).
+- Deliverable: [audit/ownership-slice.md](audit/ownership-slice.md), recording
+  exact file/function/line maps, root causes, guardrails, and minimal
+  reproducers for F08 (all 5 variants), F09 (`validation.rs` whole-struct
+  forwarding `LE900`), F31 (`layout.rs`/`scoped_string.rs` mixed `List` + plain
+  nested struct `LE900`), and F32 (`loans.rs` dynamic `swap(items[i], items[j])`
+  `BE005`).
+- Next package: FW-04b (requires ownership-focused review).
+
+## Findings triage, confirmed defect fixes (F25, F26, F34), and retirement of `docs/findings/` (2026-12-08)
+
+- Scope: triaged all remaining open findings from the retired
+  `docs/findings/experimental-findings-inventory.md` and
+  `docs/findings/known-limits-draft.md`, fixed the three confirmed compiler
+  defects (`F25`, `F26`, `F34`), reconciled [known-limits.md](../../language/known-limits.md),
+  and removed `docs/findings/`.
+- Confirmed defects fixed:
+  - **F25** (`crates/memobits-analysis/src/types.rs`): added `Ty::List(..)` to
+    the borrowed-match aggregate binding check in `Checker::check_pattern`
+    (`PatternKind::At` and `PatternKind::Binding`), fixing `TE018` on borrowed
+    matches over recursive and nonrecursive `List`-payload enums. Tests:
+    `crates/memobits-analysis/tests/borrow_match.rs` and
+    `crates/memobits-cli/tests/h4_box.rs`.
+  - **F26** (`crates/memobits-analysis/src/lower.rs`, `crates/memobits-ir/src/lib.rs`):
+    included `Type::List(_) | Type::Box(_)` in `Builder::owns_storage` and
+    scanned the full block in `validate_operand_escapes` for `VariantExtract`
+    so consuming matches over recursive `List`-payload enums validate and
+    release heap storage once on both bound and discarded paths. Test:
+    capped-memory Wasmi + Wasmtime test in `crates/memobits-cli/tests/h4_box.rs`.
+  - **F34** (`crates/memobits-resolve/src/lib.rs`): handled `"\0enum"` alias
+    targets in `variant_exists` to match same-module `names.rs` resolution for
+    cross-module anonymous enum aliases. Tests:
+    `crates/memobits-resolve/tests/roots.rs` and
+    `crates/memobits-cli/tests/d1_anonymous_shapes.rs`.
+- Remaining triaged dispositions (preserved in [known-limits.md](../../language/known-limits.md)
+  and [audit/ownership-slice.md](audit/ownership-slice.md)):
+  - **F08, F09, F31, F32**: audited in FW-04a, queued for FW-04b.
+  - **F04**: `(a * b).sum()` on primitive structs already compiles; temporary
+    field/borrow/`Box`/heap-owning receivers remain gated pending OWN-01/IFACE-03.
+  - **F38**: phase-gated pipeline; deferred as an architecture task for safe
+    per-function error isolation.
+  - **F39**: heap-owning tuple destructuring stays gated on named locals per
+    `decisions.md`.
+  - **F40**: single-pass literal match-arm inference defaults unconstrained
+    literals to `i32`, mitigated by `LANG-13` suffixes (`0u32`).
+- Retired files: removed `docs/findings/known-limits-draft.md` (superseded by
+  `docs/language/known-limits.md` in FW-01e) and
+  `docs/findings/experimental-findings-inventory.md` (all 86 findings reconciled
+  across FW-01, FW-02a–d, FW-03..FW-06, FW-04a, and the F25/F26/F34 fixes).
+- Workspace tests: 1914 -> 1919 passed (+5 net), 0 failed.
 
 ## Entry template for each package
 

@@ -21,7 +21,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | --- | --- |
 | Immutable / mutable binding | `let n := 1;` / `var n := 1;` |
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
-| Module constant | `const N: u32 = 4;` |
+| Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
 | Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }` |
 | Branch | `if n > 0 { 1 } else { 0 }` |
 | Loop | `loop { if done { break; } }`; `loop i in 0..5 { ... }` |
@@ -58,13 +58,17 @@ fn unwrap(value: i32?) -> i32 {
 }
 ```
 
-`pop()` returns an optional value. Test an optional or result without moving it
+`pop()` returns an optional value; `insert(i, x)` and `remove(i) -> T` mutate at
+a checked `u32` index (shifting elements and trapping on out-of-range indices).
+Test an optional or result without moving it
 with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
 `match` or `try expr else { ... }`. Use `try expr else error { return Err(error); }`
 for result propagation when the enclosing result type is compatible. An ordinary enum
 cannot be the error type of `T ! E`; use Error or a supported derived error.
 Integer literals default to i32 and floating literals to f64 without other
-type context. Prefer typed bounds and explicit numeric `as` casts.
+type context; explicit numeric suffixes (`1u64`, `0xFF_u8`, `1.5f32`, `0u32..6`)
+fix a literal's type directly. Use explicit numeric `as` casts and `char as u32`
+to extract a Unicode scalar's code point.
 
 For public names across modules use `pub`; fields need their own visibility.
 Import a module directly to activate its public extensions; selective symbol

@@ -91,7 +91,9 @@ loop if count != 4 {
 
 The owner reviewed the pending and idea-stage list against evidence from 23
 interactive stress-test programs. Accepted items are language or tooling
-direction only; none is implemented except LANG-16, which has shipped (see the
+direction only; none is implemented except LANG-16, the FW-02b part of
+LANG-13, LANG-15, and the FW-02d part of COL-08 (`List::remove`/`List::insert`),
+which have shipped (see the
 [feature inventory](feature-inventory.md)). Code samples below are proposals.
 
 **Accepted (inventory rows in parentheses):**
@@ -99,11 +101,11 @@ direction only; none is implemented except LANG-16, which has shipped (see the
 - Payload-free enums are automatically `Copy` and `PartialEq` (LANG-10).
 - Associated functions without `self` in `extend` blocks, `Type::name(...)` (LANG-11).
 - A `string` literal can be passed to a `borrow string` parameter (LANG-12).
-- `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13).
+- `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13; `char as u32` and numeric literal suffixes shipped in FW-02b, 2026-12-08; `char::from_u32` waits for FW-03).
 - Postfix `?` as sugar for `try ... else { return ... }` (LANG-14).
-- Module-level `const` arrays (LANG-15).
+- Module-level `const` arrays (LANG-15; shipped in FW-02c, 2026-12-08; copy scalars and nested const arrays up to 4096 total elements, depth 8, expression depth 64).
 - `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16; shipped in FW-02a, 2026-12-08).
-- `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08).
+- `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08; `List::remove` and `List::insert` shipped in FW-02d, 2026-12-08; dynamic-index `swap` waits for FW-04).
 - `write_str(string)` in the CLI host profile (TOOL-04).
 - Engine corrections for whole-struct `share`/`borrow` with List fields and
   repeated `share` in loops (OWN-08).

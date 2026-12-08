@@ -27,7 +27,7 @@ come before architecture work.
 | WP-00 stabilize main | Merged |
 | FW-00 regression baseline | Verified |
 | FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
-| FW-02 small additions | In progress: LANG-16 done; LANG-13 (casts, suffixes), LANG-15, COL-08 remove/insert next |
+| FW-02 small additions | Done locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
 | FW-04a read-only ownership audit | Can start in parallel with FW-02 |
 
 ## Next

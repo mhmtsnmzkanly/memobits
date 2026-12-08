@@ -3,8 +3,9 @@
 Status: curated user reference, December 2026 Phase F baseline. This page
 describes current behavior, not future guarantees. The [language decisions](decisions.md)
 are authoritative; the [feature inventory](feature-inventory.md) records
-feature status. See the [experimental findings](../findings/experimental-findings-inventory.md)
-for individual reports and the [work packages](../compiler/architecture-modernization/work-packages.md)
+feature status. See the [modernization progress ledger](../compiler/architecture-modernization/progress.md)
+and [ownership slice audit](../compiler/architecture-modernization/audit/ownership-slice.md)
+for triaged findings, and the [work packages](../compiler/architecture-modernization/work-packages.md)
 for scheduled work. A diagnostic code can have other causes; inspect its
 message and source location. Do not assume a reported failure is reproduced
 on current main.
@@ -21,7 +22,7 @@ on current main.
 | TE017 on call arguments | Use explicit borrow/share conversions where needed. Bind temporary aggregate values first when the current borrowing/receiver gate requires a named place; some direct String/List call-result borrows are supported. |
 | BE001 / TE022 | A moved owner is unavailable; field/index extraction does not implicitly move non-copyable values. Read by borrow, or use supported explicit replace/pop to take an owner. |
 | BE005 | Overlapping live loans are rejected. Keep shared mutation exclusive and end read loans before moving or mutating the owner. Distinct constant indices can be disjoint; dynamic indices are conservative. |
-| List iteration / mutation | Non-copyable List elements are lent read-only; unbox requires an owned Box. Use a mutable place for push/pop/clear. |
+| List iteration / mutation | Non-copyable List elements are lent read-only; unbox requires an owned Box. Use a mutable place for push/pop/clear/insert/remove. |
 | Numeric and text types | Use typed bounds and explicit supported numeric casts; match optional bytes before casting. Checked integer overflow traps; use checked/wrapping/saturating methods when appropriate. UTF-8 bytes are not Unicode scalars. |
 | Match syntax | Assignment needs a block arm; inspect enum variants with match. An explicit visible PartialEq implementation can support equality where admitted. |
 | Formatting and artifacts | Use fmt then fmt --check. Normalization alone is not a bug. Ordinary build excludes tests; use build --tests. Host imports require the matching project manifest on artifact execution. |
@@ -30,9 +31,7 @@ on current main.
 
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
-| LANG-13 / FW-02 | char to u32, char::from_u32, numeric suffixes | Keep char and integers distinct; use typed numeric bindings and supported scalar/text operations. |
-| LANG-15 / FW-02 | Module constant arrays | Initialize a local array; scalar module constants work. |
-| COL-08 / FW-02 | List remove/insert | Rebuild using existing List operations if appropriate. |
+| LANG-13 / FW-03 | `char::from_u32(u32) -> char?` (`char as u32` and numeric literal suffixes shipped in FW-02b) | Convert `char` to `u32` with `c as u32`; keep `u32` to `char` conversion via existing scalar/text operations until LANG-11 + FW-03 ship. |
 | LANG-11 / FW-03 | Associated functions without self in extend | Module-level constructor/helper function. |
 | LANG-10 / FW-03 | Automatic Copy and PartialEq for payload-free enums | Match, lend by borrow, or use explicit admitted implementations. |
 | LANG-12 / FW-03 | Direct string literal to borrow string | Bind the literal to a local owner then borrow it. |
@@ -65,19 +64,21 @@ syntax as an executable example.
 - The editor server has bounded navigation/completion and diagnostics; see
   [LSP](lsp.md). Check current formatter rules in [formatting](formatting.md).
 
-## Reported gaps requiring reproduction or triage
+## Remaining triaged gaps and deferred investigations
 
-| Finding group | Investigation |
+| Finding group | Status and next action |
 | --- | --- |
-| F08/F09 | BE005 repeated/disjoint share loans and LE900 whole List-owning record forwarding; FW-04 ownership audit. |
-| F32 | Dynamic List swap; approved extension in FW-04, not general overlapping-loan permission. |
-| F25/F26 | Recursive enum with List payload: borrowed and consuming match IR failures; check payload ownership, joins and cleanup. |
-| F31 | Mixed List and plain nested record layout rejection; distinct from forwarding. |
-| F04 | Temporary aggregate method receiver; stage a named owner and reproduce the exact expression. |
-| F34 | Anonymous enum alias variant lookup; determine declaration/identity rule before changing it. |
-| F38 | Independent type error hides later ownership diagnostic; safe phase recovery needs investigation. |
-| F39/F40 | Heap-owning tuple destructuring after try, and expected type in a literal match arm; reproduce independently. |
-| F29/F37 | Diagnostic ordering and missing predicate guidance, FW-01; verify the exact diagnostic candidate before claiming fixes. |
+| F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`, while whole-struct `borrow`/`share` forwarding of `List`-owning records hits `LE900` in `validation.rs`; queued for FW-04b. |
+| F31 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): mixed `List` + plain nested nominal struct hits `LE900` in `layout.rs`/`scoped_string.rs`; queued for FW-04b. |
+| F32 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): dynamic same-`List` `swap(items[i], items[j])` hits `BE005` in `loans.rs`; approved for FW-04b without relaxing general overlapping-loan rejection. |
+| F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |
+| F38 | Triaged (architecture task): phase-gated pipeline stops on type errors before ownership runs; requires safe per-function error isolation without analyzing invalid IR. |
+| F39/F40 | Triaged (existing rules): F39 heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md); F40 single-pass literal match-arm inference defaults unconstrained literals to `i32` (mitigated by `LANG-13` suffixes such as `0u32`). |
+
+Previously reported defects F25 (borrowed match on `List`-payload enums), F26
+(consuming match on recursive `List`-payload enums), and F34 (cross-module
+anonymous enum alias qualified variants) have been fixed with regression tests;
+F29 and F37 were closed in FW-01c and FW-02a.
 
 For a new report include the source, manifest, exact compiler commit,
 command, full diagnostics, expected behavior and a minimal reproduction.
