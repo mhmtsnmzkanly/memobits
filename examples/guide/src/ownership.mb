@@ -598,3 +598,31 @@ test fn method_arguments_follow_function_rules() {
     assert(meter.plus_text("xyz") == 103);
     assert(meter.plus_pair((fresh_text(), 2)) == 106);
 }
+
+// A `share` parameter can be re-shared after a loop, in either branch, or
+// after a borrowed call; each `.share()` ends with its call.
+fn bump_list(out: share List<u8>, byte: u8) { out.push(byte); }
+
+fn fill_after_loop(out: share List<u8>, count: u32) {
+    var written: u32 = 0u32;
+    loop {
+        if written >= count { break; }
+        bump_list(out.share(), 1u8);
+        written += 1u32;
+    }
+    bump_list(out.share(), 2u8);
+}
+
+fn fill_in_branches(out: share List<u8>, left: bool) -> u32 {
+    if left { bump_list(out.share(), 3u8); return out.len(); }
+    bump_list(out.share(), 4u8);
+    out.len()
+}
+
+test fn share_parameter_reshared_after_loops_and_branches() {
+    var bytes: List<u8> = [];
+    fill_after_loop(bytes.share(), 3u32);
+    assert(bytes.len() == 4u32);
+    assert(fill_in_branches(bytes.share(), true) == 5u32);
+    assert(fill_in_branches(bytes.share(), false) == 6u32);
+}

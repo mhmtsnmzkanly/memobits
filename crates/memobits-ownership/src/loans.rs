@@ -1362,11 +1362,17 @@ fn provenance(
         }
     }
 
+    // A block is processed only once some edge has delivered a state to it.
+    // Otherwise its loans would be recorded with empty owner provenance (an
+    // `External` root) and that spurious root would stay in `infos` forever.
+    let mut delivered = vec![false; function.blocks.len()];
+    delivered[function.entry.0 as usize] = true;
     loop {
         let previous_inputs = inputs.clone();
         let previous_infos = infos.clone();
+        let previous_delivered = delivered.clone();
         for (block_index, block) in function.blocks.iter().enumerate() {
-            if !reachable[block_index] {
+            if !reachable[block_index] || !delivered[block_index] {
                 continue;
             }
             let mut state = inputs[block_index].clone();
@@ -1396,6 +1402,7 @@ fn provenance(
                         Provenance::default()
                     };
                 }
+                delivered[edge.target.0 as usize] = true;
                 let target_state = &mut inputs[edge.target.0 as usize];
                 for (target, incoming) in target_state.iter_mut().zip(edge_state) {
                     target.roots.extend(incoming.roots);
@@ -1404,7 +1411,7 @@ fn provenance(
                 }
             }
         }
-        if inputs == previous_inputs && infos == previous_infos {
+        if inputs == previous_inputs && infos == previous_infos && delivered == previous_delivered {
             break;
         }
     }
