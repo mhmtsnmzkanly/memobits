@@ -825,6 +825,13 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
 - Tests added: 3 CLI tests (`host_capability_cli.rs`), 1 manifest assertion
   block, 1 runtime unit test. No guide `test fn`: `read_line` needs stdin, which
   the guide's `main` (`Ok(42)`) and `mb test` do not provide.
+- Examples: `repl` and `minisql` now read lines with the host `read_line`
+  (their old `read_line` had the same end-of-input behavior) and convert each
+  line to `List<u32>` scalars for their unchanged parsers. `text-io` stays on
+  `read_scalar` because its README documents CR/LF preservation; `ascii-flow`
+  stays because it distinguishes a terminated from an unterminated last line.
+  Verified: `mb test` (repl 9, minisql 5), source and standalone Wasm runs,
+  `examples_documented`.
 - Deviations / risks: allocation failure traps with `unreachable`; the pending
   line is process-global, so concurrent runs in one process would interleave
   (the CLI runs one guest per process); wrapper bodies share one ordered list

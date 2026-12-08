@@ -7,9 +7,9 @@ profile = "cli"
 
 [[host.imports]]
 module = "memobits:console"
-name = "read_scalar"
+name = "read_line"
 params = []
-result = "u32"
+result = "string?"
 
 [[host.imports]]
 module = "memobits:console"

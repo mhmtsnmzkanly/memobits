@@ -14,7 +14,7 @@ payloads, text parsing over scalars), not a real database.
   a `Statement` enum. Its `test fn` checks cover tokenizing, an `INSERT`
   statement, and an unknown command.
 - [src/main.mb](src/main.mb): the REPL loop. It prints the `sql> ` prompt, reads
-  a line with `read_scalar`, runs the statement, and prints results with
+  a line with `read_line`, runs the statement, and prints results with
   `write_scalar`.
 
 Supported statements (keywords and column names are case-insensitive):

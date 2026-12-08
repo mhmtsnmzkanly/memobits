@@ -33,7 +33,7 @@ Blank lines are ignored. Integer literals are limited to magnitudes of at most
 - [src/eval.mb](src/eval.mb): the evaluator, the `Error` codes, and the
   `test fn` checks, including a helper that parses and evaluates a string.
 - [src/main.mb](src/main.mb): the terminal loop. It reads a line with
-  `read_scalar`, writes text and decimal integers with `write_scalar`, and
+  `read_line`, writes text and decimal integers with `write_scalar`, and
   returns `0` at `exit` or EOF.
 
 Run from the repository root. The REPL reads standard input, so pipe or redirect

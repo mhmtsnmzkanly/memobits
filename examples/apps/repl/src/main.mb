@@ -8,7 +8,7 @@ use self::parser::{Cursor, parse_expr};
 use eval;
 use self::eval::eval_expr;
 
-extern fn read_scalar() -> u32;
+extern fn read_line() -> string?;
 extern fn write_scalar(value: u32);
 
 // Writes an ASCII string one byte at a time.
@@ -38,20 +38,24 @@ fn write_int(value: i32) {
     }
 }
 
-// Reads one line into `line`. Returns false only when input ended before any
-// scalar of the line was read.
-fn read_line(line: share List<u32>) -> bool {
-    var seen := false;
-    loop {
-        let value := read_scalar();
-        if value == 0x11_0000 {
-            return seen;
+// Reads one line from the host into `line` as scalars, without its ending.
+// Returns false when the input ended before any line was read.
+fn read_line_scalars(line: share List<u32>) -> bool {
+    match read_line() {
+        Some(text) => {
+            var offset := 0u32;
+            loop if offset < text.len() {
+                match text.next_scalar(offset) {
+                    Some((value, next)) => {
+                        line.push(value);
+                        offset = next;
+                    }
+                    None => { offset = text.len(); }
+                }
+            }
+            true
         }
-        seen = true;
-        if value == 10 {
-            return true;
-        }
-        line.push(value);
+        None => false,
     }
 }
 
@@ -84,7 +88,7 @@ fn main() -> i32 {
     loop {
         write_text("mlisp> ");
         var line: List<u32> = [];
-        if !read_line(line.share()) {
+        if !read_line_scalars(line.share()) {
             write_scalar(10);
             break;
         }
