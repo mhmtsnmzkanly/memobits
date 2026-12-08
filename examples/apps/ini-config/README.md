@@ -29,7 +29,7 @@ cargo run -p memobits-cli -- test --project examples/apps/ini-config/project.tom
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 13 passed; 0 failed; 0 filtered out
+test result: ok. 14 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

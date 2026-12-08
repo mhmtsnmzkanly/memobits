@@ -40,6 +40,7 @@ fn find_long_spec(
     specs: borrow List<OptionSpec>,
     name: borrow string,
     arg_index: u32,
+    token: borrow string,
 ) -> u32 ?! ArgError {
     if name.len() == 0u32 {
         return Ok(None);
@@ -58,7 +59,14 @@ fn find_long_spec(
     if prefix_hits == 1u32 {
         Ok(Some(prefix_idx))
     } else if prefix_hits > 1u32 {
-        Err(types::make_error(ArgErrorKind::AmbiguousOption, arg_index, 0u32))
+        Err(
+            types::make_error(
+                ArgErrorKind::AmbiguousOption,
+                arg_index,
+                0u32,
+                text::clone_str(token),
+            ),
+        )
     } else {
         Ok(None)
     }
@@ -80,13 +88,20 @@ fn parse_long_option(
     let split_res := text::split_long_name_value(rest.borrow());
     let (name, inline_val) := split_res;
 
-    let found := try find_long_spec(specs, name.borrow(), cur) else err {
+    let found := try find_long_spec(specs, name.borrow(), cur, token) else err {
         return Err(err);
     };
     let spec_idx := match found {
         Some(i) => i,
         None => {
-            return Err(types::make_error(ArgErrorKind::UnknownLongOption, cur, 0u32));
+            return Err(
+                types::make_error(
+                    ArgErrorKind::UnknownLongOption,
+                    cur,
+                    0u32,
+                    text::clone_str(token),
+                ),
+            );
         }
     };
 
@@ -96,7 +111,14 @@ fn parse_long_option(
     match specs[spec_idx].arg_req {
         ArgRequirement::NoArg => {
             if inline_val.is_some() {
-                return Err(types::make_error(ArgErrorKind::UnexpectedArgument, cur, 0u32));
+                return Err(
+                    types::make_error(
+                        ArgErrorKind::UnexpectedArgument,
+                        cur,
+                        0u32,
+                        text::clone_str(token),
+                    ),
+                );
             }
             options.push(make_opt(long_name, short_opt, None));
             Ok(cur + 1u32)
@@ -109,7 +131,14 @@ fn parse_long_option(
                 }
                 None => {
                     if cur + 1u32 >= argv.len() {
-                        return Err(types::make_error(ArgErrorKind::MissingArgument, cur, 0u32));
+                        return Err(
+                            types::make_error(
+                                ArgErrorKind::MissingArgument,
+                                cur,
+                                0u32,
+                                text::clone_str(token),
+                            ),
+                        );
                     }
                     let next_val := text::clone_str(argv[cur + 1u32].borrow());
                     options.push(make_opt(long_name, short_opt, Some(next_val)));
@@ -138,12 +167,26 @@ fn parse_short_cluster(
         let cp := ch as u32;
         let next_pos := pos + text::utf8_char_len(ch);
         if !text::is_valid_short_char(ch) {
-            return Err(types::make_error(ArgErrorKind::UnknownShortOption, cur, cp));
+            return Err(
+                types::make_error(
+                    ArgErrorKind::UnknownShortOption,
+                    cur,
+                    cp,
+                    text::clone_str(token),
+                ),
+            );
         }
         let spec_idx := match find_short_spec(specs, ch) {
             Some(i) => i,
             None => {
-                return Err(types::make_error(ArgErrorKind::UnknownShortOption, cur, cp));
+                return Err(
+                    types::make_error(
+                        ArgErrorKind::UnknownShortOption,
+                        cur,
+                        cp,
+                        text::clone_str(token),
+                    ),
+                );
             }
         };
         let long_name := specs[spec_idx].long_opt.borrow();
@@ -160,7 +203,14 @@ fn parse_short_cluster(
                     return Ok(cur + 1u32);
                 }
                 if cur + 1u32 >= argv.len() {
-                    return Err(types::make_error(ArgErrorKind::MissingArgument, cur, cp));
+                    return Err(
+                        types::make_error(
+                            ArgErrorKind::MissingArgument,
+                            cur,
+                            cp,
+                            text::clone_str(token),
+                        ),
+                    );
                 }
                 let next_val := text::clone_str(argv[cur + 1u32].borrow());
                 options.push(make_opt(long_name, Some(ch), Some(next_val)));
@@ -266,7 +316,7 @@ pub fn parse_u32_option(options: borrow List<ParsedOption>, long_opt: string) ->
         Some(raw) => {
             match text::parse_u32(raw.borrow()) {
                 Some(n) => Ok(Some(n)),
-                None => Err(types::make_error(ArgErrorKind::InvalidValue, 0u32, 0u32)),
+                None => Err(types::make_error(ArgErrorKind::InvalidValue, 0u32, 0u32, raw)),
             }
         }
     }

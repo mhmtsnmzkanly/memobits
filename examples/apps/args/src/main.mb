@@ -68,7 +68,7 @@ fn run_demo(
     match parser::parse_args(specs, argv, mode) {
         Ok(res) => print_parsed(label, res.borrow()),
         Err(err) => {
-            let msg := types::format_error(err.borrow(), argv);
+            let msg := types::format_error(err.borrow());
             write_str("{label}: error={msg}\n");
         }
     }

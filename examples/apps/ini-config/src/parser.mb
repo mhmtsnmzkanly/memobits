@@ -221,9 +221,11 @@ fn parse_kv_pair(
     Ok(true)
 }
 
-// Parses an INI document into an empty `sections` list and returns the entry count.
-// Entries before any `[section]` belong to the implicit `""` global section.
+// Parses an INI document into `sections`, replacing its previous contents, and
+// returns the entry count. Entries before any `[section]` belong to the implicit
+// `""` global section.
 pub fn parse_ini_into(input: borrow string, sections: share List<IniSection>) -> u32 ! IniError {
+    sections.clear();
     var cur_name := "";
     var cur_line := 0u32;
     var cur_entries: List<IniEntry> = [];
@@ -304,6 +306,18 @@ test fn parse_crlf_quotes_and_comments() {
     assert(sections.len() == 2u32);
     assert(str_eq(sections[1].entries[0].value.borrow(), exp_msg.borrow()));
     assert(str_eq(sections[1].entries[1].value.borrow(), exp_num.borrow()));
+}
+
+test fn parse_reuses_the_sections_list() {
+    let first := "[a]\nx = 1\n[b]\ny = 2\n";
+    let second := "[c]\nz = 3\n";
+    var sections: List<IniSection> = [];
+    let n1 := try parse_ini_into(first.borrow(), sections.share()) else { 0u32 };
+    assert(n1 == 2u32);
+    assert(sections.len() == 3u32);
+    let n2 := try parse_ini_into(second.borrow(), sections.share()) else { 0u32 };
+    assert(n2 == 1u32);
+    assert(sections.len() == 2u32);
 }
 
 test fn parse_rejects_unterminated_section() {

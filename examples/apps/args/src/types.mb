@@ -25,10 +25,12 @@ pub type ArgErrorKind [
 // Standard <sysexits.h> exit codes by error kind (EX_USAGE = 64, EX_DATAERR = 65).
 const SYSEXIT_CODES: array<u32, 6> = [64u32, 64u32, 64u32, 64u32, 64u32, 65u32];
 
+// The error carries the offending token itself, so formatting needs no argv.
 pub type ArgError: Error {
     pub kind: ArgErrorKind,
     pub index: u32,
     pub scalar: u32,
+    pub token: string,
 }
 
 pub type OptionSpec {
@@ -75,23 +77,16 @@ pub fn error_kind_label(kind: borrow ArgErrorKind) -> string {
     }
 }
 
-pub fn make_error(kind: ArgErrorKind, index: u32, scalar: u32) -> ArgError {
+pub fn make_error(kind: ArgErrorKind, index: u32, scalar: u32, token: string) -> ArgError {
     let code := error_code(kind.borrow());
-    ArgError { code: code, kind: kind, index: index, scalar: scalar }
+    ArgError { code: code, kind: kind, index: index, scalar: scalar, token: token }
 }
 
-pub fn format_error(err: borrow ArgError, argv: borrow List<string>) -> string {
+pub fn format_error(err: borrow ArgError) -> string {
     let label := error_kind_label(err.kind.borrow());
     let exit_code := sysexit_code(err.kind.borrow());
     let idx := err.index;
-    let token := if idx < argv.len() {
-        match argv[idx].slice(0u32, argv[idx].len()) {
-            Some(s) => s,
-            None => "",
-        }
-    } else {
-        "<end>"
-    };
+    let token := err.token.borrow();
     if err.scalar != 0u32 {
         let sc := err.scalar;
         "{label}(token={token} scalar={sc} at argv[{idx}] exit={exit_code})"
@@ -101,11 +96,7 @@ pub fn format_error(err: borrow ArgError, argv: borrow List<string>) -> string {
 }
 
 pub fn opt_spec(short_opt: char?, long_opt: string, arg_req: ArgRequirement) -> OptionSpec {
-    let owned_long := match long_opt.slice(0u32, long_opt.len()) {
-        Some(s) => s,
-        None => "",
-    };
-    OptionSpec { short_opt: short_opt, long_opt: owned_long, arg_req: arg_req }
+    OptionSpec { short_opt: short_opt, long_opt: long_opt, arg_req: arg_req }
 }
 
 pub fn flag_spec(short_opt: char?, long_opt: string) -> OptionSpec {
@@ -117,10 +108,9 @@ pub fn value_spec(short_opt: char?, long_opt: string) -> OptionSpec {
 }
 
 test fn error_codes_and_formatting() {
-    var argv: List<string> = ["-v", "-o"];
-    let err := make_error(ArgErrorKind::MissingArgument, 1u32, 'o' as u32);
+    let err := make_error(ArgErrorKind::MissingArgument, 1u32, 'o' as u32, "-o");
     assert(err.code == 3u32);
     assert(sysexit_code(err.kind.borrow()) == 64u32);
-    let msg := format_error(err.borrow(), argv.borrow());
+    let msg := format_error(err.borrow());
     assert(msg.starts_with("MissingArgument(token=-o scalar=111 at argv[1] exit=64)"));
 }

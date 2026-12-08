@@ -991,6 +991,14 @@ A loop destructuring `try` results and call temporaries with `List`,
 same peak memory (28.4 MB) on source, Wasmi and Wasmtime; use after a
 destructure stays BE001. Full workspace tests 1955 passed, 0 failed.
 
+The app workarounds for these limits were reverted: `args` (`ArgError`
+carries its token string; `opt_spec` moves its parameter into the field),
+`ini-config` (`parse_ini_into` clears the shared list itself), `log-analyzer`
+(whole `counts[i].borrow()` comparisons), `heat-wave` (`HistoryNode` nests
+`ProbeSample` beside `Box<HistoryNode>?`) and `rle-delta` (destructures the
+`try ... else` frame). `.github/scripts/example-ci.py` passes for all five
+and the guide on source, Wasmi and Wasmtime.
+
 Open (not fixed):
 
 - All listed LE900/TE018 items are fixed (`Box<T>?` beside a plain nested

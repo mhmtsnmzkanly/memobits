@@ -281,14 +281,12 @@ pub fn decode_optional_frame(buf: borrow List<u8>) -> DecodedFrame ?! varint::Co
 }
 
 pub fn summarize_frame(buf: borrow List<u8>) -> FrameSummary ! varint::CodecError {
-    let frame := try decode_frame(buf) else e { return Err(e); };
-    let n := frame.samples.len();
-    let first_ts := frame.samples[0u32].ts;
-    let last_ts := frame.samples[n - 1u32].ts;
-    let mode := match frame.mode {
-        EncodingMode::DeltaRle => EncodingMode::DeltaRle,
-        EncodingMode::DeltaOfDeltaRle => EncodingMode::DeltaOfDeltaRle,
+    let DecodedFrame { mode, samples, checksum } := try decode_frame(buf) else e {
+        return Err(e);
     };
+    let n := samples.len();
+    let first_ts := samples[0u32].ts;
+    let last_ts := samples[n - 1u32].ts;
     Ok(
         FrameSummary {
             mode: mode,
@@ -297,7 +295,7 @@ pub fn summarize_frame(buf: borrow List<u8>) -> FrameSummary ! varint::CodecErro
             encoded_bytes: buf.len(),
             first_ts: first_ts,
             last_ts: last_ts,
-            checksum: frame.checksum,
+            checksum: checksum,
         },
     )
 }

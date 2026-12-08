@@ -46,11 +46,7 @@ pub type HeatSource {
 }
 
 pub type HistoryNode {
-    pub step: u32,
-    pub min_val: f64,
-    pub max_val: f64,
-    pub energy: f64,
-    pub center: f64,
+    pub sample: ProbeSample,
     pub prev: Box<HistoryNode>?,
 }
 
@@ -122,17 +118,8 @@ pub fn check_stability(params: borrow SimParams) -> f64 ?! SolverError {
     }
 }
 
-pub fn push_history(head: Box<HistoryNode>?, sample: borrow ProbeSample) -> Box<HistoryNode> {
-    Box(
-        HistoryNode {
-            step: sample.step,
-            min_val: sample.min_val,
-            max_val: sample.max_val,
-            energy: sample.energy,
-            center: sample.center,
-            prev: head,
-        },
-    )
+pub fn push_history(head: Box<HistoryNode>?, sample: ProbeSample) -> Box<HistoryNode> {
+    Box(HistoryNode { sample: sample, prev: head })
 }
 
 pub fn history_len(head: borrow Box<HistoryNode>?) -> u32 {
@@ -206,7 +193,8 @@ test fn history_box_chain_tracks_count() {
     var head: Box<HistoryNode>? = None;
     let s0 := ProbeSample { step: 0u32, min_val: 0.0, max_val: 1.0, energy: 1.0, center: 1.0 };
     let s1 := ProbeSample { step: 5u32, min_val: 0.1, max_val: 0.5, energy: 1.0, center: 0.5 };
-    head = Some(push_history(head, s0.borrow()));
-    head = Some(push_history(head, s1.borrow()));
+    head = Some(push_history(head, s0));
+    head = Some(push_history(head, s1));
     assert(history_len(head.borrow()) == 2u32);
+    assert(match head { Some(node) => node.sample.step == 5u32, None => false });
 }

@@ -59,7 +59,7 @@ fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
     let s0 := sample_1d(field.borrow());
     write_str(format_1d_profile("t= 0", field.curr.borrow(), false, 10.0));
     write_str(format_sample("  ", s0.borrow()));
-    hist = Some(push_history(hist, s0.borrow()));
+    hist = Some(push_history(hist, s0));
 
     loop t in 1u32..25u32 {
         step_heat_1d(field.share(), r, cfg.bc.borrow());
@@ -68,7 +68,7 @@ fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             let label := if t == 6u32 { "t= 6" } else { "t=24" };
             write_str(format_1d_profile(label, field.curr.borrow(), false, 10.0));
             write_str(format_sample("  ", s.borrow()));
-            hist = Some(push_history(hist, s.borrow()));
+            hist = Some(push_history(hist, s));
         }
     }
     Ok(hist)
@@ -114,7 +114,7 @@ fn run_1d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
     let s1 := sample_1d(wave.borrow());
     write_str(format_1d_profile("t= 1", wave.curr.borrow(), true, 1.0));
     write_str(format_sample("  ", s1.borrow()));
-    hist = Some(push_history(hist, s1.borrow()));
+    hist = Some(push_history(hist, s1));
 
     // Step through half-period inversion (step 16) and full return (step 32).
     loop t in 2u32..33u32 {
@@ -130,7 +130,7 @@ fn run_1d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             };
             write_str(format_1d_profile(label, wave.curr.borrow(), true, 1.0));
             write_str(format_sample("  ", s.borrow()));
-            hist = Some(push_history(hist, s.borrow()));
+            hist = Some(push_history(hist, s));
         }
     }
     Ok(hist)
@@ -179,7 +179,7 @@ fn run_2d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
         ),
     );
     write_str(format_sample("  ", s.borrow()));
-    hist = Some(push_history(hist, s.borrow()));
+    hist = Some(push_history(hist, s));
 
     let center_probe := try probe_2d(plate.borrow(), 6u32, 3u32) else err { return Err(err); };
     let center_v := match center_probe {
@@ -229,7 +229,7 @@ fn run_2d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
         format_2d_grid("2D Wave t=6:", membrane.curr.borrow(), cfg.width, cfg.height, true, 0.5),
     );
     write_str(format_sample("  ", s.borrow()));
-    Ok(Some(push_history(history, s.borrow())))
+    Ok(Some(push_history(history, s)))
 }
 
 fn main() -> i32 ! SolverError {

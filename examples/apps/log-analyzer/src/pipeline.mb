@@ -135,13 +135,13 @@ pub fn uniq_count(sorted: borrow List<string>) -> List<UniqCount> {
     out
 }
 
-fn uniq_entry_cmp(a_count: u32, a_line: borrow string, b_count: u32, b_line: borrow string) -> i32 {
-    if a_count > b_count {
+fn uniq_entry_cmp(a: borrow UniqCount, b: borrow UniqCount) -> i32 {
+    if a.count > b.count {
         -1
-    } else if a_count < b_count {
+    } else if a.count < b.count {
         1
     } else {
-        text_ops::str_cmp(a_line, b_line)
+        text_ops::str_cmp(a.line.borrow(), b.line.borrow())
     }
 }
 
@@ -153,12 +153,7 @@ pub fn sort_uniq_by_freq(counts: share List<UniqCount>) {
         var pos := i;
         loop {
             if pos == 0u32 { break; }
-            if uniq_entry_cmp(
-                counts[pos - 1u32].count,
-                counts[pos - 1u32].line.borrow(),
-                counts[i].count,
-                counts[i].line.borrow(),
-            ) <= 0 {
+            if uniq_entry_cmp(counts[pos - 1u32].borrow(), counts[i].borrow()) <= 0 {
                 break;
             }
             pos -= 1u32;
