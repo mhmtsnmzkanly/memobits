@@ -1166,6 +1166,25 @@ fn admitted<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -
     result
 }
 
+/// A nominal struct (no Error ancestry) whose fields are all plain data or
+/// further plain structs: it owns no heap storage.
+fn plain_struct<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -> bool {
+    let Some(definition) = model.nominal_struct(id) else {
+        return false;
+    };
+    if definition.has_error_ancestry || !visited.insert(id) {
+        return false;
+    }
+    let result = definition.fields.iter().all(|field| {
+        matches!(
+            field_shape(model, field, visited),
+            OwnerFieldShape::Primitive
+        )
+    });
+    visited.remove(&id);
+    result
+}
+
 fn field_shape<M: OwnerTypeModel>(
     model: &M,
     ty: &M::Ty,
@@ -1177,6 +1196,11 @@ fn field_shape<M: OwnerTypeModel>(
         OwnerTyView::Heap => OwnerFieldShape::Heap,
         OwnerTyView::HeapEnum => OwnerFieldShape::HeapEnum,
         OwnerTyView::Struct(child) if admitted(model, child, visited) => OwnerFieldShape::Owner,
+        // A nested nominal struct that holds only plain data is copied with
+        // its owner and needs no cleanup of its own.
+        OwnerTyView::Struct(child) if plain_struct(model, child, visited) => {
+            OwnerFieldShape::Primitive
+        }
         OwnerTyView::Array {
             element,
             nonempty: true,

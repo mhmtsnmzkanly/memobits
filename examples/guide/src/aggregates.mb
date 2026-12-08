@@ -286,3 +286,29 @@ test fn user_methods_named_like_builtins() {
     assert(tally.len() == 9u32);
     assert(tally.get(1u32) == 10u32);
 }
+
+// A struct that owns a `string` can hold a plain nested struct (only
+// primitives inside). The nested value is copied with its owner and needs no
+// cleanup of its own.
+type PlainStats { hits: u32, ratio: f64 }
+type NamedStats { name: string, stats: PlainStats, tag: u8 }
+
+fn named_stats(hits: u32) -> NamedStats {
+    NamedStats { name: "row", stats: PlainStats { hits: hits, ratio: 0.5 }, tag: 7u8 }
+}
+
+fn named_total(item: borrow NamedStats) -> u32 {
+    item.name.len() + item.stats.hits + (item.tag as u32)
+}
+
+fn bump_hits(item: share NamedStats) { item.stats.hits += 1u32; }
+
+test fn string_struct_with_plain_nested_struct() {
+    let item := named_stats(4u32);
+    assert(named_total(item.borrow()) == 14u32);
+    var moved := named_stats(2u32);
+    bump_hits(moved.share());
+    assert(moved.stats.hits == 3u32);
+    let owner := moved;
+    assert(owner.name.len() == 3u32);
+}

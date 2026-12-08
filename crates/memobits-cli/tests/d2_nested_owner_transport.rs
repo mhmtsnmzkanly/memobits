@@ -318,17 +318,8 @@ fn make() { let t := "a".concat("b"); let l := Label { text: t, n: 1 }; let o :=
             "TE026",
             "recursive struct",
         ),
-        // A struct with a plain (non-owner) aggregate next to an owner stays rejected.
-        (
-            "type Label { text: string } type Point { x: u32 } type Mixed { l: Label, p: Point } fn main() {}".to_string(),
-            "LE900",
-            "unsupported combination of fields in a heap-owning struct",
-        ),
-        (
-            "use alloc::List; type Point { x: u32 } type Mixed { items: List<u32>, p: Point } fn main() {}".to_string(),
-            "LE900",
-            "unsupported combination of fields in a heap-owning struct",
-        ),
+        // A plain (heap-free) nested struct next to an owner is admitted; see
+        // `string_struct_with_plain_nested_struct` in the guide.
     ] {
         f.write("src/main.mb", &source);
         let output = f.run(&["build"]);
