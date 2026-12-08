@@ -24,7 +24,7 @@ on current main.
 | BE005 | Overlapping live loans are rejected. Keep shared mutation exclusive and end read loans before moving or mutating the owner. Distinct constant indices can be disjoint; dynamic indices are conservative. |
 | List iteration / mutation | Non-copyable List elements are lent read-only; unbox requires an owned Box. Use a mutable place for push/pop/clear/insert/remove. |
 | Numeric and text types | Use typed bounds and explicit supported numeric casts; match optional bytes before casting. Checked integer overflow traps; use checked/wrapping/saturating methods when appropriate. UTF-8 bytes are not Unicode scalars. |
-| Match syntax | Assignment needs a block arm; inspect enum variants with match. An explicit visible PartialEq implementation can support equality where admitted. |
+| Match syntax | Assignment needs a block arm; inspect enum variants with match. Payload-free enums are automatically `Copy` and `PartialEq`; payload enums need an explicit visible `PartialEq` implementation where admitted. |
 | Formatting and artifacts | Use fmt then fmt --check. Normalization alone is not a bug. Ordinary build excludes tests; use build --tests. Host imports require the matching project manifest on artifact execution. |
 
 ## Accepted but not shipped at this baseline
@@ -33,9 +33,6 @@ on current main.
 | --- | --- | --- |
 | OWN-08 / FW-04 | Whole-struct forwarding and repeated share loan fixes | Pass supported individual fields; see reported gaps below. |
 | COL-08 / FW-04 | Same-List dynamic-index swap, equal-index no-op | Use statically disjoint places or an explicit ownership-safe alternative. |
-| LANG-09 / FW-05 | loop if condition | loop with an early break before the body. |
-| LANG-14 / FW-05 | Postfix expression ? | try ... else with explicit compatible return. The type operator T? already exists. |
-| TOOL-06 / FW-06 | Remaining formatter fixed-point fixes | Report fmt followed by fmt --check failures with minimal source. |
 | TOOL-07 / FW-06 | Recorded stdin sessions for interactive examples | Existing examples harness; implementation needs owner approval. |
 | LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
 

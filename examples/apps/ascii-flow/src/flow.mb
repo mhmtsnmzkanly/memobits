@@ -99,13 +99,7 @@ fn is_space(value: u32) -> bool {
 // Index of the first non-blank scalar at or after `start`, or line.len().
 fn skip_spaces(line: borrow List<u32>, start: u32) -> u32 {
     var i := start;
-    loop {
-        if i >= line.len() {
-            break;
-        }
-        if !is_space(line[i]) {
-            break;
-        }
+    loop if i < line.len() && is_space(line[i]) {
         i += 1;
     }
     i
@@ -114,13 +108,7 @@ fn skip_spaces(line: borrow List<u32>, start: u32) -> u32 {
 // Index of the first `target` at or after `start`, or line.len().
 fn find_scalar(line: borrow List<u32>, start: u32, target: u32) -> u32 {
     var i := start;
-    loop {
-        if i >= line.len() {
-            break;
-        }
-        if line[i] == target {
-            break;
-        }
+    loop if i < line.len() && line[i] != target {
         i += 1;
     }
     i
@@ -183,7 +171,7 @@ pub fn parse_mermaid_line(line: borrow List<u32>, graph: share FlowGraph) -> boo
     if start >= line.len() {
         return Err(fail(ParseKind::Empty));
     }
-    let from_node := try parse_node(line, start) else error { return Err(error); };
+    let from_node := parse_node(line, start)?;
     let from_close := find_scalar(line, start, 93 /* ']' */);
     let arrow := skip_spaces(line, from_close + 1);
     if arrow >= line.len() {
@@ -200,7 +188,7 @@ pub fn parse_mermaid_line(line: borrow List<u32>, graph: share FlowGraph) -> boo
         return Err(fail(ParseKind::MissingArrow));
     }
     let to_start := skip_spaces(line, arrow + 3);
-    let to_node := try parse_node(line, to_start) else error { return Err(error); };
+    let to_node := parse_node(line, to_start)?;
     let from_id := copy_list(from_node.id.borrow());
     let to_id := copy_list(to_node.id.borrow());
     if !has_node(graph.nodes.borrow(), from_id.borrow()) {

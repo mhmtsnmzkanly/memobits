@@ -23,8 +23,7 @@ fn byte_at(raw: borrow RequestBytes, index: u32, len: u32) -> u32 {
 // Position of the first `wanted` byte at or after `from`, or `len` if absent.
 fn find_byte(raw: borrow RequestBytes, from: u32, len: u32, wanted: u32) -> u32 {
     var index := from;
-    loop {
-        if index >= len { break; }
+    loop if index < len {
         if byte_at(raw, index, len) == wanted { return index; }
         index += 1;
     }
@@ -71,9 +70,7 @@ fn is_blank(value: u32) -> bool {
 // Value of a header line: OWS (space and tab) is trimmed from both ends.
 fn trim_start(raw: borrow RequestBytes, start: u32, end: u32) -> u32 {
     var index := start;
-    loop {
-        if index >= end { break; }
-        if !is_blank(byte_at(raw, index, end)) { break; }
+    loop if index < end && is_blank(byte_at(raw, index, end)) {
         index += 1;
     }
     index
@@ -82,8 +79,7 @@ fn trim_start(raw: borrow RequestBytes, start: u32, end: u32) -> u32 {
 // Trailing OWS and a CR left by a CRLF line ending.
 fn trim_end(raw: borrow RequestBytes, start: u32, end: u32) -> u32 {
     var index := end;
-    loop {
-        if index <= start { break; }
+    loop if index > start {
         let last := byte_at(raw, index - 1, end);
         if !is_blank(last) && last != 13 { break; }
         index -= 1;

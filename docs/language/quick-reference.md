@@ -25,9 +25,9 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
 | Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }` |
 | Branch | `if n > 0 { 1 } else { 0 }` |
-| Loop | `loop { if done { break; } }`; `loop i in 0..5 { ... }` |
+| Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
-| Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon) |
+| Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |
 | Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`; `type Boxed<T> where T: Draw { ... }` |
@@ -47,7 +47,8 @@ fn read(p: borrow Point) -> i32 { p.x }
 fn update(p: share Point) { p.x = 42; }
 ```
 
-Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`.
+Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`. String
+literals can also be passed directly to a `borrow string` parameter.
 The access mode follows the colon in named parameters. A bare type is owned;
 primitives copy, but aggregate owners move. Do not implicitly move a field
 or indexed element out of its parent. For supported places, use
@@ -69,13 +70,13 @@ fn unwrap(value: i32?) -> i32 {
 a checked `u32` index (shifting elements and trapping on out-of-range indices).
 Test an optional or result without moving it
 with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
-`match` or `try expr else { ... }`. Use `try expr else error { return Err(error); }`
-for result propagation when the enclosing result type is compatible. An ordinary enum
+`match`, `try expr else { ... }` or postfix `expr?` (which returns `None` or
+`Err(e)` when the enclosing result type is compatible). An ordinary enum
 cannot be the error type of `T ! E`; use Error or a supported derived error.
 Integer literals default to i32 and floating literals to f64 without other
 type context; explicit numeric suffixes (`1u64`, `0xFF_u8`, `1.5f32`, `0u32..6`)
-fix a literal's type directly. Use explicit numeric `as` casts and `char as u32`
-to extract a Unicode scalar's code point.
+fix a literal's type directly. Use explicit numeric `as` casts, `char as u32`
+to extract a Unicode scalar's code point, and `char::from_u32(code)` for `char?`.
 
 For public names across modules use `pub`; fields need their own visibility.
 Import a module directly to activate its public extensions; selective symbol
