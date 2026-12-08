@@ -1301,7 +1301,11 @@ impl<'a> Formatter<'a> {
             st.body_seen = true;
             return Brace::ItemBody;
         }
-        if st.match_pending > 0 {
+        // The block of a `try ... else [name] { ... }` inside a scrutinee is
+        // not the brace that opens the match arms.
+        let after_else = prev_word == Some("else")
+            || (open > 1 && prev_word.is_some() && self.word(open - 2) == Some("else"));
+        if st.match_pending > 0 && !after_else {
             st.match_pending -= 1;
             return Brace::Match;
         }
