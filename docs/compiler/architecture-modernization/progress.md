@@ -919,7 +919,7 @@ Status: verified locally and pushed to `main`. Source: 28 example programs
 (now `examples/apps/`) and their finding notes, re-run against the current
 compiler (34 of 70 reproducers already passed).
 
-Fixed, each with a guide `test fn` (guide count 249 → 258):
+Fixed, each with a guide `test fn` (guide count 249 → 259):
 
 | Area | Change | Where |
 |---|---|---|
@@ -933,6 +933,7 @@ Fixed, each with a guide `test fn` (guide count 249 → 258):
 | Layout | plain nested struct inside a String/List-owning struct | `memobits-ir` `scoped_string.rs` `plain_struct` |
 | Formatter | `try ... else { }` inside a `match` scrutinee | `memobits-syntax` `format.rs` `brace_kind` |
 | LE900 | any named owned `string` (owned parameter, literal binding, call result) moves into a struct field | `memobits-wasm` `StructNew` field check |
+| LE900 | a derived `Error` with `string` fields is returned and passed by value | `memobits-ir` `scoped_string.rs` `admitted` |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory
@@ -945,10 +946,17 @@ literal and heap arguments ran 100k and 1M iterations at the same peak
 memory (28.3 MB) with correct results on source and standalone Wasm; full
 workspace tests 1954 passed, 0 failed.
 
+The derived-`Error` transport gate was left over from the earlier rule that
+error types own no heap storage; `Err` payloads with heap `string` fields were
+already released correctly. Dropping the Error-ancestry exclusion from the
+owner-transport predicate (the derived-Error layout field limits still apply)
+made both reproducers build; a loop returning, moving and matching heap and
+literal messages ran 100k and 1M iterations at the same peak memory
+(28.5–28.8 MB) on source, Wasmi and Wasmtime.
+
 Open (not fixed):
 
-- `LE900` for a derived `Error` with a `string` field returned by value,
-  `Box<T>?` beside a plain nested struct, and a whole `.borrow()` of a
+- `LE900` for `Box<T>?` beside a plain nested struct, and a whole `.borrow()` of a
   String-owning struct taken from a `share List<T>` element.
 - TE018: reassigning a `var Box<T>?` from a call (`head = f(head)`; use a
   `let` first) and destructuring a `List`-owning struct returned by

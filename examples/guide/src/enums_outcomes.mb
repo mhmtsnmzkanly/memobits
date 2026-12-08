@@ -143,6 +143,38 @@ test fn derived_error_payload_enum_field() {
     });
 }
 
+// A derived error can own a `string` message (literal or heap text). A
+// constructor returns it by value and it moves through calls and into `Err`
+// like any String-owning struct; the final owner releases the message on
+// both the success and failure paths.
+pub type MessageError: Error { pub stage: ErrorStage, pub message: string }
+
+fn message_error(message: string) -> MessageError {
+    MessageError { code: 31, stage: ErrorStage::Done, message: message }
+}
+
+fn checked_length(text: borrow string) -> u32 ! MessageError {
+    if text.len() == 0 {
+        let error := message_error("empty input");
+        return Err(error);
+    }
+    Ok(text.len())
+}
+
+test fn derived_error_with_string_message() {
+    let detail := "bad ".concat("token");
+    let built := message_error(detail);
+    assert(built.message.len() == 9);
+    let empty := "";
+    let word := "abc";
+    assert(match checked_length(empty.borrow()) {
+        Err(error) => error.message.len() == 11 && error.code == 31,
+        Ok(_) => false,
+    });
+    let length := try checked_length(word.borrow()) else { 0 };
+    assert(length == 3);
+}
+
 // A `string ! E` (both literal and heap-backed) may be stored in a struct
 // field, fixed-array element, tuple, or List; see also `string_results_everywhere`.
 type Outcome { text: string ! Error, tag: u32 }

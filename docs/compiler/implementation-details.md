@@ -394,8 +394,10 @@ Facts about the shipped behavior; no new decisions.
   `try` without `else` is SE002 "`try` needs `else`".
 - Diagnostics: handler type mismatch TE013 ("`try` handler must produce T or
   exit"), name on `T?` TE030, non-fallible operand TE029, missing `else` SE002.
-- Error types cannot own heap storage (LE900), so error payloads are plain
-  data and nothing heap is released on the failure path; the owner paths are
+- Error types originally could not own heap storage (LE900), so error
+  payloads were plain data and nothing heap was released on the failure path
+  (lifted later: derived errors with `string` fields now transport by value,
+  see FW-07 in the modernization progress ledger); the owner paths are
   success payloads (bound, moved, discarded or overwritten) and handler locals.
   `Ok(Some(heap))`, `Ok(list)` constructors and a struct literal inside `Ok(...)`
   were gates here and are lifted by F2 (below).

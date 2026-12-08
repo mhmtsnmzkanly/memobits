@@ -1119,7 +1119,8 @@ pub trait OwnerTypeModel {
 }
 
 /// The single shape rule for a String-owning nominal struct admitted for
-/// by-value transport: no Error ancestry, every field is `String`, a
+/// by-value transport (derived Errors included; their own field limits are a
+/// layout rule): every field is `String`, a
 /// primitive, or a nested admitted owner (recursively, including non-empty
 /// fixed arrays of owners), and at least one field is a `String` or a nested
 /// owner. Recursive by-value types are never admitted.
@@ -1134,9 +1135,7 @@ fn admitted<M: OwnerTypeModel>(model: &M, id: u32, visited: &mut HashSet<u32>) -
     if !visited.insert(id) {
         return false;
     }
-    let result = if definition.has_error_ancestry {
-        false
-    } else {
+    let result = {
         let mut owns = false;
         let mut admitted_fields = true;
         for field in &definition.fields {
