@@ -1,5 +1,6 @@
 //! Canonical ABI adapter for public records with primitive and owned fields.
 
+use super::align_up;
 use memobits_ir::{Access, Function, Primitive, Program, Type, TypeDefKind};
 use memobits_resolve::Resolution;
 use wasm_encoder::{
@@ -3255,12 +3256,6 @@ fn layout(primitive: Primitive) -> (u32, u32) {
         Primitive::I64 | Primitive::U64 | Primitive::F64 => (8, 8),
         Primitive::Unit => unreachable!(),
     }
-}
-
-fn align_up(value: u32, align: u32) -> Option<u32> {
-    value
-        .checked_add(align - 1)
-        .map(|value| value & !(align - 1))
 }
 
 fn is_error_enum(program: &Program, id: memobits_ir::TypeId) -> bool {

@@ -522,12 +522,13 @@ fn prepare_from_metadata(
         .map(|field| field.canonical_offset + field.canonical_width())
         .max()
         .unwrap_or(0);
-    let canonical_result_size = align_up(
+    let canonical_result_size = super::align_up(
         u32::from(meta.payload_offset)
             .checked_add(canonical_error_size.max(meta.success.width()))
             .ok_or("canonical outcome layout overflow")?,
         align,
-    )?;
+    )
+    .ok_or("canonical outcome layout overflow")?;
     let string_fields = error_fields
         .iter()
         .filter(|field| field.scalar == Scalar::String)
@@ -537,12 +538,13 @@ fn prepare_from_metadata(
         .map(|field| field.source_offset + field.source_width())
         .max()
         .unwrap_or(0);
-    let source_result_size = align_up(
+    let source_result_size = super::align_up(
         u32::from(meta.payload_offset)
             .checked_add(source_error_size.max(meta.success.width()))
             .ok_or("source outcome layout overflow")?,
         align,
-    )?;
+    )
+    .ok_or("canonical outcome layout overflow")?;
     let cleanup_base = source_result_size.max(canonical_result_size);
     if has_string_fields
         && cleanup_base
@@ -1353,13 +1355,6 @@ fn emit_scalar_copy(
         target: wasm_encoder::MemArgTarget::Memory(0),
         ordering: None,
     }));
-}
-
-fn align_up(value: u32, align: u32) -> Result<u32, String> {
-    value
-        .checked_add(align - 1)
-        .map(|value| value / align * align)
-        .ok_or_else(|| "canonical outcome layout overflow".into())
 }
 
 fn list_memarg(offset: u64) -> MemArg {

@@ -246,6 +246,10 @@ fn is_borrowed_string_option(program: &Program, ty: &Type) -> bool {
     program.borrowed_string_option_depth(ty).is_some()
 }
 
+pub(super) fn align_up(value: u32, align: u32) -> Option<u32> {
+    value.checked_next_multiple_of(align)
+}
+
 fn has_wit_string_element(ty: &Type) -> bool {
     matches!(ty, Type::List(element) if **element == Type::String || matches!(element.as_ref(), Type::List(inner) if **inner == Type::String))
 }
