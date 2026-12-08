@@ -92,8 +92,8 @@ loop if count != 4 {
 The owner reviewed the pending and idea-stage list against evidence from 23
 interactive stress-test programs. Accepted items are language or tooling
 direction only; none is implemented except LANG-16, the FW-02b part of
-LANG-13, LANG-15, and the FW-02d part of COL-08 (`List::remove`/`List::insert`),
-which have shipped (see the
+LANG-13, LANG-15, the FW-02d part of COL-08 (`List::remove`/`List::insert`),
+and TOOL-04 (`write_str`), which have shipped (see the
 [feature inventory](feature-inventory.md)). Code samples below are proposals.
 
 **Accepted (inventory rows in parentheses):**
@@ -106,7 +106,7 @@ which have shipped (see the
 - Module-level `const` arrays (LANG-15; shipped in FW-02c, 2026-12-08; copy scalars and nested const arrays up to 4096 total elements, depth 8, expression depth 64).
 - `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16; shipped in FW-02a, 2026-12-08).
 - `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08; `List::remove` and `List::insert` shipped in FW-02d, 2026-12-08; dynamic-index `swap` waits for FW-04).
-- `write_str(string)` in the CLI host profile (TOOL-04).
+- `write_str(string)` in the CLI host profile (TOOL-04; shipped in FW-06a, 2026-12-08; binds as `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` over `(ptr, len)` with zero guest allocation and works with `[build] alloc = false`).
 - Engine corrections for whole-struct `share`/`borrow` with List fields and
   repeated `share` in loops (OWN-08).
 - Tooling: diagnostic hints, formatter fixed point, stdin-tested examples

@@ -296,6 +296,7 @@ Declare the capability in `project.toml` and bind it in Memobits source with
 | `write_i32` | `params = ["i32"]`, `result = "unit"` | `extern fn write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
 | `read_scalar` | `params = []`, `result = "u32"` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
 | `write_scalar` | `params = ["u32"]`, `result = "unit"` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
+| `write_str` | `params = ["string"]`, `result = "unit"` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[build] alloc = false`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
 
 Example `project.toml` snippet:
 
@@ -322,6 +323,23 @@ module = "memobits:console"
 name = "write_scalar"
 params = ["u32"]
 result = "unit"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_str"
+params = ["string"]
+result = "unit"
+```
+
+Example `extern fn write_str` usage (also works with `[build] alloc = false` for static strings and `.view(...)` slices):
+
+```memobits
+extern fn write_str(text: string);
+
+fn main() -> i32 {
+    write_str("Hello, Memobits!\n");
+    0
+}
 ```
 
 When running or testing a prebuilt `.wasm` artifact that uses host imports, pass

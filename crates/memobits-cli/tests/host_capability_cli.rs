@@ -154,3 +154,305 @@ fn guest_output_survives_a_later_runtime_trap_without_a_result_report() {
     assert_eq!(output.stdout, b"Host i32: 42\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("RE007"));
 }
+
+const WRITE_STR_MANIFEST: &str = "[package]\nname='write-str-guest'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+
+const WRITE_STR_NO_ALLOC_MANIFEST: &str = "[package]\nname='write-str-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+
+fn wasm_has_memory_grow(bytes: &[u8]) -> bool {
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+            for op in body.get_operators_reader().unwrap() {
+                if matches!(op.unwrap(), wasmparser::Operator::MemoryGrow { .. }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn write_str_owned_supports_utf8_empty_heap_interpolation_and_fn_value_across_engines() {
+    let fixture = fixture();
+    fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
+    fixture.write(
+        "src/main.mb",
+        r#"extern fn write_str(text: string);
+
+fn call_it(f: fn(string), s: string) {
+    f(s);
+}
+
+fn main() -> i32 {
+    write_str("");
+    write_str("ASCII ");
+    write_str("Merhaba dünya ğüşıöç 日本語 🚀\n");
+    let joined := "heap:".concat("ok\n");
+    write_str(joined);
+    let n := 42;
+    write_str("n={n}\n");
+    call_it(write_str, "via-fn\n");
+    7
+}
+"#
+        .as_bytes(),
+    );
+
+    let expected = "ASCII Merhaba dünya ğüşıöç 日本語 🚀\nheap:ok\nn=42\nvia-fn\nResult: i32(7)\n";
+
+    let source = fixture.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
+
+    let build = fixture.run(&["build", "--output", "write-str.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+
+    let wasmi = fixture.run(&["run", "write-str.wasm", "--project", "project.toml"]);
+    assert!(wasmi.status.success(), "{wasmi:?}");
+    assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let wasmtime = fixture.run(&["exec", "write-str.wasm", "--project", "project.toml"]);
+        assert!(wasmtime.status.success(), "{wasmtime:?}");
+        assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
+    }
+
+    // Running a write_str artifact without --project must fail closed.
+    let no_project = fixture.run(&["run", "write-str.wasm"]);
+    assert!(!no_project.status.success(), "{no_project:?}");
+    assert!(no_project.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&no_project.stderr);
+    assert!(stderr.contains("RE002") && stderr.contains("memobits:console.write_str"));
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let no_project_exec = fixture.run(&["exec", "write-str.wasm"]);
+        assert!(!no_project_exec.status.success(), "{no_project_exec:?}");
+        assert!(no_project_exec.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&no_project_exec.stderr);
+        assert!(stderr.contains("RE002") && stderr.contains("memobits:console.write_str"));
+    }
+}
+
+#[test]
+fn write_str_borrow_supports_reuse_slices_and_no_alloc() {
+    let fixture = fixture();
+    fixture.write("project.toml", WRITE_STR_NO_ALLOC_MANIFEST.as_bytes());
+    fixture.write(
+        "src/main.mb",
+        r#"extern fn write_str(text: borrow string);
+
+fn emit_twice(msg: borrow string) {
+    write_str(msg);
+    write_str(msg);
+}
+
+fn main() -> i32 {
+    let greeting := "hello-world!";
+    emit_twice(greeting.borrow());
+    match greeting.view(0, 5) {
+        Some(part) => write_str(part),
+        None => {},
+    }
+    let empty := "";
+    write_str(empty.borrow());
+    0
+}
+"#
+        .as_bytes(),
+    );
+
+    let expected = "hello-world!hello-world!helloResult: i32(0)\n";
+
+    let source = fixture.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
+
+    let build = fixture.run(&["build", "--output", "no-alloc-borrow.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = fs::read(fixture.0.join("no-alloc-borrow.wasm")).unwrap();
+    assert!(
+        !wasm_has_memory_grow(&wasm),
+        "alloc = false write_str build must not emit memory.grow"
+    );
+
+    let wasmi = fixture.run(&["run", "no-alloc-borrow.wasm", "--project", "project.toml"]);
+    assert!(wasmi.status.success(), "{wasmi:?}");
+    assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let wasmtime = fixture.run(&["exec", "no-alloc-borrow.wasm", "--project", "project.toml"]);
+        assert!(wasmtime.status.success(), "{wasmtime:?}");
+        assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
+    }
+}
+
+#[test]
+fn write_str_owned_static_literal_works_with_alloc_false() {
+    let fixture = fixture();
+    fixture.write("project.toml", WRITE_STR_NO_ALLOC_MANIFEST.as_bytes());
+    fixture.write(
+        "src/main.mb",
+        b"extern fn write_str(text: string);\nfn main() -> i32 { write_str(\"static-only\\n\"); 3 }\n",
+    );
+
+    let expected = "static-only\nResult: i32(3)\n";
+    let source = fixture.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
+
+    let build = fixture.run(&["build", "--output", "no-alloc-owned.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = fs::read(fixture.0.join("no-alloc-owned.wasm")).unwrap();
+    assert!(
+        !wasm_has_memory_grow(&wasm),
+        "alloc = false static write_str build must not emit memory.grow"
+    );
+
+    let wasmi = fixture.run(&["run", "no-alloc-owned.wasm", "--project", "project.toml"]);
+    assert!(wasmi.status.success(), "{wasmi:?}");
+    assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let wasmtime = fixture.run(&["exec", "no-alloc-owned.wasm", "--project", "project.toml"]);
+        assert!(wasmtime.status.success(), "{wasmtime:?}");
+        assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
+    }
+}
+
+fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
+    let mut value = 0u32;
+    let mut shift = 0;
+    loop {
+        let byte = bytes[*cursor];
+        *cursor += 1;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+    }
+}
+
+fn write_uleb(mut value: u32, out: &mut Vec<u8>) {
+    loop {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            return;
+        }
+    }
+}
+
+fn cap_memory(bytes: &[u8]) -> Vec<u8> {
+    assert_eq!(&bytes[..8], b"\0asm\x01\0\0\0");
+    let mut module = bytes[..8].to_vec();
+    let mut section_start = 8;
+    let mut capped = false;
+    while section_start < bytes.len() {
+        let id = bytes[section_start];
+        let mut header_cursor = section_start + 1;
+        let payload_len = read_uleb(bytes, &mut header_cursor) as usize;
+        let payload_start = header_cursor;
+        let section_end = payload_start + payload_len;
+        if id != 5 {
+            module.extend_from_slice(&bytes[section_start..section_end]);
+        } else {
+            let mut cursor = payload_start;
+            assert_eq!(read_uleb(bytes, &mut cursor), 1, "expected one memory");
+            let limits = read_uleb(bytes, &mut cursor);
+            assert_ne!(limits & 1, 0, "expected a declared maximum");
+            let initial = read_uleb(bytes, &mut cursor);
+            let maximum_start = cursor;
+            let _old_maximum = read_uleb(bytes, &mut cursor);
+            let mut payload = bytes[payload_start..maximum_start].to_vec();
+            write_uleb(initial + 1, &mut payload);
+            payload.extend_from_slice(&bytes[cursor..section_end]);
+            module.push(id);
+            write_uleb(payload.len() as u32, &mut module);
+            module.extend_from_slice(&payload);
+            capped = true;
+        }
+        section_start = section_end;
+    }
+    assert!(capped, "expected a Wasm memory section");
+    module
+}
+
+#[test]
+fn write_str_repeated_heap_calls_do_not_leak() {
+    let fixture = fixture();
+    fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
+    // 2000 iterations of a 128-byte heap string (~256 KiB total) under a 1-page
+    // (64 KiB) heap cap would trap with allocation failure if owned string
+    // arguments were not released after write_str returns.
+    fixture.write(
+        "src/main.mb",
+        r#"extern fn write_str(text: string);
+
+fn main() -> i32 {
+    let chunk := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    var i := 0;
+    loop {
+        if i >= 2000 { break; }
+        write_str(chunk.concat(chunk.borrow()));
+        i = i + 1;
+    }
+    i
+}
+"#
+        .as_bytes(),
+    );
+
+    let build = fixture.run(&["build", "--output", "no-leak.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm_path = fixture.0.join("no-leak.wasm");
+    let capped = cap_memory(&fs::read(&wasm_path).unwrap());
+    fs::write(&wasm_path, capped).unwrap();
+
+    let run = fixture.run(&["run", "no-leak.wasm", "--project", "project.toml"]);
+    assert!(run.status.success(), "{run:?}");
+    let stdout = String::from_utf8(run.stdout).unwrap();
+    assert!(stdout.ends_with("Result: i32(2000)\n"));
+    assert_eq!(stdout.len(), 2000 * 128 + "Result: i32(2000)\n".len());
+}
+
+#[test]
+fn write_str_rejects_missing_manifest_and_wrong_signatures() {
+    let fixture = fixture();
+    fixture.write(
+        "project.toml",
+        b"[package]\nname='no-write-str'\nentry='main::main'\n",
+    );
+    fixture.write(
+        "src/main.mb",
+        b"extern fn write_str(text: string); fn main() { write_str(\"hi\"); }",
+    );
+    let missing = fixture.run(&["check"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("match [host.imports]"));
+
+    fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
+    for bad_decl in [
+        "extern fn write_str(text: share string); fn main() {}",
+        "extern fn write_str(text: i32); fn main() {}",
+        "extern fn write_str(text: string) -> i32; fn main() {}",
+        "extern fn write_str(); fn main() {}",
+    ] {
+        fixture.write("src/main.mb", bad_decl.as_bytes());
+        let check = fixture.run(&["check"]);
+        assert!(!check.status.success(), "{bad_decl}: {check:?}");
+        assert!(
+            String::from_utf8_lossy(&check.stderr).contains("supported CLI console signature"),
+            "{bad_decl}: {check:?}"
+        );
+    }
+}

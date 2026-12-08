@@ -395,13 +395,18 @@ to the current directory.
 `mb run [--project PATH]` lowers and compiles the selected application entry in
 memory, then executes its `main` WebAssembly export. `mb run FILE.wasm
 [--entry NAME] [--project PATH]` runs an existing artifact's export, defaulting
-to `main`. A project manifest can enable `memobits:console.write_i32(i32) ->
-unit` with `[host] profile = "cli"` and one `[[host.imports]]` declaration.
-In project source, declare it with `extern fn write_i32(value: i32);` and call
-`write_i32(42)`. The host prints the supplied integer. Imports must match the
-declared module, name, and signature; undeclared and unsupported imports fail
-before guest execution. Both forms use the same fuel-limited Wasm runtime;
-source execution does not use a separate interpreter. See the
+to `main`. A project manifest can enable CLI console capabilities with `[host] profile = "cli"`
+and `[[host.imports]]` entries under `module = "memobits:console"`:
+`write_i32(i32) -> unit`, `read_scalar() -> u32`, `write_scalar(u32) -> unit`,
+and `write_str(string) -> unit`. In project source, declare them with
+`extern fn` (for example `extern fn write_i32(value: i32);`,
+`extern fn write_str(text: string);`, or `extern fn write_str(text: borrow string);`).
+`write_str` writes UTF-8 bytes directly from guest linear memory without guest
+allocation (works with `[build] alloc = false`) and traps on out-of-bounds
+ranges or invalid UTF-8. Imports must match the declared module, name, and
+signature; undeclared and unsupported imports fail before guest execution. Both
+forms use the same fuel-limited Wasm runtime; source execution does not use a
+separate interpreter. See the
 [host capability example](../../examples/topics/host-capability/README.md).
 
 Both forms accept `--fuel N` to set the execution budget to `N` fuel units, a

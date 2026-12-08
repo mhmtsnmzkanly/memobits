@@ -41,6 +41,12 @@ pub fn run_with_capabilities(
                 "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
                     && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
                     && ty.results().len() == 0,
+                "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+                    && matches!(
+                        ty.params().collect::<Vec<_>>().as_slice(),
+                        [ValType::I32, ValType::I32]
+                    )
+                    && ty.results().len() == 0,
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -125,6 +131,35 @@ pub fn run_with_capabilities(
             })
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
+    if capabilities.contains(&HostCapability::ConsoleWriteStr) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "write_str",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            wasmtime::Error::msg(
+                                "memobits:console.write_str requires an exported linear memory",
+                            )
+                        })?;
+                    let start = ptr as u32;
+                    let count = len as u32;
+                    let end = start.checked_add(count).ok_or_else(|| {
+                        wasmtime::Error::msg("memobits:console.write_str pointer overflow")
+                    })?;
+                    let data = memory.data(&caller);
+                    let slice = data.get(start as usize..end as usize).ok_or_else(|| {
+                        wasmtime::Error::msg("memobits:console.write_str range out of bounds")
+                    })?;
+                    write_console_str(slice)
+                        .map_err(|error| wasmtime::Error::msg(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
     instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, capabilities)?;
     let instance = linker.instantiate(&mut store, &module).map_err(|e| {
         if e.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
@@ -174,7 +209,7 @@ pub fn run_with_capabilities(
                 location: table.get(record >> 8).cloned(),
             });
         }
-        return Err(RunError::Trap(error.to_string()));
+        return Err(RunError::Trap(format!("{error:#}")));
     }
     if let Some(metadata) = metadata {
         let [Val::I32(address), Val::I32(size)] = results.as_slice() else {
@@ -1616,6 +1651,12 @@ fn console_import_enabled(
                 && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
             "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
                 && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
+                && ty.results().len() == 0,
+            "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+                && matches!(
+                    ty.params().collect::<Vec<_>>().as_slice(),
+                    [ValType::I32, ValType::I32]
+                )
                 && ty.results().len() == 0,
             _ => false,
         })

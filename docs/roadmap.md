@@ -34,8 +34,9 @@ come before architecture work.
 
 1. FW-02 → FW-03 (LANG-11, LANG-10, LANG-12) → FW-05 (`loop if`, then `?`).
 2. FW-04b (OWN-08 engine fix, high risk) after the FW-04a audit.
-3. FW-06 host and tooling (TOOL-04, TOOL-06, TOOL-07; TOOL-07 needs owner
-   approval before touching `crates/memobits-cli/tests/`).
+3. FW-06 host and tooling (TOOL-04 `write_str` shipped in FW-06a; remaining:
+   TOOL-06, TOOL-07; TOOL-07 needs owner approval before touching
+   `crates/memobits-cli/tests/`).
 4. Decision gate DG-1: review the experimental findings, then open
    architecture phases only where the evidence justifies them.
 

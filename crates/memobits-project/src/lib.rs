@@ -69,6 +69,7 @@ pub enum HostValueType {
     I64,
     F32,
     F64,
+    String,
     Unit,
 }
 
@@ -232,11 +233,15 @@ impl Manifest {
                             import.params == [HostValueType::U32]
                                 && import.result == HostValueType::Unit
                         }
+                        "write_str" => {
+                            import.params == [HostValueType::String]
+                                && import.result == HostValueType::Unit
+                        }
                         _ => false,
                     };
                 if !supported {
                     return Err(invalid(format!(
-                        "unsupported host import '{}.{}'; supported CLI console signatures are write_i32(i32) -> unit, read_scalar() -> u32, and write_scalar(u32) -> unit",
+                        "unsupported host import '{}.{}'; supported CLI console signatures are write_i32(i32) -> unit, read_scalar() -> u32, write_scalar(u32) -> unit, and write_str(string) -> unit",
                         import.module, import.name
                     )));
                 }

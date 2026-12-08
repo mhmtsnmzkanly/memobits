@@ -314,6 +314,7 @@ pub fn lower_resolved(
                         HostValueType::I64 => "i64",
                         HostValueType::F32 => "f32",
                         HostValueType::F64 => "f64",
+                        HostValueType::String => "string",
                         HostValueType::Unit => return false,
                     }]
                     && ty.arguments.is_empty()
@@ -325,8 +326,16 @@ pub fn lower_resolved(
                             .iter()
                             .zip(&import.params)
                             .all(|(parameter, expected)| {
+                                let access_ok = match expected {
+                                    HostValueType::String => matches!(
+                                        parameter.access,
+                                        memobits_syntax::Access::Owned
+                                            | memobits_syntax::Access::Borrow
+                                    ),
+                                    _ => parameter.access == memobits_syntax::Access::Owned,
+                                };
                                 !parameter.mutable
-                                    && parameter.access == memobits_syntax::Access::Owned
+                                    && access_ok
                                     && type_matches(&parameter.ty, *expected)
                             })
                         && match (result, import.result) {

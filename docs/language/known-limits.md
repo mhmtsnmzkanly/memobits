@@ -39,7 +39,6 @@ on current main.
 | COL-08 / FW-04 | Same-List dynamic-index swap, equal-index no-op | Use statically disjoint places or an explicit ownership-safe alternative. |
 | LANG-09 / FW-05 | loop if condition | loop with an early break before the body. |
 | LANG-14 / FW-05 | Postfix expression ? | try ... else with explicit compatible return. The type operator T? already exists. |
-| TOOL-04 / FW-06 | write_str host output | Existing write_scalar and write_i32; integer output is labeled. |
 | TOOL-06 / FW-06 | Remaining formatter fixed-point fixes | Report fmt followed by fmt --check failures with minimal source. |
 | TOOL-07 / FW-06 | Recorded stdin sessions for interactive examples | Existing examples harness; implementation needs owner approval. |
 | LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
@@ -58,8 +57,8 @@ syntax as an executable example.
   not unrestricted export of every internal type. See [package dependencies](package-dependencies.md)
   and the [Component contract](component-model-contract.md) for admitted
   parameters, results, nesting limits and cleanup.
-- The CLI host profile supports write_i32, read_scalar and write_scalar.
-  The EOF sentinel is 0x110000; text input checks UTF-8. Other host capabilities
+- The CLI host profile supports write_i32, read_scalar, write_scalar and write_str.
+  The EOF sentinel is 0x110000; text input and write_str check UTF-8. Other host capabilities
   are not implied by Wasm support. See the [CLI reference](../../crates/memobits-cli/README.md).
 - The editor server has bounded navigation/completion and diagnostics; see
   [LSP](lsp.md). Check current formatter rules in [formatting](formatting.md).

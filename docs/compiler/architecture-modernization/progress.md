@@ -32,7 +32,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
 | FW-05 | Planned | FW-03 |
-| FW-06 | Planned (TOOL-07 needs owner approval) | FW-05 |
+| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) verified locally; TOOL-06/TOOL-07 pending (TOOL-07 needs owner approval) | FW-05 |
 | DG-1 | Gate | FW-00 to FW-06 |
 | 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
 | 01b | Planned | 01a |
@@ -657,6 +657,32 @@ or equivalence script.
   `docs/findings/experimental-findings-inventory.md` (all 86 findings reconciled
   across FW-01, FW-02a–d, FW-03..FW-06, FW-04a, and the F25/F26/F34 fixes).
 - Workspace tests: 1914 -> 1919 passed (+5 net), 0 failed.
+
+## FW-06a — CLI host `write_str` (TOOL-04) (2026-12-08)
+
+- Package / child: FW-06a (TOOL-04, first consumer-selected item of WP-08a / S5-2c)
+- Status: Verified locally, awaiting CI
+- Design and scope:
+  - Manifest import: `module = "memobits:console"`, `name = "write_str"`, `params = ["string"]`, `result = "unit"` (`HostValueType::String`) under `[host] profile = "cli"`.
+  - Source `extern fn` binding: accepts both `extern fn write_str(text: string);` (owned) and `extern fn write_str(text: borrow string);` (borrowed), rejecting `mut`, `share`, wrong parameter/result types, and missing manifest declarations.
+  - Core Wasm ABI: emits a raw Wasm import `memobits:console.write_str(ptr: i32, len: i32) -> ()` and exports linear `"memory"`, with a small guest wrapper that unpacks `(address, length)` from the String descriptor without guest allocation (works with `[build] alloc = false`, zero `memory.grow`) and releases owned heap storage after the host call when the allocator is present. Because callers invoke the wrapper index, both direct calls and function values (`fn(string)` / `fn(borrow string)`) work identically with zero leaks.
+  - Runtime binding on both Wasmi and Wasmtime (`HostCapability::ConsoleWriteStr`): checks `ptr.checked_add(len)` against exported linear memory, validates UTF-8 (`std::str::from_utf8`), writes directly to stdout and flushes, and traps cleanly on missing memory, pointer overflow, out-of-bounds range, or invalid UTF-8. Wasmtime now formats host trap errors with `{error:#}` so root-cause messages propagate cleanly.
+  - Component builds fail closed (`unsupported component host import`); Component WIT `write-str` stays deferred.
+- Changed files:
+  - `crates/memobits-project/src/lib.rs`, `crates/memobits-project/tests/discovery.rs`
+  - `crates/memobits-analysis/src/lower.rs`
+  - `crates/memobits-wasm/src/lib.rs`
+  - `crates/memobits-runtime/src/lib.rs`, `crates/memobits-runtime/src/wasmtime_engine.rs`
+  - `crates/memobits-cli/src/main.rs`, `crates/memobits-cli/tests/host_capability_cli.rs`
+  - Docs & guide comments: `docs/language/builtins-and-stdlib.md`, `docs/language/feature-inventory.md`, `docs/language/known-limits.md`, `docs/language/quick-reference.md`, `docs/language/decisions.md`, `docs/roadmap.md`, `docs/compiler/runtime-inventory.md`, `docs/compiler/architecture-modernization/progress.md`, `crates/memobits-cli/README.md`, `examples/guide/src/main.mb`.
+- Commands / actual results and counts:
+  - `cargo fmt --all -- --check`: passed (0 diffs).
+  - `cargo test --locked --workspace --no-fail-fast`: 1925 passed (+6 net), 0 failed, 0 ignored.
+  - `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`: 953 passed, 0 failed.
+  - `cargo run --locked -p memobits-cli -- test --project examples/guide/project.toml`: 217 passed, 0 failed.
+- Equivalence evidence:
+  - ASCII, multi-byte UTF-8 (Turkish/CJK/emoji), empty string, heap concat, interpolation, function values, borrowed reuse, zero-alloc `.view(...)`, and `[build] alloc = false` verified identically across source (`mb run`), Wasmi core Wasm (`mb run --project`), and Wasmtime core Wasm (`mb exec --project`); missing `--project` rejected on both engines; capped-memory (1-page heap cap) 2000-iteration heap loop proves zero leaks; raw Wasm unit tests verify OOB, overflow, invalid UTF-8, missing memory, and missing capability traps on both Wasmi and Wasmtime.
+- Next package / blocker: Remaining FW-06 items (TOOL-06, TOOL-07 with owner approval).
 
 ## Entry template for each package
 

@@ -67,6 +67,10 @@ pub enum HostCapability {
     /// `memobits:console.write_scalar(u32) -> unit` writes one Unicode scalar
     /// to standard output without adding a line ending.
     ConsoleWriteScalar,
+    /// `memobits:console.write_str(ptr: i32, len: i32) -> unit` writes a UTF-8
+    /// byte slice from exported linear memory to standard output without adding
+    /// a line ending.
+    ConsoleWriteStr,
 }
 
 /// Sentinel outside Unicode's scalar-value range, used to report EOF.
@@ -124,6 +128,18 @@ fn write_console_scalar(value: u32) -> std::io::Result<()> {
     let encoded = scalar.encode_utf8(&mut bytes);
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(encoded.as_bytes())?;
+    stdout.flush()
+}
+
+fn write_console_str(bytes: &[u8]) -> std::io::Result<()> {
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid UTF-8 string passed to memobits:console.write_str",
+        )
+    })?;
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
     stdout.flush()
 }
 
@@ -291,6 +307,8 @@ pub fn run_with_capabilities(
                     && ty.params().is_empty() && ty.results() == [ValType::I32],
                 "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
                     && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -380,6 +398,34 @@ pub fn run_with_capabilities(
                 write_console_scalar(value as u32)
                     .map_err(|error| WasmiError::new(error.to_string()))
             })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleWriteStr) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "write_str",
+                |caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            WasmiError::new(
+                                "memobits:console.write_str requires an exported linear memory",
+                            )
+                        })?;
+                    let start = ptr as u32;
+                    let count = len as u32;
+                    let end = start.checked_add(count).ok_or_else(|| {
+                        WasmiError::new("memobits:console.write_str pointer overflow")
+                    })?;
+                    let data = memory.data(&caller);
+                    let slice = data.get(start as usize..end as usize).ok_or_else(|| {
+                        WasmiError::new("memobits:console.write_str range out of bounds")
+                    })?;
+                    write_console_str(slice).map_err(|error| WasmiError::new(error.to_string()))
+                },
+            )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     instantiate_package_dependencies(&engine, &mut store, &mut linker, &bundled, capabilities)?;
@@ -1842,6 +1888,8 @@ fn console_import_enabled(import: &wasmi::ImportType<'_>, capabilities: &[HostCa
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
             "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
                 && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+            "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+                && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
             _ => false,
         })
 }
@@ -2467,5 +2515,141 @@ mod tests {
             run_with_fuel(&stale, "entry", 1000),
             Err(RunError::Trap(_))
         ));
+    }
+
+    fn write_str_module(
+        export_memory: bool,
+        data_bytes: Option<(u32, &[u8])>,
+        ptr: i32,
+        len: i32,
+    ) -> Vec<u8> {
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([ValType::I32, ValType::I32], []);
+        types.ty().function([], []);
+        let mut imports = ImportSection::new();
+        imports.import("memobits:console", "write_str", EntityType::Function(0));
+        let mut functions = FunctionSection::new();
+        functions.function(1);
+        let mut memories = wasm_encoder::MemorySection::new();
+        memories.memory(wasm_encoder::MemoryType {
+            minimum: 1,
+            maximum: Some(1),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        let mut exports = ExportSection::new();
+        exports.export("entry", ExportKind::Func, 1);
+        if export_memory {
+            exports.export(super::entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
+        }
+        let mut code = CodeSection::new();
+        let mut body = Function::new([]);
+        body.instruction(&Instruction::I32Const(ptr));
+        body.instruction(&Instruction::I32Const(len));
+        body.instruction(&Instruction::Call(0));
+        body.instruction(&Instruction::End);
+        code.function(&body);
+        module
+            .section(&types)
+            .section(&imports)
+            .section(&functions)
+            .section(&memories)
+            .section(&exports)
+            .section(&code);
+        if let Some((offset, bytes)) = data_bytes {
+            let mut data = wasm_encoder::DataSection::new();
+            data.active(
+                0,
+                &wasm_encoder::ConstExpr::i32_const(offset as i32),
+                bytes.to_vec(),
+            );
+            module.section(&data);
+        }
+        module.finish()
+    }
+
+    #[test]
+    fn write_str_traps_on_oob_overflow_invalid_utf8_and_missing_memory() {
+        let capabilities = [super::HostCapability::ConsoleWriteStr];
+        let options = RunOptions::default();
+
+        // Out-of-bounds range (memory is 1 page = 65536 bytes).
+        let oob = write_str_module(true, None, 65530, 16);
+        assert!(matches!(
+            super::run_with_capabilities(&oob, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("out of bounds")
+        ));
+        #[cfg(feature = "wasmtime")]
+        assert!(matches!(
+            super::exec_with_capabilities(&oob, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("out of bounds")
+        ));
+
+        // Pointer + length overflow.
+        let overflow = write_str_module(true, None, -1, 1);
+        assert!(matches!(
+            super::run_with_capabilities(&overflow, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("overflow")
+        ));
+        #[cfg(feature = "wasmtime")]
+        assert!(matches!(
+            super::exec_with_capabilities(&overflow, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("overflow")
+        ));
+
+        // Invalid UTF-8 bytes in linear memory.
+        let invalid_utf8 = write_str_module(true, Some((16, &[0xff, 0xfe])), 16, 2);
+        assert!(matches!(
+            super::run_with_capabilities(&invalid_utf8, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("invalid UTF-8")
+        ));
+        #[cfg(feature = "wasmtime")]
+        assert!(matches!(
+            super::exec_with_capabilities(&invalid_utf8, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("invalid UTF-8")
+        ));
+
+        // Missing exported linear memory.
+        let no_memory = write_str_module(false, None, 0, 0);
+        assert!(matches!(
+            super::run_with_capabilities(&no_memory, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("exported linear memory")
+        ));
+        #[cfg(feature = "wasmtime")]
+        assert!(matches!(
+            super::exec_with_capabilities(&no_memory, "entry", &options, &capabilities),
+            Err(RunError::Trap(ref msg)) if msg.contains("exported linear memory")
+        ));
+
+        // Empty slice at offset 0 succeeds without writing anything.
+        let empty = write_str_module(true, None, 0, 0);
+        assert_eq!(
+            super::run_with_capabilities(&empty, "entry", &options, &capabilities),
+            Ok(RunValue::Unit)
+        );
+        #[cfg(feature = "wasmtime")]
+        assert_eq!(
+            super::exec_with_capabilities(&empty, "entry", &options, &capabilities),
+            Ok(RunValue::Unit)
+        );
+
+        // Capability not granted -> UnsupportedImport before execution.
+        assert_eq!(
+            super::run_with_capabilities(&empty, "entry", &options, &[]),
+            Err(RunError::UnsupportedImport {
+                module: "memobits:console".into(),
+                name: "write_str".into(),
+            })
+        );
+        #[cfg(feature = "wasmtime")]
+        assert_eq!(
+            super::exec_with_capabilities(&empty, "entry", &options, &[]),
+            Err(RunError::UnsupportedImport {
+                module: "memobits:console".into(),
+                name: "write_str".into(),
+            })
+        );
     }
 }

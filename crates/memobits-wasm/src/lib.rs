@@ -566,6 +566,16 @@ fn compile_target(
                             && function.signature.result.as_ref()
                                 == &Type::Primitive(Primitive::Unit)
                     }
+                    "write_str" => {
+                        parameters.len() == 1
+                            && parameters[0].ty == Type::String
+                            && matches!(
+                                parameters[0].access,
+                                memobits_ir::Access::Owned | memobits_ir::Access::Borrow
+                            )
+                            && function.signature.result.as_ref()
+                                == &Type::Primitive(Primitive::Unit)
+                    }
                     _ => false,
                 };
             let matches_binary_package = module.starts_with("memobits:package:")
@@ -3268,7 +3278,7 @@ fn encode_frames_traced(
         .count() as u32;
     let mut next_import = 0u32;
     let mut next_definition = import_count;
-    let indices = reachable
+    let mut indices = reachable
         .iter()
         .map(|id| {
             let function = &program.functions[*id as usize];
@@ -3370,12 +3380,6 @@ fn encode_frames_traced(
             vec![wasm_type(&signature.result)]
         };
         types.ty().function(params, results);
-    }
-    let mut import_section = ImportSection::new();
-    for (function, type_index) in selected.iter().zip(&function_types) {
-        if let Some((module, name)) = host_import(function) {
-            import_section.import(module, name, EntityType::Function(*type_index));
-        }
     }
     let mut functions = FunctionSection::new();
     for (function, type_index) in selected.iter().zip(&function_types) {
@@ -3479,10 +3483,14 @@ fn encode_frames_traced(
             }
         }
     }
+    let console_write_str = selected
+        .iter()
+        .any(|function| host_import(function) == Some(("memobits:console", "write_str")));
     if entry.is_some()
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
+        || console_write_str
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
@@ -3711,6 +3719,41 @@ fn encode_frames_traced(
         types.ty().function([], []);
     }
     let _recursive_table = recursive::install(recursive_ids.clone(), recursive_base);
+    // `memobits:console.write_str` imports `(ptr: i32, len: i32) -> ()` so the
+    // host ABI does not expose Memobits's internal String descriptor layout.
+    // Guest callers (direct and indirect) invoke a tiny wrapper that unpacks
+    // `(address, length)` from the descriptor and releases owned heap storage
+    // after the host call when the allocator is present.
+    let write_str_import_type = console_write_str.then(|| {
+        let index = types.len();
+        types.ty().function([ValType::I32, ValType::I32], []);
+        index
+    });
+    let mut import_section = ImportSection::new();
+    let mut write_str_wrappers: Vec<(u32, bool)> = Vec::new();
+    for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
+        if let Some((module, name)) = host_import(function) {
+            if module == "memobits:console" && name == "write_str" {
+                let raw_import = indices[id];
+                import_section.import(
+                    module,
+                    name,
+                    EntityType::Function(write_str_import_type.unwrap()),
+                );
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                let owned_param = function
+                    .signature
+                    .parameters
+                    .first()
+                    .is_some_and(|parameter| parameter.access == memobits_ir::Access::Owned);
+                write_str_wrappers.push((raw_import, owned_param));
+            } else {
+                import_section.import(module, name, EntityType::Function(*type_index));
+            }
+        }
+    }
     let mut code = CodeSection::new();
     let mut traps = Traps {
         global: if has_frames { TRAP_GLOBAL } else { 0 },
@@ -3858,6 +3901,23 @@ fn encode_frames_traced(
             heap_copy_index,
         )?);
     }
+    for (raw_import, owned_param) in write_str_wrappers {
+        let mut wrapper = WasmFunction::new([]);
+        wrapper.instruction(&WasmInstruction::LocalGet(0));
+        string_descriptor::load_address(&mut wrapper);
+        wrapper.instruction(&WasmInstruction::LocalGet(0));
+        string_descriptor::load_length(&mut wrapper);
+        wrapper.instruction(&WasmInstruction::Call(raw_import));
+        if owned_param {
+            if let Some(heap_copy) = heap_copy_index {
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                string_descriptor::load_allocation(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::Call(heap_copy + 1));
+            }
+        }
+        wrapper.instruction(&WasmInstruction::End);
+        code.function(&wrapper);
+    }
     // Check sites may exist without any frame (pure arithmetic), so the trap
     // record needs a global of its own then.
     let has_traps = heap_copy_index.is_some() || !traps.spans.is_empty();
@@ -3866,8 +3926,11 @@ fn encode_frames_traced(
     }
     let mut memories = MemorySection::new();
     let mut globals = GlobalSection::new();
-    let has_memory =
-        has_frames || entry.is_some() || !library_adapters.is_empty() || strings.start.is_some();
+    let has_memory = has_frames
+        || entry.is_some()
+        || !library_adapters.is_empty()
+        || strings.start.is_some()
+        || console_write_str;
     if has_memory {
         let pages = static_layout.pages();
         memories.memory(MemoryType {

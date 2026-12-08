@@ -3,7 +3,9 @@
 // For a source declaration that calls a typed host import, see
 // ../topics/host-capability/README.md. It requires the CLI profile in project.toml;
 // other supported source imports include Unicode scalar read_scalar() and
-// write_scalar(u32); see ../apps/text-io/README.md.
+// write_scalar(u32) (see ../apps/text-io/README.md) and UTF-8 write_str(string)
+// (binds as `extern fn write_str(text: string);` or `borrow string`; no guest
+// allocation, works with `[build] alloc = false`).
 // For a locally built binary package with a primitive function export, see
 // ../apps/binary-package/README.md. Its build step bundles the package Wasm.
 //
@@ -63,9 +65,9 @@ use text::byte_length;
 //   also support primitive options/outcomes with owned scalar parameters;
 //   outcome errors use exact root Error. Call parameterized exports from a
 //   host. Source host linking supports the CLI profile's typed
-//   memobits:console.write_i32(i32) -> unit and Unicode scalar read_scalar() /
-//   write_scalar(u32) imports; see examples/topics/host-capability and
-//   examples/apps/text-io. Type exports are unsupported.
+//   memobits:console.write_i32(i32) -> unit, Unicode scalar read_scalar() /
+//   write_scalar(u32), and UTF-8 write_str(string) -> unit imports; see
+//   examples/topics/host-capability and examples/apps/text-io. Type exports are unsupported.
 // - docs/ideas/proposed-language-guide.mb (a historical proposal) explores
 //   target syntax. Default arguments and aggregate `.copy()` remain gated.
 
