@@ -1,0 +1,346 @@
+# Built-in API and standard operations
+
+Current executable reference for the December 2026 Phase F baseline. Everything
+below reflects what the compiler, type checker, ownership analyzer, and Wasm
+backend ship today. See the [quick reference](quick-reference.md),
+[known limits](known-limits.md), [feature inventory](feature-inventory.md), and
+[runnable guide](../../examples/guide/README.md) for syntax context, open items,
+and executable tests.
+
+Conventions used in the tables below:
+
+- **Mode** gives the receiver or argument access mode: `borrow self`, `share self`,
+  or owned `self` (moves the receiver). Non-receiver parameters are owned unless
+  marked `borrow` or `share`.
+- **Layer** indicates whether the operation works with `[build] alloc = false`
+  (`core`) or requires the heap allocator (`alloc`; rejected with `TE033` or
+  `ME012` when `alloc = false`).
+
+## Built-in free functions and ownership conversions
+
+### Free operations
+
+User bindings, functions, or imports with the same name take precedence over the
+built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`; and `Box`
+when not imported from `alloc::Box`).
+
+| Signature | Layer | Behavior and rules |
+| --- | --- | --- |
+| `assert(condition: bool) -> Unit` | `core` | Traps (`RE007`: `assertion failed`) with source location when `false`. Works in both ordinary functions and `test fn`. |
+| `drop(value)` | `core` | Consumes a whole named owned `string`, `List<T>`, or `Box<T>` local or owned parameter, releasing it immediately. Active loans fail with `BE005`; `var` slots may be reinitialized afterwards. |
+| `replace(place, value: T) -> T` | `core` | Evaluates `value` first (may read or move the old value, and may be an `if`/`match` of owners), addresses/bounds-checks `place` (a writable local, `share` parameter, field, array element, or `List` element at any depth, including inside `Box`), swaps bitwise, and returns the old `T` unreleased. |
+| `swap(a, b) -> Unit` | `core` | Exchanges two provably disjoint writable places of the same type `T` bitwise without copying heap data. Overlapping places or two dynamic indices into one collection fail with `BE005`. |
+| `Box(value: T) -> Box<T>` | `alloc` | Requires `use alloc::Box;` (`NE003` without import, `ME012` when `alloc = false`). Moves `value` into a single-owner heap box. Cannot hold references (`borrow`/`share`), `Unit`, or un-admitted `(borrow T)?`. |
+| `unbox(b: Box<T>) -> T` | `alloc` | Consumes an owned `Box<T>` and moves `T` out, releasing the box header. |
+
+### Suffix ownership and copy conversions
+
+| Expression | Result | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner/reference, or from an admitted direct `string`/`List<T>` call result or interpolating literal passed directly to a `borrow` parameter. Deref-coerces `Box<T>` when `borrow T` is expected. |
+| `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a named `var` owner, a `share` parameter, or a field/element projection of one. Deref-coerces `Box<T>` when `share T` is expected. |
+| `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Rejected for aggregates (`TE017`). |
+
+## Text: `string`, `char`, and UTF-8 byte conversions
+
+`string` is an owned contiguous UTF-8 sequence (lowercase `string` only; `String`
+fails with `TE001`). Double-quoted string literals support `\n`, `\r`, `\t`, `\\`,
+`\"` and interpolation; backtick literals `` `...` `` preserve newlines and
+escapes literally without interpolation (escape a backtick as `` `` ``).
+
+### `string` methods
+
+`string` has no `is_empty()`, `contains()`, or `chars()` method — use
+`s.len() == 0`, `s.find(needle).is_some()`, and `loop ch in s`.
+
+| Method | Mode | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `len() -> u32` | `borrow self` | `core` | Returns UTF-8 byte length (not scalar count). Works on named places, references, `Box<string>` places, and immediate call/`concat` results. |
+| `is_char_boundary(offset: u32) -> bool` | `borrow self` | `core` | Returns `true` if `offset` starts a UTF-8 scalar or equals `len()`; `false` for continuation bytes and `offset > len()`. |
+| `byte_at(offset: u32) -> u8?` | `borrow self` | `core` | Reads the raw byte at byte `offset`, or `None` if `offset >= len()`. |
+| `scalar_at(offset: u32) -> u32?` | `borrow self` | `core` | Decodes the Unicode scalar at byte `offset` as a `u32` code point, or `None` if out of range or on a continuation byte. |
+| `next_scalar(offset: u32) -> (u32, u32)?` | `borrow self` | `core` | Returns `Some((scalar_u32, next_byte_offset))` for a valid scalar start, or `None` if at/past end or on a continuation byte. |
+| `starts_with(needle: borrow string) -> bool` | `borrow self` | `core` | Exact UTF-8 prefix check. Empty needle returns `true`. |
+| `ends_with(needle: borrow string) -> bool` | `borrow self` | `core` | Exact UTF-8 suffix check. Empty needle returns `true`. |
+| `find(needle: borrow string) -> u32?` | `borrow self` | `core` | Byte offset of the first UTF-8 match, or `None`. Empty needle returns `Some(0)`. |
+| `split_next(delimiter: borrow string, start: u32) -> (u32, u32, bool)?` | `borrow self` | `core` | Steps from byte offset `start`: returns `Some((field_end, next_start, has_next))`, preserving empty fields. Returns `None` if `start` is not a valid scalar boundary (`start > len()` or continuation byte). Empty delimiter returns `(len(), len(), false)`. |
+| `view(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends half-open UTF-8 byte range `[start, end)`. Receiver must be a stable named local or reference (not a temporary). Returns `None` on invalid bounds or non-boundary offsets. Functions may return `(borrow string)? from param`. |
+| `slice(start: u32, end: u32) -> string?` | `borrow self` | `alloc` | Allocates an owned copy of valid half-open UTF-8 byte range `[start, end)`, or returns `None` on invalid bounds or non-boundary offsets. |
+| `concat(suffix: borrow string) -> string` | `borrow self` | `alloc` | Allocates a new owned `string` joining `self` and `suffix`. Result must go to a whole local, struct field initializer/assignment, standalone statement, immediate read-only method, or owned/explicit-borrow direct call argument. Does not forward through `Box`. |
+| `push_str(suffix: borrow string) -> Unit` | `share self` | `alloc` | Appends `suffix` in place with geometric growth. Receiver must be a `var` whole `string` local or direct `share string` parameter (does not forward through `Box`). |
+
+### Scalar iteration and string interpolation
+
+- `loop ch in s` (`core`): iterates Unicode scalars as immutable `ch: char` over
+  a named `string` local or `borrow string` parameter, holding a read-only
+  borrow for the loop body.
+- String interpolation `"x = {x}"` (`alloc` unless placeholders are all `const`,
+  which folds statically; `{{` and `}}` escape braces): accepts a plain
+  in-scope identifier of any integer width, `f32`, `f64`, `bool`, `char`, or
+  `string` without moving it (`TE017` for other types). Optional format
+  specifiers:
+  - Width/alignment (1–1024 UTF-8 bytes): `{x:WIDTH}`, `{x:<WIDTH}`,
+    `{x:>WIDTH}`, `{x:^WIDTH}`, `{x:0WIDTH}`.
+  - Integer bases: `{n:b}` (binary), `{n:o}` (octal), `{n:x}` / `{n:X}` (hex),
+    with optional `#` prefix (`{n:#x}`, `{n:#08X}`).
+  - Float precision (0–1024 digits): `{f:.2}`.
+
+### UTF-8 operations on `array<u8, N>`
+
+Both methods operate on the prefix `0..length` of a fixed byte array `array<u8, N>`
+and return the compiler-known `Utf8Error` struct (derived from `Error`, with
+public fields `code: u32` and `offset: i32?`). Negative `length` or `length > N`
+produces an `Err(Utf8Error)`.
+
+| Method | Mode | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
+| `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `alloc` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. |
+
+## Collections: `List<T>` and `array<T, N>`
+
+### `List<T>` (`use alloc::List;`)
+
+`List<T>` lives in the virtual `alloc` module (`use alloc::List;`, or
+`use alloc;` with `alloc::List<T>`). Absent imports fail with `NE003`;
+`[build] alloc = false` fails with `ME012`. An empty literal `[]` allocates no
+heap block until elements are added. `List<T>` has no `is_empty()` method — use
+`xs.len() == 0`.
+
+| Operation / Method | Mode | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `[]` / `[a, b, c]` | — | `alloc` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
+| `len() -> u32` | `borrow self` | `alloc` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct call results. |
+| `get(index: u32) -> T?` | `borrow self` | `alloc` | **Primitive elements only** (`TE022` for non-copyable elements; use `xs[i]` in place or `pop()`/`remove()`). Returns `None` when `index >= len()`. |
+| `contains(value: T) -> bool` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
+| `index_of(value: T) -> u32?` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
+| `push(value: T) -> Unit` | `share self` | `alloc` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`). |
+| `pop() -> T?` | `share self` | `alloc` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
+| `insert(index: u32, value: T) -> Unit` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
+| `remove(index: u32) -> T` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
+| `clear() -> Unit` | `share self` | `alloc` | Releases all elements and sets length to `0`, retaining capacity. |
+| `xs[i]` / `xs[i] = v` | — | `alloc` | Bounds-checked `u32` indexing (`RE007` if `i >= len()`). Primitives copy on read; non-copyable elements are places (`borrow`/`share`/projections/`match`/`replace`/`swap`; moving out directly is `TE022`; overwriting releases the previous owner). |
+| `loop x in xs` | `borrow` | `alloc` | Binds immutable copies for primitive elements and immutable `borrow T` loans for non-copyable elements. Active loan blocks mutation/moves of `xs` (`BE005`). |
+
+### `array<T, N>` (`core`)
+
+Fixed-length homogeneous array (`N` is a `u32` literal or `u32` `const`; `Bytes`
+and `Array<T, N>` are removed). Repeat syntax `[val; N]` evaluates `val` `N`
+times in order and is rejected with `TE017` for non-copyable owners.
+`array<T, N>` has no `.len()` or `.is_empty()` method — the length `N` is part
+of the type.
+
+| Operation / Method | Mode | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `[a, b, c]` / `[]` / `[val; N]` | — | `core` | Array construction. Module-level `const` arrays allow copy scalars and nested const arrays (max `4096` total scalar elements, `8` dimensions, `64` const-expr depth, enforced with `LE006`). |
+| `contains(value: T) -> bool` | `borrow self` | `core` | Numeric and `bool` element types only (`TE017` otherwise). |
+| `index_of(value: T) -> u32?` | `borrow self` | `core` | Numeric and `bool` element types only (`TE017` otherwise). Returns first zero-based index or `None`. |
+| `arr[i]` / `arr[i] = v` | — | `core` | Constant out-of-bounds fails at compile time (`TE008`); dynamic out-of-bounds traps (`RE007`). Non-copyable elements are places with the same rules as `List<T>`. |
+| `loop x in arr` | `borrow` | `core` | Binds immutable copies for copyable elements and read-only `borrow T` loans for non-copyable elements (`array<string, N>`). |
+
+## `Box<T>` (`use alloc::Box;`)
+
+`Box<T>` is a single-owner heap pointer (1 pointer word) in the `alloc` layer:
+
+- **Construction and extraction**: `Box(value)` moves `value` to the heap;
+  `unbox(b)` consumes the box and moves `value` out. Recursive nominal types are
+  valid only when recursion passes through `Box` (directly, in `T?`, or in
+  `List`).
+- **Transparent forwarding**: when a `Box<T>` is in a named local, field, or
+  element, field access/assignment (`b.x`, `b.x = v`), indexing (`b[i]`),
+  `replace`/`swap`, `match b { ... }` (both in-place and consuming nested
+  unboxing), user methods, and built-in `string`/`List` methods (`len`, `get`,
+  `contains`, `index_of`, `push`, `pop`, `clear`, `insert`, `remove`, `byte_at`,
+  `scalar_at`, etc.) act through the box automatically. `push_str` and `concat`
+  do not currently forward through a `Box`.
+- **Deref coercion**: `b.borrow()` / `b.share()` passed where `borrow T` /
+  `share T` is expected lends the boxed `T`.
+- **Iterative release**: dropping a recursive `Box` structure runs iteratively in
+  O(1) call stack.
+
+## Outcomes (`T?`, `T ! E`, `T ?! E`) and `try`
+
+- **Type forms**: `T?` (optional), `T ! E` (result), and `T ?! E` (identical to
+  `T? ! E`). `Option<T>`, `Result<T, E>`, and `Attempt<T, E>` fail with `TE001`.
+- **Error bound**: `E` must be `Error` (has `pub code: u32`) or a nominal derived
+  error (`type MyErr: Error { ... }`). `Utf8Error` (`pub code: u32, pub offset: i32?`)
+  is a compiler-known `Error` subtype. Ancestor `borrow`/`share` coercion works
+  for direct internal calls.
+- **Prelude constructors**: `Some(v)`, `None`, `Ok(v)`, `Err(e)`.
+
+| Operation | Mode | Layer | Behavior and rules |
+| --- | --- | --- | --- |
+| `opt.is_some() -> bool` | `borrow self` | `core` | `true` for `Some(_)`. Receiver must be `T?` (`TE007` on `T ! E`). Never moves receiver. |
+| `opt.is_none() -> bool` | `borrow self` | `core` | `true` for `None`. Receiver must be `T?`. Never moves receiver. |
+| `res.is_ok() -> bool` | `borrow self` | `core` | `true` for `Ok(_)`. Receiver must be `T ! E` or `T ?! E` (`TE007` on `T?`). Never moves receiver. |
+| `res.is_err() -> bool` | `borrow self` | `core` | `true` for `Err(_)`. Receiver must be `T ! E` or `T ?! E`. Never moves receiver. |
+| `try expr else name { handler }` | — | `core` | Unwraps `T ! E` (`name` binds owned `E` in `handler`) or `T?` (omit `name`; `TE030` if given). On `T ?! E`, unwraps only `!` and yields `T?`. `handler` must yield the success type or diverge (`return`/`break`/`continue`). Never catches traps. |
+| `try expr else { handler }` | — | `core` | Same as above without binding the error payload. |
+| `target = try expr;` | — | `core` | Installs success value into `target`; leaves `target` unchanged on `Err`/`None` (if RHS does not move it). |
+| `try expr;` | — | `core` | Statement form: discards `Err`/`None` (and any unused success value). |
+
+Note: a user-written inherent method named `is_some`/`is_none`/`is_ok`/`is_err`
+takes precedence over the built-in predicate; predicates do not auto-deref
+through `Box`.
+
+## Numeric types, casts, and integer methods
+
+### Primitive types and literals
+
+- **Signed integers**: `i8`, `i16`, `i32`, `i64`.
+- **Unsigned integers**: `u8`, `u16`, `u32`, `u64`.
+- **IEEE 754 floats**: `f32`, `f64`.
+- **Other primitives**: `bool`, `char` (one Unicode scalar), `Unit`.
+- **Literals**: unconstrained integer literals default to `i32` (`u32` in untyped
+  bitwise/shift expressions); unconstrained floats default to `f64`. Supports
+  `0x`/`0X`, `0b`, `0o`, `_` digit separators, and explicit suffixes
+  (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, e.g. `1u64`, `0xFF_u8`, `1.5f32`, `0u32..6`).
+
+### Explicit `as` casts and operator semantics
+
+- **Numeric casts**: `value as Target` is supported for all 100 pairs among
+  `i8..i64`, `u8..u64`, `f32`, and `f64` (Rust semantics: integer narrowing keeps
+  low bits, widening sign- or zero-extends, float-to-int truncates toward zero
+  with `NaN -> 0` and saturation, int-to-float and float narrowing round).
+- **Scalar code point**: `c as u32` extracts a `char`'s Unicode scalar value
+  (other `char` casts fail with `TE007`).
+- **Byte widening helper**: `byte.to_u32() -> u32` on `u8` is equivalent to
+  `byte as u32`.
+- **Checked integer operators**: `+`, `-`, `*`, `/`, `%`, unary `-`, and
+  `+=`, `-=`, `*=`, `/=`, `%=` fail statically (`LE001`/`LE002`) when proven
+  invalid and trap (`RE007`) dynamically on overflow, zero divisor, or `MIN / -1`
+  (`MIN % -1` evaluates to `0`). Float operators follow IEEE 754 without traps.
+- **Bitwise and shift operators**: `&`, `^`, `|`, `<<`, `>>`, compound
+  `&=`, `^=`, `|=`, `<<=`, `>>=`, and primitive-only unary complement `~x` work
+  on every integer width (`i8..i64`, `u8..u64`). Shift counts are always `u32`;
+  a count `>= bit_width` is `LE003` statically and traps (`RE007` `ShiftCount`)
+  dynamically. `>>` sign-extends for signed integers and zero-fills for unsigned.
+
+### Integer methods (`i8..i64`, `u8..u64`)
+
+All methods below take `self` by value (`core` layer).
+
+| Method | Signature | Semantics and error/trap behavior |
+| --- | --- | --- |
+| `bit_and`, `bit_or`, `bit_xor` | `(self, rhs: T) -> T` | Same semantics as `&`, `\|`, `^`. |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul` | `(self, rhs: T) -> T` | Modulo `2^width` arithmetic; never traps. |
+| `wrapping_neg` | `(self) -> T` | `0.wrapping_sub(self)`; never traps (`MIN.wrapping_neg() == MIN`). |
+| `wrapping_shl`, `wrapping_shr` | `(self, count: u32) -> T` | Masks `count` modulo bit width (`count & (width - 1)`); never traps. |
+| `saturating_add`, `saturating_sub`, `saturating_mul` | `(self, rhs: T) -> T` | Clamps to `T::MIN..=T::MAX`; never traps. |
+| `checked_add`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem` | `(self, rhs: T) -> T?` | Returns `None` on overflow, zero divisor, or `MIN / -1` (`MIN.checked_rem(-1)` returns `Some(0)`). |
+| `checked_neg` | `(self) -> T?` | Returns `None` on `MIN` for signed types. |
+| `checked_shl`, `checked_shr` | `(self, count: u32) -> T?` | Returns `None` when `count >= bit_width`. |
+| `overflowing_add`, `overflowing_sub`, `overflowing_mul` | `(self, rhs: T) -> (T, bool)` | Returns `(wrapped_result, overflowed)`. |
+| `overflowing_neg` | `(self) -> (T, bool)` | Returns `(wrapped_negation, overflowed)`. |
+| `count_ones`, `count_zeros`, `leading_zeros`, `trailing_zeros`, `leading_ones`, `trailing_ones` | `(self) -> u32` | Bit-counting operations at `T`'s width. |
+| `rotate_left`, `rotate_right` | `(self, count: u32) -> T` | Bitwise rotation at `T`'s width. |
+| `pow` | `(self, exp: u32) -> T` | Checked exponentiation (`0.pow(0) == 1`); `LE001` on static overflow, `RE007` on dynamic overflow. |
+| `abs` | `(self) -> T` | **Signed integers (`i8..i64`) only** (`TE007` on unsigned/floats); traps on `MIN.abs()`. |
+
+## `core::ops` operator interfaces
+
+Import from `core::ops` (for example `use core::ops::Add;`) and implement via
+`extend MyType of Interface { ... }` to overload operators on nominal types.
+Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
+`~` are not overloadable.
+
+| Operator(s) | Interface | Associated types | Required method signature(s) |
+| --- | --- | --- | --- |
+| `+` | `Add` | `type Rhs; type Output;` | `fn add(self, rhs: Rhs) -> Output;` |
+| `-` | `Sub` | `type Rhs; type Output;` | `fn sub(self, rhs: Rhs) -> Output;` |
+| `*` | `Mul` | `type Rhs; type Output;` | `fn mul(self, rhs: Rhs) -> Output;` |
+| `/` | `Div` | `type Rhs; type Output;` | `fn div(self, rhs: Rhs) -> Output;` |
+| `%` | `Rem` | `type Rhs; type Output;` | `fn rem(self, rhs: Rhs) -> Output;` |
+| `&` | `BitAnd` | `type Rhs; type Output;` | `fn bitand(self, rhs: Rhs) -> Output;` |
+| `\|` | `BitOr` | `type Rhs; type Output;` | `fn bitor(self, rhs: Rhs) -> Output;` |
+| `^` | `BitXor` | `type Rhs; type Output;` | `fn bitxor(self, rhs: Rhs) -> Output;` |
+| `<<` | `Shl` | `type Rhs; type Output;` | `fn shl(self, rhs: Rhs) -> Output;` |
+| `>>` | `Shr` | `type Rhs; type Output;` | `fn shr(self, rhs: Rhs) -> Output;` |
+| `-x` | `Neg` | `type Output;` | `fn neg(self) -> Output;` |
+| `==`, `!=` | `PartialEq` | `type Rhs;` | `fn eq(borrow self, rhs: Rhs) -> bool;` |
+| `<`, `<=`, `>`, `>=` | `PartialOrd` | `type Rhs;` | `fn lt(borrow self, rhs: Rhs) -> bool; fn le(borrow self, rhs: Rhs) -> bool; fn gt(borrow self, rhs: Rhs) -> bool; fn ge(borrow self, rhs: Rhs) -> bool;` |
+| `+=` | `AddAssign` | `type Rhs;` | `fn add_assign(share self, rhs: Rhs);` |
+| `-=` | `SubAssign` | `type Rhs;` | `fn sub_assign(share self, rhs: Rhs);` |
+| `*=` | `MulAssign` | `type Rhs;` | `fn mul_assign(share self, rhs: Rhs);` |
+| `/=` | `DivAssign` | `type Rhs;` | `fn div_assign(share self, rhs: Rhs);` |
+| `%=` | `RemAssign` | `type Rhs;` | `fn rem_assign(share self, rhs: Rhs);` |
+| `&=` | `BitAndAssign` | `type Rhs;` | `fn bitand_assign(share self, rhs: Rhs);` |
+| `\|=` | `BitOrAssign` | `type Rhs;` | `fn bitor_assign(share self, rhs: Rhs);` |
+| `^=` | `BitXorAssign` | `type Rhs;` | `fn bitxor_assign(share self, rhs: Rhs);` |
+| `<<=` | `ShlAssign` | `type Rhs;` | `fn shl_assign(share self, rhs: Rhs);` |
+| `>>=` | `ShrAssign` | `type Rhs;` | `fn shr_assign(share self, rhs: Rhs);` |
+
+## Manifest (`project.toml`) and CLI host I/O
+
+### Manifest tables
+
+- `[package]`: `name`, optional `version`, optional `entry` (for example
+  `"main::main"`), optional `src` (defaults to `"./src"`). Either `entry` or at
+  least one `[export]` entry is required.
+- `[build]`:
+  - `stack_size`: bytes, default `1048576` (1 MiB), valid range `4096..=268435456`,
+    must be a multiple of `16` (`PE007` otherwise).
+  - `alloc`: boolean, default `true`. Setting `alloc = false` produces a
+    core-only module with no allocator and no `memory.grow` (`ME012` on `alloc`
+    imports, `TE033` on heap-allocating operations).
+- `[host]`: `profile = "cli"` and `[[host.imports]]` entries (`module`, `name`,
+  `params`, `result`).
+
+### Supported CLI console capabilities (`memobits:console`)
+
+Declare the capability in `project.toml` and bind it in Memobits source with
+`extern fn`:
+
+| Import name | `project.toml` `params` / `result` | `extern fn` declaration | Behavior |
+| --- | --- | --- | --- |
+| `write_i32` | `params = ["i32"]`, `result = "unit"` | `extern fn write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
+| `read_scalar` | `params = []`, `result = "u32"` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
+| `write_scalar` | `params = ["u32"]`, `result = "unit"` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
+
+Example `project.toml` snippet:
+
+```toml
+[package]
+name = "console-app"
+entry = "main::main"
+
+[build]
+alloc = true
+stack_size = 1048576
+
+[host]
+profile = "cli"
+
+[[host.imports]]
+module = "memobits:console"
+name = "read_scalar"
+params = []
+result = "u32"
+
+[[host.imports]]
+module = "memobits:console"
+name = "write_scalar"
+params = ["u32"]
+result = "unit"
+```
+
+When running or testing a prebuilt `.wasm` artifact that uses host imports, pass
+`--project project.toml` to `mb run`, `mb exec`, or `mb test`. See the
+[CLI reference](../../crates/memobits-cli/README.md) and
+[host capability example](../../examples/topics/host-capability/README.md).
+
+## Diagnostic code prefixes
+
+Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
+
+| Prefix | Category | Common codes and meaning |
+| --- | --- | --- |
+| `SE` | Syntax | Lexer and parser errors (`SE001` lexical/literal/interpolation syntax, `SE002` misplaced or unsupported syntax). |
+| `NE` | Name | Name resolution errors (`NE003` unknown name / missing `alloc` import, `NE004` unknown local variant, `NE006` duplicate variant). |
+| `TE` | Type | Type checking, arity (`TE010`), mutability (`TE004`), cast/operator (`TE007`), out-of-range literal/index (`TE008`), pattern errors (`TE030`–`TE032`), partial-move/extract (`TE022`), `alloc = false` heap operation (`TE033`), removed spelling (`TE001`). |
+| `BE` | Borrow | Ownership and loan errors (`BE001` use after move/drop, `BE005` overlapping live loan or non-disjoint `swap`). |
+| `ME` | Module | Module import, visibility (`ME007`), missing export (`ME006`), or `alloc` import under `alloc = false` (`ME012`). |
+| `LE` | StaticOperation | Compile-time evaluation and backend limits (`LE001` overflow, `LE002` division/rem by zero, `LE003` shift count, `LE004` const cycle, `LE005` non-const initializer, `LE006` const array/depth limit, `LE900` backend layout/frame/gate limit). |
+| `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[build]` setting, `PE008` `mb fmt` self-check). |
+| `RE` | Runtime | Wasm runtime failures (`RE001` invalid Wasm, `RE002` unsupported host import, `RE003` instantiation, `RE004` missing export, `RE005` signature, `RE006` fuel exhausted, `RE007` guest trap such as overflow/bounds/`assert`, `RE008` stack overflow, `RE009` invalid outcome entry adapter). |
+| `MW` | Migration | Reserved non-failing warning channel (no warnings currently emitted; removed spellings fail with `TE001`). |

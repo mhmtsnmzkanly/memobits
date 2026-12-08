@@ -2,6 +2,7 @@
 
 Current executable syntax, checked against the December 2026 Phase F baseline.
 This is a compact reference, not a new specification. See the
+[builtins and standard operations](builtins-and-stdlib.md),
 [accepted decisions](decisions.md), [runnable guide](../../examples/guide/README.md)
 and [known limits](known-limits.md). Snippets are illustrative fragments unless
 a complete program is shown; the linked guide contains executable tests.
@@ -27,11 +28,17 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Loop | `loop { if done { break; } }`; `loop i in 0..5 { ... }` |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon) |
+| Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
+| Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`) |
+| Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`; `type Boxed<T> where T: Draw { ... }` |
+| Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |
 | Optional / result | `i32?`, `i32 ! Error`, `i32 ?! Error` |
+| Heap box | `use alloc::Box;`; `let b := Box(value);`; `let v := unbox(b);` |
 | Import | `use alloc::List;`; `use model;`; `use model::Point;` |
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
+| Build & host FFI | `[build] alloc = false`; `[host] profile = "cli"`; `extern fn read_scalar() -> u32;` |
 
 ## Ownership, collections and outcomes
 
