@@ -26,6 +26,84 @@ type GuideCounter { value: i32 } extend {
     fn doubled(borrow self) -> i32 { self.value * 2 }
 }
 
+// An `extend` method written without `self` is an associated function, called
+// as `Type::name(...)`. `Self` names the extended type in its signature and
+// body. Associated functions are not receiver methods: `value.name()` does not
+// find them. In an `extend ... of Interface` block and in an interface every
+// method needs a receiver.
+type GuideVec { x: i32, y: i32 } extend {
+    fn new(x: i32, y: i32) -> Self { GuideVec { x: x, y: y } }
+    fn splat(value: i32) -> GuideVec { Self::new(value, value) }
+    fn total(borrow self) -> i32 { self.x + self.y }
+}
+
+test fn associated_function_builds_a_value() {
+    let v := GuideVec::new(40, 2);
+    assert(v.total() == 42);
+}
+
+test fn associated_function_calls_a_sibling_through_self() {
+    let v := GuideVec::splat(21);
+    assert(v.total() == 42);
+}
+
+// An enum none of whose variants carries a payload is automatically `Copy` and
+// `PartialEq`: binding, passing, indexing and field reads copy it, and `==` and
+// `!=` compare variants. An enum with any payload keeps move semantics and needs
+// a `PartialEq` implementation to be compared.
+type GuideLight = enum [Red, Amber, Green];
+type GuideSignal { light: GuideLight, ticks: i32 }
+
+fn guide_light_code(light: GuideLight) -> i32 {
+    match light {
+        GuideLight::Red => 1,
+        GuideLight::Amber => 20,
+        GuideLight::Green => 300,
+    }
+}
+
+test fn payload_free_enum_binding_copies() {
+    let first := GuideLight::Amber;
+    let second := first;
+    assert(guide_light_code(first) == 20);
+    assert(guide_light_code(second) == 20);
+}
+
+test fn payload_free_enum_argument_copies() {
+    let light := GuideLight::Green;
+    assert(guide_light_code(light) == 300);
+    assert(guide_light_code(light) == 300);
+}
+
+test fn payload_free_enum_array_element_copies() {
+    let lights := [GuideLight::Red, GuideLight::Amber, GuideLight::Green];
+    let picked := lights[1];
+    let again := lights[1];
+    assert(guide_light_code(picked) == 20);
+    assert(guide_light_code(again) == 20);
+}
+
+test fn payload_free_enum_field_copies() {
+    let signal := GuideSignal { light: GuideLight::Green, ticks: 3 };
+    let a := signal.light;
+    let b := signal.light;
+    assert(guide_light_code(a) == 300);
+    assert(guide_light_code(b) == 300);
+}
+
+test fn payload_free_enum_equality_compares_variants() {
+    let a := GuideLight::Red;
+    let b := GuideLight::Red;
+    assert(a == b);
+    assert(a != GuideLight::Green);
+}
+
+test fn payload_free_enum_equality_reads_elements_and_calls() {
+    let lights := [GuideLight::Red, GuideLight::Amber];
+    assert(lights[0] != lights[1]);
+    assert(guide_light_code(GuideLight::Red) == 1);
+}
+
 type GuidePoint { x: i32, y: i32 }
 
 fn guide_point_score(point: borrow GuidePoint) -> i32 {
@@ -185,6 +263,7 @@ pub interface ExportedScale {
 
 pub extend ExportedCounter {
     pub fn incremented(borrow self) -> i32 { self.value + 1 }
+    pub fn starting_at(value: i32) -> ExportedCounter { ExportedCounter { value: value } }
 }
 
 pub extend ExportedCounter of ExportedScale {

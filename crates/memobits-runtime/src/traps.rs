@@ -168,6 +168,32 @@ pub fn with_custom_section(module: &[u8], name: &str, payload: &[u8]) -> Vec<u8>
     out
 }
 
+/// The module without any custom section called `name`. A module whose
+/// section framing is unreadable is returned unchanged.
+pub fn without_custom_section(module: &[u8], name: &str) -> Vec<u8> {
+    let Some(header) = module.get(..8) else {
+        return module.to_vec();
+    };
+    let mut out = header.to_vec();
+    let mut rest = &module[8..];
+    while let Some((&id, tail)) = rest.split_first() {
+        let Some((size, after)) = read_leb(tail) else {
+            return module.to_vec();
+        };
+        let Some((payload, remaining)) = after.split_at_checked(size as usize) else {
+            return module.to_vec();
+        };
+        let drop = id == 0
+            && read_leb(payload)
+                .is_some_and(|(len, data)| data.get(..len as usize) == Some(name.as_bytes()));
+        if !drop {
+            out.extend_from_slice(&rest[..rest.len() - remaining.len()]);
+        }
+        rest = remaining;
+    }
+    out
+}
+
 /// Append `table` to a module as the `memobits.traps` section.
 pub fn with_trap_table(module: &[u8], table: &TrapTable) -> Vec<u8> {
     with_custom_section(module, TRAP_SECTION, &table.encode())

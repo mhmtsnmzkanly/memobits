@@ -370,7 +370,7 @@ fn transfer_instruction(
         InstructionKind::Unary { operand, .. } => {
             transfer_operand(operand, state, diagnostics, function)
         }
-        InstructionKind::Cast { value, .. } => {
+        InstructionKind::Cast { value, .. } | InstructionKind::CharFromU32 { value } => {
             transfer_operand(value, state, diagnostics, function)
         }
         InstructionKind::Binary { left, right, .. } => {

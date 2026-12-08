@@ -678,6 +678,31 @@ pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<
 }
 
 /// Resolve a trap-site span to a position with its source line.
+/// `src/math/vector.mb` for module `math::vector` read from `<root>/src/...`:
+/// the source directory's own name plus the module path, without the builder's
+/// directories above it.
+fn relative_source_path(path: &std::path::Path, module_name: &str) -> String {
+    let tail = format!("{}.mb", module_name.replace("::", "/"));
+    let source_dir = path
+        .to_str()
+        .and_then(|text| {
+            text.replace('\\', "/")
+                .strip_suffix(&tail)
+                .map(str::to_owned)
+        })
+        .and_then(|dir| {
+            dir.trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        });
+    match source_dir {
+        Some(dir) => format!("{dir}/{tail}"),
+        None => tail,
+    }
+}
+
 fn locate(
     span: Span,
     resolution: &memobits_resolve::Resolution,
@@ -689,7 +714,11 @@ fn locate(
         width: 1,
         text: String::new(),
     };
-    let Some(module) = resolution.modules.values().find(|m| m.id == span.source) else {
+    let Some((module_name, module)) = resolution
+        .modules
+        .iter()
+        .find(|(_, module)| module.id == span.source)
+    else {
         return blank;
     };
     let text = &module.text;
@@ -705,7 +734,9 @@ fn locate(
         .find('\n')
         .map_or(text.len(), |n| span.start + n);
     memobits_runtime::SourceLocation {
-        file: module.path.to_str().unwrap_or("<source>").to_owned(),
+        // The source-root-relative path: an artifact must not carry the
+        // builder's directory names.
+        file: relative_source_path(&module.path, module_name),
         line: (text[..span.start].bytes().filter(|&b| b == b'\n').count() + 1) as u32,
         column: (text[line_start..span.start].chars().count() + 1) as u32,
         width: text[span.start..span.end.min(line_end)]

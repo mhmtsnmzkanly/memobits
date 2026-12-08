@@ -118,8 +118,10 @@ impl Checker {
             }
             return;
         }
+        let copy_enum = matches!(ty, Ty::Enum(id, _) if self.is_payload_free_enum(*id));
         if self.lowering
             && !is_scalar(ty)
+            && !copy_enum
             && !self.failed_fields.contains(&(expr as *const Expr as usize))
             && matches!(expr.kind, ExprKind::Index { .. } | ExprKind::Field { .. })
         {

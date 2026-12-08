@@ -117,6 +117,10 @@ impl Builder<'_> {
                 || matches!(parameter.ty, Type::Enum(_) | Type::Array { .. })
                     && self.is_string_owner_struct(&parameter.ty));
         let temporary_receiver = match &argument.kind {
+            // A literal lent to a `borrow string` parameter is held in a hidden owner.
+            ExprKind::StringLiteral(_) if direct_string && parameter.access == Access::Borrow => {
+                Some(argument)
+            }
             ExprKind::Call { .. } | ExprKind::Interpolation(_)
                 if (direct_string || direct_list) && parameter.access == Access::Owned =>
             {

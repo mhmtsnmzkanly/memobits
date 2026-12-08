@@ -28,7 +28,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-00 | Verified — baseline recorded | 00 |
 | FW-01 | Merged — closed (a–e) | FW-00 |
 | FW-02 | Verified locally — FW-02a (LANG-16), FW-02b (LANG-13 part), FW-02c (LANG-15), and FW-02d (COL-08 remove/insert) done locally, awaiting CI | FW-01 |
-| FW-03 | Planned | FW-02 |
+| FW-03 | Verified locally — FW-03a (LANG-11), FW-03b (LANG-10), FW-03c (LANG-12), FW-03d (`char::from_u32`) done locally, awaiting CI | FW-02 |
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
 | FW-05 | Planned | FW-03 |
@@ -712,3 +712,113 @@ or equivalence script.
    refactoring, before DG-1. Phases 5 and 6 stay deferred until DG-2.
 Accepted items and their inventory IDs: LANG-09 to LANG-16, COL-08, OWN-08,
 TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
+
+## FW-03a — LANG-11: associated functions in `extend` (2026-12-08)
+
+- Package / child: FW-03 child 1, LANG-11 associated functions without `self`,
+  called as `Type::name(...)` or `module::Type::name(...)`. FW-03 stays In
+  progress (LANG-10, LANG-12 and `char::from_u32` pending).
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `ab107fa` on `main`.
+- Design: the parser accepts receiverless methods (`InterfaceMethod.associated`).
+  `crates/memobits-syntax/src/associated.rs` runs after `Self` resolution and
+  rewrites each one in an inherent `extend` into a module function named
+  `Type::name`, with the type's generic parameters first, the type's `where`
+  bounds, and the method's `pub`. Name resolution
+  (`memobits-resolve/src/names.rs`, `lib.rs`) and the checker
+  (`memobits-analysis/src/types.rs`, `associated_key`) map the two-segment path to
+  that function, so generics, inference and imports reuse the function path.
+  The formatter parses the surface tree (`parse_surface`) so source layout is kept.
+- Limits: interfaces and `extend ... of Interface` reject receiverless methods
+  (SE002); the extended type must be declared in the same module; `value.name()`
+  does not find an associated function (the diagnostic says "no field", which
+  is misleading and not yet improved).
+- Tests added: 4 guide `test fn`s (guide 217 -> 221: 2 in `aggregates.mb`,
+  2 in `generics.mb`); 4 syntax tests (`associated_functions.rs`).
+- Commands / results: `cargo fmt --all` clean;
+  `cargo test --locked --workspace --no-fail-fast` 1929 passed, 0 failed;
+  `mb test --project examples/guide/project.toml` 221 passed. Clippy,
+  standalone Wasm guide runs and hosted CI were not run.
+
+## FW-03b — LANG-10: payload-free enums are `Copy` and `PartialEq` (2026-12-08)
+
+- Package / child: FW-03 child 2, LANG-10. FW-03 stays In progress (LANG-12 and
+  `char::from_u32` pending).
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `ab107fa` plus the uncommitted FW-03a change, on `main`.
+- Design: an enum is payload-free when it has variants and none carries data.
+  - Checker (`memobits-analysis/src/types.rs`, `types/arrays.rs`): `==`/`!=` on
+    two values of one payload-free enum with no visible `PartialEq` returns
+    `Bool` and records an `enum_equalities` fact (a user implementation still
+    wins); `Enum::Variant` unit-variant operands are admitted; TE022 no longer
+    rejects reading such an enum out of an array element or field.
+  - Lowering (`lower.rs`): `==`/`!=` read each operand's `EnumTag` through a
+    borrow (a temporary is held in a hidden owner, with no scope exit because it
+    owns nothing) and compare the tags; `owned()` copies a local of such an
+    enum instead of moving it; an element or field read emits `Copy`.
+  - IR (`memobits-ir/src/lib.rs`): `Copy` accepts a payload-free enum, or a
+    reference to one. Wasm (`memobits-wasm/src/lib.rs`): that `Copy` copies the
+    enum's frame cell with `emit_array_copy`.
+  - Unchanged: enums with any payload (BE001 after a move, TE007 for `==`);
+    `<`, `<=`, `>`, `>=` on enums.
+- Tests added: 6 guide `test fn`s (guide 221 -> 227, all in `aggregates.mb`);
+  1 CLI test (`payload_enums_keep_move_and_equality_rules` in `f1_followups.rs`).
+- Deviations / risks: the `Copy` path was exercised through locals, arguments,
+  array elements, struct fields and `List::push`; a payload-free enum inside a
+  borrowed reference parameter read by value was not tested separately.
+
+## FW-03c — LANG-12: string literal to a `borrow string` parameter (2026-12-08)
+
+- Package / child: FW-03 child 3, LANG-12. FW-03 stays In progress
+  (`char::from_u32` pending).
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Baseline SHA / branch: `ab107fa` plus the uncommitted FW-03a and FW-03b changes, on `main`.
+- Design: `check_call_argument_mode` (`memobits-analysis/src/types.rs`) skips the
+  TE017 access error only for a `StringLiteral` argument of a direct call whose
+  parameter is `borrow string`. `lower_call_argument` (`lower/calls.rs`) treats
+  such an argument as a temporary receiver, and `lower_with_temporary_owner`
+  (`lower.rs`) holds the literal in a hidden `String` owner that is then lent.
+  Method calls use the same path. Literals only: `"a".concat("b")`, other
+  temporaries, `share string` parameters and explicit `"x".borrow()` are unchanged.
+- Tests added: 4 guide `test fn`s (guide 227 -> 231, all in `text.mb`);
+  1 CLI test (`only_string_literals_skip_the_borrow_conversion`).
+- Deviations / risks: generic parameters whose type is still being inferred
+  (`unknown_type`) were not extended to literals.
+
+## FW-06b — Trap table paths and `mb build --strip` (2026-12-08)
+
+- Package / child: tooling follow-up found while inspecting `neuro-arena`
+  artifacts; owner chose relative paths plus a strip flag.
+- Status: implemented locally; not committed/pushed, no PR, no CI link.
+- Change: the `memobits.traps` `file` field is now the `src/...` relative path
+  from the module name instead of the absolute path (`compiler.rs` `locate`).
+  `mb build --strip` removes the section (`without_custom_section` in
+  `memobits-runtime/src/traps.rs`); the trap then reports without a source
+  location. Applies to `build` only (not `--tests`).
+- Tests added: 1 CLI test (`artifacts_carry_relative_trap_paths_and_strip_drops_them`).
+- Deviations / risks: stripped artifacts lose `RE007` locations by design;
+  previously built artifacts keep absolute paths until rebuilt.
+
+## FW-03d — LANG-13 remainder: `char::from_u32` (2026-12-08)
+
+- Package / child: FW-03 child 4. Closes FW-03 locally.
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Owner decision (2026-12-08): `char` is a primitive with no declaration, so the
+  LANG-11 rewrite (which needs a type declared in the module) cannot host it;
+  the owner chose a general built-in associated-function table over a special case.
+- Design: `memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS` lists
+  `(type, name)` pairs (today only `("char", "from_u32")`). Name resolution
+  (`names.rs`) accepts a listed path when the type name is not imported; the
+  checker (`builtin_associated_call`) types the call (`u32` argument, `char?`
+  result) and records a `char_from_u32` fact; lowering emits the new IR
+  instruction `CharFromU32`; IR validation checks a `u32` operand and a `char?`
+  scalar-option output; Wasm computes `value <= 0x10FFFF && value - 0xD800 >=u 0x800`
+  and fills the Option cell. `u32 as char` stays TE007.
+- Related fix: LANG-16 predicates (`is_some` etc.) on a temporary scalar option
+  (`s.byte_at(0).is_some()`, `char::from_u32(v).is_none()`) failed IR validation
+  at HEAD ("enum scope exit requires a String-owning enum local"); the hidden
+  owner now gets a scope exit only when the type owns heap storage.
+- Tests added: 6 guide `test fn`s (guide 231 -> 237, all in `text.mb`); 1 CLI
+  test (`char_from_u32_checks_its_call_shape`).
+- Deviations / risks: the table is general by structure but holds one entry;
+  adding another built-in needs its own checker and lowering arm.

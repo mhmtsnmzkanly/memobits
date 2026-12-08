@@ -98,10 +98,10 @@ and TOOL-04 (`write_str`), which have shipped (see the
 
 **Accepted (inventory rows in parentheses):**
 
-- Payload-free enums are automatically `Copy` and `PartialEq` (LANG-10).
-- Associated functions without `self` in `extend` blocks, `Type::name(...)` (LANG-11).
-- A `string` literal can be passed to a `borrow string` parameter (LANG-12).
-- `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13; `char as u32` and numeric literal suffixes shipped in FW-02b, 2026-12-08; `char::from_u32` waits for FW-03).
+- Payload-free enums are automatically `Copy` and `PartialEq` (LANG-10; shipped in FW-03b, 2026-12-08; enums with any payload keep move semantics and need a `PartialEq` implementation).
+- Associated functions without `self` in inherent `extend` blocks, `Type::name(...)` (LANG-11; shipped in FW-03a, 2026-12-08; a trailing or standalone `extend` of a type declared in the same module; `extend ... of Interface` and interfaces still need a receiver).
+- A `string` literal can be passed to a `borrow string` parameter (LANG-12; shipped in FW-03c, 2026-12-08; literals only, other temporaries and `share string` parameters are unchanged).
+- `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13; `char as u32` and numeric literal suffixes shipped in FW-02b, 2026-12-08; `char::from_u32` shipped in FW-03d, 2026-12-08 as a built-in associated function of `char`).
 - Postfix `?` as sugar for `try ... else { return ... }` (LANG-14).
 - Module-level `const` arrays (LANG-15; shipped in FW-02c, 2026-12-08; copy scalars and nested const arrays up to 4096 total elements, depth 8, expression depth 64).
 - `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16; shipped in FW-02a, 2026-12-08).
@@ -116,9 +116,6 @@ and TOOL-04 (`write_str`), which have shipped (see the
 ```memobits
 // Proposed, not supported yet
 pub type TargetState [Unknown, Miss, Hit, Sunk]
-if hits[idx] == TargetState::Unknown { /* ... */ }      // LANG-10
-let v := Vec2::splat(0.5);                               // LANG-11
-say("hello");                                            // LANG-12, say(text: borrow string)
 let code := 'w' as u32;                                  // LANG-13
 let first := words.get(0)?;                              // LANG-14
 ```

@@ -547,6 +547,11 @@ pub enum InstructionKind {
         source: Operand,
         offset: Operand,
     },
+    /// `char::from_u32`: an owned `char?` that is `None` for a surrogate
+    /// (0xD800..=0xDFFF) or a value above 0x10FFFF. `value` is a `u32`.
+    CharFromU32 {
+        value: Operand,
+    },
     /// Read a scalar and its next byte offset, returning an optional tuple.
     StringNextScalar {
         source: Operand,
@@ -683,7 +688,7 @@ pub enum InstructionKind {
     Load {
         reference: Operand,
     },
-    /// Explicit copy of a primitive value. `source` is only read (use mode
+    /// Explicit copy of a primitive value or of a payload-free enum. `source` is only read (use mode
     /// `Read`); it may be an owner, a parameter or a loaded referent. The output
     /// is an ordinary owned value, so it is not read-only provenance.
     Copy {
@@ -1840,6 +1845,28 @@ fn validate_instruction(
 ) {
     let out = output_type(function, instruction.output);
     match &instruction.kind {
+        InstructionKind::CharFromU32 { value } => {
+            let input = operand_type(program, function, value, errors, id, block);
+            if input.is_some_and(|ty| ty != Type::Primitive(Primitive::U32)) {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "char::from_u32 requires a u32 operand",
+                );
+            }
+            let valid = matches!(out, Some(Type::Enum(option))
+                if program.types.get(option.0 as usize)
+                    .is_some_and(|ty| ty.is_scalar_option("char?", Primitive::Char)));
+            if !valid {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "char::from_u32 requires a char? output",
+                );
+            }
+        }
         InstructionKind::EmptyList => {
             if !matches!(out, Some(Type::List(_) | Type::Box(_))) {
                 push(
@@ -2608,6 +2635,35 @@ fn validate_instruction(
                     }
                 }
                 Some(Type::Primitive(_) | Type::Function(_)) => {
+                    if out.is_some_and(|output| Some(output) != input.as_ref()) {
+                        push(
+                            errors,
+                            id,
+                            Some(block),
+                            "copy output type differs from source type",
+                        );
+                    }
+                }
+                Some(Type::Reference { inner, .. })
+                    if matches!(inner.as_ref(), Type::Enum(enum_id)
+                        if matches!(program.types.get(enum_id.0 as usize),
+                            Some(TypeDef { kind: TypeDefKind::Enum { variants }, .. })
+                                if variants.iter().all(|variant| variant.payload.is_empty()))) =>
+                {
+                    if out.is_some_and(|output| output != inner.as_ref()) {
+                        push(
+                            errors,
+                            id,
+                            Some(block),
+                            "copy output type differs from the referenced enum",
+                        );
+                    }
+                }
+                Some(Type::Enum(enum_id))
+                    if matches!(program.types.get(enum_id.0 as usize),
+                        Some(TypeDef { kind: TypeDefKind::Enum { variants }, .. })
+                            if variants.iter().all(|variant| variant.payload.is_empty())) =>
+                {
                     if out.is_some_and(|output| Some(output) != input.as_ref()) {
                         push(
                             errors,
@@ -5048,7 +5104,9 @@ fn validate_operand_escapes(
                     report(block_id, source, false, false);
                 }
                 InstructionKind::Unary { operand, .. } => report(block_id, operand, false, false),
-                InstructionKind::Cast { value, .. } => report(block_id, value, false, false),
+                InstructionKind::Cast { value, .. } | InstructionKind::CharFromU32 { value } => {
+                    report(block_id, value, false, false)
+                }
                 InstructionKind::Binary { left, right, .. } => {
                     report(block_id, left, false, false);
                     report(block_id, right, false, false);

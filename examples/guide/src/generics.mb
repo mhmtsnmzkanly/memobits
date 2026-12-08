@@ -2,6 +2,9 @@ use aggregates;
 
 type Box<T> { value: T } extend {
     fn read_value(borrow self) -> T { self.value }
+    // An associated function of a generic type infers its type parameters from
+    // the arguments: `Box::holding(7)` builds a `Box<i32>`.
+    fn holding(value: T) -> Self { Box<T> { value: value } }
 }
 
 type Buffer<T, const N: u32> { data: array<T, N> }
@@ -536,4 +539,16 @@ test fn cross_module_pub_extend_activation() {
     let counter := aggregates::ExportedCounter { value: 13 };
     assert(counter.incremented() == 14);
     assert(counter.scaled(3) of aggregates::ExportedScale == 39);
+}
+
+test fn generic_associated_function_infers_its_type_parameter() {
+    let boxed := Box::holding(42);
+    assert(boxed.read_value() == 42);
+}
+
+// A public associated function is reachable as `module::Type::name(...)`;
+// the private ones stay hidden.
+test fn cross_module_public_associated_function() {
+    let counter := aggregates::ExportedCounter::starting_at(41);
+    assert(counter.incremented() == 42);
 }

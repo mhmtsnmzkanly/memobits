@@ -32,7 +32,7 @@ come before architecture work.
 
 ## Next
 
-1. FW-02 → FW-03 (LANG-11, LANG-10, LANG-12) → FW-05 (`loop if`, then `?`).
+1. FW-05 (`loop if`, then `?`).
 2. FW-04b (OWN-08 engine fix, high risk) after the FW-04a audit.
 3. FW-06 host and tooling (TOOL-04 `write_str` shipped in FW-06a; remaining:
    TOOL-06, TOOL-07; TOOL-07 needs owner approval before touching

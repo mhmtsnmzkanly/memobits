@@ -874,9 +874,18 @@ fn resolve_with_packages(
         let Some(source) = result.modules.get(&module) else {
             continue;
         };
-        let (definition_name, variant) = name
-            .split_once("::")
-            .map_or((name.as_str(), None), |(n, v)| (n, Some(v)));
+        // `Type::name` may name an associated function, which the module
+        // declares as a function called `Type::name`.
+        let associated = name.contains("::")
+            && source.syntax.items.iter().any(
+                |item| matches!(&item.kind, ItemKind::Function { name: n, test: false, .. } if *n == name),
+            );
+        let (definition_name, variant) = if associated {
+            (name.as_str(), None)
+        } else {
+            name.split_once("::")
+                .map_or((name.as_str(), None), |(n, v)| (n, Some(v)))
+        };
         let declaration = source
             .syntax
             .items

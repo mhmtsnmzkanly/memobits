@@ -4,6 +4,12 @@ pub mod format;
 mod items;
 mod literals;
 pub use literals::NumberLiteral;
+/// Associated functions of built-in types, called `Type::name(...)`. A built-in
+/// type has no declaration to extend, so the compiler provides these itself;
+/// resolution accepts the path and the type checker types the call.
+pub const BUILTIN_ASSOCIATED_FUNCTIONS: &[(&str, &str)] = &[("char", "from_u32")];
+
+mod associated;
 pub mod numeric;
 mod self_type;
 pub mod templates;
@@ -109,6 +115,10 @@ pub struct InterfaceMethod {
     pub public: bool,
     pub name: String,
     pub receiver: Access,
+    /// Written without `self`: an associated function, called as `Type::name(...)`.
+    /// Only inherent `extend` blocks accept it; the `associated` pass rewrites it
+    /// into a module function named `Type::name` right after parsing.
+    pub associated: bool,
     /// The method's own type and const parameters, for inherent and interface methods.
     pub generic_parameters: Vec<GenericParameter>,
     /// `where` bounds on the method's own type parameters.
@@ -1033,6 +1043,16 @@ fn decode_string_escapes(text: &str) -> String {
 /// Parse declarations, recovering at declaration and statement boundaries.
 /// SE002 denotes an unexpected token or a missing required token.
 pub fn parse(source: SourceId, text: &str) -> ParseResult {
+    parse_with(source, text, true)
+}
+
+/// The tree as written, without rewriting associated functions into module
+/// functions; the formatter needs the source layout.
+pub(crate) fn parse_surface(source: SourceId, text: &str) -> ParseResult {
+    parse_with(source, text, false)
+}
+
+fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
     let lexed = lex(source, text);
     let mut p = Parser {
         tokens: lexed.tokens,
@@ -1088,6 +1108,9 @@ pub fn parse(source: SourceId, text: &str) -> ParseResult {
     }
     let mut module = Module { items };
     self_type::resolve(&mut module, &mut p.diagnostics);
+    if rewrite {
+        associated::resolve(&mut module, &mut p.diagnostics);
+    }
     ParseResult {
         module,
         diagnostics: p.diagnostics,

@@ -26,8 +26,8 @@ use memobits_entry_abi as entry_abi;
 
 mod traps;
 pub use traps::{
-    custom_section, with_custom_section, with_trap_table, SourceLocation, TrapReason, TrapTable,
-    TRAP_SECTION,
+    custom_section, with_custom_section, with_trap_table, without_custom_section, SourceLocation,
+    TrapReason, TrapTable, TRAP_SECTION,
 };
 
 use std::io::{Read as IoRead, Write as IoWrite};

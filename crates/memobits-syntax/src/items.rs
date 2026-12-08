@@ -442,16 +442,23 @@ impl Parser {
                 Vec::new()
             };
             self.expect("(")?;
-            let receiver = if self.eat("borrow") {
+            let associated = !(self.at("self") || self.at("borrow") || self.at("share"));
+            let receiver = if associated {
+                Access::Owned
+            } else if self.eat("borrow") {
                 Access::Borrow
             } else if self.eat("share") {
                 Access::Share
             } else {
                 Access::Owned
             };
-            self.expect("self")?;
+            if !associated {
+                self.expect("self")?;
+            }
             let mut parameters = Vec::new();
-            while self.eat(",") && !self.at(")") && !self.eof() {
+            let mut first = associated;
+            while (first || self.eat(",")) && !self.at(")") && !self.eof() {
+                first = false;
                 let parameter_start = self.current().span.start;
                 let mutable = self.eat("var");
                 let name = self.parameter_name()?;
@@ -465,6 +472,10 @@ impl Parser {
                     access,
                     ty,
                 });
+                if associated && !self.at(")") {
+                    self.expect(",")?;
+                    first = true;
+                }
             }
             self.expect(")")?;
             let result = if self.eat("->") {
@@ -492,6 +503,7 @@ impl Parser {
                 public,
                 name,
                 receiver,
+                associated,
                 generic_parameters,
                 bounds,
                 parameters,

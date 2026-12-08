@@ -142,6 +142,14 @@ pub(crate) fn check(
             })
             .collect(),
         test_names,
+        associated: module
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Function { name, .. } if name.contains("::") => Some(name.clone()),
+                _ => None,
+            })
+            .collect(),
     };
     for item in &module.items {
         // A const initializer is checked for unknown and qualified names here;
@@ -425,6 +433,8 @@ struct Checker<'a> {
     local_consts: BTreeSet<String>,
     /// Names of the module's `test fn` items, for a better unknown-name hint.
     test_names: BTreeSet<String>,
+    /// `Type::name` of the module's associated functions.
+    associated: BTreeSet<String>,
 }
 fn const_names(parameters: &[memobits_syntax::GenericParameter]) -> BTreeSet<String> {
     parameters
@@ -598,6 +608,17 @@ impl Checker<'_> {
         }
         let mut full = head;
         full.extend(path[1..].iter().cloned());
+        if full.len() == 2 && self.associated.contains(&full.join("::")) {
+            return;
+        }
+        if full.len() == 2
+            && !self.imports.contains_key(&full[0])
+            && memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
+                .iter()
+                .any(|(ty, name)| *ty == full[0] && *name == full[1])
+        {
+            return;
+        }
         if let [head, _] = full.as_slice() {
             if !self.imports.contains_key(head)
                 && templates::lookup(std::slice::from_ref(head))

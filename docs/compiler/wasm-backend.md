@@ -133,6 +133,13 @@ artifact is self-describing (the line text is included so no source is needed).
 caret snippet. A module without the `memobits.traps` section (stripped, or built
 by an older compiler) keeps the generic `RunError::Trap` message.
 
+The `file` field is the source directory's name plus the module path
+(`math::vector` is `src/math/vector.mb`), never the builder's absolute path, so an
+artifact does not reveal the build directory. The section still embeds source
+line text and is about half of a typical artifact; `mb build --strip` omits it
+entirely, at the cost of the location in `RE007` (traps then report only the
+generic message).
+
 ## Memory layout and stack
 
 The target memory layout places 16 reserved bytes first, followed by the

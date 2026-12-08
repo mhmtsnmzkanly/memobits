@@ -732,6 +732,7 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         | InstructionKind::StringLen { source: operand }
         | InstructionKind::Unary { operand, .. }
         | InstructionKind::Cast { value: operand, .. }
+        | InstructionKind::CharFromU32 { value: operand }
         | InstructionKind::Borrow { owner: operand, .. }
         | InstructionKind::Load { reference: operand } => vec![operand],
         InstructionKind::ListGet {

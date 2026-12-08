@@ -12,7 +12,7 @@
 //! survive in order, and formatting the output again must change nothing.
 //! A failed check is reported as [`FormatError::Internal`] and callers leave
 //! the file untouched.
-use crate::{lex, parse, Module, Token, TokenKind};
+use crate::{lex, Module, Token, TokenKind};
 use memobits_diagnostics::{Diagnostic, SourceId};
 
 /// Maximum line width in characters.
@@ -30,13 +30,13 @@ pub enum FormatError {
 
 /// Format one source text. Returns the canonical text.
 pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError> {
-    let parsed = parse(source, text);
+    let parsed = crate::parse_surface(source, text);
     if !parsed.diagnostics.is_empty() {
         return Err(FormatError::Syntax(parsed.diagnostics));
     }
     let mut output = Formatter::new(source, text, &parsed.module).format();
     for _ in 0..8 {
-        let current = parse(source, &output);
+        let current = crate::parse_surface(source, &output);
         if !current.diagnostics.is_empty() {
             return Err(FormatError::Internal(format!(
                 "formatted output does not parse: {}",
@@ -59,7 +59,7 @@ pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError
 }
 
 fn verify(source: SourceId, input: &str, module: &Module, output: &str) -> Result<(), FormatError> {
-    let again = parse(source, output);
+    let again = crate::parse_surface(source, output);
     if !again.diagnostics.is_empty() {
         return Err(FormatError::Internal(format!(
             "formatted output does not parse: {}",

@@ -31,10 +31,6 @@ on current main.
 
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
-| LANG-13 / FW-03 | `char::from_u32(u32) -> char?` (`char as u32` and numeric literal suffixes shipped in FW-02b) | Convert `char` to `u32` with `c as u32`; keep `u32` to `char` conversion via existing scalar/text operations until LANG-11 + FW-03 ship. |
-| LANG-11 / FW-03 | Associated functions without self in extend | Module-level constructor/helper function. |
-| LANG-10 / FW-03 | Automatic Copy and PartialEq for payload-free enums | Match, lend by borrow, or use explicit admitted implementations. |
-| LANG-12 / FW-03 | Direct string literal to borrow string | Bind the literal to a local owner then borrow it. |
 | OWN-08 / FW-04 | Whole-struct forwarding and repeated share loan fixes | Pass supported individual fields; see reported gaps below. |
 | COL-08 / FW-04 | Same-List dynamic-index swap, equal-index no-op | Use statically disjoint places or an explicit ownership-safe alternative. |
 | LANG-09 / FW-05 | loop if condition | loop with an early break before the body. |

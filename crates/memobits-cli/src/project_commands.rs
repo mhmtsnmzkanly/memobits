@@ -37,6 +37,7 @@ pub(super) fn project_command(
     let mut library = false;
     let mut tests = false;
     let mut component_output = false;
+    let mut strip = false;
     let mut output = None;
     let mut lock_check = false;
     let mut locked = false;
@@ -65,6 +66,10 @@ pub(super) fn project_command(
         }
         if arg == "--locked" && (command == "build" || command == "check") {
             set_flag(&mut locked, "--locked")?;
+            continue;
+        }
+        if arg == "--strip" && command == "build" {
+            set_flag(&mut strip, "--strip")?;
             continue;
         }
         if arg == "--component" && command == "build" {
@@ -176,6 +181,13 @@ pub(super) fn project_command(
                 library,
                 component_output,
             )?;
+            // `--strip` drops the trap location table; traps then report
+            // without a source location.
+            let bytes = if strip {
+                memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION)
+            } else {
+                bytes
+            };
             let (mut bytes, export_count) = if component_output {
                 let function = &program.functions[exports
                     .values()

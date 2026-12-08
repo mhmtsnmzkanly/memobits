@@ -29,7 +29,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
-| Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`) |
+| Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |
 | Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`; `type Boxed<T> where T: Draw { ... }` |
 | Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |

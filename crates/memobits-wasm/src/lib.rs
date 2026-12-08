@@ -1199,6 +1199,7 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
                 | InstructionKind::Load { reference: operand }
                 | InstructionKind::Unary { operand, .. }
                 | InstructionKind::Cast { value: operand, .. }
+                | InstructionKind::CharFromU32 { value: operand }
                 | InstructionKind::Assign { value: operand, .. }
                 | InstructionKind::ReplaceStringField { value: operand, .. } => count(operand),
                 InstructionKind::ListGet {
@@ -7281,7 +7282,47 @@ fn compile_instruction(
             // Both Option types have two variants and therefore a one-byte tag.
             emit_store(body, Primitive::U8);
         }
+        InstructionKind::CharFromU32 { value: operand } => {
+            let value = instruction.output.ok_or("char::from_u32 lacks an output")?;
+            let (tag, payload) = scalar_option_offsets(layout, function, value)?;
+            let frame = frame.ok_or("char::from_u32 requires a frame")?;
+            // Valid: at most 0x10FFFF and outside the surrogate range 0xD800..=0xDFFF.
+            emit_address(body, frame, tag);
+            emit_operand(body, function, param_count, operand, layout, Some(frame))?;
+            body.instruction(&WasmInstruction::I32Const(0x10FFFF));
+            body.instruction(&WasmInstruction::I32LeU);
+            emit_operand(body, function, param_count, operand, layout, Some(frame))?;
+            body.instruction(&WasmInstruction::I32Const(0xD800));
+            body.instruction(&WasmInstruction::I32Sub);
+            body.instruction(&WasmInstruction::I32Const(0x800));
+            body.instruction(&WasmInstruction::I32GeU);
+            body.instruction(&WasmInstruction::I32And);
+            body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
+            emit_address(body, frame, payload);
+            emit_operand(body, function, param_count, operand, layout, Some(frame))?;
+            emit_store(body, Primitive::Char);
+            body.instruction(&WasmInstruction::I32Const(0)); // Some
+            body.instruction(&WasmInstruction::Else);
+            body.instruction(&WasmInstruction::I32Const(1)); // None
+            body.instruction(&WasmInstruction::End);
+            emit_store(body, Primitive::U8);
+        }
         InstructionKind::Copy { source } => {
+            if let Some(value) = instruction.output {
+                if matches!(function.values.get(value.0 as usize), Some(Type::Enum(_))) {
+                    // A payload-free enum is copied byte for byte into its own cell.
+                    let cell = array_cell_of(layout, Slot::Value(value.0))?;
+                    return emit_array_copy(
+                        body,
+                        function,
+                        param_count,
+                        cell,
+                        source,
+                        layout,
+                        frame,
+                    );
+                }
+            }
             let output = output.ok_or("copy lacks an output")?;
             emit_operand(body, function, param_count, source, layout, frame)?;
             body.instruction(&WasmInstruction::LocalSet(output));

@@ -500,3 +500,88 @@ fn suffixed_literals_and_char_casts_reject_invalid_forms() {
         "numeric casts require",
     );
 }
+
+#[test]
+fn payload_enums_keep_move_and_equality_rules() {
+    let f = make_fixture();
+    f.rejects(
+        "type P = enum [A, B(i32)];\nfn main() -> i32 { let a := P::A; let b := a; let c := a; 0 }\n",
+        "BE001",
+        "unavailable after a move",
+    );
+    f.rejects(
+        "type P = enum [A, B(i32)];\nfn main() -> i32 { let a := P::A; let b := P::A; if a == b { 1 } else { 0 } }\n",
+        "TE007",
+        "enums without a visible PartialEq",
+    );
+}
+
+#[test]
+fn only_string_literals_skip_the_borrow_conversion() {
+    let f = make_fixture();
+    f.rejects(
+        "fn say(text: borrow string) -> u32 { text.len() }\nfn main() -> u32 { say(\"a\".concat(\"b\")) }\n",
+        "TE017",
+        "concat requires",
+    );
+    f.rejects(
+        "fn say(text: share string) {}\nfn main() -> u32 { say(\"a\"); 0 }\n",
+        "TE017",
+        "argument does not match the share parameter access",
+    );
+}
+
+#[test]
+fn artifacts_carry_relative_trap_paths_and_strip_drops_them() {
+    let f = make_fixture();
+    f.write(
+        "src/app.mb",
+        "fn main() -> i32 { let a := 2147483647; let b := a + 1; b }\n",
+    );
+    let build = f.run(&["build", "--output", "located.wasm"]);
+    assert!(build.status.success());
+    let located = fs::read(f.0.join("located.wasm")).unwrap();
+    let root = f.0.to_string_lossy().into_owned();
+    assert!(
+        !String::from_utf8_lossy(&located).contains(&root),
+        "artifact must not embed the build directory"
+    );
+    let run = f.run(&["run", "located.wasm"]);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("RE007") && stderr.contains("app.mb:1:"),
+        "{stderr}"
+    );
+    let strip = f.run(&["build", "--strip", "--output", "stripped.wasm"]);
+    assert!(strip.status.success());
+    let stripped = fs::read(f.0.join("stripped.wasm")).unwrap();
+    assert!(stripped.len() < located.len());
+    assert!(!String::from_utf8_lossy(&stripped).contains("memobits.traps"));
+    let run = f.run(&["run", "stripped.wasm"]);
+    assert!(String::from_utf8_lossy(&run.stderr).contains("trapped"));
+}
+
+#[test]
+fn char_from_u32_checks_its_call_shape() {
+    let f = make_fixture();
+    f.rejects(
+        "fn main() -> i32 { let c := char::from_u32(1i64); 0 }\n",
+        "TE002",
+        "expected u32, found i64",
+    );
+    f.rejects(
+        "fn main() -> i32 { let c := char::from_u32(1, 2); 0 }\n",
+        "TE010",
+        "char::from_u32 takes 1 argument",
+    );
+    f.rejects(
+        "fn main() -> i32 { let c := char::nope(1); 0 }\n",
+        "ME003",
+        "module 'char'",
+    );
+    f.rejects(
+        "fn main() -> i32 { let c := 65u32 as char; 0 }\n",
+        "TE007",
+        "numeric casts require",
+    );
+}

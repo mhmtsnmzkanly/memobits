@@ -820,6 +820,8 @@ struct Builder<'a> {
     variants: HashMap<ExprId, VariantUse>,
     explicit_drops: HashSet<ExprId>,
     explicit_asserts: HashSet<ExprId>,
+    enum_equalities: HashSet<ExprId>,
+    char_from_u32: HashSet<ExprId>,
     explicit_replaces: HashSet<ExprId>,
     explicit_swaps: HashSet<ExprId>,
     self_field_extractions: HashSet<ExprId>,
@@ -1048,6 +1050,8 @@ impl<'a> Builder<'a> {
             variants,
             explicit_drops: facts.explicit_drops.iter().copied().collect(),
             explicit_asserts: facts.explicit_asserts.iter().copied().collect(),
+            enum_equalities: facts.enum_equalities.iter().copied().collect(),
+            char_from_u32: facts.char_from_u32.iter().copied().collect(),
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
             explicit_swaps: facts.explicit_swaps.iter().copied().collect(),
             self_field_extractions: facts.self_field_extractions.iter().copied().collect(),
@@ -1348,11 +1352,19 @@ impl<'a> Builder<'a> {
     /// (read-only provenance) are copied implicitly into a fresh owned value
     /// with an IR `Copy`, which only reads its source. Other temporaries and
     /// aggregates are consumed (moved).
+    /// A payload-free enum is automatically `Copy` (LANG-10).
+    fn is_copy_enum(&self, ty: Option<&Type>) -> bool {
+        matches!(ty, Some(Type::Enum(id))
+            if self.types[id.0 as usize].is_enum
+                && self.types[id.0 as usize].variants.iter().all(|v| v.payload.is_empty())
+                && !self.types[id.0 as usize].variants.is_empty())
+    }
     fn owned(&mut self, operand: Operand) -> Option<Operand> {
         let primitive = matches!(
             self.operand_type(operand),
             Some(Type::Primitive(kind)) if kind != Primitive::Unit
-        ) || matches!(self.operand_type(operand), Some(Type::Function(_)));
+        ) || matches!(self.operand_type(operand), Some(Type::Function(_)))
+            || self.is_copy_enum(self.operand_type(operand).as_ref());
         match operand.source {
             Source::Local(_) if primitive => self.copy_of(operand),
             Source::Value(id) if primitive && self.loaded.contains(&id.0) => self.copy_of(operand),
@@ -1781,6 +1793,12 @@ impl<'a> Builder<'a> {
     }
 
     fn lower_with_temporary_owner(&mut self, base: &Expr) -> Option<Operand> {
+        if matches!(base.kind, ExprKind::StringLiteral(_)) {
+            let literal = self.lower_expr(base)?;
+            let owner = self.hidden_local("string literal temporary", Type::String, base.span);
+            self.initialize_local(owner, consume(literal), base.span);
+            return Some(op(Source::Local(owner), base.span));
+        }
         if matches!(base.kind, ExprKind::Interpolation(_)) {
             // Already staged in a named owner by `lower_interpolation`.
             let mut owner = self.lower_expr(base)?;
@@ -1851,9 +1869,13 @@ impl<'a> Builder<'a> {
                 if matches!(ty, Type::Reference { .. }) {
                     self.borrow(value, Access::Borrow)?
                 } else {
+                    let needs_exit = is_string_owner_aggregate_type(self.types, &ty);
                     let owner = self.hidden_local("temporary outcome", ty, base.span);
                     self.initialize_local(owner, consume(value), base.span);
-                    self.owned_locals.push(owner);
+                    if needs_exit {
+                        // A scalar option owns nothing, so it has no scope exit.
+                        self.owned_locals.push(owner);
+                    }
                     self.borrow(op(Source::Local(owner), base.span), Access::Borrow)?
                 }
             };
@@ -1882,6 +1904,65 @@ impl<'a> Builder<'a> {
             self.owned_locals.truncate(scope_start);
             result
         })())
+    }
+
+    /// The variant tag of an enum operand, read through a borrow: a place is
+    /// read in place; any other value is held in a hidden owner that the caller
+    /// releases with its scope.
+    fn enum_operand_tag(&mut self, base: &Expr) -> Option<Operand> {
+        let is_place = matches!(
+            base.kind,
+            ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Field { .. }
+        );
+        let reference = if is_place {
+            self.lower_read_receiver(base)?
+        } else {
+            let value = self.lower_expr(base)?;
+            let ty = self.operand_type(value)?;
+            if matches!(ty, Type::Reference { .. }) {
+                self.borrow(value, Access::Borrow)?
+            } else {
+                // A payload-free enum owns nothing, so its owner needs no scope exit.
+                let owner = self.hidden_local("temporary enum", ty, base.span);
+                self.initialize_local(owner, consume(value), base.span);
+                self.borrow(op(Source::Local(owner), base.span), Access::Borrow)?
+            }
+        };
+        let mut tag_base = reference;
+        tag_base.mode = UseMode::Borrow;
+        self.emit(
+            base.span,
+            InstructionKind::EnumTag { base: tag_base },
+            Some(Type::Primitive(Primitive::U32)),
+        )
+    }
+
+    /// `==` / `!=` on a payload-free enum: compare the variant tags; neither
+    /// operand is moved.
+    fn lower_enum_equality(
+        &mut self,
+        expr: &Expr,
+        operator: &str,
+        left: &Expr,
+        right: &Expr,
+    ) -> Option<Operand> {
+        let scope_start = self.owned_locals.len();
+        let result = (|| {
+            let left_tag = self.enum_operand_tag(left)?;
+            let right_tag = self.enum_operand_tag(right)?;
+            self.emit(
+                expr.span,
+                InstructionKind::Binary {
+                    op: binary_op(operator),
+                    left: read(left_tag),
+                    right: read(right_tag),
+                },
+                self.ty(expr),
+            )
+        })();
+        self.end_owned_locals(scope_start, expr.span);
+        self.owned_locals.truncate(scope_start);
+        result
     }
 
     fn lower_read_receiver(&mut self, base: &Expr) -> Option<Operand> {
@@ -2739,6 +2820,12 @@ impl<'a> Builder<'a> {
         let Some(Type::Reference { inner, .. }) = self.operand_type(reference) else {
             unreachable!("element address is a reference")
         };
+        if self.is_copy_enum(Some(&inner)) {
+            // A payload-free enum element is copied out of its owner.
+            let mut source = reference;
+            source.mode = UseMode::Read;
+            return self.emit(span, InstructionKind::Copy { source }, Some(*inner));
+        }
         self.load(reference, *inner, span)
     }
     /// `a[i] = v`, `p.x = v`, `a[i].pts[j] += v` and every other projection
@@ -3933,6 +4020,13 @@ impl<'a> Builder<'a> {
                 operator,
                 left,
                 right,
+            } if self.enum_equalities.contains(&self.id(expr)) => {
+                self.lower_enum_equality(expr, operator, left, right)
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
             } if operator == "&&" || operator == "||" => {
                 self.lower_short_circuit(expr, operator, left, right)
             }
@@ -3958,6 +4052,15 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Call { arguments, .. } if self.variants.contains_key(&self.id(expr)) => {
                 self.lower_variant(expr, arguments)
+            }
+            ExprKind::Call { arguments, .. } if self.char_from_u32.contains(&self.id(expr)) => {
+                let value = self.lower_expr(&arguments[0])?;
+                let value = self.scalar(value)?;
+                self.emit(
+                    expr.span,
+                    InstructionKind::CharFromU32 { value: read(value) },
+                    self.ty(expr),
+                )
             }
             ExprKind::Call { arguments, .. } if self.explicit_asserts.contains(&self.id(expr)) => {
                 let condition = self.lower_expr(&arguments[0])?;

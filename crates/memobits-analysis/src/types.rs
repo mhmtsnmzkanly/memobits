@@ -1007,6 +1007,10 @@ pub struct FunctionFacts {
     pub variant_uses: Vec<VariantUse>,
     pub explicit_drops: Vec<ExprId>,
     pub explicit_asserts: Vec<ExprId>,
+    /// `char::from_u32(value)` calls.
+    pub char_from_u32: Vec<ExprId>,
+    /// `==` / `!=` on a payload-free enum: compared by tag.
+    pub enum_equalities: Vec<ExprId>,
     pub explicit_replaces: Vec<ExprId>,
     pub explicit_swaps: Vec<ExprId>,
     /// Direct owner field projections moved from a consuming `self` receiver.
@@ -1593,6 +1597,18 @@ enum ClosureContext {
     Binding,
 }
 impl Checker {
+    /// The module-level name of the associated function a two-segment path
+    /// names, when this module declares one and no local or import shadows the
+    /// type name.
+    fn associated_key(&self, path: &[String]) -> Option<String> {
+        if path.len() != 2 || self.lookup(&path[0]).is_some() {
+            return None;
+        }
+        let key = path.join("::");
+        (self.functions.contains_key(&key) || self.generic_functions.contains_key(&key))
+            .then_some(key)
+    }
+
     fn specialize_inherent_candidate(
         &mut self,
         candidate: &ExtensionCandidate,
@@ -3705,6 +3721,8 @@ impl Checker {
                     variant_uses: Vec::new(),
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
+                    char_from_u32: Vec::new(),
+                    enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
                     self_field_extractions: Vec::new(),
@@ -3879,6 +3897,45 @@ impl Checker {
             facts.explicit_asserts.push(id);
         }
         UNIT
+    }
+    /// A call of a built-in type's associated function (`char::from_u32(v)`).
+    fn builtin_associated_call(
+        &mut self,
+        expr: &Expr,
+        id: Option<ExprId>,
+        path: &[String],
+        arguments: &[Expr],
+    ) -> Ty {
+        // The only entry is `char::from_u32(u32) -> char?`.
+        debug_assert_eq!(path, ["char", "from_u32"]);
+        if arguments.len() != 1 {
+            self.error(
+                10,
+                expr.span,
+                format!("char::from_u32 takes 1 argument, found {}", arguments.len()),
+            );
+            for argument in arguments {
+                self.expr(argument, None);
+            }
+            return Ty::Error;
+        }
+        let actual = read_type(self.expr(&arguments[0], Some(&U32)));
+        if actual == Ty::Error {
+            return Ty::Error;
+        }
+        let before = self.diagnostics.len();
+        self.ensure(&actual, &U32, arguments[0].span);
+        if self.diagnostics.len() != before {
+            return Ty::Error;
+        }
+        if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
+            facts.char_from_u32.push(expression);
+        }
+        self.table.instantiate_enum(
+            registry::by_id(registry::TemplateId::Option),
+            vec![ResolvedArgument::Type(Ty::Primitive("char"))],
+            expr.span,
+        )
     }
     /// Type of one `replace`/`swap` place argument: a writable local, field or
     /// element at any projection depth. Reports why a place is rejected.
@@ -4462,7 +4519,15 @@ impl Checker {
                         name(&actual)
                     ),
                 );
-            } else if !reference_access_matches(&actual, param.access) {
+            } else if !reference_access_matches(&actual, param.access)
+                && !(direct
+                    && param.access == IrAccess::Borrow
+                    && param.ty == Ty::String
+                    && actual == Ty::String
+                    && matches!(arg.kind, ExprKind::StringLiteral(_)))
+            {
+                // A string literal is the one value lent to a `borrow string`
+                // parameter without a `.borrow()` conversion (LANG-12).
                 self.error(
                     17,
                     arg.span,
@@ -5489,6 +5554,24 @@ impl Checker {
                 Ty::Error
             }
         }
+    }
+    /// `Enum::Variant` naming a variant without payload of a payload-free enum.
+    fn is_unit_variant_path(&self, expr: &Expr) -> bool {
+        let ExprKind::Path(path) = &expr.kind else {
+            return false;
+        };
+        matches!(self.variant_path(path, expr.span), Some((Ty::Enum(id, _), Some(_)))
+            if self.is_payload_free_enum(id))
+    }
+    /// An enum none of whose variants carries a payload: automatically `Copy`
+    /// and `PartialEq` (LANG-10).
+    pub(super) fn is_payload_free_enum(&self, id: u32) -> bool {
+        let info = self.table.info(id);
+        !info.variants.is_empty()
+            && info
+                .variants
+                .iter()
+                .all(|variant| variant.payload.is_empty())
     }
     /// A path `Enum::Variant` (the enum possibly qualified or imported): the
     /// enum's type and the variant's index, `None` inside when the enum has no
@@ -7615,6 +7698,15 @@ impl Checker {
             ExprKind::CharLiteral(_) => Ty::Primitive("char"),
             ExprKind::Bool(_) => BOOL,
             ExprKind::Path(path) => {
+                // `Type::name` names an associated function, declared in this
+                // module as a function called `Type::name`.
+                let associated;
+                let path = if let Some(key) = self.associated_key(path) {
+                    associated = [key];
+                    &associated[..]
+                } else {
+                    path
+                };
                 if let Some((function, signature)) = self
                     .generic_path_targets
                     .get(&(expr as *const Expr as usize))
@@ -7998,10 +8090,14 @@ impl Checker {
                         | ">"
                         | ">="
                 ) {
-                    if !matches!(&left.kind, ExprKind::Path(path) if path.len() > 1) {
+                    if !matches!(&left.kind, ExprKind::Path(path) if path.len() > 1)
+                        || self.is_unit_variant_path(left)
+                    {
                         self.allow_array_value(left);
                     }
-                    if !matches!(&right.kind, ExprKind::Path(path) if path.len() > 1) {
+                    if !matches!(&right.kind, ExprKind::Path(path) if path.len() > 1)
+                        || self.is_unit_variant_path(right)
+                    {
                         self.allow_array_value(right);
                     }
                 }
@@ -8282,6 +8378,14 @@ impl Checker {
                         }
                         return BOOL;
                     }
+                    if let (true, Ty::Enum(enum_id, _)) = (matching.is_empty(), &left_ty) {
+                        if right_ty == left_ty && self.is_payload_free_enum(*enum_id) {
+                            if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
+                                facts.enum_equalities.push(expression);
+                            }
+                            return BOOL;
+                        }
+                    }
                     self.error(
                         7,
                         expr.span,
@@ -8539,6 +8643,15 @@ impl Checker {
                         && !self.imports.contains_key("swap")
                     {
                         return self.explicit_swap(expr.span, arguments, id);
+                    }
+                    if path.len() == 2
+                        && memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
+                            .iter()
+                            .any(|(ty, name)| *ty == path[0] && *name == path[1])
+                        && self.lookup(&path[0]).is_none()
+                        && !self.imports.contains_key(&path[0])
+                    {
+                        return self.builtin_associated_call(expr, id, path, arguments);
                     }
                     if path.as_slice() == ["Box"]
                         && self.lookup("Box").is_none()
@@ -9614,6 +9727,8 @@ fn check_standalone_once(
                     variant_uses: Vec::new(),
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
+                    char_from_u32: Vec::new(),
+                    enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
                     self_field_extractions: Vec::new(),
@@ -10189,6 +10304,8 @@ fn check_resolved_mode_once(
                             variant_uses: Vec::new(),
                             explicit_drops: Vec::new(),
                             explicit_asserts: Vec::new(),
+                            char_from_u32: Vec::new(),
+                            enum_equalities: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
                             self_field_extractions: Vec::new(),
@@ -10311,6 +10428,8 @@ fn check_resolved_mode_once(
                             variant_uses: Vec::new(),
                             explicit_drops: Vec::new(),
                             explicit_asserts: Vec::new(),
+                            char_from_u32: Vec::new(),
+                            enum_equalities: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
                             self_field_extractions: Vec::new(),
@@ -10455,6 +10574,8 @@ fn check_resolved_mode_once(
                     variant_uses: Vec::new(),
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
+                    char_from_u32: Vec::new(),
+                    enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
                     self_field_extractions: Vec::new(),
@@ -10626,6 +10747,8 @@ fn check_resolved_mode_once(
                         variant_uses: Vec::new(),
                         explicit_drops: Vec::new(),
                         explicit_asserts: Vec::new(),
+                        char_from_u32: Vec::new(),
+                        enum_equalities: Vec::new(),
                         explicit_replaces: Vec::new(),
                         explicit_swaps: Vec::new(),
                         self_field_extractions: Vec::new(),

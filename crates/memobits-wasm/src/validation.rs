@@ -523,7 +523,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::StringScalarRead { .. }
         | InstructionKind::ValidateUtf8 { .. }
         | InstructionKind::Assign { .. } => None,
-        InstructionKind::Cast { .. } => None,
+        InstructionKind::Cast { .. } | InstructionKind::CharFromU32 { .. } => None,
         InstructionKind::Borrow { .. }
         | InstructionKind::Load { .. }
         | InstructionKind::Store { .. }

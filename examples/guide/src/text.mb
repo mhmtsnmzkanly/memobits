@@ -763,3 +763,77 @@ test fn string_ends_with() {
     assert("".ends_with(""));
     assert(!"".ends_with("x"));
 }
+
+// A string literal can be passed straight to a `borrow string` parameter; the
+// call lends a hidden owner that holds the literal. Only literals get this
+// shortcut: other temporaries (`"a".concat("b")`) still need a named owner or
+// an explicit `.borrow()`, and `share string` parameters never take a literal.
+fn literal_length(text: borrow string) -> u32 {
+    text.len()
+}
+
+fn literal_total(first: borrow string, second: borrow string, extra: u32) -> u32 {
+    first.len() + second.len() + extra
+}
+
+test fn literal_passes_to_a_borrow_string_parameter() {
+    assert(literal_length("hello") == 5);
+}
+
+test fn empty_literal_passes_to_a_borrow_string_parameter() {
+    assert(literal_length("") == 0);
+}
+
+test fn literals_pass_in_every_borrow_string_position() {
+    assert(literal_total("ab", "cde", 37) == 42);
+}
+
+test fn literal_argument_repeats_inside_a_loop() {
+    var total := 0u32;
+    loop i in 0u32..3 {
+        total += literal_total("ab", "cde", i);
+    }
+    assert(total == 18);
+}
+
+// `char::from_u32(value)` turns a `u32` into a `char?`: `None` for the surrogate
+// range 0xD800..=0xDFFF and for values above 0x10FFFF, `Some(c)` otherwise.
+// `u32 as char` stays rejected because not every `u32` is a Unicode scalar.
+// `char::from_u32` is a built-in associated function of the primitive `char`
+// type, so it needs no import.
+fn scalar_or_zero(value: u32) -> u32 {
+    match char::from_u32(value) {
+        Some(c) => c as u32,
+        None => 0,
+    }
+}
+
+test fn char_from_u32_builds_an_ascii_char() {
+    match char::from_u32(65) {
+        Some(c) => assert(c == 'A'),
+        None => assert(false),
+    }
+}
+
+test fn char_from_u32_reaches_the_supplementary_planes() {
+    assert(scalar_or_zero(0x1F600) == 0x1F600);
+}
+
+test fn char_from_u32_rejects_surrogates() {
+    assert(char::from_u32(0xD800).is_none());
+    assert(char::from_u32(0xDFFF).is_none());
+}
+
+test fn char_from_u32_accepts_the_values_around_the_surrogate_range() {
+    assert(char::from_u32(0xD7FF).is_some());
+    assert(char::from_u32(0xE000).is_some());
+}
+
+test fn char_from_u32_rejects_values_above_the_last_scalar() {
+    assert(char::from_u32(0x10FFFF).is_some());
+    assert(char::from_u32(0x110000).is_none());
+}
+
+test fn char_from_u32_round_trips_through_as_u32() {
+    assert(scalar_or_zero('é' as u32) == 233);
+}
