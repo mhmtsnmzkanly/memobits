@@ -30,9 +30,9 @@ and escapes. Text must consist of `a` to `z`.
 - **Syntax tree as an arena, not a `Box` tree.** The spec sketched
   `AstNode = enum { Literal, Concat(Box, Box), ... }`. The tree is instead a
   flat `List<u32>` where node `i` owns four slots: kind, left child, right
-  child, and value. A `Box` tree hit diagnostics in the existing examples (see
-  the findings file), and index arithmetic keeps the parser, the NFA builder,
-  and the tests on the same plain representation.
+  child, and value. Index arithmetic keeps the parser, the NFA builder, and
+  the tests on the same plain representation. The recursive-descent parser
+  returns `u32 ! RegexError` and passes failures up with postfix `?`.
 - **NFA as flat triples.** Each edge is `(from, symbol, to)` in one `List<u32>`.
   Symbol 26 is the epsilon marker. The spec's `List<NfaState>` with nested
   transition lists was replaced for the same reason.

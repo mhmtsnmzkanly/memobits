@@ -64,108 +64,80 @@ fn peek(pattern: borrow List<u32>, pos: u32) -> u32 {
     if pos < pattern.len() { pattern[pos] } else { END_OF_PATTERN }
 }
 
-// The recursive parser returns (ok, node, offset) tuples instead of `T ! E`.
-// A Result that a share argument flows into keeps that share alive, which
-// rejects the next arena update in a loop with BE005 (see the findings file).
-// `offset` is the scalar index of the failure when `ok` is false.
+// The recursive parser returns the node index or a `RegexError` whose
+// `offset` is the scalar index of the failure; postfix `?` passes a failure up.
+fn syntax_error(offset: u32) -> RegexError {
+    RegexError { code: 1, offset: offset }
+}
 
 // atom := letter | '(' alternation ')'
-fn parse_atom(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
-    bool,
-    u32,
-    u32,
-) {
+fn parse_atom(
+    pattern: borrow List<u32>,
+    pos: share u32,
+    nodes: share List<u32>,
+) -> u32 ! RegexError {
     let current := peek(pattern, pos.copy());
     if current == 40 {
         pos += 1;
-        let (ok, inner, bad) := parse_alternation(pattern, pos.share(), nodes.share());
-        if !ok {
-            return (false, 0, bad);
-        }
+        let inner := parse_alternation(pattern, pos.share(), nodes.share())?;
         if peek(pattern, pos.copy()) != 41 {
-            return (false, 0, pos.copy());
+            return Err(syntax_error(pos.copy()));
         }
         pos += 1;
-        return (true, inner, 0);
+        return Ok(inner);
     }
     if current >= 97 && current <= 122 {
         pos += 1;
-        let literal := add_node(nodes.share(), NODE_LITERAL, 0, 0, current - 97);
-        return (true, literal, 0);
+        return Ok(add_node(nodes.share(), NODE_LITERAL, 0, 0, current - 97));
     }
-    (false, 0, pos.copy())
+    Err(syntax_error(pos.copy()))
 }
 
 // star := atom '*'*
-fn parse_star(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
-    bool,
-    u32,
-    u32,
-) {
-    let (ok, atom, bad) := parse_atom(pattern, pos.share(), nodes.share());
-    if !ok {
-        return (false, 0, bad);
-    }
-    var node := atom;
+fn parse_star(
+    pattern: borrow List<u32>,
+    pos: share u32,
+    nodes: share List<u32>,
+) -> u32 ! RegexError {
+    var node := parse_atom(pattern, pos.share(), nodes.share())?;
     loop {
         if peek(pattern, pos.copy()) != 42 { break; }
         pos += 1;
-        let parent := add_node(nodes.share(), NODE_STAR, node, 0, 0);
-        node = parent;
+        node = add_node(nodes.share(), NODE_STAR, node, 0, 0);
     }
-    (true, node, 0)
+    Ok(node)
 }
 
 // concatenation := star+ ; an empty branch is a syntax error.
-fn parse_concatenation(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
-    bool,
-    u32,
-    u32,
-) {
-    let (ok, first, bad) := parse_star(pattern, pos.share(), nodes.share());
-    if !ok {
-        return (false, 0, bad);
-    }
-    var node := first;
+fn parse_concatenation(
+    pattern: borrow List<u32>,
+    pos: share u32,
+    nodes: share List<u32>,
+) -> u32 ! RegexError {
+    var node := parse_star(pattern, pos.share(), nodes.share())?;
     loop {
         let current := peek(pattern, pos.copy());
         if current == 124 || current == 41 || current == END_OF_PATTERN { break; }
-        let (right_ok, right, right_bad) := parse_star(pattern, pos.share(), nodes.share());
-        if !right_ok {
-            return (false, 0, right_bad);
-        }
-        let parent := add_node(nodes.share(), NODE_CONCAT, node, right, 0);
-        node = parent;
+        let right := parse_star(pattern, pos.share(), nodes.share())?;
+        node = add_node(nodes.share(), NODE_CONCAT, node, right, 0);
     }
-    (true, node, 0)
+    Ok(node)
 }
 
 // alternation := concatenation ('|' concatenation)*, left associative.
-fn parse_alternation(pattern: borrow List<u32>, pos: share u32, nodes: share List<u32>) -> (
-    bool,
-    u32,
-    u32,
-) {
-    let (ok, first, bad) := parse_concatenation(pattern, pos.share(), nodes.share());
-    if !ok {
-        return (false, 0, bad);
-    }
-    var node := first;
+fn parse_alternation(
+    pattern: borrow List<u32>,
+    pos: share u32,
+    nodes: share List<u32>,
+) -> u32 ! RegexError {
+    var node := parse_concatenation(pattern, pos.share(), nodes.share())?;
     loop {
         if peek(pattern, pos.copy()) != 124 { break; }
         pos += 1;
-        let (right_ok, right, right_bad) := parse_concatenation(
-            pattern,
-            pos.share(),
-            nodes.share(),
-        );
-        if !right_ok {
-            return (false, 0, right_bad);
-        }
-        let parent := add_node(nodes.share(), NODE_ALTERNATE, node, right, 0);
-        node = parent;
+        let right := parse_concatenation(pattern, pos.share(), nodes.share())?;
+        node = add_node(nodes.share(), NODE_ALTERNATE, node, right, 0);
     }
-    (true, node, 0)
+    Ok(node)
 }
 
 // Parses the whole pattern into `nodes` and returns the root node index. The
@@ -175,13 +147,10 @@ pub fn parse_regex(pattern: borrow List<u32>, nodes: share List<u32>) -> u32 ! R
         return Ok(add_node(nodes.share(), NODE_EPSILON, 0, 0, 0));
     }
     var pos: u32 = 0;
-    let (ok, root, bad) := parse_alternation(pattern, pos.share(), nodes.share());
-    if !ok {
-        return Err(RegexError { code: 1, offset: bad });
-    }
+    let root := parse_alternation(pattern, pos.share(), nodes.share())?;
     // A leftover character can only be an unmatched ')'.
     if pos.copy() < pattern.len() {
-        return Err(RegexError { code: 1, offset: pos.copy() });
+        return Err(syntax_error(pos.copy()));
     }
     Ok(root)
 }
