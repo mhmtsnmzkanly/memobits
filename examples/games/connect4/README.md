@@ -18,9 +18,9 @@ non-blank character is the column and the rest of the line is ignored.
   returns `1` when the human wins, `2` when the computer wins, and `0` for a
   draw or when input ends (EOF).
 
-Players are `u32` codes (`HUMAN = 1`, `COMPUTER = 2`, `EMPTY = 0`) rather than
-`Cell` values, because enum values are move-only in Memobits and cannot be
-passed by value into recursive calls.
+The minimax search uses `u32` player codes (`HUMAN = 1`, `COMPUTER = 2`,
+`EMPTY = 0`); `cell_of` and `holds` in `board.mb` map them to and from the
+`Cell` values stored on the board.
 
 Run from the repository root. Input is read from standard input, so pipe a file
 of columns, one per line. This script plays a short game that the computer

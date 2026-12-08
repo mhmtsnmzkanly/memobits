@@ -21,9 +21,13 @@ This example implements standard non-cryptographic hashing algorithms (**FNV-1a 
 
 ## Handling Checked Arithmetic & Bitwise Operations
 
-Memobits enforces runtime bounds checks on primitive integer operations (`+`, `-`, `*`). Any arithmetic overflow triggers a runtime trap (`RE007`). Furthermore, native bitwise operators (`^`, `&`, `|`, `<<`, `>>`) and primitive cast expressions (`as u32`) are not part of the language syntax.
+Memobits checks primitive integer `+`, `-` and `*`: an overflow traps at run
+time (`RE007`). Hash functions need modular (wrapping) arithmetic, so this
+example builds it in software in `src/bits.mb`. The bitwise helpers there also
+spell out the bit logic with division and remainder as an exercise; the language
+itself has the bitwise operators `^`, `&`, `|`, `<<`, `>>` and `as` casts.
 
-The project provides robust software primitives in `src/bits.mb`:
+The primitives in `src/bits.mb`:
 
 - **Wrapping Addition (`wrapping_add`)**:
   Calculates $(a + b) \pmod{2^{32}}$ in $O(1)$ without exceeding $2^{32}-1$. By calculating `diff = u32::MAX - a`, if $b > \text{diff}$, the wrapped sum is computed as `(b - diff) - 1`. All intermediate operations strictly remain within $[0, 2^{32}-1]$.

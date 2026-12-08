@@ -35,7 +35,7 @@ and escapes. Text must consist of `a` to `z`.
   returns `u32 ! RegexError` and passes failures up with postfix `?`.
 - **NFA as flat triples.** Each edge is `(from, symbol, to)` in one `List<u32>`.
   Symbol 26 is the epsilon marker. The spec's `List<NfaState>` with nested
-  transition lists was replaced for the same reason.
+  transition lists was replaced to keep one flat representation.
 - **DFA as a total transition table.** `trans[state * 26 + symbol]` is a
   `List<u32>`, and accepting flags are a `List<u32>` of 0/1 values. The empty NFA
   set is an ordinary state, so every symbol has a target and no sentinel is
