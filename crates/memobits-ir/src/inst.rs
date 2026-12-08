@@ -368,3 +368,243 @@ pub struct Terminator {
     pub span: Option<Span>,
     pub kind: TerminatorKind,
 }
+
+impl InstructionKind {
+    /// Loan ID introduced by this instruction, if any.
+    pub fn loan(&self) -> Option<LoanId> {
+        match self {
+            Self::Borrow { loan, .. }
+            | Self::ElementAddr { loan, .. }
+            | Self::FieldAddr { loan, .. }
+            | Self::StringView { loan, .. }
+            | Self::VariantAddr { loan, .. } => Some(*loan),
+            _ => None,
+        }
+    }
+
+    /// Whether this instruction is a lexical scope-exit cleanup marker.
+    pub fn is_cleanup(&self) -> bool {
+        matches!(
+            self,
+            Self::EndStringLocal { .. } | Self::EndListLocal { .. } | Self::EndStructLocal { .. }
+        )
+    }
+
+    /// Visit every operand read, consumed, borrowed, or shared by this instruction.
+    pub fn for_each_operand(&self, mut f: impl FnMut(&Operand)) {
+        match self {
+            Self::Constant(_)
+            | Self::EndStructLocal { .. }
+            | Self::EndStringLocal { .. }
+            | Self::EmptyList
+            | Self::EndListLocal { .. }
+            | Self::ListClear { .. }
+            | Self::ListPop { .. } => {}
+            Self::InitConcatString { strings, .. } | Self::StringEquals { strings } => {
+                for operand in strings {
+                    f(operand);
+                }
+            }
+            Self::AppendString { owner, suffix } => {
+                f(owner);
+                f(suffix);
+            }
+            Self::InitInterpolatedString { parts, .. } => {
+                for part in parts {
+                    match part {
+                        InterpolationPart::Text(_) => {}
+                        InterpolationPart::Value(operand)
+                        | InterpolationPart::FormattedValue(operand, _) => f(operand),
+                    }
+                }
+            }
+            Self::DropLocal { value }
+            | Self::CharFromU32 { value }
+            | Self::ReplaceStringField { value, .. }
+            | Self::Cast { value, .. }
+            | Self::Assign { value, .. } => f(value),
+            Self::Assert { condition } => f(condition),
+            Self::ValidateUtf8 {
+                source,
+                length: other,
+                ..
+            }
+            | Self::ListGet {
+                source,
+                index: other,
+            }
+            | Self::ListRead {
+                source,
+                index: other,
+            }
+            | Self::CollectionSearch {
+                source,
+                value: other,
+                ..
+            }
+            | Self::StringIsCharBoundary {
+                source,
+                offset: other,
+            }
+            | Self::StringByteAt {
+                source,
+                offset: other,
+            }
+            | Self::StringScalarAt {
+                source,
+                offset: other,
+            }
+            | Self::StringNextScalar {
+                source,
+                offset: other,
+            }
+            | Self::StringScalarRead {
+                source,
+                offset: other,
+                ..
+            } => {
+                f(source);
+                f(other);
+            }
+            Self::ListPush { value, .. } => f(value),
+            Self::ListRemove { index, .. } => f(index),
+            Self::ListInsert { index, value, .. } => {
+                f(index);
+                f(value);
+            }
+            Self::ListLen { source } | Self::StringLen { source } | Self::Copy { source } => {
+                f(source)
+            }
+            Self::StringSearch {
+                source,
+                needle,
+                start,
+                ..
+            } => {
+                f(source);
+                f(needle);
+                if let Some(start) = start {
+                    f(start);
+                }
+            }
+            Self::StringSlice { source, start, end }
+            | Self::StringView {
+                source, start, end, ..
+            } => {
+                f(source);
+                f(start);
+                f(end);
+            }
+            Self::Capture(operand) | Self::Unary { operand, .. } => f(operand),
+            Self::Borrow { owner, .. } => f(owner),
+            Self::ArrayNew { init } => match init {
+                ArrayInit::Elements(elements) => {
+                    for element in elements {
+                        f(element);
+                    }
+                }
+                ArrayInit::Zeroed => {}
+            },
+            Self::ElementAddr { base, index, .. } => {
+                f(base);
+                f(index);
+            }
+            Self::StructNew { fields: items, .. } | Self::EnumNew { payload: items, .. } => {
+                for item in items {
+                    f(item);
+                }
+            }
+            Self::FieldAddr { base, .. }
+            | Self::VariantAddr { base, .. }
+            | Self::Extract { base, .. }
+            | Self::EnumTag { base }
+            | Self::VariantExtract { base, .. } => f(base),
+            Self::SwapPlaces { left, right } | Self::Binary { left, right, .. } => {
+                f(left);
+                f(right);
+            }
+            Self::Load { reference } => f(reference),
+            Self::Store { reference, value } => {
+                f(reference);
+                f(value);
+            }
+            Self::Call { callee, arguments } => {
+                f(callee);
+                for argument in arguments {
+                    f(argument);
+                }
+            }
+            Self::ClosureNew { captures, .. } => {
+                for capture in captures {
+                    f(capture);
+                }
+            }
+            Self::ClosureOwned { env, .. } => f(env),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::{Source, UseMode};
+
+    fn op(local: u32) -> Operand {
+        Operand {
+            source: Source::Local(LocalId(local)),
+            mode: UseMode::Read,
+            span: None,
+        }
+    }
+
+    #[test]
+    fn loan_reports_only_address_and_borrow_instructions() {
+        assert_eq!(
+            InstructionKind::Borrow {
+                loan: LoanId(7),
+                owner: op(0),
+                access: Access::Borrow,
+            }
+            .loan(),
+            Some(LoanId(7))
+        );
+        assert_eq!(
+            InstructionKind::StringView {
+                loan: LoanId(3),
+                access: Access::Borrow,
+                source: op(0),
+                start: op(1),
+                end: op(2),
+            }
+            .loan(),
+            Some(LoanId(3))
+        );
+        assert_eq!(InstructionKind::EmptyList.loan(), None);
+    }
+
+    #[test]
+    fn is_cleanup_identifies_scope_exit_markers() {
+        assert!(InstructionKind::EndStringLocal { local: LocalId(0) }.is_cleanup());
+        assert!(InstructionKind::EndListLocal { local: LocalId(0) }.is_cleanup());
+        assert!(InstructionKind::EndStructLocal { local: LocalId(0) }.is_cleanup());
+        assert!(!InstructionKind::DropLocal { value: op(0) }.is_cleanup());
+    }
+
+    #[test]
+    fn for_each_operand_visits_nested_operands_in_order() {
+        let mut seen = Vec::new();
+        let kind = InstructionKind::Call {
+            callee: op(0),
+            arguments: vec![op(1), op(2)],
+        };
+        kind.for_each_operand(|operand| seen.push(operand.source));
+        assert_eq!(
+            seen,
+            vec![
+                Source::Local(LocalId(0)),
+                Source::Local(LocalId(1)),
+                Source::Local(LocalId(2)),
+            ]
+        );
+    }
+}

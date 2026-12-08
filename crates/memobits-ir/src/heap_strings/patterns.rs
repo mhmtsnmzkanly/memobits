@@ -693,12 +693,7 @@ pub(crate) fn array_move_source(
 }
 
 pub(super) fn is_cleanup(instruction: &Instruction) -> bool {
-    matches!(
-        instruction.kind,
-        InstructionKind::EndStringLocal { .. }
-            | InstructionKind::EndListLocal { .. }
-            | InstructionKind::EndStructLocal { .. }
-    )
+    instruction.kind.is_cleanup()
 }
 
 /// A direct call may move a local into an owned String parameter.

@@ -215,13 +215,8 @@ impl Program {
                         id,
                         block_id,
                     );
-                    if let InstructionKind::Borrow { loan, .. }
-                    | InstructionKind::ElementAddr { loan, .. }
-                    | InstructionKind::FieldAddr { loan, .. }
-                    | InstructionKind::StringView { loan, .. }
-                    | InstructionKind::VariantAddr { loan, .. } = &instruction.kind
-                    {
-                        if !loans.insert(*loan) {
+                    if let Some(loan) = instruction.kind.loan() {
+                        if !loans.insert(loan) {
                             push(
                                 &mut errors,
                                 id,

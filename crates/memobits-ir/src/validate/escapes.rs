@@ -654,10 +654,7 @@ pub(super) fn validate_operand_escapes(
                             function.values.get(output.0 as usize)
                                 .is_some_and(|ty| owner_model::owns_string_storage(program, ty))
                                 && block.instructions[position + 1..].iter()
-                                    .find(|next| !matches!(next.kind,
-                                        InstructionKind::EndStringLocal { .. }
-                                            | InstructionKind::EndListLocal { .. }
-                                            | InstructionKind::EndStructLocal { .. }))
+                                    .find(|next| !next.kind.is_cleanup())
                                     .is_some_and(|next| matches!(&next.kind,
                                         InstructionKind::Assign { value, initialize: true, .. }
                                             if value.source == Source::Value(instruction.output.unwrap())
