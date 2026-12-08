@@ -1994,8 +1994,19 @@ impl Parser {
             let (try_span, operand, handler) = self.try_parts()?;
             let arms = match handler {
                 Some(handler) => {
-                    // `try e else { ... }` ends at its closing brace.
-                    self.eat(";");
+                    // `try e else { ... }` ends at its closing brace. Without a
+                    // `;` and directly before the block's `}`, it is the
+                    // block's tail value.
+                    if !self.eat(";") && self.at("}") {
+                        return Ok((
+                            None,
+                            Some(Self::try_match(
+                                try_span,
+                                operand,
+                                TryArms::Handler(handler),
+                            )),
+                        ));
+                    }
                     TryArms::Handler(handler)
                 }
                 None => {

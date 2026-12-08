@@ -7957,6 +7957,8 @@ impl Checker {
                         )
                         && self.index_base != expr as *const Expr as usize
                         && !self.array_allowed(expr)
+                        && !matches!(&binding.ty, Ty::Tuple(id, ..)
+                            if self.table.info(*id).fields.is_empty())
                     {
                         self.error(
                             17,

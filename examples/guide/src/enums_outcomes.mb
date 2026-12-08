@@ -1061,3 +1061,36 @@ test fn postfix_propagate_result() {
     assert(parse_and_double(false, 21).is_err());
     assert(parse_and_double(true, -1).is_err());
 }
+
+// `try expr else { ... }` as the last item of a block is the block's value,
+// and a `try` on a `() ! E` call works as a statement.
+fn first_or_default(items: borrow List<i32>) -> i32 {
+    try items.get(0u32) else { -1 }
+}
+
+fn check_flag(ok: bool) -> () ! Error {
+    if ok { Ok(()) } else { Err(Error { code: 3 }) }
+}
+
+fn run_checks(first: bool, second: bool) -> i32 ! Error {
+    try check_flag(first) else err { return Err(err); };
+    try check_flag(second) else err { return Err(err); };
+    Ok(7)
+}
+
+test fn try_else_tail_and_unit_statement() {
+    let empty: List<i32> = [];
+    assert(first_or_default(empty.borrow()) == -1);
+    let filled: List<i32> = [5];
+    assert(first_or_default(filled.borrow()) == 5);
+    let good := match run_checks(true, true) {
+        Ok(value) => value,
+        Err(_) => -1,
+    };
+    assert(good == 7);
+    let bad := match run_checks(true, false) {
+        Ok(_) => false,
+        Err(_) => true,
+    };
+    assert(bad);
+}
