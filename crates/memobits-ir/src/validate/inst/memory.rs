@@ -1,8 +1,8 @@
+use crate::heap_strings::patterns::list_share_destination;
 use crate::ids::{BlockId, FunctionId};
 use crate::inst::{Instruction, InstructionKind};
 use crate::ops::{Source, UseMode};
 use crate::program::{Function, Program, ValidationError};
-use crate::scoped_string;
 use crate::types::{is_integer, Access, Type, TypeDef, TypeDefKind};
 use crate::validate::{operand_type, push};
 
@@ -557,8 +557,7 @@ pub(super) fn validate(
                     inner,
                 }) => {
                     if matches!(inner.as_ref(), Type::List(_) | Type::Box(_))
-                        && scoped_string::list_share_destination(function, reference, &inner)
-                            .is_none()
+                        && list_share_destination(function, reference, &inner).is_none()
                     {
                         push(
                             errors,

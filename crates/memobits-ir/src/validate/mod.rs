@@ -1,5 +1,7 @@
 pub mod cfg;
+mod escapes;
 pub mod inst;
+mod scoped_string;
 pub mod types;
 
 use crate::ids::{BlockId, FunctionId, ValueId, HOST_IMPORT_MODULE};
@@ -7,8 +9,8 @@ use crate::inst::InstructionKind;
 use crate::ops::{Operand, Source, UseMode};
 use crate::program::{Function, Program, ValidationError};
 use crate::types::Type;
-use crate::{scoped_string, validate_operand_escapes};
 use cfg::validate_terminator;
+use escapes::validate_operand_escapes;
 use inst::{validate_extract_consumption, validate_instruction};
 use std::collections::HashSet;
 use types::{
