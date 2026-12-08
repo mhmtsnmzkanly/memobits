@@ -544,6 +544,19 @@ fn count_either(first: bool) -> List<i32> {
 
 fn bag_total(bag: Bag) -> i32 { bag.items.len() as i32 + bag.label.len() as i32 }
 
+// A list literal, empty or not, can be returned directly with `return`.
+fn early_list(empty: bool) -> List<i32> {
+    if empty { return []; }
+    return [1, 2];
+}
+
+test fn return_list_literal() {
+    let none := early_list(true);
+    assert(none.len() == 0u32);
+    let two := early_list(false);
+    assert(two.len() == 2u32);
+}
+
 test fn list_call_results() {
     let a := count_either(true);
     let b := count_either(false);

@@ -2687,6 +2687,34 @@ impl<'a> Builder<'a> {
                             let result = self.function.signature.result.as_ref().clone();
                             self.lower_expr(expr)
                                 .and_then(|value| self.owned_result(value, &result))
+                                .and_then(|value| {
+                                    // A list literal such as `[]` is bound to a
+                                    // named local first: a list result must
+                                    // leave as a whole local.
+                                    if matches!(expr.kind, ExprKind::Array(_))
+                                        && matches!(result, Type::List(_))
+                                        && !matches!(value.source, Source::Local(_))
+                                    {
+                                        let local = self.hidden_local(
+                                            "returned list",
+                                            result.clone(),
+                                            expr.span,
+                                        );
+                                        self.emit(
+                                            expr.span,
+                                            InstructionKind::Assign {
+                                                target: local,
+                                                value: consume(value),
+                                                initialize: true,
+                                            },
+                                            None,
+                                        );
+                                        self.owned_locals.push(local);
+                                        Some(op(Source::Local(local), expr.span))
+                                    } else {
+                                        Some(value)
+                                    }
+                                })
                         }
                         None => None,
                     };
