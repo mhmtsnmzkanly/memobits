@@ -5,8 +5,10 @@ use std::collections::HashSet;
 mod ids;
 mod inst;
 mod ops;
+mod owner_model;
 mod program;
 mod scoped_string;
+mod type_queries;
 mod types;
 
 pub use ids::{
@@ -18,11 +20,11 @@ pub use ops::{
     ArrayInit, BinaryOp, Constant, InterpolationAlignment, InterpolationFormat, InterpolationPart,
     InterpolationRadix, Operand, Source, StringSearchMode, UnaryOp, UseMode,
 };
-pub use program::{Block, Function, Local, LocalKind, Program, ValidationError};
-pub use scoped_string::{
-    is_nominal_string_owner, is_string_owner_transport, HeapStrings, OwnerStructDef, OwnerTyView,
-    OwnerTypeModel,
+pub use owner_model::{
+    is_nominal_string_owner, is_string_owner_transport, OwnerStructDef, OwnerTyView, OwnerTypeModel,
 };
+pub use program::{Block, Function, Local, LocalKind, Program, ValidationError};
+pub use scoped_string::HeapStrings;
 use types::{is_integer, is_numeric, is_signed_integer, primitive_name};
 pub use types::{
     Access, EntryOutcome, ErrorAncestry, FieldDef, ParameterType, Primitive, Signature, Type,
@@ -270,196 +272,6 @@ impl Program {
 }
 
 impl Program {
-    /// Check the compiler-known error layout consumed by the UTF-8 backend.
-    pub fn utf8_outcome_error(&self, ty: &Type, success: &Type) -> Option<TypeId> {
-        let Type::Enum(result) = ty else {
-            return None;
-        };
-        let result = self.types.get(result.0 as usize)?;
-        if result.entry_outcome != Some(EntryOutcome::Result) {
-            return None;
-        }
-        let TypeDefKind::Enum { variants } = &result.kind else {
-            return None;
-        };
-        let [ok, err] = variants.as_slice() else {
-            return None;
-        };
-        let [Type::Struct(error)] = err.payload.as_slice() else {
-            return None;
-        };
-        let def = self.types.get(error.0 as usize)?;
-        let TypeDefKind::Struct { fields } = &def.kind else {
-            return None;
-        };
-        let [code, offset] = fields.as_slice() else {
-            return None;
-        };
-        let Type::Enum(option) = offset.ty else {
-            return None;
-        };
-        let Some(ErrorAncestry::Derived(parent)) = def.error_ancestry else {
-            return None;
-        };
-        (ok.payload.as_slice() == std::slice::from_ref(success)
-            && def.path.module == ["__prelude"]
-            && def.path.name == "Utf8Error"
-            && code.name == "code"
-            && code.ty == Type::Primitive(Primitive::U32)
-            && offset.name == "offset"
-            && self.types.get(parent.0 as usize)?.error_ancestry == Some(ErrorAncestry::Root)
-            && self
-                .types
-                .get(option.0 as usize)?
-                .is_scalar_option("i32?", Primitive::I32))
-        .then_some(*error)
-    }
-
-    fn is_borrow_option(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Enum(id) if self.types.get(id.0 as usize)
-            .and_then(TypeDef::borrow_option_referent).is_some())
-    }
-
-    fn is_borrow_string_option(&self, ty: &Type) -> bool {
-        let Type::Enum(id) = ty else {
-            return false;
-        };
-        let Some(definition) = self.types.get(id.0 as usize) else {
-            return false;
-        };
-        if definition
-            .borrow_option_referent()
-            .is_some_and(|referent| *referent == Type::String)
-        {
-            return true;
-        }
-        definition
-            .option_payload()
-            .is_some_and(|payload| self.is_borrow_string_option(payload))
-    }
-
-    fn borrowed_string_option_count(&self, ty: &Type) -> usize {
-        self.borrowed_string_option_count_inner(ty, &mut HashSet::new())
-    }
-
-    fn borrowed_string_option_count_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> usize {
-        if self.is_borrow_string_option(ty) {
-            return 1;
-        }
-        match ty {
-            Type::Struct(id) | Type::Enum(id) => {
-                if !active.insert(*id) {
-                    return 0;
-                }
-                let count = self.types.get(id.0 as usize).map_or(0, |definition| {
-                    let payloads = match &definition.kind {
-                        TypeDefKind::Struct { fields } => {
-                            fields.iter().map(|field| &field.ty).collect::<Vec<_>>()
-                        }
-                        TypeDefKind::Enum { variants } => variants
-                            .iter()
-                            .flat_map(|variant| variant.payload.iter())
-                            .collect::<Vec<_>>(),
-                    };
-                    payloads
-                        .into_iter()
-                        .map(|payload| self.borrowed_string_option_count_inner(payload, active))
-                        .fold(0usize, usize::saturating_add)
-                });
-                active.remove(id);
-                count
-            }
-            Type::Array { element, len } => self
-                .borrowed_string_option_count_inner(element, active)
-                .saturating_mul(*len as usize),
-            _ => 0,
-        }
-    }
-
-    fn contains_borrow_option(&self, ty: &Type) -> bool {
-        self.contains_borrow_option_inner(ty, &mut HashSet::new())
-    }
-
-    fn contains_borrow_option_inner(&self, ty: &Type, active: &mut HashSet<TypeId>) -> bool {
-        match ty {
-            Type::Array { element, .. } | Type::Reference { inner: element, .. } => {
-                self.contains_borrow_option_inner(element, active)
-            }
-            Type::Function(signature) => self.signature_contains_borrow_option(signature),
-            Type::Struct(id) | Type::Enum(id) => {
-                if !active.insert(*id) {
-                    return false;
-                }
-                let contains = self.types.get(id.0 as usize).is_some_and(|definition| {
-                    match &definition.kind {
-                        TypeDefKind::Struct { fields } => fields
-                            .iter()
-                            .any(|field| self.contains_borrow_option_inner(&field.ty, active)),
-                        TypeDefKind::Enum { variants } => {
-                            definition.borrow_option_referent().is_some()
-                                || variants.iter().any(|variant| {
-                                    variant.payload.iter().any(|payload| {
-                                        self.contains_borrow_option_inner(payload, active)
-                                    })
-                                })
-                        }
-                    }
-                });
-                active.remove(id);
-                contains
-            }
-            _ => false,
-        }
-    }
-
-    fn signature_contains_borrow_option(&self, signature: &Signature) -> bool {
-        let borrowed_result = self.borrowed_string_option_count(&signature.result) > 0
-            && self.contains_borrow_option(&signature.result);
-        let source_is_valid = signature
-            .borrowed_result_source
-            .and_then(|source| signature.parameters.get(source))
-            .is_some_and(|parameter| {
-                matches!(parameter.access, Access::Borrow | Access::Share)
-                    && parameter.ty == Type::String
-            });
-        (self.contains_borrow_option(&signature.result) && !(borrowed_result && source_is_valid))
-            || (borrowed_result != signature.borrowed_result_source.is_some())
-            || (signature.borrowed_result_source.is_some() && !source_is_valid)
-            || signature
-                .parameters
-                .iter()
-                .any(|parameter| self.contains_borrow_option(&parameter.ty))
-    }
-
-    fn valid_field_type(&self, ty: &Type) -> bool {
-        field_type_is_valid(ty, self.types.len())
-            && (!self.contains_borrow_option(ty) || self.borrowed_string_option_count(ty) > 0)
-    }
-
-    fn has_error_ancestor(&self, actual: &Type, expected: &Type) -> bool {
-        let (Type::Struct(mut child), Type::Struct(ancestor)) = (actual, expected) else {
-            return false;
-        };
-        if child == *ancestor {
-            return false;
-        }
-        // Validation also runs on IR with malformed or cyclic parent links.
-        for _ in &self.types {
-            let Some(ErrorAncestry::Derived(parent)) = self
-                .types
-                .get(child.0 as usize)
-                .and_then(|ty| ty.error_ancestry)
-            else {
-                break;
-            };
-            if parent == *ancestor {
-                return true;
-            }
-            child = parent;
-        }
-        false
-    }
-
     fn validate_types(&self, errors: &mut Vec<ValidationError>) {
         let mut paths = HashSet::new();
         let root = self
@@ -626,57 +438,6 @@ impl Program {
                 });
             }
         }
-    }
-
-    /// Whether type `from` contains type `to` by value (one or more steps).
-    fn type_reaches(&self, from: usize, to: usize) -> bool {
-        let mut seen = HashSet::new();
-        let mut pending = vec![from];
-        let mut first = true;
-        while let Some(current) = pending.pop() {
-            if !first && current == to {
-                return true;
-            }
-            first = false;
-            if !seen.insert(current) {
-                continue;
-            }
-            match &self.types[current].kind {
-                TypeDefKind::Struct { fields } => {
-                    for field in fields {
-                        collect_struct_ids(&field.ty, &mut pending, self.types.len());
-                    }
-                }
-                TypeDefKind::Enum { variants } => {
-                    for ty in variants.iter().flat_map(|variant| &variant.payload) {
-                        collect_struct_ids(ty, &mut pending, self.types.len());
-                    }
-                }
-            }
-        }
-        false
-    }
-}
-
-fn collect_struct_ids(ty: &Type, out: &mut Vec<usize>, count: usize) {
-    match ty {
-        Type::Struct(id) | Type::Enum(id) if (id.0 as usize) < count => out.push(id.0 as usize),
-        Type::Array { element, .. } => collect_struct_ids(element, out, count),
-        _ => {}
-    }
-}
-
-/// Field, payload and array-element types: non-Unit primitives, structs and enums in range, and
-/// arrays of those, at any depth.
-fn field_type_is_valid(ty: &Type, type_count: usize) -> bool {
-    match ty {
-        Type::Primitive(kind) => *kind != Primitive::Unit,
-        Type::String | Type::Function(_) => true,
-        Type::Struct(id) | Type::Enum(id) => (id.0 as usize) < type_count,
-        Type::Array { element, .. } | Type::List(element) | Type::Box(element) => {
-            field_type_is_valid(element, type_count)
-        }
-        _ => false,
     }
 }
 
@@ -1511,7 +1272,7 @@ fn validate_instruction(
                 || !function
                     .locals
                     .get(local.0 as usize)
-                    .is_some_and(|local| scoped_string::owns_string_aggregate(program, &local.ty))
+                    .is_some_and(|local| owner_model::owns_string_aggregate(program, &local.ty))
             {
                 let message = function.locals.get(local.0 as usize).map_or(
                     "struct scope exit requires a String-owning struct local and no output",
@@ -3781,7 +3542,7 @@ fn validate_operand_escapes(
         for (position, instruction) in block.instructions.iter().enumerate() {
             match &instruction.kind {
                 InstructionKind::Capture(value) => {
-                    let returns_owned_tuple = scoped_string::owns_string_aggregate(
+                    let returns_owned_tuple = owner_model::owns_string_aggregate(
                         program,
                         function.signature.result.as_ref(),
                     );
@@ -3808,7 +3569,7 @@ fn validate_operand_escapes(
                                             matches!(&definition.kind, TypeDefKind::Enum { variants }
                                                 if variants.get(*variant as usize).is_some_and(|item|
                                                     item.payload.get(field)
-                                                        .is_some_and(|payload_ty| scoped_string::owns_string_storage(program, payload_ty)))))
+                                                        .is_some_and(|payload_ty| owner_model::owns_string_storage(program, payload_ty)))))
                                 })
                         })
                     });
@@ -3841,7 +3602,7 @@ fn validate_operand_escapes(
                                         && argument.mode == UseMode::Consume
                                         && parameter.access == Access::Owned
                                         && parameter.ty == *source_ty
-                                        && scoped_string::owns_string_aggregate(program, source_ty)
+                                        && owner_model::owns_string_aggregate(program, source_ty)
                                 },
                             )
                         })
@@ -3883,7 +3644,7 @@ fn validate_operand_escapes(
                                         .is_some_and(|ty| {
                                             matches!(ty, Type::Array { element, .. }
                                         if **element == *source_ty
-                                            && scoped_string::owns_string_storage(program, element))
+                                            && owner_model::owns_string_storage(program, element))
                                         })
                                     && elements.iter().any(|element| {
                                         element.source == Source::Value(output)
@@ -3903,7 +3664,7 @@ fn validate_operand_escapes(
                         else {
                             return false;
                         };
-                        scoped_string::owns_string_storage(program, source_ty)
+                        owner_model::owns_string_storage(program, source_ty)
                             && block.instructions[position + 1..].iter().any(|candidate| {
                                 matches!(&candidate.kind, InstructionKind::ListPush { target, value: pushed } | InstructionKind::ListInsert { target, value: pushed, .. }
                                     if pushed.source == Source::Value(output)
@@ -3965,9 +3726,7 @@ fn validate_operand_escapes(
                             .values
                             .get(base_value.0 as usize)
                             .is_some_and(|ty| {
-                                scoped_string::enum_variant_owns_string_storage(
-                                    program, ty, *variant,
-                                )
+                                owner_model::enum_variant_owns_string_storage(program, ty, *variant)
                             });
                         if payload_owns_heap {
                             let defining = block.instructions[..position]
@@ -3997,7 +3756,7 @@ fn validate_operand_escapes(
                                 .locals
                                 .get(local.0 as usize)
                                 .is_some_and(|binding| {
-                                    scoped_string::enum_variant_owns_string_storage(
+                                    owner_model::enum_variant_owns_string_storage(
                                         program,
                                         &binding.ty,
                                         *variant,
@@ -4027,7 +3786,7 @@ fn validate_operand_escapes(
                             matches!(&definition.kind, TypeDefKind::Enum { variants }
                                 if variants.get(*variant_index as usize).is_some_and(|declared_variant| {
                                     declared_variant.payload.iter().enumerate().any(|(field, payload_ty)| {
-                                        if !scoped_string::owns_string_storage(program, payload_ty) {
+                                        if !owner_model::owns_string_storage(program, payload_ty) {
                                             return false;
                                         }
                                         block.instructions.iter().enumerate().any(|(extract_position, candidate)| {
@@ -4077,7 +3836,7 @@ fn validate_operand_escapes(
                         || (final_extract_consumes_owner
                         && instruction.output.is_some_and(|output| {
                             function.values.get(output.0 as usize)
-                                .is_some_and(|ty| scoped_string::owns_string_storage(program, ty))
+                                .is_some_and(|ty| owner_model::owns_string_storage(program, ty))
                                 && block.instructions[position + 1..].iter()
                                     .find(|next| !matches!(next.kind,
                                         InstructionKind::EndStringLocal { .. }
@@ -4107,13 +3866,11 @@ fn validate_operand_escapes(
                     // Tuples and admitted nominal owners may hold owners moved in
                     // from named locals (nested structs, arrays of owners).
                     let enclosing_owner =
-                        scoped_string::is_string_owner_transport(
-                            &program.types,
-                            &Type::Struct(*ty),
-                        ) || program.types.get(ty.0 as usize).is_some_and(|definition| {
-                            definition.path.module.as_slice() == ["\0tuple"]
-                                || definition.error_ancestry.is_some()
-                        });
+                        owner_model::is_string_owner_transport(&program.types, &Type::Struct(*ty))
+                            || program.types.get(ty.0 as usize).is_some_and(|definition| {
+                                definition.path.module.as_slice() == ["\0tuple"]
+                                    || definition.error_ancestry.is_some()
+                            });
                     for (index, field) in fields.iter().enumerate() {
                         let direct_string_move = field.mode == UseMode::Consume
                             && matches!(field.source, Source::Local(local)
@@ -4136,12 +3893,12 @@ fn validate_operand_escapes(
                                                     |d| d.path.module.as_slice() == ["\0tuple"],
                                                 );
                                             (!is_array
-                                                && scoped_string::tuple_owns_string(
+                                                && owner_model::tuple_owns_string(
                                                     program, nested.0,
                                                 ))
                                                 || (enclosing_owner
                                                     && !(is_array && nested_is_tuple)
-                                                    && scoped_string::is_string_owner_transport(
+                                                    && owner_model::is_string_owner_transport(
                                                         &program.types,
                                                         element,
                                                     ))
@@ -4158,10 +3915,7 @@ fn validate_operand_escapes(
                                 .and_then(|fields| fields.get(index))
                                 .is_some_and(|definition| {
                                     matches!(definition.ty, Type::Enum(_))
-                                        && scoped_string::owns_string_storage(
-                                            program,
-                                            &definition.ty,
-                                        )
+                                        && owner_model::owns_string_storage(program, &definition.ty)
                                         && matches!(field.source, Source::Local(local)
                                             if function.locals.get(local.0 as usize)
                                                 .is_some_and(|local| local.ty == definition.ty))
@@ -4192,7 +3946,7 @@ fn validate_operand_escapes(
                                 && matches!(operand.source, Source::Local(local)
                                     if function.locals.get(local.0 as usize).is_some_and(|binding|
                                         binding.ty == Type::String
-                                            || scoped_string::owns_string_aggregate(program, &binding.ty)));
+                                            || owner_model::owns_string_aggregate(program, &binding.ty)));
                             if !transferred_owned_payload {
                                 report(block_id, operand, true, false);
                             }
@@ -4223,7 +3977,7 @@ fn validate_operand_escapes(
                             let moved_owner = destination
                                 && element.mode == UseMode::Consume
                                 && element_ty.is_some_and(|ty| {
-                                    scoped_string::owns_string_storage(program, ty)
+                                    owner_model::owns_string_storage(program, ty)
                                         && matches!(element.source, Source::Local(local)
                                             if function.locals.get(local.0 as usize)
                                                 .is_some_and(|binding| binding.ty == *ty))
@@ -4304,7 +4058,7 @@ fn validate_operand_escapes(
                     let moved_owner = value.mode == UseMode::Consume
                         && matches!(value.source, Source::Local(local)
                         if function.locals.get(local.0 as usize).is_some_and(|binding|
-                            scoped_string::owns_string_storage(program, &binding.ty)
+                            owner_model::owns_string_storage(program, &binding.ty)
                                 && function.locals.get(target.0 as usize).is_some_and(|list| {
                                     let list = match &list.ty {
                                         Type::Reference { inner, .. } => inner.as_ref(),
@@ -4430,7 +4184,7 @@ fn validate_operand_escapes(
                 }
             }
             TerminatorKind::Return(Some(value)) => {
-                let tuple_move = scoped_string::is_string_owner_transport(
+                let tuple_move = owner_model::is_string_owner_transport(
                     &program.types,
                     function.signature.result.as_ref(),
                 ) && matches!(value.source, Source::Local(_))
