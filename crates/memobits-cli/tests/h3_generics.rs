@@ -760,3 +760,54 @@ fn specialization_limit_and_conflicting_consts() {
         "expected array<i32, 1>, found array<i32, 2>",
     );
 }
+
+#[test]
+fn imported_generic_types_resolve_arguments_in_the_using_module() {
+    // `Job` and `Label` are private to `main`; `lib` declares the generic
+    // types. A type argument is resolved where it is written, then carried
+    // into the declaring module's fields by its definition path.
+    verify(
+        &fixture_using(
+            &[
+                (
+                    "lib",
+                    "use alloc::List;\n\
+                     pub type Holder<T> { pub value: T }\n\
+                     pub type Bag<T> { pub items: List<T> }\n\
+                     pub type Pair<A, B> { pub left: A, pub right: B }\n\
+                     pub interface Ranked { fn rank(borrow self) -> i32; }\n\
+                     pub type Best<T> where T: Ranked { pub value: T } extend {\n\
+                         pub fn score(borrow self) -> i32 { self.value.rank() of Ranked }\n\
+                     }",
+                ),
+                (
+                    "main",
+                    "use alloc::List;\n\
+                     use lib;\n\
+                     use self::lib::{Best, Bag, Holder, Pair, Ranked};\n\
+                     type Job { n: i32 }\n\
+                     type Label { text: string }\n\
+                     extend Job of Ranked { fn rank(borrow self) -> i32 { self.n * 10 } }\n\
+                     fn peek(h: borrow Holder<Job>) -> i32 { h.value.n }\n\
+                     fn count(b: borrow Bag<Holder<Label>>) -> i32 {\n\
+                         (b.items.len() + b.items[0].value.text.len()) as i32\n\
+                     }\n\
+                     fn both(p: borrow Pair<Job, lib::Holder<i32>>) -> i32 { p.left.n + p.right.value }\n\
+                     fn main() -> i32 {\n\
+                         let h := Holder<Job> { value: Job { n: 7 } };\n\
+                         var b := Bag<Holder<Label>> { items: [] };\n\
+                         let text := \"abc\".concat(\"\");\n\
+                         b.items.push(Holder<Label> { value: Label { text: text } });\n\
+                         let p := Pair<Job, lib::Holder<i32>> { left: Job { n: 1 }, right: Holder<i32> { value: 2 } };\n\
+                         let best := Best<Job> { value: Job { n: 3 } };\n\
+                         peek(h.borrow()) + count(b.borrow()) + both(p.borrow()) + best.score()\n\
+                     }",
+                ),
+            ],
+            "",
+        ),
+        0,
+        44,
+        "imported generic types with local arguments",
+    );
+}

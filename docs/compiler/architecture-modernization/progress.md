@@ -939,6 +939,7 @@ Fixed, each with a guide `test fn` (guide count 249 → 262):
 | RE001 | `clear()` on a `share List<T>` parameter with heap elements sized too few cleanup locals | `memobits-wasm` `max_string_array_depth` |
 | TE018 | destructuring a heap-owning nominal struct (named local or call result, including `try ... else`) | `lower.rs` `lower_owner_destructure`, `scoped_string.rs` `tuple_destructure_extractions` |
 | TE017 | user methods named `contains` / `index_of` win over the built-in on user types | `types.rs` method dispatch (`user_method_receiver`) |
+| TE001 | an imported generic type takes type arguments declared in the using module (`Heap<Job>` with a private `Job`, nested `Bag<Holder<Label>>`) | `typetable.rs` `instantiate_generic_type`, `qualify_type` |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory

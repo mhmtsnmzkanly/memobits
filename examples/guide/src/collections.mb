@@ -801,3 +801,18 @@ test fn list_insert_and_remove_transfer_owned_elements() {
     assert(tail.starts_with("tail!"));
     assert(words.len() == 0);
 }
+
+// Public generic containers for the cross-module generics example in
+// `generics.mb`: there they are instantiated with types that only that module
+// can name. `Scale` puts its bound on the type, so each instantiation uses the
+// `Weighed` implementation visible where it is named.
+pub type Shelf<T> { pub items: List<T> }
+pub interface Weighed { fn weight(borrow self) -> u32; }
+
+pub type Scale<T> where T: Weighed { pub items: List<T> } extend {
+    pub fn total(borrow self) -> u32 {
+        var sum: u32 = 0;
+        loop i in 0..self.items.len() { sum += self.items[i].weight() of Weighed; }
+        sum
+    }
+}

@@ -1,4 +1,7 @@
 use aggregates;
+use alloc::List;
+use collections;
+use collections::{Scale, Shelf, Weighed};
 
 type Box<T> { value: T } extend {
     fn read_value(borrow self) -> T { self.value }
@@ -551,4 +554,34 @@ test fn generic_associated_function_infers_its_type_parameter() {
 test fn cross_module_public_associated_function() {
     let counter := aggregates::ExportedCounter::starting_at(41);
     assert(counter.incremented() == 42);
+}
+
+// A generic type imported from another module takes type arguments this module
+// declares, even private ones: `Shelf<Parcel>` in a signature, nested
+// `Shelf<Shelf<Parcel>>`, and a `Scale<Parcel>` whose `Weighed` bound is met
+// by a private extension here. (`Shelf`, `Scale` and `Weighed` are declared in
+// `collections.mb`; the direct `use collections;` activates its `pub extend`.)
+type Parcel { label: string, grams: u32 }
+extend Parcel of Weighed { fn weight(borrow self) -> u32 { self.grams } }
+
+fn shelf_grams(shelf: borrow Shelf<Parcel>) -> u32 {
+    var sum: u32 = 0;
+    loop i in 0..shelf.items.len() { sum += shelf.items[i].grams; }
+    sum
+}
+
+test fn imported_generic_types_take_local_arguments() {
+    let label := "books".concat("");
+    var shelf := Shelf<Parcel> { items: [] };
+    shelf.items.push(Parcel { label: label, grams: 900 });
+    shelf.items.push(Parcel { label: "cups", grams: 300 });
+    assert(shelf_grams(shelf.borrow()) == 1200);
+    assert(shelf.items[0].label.len() == 5);
+    var rack := Shelf<Shelf<Parcel>> { items: [] };
+    rack.items.push(shelf);
+    assert(rack.items[0].items.len() == 2);
+    var scale := Scale<Parcel> { items: [] };
+    scale.items.push(Parcel { label: "lamp", grams: 1500 });
+    scale.items.push(Parcel { label: "pen", grams: 20 });
+    assert(scale.total() == 1520);
 }

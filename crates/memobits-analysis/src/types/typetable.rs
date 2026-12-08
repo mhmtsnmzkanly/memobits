@@ -1532,8 +1532,47 @@ impl TypeTable {
         result
     }
 
+    /// `ty` with every nominal path rewritten to its definition key, so the
+    /// type means the same thing when resolved from another module (a generic
+    /// type's fields are resolved in the module that declares it).
+    fn qualify_type(&self, module: &str, ty: &Type) -> Type {
+        let mut output = ty.clone();
+        if templates::lookup_type(ty).is_none() {
+            if let Some((definition_key, _)) = self.lookup_definition(module, ty) {
+                output.path = normalize(definition_key)
+                    .split("::")
+                    .map(str::to_owned)
+                    .collect();
+            }
+        }
+        output.arguments = ty
+            .arguments
+            .iter()
+            .map(|argument| match argument {
+                TypeArgument::Type(inner) => TypeArgument::Type(self.qualify_type(module, inner)),
+                TypeArgument::TupleField { label, ty } => TypeArgument::TupleField {
+                    label: label.clone(),
+                    ty: Box::new(self.qualify_type(module, ty)),
+                },
+                TypeArgument::Reference {
+                    span,
+                    access,
+                    referent,
+                } => TypeArgument::Reference {
+                    span: *span,
+                    access: *access,
+                    referent: self.qualify_type(module, referent),
+                },
+                other => other.clone(),
+            })
+            .collect();
+        output
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn instantiate_generic_type(
         &self,
+        user_module: &str,
         definition_key: &str,
         module: &str,
         name: &str,
@@ -1558,8 +1597,11 @@ impl TypeTable {
         for (parameter, argument) in parameters.iter().zip(&written.arguments) {
             match (&parameter.kind, argument) {
                 (GenericParameterKind::Type, TypeArgument::Type(ty)) => {
-                    let ty_value = self.resolve(module, ty)?;
-                    type_substitutions.insert(parameter.name.clone(), ty.clone());
+                    // The argument is written in the using module; the fields it
+                    // is substituted into are resolved in the declaring one.
+                    let ty_value = self.resolve(user_module, ty)?;
+                    type_substitutions
+                        .insert(parameter.name.clone(), self.qualify_type(user_module, ty));
                     resolved.push(ResolvedArgument::Type(ty_value));
                 }
                 (GenericParameterKind::Const(_), TypeArgument::Integer(integer)) => {
@@ -2106,15 +2148,16 @@ impl TypeTable {
             Some((
                 definition_key,
                 Def::Generic {
-                    module,
+                    module: declaring_module,
                     name,
                     parameters,
                     definition,
                     ..
                 },
             )) => self.instantiate_generic_type(
-                definition_key,
                 module,
+                definition_key,
+                declaring_module,
                 name,
                 parameters,
                 definition,
