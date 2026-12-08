@@ -5649,11 +5649,8 @@ impl Checker {
     }
     fn associated_function_hint(&self, ty: &Ty, field_name: &str) -> Option<String> {
         let mut current = ty;
-        loop {
-            match current {
-                Ty::Reference { inner, .. } | Ty::Box(inner) => current = inner,
-                _ => break,
-            }
+        while let Ty::Reference { inner, .. } | Ty::Box(inner) = current {
+            current = inner;
         }
         let raw_name = match current {
             Ty::Struct(_, name) | Ty::Enum(_, name) => name.split('<').next().unwrap_or(name),
@@ -7261,65 +7258,62 @@ impl Checker {
         };
         let mut declared_payload: Option<Vec<Ty>> = None;
         let mut selected: Option<u32> = None;
-        match &resolved {
-            Some((Ty::Enum(pattern_enum, pattern_name), variant)) => {
-                let pattern_info = table.info(*pattern_enum);
-                match expected {
-                    Ty::Enum(expected_enum, _) if expected_enum != pattern_enum => {
-                        self.error(
-                            30,
-                            span,
-                            format!(
-                                "pattern '{}' belongs to enum '{}', but the value being matched has type '{}'",
-                                path.join("::"),
-                                pattern_name,
-                                name(expected)
-                            ),
-                        );
-                    }
-                    Ty::Enum(..) => match variant {
-                        None => self.error(
-                            30,
-                            span,
-                            format!(
-                                "enum '{}' has no variant '{}'",
-                                pattern_info.name,
-                                path[path.len() - 1]
-                            ),
-                        ),
-                        Some(variant) => {
-                            let declared = &pattern_info.variants[*variant as usize];
-                            selected = Some(*variant);
-                            declared_payload = Some(declared.payload.clone());
-                            if slots.len() != declared.payload.len() {
-                                self.error(
-                                    30,
-                                    span,
-                                    format!(
-                                        "variant '{}::{}' has {} payload value(s) but the pattern binds {}; bind each one by name or `_`",
-                                        pattern_info.name,
-                                        declared.name,
-                                        declared.payload.len(),
-                                        slots.len()
-                                    ),
-                                );
-                            }
-                        }
-                    },
-                    Ty::Error | Ty::Never => {}
-                    other => self.error(
+        if let Some((Ty::Enum(pattern_enum, pattern_name), variant)) = &resolved {
+            let pattern_info = table.info(*pattern_enum);
+            match expected {
+                Ty::Enum(expected_enum, _) if expected_enum != pattern_enum => {
+                    self.error(
                         30,
                         span,
                         format!(
                             "pattern '{}' belongs to enum '{}', but the value being matched has type '{}'",
                             path.join("::"),
                             pattern_name,
-                            name(other)
+                            name(expected)
+                        ),
+                    );
+                }
+                Ty::Enum(..) => match variant {
+                    None => self.error(
+                        30,
+                        span,
+                        format!(
+                            "enum '{}' has no variant '{}'",
+                            pattern_info.name,
+                            path[path.len() - 1]
                         ),
                     ),
-                }
+                    Some(variant) => {
+                        let declared = &pattern_info.variants[*variant as usize];
+                        selected = Some(*variant);
+                        declared_payload = Some(declared.payload.clone());
+                        if slots.len() != declared.payload.len() {
+                            self.error(
+                                30,
+                                span,
+                                format!(
+                                    "variant '{}::{}' has {} payload value(s) but the pattern binds {}; bind each one by name or `_`",
+                                    pattern_info.name,
+                                    declared.name,
+                                    declared.payload.len(),
+                                    slots.len()
+                                ),
+                            );
+                        }
+                    }
+                },
+                Ty::Error | Ty::Never => {}
+                other => self.error(
+                    30,
+                    span,
+                    format!(
+                        "pattern '{}' belongs to enum '{}', but the value being matched has type '{}'",
+                        path.join("::"),
+                        pattern_name,
+                        name(other)
+                    ),
+                ),
             }
-            _ => {}
         }
         if selected.is_none() || declared_payload.as_ref().map(Vec::len) != Some(slots.len()) {
             *tainted = true;
@@ -11121,6 +11115,63 @@ fn bind_named_parameter(
     }
 }
 
+/// Adapter feeding the analysis type table to the shared `memobits_ir`
+/// transport rule.
+struct TyOwnerModel<'t>(&'t TypeTable);
+
+impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
+    type Ty = Ty;
+    fn view<'a>(&self, ty: &'a Ty) -> memobits_ir::OwnerTyView<'a, Ty> {
+        use memobits_ir::OwnerTyView as View;
+        match ty {
+            Ty::String | Ty::List(_) | Ty::Box(_) => View::String,
+            Ty::Primitive(_) => View::Primitive,
+            Ty::Enum(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::HeapEnum,
+            Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::Heap,
+            Ty::Enum(..) | Ty::Tuple(..) => View::Primitive,
+            Ty::Struct(id, _) => View::Struct(*id),
+            Ty::Array(element, len) => View::Array {
+                element,
+                nonempty: *len != 0,
+            },
+            _ => View::Other,
+        }
+    }
+    fn nominal_struct(&self, id: u32) -> Option<memobits_ir::OwnerStructDef<Ty>> {
+        let info = self.0.info(id);
+        if info.module == "\0tuple" {
+            return None;
+        }
+        Some(memobits_ir::OwnerStructDef {
+            has_error_ancestry: self.0.error_ancestry(id).is_some(),
+            fields: info.fields.iter().map(|field| field.ty.clone()).collect(),
+        })
+    }
+}
+
+/// Whether an enum or tuple type holds a String or List anywhere inside.
+fn table_owns_heap(table: &TypeTable, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
+    match ty {
+        Ty::String | Ty::List(_) | Ty::Box(_) => true,
+        Ty::Array(element, len) => *len != 0 && table_owns_heap(table, element, visited),
+        Ty::Struct(id, _) | Ty::Tuple(id, _, _) | Ty::Enum(id, _) => {
+            if !visited.insert(*id) {
+                return false;
+            }
+            let info = table.info(*id);
+            info.fields
+                .iter()
+                .any(|field| table_owns_heap(table, &field.ty, visited))
+                || info
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.payload)
+                    .any(|payload| table_owns_heap(table, payload, visited))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod access_tests {
     use super::*;
@@ -11478,62 +11529,5 @@ mod access_tests {
             "fn f(var owner: i32) -> i32 { let view := owner.borrow(); view + 1 }",
         );
         assert!(check_typed_module(&parsed.module).is_ok());
-    }
-}
-
-/// Adapter feeding the analysis type table to the shared `memobits_ir`
-/// transport rule.
-struct TyOwnerModel<'t>(&'t TypeTable);
-
-impl memobits_ir::OwnerTypeModel for TyOwnerModel<'_> {
-    type Ty = Ty;
-    fn view<'a>(&self, ty: &'a Ty) -> memobits_ir::OwnerTyView<'a, Ty> {
-        use memobits_ir::OwnerTyView as View;
-        match ty {
-            Ty::String | Ty::List(_) | Ty::Box(_) => View::String,
-            Ty::Primitive(_) => View::Primitive,
-            Ty::Enum(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::HeapEnum,
-            Ty::Tuple(..) if table_owns_heap(self.0, ty, &mut HashSet::new()) => View::Heap,
-            Ty::Enum(..) | Ty::Tuple(..) => View::Primitive,
-            Ty::Struct(id, _) => View::Struct(*id),
-            Ty::Array(element, len) => View::Array {
-                element,
-                nonempty: *len != 0,
-            },
-            _ => View::Other,
-        }
-    }
-    fn nominal_struct(&self, id: u32) -> Option<memobits_ir::OwnerStructDef<Ty>> {
-        let info = self.0.info(id);
-        if info.module == "\0tuple" {
-            return None;
-        }
-        Some(memobits_ir::OwnerStructDef {
-            has_error_ancestry: self.0.error_ancestry(id).is_some(),
-            fields: info.fields.iter().map(|field| field.ty.clone()).collect(),
-        })
-    }
-}
-
-/// Whether an enum or tuple type holds a String or List anywhere inside.
-fn table_owns_heap(table: &TypeTable, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
-    match ty {
-        Ty::String | Ty::List(_) | Ty::Box(_) => true,
-        Ty::Array(element, len) => *len != 0 && table_owns_heap(table, element, visited),
-        Ty::Struct(id, _) | Ty::Tuple(id, _, _) | Ty::Enum(id, _) => {
-            if !visited.insert(*id) {
-                return false;
-            }
-            let info = table.info(*id);
-            info.fields
-                .iter()
-                .any(|field| table_owns_heap(table, &field.ty, visited))
-                || info
-                    .variants
-                    .iter()
-                    .flat_map(|variant| &variant.payload)
-                    .any(|payload| table_owns_heap(table, payload, visited))
-        }
-        _ => false,
     }
 }

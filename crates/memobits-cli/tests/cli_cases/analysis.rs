@@ -188,7 +188,7 @@ fn standalone_ownership_checks_moves_and_renders_source_errors() {
     f.write("syntax.mb", "fn main( {");
     assert!(err(f.run(&["ownership", "syntax.mb"]), "SE002").contains("syntax.mb:1:"));
     for access in ["borrow", "share"] {
-        f.write("access.mb", &format!("fn main(x: {access} i32) {{}}"));
+        f.write("access.mb", format!("fn main(x: {access} i32) {{}}"));
         let output = f.run(&["ownership", "access.mb"]);
         assert!(
             output.status.success(),

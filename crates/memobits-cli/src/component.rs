@@ -693,8 +693,7 @@ pub fn encode(
     let instance = if !console_imports.is_empty() {
         let mut interface = InstanceType::new();
         let mut core_host_exports = Vec::new();
-        let mut function_index = 0;
-        for import in &console_imports {
+        for (function_index, import) in (0u32..).zip(&console_imports) {
             match import.as_str() {
                 "write_i32" => {
                     interface
@@ -725,7 +724,6 @@ pub fn encode(
                 }
                 _ => unreachable!("console imports were validated above"),
             }
-            function_index += 1;
         }
         let interface_type = component.type_instance(None, &interface);
         let host = component.import(
@@ -754,8 +752,7 @@ pub fn encode(
         component.core_instantiate(None, module, [])
     };
     let mut nominal_types = HashMap::new();
-    let mut error_type_shapes: HashMap<String, (String, Vec<(String, ComponentValType)>, u32)> =
-        HashMap::new();
+    let mut error_type_shapes: HashMap<String, ErrorTypeShape> = HashMap::new();
     if needs_error_type {
         let mut type_exports = Vec::new();
         for item in &items {
@@ -1319,3 +1316,6 @@ pub fn encode(
         exports.len() + usize::from(needs_error_type) + nominal_types.len(),
     ))
 }
+
+/// Exported name, `(field, value type)` list and tag of one error record shape.
+type ErrorTypeShape = (String, Vec<(String, ComponentValType)>, u32);

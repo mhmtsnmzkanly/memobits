@@ -106,7 +106,7 @@ impl ExternalSourceBuilds {
         }
         let program = memobits_analysis::lower_resolved(project, &resolution)
             .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
-        let exports = build_exports(&project, &resolution, &program, true)?;
+        let exports = build_exports(project, &resolution, &program, true)?;
         let mut bytes = compile_with_locations(
             &program,
             &exports,

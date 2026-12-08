@@ -205,12 +205,11 @@ pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter,
     } else {
         4 + u32::from(has_list_parameter)
     };
-    if has_list_result {
-        if !is_string_list(&function.signature.result)
-            && !is_nested_list(&function.signature.result)
-        {
-            element_type(&function.signature.result)?;
-        }
+    if has_list_result
+        && !is_string_list(&function.signature.result)
+        && !is_nested_list(&function.signature.result)
+    {
+        element_type(&function.signature.result)?;
     }
 
     let mut imported_parameters = function

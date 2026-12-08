@@ -248,7 +248,7 @@ fn heap_strings_reject_unbound_results_and_conflicting_loans() {
     ] {
         f.write(
             "src/main.mb",
-            &format!(
+            format!(
                 "fn returns(s: string) -> string {{ s }}
                  fn earlier(s: string, size: u32) {{}}
                  fn alias(view: borrow string, s: string) {{ view.len(); }}
@@ -313,7 +313,7 @@ fn string_push_str_rejects_aliases_and_read_only_receivers() {
             "direct share String parameter",
         ),
     ] {
-        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        f.write("text.mb", format!("fn main() {{ {body} }}"));
         let diagnostic = err(f.run(&["ownership", "text.mb"]), code);
         assert!(diagnostic.contains(message), "{body}: {diagnostic}");
     }
@@ -365,7 +365,7 @@ fn share_string_replacement_rejects_aliases_and_conflicting_loans() {
         };
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"
             fn replace(text: share string) {{ text = text.concat("!"); }}
             {forwarding}
@@ -547,7 +547,7 @@ fn temporary_string_borrows_require_an_explicit_direct_argument() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"fn make() -> string {{ let result := "é".concat("!"); result }}
                    fn inspect(value: borrow string) {{ value.len(); }}
                    fn mutate(value: share string) {{ value.len(); }}
@@ -585,10 +585,11 @@ fn heap_returns_reject_nested_temporaries() {
     let f = Fixture::new("memobits-cli");
     // A call through a function value (`let indirect := take;`) now follows the
     // direct-call rules (H1), so only the nested temporary is rejected.
-    for body in ["take({ make() });"] {
+    {
+        let body = "take({ make() });";
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"fn make() -> string {{ let result := "é".concat("!"); result }}
                fn take(value: string) {{ value.len(); }}
                fn main() {{ {body} }}"#,
@@ -833,7 +834,7 @@ fn returned_heap_results_are_ordinary_owners() {
         };
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"
             fn make() -> string ! Error {{
                 let text := "é".concat("!");
@@ -868,7 +869,7 @@ fn heap_string_results_are_released_on_every_path() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"
             fn wrap(text: string) -> string ! Error {{ Ok(text) }}
             fn heap() -> string {{ let text := "é".concat("!"); text }}
@@ -1010,7 +1011,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
     ] {
         f.write(
             "src/main.mb",
-            &format!("type Label {{ text: string }} {source}"),
+            format!("type Label {{ text: string }} {source}"),
         );
         let output = f.run(&["build"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
@@ -1026,7 +1027,7 @@ fn string_struct_call_borrow_blocks_moves_and_field_replacement() {
     for later_argument in [r#"label.text = "changed"; 0"#, "let moved := label; 0"] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"type Label {{ text: string }}
                 fn inspect(label: borrow Label, extra: u32) -> u32 {{ label.text.len() + extra }}
                 fn main() {{
@@ -1204,7 +1205,7 @@ fn string_field_replacement_rejects_conflicting_loans_and_unavailable_owners() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"type Label {{ text: string }}
                 fn inspect(value: borrow string) {{}}
                 fn main() {{
@@ -1228,7 +1229,7 @@ fn temporary_string_field_replacement_checks_loans_during_rhs_and_write() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"type Label {{ text: string }}
                 fn inspect(value: borrow string) {{}}
                 fn append(value: borrow string) -> string {{
@@ -1271,7 +1272,7 @@ fn string_struct_moves_invalidate_the_source_and_respect_field_loans() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"type Label {{ text: string }}
                 fn inspect(text: borrow string) {{}}
                 fn main() {{ var label := Label {{ text: "é" }}; {body} }}"#
@@ -1293,7 +1294,7 @@ fn heap_string_struct_moves_respect_loans_and_invalidate_the_source() {
     ] {
         f.write(
             "text.mb",
-            &format!(
+            format!(
                 r#"type Label {{ text: string }}
                 fn inspect(text: borrow string) {{}}
                 fn main() {{
@@ -1325,7 +1326,7 @@ fn string_ownership_uses_last_borrow_use_and_rejects_moves_and_reads() {
             None,
         ),
     ] {
-        f.write("text.mb", &format!("{helpers} fn main() {{ {body} }}"));
+        f.write("text.mb", format!("{helpers} fn main() {{ {body} }}"));
         let output = f.run(&["ownership", "text.mb"]);
         if let Some(code) = expected {
             err(output, code);
@@ -1351,7 +1352,7 @@ fn string_byte_and_scalar_reads_respect_receiver_loans() {
     ] {
         for method in ["byte_at", "scalar_at"] {
             let body = body.replace("byte_at", method);
-            f.write("text.mb", &format!("fn main() {{ {body} }}"));
+            f.write("text.mb", format!("fn main() {{ {body} }}"));
             err(f.run(&["ownership", "text.mb"]), code);
         }
     }
@@ -1382,7 +1383,7 @@ fn string_boundary_keeps_receiver_loans_live_until_the_read() {
             None,
         ),
     ] {
-        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        f.write("text.mb", format!("fn main() {{ {body} }}"));
         let output = f.run(&["ownership", "text.mb"]);
         if let Some(code) = expected {
             err(output, code);
@@ -1410,7 +1411,7 @@ fn string_length_observes_move_and_loan_rules() {
             None,
         ),
     ] {
-        f.write("text.mb", &format!("fn main() {{ {body} }}"));
+        f.write("text.mb", format!("fn main() {{ {body} }}"));
         let output = f.run(&["ownership", "text.mb"]);
         if let Some(code) = expected {
             err(output, code);
@@ -1450,7 +1451,7 @@ fn utf8_constructor_rejects_unclaimed_results() {
     ] {
         f.write(
             "utf8.mb",
-            &format!("fn main() {{ let input: array<u8, 1> = [65]; {body} }}"),
+            format!("fn main() {{ let input: array<u8, 1> = [65]; {body} }}"),
         );
         let diagnostic = err(f.run(&["ownership", "utf8.mb"]), "TE018");
         assert!(

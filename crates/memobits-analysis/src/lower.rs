@@ -75,10 +75,8 @@ fn program_types(
                 package: package_of(&definition.module),
                 module: if matches!(
                     definition.module.as_str(),
-                    "\0tuple" | "\0record" | "\0anonymous-enum"
+                    "\0tuple" | "\0record" | "\0anonymous-enum" | "__prelude"
                 ) {
-                    vec![definition.module.clone()]
-                } else if definition.module == "__prelude" {
                     vec![definition.module.clone()]
                 } else {
                     module_of(&definition.module)
@@ -2366,9 +2364,9 @@ impl<'a> Builder<'a> {
         let enum_id = memobits_ir::TypeId(owned.env);
         let enum_ty = Type::Enum(enum_id);
         let box_ty = self.types[wrapper.0 as usize].fields[1].ty.clone();
-        let field_types = match &self.types[enum_id.0 as usize].variants[owned.variant as usize] {
-            variant => variant.payload.clone(),
-        };
+        let field_types = self.types[enum_id.0 as usize].variants[owned.variant as usize]
+            .payload
+            .clone();
         let mut payload = Vec::new();
         for (capture, field_ty) in captures.iter().zip(&field_types) {
             let source = op(Source::Local(capture.local), span);
@@ -3774,7 +3772,7 @@ impl<'a> Builder<'a> {
 
         let left = self.lower_expr(base)?;
         let left = self.scalar(left)?;
-        let int_ty = self.operand_type(left.clone())?;
+        let int_ty = self.operand_type(left)?;
         let signed = matches!(
             int_ty,
             Type::Primitive(Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64)
@@ -3798,8 +3796,8 @@ impl<'a> Builder<'a> {
             expr.span,
             InstructionKind::Binary {
                 op,
-                left: read(left.clone()),
-                right: read(right.clone()),
+                left: read(left),
+                right: read(right),
             },
             Some(int_ty.clone()),
         )?;
@@ -3819,7 +3817,7 @@ impl<'a> Builder<'a> {
                     expr.span,
                     InstructionKind::Binary {
                         op: BinaryOp::Equal,
-                        left: read(result.clone()),
+                        left: read(result),
                         right: read(min),
                     },
                     Some(Type::Primitive(Primitive::Bool)),
@@ -3830,7 +3828,7 @@ impl<'a> Builder<'a> {
                     expr.span,
                     InstructionKind::Binary {
                         op: BinaryOp::NotEqual,
-                        left: read(result.clone()),
+                        left: read(result),
                         right: read(zero),
                     },
                     Some(Type::Primitive(Primitive::Bool)),
@@ -3851,11 +3849,11 @@ impl<'a> Builder<'a> {
                 expr.span,
                 InstructionKind::Binary {
                     op: BinaryOp::BitwiseXor,
-                    left: read(left.clone()),
+                    left: read(left),
                     right: read(if name == "overflowing_add" {
-                        result.clone()
+                        result
                     } else {
-                        right.clone()
+                        right
                     }),
                 },
                 Some(int_ty.clone()),
@@ -3865,11 +3863,11 @@ impl<'a> Builder<'a> {
                 InstructionKind::Binary {
                     op: BinaryOp::BitwiseXor,
                     left: read(if name == "overflowing_add" {
-                        right.clone()
+                        right
                     } else {
-                        left.clone()
+                        left
                     }),
-                    right: read(result.clone()),
+                    right: read(result),
                 },
                 Some(int_ty.clone()),
             )?;
@@ -3897,8 +3895,8 @@ impl<'a> Builder<'a> {
                 expr.span,
                 InstructionKind::Binary {
                     op: BinaryOp::Less,
-                    left: read(result.clone()),
-                    right: read(left.clone()),
+                    left: read(result),
+                    right: read(left),
                 },
                 Some(Type::Primitive(Primitive::Bool)),
             )?
@@ -5453,7 +5451,7 @@ impl<'a> Builder<'a> {
                 );
             }
             MatchPattern::At(local, nested) => {
-                self.bind_in_place(&MatchPattern::Bind(*local), reference.clone(), ty, span)?;
+                self.bind_in_place(&MatchPattern::Bind(*local), reference, ty, span)?;
                 self.bind_in_place(nested, reference, ty, span)?;
             }
             MatchPattern::Unbox(_, nested) => {

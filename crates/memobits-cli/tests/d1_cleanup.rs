@@ -105,7 +105,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        &format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -365,7 +365,7 @@ fn swap_overlap_diagnostic_explains_disjoint_places() {
     // A plain overlapping loan outside swap gets no swap note.
     f.write(
         "src/main.mb",
-        &format!("{prelude}    let r := items[i].borrow();\n    items[j] = \"z\".concat(\"z\");\n    r.len()\n}}"),
+        format!("{prelude}    let r := items[i].borrow();\n    items[j] = \"z\".concat(\"z\");\n    r.len()\n}}"),
     );
     let check = f.run(&["check"]);
     assert!(!String::from_utf8_lossy(&check.stderr).contains("swap needs two disjoint places"));

@@ -98,7 +98,7 @@ fn project(f: &Fixture, build: &str, source: &str) {
     };
     f.write(
         "project.toml",
-        &format!("[package]\nname='f3'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='f3'\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }
@@ -358,7 +358,7 @@ fn f32_formats_exactly_like_rust_display_for_a_large_table() {
         33554432.0,
         1e10,
         3.4028235e38,
-        1.17549435e-38,
+        1.175_494_4e-38,
         1.4e-45,
     ];
     for exponent in -45..=38 {
@@ -747,7 +747,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
         "project.toml",
         "[package]\nname='f3-transport'\nentry='main::main'\n[build]\nstack_size=8192\n",
     );
-    f.write("src/main.mb", &transport_program(false));
+    f.write("src/main.mb", transport_program(false));
     let source_run = f.run(&["run", "--no-fuel-limit"]);
     assert!(
         source_run.status.success(),
@@ -775,7 +775,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
 
     // Mutation: the same loop that also keeps one 20-digit String per
     // iteration alive must exhaust the one extra page and trap.
-    f.write("src/main.mb", &transport_program(true));
+    f.write("src/main.mb", transport_program(true));
     let leak_path = build_wasm(&f, "f3-transport-leak.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&leak_path).unwrap());
     fs::write(&leak_path, capped).unwrap();

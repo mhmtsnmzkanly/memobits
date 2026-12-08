@@ -1092,11 +1092,8 @@ impl Checker {
         if !self.report_uninferred(&template, &bindings, expr.span, how) {
             return None;
         }
-        let Some((parameter_types, result, evidence)) =
-            self.finish_specialization(&template, &set, &bindings, selected, expr.span)
-        else {
-            return None;
-        };
+        let (parameter_types, result, evidence) =
+            self.finish_specialization(&template, &set, &bindings, selected, expr.span)?;
         for (index, argument) in arguments.iter().enumerate() {
             let Some((actual, true)) = &actuals[index] else {
                 continue;

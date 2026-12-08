@@ -373,7 +373,7 @@ pub enum BinaryOp {
 /// The base operand of a projection, seen as a plain loan when the access is a
 /// share (the heap-String check treats borrows and shares of an owner alike).
 fn projection_base(base: &Operand, access: Access) -> Operand {
-    let mut base = base.clone();
+    let mut base = *base;
     if access == Access::Share && base.mode == UseMode::Share {
         base.mode = UseMode::Borrow;
     }

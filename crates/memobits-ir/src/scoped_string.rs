@@ -121,7 +121,6 @@ impl super::Program {
                                 for operand in elements {
                                     for source in owned_storage_sources(
                                         self,
-                                        function,
                                         block,
                                         operand.source,
                                         element,
@@ -523,7 +522,6 @@ impl super::Program {
 
 fn owned_storage_sources(
     program: &super::Program,
-    function: &Function,
     block: &Block,
     source: Source,
     ty: &Type,
@@ -554,7 +552,6 @@ fn owned_storage_sources(
         InstructionKind::Capture(operand) => {
             sources.extend(owned_storage_sources(
                 program,
-                function,
                 block,
                 operand.source,
                 ty,
@@ -567,7 +564,6 @@ fn owned_storage_sources(
                     for (operand, field) in fields.iter().zip(declared) {
                         sources.extend(owned_storage_sources(
                             program,
-                            function,
                             block,
                             operand.source,
                             &field.ty,
@@ -584,7 +580,6 @@ fn owned_storage_sources(
                 for operand in elements {
                     sources.extend(owned_storage_sources(
                         program,
-                        function,
                         block,
                         operand.source,
                         element,
@@ -604,7 +599,6 @@ fn owned_storage_sources(
                         for (operand, field) in payload.iter().zip(&declared.payload) {
                             sources.extend(owned_storage_sources(
                                 program,
-                                function,
                                 block,
                                 operand.source,
                                 field,

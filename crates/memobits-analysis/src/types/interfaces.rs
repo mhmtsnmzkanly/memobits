@@ -178,7 +178,7 @@ impl Checker {
                 signature,
             });
         }
-        return result;
+        result
     }
 }
 

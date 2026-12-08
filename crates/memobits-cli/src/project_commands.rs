@@ -128,7 +128,7 @@ pub(super) fn project_command(
             );
             return Ok(CommandOutcome::success(output));
         }
-        let output_path = output.unwrap_or_else(|| default_test_output(&project));
+        let output_path = output.unwrap_or_else(|| default_test_output(project));
         write_atomically(&output_path, &bytes)?;
         let output = format!(
             "Built {}: {}, {} bytes\n",
@@ -155,24 +155,24 @@ pub(super) fn project_command(
         let mut result = resolve_packages(&compilation, target);
         print_warnings(&result.warnings, &result);
         if command == "analyze-project" && result.diagnostics.is_empty() {
-            let mut diagnostics = memobits_analysis::check_resolved_types(&project, &result);
+            let mut diagnostics = memobits_analysis::check_resolved_types(project, &result);
             for module in result.modules.values() {
                 diagnostics.extend(memobits_analysis::check_control_flow(&module.syntax));
             }
             result.diagnostics.extend(diagnostics);
         }
         if command == "ownership-project" && result.diagnostics.is_empty() {
-            let program = memobits_analysis::lower_resolved(&project, &result)
+            let program = memobits_analysis::lower_resolved(project, &result)
                 .map_err(|diagnostics| source_error(diagnostics, &result))?;
             result
                 .diagnostics
                 .extend(memobits_ownership::check_ownership(&program));
         }
         if (command == "build" || command == "check") && result.diagnostics.is_empty() {
-            let program = memobits_analysis::lower_resolved(&project, &result)
+            let program = memobits_analysis::lower_resolved(project, &result)
                 .map_err(|diagnostics| source_error(diagnostics, &result))?;
-            let exports = build_exports(&project, &result, &program, library)?;
-            let options = backend_options(&project);
+            let exports = build_exports(project, &result, &program, library)?;
+            let options = backend_options(project);
             let bytes = compile_with_locations(
                 &program,
                 &exports,
@@ -227,7 +227,7 @@ pub(super) fn project_command(
                 }
             }
             if library && !component_output {
-                if let Some(interface) = package_interface(&project, &program, &exports)? {
+                if let Some(interface) = package_interface(project, &program, &exports)? {
                     bytes = interface
                         .append_to_wasm(&bytes)
                         .map_err(|error| CliError::export(error.to_string()))?;
@@ -252,7 +252,7 @@ pub(super) fn project_command(
             }
             let output_path = output
                 .clone()
-                .unwrap_or_else(|| default_build_output(&project, library, component_output));
+                .unwrap_or_else(|| default_build_output(project, library, component_output));
             let external_dependencies = if component_output {
                 Vec::new()
             } else {

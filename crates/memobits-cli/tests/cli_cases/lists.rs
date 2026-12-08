@@ -43,7 +43,7 @@ fn list_replacement_rejects_live_loans_and_unavailable_sources() {
     ] {
         f.write(
             "list.mb",
-            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+            format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
         );
         err(f.run(&["ownership", "list.mb"]), code);
     }
@@ -156,7 +156,7 @@ fn collection_search_checks_types_and_preserves_the_receiver_loan() {
     ] {
         for method in ["contains", "index_of"] {
             let body = body.replace(".contains(", &format!(".{method}("));
-            f.write("search.mb", &format!("fn main() {{ {body} }}"));
+            f.write("search.mb", format!("fn main() {{ {body} }}"));
             err(f.run(&["ownership", "search.mb"]), code);
         }
     }
@@ -244,7 +244,7 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
     ] {
         f.write(
             "list.mb",
-            &format!(
+            format!(
                 r#"use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }}
                    fn inspect(items: borrow List<u8>) {{ items.len(); }}
                    fn inspect_words(items: borrow List<u32>) {{ items.len(); }}
@@ -277,7 +277,7 @@ fn list_returns_keep_temporary_gates_and_export_owned_list_results() {
     ] {
         f.write(
             "list.mb",
-            &format!(
+            format!(
                 "use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn main() {{ {body} }}"
             ),
         );
@@ -351,7 +351,7 @@ fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
     ] {
         f.write(
             "list.mb",
-            &format!("use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn make_words() -> List<u32> {{ let items: List<u32> = []; items }} fn take(items: List<u8>, later: u32) {{}} fn main() {{ let items: List<u8> = []; {body} }}"),
+            format!("use alloc::List; fn make() -> List<u8> {{ let items: List<u8> = []; items }} fn make_words() -> List<u32> {{ let items: List<u32> = []; items }} fn take(items: List<u8>, later: u32) {{}} fn main() {{ let items: List<u8> = []; {body} }}"),
         );
         err(f.run(&["ownership", "list.mb"]), code);
     }
@@ -460,7 +460,7 @@ fn list_clear_rejects_read_only_and_conflicting_receivers() {
     ] {
         f.write(
             "list.mb",
-            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+            format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
         );
         err(f.run(&["ownership", "list.mb"]), code);
     }
@@ -514,7 +514,7 @@ fn list_pop_rejects_read_only_and_borrowed_receivers() {
     ] {
         f.write(
             "list.mb",
-            &format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
+            format!("use alloc::List; fn main() {{ var items: List<u8> = []; {body} }}"),
         );
         err(f.run(&["ownership", "list.mb"]), code);
     }
@@ -675,7 +675,7 @@ fn list_borrow_conflicts_and_call_boundaries_are_checked() {
             "reference-valued block results",
         ),
     ] {
-        f.write("list.mb", &format!(
+        f.write("list.mb", format!(
             "use alloc::List; fn inspect(view: borrow List<u8>) {{ view.len(); }} fn main() {{ var items: List<u8> = []; {body} }}"
         ));
         let diagnostic = err(f.run(&["ownership", "list.mb"]), code);
@@ -730,7 +730,7 @@ fn list_get_rejects_invalid_indices_and_moves_during_evaluation() {
     ] {
         f.write(
             "list.mb",
-            &format!("use alloc::List; fn main() {{ let items: List<u32> = []; {body} }}"),
+            format!("use alloc::List; fn main() {{ let items: List<u32> = []; {body} }}"),
         );
         err(f.run(&["ownership", "list.mb"]), code);
     }
@@ -768,7 +768,7 @@ fn list_push_rejects_invalid_destinations_and_elements() {
             "BE001",
         ),
     ] {
-        f.write("list.mb", &format!("fn main() {{ {body} }}"));
+        f.write("list.mb", format!("fn main() {{ {body} }}"));
         err(f.run(&["ownership", "list.mb"]), code);
     }
 }
@@ -1015,7 +1015,7 @@ fn list_insert_and_remove_bounds_traps_on_both_engines() {
     ] {
         f.write(
             "src/main.mb",
-            &format!("use alloc::List;\nfn main() -> u32 {{ {body} }}\n"),
+            format!("use alloc::List;\nfn main() -> u32 {{ {body} }}\n"),
         );
         let source = f.run(&["run"]);
         assert!(!source.status.success(), "{name}: expected trap");

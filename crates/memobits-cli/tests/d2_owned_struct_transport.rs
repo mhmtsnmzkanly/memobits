@@ -107,7 +107,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        &format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -220,7 +220,7 @@ fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
     ] {
         f.write(
             "src/main.mb",
-            &format!(
+            format!(
                 "type Label {{ text: string, n: u32 }}\nfn take(label: Label) -> u32 {{ label.text.len() }}\n{source}"
             ),
         );
@@ -307,20 +307,15 @@ fn borrowed_heap_payload_enum_across_blocks_is_rejected_before_extraction() {
         "project.toml",
         "[package]\nname='cross-block-probe'\nentry='main::main'\n",
     );
-    for (body, code, message) in [
-        (
+    {
+        let (body, code, message) = (
             "fn f(e: borrow E, c: bool) -> u32 { let x := if c { e } else { e }; match x { E::S(s) => s.len(), E::N => 0 } }",
             "TE017",
             "reference-valued branch results are not supported",
-        ),
-        // An in-place match of a borrowed enum inside a branch is accepted since
-        // E1a (the payload binds as a read-only reference); see e1_owned_elements.
-        // `let x := e; match x { .. }` inside a branch is accepted since E1a
-        // (in-place match, read-only payload reference); see e1_owned_elements.
-    ] {
+        );
         f.write(
             "src/main.mb",
-            &format!("type E [ S(string), N ]\n{body}\nfn main() {{}}\n"),
+            format!("type E [ S(string), N ]\n{body}\nfn main() {{}}\n"),
         );
         let output = f.run(&["build"]);
         assert_eq!(output.status.code(), Some(1), "{body}: {output:?}");
@@ -445,7 +440,7 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
             "reference values cannot escape",
         ),
     ] {
-        f.write("src/main.mb", &format!("{RESULT_HEADER}{source}\n"));
+        f.write("src/main.mb", format!("{RESULT_HEADER}{source}\n"));
         let output = f.run(&["build"]);
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
         let diagnostic = String::from_utf8(output.stderr).unwrap();

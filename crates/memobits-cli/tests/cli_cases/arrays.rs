@@ -23,7 +23,7 @@ fn a_user_type_named_bytes_is_an_ordinary_type_and_arrays_move() {
 
     f.write(
         "src/main.mb",
-        &source.replace("consume(data)", "consume(data); data[0]"),
+        source.replace("consume(data)", "consume(data); data[0]"),
     );
     err(f.run(&["run"]), "BE001");
 }
@@ -341,7 +341,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
         "let m := [[1, 2], [3, 4]]; let i := 1; m[i + 1][0] + 0",
         "let m := [[1, 2], [3, 4]]; let i := 1; m[0][i + 1] + 0",
     ] {
-        f.write("src/app.mb", &format!("fn main() -> i32 {{ {body} }}"));
+        f.write("src/app.mb", format!("fn main() -> i32 {{ {body} }}"));
         let source = f.run(&["run"]);
         assert_eq!(source.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));

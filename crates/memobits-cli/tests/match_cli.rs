@@ -248,11 +248,11 @@ fn the_enums_example_project_runs_from_source_and_artifact() {
     fs::remove_file(copy.0.join("project.toml")).unwrap();
     copy.write(
         "project.toml",
-        &fs::read_to_string(root.join("project.toml")).unwrap(),
+        fs::read_to_string(root.join("project.toml")).unwrap(),
     );
     copy.write(
         "src/main.mb",
-        &fs::read_to_string(root.join("src/main.mb")).unwrap(),
+        fs::read_to_string(root.join("src/main.mb")).unwrap(),
     );
     let run = copy.run(&["run"]);
     assert!(

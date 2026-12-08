@@ -429,9 +429,7 @@ impl Folder<'_> {
             }
             return None;
         }
-        let Some(decl) = self.decls.get(key) else {
-            return None;
-        };
+        let decl = self.decls.get(key)?;
         let (ty, initializer) = (decl.ty.clone(), decl.value.clone());
         self.stack.push(key.clone());
         let result = self.evaluate_declaration(key, &ty, &initializer);
@@ -1737,11 +1735,8 @@ impl Rewriter<'_, '_> {
 
     fn assignment_target(&mut self, target: &mut Expr) {
         let mut root = &*target;
-        loop {
-            match &root.kind {
-                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => root = base,
-                _ => break,
-            }
+        while let ExprKind::Index { base, .. } | ExprKind::Field { base, .. } = &root.kind {
+            root = base;
         }
         if let ExprKind::Path(path) = &root.kind {
             if matches!(self.lookup_path(path), Lookup::Value(_) | Lookup::Failed) {
@@ -2228,15 +2223,14 @@ fn pad_interpolation(text: &str, format: InterpolationFormat, numeric: bool) -> 
     }
     if numeric && format.fill == b'0' && format.alignment == InterpolationAlignment::Right {
         let sign_len = usize::from(text.starts_with('-'));
-        let prefix = text[sign_len..]
-            .as_bytes()
+        let prefix = text.as_bytes()[sign_len..]
             .get(..2)
             .filter(|prefix| matches!(*prefix, b"0b" | b"0o" | b"0x"))
             .map_or(0, |_| 2);
         let split = sign_len + prefix;
         let mut result = String::with_capacity(usize::from(format.width));
         result.push_str(&text[..split]);
-        result.extend(std::iter::repeat('0').take(padding));
+        result.extend(std::iter::repeat_n('0', padding));
         result.push_str(&text[split..]);
         return result;
     }
@@ -2247,9 +2241,9 @@ fn pad_interpolation(text: &str, format: InterpolationFormat, numeric: bool) -> 
     };
     let fill = format.fill as char;
     let mut result = String::with_capacity(text.len() + padding);
-    result.extend(std::iter::repeat(fill).take(left));
+    result.extend(std::iter::repeat_n(fill, left));
     result.push_str(text);
-    result.extend(std::iter::repeat(fill).take(right));
+    result.extend(std::iter::repeat_n(fill, right));
     result
 }
 

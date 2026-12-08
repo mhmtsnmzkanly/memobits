@@ -293,25 +293,25 @@ pub(super) fn enumeration(
     let canonical_size = if has_payload {
         let extent = cases
             .iter()
-            .filter_map(|case| {
-                (case.payload.is_some()
+            .filter(|&case| {
+                case.payload.is_some()
                     || case.string_payload
                     || case.list_type.is_some()
                     || case.record_type.is_some()
-                    || case.borrowed_option_depth.is_some())
-                .then(|| {
-                    canonical_payload_offset
-                        + if case.string_payload || case.list_type.is_some() {
-                            8
-                        } else if let Some(depth) = case.borrowed_option_depth {
-                            depth * 4 + 8
-                        } else if case.record_type.is_some() {
-                            let record = record_layout.as_ref().unwrap();
-                            record.canonical_size
-                        } else {
-                            layout(case.payload.unwrap()).0
-                        }
-                })
+                    || case.borrowed_option_depth.is_some()
+            })
+            .map(|case| {
+                canonical_payload_offset
+                    + if case.string_payload || case.list_type.is_some() {
+                        8
+                    } else if let Some(depth) = case.borrowed_option_depth {
+                        depth * 4 + 8
+                    } else if case.record_type.is_some() {
+                        let record = record_layout.as_ref().unwrap();
+                        record.canonical_size
+                    } else {
+                        layout(case.payload.unwrap()).0
+                    }
             })
             .max()
             .unwrap_or(4);

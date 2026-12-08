@@ -14,7 +14,7 @@ impl Fixture {
     fn project_with(&self, build: &str, source: &str) {
         self.write(
             "project.toml",
-            &format!("[package]\nname='c1-text'\nentry='main::main'\n{build}"),
+            format!("[package]\nname='c1-text'\nentry='main::main'\n{build}"),
         );
         self.write("src/main.mb", source);
     }

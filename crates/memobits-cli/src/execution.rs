@@ -186,15 +186,15 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program = memobits_analysis::lower_resolved(&project, &resolution)
+    let program = memobits_analysis::lower_resolved(project, &resolution)
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
-    let exports = build_exports(&project, &resolution, &program, false)?;
+    let exports = build_exports(project, &resolution, &program, false)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]
         .signature
         .result
         .as_ref();
-    let options = backend_options(&project);
+    let options = backend_options(project);
     let mut bytes =
         compile_with_locations(&program, &exports, &options, &resolution, false, false)?;
     for dependency in compilation.binary_artifacts.iter() {
@@ -206,7 +206,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         )
         .map_err(|error| CliError::export(error.to_string()))?;
     }
-    let capabilities = host_capabilities(Some(&project));
+    let capabilities = host_capabilities(Some(project));
     let value =
         memobits_runtime::run_with_capabilities(&bytes, "main", &run_options, &capabilities)
             .map_err(runtime_error)?;

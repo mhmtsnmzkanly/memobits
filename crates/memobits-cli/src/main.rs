@@ -1,3 +1,8 @@
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
+
 mod args;
 mod artifacts;
 mod compiler;

@@ -42,7 +42,7 @@ fn grouped_symbol_import_does_not_activate_an_extension() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "use self::graphics::{{ping, pong}};\n{DRAW_TYPES}\
              fn main() -> i32 {{ let point := Point {{ x: 42 }}; point.draw() of Draw }}"
         ),
@@ -61,7 +61,7 @@ fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
         "{DRAW_TYPES}fn main() -> i32 {{ let point := Point {{ x: 42 }}; point.draw() of Draw }}"
     );
     // Transitive: main imports bridge, bridge imports the extension module.
-    f.write("src/main.mb", &format!("use bridge;\n{main}"));
+    f.write("src/main.mb", format!("use bridge;\n{main}"));
     let stderr = f.rejects("TE007");
     assert!(stderr.contains(NO_EXTENSION), "{stderr}");
 
@@ -79,7 +79,7 @@ fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
         "project.toml",
         "[package]\nname='wp20'\nentry='main::main'\n",
     );
-    f.write("src/main.mb", &format!("use graphics;\n{main}"));
+    f.write("src/main.mb", format!("use graphics;\n{main}"));
     f.both("Result: i32(42)\n");
 }
 
@@ -117,7 +117,7 @@ fn wrong_annotated_output_type_is_rejected_directly_and_through_generics() {
             fn add(self, rhs: Right) -> Sum { Sum { value: self.value + rhs.value } } } ";
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{prelude}fn main() -> i32 {{ let r: Other = Left {{ value: 1 }} + Right {{ value: 2 }}; r.value }}"
         ),
     );
@@ -126,7 +126,7 @@ fn wrong_annotated_output_type_is_rejected_directly_and_through_generics() {
 
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{prelude}fn go<T>(l: T, r: T::Rhs) -> T::Output where T: Add {{ l + r }} \
              fn main() -> i32 {{ let r: Other = go(Left {{ value: 1 }}, Right {{ value: 2 }}); r.value }}"
         ),
@@ -137,7 +137,7 @@ fn wrong_annotated_output_type_is_rejected_directly_and_through_generics() {
     // Positive control: the declared Output type is accepted.
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{prelude}fn go<T>(l: T, r: T::Rhs) -> T::Output where T: Add {{ l + r }} \
              fn main() -> i32 {{ let r: Sum = go(Left {{ value: 40 }}, Right {{ value: 2 }}); r.value }}"
         ),
@@ -153,7 +153,7 @@ fn mixed_type_primitive_arithmetic_is_not_coerced() {
     for operator in ["+", "-", "*", "/", "%"] {
         f.write(
             "src/main.mb",
-            &format!(
+            format!(
                 "fn main() -> i32 {{ let a: u32 = 1; let b: i32 = 1; let c := a {operator} b; 0 }}"
             ),
         );
@@ -172,13 +172,13 @@ fn signed_shifts_and_compound_bit_operations_accept_every_width_but_need_u32_cou
         for shift in ["<<", ">>"] {
             f.write(
                 "src/main.mb",
-                &format!("fn main() -> {ty} {{ let a: {ty} = 1; a {shift} 1 }}"),
+                format!("fn main() -> {ty} {{ let a: {ty} = 1; a {shift} 1 }}"),
             );
             let output = f.run(&["analyze-project"]);
             assert!(output.status.success(), "{ty} {shift}: {output:?}");
             f.write(
                 "src/main.mb",
-                &format!("fn main() -> {ty} {{ let a: {ty} = 1; let n: i32 = 1; a {shift} n }}"),
+                format!("fn main() -> {ty} {{ let a: {ty} = 1; let n: i32 = 1; a {shift} n }}"),
             );
             let stderr = f.rejects("TE002");
             assert!(
@@ -189,7 +189,7 @@ fn signed_shifts_and_compound_bit_operations_accept_every_width_but_need_u32_cou
         for compound in ["<<=", ">>=", "&=", "|=", "^="] {
             f.write(
                 "src/main.mb",
-                &format!("fn main() -> {ty} {{ var a: {ty} = 1; a {compound} 1; a }}"),
+                format!("fn main() -> {ty} {{ var a: {ty} = 1; a {compound} 1; a }}"),
             );
             let output = f.run(&["analyze-project"]);
             assert!(output.status.success(), "{ty} {compound}: {output:?}");
@@ -226,7 +226,7 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
     for (expression, code) in cases {
         f.write(
             "src/main.mb",
-            &format!(
+            format!(
                 "{prelude}fn main() {{ let x := Cell {{ value: 1 }}; let y := Cell {{ value: 2 }}; let z := {expression}; }}"
             ),
         );
@@ -244,7 +244,7 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
     // Positive control: user `-` still selects Neg for the same type.
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{prelude}fn main() -> i32 {{ let x := Cell {{ value: 42 }}; let y := -x; y.value }}"
         ),
     );

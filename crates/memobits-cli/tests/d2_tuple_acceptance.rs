@@ -10,7 +10,7 @@ impl Fixture {
     fn project(&self, source: &str, extra: &str) {
         self.write(
             "project.toml",
-            &format!("[package]\nname='d2-tuple'\nentry='main::main'\n{extra}"),
+            format!("[package]\nname='d2-tuple'\nentry='main::main'\n{extra}"),
         );
         self.write("src/main.mb", source);
     }

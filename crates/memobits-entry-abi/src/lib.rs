@@ -1,4 +1,8 @@
 //! Private wire format shared by the Wasm backend and runner.
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
 
 pub const SECTION: &str = "memobits.entry";
 /// Versioned per-export outcome metadata for library artifacts.
@@ -639,9 +643,7 @@ impl Scalar {
                 payload = Some(scalar);
             }
         }
-        if payload.is_none() {
-            return None;
-        }
+        payload?;
         let tag_size = self.width();
         let payload_align = payload.map_or(1, Self::align);
         let payload_offset = align_up(tag_size, payload_align)?;

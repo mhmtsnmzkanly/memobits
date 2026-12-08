@@ -98,8 +98,8 @@ pub(crate) fn check(
         }
     }
     for item in &module.items {
-        match &item.kind {
-            ItemKind::Type { definition, .. } => match definition {
+        if let ItemKind::Type { definition, .. } = &item.kind {
+            match definition {
                 TypeDefinition::Struct(fields) => {
                     for field in fields {
                         collect_anonymous_enum_variants(&field.ty, &mut variants);
@@ -113,8 +113,7 @@ pub(crate) fn check(
                     }
                 }
                 TypeDefinition::Alias(_) | TypeDefinition::Bodyless => {}
-            },
-            _ => {}
+            }
         }
     }
     let alloc_module_imported = module.items.iter().any(|item| {
@@ -538,7 +537,7 @@ impl Checker<'_> {
                 // Projection validity is resolved by type analysis against the
                 // selected generic evidence. Deeper paths continue as explicit
                 // `Interface::Name` pairs after the first projection.
-                if ty.path.len() > 3 && (ty.path.len() < 5 || ty.path.len() % 2 == 0) {
+                if ty.path.len() > 3 && (ty.path.len() < 5 || ty.path.len().is_multiple_of(2)) {
                     self.error(
                         8,
                         ty.span,

@@ -763,11 +763,7 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
             needle,
             start,
             ..
-        } => start
-            .iter()
-            .map(|value| value)
-            .chain([source, needle])
-            .collect(),
+        } => start.iter().chain([source, needle]).collect(),
         InstructionKind::StringSlice { source, start, end }
         | InstructionKind::StringView {
             source, start, end, ..

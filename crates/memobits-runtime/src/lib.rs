@@ -1,6 +1,10 @@
 //! Small, fuel-limited WebAssembly runner for zero-argument exports.
 //! Bare Wasm exports use scalar results. Memobits application artifacts can
 //! also carry a versioned adapter for compiler-known outcomes.
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
 
 #[cfg(feature = "wasmtime")]
 mod component_engine;
@@ -429,21 +433,21 @@ pub fn run_with_capabilities(
         let enabled = (import.module() == "memobits:console"
             && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
                 "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
-                    && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                    && ty.params() == [ValType::I32] && ty.results().is_empty(),
                 "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
                     && ty.params().is_empty() && ty.results() == [ValType::I32],
                 "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
-                    && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                    && ty.params() == [ValType::I32] && ty.results().is_empty(),
                 "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
-                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                    && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
                 "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
                     && ty.params().is_empty() && ty.results() == [ValType::I32],
                 "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                    && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
                 "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
-                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+                    && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
                 "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
-                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+                    && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -1489,9 +1493,9 @@ fn string_package_bridge(
                                 caller_view,
                                 caller_source,
                                 &package_types,
-                                &module,
-                                &name,
-                                &field_path,
+                                module,
+                                name,
+                                field_path,
                                 depth,
                             )
                         } else {
@@ -1583,8 +1587,8 @@ fn string_package_bridge(
                                 caller_view,
                                 caller_source,
                                 &package_enums,
-                                &module,
-                                &name,
+                                module,
+                                name,
                                 variant_index,
                                 field_index,
                                 depth,
@@ -1813,7 +1817,7 @@ fn validate_string_descriptor(
         memory
             .read(caller, descriptor.allocation as usize, &mut capacity)
             .map_err(|error| WasmiError::new(error.to_string()))?;
-        if descriptor.allocation % 4 != 0
+        if !descriptor.allocation.is_multiple_of(4)
             || descriptor.address != expected_address
             || descriptor.length > u32::from_le_bytes(capacity)
         {
@@ -2083,21 +2087,21 @@ fn console_import_enabled(import: &wasmi::ImportType<'_>, capabilities: &[HostCa
     import.module() == "memobits:console"
         && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
             "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
-                && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                && ty.params() == [ValType::I32] && ty.results().is_empty(),
             "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
             "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
-                && ty.params() == &[ValType::I32] && ty.results().is_empty(),
+                && ty.params() == [ValType::I32] && ty.results().is_empty(),
             "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
-                && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
             "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
             "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
             "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
-                && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+                && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
             "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
-                && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+                && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
             _ => false,
         })
 }

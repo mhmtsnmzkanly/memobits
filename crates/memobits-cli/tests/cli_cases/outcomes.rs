@@ -143,7 +143,7 @@ fn inherited_private_fields_keep_their_declaring_module() {
         // The descendant's own module has no extra access to inherited private fields.
         f.write(
             "src/model.mb",
-            &format!(
+            format!(
                 "use origin::Base;
                  pub type Mid: Base {{}}
                  pub type Leaf: Mid {{ pub line: u32 }}

@@ -99,7 +99,7 @@ fn project(f: &Fixture, build: &str, source: &str) {
     };
     f.write(
         "project.toml",
-        &format!("[package]\nname='g4'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='g4'\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }
@@ -642,16 +642,16 @@ fn stress_expected(i: u32) -> u64 {
         3 => 7,
         _ => b + a + i64v,
     };
-    let conditional = u64::from(i % 2 == 0);
-    let fields = if i % 7 == 0 {
+    let conditional = u64::from(i.is_multiple_of(2));
+    let fields = if i.is_multiple_of(7) {
         11
-    } else if i % 3 == 0 {
+    } else if i.is_multiple_of(3) {
         5
     } else {
         d + (1 + d)
     };
     let loops = 2 * (t + 3);
-    let list = if i % 4 == 0 {
+    let list = if i.is_multiple_of(4) {
         3
     } else {
         (t + 1 + d) + (t + 1) + d
@@ -810,8 +810,8 @@ fn allocation_failure_is_a_controlled_trap() {
 fn interpolation_width_alignment_and_zero_fill_match_in_source_and_wasm() {
     let f = Fixture::new("memobits-g4-interpolation");
     let expected = format!(
-        "[    -7]|[-7    ]|[ -7  ]|[-00007]|[  é]|[ 😀]|[   1.5]|[true   ]| 18446744073709551615|18446744073709551615| 100000000000000000000|{}|00é",
-        format!("{:08.1}", -1.5f64)
+        "[    -7]|[-7    ]|[ -7  ]|[-00007]|[  é]|[ 😀]|[   1.5]|[true   ]| 18446744073709551615|18446744073709551615| 100000000000000000000|{:08.1}|00é",
+        -1.5f64
     );
     let check = expect(
         "let n: i32 = -7; let b := true; let s := \"é\"; let c := '😀'; let f: f32 = 1.5; let d: f64 = 1e20; let wide: u64 = 18446744073709551615; let negative_float: f64 = -1.5;",
@@ -926,7 +926,7 @@ fn constant_float_precision_interpolation_matches_rust() {
     let check = expect(
         "",
         "{A:.2}|{B:.1}|{C:08.1}",
-        &format!("0.10|10.0|{}", format!("{:08.1}", -1.5f64)),
+        &format!("0.10|10.0|{:08.1}", -1.5f64),
     );
     project(
         &f,

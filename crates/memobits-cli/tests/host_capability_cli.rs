@@ -57,7 +57,7 @@ const HOST_MANIFEST: &str = "[package]\nname='host-guest'\nentry='main::main'\n[
 fn cli_profile_links_one_typed_capability_for_wasm_guests() {
     let fixture = fixture();
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
-    fixture.write("guest.wasm", &guest_module_with_console_write());
+    fixture.write("guest.wasm", guest_module_with_console_write());
 
     let output = fixture.run(&["run", "guest.wasm", "--project", "project.toml"]);
     assert!(output.status.success(), "{output:?}");
@@ -123,7 +123,7 @@ fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
         "project.toml",
         b"[package]\nname='no-host'\nentry='main::main'\n",
     );
-    fixture.write("guest.wasm", &guest_module_with_console_write());
+    fixture.write("guest.wasm", guest_module_with_console_write());
 
     let undeclared = fixture.run(&["run", "guest.wasm", "--project", "project.toml"]);
     assert!(!undeclared.status.success());

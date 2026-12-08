@@ -5,6 +5,11 @@
 //! their Wasm float type. `Unit` has no exported result and is represented by
 //! an internal zero-valued `i32` when an IR value is needed. These choices are
 //! experimental and do not define a stable Memobits ABI.
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
+
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_entry_abi as entry_abi;
 use memobits_ir::{
@@ -36,6 +41,9 @@ mod string_heap;
 mod utf8;
 mod validation;
 use arrays::{array_cell, array_cell_of, emit_array_copy};
+/// One borrowed-String Option path: four frame offsets describing a payload.
+type StringOptionPath = Vec<(u32, u32, u32, u32)>;
+
 #[cfg(test)]
 use layout::VariantLayout;
 use layout::{
@@ -1969,14 +1977,14 @@ fn borrowed_string_option_paths(
     types: &[TypeDef],
     layout: &FrameLayout,
     ty: &Type,
-) -> Result<Vec<Vec<(u32, u32, u32, u32)>>, String> {
+) -> Result<Vec<StringOptionPath>, String> {
     fn visit(
         types: &[TypeDef],
         layout: &FrameLayout,
         ty: &Type,
         base: u32,
         active: &mut HashSet<u32>,
-    ) -> Result<Vec<Vec<(u32, u32, u32, u32)>>, String> {
+    ) -> Result<Vec<StringOptionPath>, String> {
         if let Type::Array { element, len } = ty {
             let (stride, _) = layout::aggregate_layout(&layout.structs, element)?;
             let mut paths = Vec::new();
@@ -4355,7 +4363,7 @@ fn compile_function(
         local_types.push(ValType::I32);
     } // activation frame base
     let cleanup_local_count = 1usize.saturating_add(max_array_depth.saturating_mul(2));
-    local_types.extend(std::iter::repeat(ValType::I32).take(cleanup_local_count));
+    local_types.extend(std::iter::repeat_n(ValType::I32, cleanup_local_count));
     let locals = local_types
         .into_iter()
         .map(|ty| (1, ty))
@@ -5188,7 +5196,7 @@ fn clear_moved_heap_source(
     heap_locals: &HashSet<LocalId>,
 ) -> Result<(), String> {
     let owner = match operand.source {
-        Source::Local(local) => Some((local, operand.clone())),
+        Source::Local(local) => Some((local, *operand)),
         Source::Value(value) => function
             .blocks
             .iter()

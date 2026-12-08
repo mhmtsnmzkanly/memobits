@@ -1,6 +1,11 @@
 //! Target-rooted module loading and import visibility validation.
 //! Includes alias-aware source package loading and lexical expression-name
 //! checking; type checking is a later pass.
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
+
 mod consts;
 mod names;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
@@ -768,10 +773,17 @@ fn resolve_with_packages(
                     generic_parameters,
                     methods,
                 } => {
-                    exposed_generics.extend(generic_parameters.iter().filter_map(|parameter| {
-                        matches!(parameter.kind, memobits_syntax::GenericParameterKind::Type)
-                            .then(|| parameter.name.as_str())
-                    }));
+                    exposed_generics.extend(
+                        generic_parameters
+                            .iter()
+                            .filter(|&parameter| {
+                                matches!(
+                                    parameter.kind,
+                                    memobits_syntax::GenericParameterKind::Type
+                                )
+                            })
+                            .map(|parameter| parameter.name.as_str()),
+                    );
                     exposed.push(target);
                     for method in methods {
                         exposed.extend(method.parameters.iter().map(|parameter| &parameter.ty));

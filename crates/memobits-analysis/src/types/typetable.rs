@@ -904,10 +904,7 @@ impl TypeTable {
     /// The declaring module, name, type parameters and `where` bounds of a
     /// generic declaration (the bounded type or associated projection and the
     /// qualified interface), by definition key. `None` when it has no bounds.
-    pub fn generic_bounds(
-        &self,
-        key: &str,
-    ) -> Option<(String, String, Vec<GenericParameter>, Vec<(String, String)>)> {
+    pub fn generic_bounds(&self, key: &str) -> Option<GenericBounds> {
         match self.defs.get(key)? {
             Def::Generic {
                 module,
@@ -2180,6 +2177,9 @@ fn contained_types(ty: &Ty, out: &mut Vec<usize>) {
         _ => {}
     }
 }
+
+/// Module, name, parameters and `(parameter, interface)` bounds of a generic definition.
+pub type GenericBounds = (String, String, Vec<GenericParameter>, Vec<(String, String)>);
 
 #[cfg(test)]
 mod outcome_tests {

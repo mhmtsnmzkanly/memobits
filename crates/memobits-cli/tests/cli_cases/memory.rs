@@ -157,7 +157,7 @@ fn implicit_primitive_copies_run_from_source_and_artifact() {
 fn stack_project(f: &Fixture, build: &str, source: &str) {
     f.write(
         "project.toml",
-        &format!("[package]\nname='demo'\nentry='app::main'\n{build}"),
+        format!("[package]\nname='demo'\nentry='app::main'\n{build}"),
     );
     f.write("src/app.mb", source);
 }

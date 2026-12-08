@@ -85,7 +85,7 @@ fn evaluation_order_is_indices_then_value_then_the_bounds_checked_store() {
     // and the trap happens before any store.
     f.write(
         "src/app.mb",
-        &format!(
+        format!(
             "{log}fn main() -> i32 {{\n\
                  var log := 0;\n\
                  var a := [P {{ pts: [0, 0] }}, P {{ pts: [0, 0] }}];\n\
@@ -111,7 +111,7 @@ fn bounds_traps_fire_at_each_level() {
     ] {
         f.write(
             "src/app.mb",
-            &format!(
+            format!(
                 "{TYPES}fn main() -> i32 {{\n\
                  var a := [Poly {{ n: 1, pts: [1, 2, 3, 4], c: P {{ x: 5, y: 6 }} }}; 2];\n\
                  var b := [P {{ x: 1, y: 1 }}; 2];\n\

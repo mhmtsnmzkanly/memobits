@@ -91,7 +91,7 @@ fn repeated_multi_string_tuple_destructuring_runs_within_wasm_memory_cap() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); let pair := ((iteration, iteration), (iteration, iteration), left, right); let ((a, b), (c, d), first, _) := pair; total += first.len() + a + b + c + d; iteration += 1; }} total }}"
         ),
     );
@@ -147,7 +147,7 @@ fn repeated_owned_string_tuple_temporaries_transfer_and_release_within_wasm_cap(
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn consume(pair: (string, string)) -> u32 {{ let (left, right) := pair; left.len() + right.len() }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); total += consume((left, right)); iteration += 1; }} total }}"
         ),
     );
@@ -202,7 +202,7 @@ fn repeated_string_owning_tuple_enum_payloads_release_on_normal_and_early_exit()
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "type TextState [ Texts((string, string), u32), Empty ] fn package(pair: (string, string), count: u32) -> TextState {{ TextState::Texts(pair, count) }} fn consume(state: TextState) -> u32 {{ match state {{ TextState::Texts(pair, count) => {{ let (left, right) := pair; left.len() + right.len() + count }}, TextState::Empty => 0 }} }} fn early(state: TextState, flag: bool) -> u32 {{ if flag {{ return 1; }} consume(state) }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let a := \"{text}\".concat(\"\"); let b := \"{text}\".concat(\"\"); total += early(package((a, b), iteration), true); let c := \"{text}\".concat(\"\"); let d := \"{text}\".concat(\"\"); let state := package((c, d), 0); total += consume(state); iteration += 1; }} total }}"
         ),
     );
@@ -255,7 +255,7 @@ fn ignored_string_owning_enum_tuple_payloads_are_released_under_wasm_cap() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "type TextState [ Texts((string, string), (string, string)), Empty ] fn discard(state: TextState) -> u32 {{ match state {{ TextState::Texts(pair, _) => {{ let (left, right) := pair; left.len() + right.len() }}, TextState::Empty => 0 }} }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let a := \"{text}\".concat(\"\"); let b := \"{text}\".concat(\"\"); let c := \"{text}\".concat(\"\"); let d := \"{text}\".concat(\"\"); total += discard(TextState::Texts((a, b), (c, d))); iteration += 1; }} total }}"
         ),
     );
@@ -308,7 +308,7 @@ fn unused_string_result_payloads_are_released_under_wasm_cap() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn make(text: string) -> string ! Error {{ Ok(text) }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let result := make(\"{text}\".concat(\"\")); let used := match result {{ Ok(value) => 1 as u32, Err(_) => 0 as u32 }}; total += used; iteration += 1; }} total }}"
         ),
     );
@@ -362,7 +362,7 @@ fn enum_arrays_with_nested_string_tuple_arrays_release_on_normal_and_early_retur
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "type Batch [ Rows(array<(string, u32), 2>), Single((string, u32)), Text(string), Empty ] fn consume(states: array<Batch, 3>, early: bool) -> u32 {{ if early {{ return 1; }} 42 }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let a := \"{text}\".concat(\"\"); let b := \"{text}\".concat(\"\"); let c := \"{text}\".concat(\"\"); let d := \"{text}\".concat(\"\"); let first: (string, u32) = (a, 20); let second: (string, u32) = (b, 22); let third: (string, u32) = (c, 7); let rows: array<(string, u32), 2> = [first, second]; let row_state: Batch = Batch::Rows(rows); let single_state: Batch = Batch::Single(third); let text_state: Batch = Batch::Text(d); let states: array<Batch, 3> = [row_state, single_state, text_state]; total += consume(states, iteration % 2 == 0); iteration += 1; }} total }}"
         ),
     );
@@ -415,7 +415,7 @@ fn unused_heap_string_parameters_release_on_normal_and_early_returns_under_wasm_
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn make_text() -> string {{ let text := \"{text}\".concat(\"\"); text }} fn discard(text: string, early: bool) {{ if early {{ return; }} }} fn main() -> u32 {{ var iteration: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let text := make_text(); discard(text, iteration % 2 == 0); iteration += 1; }} iteration }}"
         ),
     );
@@ -468,7 +468,7 @@ fn repeated_later_argument_returns_release_staged_tuple_temporaries_under_wasm_c
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn never_called(pair: (string, string), later: u32) -> u32 {{ let (left, right) := pair; left.len() + right.len() + later }} fn return_during_later_argument() -> u32 {{ let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); never_called((left, right), {{ return 1; 0 }}) }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} total += return_during_later_argument(); iteration += 1; }} total }}"
         ),
     );
@@ -523,7 +523,7 @@ fn repeated_nested_string_tuple_calls_release_all_owners_under_wasm_cap() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn forward(pair: ((string, string), u32)) -> ((string, string), u32) {{ pair }} fn consume(pair: ((string, string), u32)) -> u32 {{ let ((left, right), count) := pair; left.len() + right.len() + count }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); let inner := (left, right); total += consume(forward((inner, 0))); iteration += 1; }} total }}"
         ),
     );
@@ -578,7 +578,7 @@ fn unused_nested_string_tuple_parameters_release_on_normal_and_early_returns() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "fn discard(pair: ((string, string), u32), early: bool) {{ if early {{ return; }} }} fn main() -> u32 {{ var iteration: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); let inner := (left, right); discard((inner, iteration), iteration % 2 == 0); iteration += 1; }} iteration }}"
         ),
     );
@@ -633,7 +633,7 @@ fn nested_string_tuple_fields_in_local_records_release_under_wasm_cap() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "type TextRecord {{ values: (string, string), count: u32 }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let left := \"{text}\".concat(\"\"); let right := \"{text}\".concat(\"\"); let values := (left, right); let record := TextRecord {{ values: values, count: iteration }}; total += record.values.0.len() + record.values.1.len(); iteration += 1; }} total }}"
         ),
     );
@@ -688,7 +688,7 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "type Box {{ text: string ! Error, n: u32 }} fn consume(items: array<string ! Error, 2>, early: bool) -> u32 {{ if early {{ return 1; }} match items[1] {{ Ok(_) => 0 as u32, Err(error) => error.code }} }} fn main() -> u32 {{ var iteration: u32 = 0; var total: u32 = 0; loop {{ if iteration == {ITERATIONS} {{ break; }} let heap := \"{text}\".concat(\"\"); let first: string ! Error = Ok(\"literal\"); let second: string ! Error = Err(Error {{ code: 9 }}); let items := [first, second]; let third: string ! Error = Ok(\"boxed\"); let boxed := Box {{ text: third, n: 1 }}; total += heap.len() + consume(items, iteration % 2 == 0) + boxed.n; iteration += 1; }} total }}"
         ),
     );

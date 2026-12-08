@@ -15,7 +15,7 @@ fn project(f: &Fixture, build: &str, source: &str) {
     };
     f.write(
         "project.toml",
-        &format!("[package]\nname='g5'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='g5'\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }

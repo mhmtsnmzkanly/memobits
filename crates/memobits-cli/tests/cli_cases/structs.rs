@@ -119,7 +119,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
     ] {
         f.write(
             "src/app.mb",
-            &format!("{head} fn main() -> i32 {{ {body} }}"),
+            format!("{head} fn main() -> i32 {{ {body} }}"),
         );
         let message = err(f.run(&["run"]), code);
         assert!(message.contains(text), "{body}: {message}");

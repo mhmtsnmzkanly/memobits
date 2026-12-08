@@ -366,7 +366,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
     for count in [32, 33] {
         f.write(
             "src/main.mb",
-            &format!("fn main() -> u32 {{ 1 << {count} }}"),
+            format!("fn main() -> u32 {{ 1 << {count} }}"),
         );
         let static_shift = err(f.run(&["build"]), "LE003");
         assert!(
@@ -376,7 +376,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
 
         f.write(
             "src/main.mb",
-            &format!("fn shift(value: u32, count: u32) -> u32 {{ value >> count }} fn main() -> u32 ! Error {{ Ok(shift(1, {count})) }}"),
+            format!("fn shift(value: u32, count: u32) -> u32 {{ value >> count }} fn main() -> u32 ! Error {{ Ok(shift(1, {count})) }}"),
         );
         let dynamic_shift = err(f.run(&["run"]), "RE007");
         assert!(

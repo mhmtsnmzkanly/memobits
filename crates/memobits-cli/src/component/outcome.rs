@@ -274,7 +274,7 @@ fn error_field_scalar(program: &Program, ty: &Type) -> Option<Scalar> {
 fn expected_error_fields(
     program: &Program,
     error_id: TypeId,
-) -> Result<Vec<(String, Scalar, u32, Option<Vec<String>>)>, String> {
+) -> Result<Vec<ExpectedErrorField>, String> {
     fn walk(
         program: &Program,
         fields: &[super::record_adapter::Field],
@@ -1047,11 +1047,7 @@ fn prepare_from_metadata(
                 }
                 continue;
             }
-            let (load, store, align): (
-                fn(MemArg) -> Instruction<'static>,
-                fn(MemArg) -> Instruction<'static>,
-                u32,
-            ) = match field.scalar {
+            let (load, store, align): ScalarAccess = match field.scalar {
                 Scalar::Bool | Scalar::I8 | Scalar::U8 => {
                     (Instruction::I32Load8U, Instruction::I32Store8, 0)
                 }
@@ -1332,11 +1328,7 @@ fn emit_scalar_copy(
     destination: u64,
     scalar: Scalar,
 ) {
-    let (load, store, align): (
-        fn(MemArg) -> Instruction<'static>,
-        fn(MemArg) -> Instruction<'static>,
-        u32,
-    ) = match scalar {
+    let (load, store, align): ScalarAccess = match scalar {
         Scalar::Bool | Scalar::I8 | Scalar::U8 => {
             (Instruction::I32Load8U, Instruction::I32Store8, 0)
         }
@@ -1494,7 +1486,7 @@ fn cleanup_source_error_list(depth: u8, helper_start: u32) -> Function {
     body.instruction(&Instruction::LocalGet(1));
     body.instruction(&Instruction::I32GeU);
     body.instruction(&Instruction::BrIf(1));
-    let element_base = (|| {
+    let element_base = {
         let mut instructions = Vec::new();
         instructions.extend([
             Instruction::LocalGet(0),
@@ -1504,7 +1496,7 @@ fn cleanup_source_error_list(depth: u8, helper_start: u32) -> Function {
             Instruction::I32Add,
         ]);
         instructions
-    })();
+    };
     if depth == 1 {
         for instruction in element_base.clone() {
             body.instruction(&instruction);
@@ -1520,8 +1512,8 @@ fn cleanup_source_error_list(depth: u8, helper_start: u32) -> Function {
     } else {
         let helper = helper_start + u32::from(depth - 2) * 3 + 1;
         for offset in [0u64, 4, 8] {
-            for instruction in element_base.iter().cloned() {
-                body.instruction(&instruction);
+            for instruction in element_base.iter() {
+                body.instruction(instruction);
             }
             body.instruction(&Instruction::I32Load(list_memarg(offset)));
         }
@@ -1585,3 +1577,13 @@ fn cleanup_canonical_error_list(depth: u8, helper_start: u32) -> Function {
     body.instruction(&Instruction::End);
     body
 }
+
+/// `(name, scalar, offset, nested path)` of one expected error field.
+type ExpectedErrorField = (String, Scalar, u32, Option<Vec<String>>);
+
+/// Load and store constructors and the alignment exponent of one scalar.
+type ScalarAccess = (
+    fn(MemArg) -> Instruction<'static>,
+    fn(MemArg) -> Instruction<'static>,
+    u32,
+);

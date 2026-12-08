@@ -23,7 +23,7 @@ pub(super) fn validate(graph: &PackageGraph, required: bool) -> CliResult<()> {
         return Ok(());
     }
     let contents =
-        fs::read_to_string(&path).map_err(|error| CliError::file(&path.display(), error))?;
+        fs::read_to_string(&path).map_err(|error| CliError::file(path.display(), error))?;
     let actual = Lockfile::decode(&contents).map_err(CliError::project)?;
     let expected = Lockfile::from_graph(graph).map_err(CliError::project)?;
     if actual != expected {

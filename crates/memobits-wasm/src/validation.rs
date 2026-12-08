@@ -199,7 +199,6 @@ pub(super) fn validate_string_struct_borrows(
     fn rooted_at_named_owner(
         program: &Program,
         function: &Function,
-        structs: &[StructLayout],
         lent_elements: &HashSet<LocalId>,
         source: Source,
         producers: &HashMap<memobits_ir::ValueId, &Instruction>,
@@ -259,15 +258,7 @@ pub(super) fn validate_string_struct_borrows(
                     } => base.source,
                     _ => return false,
                 };
-                rooted_at_named_owner(
-                    program,
-                    function,
-                    structs,
-                    lent_elements,
-                    base,
-                    producers,
-                    visited,
-                )
+                rooted_at_named_owner(program, function, lent_elements, base, producers, visited)
             }
             _ => false,
         }
@@ -364,7 +355,6 @@ pub(super) fn validate_string_struct_borrows(
                 && rooted_at_named_owner(
                     program,
                     function,
-                    structs,
                     &lent_elements,
                     Source::Value(value),
                     &producers,

@@ -104,6 +104,6 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
     let compilation = graph.compilation();
     let project = &compilation.project;
     let (bytes, _) = compile_tests(&compilation)?;
-    let capabilities = host_capabilities(Some(&project));
+    let capabilities = host_capabilities(Some(project));
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }

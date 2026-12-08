@@ -170,8 +170,12 @@ fn list_clear_retains_backing_storage_for_repeated_refills() {
         assert_eq!(data[result as usize], 0);
         assert_eq!(data.len(), 65_536);
         let marker = 305_419_896u32.to_le_bytes();
-        let mut payloads = data[4096..].chunks_exact(4).filter(|word| *word == marker);
-        assert_eq!(payloads.next(), Some(marker.as_slice()));
+        let mut payloads = data[4096..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|word| **word == marker);
+        assert_eq!(payloads.next(), Some(&marker));
         assert_eq!(payloads.next(), None, "refills should use the same block");
         assert_empty_backed_list(data, 305_419_896);
     }

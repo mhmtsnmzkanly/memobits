@@ -454,7 +454,7 @@ fn main() -> i64 {
 "#;
     // BASE = 1024, total = (0+1+2+3+4+5) + (0+1+2+3) = 21, CHAR_A = 65,
     // BYTE_MASK = 255, classify(3) = 20, min_i8+128 = 0, half*4 = 2, emoji = 0x1F600 (128512)
-    let expected: i64 = 1024 + 21 + 65 + 255 + 20 + 0 + 2 + 0x1F600;
+    let expected: i64 = (1024 + 21 + 65 + 255 + 20) + 2 + 0x1F600;
     assert_eq!(
         make_fixture().result(source),
         format!("Result: i64({expected})")

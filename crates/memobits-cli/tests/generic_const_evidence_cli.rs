@@ -315,7 +315,7 @@ fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
     for shift in ["<<", ">>"] {
         f.write(
             "src/app.mb",
-            &format!(
+            format!(
                 "fn main() -> i32 {{ let value: i32 = 1; let count: u32 = 1; value {shift} count }}"
             ),
         );
@@ -323,7 +323,7 @@ fn primitive_shifts_accept_signed_values_and_require_u32_counts() {
         assert!(output.status.success(), "{shift}: {output:?}");
         f.write(
             "src/app.mb",
-            &format!(
+            format!(
                 "fn main() -> i32 {{ let value: i32 = 1; let count: i32 = 1; value {shift} count }}"
             ),
         );
@@ -351,7 +351,7 @@ fn assignment_and_short_circuit_operators_resist_user_overloads() {
     for (operator, interface, method) in [("&&", "BitAnd", "bitand"), ("||", "BitOr", "bitor")] {
         f.write(
             "src/app.mb",
-            &format!(
+            format!(
                 "use core::ops::{interface}; \
                  type Left {{}} type Right {{}} type Output {{ value: bool }} \
                  extend Left of {interface} {{ type Rhs = Right; type Output = Output; \

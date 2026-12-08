@@ -616,7 +616,7 @@ impl PackageGraph {
                 );
             }
             let source = binary_module_sources.entry(module.to_owned()).or_default();
-            if export
+            if (export
                 .signature
                 .parameters
                 .iter()
@@ -625,11 +625,10 @@ impl PackageGraph {
                     .signature
                     .result
                     .as_ref()
-                    .is_some_and(package_abi_contains_list)
+                    .is_some_and(package_abi_contains_list))
+                && !source.contains("use alloc::List;")
             {
-                if !source.contains("use alloc::List;") {
-                    source.push_str("use alloc::List;\n");
-                }
+                source.push_str("use alloc::List;\n");
             }
             source.push_str(&format!(
                 "pub extern fn {name}({}){};\n",

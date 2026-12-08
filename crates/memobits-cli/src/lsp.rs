@@ -636,7 +636,7 @@ impl Server {
                 by_uri
                     .entry(uri)
                     .or_default()
-                    .push(diagnostic_json(&warning, &source.text));
+                    .push(diagnostic_json(warning, &source.text));
             }
         }
         by_uri
@@ -660,7 +660,7 @@ impl Server {
     ) {
         for path in source_overrides.keys() {
             if !path.starts_with(&project.source_root)
-                || path.extension().map_or(true, |ext| ext != "mb")
+                || path.extension().is_none_or(|ext| ext != "mb")
             {
                 continue;
             }

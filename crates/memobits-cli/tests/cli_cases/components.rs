@@ -793,7 +793,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
         let input = Val::Tuple(values.into_iter().map(Val::S32).collect());
         let mut output = [Val::Bool(false)];
         round_trip
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(matches!(&output[0], Val::Tuple(items)
             if items.len() == 3
@@ -807,7 +807,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_nested
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(matches!(&output[0], Val::Tuple(rows)
             if matches!(rows.as_slice(), [Val::Tuple(first), Val::Tuple(second)]
@@ -842,7 +842,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_lists
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(matches!(&output[0], Val::Tuple(items)
             if matches!(items.as_slice(), [Val::List(first), Val::List(second)]
@@ -865,7 +865,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_points
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(matches!(&output[0], Val::Tuple(points)
             if matches!(points.as_slice(), [Val::Record(first), Val::Record(second)]
@@ -882,7 +882,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_states
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(
             matches!(&output[0], Val::Tuple(states)
@@ -901,7 +901,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_signals
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(matches!(&output[0], Val::Tuple(items)
             if matches!(items.as_slice(), [Val::Variant(off, None), Val::Variant(on, Some(small)), Val::Variant(wide, Some(large))]
@@ -922,7 +922,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_notices
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         assert!(
             matches!(&output[0], Val::Tuple(items)
@@ -947,7 +947,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_list_notices
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         let Val::Tuple(items) = &output[0] else {
             panic!("expected tuple output: {output:?}");
@@ -989,7 +989,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_nested_notices
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         let Val::Tuple(items) = &output[0] else {
             panic!("expected tuple output: {output:?}");
@@ -1030,7 +1030,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     for _ in 0..40 {
         let mut output = [Val::Bool(false)];
         round_trip_packets
-            .call(&mut store, &[input.clone()], &mut output)
+            .call(&mut store, std::slice::from_ref(&input), &mut output)
             .unwrap();
         let Val::Tuple(items) = &output[0] else {
             panic!("expected tuple output: {output:?}");
@@ -1295,7 +1295,7 @@ fn library_component_round_trips_sixteen_nested_primitive_lists_with_cleanup() {
     );
     f.write(
         "src/main.mb",
-        &format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }} pub fn round_string(values: {string_ty}) -> {string_ty} {{ values }}"),
+        format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }} pub fn round_string(values: {string_ty}) -> {string_ty} {{ values }}"),
     );
     let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
     assert!(build.status.success(), "{build:?}");
@@ -1339,7 +1339,7 @@ fn component_list_adapter_rejects_nesting_beyond_sixteen_levels_without_replacin
     );
     f.write(
         "src/main.mb",
-        &format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }}"),
+        format!("use alloc::List; pub fn round_trip(values: {ty}) -> {ty} {{ values }}"),
     );
     f.write("list.wasm", b"preserve existing output");
     let build = f.run(&["build", "--lib", "--component", "--output", "list.wasm"]);
@@ -1887,7 +1887,7 @@ fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
         let expected = input.clone();
         let mut len_output = [Val::Bool(false)];
         list_len
-            .call(&mut store, &[input.clone()], &mut len_output)
+            .call(&mut store, std::slice::from_ref(&input), &mut len_output)
             .unwrap();
         assert!(
             matches!(len_output[0], Val::U32(len) if len == values.len() as u32),
@@ -1897,7 +1897,7 @@ fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
         list_len.post_return(&mut store).unwrap();
         let mut len_output2 = [Val::Bool(false)];
         list_len2
-            .call(&mut store, &[input.clone()], &mut len_output2)
+            .call(&mut store, std::slice::from_ref(&input), &mut len_output2)
             .unwrap();
         assert!(
             matches!(len_output2[0], Val::U32(len) if len == backup.len() as u32),
@@ -1908,7 +1908,7 @@ fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
         if let Some(expected_first) = values.first() {
             let mut first_output = [Val::Bool(false)];
             first
-                .call(&mut store, &[input.clone()], &mut first_output)
+                .call(&mut store, std::slice::from_ref(&input), &mut first_output)
                 .unwrap();
             assert!(
                 matches!(first_output[0], Val::S64(value) if value == *expected_first),
@@ -1967,7 +1967,7 @@ fn library_component_round_trips_mixed_string_and_list_record_fields_with_cleanu
         ]);
         let mut result = [Val::Bool(false)];
         list_len
-            .call(&mut store, &[input.clone()], &mut result)
+            .call(&mut store, std::slice::from_ref(&input), &mut result)
             .unwrap();
         assert!(
             matches!(result[0], Val::U32(value) if value == len),
@@ -1976,7 +1976,7 @@ fn library_component_round_trips_mixed_string_and_list_record_fields_with_cleanu
         list_len.post_return(&mut store).unwrap();
         let mut result = [Val::Bool(false)];
         name_len
-            .call(&mut store, &[input.clone()], &mut result)
+            .call(&mut store, std::slice::from_ref(&input), &mut result)
             .unwrap();
         assert!(
             matches!(result[0], Val::U32(value) if value == name.len() as u32),
@@ -2035,7 +2035,7 @@ fn library_component_round_trips_string_lists_in_public_records_with_cleanup() {
         ]);
         let mut length = [Val::Bool(false)];
         list_len
-            .call(&mut store, &[input.clone()], &mut length)
+            .call(&mut store, std::slice::from_ref(&input), &mut length)
             .unwrap();
         assert!(
             matches!(length[0], Val::U32(value) if value == names.len() as u32),
@@ -2070,7 +2070,7 @@ fn library_component_accepts_nested_primitive_list_record_inputs() {
     }
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "use alloc::List; pub type Rows {{ pub values: List<List<u32>>, pub labels: List<List<string>>, pub deep: {deep_type}, pub id: u32 }} pub fn count(value: Rows) -> u32 {{ value.values.len() }} pub fn echo(value: Rows) -> Rows {{ value }}"
         ),
     );
@@ -2229,7 +2229,7 @@ fn library_component_round_trips_nested_records_with_owned_fields() {
         ]);
         let mut score_result = [Val::Bool(false)];
         score
-            .call(&mut store, &[input.clone()], &mut score_result)
+            .call(&mut store, std::slice::from_ref(&input), &mut score_result)
             .unwrap();
         assert!(matches!(score_result[0], Val::S64(value) if value == index as i64 - 50));
         score.post_return(&mut store).unwrap();
@@ -2294,7 +2294,7 @@ fn component_record_lists_reject_nesting_beyond_sixteen_without_replacing_output
     }
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "use alloc::List; pub type Values {{ pub items: {nested} }} pub fn echo(value: Values) -> Values {{ value }}"
         ),
     );
@@ -2795,7 +2795,7 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
         f.write("project.toml", &manifest);
         f.write(
             "src/main.mb",
-            &format!("{library}fn main() -> {ty} {{ {call} }}"),
+            format!("{library}fn main() -> {ty} {{ {call} }}"),
         );
         let source = f.run(&["run"]);
         assert!(source.status.success(), "{name}: {source:?}");
@@ -2805,8 +2805,8 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
             "{name}"
         );
     }
-    f.write("project.toml", &format!("{manifest}main='main::some'\n"));
-    f.write("src/main.mb", &format!("{library}fn main() {{}}"));
+    f.write("project.toml", format!("{manifest}main='main::some'\n"));
+    f.write("src/main.mb", format!("{library}fn main() {{}}"));
     for args in [
         &["build", "--lib", "--output", "core.wasm"][..],
         &[
@@ -3076,7 +3076,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
         .join(", ");
     f.write(
         "src/main.mb",
-        &format!("pub fn work({parameters}) -> i32? {{ Some(value0) }}"),
+        format!("pub fn work({parameters}) -> i32? {{ Some(value0) }}"),
     );
     let core = f.run(&["build", "--lib", "--output", "core.wasm"]);
     assert!(core.status.success(), "{core:?}");
@@ -3120,7 +3120,7 @@ fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
     );
     f.write(
         "src/math.mb",
-        &format!("pub fn sum_values({parameters}) -> i32 {{ {sum} }}"),
+        format!("pub fn sum_values({parameters}) -> i32 {{ {sum} }}"),
     );
 
     for args in [
@@ -3212,9 +3212,7 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
     ] {
         f.write(
             "project.toml",
-            &format!(
-                "[package]\nname='component-invalid-name'\n[export]\n{alias}='math::answer'\n"
-            ),
+            format!("[package]\nname='component-invalid-name'\n[export]\n{alias}='math::answer'\n"),
         );
         f.write("library.wasm", "previous artifact");
         let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
@@ -3542,7 +3540,7 @@ fn component_three_level_scalar_options_match_all_execution_modes() {
             "Result: Some(Some(Some(i64(42))))\n",
         ),
     ] {
-        f.write("src/main.mb", &source);
+        f.write("src/main.mb", source);
         let source_run = f.run(&["run"]);
         for args in [
             &["build", "--output", "deep-core.wasm"][..],
@@ -3650,7 +3648,7 @@ fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_t
 
     f.write(
         "src/main.mb",
-        &format!("fn main() -> {} {{ None }}", nested_type(33)),
+        format!("fn main() -> {} {{ None }}", nested_type(33)),
     );
     f.write("rejected.wasm", "existing artifact");
     let diagnostic = err(

@@ -29,7 +29,7 @@ fn const_parameter_forwards_into_nested_types_for_two_instances() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{FORWARD}
             fn main() -> i32 {{
                 let h3 := Holder<3> {{ a: 30 }};
@@ -51,7 +51,7 @@ fn forwarded_const_mismatch_is_te002() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{FORWARD}
             fn main() -> i32 {{
                 let h3 := Holder<3> {{ a: 1 }};
@@ -119,7 +119,7 @@ fn borrow_self_reads_field_nested_field_and_element_places() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             pub type Mid {{ pub b: Box2, pub c: Box2 }}
             pub type Tag {{ pub first: Box2, pub x: i32, pub m: Mid }} extend {{
@@ -146,7 +146,7 @@ fn share_self_on_field_needs_mutable_owner_and_runs_on_places() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             pub type Mid {{ pub b: Box2, pub c: Box2 }}
             pub type Tag {{ pub first: Box2, pub m: Mid }}
@@ -165,7 +165,7 @@ fn share_self_on_field_needs_mutable_owner_and_runs_on_places() {
 
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             pub type Tag {{ pub first: Box2 }}
             fn main() -> i32 {{
@@ -195,19 +195,19 @@ fn field_loans_allow_disjoint_siblings_and_reject_overlap() {
     // Disjoint sibling: a live borrow of `first` does not block `second`.
     f.write(
         "src/main.mb",
-        &program("let l := t.first.borrow(); t.second.bump(); l.read() + t.second.read()"),
+        program("let l := t.first.borrow(); t.second.bump(); l.read() + t.second.read()"),
     );
     f.both("Result: i32(42)\n");
     // A live share of `first` does not block a share of `second`.
     f.write(
         "src/main.mb",
-        &program("let l := t.first.share(); t.second.bump(); l.read() + t.second.read()"),
+        program("let l := t.first.share(); t.second.bump(); l.read() + t.second.read()"),
     );
     f.both("Result: i32(42)\n");
     // Overlap with the same field.
     f.write(
         "src/main.mb",
-        &program("let l := t.first.borrow(); t.first.bump(); l.read()"),
+        program("let l := t.first.borrow(); t.first.bump(); l.read()"),
     );
     let stderr = f.rejects("BE005");
     assert!(
@@ -216,7 +216,7 @@ fn field_loans_allow_disjoint_siblings_and_reject_overlap() {
     );
     f.write(
         "src/main.mb",
-        &program("let l := t.first.share(); t.first.read() + l.read()"),
+        program("let l := t.first.share(); t.first.read() + l.read()"),
     );
     let stderr = f.rejects("BE005");
     assert!(
@@ -226,7 +226,7 @@ fn field_loans_allow_disjoint_siblings_and_reject_overlap() {
     // Overlap with the whole owner.
     f.write(
         "src/main.mb",
-        &program("let l := t.share(); t.first.read() + l.second.v"),
+        program("let l := t.share(); t.first.read() + l.second.v"),
     );
     let stderr = f.rejects("BE005");
     assert!(stderr.contains("while it is shared"), "{stderr}");
@@ -237,7 +237,7 @@ fn owned_self_on_field_or_element_stays_a_rejected_partial_move() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             pub type Tag {{ pub first: Box2 }}
             fn main() -> i32 {{
@@ -253,7 +253,7 @@ fn owned_self_on_field_or_element_stays_a_rejected_partial_move() {
     );
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             fn main() -> i32 {{
                 var xs := [Box2 {{ v: 40 }}];
@@ -273,7 +273,7 @@ fn whole_local_receivers_keep_their_behavior() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}
             fn main() -> i32 {{
                 var a := Box2 {{ v: 30 }};
@@ -288,12 +288,12 @@ fn whole_local_receivers_keep_their_behavior() {
     f.both("Result: i32(41)\n");
     f.write(
         "src/main.mb",
-        &format!("{BOX}fn main() -> i32 {{ let a := Box2 {{ v: 1 }}; a.bump(); 0 }}"),
+        format!("{BOX}fn main() -> i32 {{ let a := Box2 {{ v: 1 }}; a.bump(); 0 }}"),
     );
     f.rejects("BE005");
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{BOX}fn main() -> i32 {{ let a := Box2 {{ v: 1 }}; let x := a.eat(); a.read() + x }}"
         ),
     );

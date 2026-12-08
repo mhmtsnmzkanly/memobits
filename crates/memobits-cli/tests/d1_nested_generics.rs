@@ -62,7 +62,7 @@ fn bounded_nested_type_arguments_run_for_several_receivers_in_one_module() {
     let f = make_fixture();
     f.write(
         "src/main.mb",
-        &format!(
+        format!(
             "{SHAPES}
             fn main() -> i32 {{
                 let a := Wrap<i32> {{ value: 20 }};

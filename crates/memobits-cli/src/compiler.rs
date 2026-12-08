@@ -517,9 +517,7 @@ fn borrowed_string_option_depth(program: &Program, ty: &Type) -> Option<u32> {
     let Type::Enum(id) = ty else {
         return None;
     };
-    let Some(definition) = program.types.get(id.0 as usize) else {
-        return None;
-    };
+    let definition = program.types.get(id.0 as usize)?;
     let TypeDefKind::Enum { variants } = &definition.kind else {
         return None;
     };

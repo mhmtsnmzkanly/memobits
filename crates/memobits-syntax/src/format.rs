@@ -899,23 +899,23 @@ impl<'a> Formatter<'a> {
             }
         }
         // `Name<T> {` in expression position: a generic struct literal.
-        for i in 1..count {
+        for (i, open) in opens.iter_mut().enumerate().take(count).skip(1) {
             if self.sym(i) == "<"
                 && self
                     .word(i - 1)
                     .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_uppercase()))
                 && self.generic_literal_ahead(i)
             {
-                opens[i] = true;
+                *open = true;
             }
             if self.generic_call_ahead(i) {
-                opens[i] = true;
+                *open = true;
             }
         }
         let mut depth = 0usize;
-        for i in 0..count {
+        for (i, &open) in opens.iter().enumerate().take(count) {
             match self.sym(i) {
-                "<" if self.in_type[i] || opens[i] || (depth > 0 && self.word(i - 1).is_some()) => {
+                "<" if self.in_type[i] || open || (depth > 0 && self.word(i - 1).is_some()) => {
                     self.generic[i] = true;
                     depth += 1;
                 }
@@ -1890,10 +1890,11 @@ impl<'a> Formatter<'a> {
                 }
             }
         };
-        if matches!(word, Some("if" | "match" | "loop" | "try")) || self.sym(start) == "{" {
-            if end < hi && self.sym(end) == ";" {
-                end += 1;
-            }
+        if (matches!(word, Some("if" | "match" | "loop" | "try")) || self.sym(start) == "{")
+            && end < hi
+            && self.sym(end) == ";"
+        {
+            end += 1;
         }
         end.min(hi).max(start + 1)
     }
@@ -1930,9 +1931,9 @@ impl<'a> Formatter<'a> {
                 arms.push((start, hi, None));
                 break;
             };
-            let end;
-            if self.is_block_like(body) {
-                end = self.block_construct_end(body, hi);
+
+            let end = if self.is_block_like(body) {
+                self.block_construct_end(body, hi)
             } else {
                 let mut j = body;
                 let mut generic_depth = 0usize;
@@ -1946,8 +1947,8 @@ impl<'a> Formatter<'a> {
                     }
                     j = self.skip(j);
                 }
-                end = j.min(hi);
-            }
+                j.min(hi)
+            };
             if end < hi && self.sym(end) == "," {
                 arms.push((start, end, Some(end)));
                 i = end + 1;

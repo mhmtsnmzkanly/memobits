@@ -1137,9 +1137,9 @@ fn string_package_bridge(
                                 caller_view,
                                 caller_source,
                                 &package_types,
-                                &module,
-                                &name,
-                                &field_path,
+                                module,
+                                name,
+                                field_path,
                                 depth,
                             )
                         } else {
@@ -1231,8 +1231,8 @@ fn string_package_bridge(
                                 caller_view,
                                 caller_source,
                                 &package_enums,
-                                &module,
-                                &name,
+                                module,
+                                name,
                                 variant_index,
                                 field_index,
                                 depth,
@@ -1463,7 +1463,7 @@ fn validate_string_descriptor(
         memory
             .read(caller, descriptor.allocation as usize, &mut capacity)
             .map_err(|error| wasmtime::Error::msg(error.to_string()))?;
-        if descriptor.allocation % 4 != 0
+        if !descriptor.allocation.is_multiple_of(4)
             || descriptor.address != expected_address
             || descriptor.length > u32::from_le_bytes(capacity)
         {

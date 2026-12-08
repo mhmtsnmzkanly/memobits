@@ -66,7 +66,7 @@ fn explicit_drop_checks_availability_loans_and_operand_shape() {
     ] {
         f.write(
             "src/main.mb",
-            &format!(
+            format!(
                 "use alloc::List; fn check(flag: bool) {{ let text := \"hi\".concat(\"!\"); var words: List<u32> = []; {body} }} fn main() {{ check(true); }}"
             ),
         );

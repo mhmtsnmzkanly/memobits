@@ -692,7 +692,8 @@ fn mismatches_and_misuse_are_diagnosed() {
 
 #[test]
 fn function_values_cannot_cross_the_exported_boundary() {
-    for source in ["fn inc(x: i32) -> i32 { x + 1 }\nfn main() -> fn(i32) -> i32 { inc }\n"] {
+    {
+        let source = "fn inc(x: i32) -> i32 { x + 1 }\nfn main() -> fn(i32) -> i32 { inc }\n";
         let f = make_fixture(source);
         let build = f.run(&["build", "--output", "x.wasm"]);
         assert!(!build.status.success());

@@ -1,4 +1,9 @@
 //! Versioned interface metadata for locally-built Memobits Wasm packages.
+// Emission, lowering and ABI helpers carry their context explicitly (layout, frame,
+// function, locals, ...). Bundling those into one-use parameter structs would
+// add indirection without clarifying the code, so the lint is allowed here.
+#![allow(clippy::too_many_arguments)]
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -1200,7 +1205,7 @@ impl PackageInterface {
             }
         }
         for export in &self.exports {
-            if export
+            if (export
                 .signature
                 .result
                 .as_ref()
@@ -1209,13 +1214,12 @@ impl PackageInterface {
                     .signature
                     .parameters
                     .iter()
-                    .any(|parameter| parameter.ty.contains_enum())
+                    .any(|parameter| parameter.ty.contains_enum()))
+                && self.format_version < 6
             {
-                if self.format_version < 6 {
-                    return Err(Error::Invalid(
-                        "enum signatures require package interface version 6".into(),
-                    ));
-                }
+                return Err(Error::Invalid(
+                    "enum signatures require package interface version 6".into(),
+                ));
             }
         }
         let enum_type_exports = self.type_exports.iter().filter(|export| {
@@ -2603,7 +2607,7 @@ fn validate_allocation<G: GuestMemory>(
     memory: G::Memory,
     descriptor: OwnedDescriptor,
 ) -> Result<(), String> {
-    if descriptor.allocation % 4 != 0
+    if !descriptor.allocation.is_multiple_of(4)
         || descriptor.address
             != descriptor
                 .allocation
@@ -4369,7 +4373,7 @@ mod tests {
         let duplicated = append_custom_section(
             &bundled,
             BUNDLED_DEPENDENCY_SECTION,
-            &custom_sections(&bundled, BUNDLED_DEPENDENCY_SECTION).unwrap()[0].to_vec(),
+            custom_sections(&bundled, BUNDLED_DEPENDENCY_SECTION).unwrap()[0],
         );
         assert!(bundled_dependencies(&duplicated).is_err());
     }

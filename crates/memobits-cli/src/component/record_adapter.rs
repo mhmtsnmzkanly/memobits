@@ -572,9 +572,7 @@ pub(super) fn encode(
                 "Component record types and all their fields must be public, non-generic structs"
                     .into(),
             ),
-            Type::Primitive(primitive) if primitive == Primitive::Unit => {
-                Err("Component parameters cannot use Unit".into())
-            }
+            Type::Primitive(Primitive::Unit) => Err("Component parameters cannot use Unit".into()),
             Type::String => Ok(None),
             Type::Primitive(_) => Ok(None),
             _ => {
@@ -682,10 +680,8 @@ pub(super) fn encode(
                     flat_parameters.extend([ValType::I32, ValType::I32]);
                 } else if let Type::Primitive(primitive) = field.ty {
                     flat_parameters.push(core_type(primitive));
-                } else if field.enum_layout.is_some() {
-                    flat_parameters.extend(super::variant_adapter::flat_types(
-                        field.enum_layout.as_ref().unwrap(),
-                    ));
+                } else if let Some(layout) = field.enum_layout.as_ref() {
+                    flat_parameters.extend(super::variant_adapter::flat_types(layout));
                 }
             }
         } else if parameter.ty == Type::String {
@@ -2593,7 +2589,7 @@ fn body(
                             output
                                 .instructions()
                                 .local_get(result_block_local)
-                                .i32_const(guest_descriptor as i32)
+                                .i32_const(guest_descriptor)
                                 .i32_add()
                                 .i32_const(depth)
                                 .i32_const(strings)
@@ -2607,7 +2603,7 @@ fn body(
                             output
                                 .instructions()
                                 .local_get(result_block_local)
-                                .i32_const(guest_descriptor as i32)
+                                .i32_const(guest_descriptor)
                                 .i32_add()
                                 .local_get(output_data_local)
                                 .i32_const(canonical_payload as i32)
@@ -2624,7 +2620,7 @@ fn body(
                             output
                                 .instructions()
                                 .local_get(result_block_local)
-                                .i32_const((guest_descriptor + 4) as i32)
+                                .i32_const(guest_descriptor + 4)
                                 .i32_add()
                                 .i32_load(memarg(0))
                                 .i64_extend_i32_u()
@@ -2666,7 +2662,7 @@ fn body(
                                 .else_()
                                 .local_get(owned_block_local)
                                 .local_get(result_block_local)
-                                .i32_const(guest_descriptor as i32)
+                                .i32_const(guest_descriptor)
                                 .i32_add()
                                 .i32_load(memarg(0))
                                 .local_get(list_bytes_local)
@@ -2682,17 +2678,17 @@ fn body(
                                 .i32_const((canonical_payload + 4) as i32)
                                 .i32_add()
                                 .local_get(result_block_local)
-                                .i32_const((guest_descriptor + 4) as i32)
+                                .i32_const(guest_descriptor + 4)
                                 .i32_add()
                                 .i32_load(memarg(0))
                                 .i32_store(memarg(0))
                                 .local_get(result_block_local)
-                                .i32_const((guest_descriptor + 8) as i32)
+                                .i32_const(guest_descriptor + 8)
                                 .i32_add()
                                 .i32_load(memarg(0))
                                 .if_(BlockType::Empty)
                                 .local_get(result_block_local)
-                                .i32_const((guest_descriptor + 8) as i32)
+                                .i32_const(guest_descriptor + 8)
                                 .i32_add()
                                 .i32_load(memarg(0))
                                 .call(RELEASE)
