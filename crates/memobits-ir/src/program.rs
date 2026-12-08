@@ -1,0 +1,59 @@
+use crate::ids::{BlockId, CanonicalFunction, FunctionId, LocalId, ValueId};
+use crate::inst::{Instruction, Terminator};
+use crate::types::{Signature, Type, TypeDef};
+use memobits_diagnostics::Span;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LocalKind {
+    /// A source binding, parameter or ordinary compiler temporary.
+    #[default]
+    Ordinary,
+    /// Compiler-created sink for a match payload that the pattern ignores
+    /// (`_`). Ownership validation does not treat an ignored heap payload as
+    /// an accepted immediate consuming match.
+    DiscardedMatchPayload,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Local {
+    pub name: String,
+    pub ty: Type,
+    pub mutable: bool,
+    pub kind: LocalKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub parameters: Vec<ValueId>,
+    pub instructions: Vec<Instruction>,
+    pub terminator: Terminator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    pub path: CanonicalFunction,
+    pub span: Span,
+    pub signature: Signature,
+    /// Local slots initialized by the corresponding incoming parameters.
+    pub parameter_locals: Vec<LocalId>,
+    pub locals: Vec<Local>,
+    /// Types for function-local values, including block parameters.
+    pub values: Vec<Type>,
+    pub blocks: Vec<Block>,
+    pub entry: BlockId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    pub functions: Vec<Function>,
+    /// User-defined types, indexed by `TypeId`.
+    pub types: Vec<TypeDef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidationError {
+    pub function: Option<FunctionId>,
+    pub block: Option<BlockId>,
+    pub message: String,
+}
