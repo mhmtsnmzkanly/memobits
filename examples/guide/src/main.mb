@@ -9,11 +9,12 @@
 //
 // For an import-free scalar component, see ../topics/component/README.md:
 // `mb build --component` produces an application component for `mb exec`;
-// `--lib --component` exposes selected scalar library functions. This guide's
-// `i32 ! Error` entry also supports components; primitive `T?`, exactly
-// `(i32?)?`, and `bool ?! Error` are supported application results too.
-// Options deeper than thirty-two levels, derived errors and Unit outcome payloads
-// remain gated. The console host
+// `--lib --component` exposes selected library functions. This guide's
+// `i32 ! Error` entry also supports components; scalar options through
+// thirty-two levels and `T ! Error` / `T ?! Error` with bool, char, integer,
+// float, or Unit success payloads and supported root or derived errors are
+// supported application results too. Options deeper than thirty-two levels and
+// unsupported aggregate or derived-error shapes remain gated. The console host
 // import is supported via WIT; see ../topics/host-capability/README.md.
 //
 // The guide is split into topic modules next to this file. Each topic module
@@ -42,8 +43,9 @@ use text::byte_length;
 //   or build that project and run its Wasm artifact. The grouped
 //   `use self::main::{Point, Draw};` import loads symbols; only the direct
 //   module edge activates public extensions. Transitive imports and prelude
-//   aliases do not activate extensions, and external package loading is not
-//   implemented yet. Its `exercise<T>` wrapper calls both an inherent method
+//   aliases do not activate extensions. Local binary packages are supported
+//   via `[dependencies]` and `mb lock` / `--locked` (see
+//   examples/apps/binary-package/README.md). Its `exercise<T>` wrapper calls both an inherent method
 //   and a selected interface method. Constrained generic evidence is selected
 //   from the caller's visible extensions and forwarded through nested calls.
 // - examples/topics/numeric imports a public function via self::math and
@@ -60,14 +62,12 @@ use text::byte_length;
 //   The runner calls zero-argument exports. Core and Component library exports
 //   also support primitive options/outcomes with owned scalar parameters;
 //   outcome errors use exact root Error. Call parameterized exports from a
-//   host. Source host linking is limited to the CLI profile's typed
-//   memobits:console.write_i32(i32) -> unit import; see the host-capability
-//   example. Type exports are unsupported.
-// - docs/ideas/proposed-language-guide.mb (a historical proposal) explores target syntax. String slicing,
-//   scalar iteration, lists, try, defaults and
-//   aggregate .copy() are gated. Generic function calls and interface evidence
-//   forwarding are limited to the examples above; generic nominal structs are
-//   demonstrated above.
+//   host. Source host linking supports the CLI profile's typed
+//   memobits:console.write_i32(i32) -> unit and Unicode scalar read_scalar() /
+//   write_scalar(u32) imports; see examples/topics/host-capability and
+//   examples/apps/text-io. Type exports are unsupported.
+// - docs/ideas/proposed-language-guide.mb (a historical proposal) explores
+//   target syntax. Default arguments and aggregate `.copy()` remain gated.
 
 // A zero-argument application entry can return primitive `T?`, exactly
 // `(i32?)?`, `T ! E`, or `T ?! E` with a primitive success payload. Both

@@ -337,8 +337,8 @@ test fn owned_array_elements() {
 // literal with an expected List<T> builds the list: elements run once, in
 // written order, and owners move in. Growth moves the elements bitwise; the
 // list releases every element exactly once when it is dropped, cleared,
-// reassigned or goes out of scope (also on early returns). A nested
-// List<List<T>> is not supported yet and is rejected with TE017.
+// reassigned or goes out of scope (also on early returns). Nested
+// `List<List<T>>` is also supported; see `nested_lists` below.
 fn word_total(words: borrow List<string>) -> u32 {
     var total: u32 = 0;
     loop word in words {
@@ -651,6 +651,29 @@ test fn boxes_forward_builtin_string_and_list_methods() {
     assert(last == 3);
     let word := Box("héllo");
     assert(word.len() == 6);
+}
+
+fn nudge_pixel_x(pixel: share Pixel, delta: i32) {
+    pixel.x += delta;
+}
+
+test fn boxes_deref_share_and_forward_more_methods() {
+    // `.share()` on a `var Box<T>` derefs to `share T` when a callee expects it.
+    var pixel := Box(Pixel { x: 40, y: 2 });
+    nudge_pixel_x(pixel.share(), 2);
+    assert(pixel.x == 42);
+    // `Box<List<T>>` forwards `insert`, `remove`, `clear` and `get`.
+    var items: Box<List<u32>> = Box([10, 30]);
+    items.insert(1, 20);
+    assert(match items.get(1) { Some(v) => v == 20, None => false });
+    let removed := items.remove(0);
+    assert(removed == 10);
+    items.clear();
+    assert(items.len() == 0);
+    // `Box<string>` forwards `byte_at` and `scalar_at`.
+    let text := Box("é!");
+    assert(byte_is(text.byte_at(0), 195));
+    assert(match text.scalar_at(0) { Some(s) => s == 233, None => false });
 }
 
 type Links { head: Chain }

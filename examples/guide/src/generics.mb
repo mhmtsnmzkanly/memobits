@@ -1,3 +1,5 @@
+use aggregates;
+
 type Box<T> { value: T } extend {
     fn read_value(borrow self) -> T { self.value }
 }
@@ -45,7 +47,8 @@ type Packet<const N: u32> [Data(array<u8, N>)]
 // interface with `of`. Each body is checked for its concrete specialization;
 // a specialization is keyed by every type, const and evidence. `T::Name` names
 // an associated type of the evidence for one bound; when several bounds
-// define `Name`, write `T::Interface::Name`. Nested projections stay gated.
+// define `Name`, write `T::Interface::Name`. Nested projections such as
+// `T::Outer::Element::Inner::Item` are supported (see below).
 fn identity<T>(value: T) -> T { value }
 
 fn select<T>(value: T, enabled: bool, fallback: T) -> T {
@@ -397,8 +400,8 @@ test fn const_parameters_are_values() {
 // addition to its type's: `fn m<U>(self, x: U) -> (T, U)`. They are inferred at
 // the call like a function's (arguments, then the expected result), may have
 // `where` bounds, and the method is specialized on the receiver's arguments and
-// its own. Methods of interface implementations and interface declarations
-// cannot take their own parameters yet.
+// its own. Interface declarations and implementations also support generic
+// methods (see `generic_interface_methods` above).
 type Cell<T> { value: T } extend {
     fn with<U>(self, extra: U) -> (T, U) { (self.value, extra) }
     fn map<U>(self, step: fn(T) -> U) -> Cell<U> { Cell<U> { value: step(self.value) } }
@@ -438,4 +441,99 @@ type Pail<T> where T: Weigh { item: T } extend {
 test fn type_declarations_with_where_bounds() {
     let pail := Pail<Crate> { item: Crate { n: 4 } };
     assert(pail.grams() == 40);
+}
+
+// Standalone `extend Type { ... }` blocks attach inherent methods to a nominal
+// struct, enum, or generic type. Methods support all three receiver modes:
+// `borrow self` (read-only), `share self` (in-place mutation), and owned `self`
+// (consumes the value), and `Self` refers to the extended type.
+// Receiverless associated functions (e.g. `Type::new(...)` in `extend`) are
+// planned (LANG-11 / FW-03) and not yet shipped.
+type StepCounter { count: i32 }
+
+extend StepCounter {
+    fn current(borrow self) -> i32 { self.count }
+    fn add_steps(share self, delta: i32) { self.count += delta; }
+    fn with_bonus(self, bonus: i32) -> Self { Self { count: self.count + bonus } }
+}
+
+test fn standalone_extend_receiver_modes_and_self() {
+    var counter := StepCounter { count: 10 };
+    assert(counter.current() == 10);
+    counter.add_steps(22);
+    assert(counter.current() == 32);
+    let boosted := counter.with_bonus(10);
+    assert(boosted.current() == 42);
+}
+
+// Standalone `extend` on an enum with `borrow self`, `share self`, and `self`.
+type Switch [Off, On(i32)]
+
+extend Switch {
+    fn reading(borrow self) -> i32 {
+        match self { Self::Off => 0, Self::On(n) => n }
+    }
+    fn turn_on(share self, level: i32) { self = Self::On(level); }
+    fn into_scaled(self, factor: i32) -> Self {
+        match self {
+            Self::Off => Self::Off,
+            Self::On(n) => Self::On(n * factor),
+        }
+    }
+}
+
+test fn standalone_extend_on_enum() {
+    var sw := Switch::Off;
+    assert(sw.reading() == 0);
+    sw.turn_on(21);
+    assert(sw.reading() == 21);
+    let scaled := sw.into_scaled(2);
+    assert(scaled.reading() == 42);
+}
+
+// Generic types with `where` bounds attach methods with a trailing `extend`
+// block (`type Name<T> where ... { ... } extend { ... }`), and `extend Type of
+// Interface` combines associated types, `Self`, generic interface methods, and
+// `where` bounds.
+type WeightedBox<T> where T: Weigh { item: T } extend {
+    fn doubled_weight(borrow self) -> i32 {
+        self.item.weigh() of Weigh * 2
+    }
+}
+
+interface Combiner {
+    type Output;
+    fn combine<U>(borrow self, other: U) -> i32 where U: Weigh;
+}
+
+type ScaleBase { base: i32 }
+
+extend ScaleBase of Combiner {
+    type Output = Self;
+    fn combine<U>(borrow self, other: U) -> i32 where U: Weigh {
+        let copy: Self = Self { base: self.base + other.weigh() of Weigh };
+        copy.base
+    }
+}
+
+fn combiner_base<T, U>(base: T, other: U) -> i32 where T: Combiner, U: Weigh {
+    base.combine(other) of Combiner
+}
+
+test fn generic_extend_and_interface_extend_with_bounds() {
+    let wb := WeightedBox<Crate> { item: Crate { n: 21 } };
+    assert(wb.doubled_weight() == 42);
+    let base := ScaleBase { base: 35 };
+    assert(combiner_base(base, Crate { n: 7 }) == 42);
+}
+
+// Cross-module `pub extend` activation: `use aggregates;` at the top of this
+// file creates a direct module edge, activating `pub extend ExportedCounter`
+// and `pub extend ExportedCounter of ExportedScale`. A selective symbol import
+// (`use aggregates::{ExportedCounter, ExportedScale};`) imports the symbols
+// without activating those public extensions.
+test fn cross_module_pub_extend_activation() {
+    let counter := aggregates::ExportedCounter { value: 13 };
+    assert(counter.incremented() == 14);
+    assert(counter.scaled(3) of aggregates::ExportedScale == 39);
 }

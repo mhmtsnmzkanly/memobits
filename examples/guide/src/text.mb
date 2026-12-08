@@ -16,6 +16,12 @@ test fn character_literals() {
     assert('\'' == '\'');
 }
 
+test fn char_escapes() {
+    assert('\0' as u32 == 0u32);
+    assert('\r' as u32 == 13u32);
+    assert('\t' as u32 == 9u32);
+}
+
 test fn char_to_u32_cast() {
     let letter: char = 'A';
     let accented: char = 'é';
@@ -392,8 +398,8 @@ fn owned_label() -> string ! Error {
 }
 
 test fn heap_text_result() {
-    // A heap Ok must be matched immediately in the same function, with an
-    // explicit Err arm and a binding for the owned String.
+    // A heap `string ! Error` is an ordinary owner: it can be matched locally,
+    // returned, stored in a field, or moved into a binding (see enums_outcomes.mb).
     let text := "é".concat("!");
     let result: string ! Error = Ok(text);
     let local_ok := match result {
@@ -433,8 +439,10 @@ test fn text_length_and_concat() {
 // through 1024, and strings use their UTF-8 byte length. A field already wider
 // than the requested width is unchanged. Placeholders accept a local, a
 // parameter, or a `borrow`/`share` parameter. Integer values also support `{n:b}`
-// binary, `{n:o}` octal and `{n:x}` lowercase hexadecimal, with width and
-// alignment such as `{n:08x}`. Negative values keep their minus sign. Supported
+// binary, `{n:o}` octal, `{n:x}` lowercase hexadecimal, `{n:X}` uppercase
+// hexadecimal, and alternate-form prefixes (`{n:#x}`, `{n:#08X}`, `{n:#b}`,
+// `{n:#o}`), with width and alignment such as `{n:08x}`. Negative values keep
+// their minus sign. Supported
 // values are every integer width (decimal by default, `-` for a
 // negative number), floats (Rust's `Display` text by default; `{value:.2}`
 // requests two digits after the decimal point and rounds the exact f32/f64
@@ -490,6 +498,26 @@ test fn interpolation_width_padding() {
     assert(byte_at_is(line.borrow(), 8, 111));
     assert(byte_at_is(line.borrow(), 11, 48));
     assert(byte_at_is(line.borrow(), 14, 55));
+}
+
+test fn interpolation_alignment_radix_and_precision() {
+    let tag := "hi";
+    let left := "[{tag:<5}]";
+    let center := "[{tag:^6}]";
+    let plain := "[{tag:4}]";
+    let bits: u8 = 10;
+    let hex: u32 = 0x2A;
+    let pi: f64 = 3.14159;
+    assert(match left { "[hi   ]" => true, _ => false });
+    assert(match center { "[  hi  ]" => true, _ => false });
+    assert(match plain { "[  hi]" => true, _ => false });
+    assert(match "{bits:b}" { "1010" => true, _ => false });
+    assert(match "{bits:o}" { "12" => true, _ => false });
+    assert(match "{hex:x}" { "2a" => true, _ => false });
+    assert(match "{hex:X}" { "2A" => true, _ => false });
+    assert(match "{hex:#x}" { "0x2a" => true, _ => false });
+    assert(match "{hex:#08X}" { "0x00002A" => true, _ => false });
+    assert(match "{pi:.2}" { "3.14" => true, _ => false });
 }
 
 // Float placeholders are exact: `f32` and `f64` use their own shortest text.
@@ -660,8 +688,8 @@ fn record_returned_view(text: borrow string) -> ViewRecord from text {
 // examples/topics/component for its manifest and host-boundary example.
 // The same result crosses binary package calls when its source is explicit;
 // see examples/apps/binary-package for the two-package setup. A single
-// borrowed Option can also be returned inside a record through source and core
-// Wasm; WIT Components and package metadata still require top-level results.
+// borrowed Option can also be returned inside a record across source, core
+// Wasm, Component, and package boundaries.
 test fn returned_string_views() {
     let text := "héo";
     let get := returned_view;

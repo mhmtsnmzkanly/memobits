@@ -1,10 +1,9 @@
 // A direct share parameter can replace a String field. The caller retains
 // ownership and cleanup; the callee only has exclusive access during the call.
-// Public nominal records with primitive, String, List<primitive>, and
-// List<string> fields are also supported by library Component exports. Their
-// WIT canonical adapters copy owned values and reclaim them after each call.
-// See the Component topic and CLI Component API tests for the multi-module
-// build setup; nested records and nested List fields are not supported yet.
+// Public nominal records with primitive, String, nested record, List<primitive>,
+// List<string>, and nested List fields (through sixteen levels) are also
+// supported by library Component exports. Their WIT canonical adapters copy
+// owned values and reclaim them after each call; see examples/topics/component.
 type TextRecord { text: string, tag: u32 }
 // Inline anonymous enum declarations keep their nominal identity by source
 // site; unit and payload variants can be selected by an expected type.
@@ -18,7 +17,7 @@ type EmptyRecord {}
 
 // A trailing `extend` attaches methods to its nominal declaration; methods
 // use ordinary receiver calls. Generic nominal methods specialize with their
-// receiver, as Box<T>::read_value above demonstrates.
+// receiver, as Box<T>::read_value in generics.mb demonstrates.
 type OpaqueHandle; extend {
     fn opaque_kind(borrow self) -> bool { true }
 }
@@ -159,4 +158,35 @@ test fn anonymous_shapes() {
     assert(matching);
     assert(counter.doubled() == 42);
     assert(payload_value == 40);
+}
+
+// Struct patterns accept field shorthand (`GuidePoint { x, y }`) when the
+// binding name matches the field name, and empty structs construct with `{}`.
+fn empty_record_tag(_value: EmptyRecord) -> i32 { 42 }
+
+test fn struct_pattern_shorthand_and_empty_record() {
+    let point := GuidePoint { x: 40, y: 2 };
+    let sum := match point { GuidePoint { x, y } => x + y };
+    let empty := EmptyRecord {};
+    assert(sum == 42);
+    assert(empty_record_tag(empty) == 42);
+}
+
+// Public anonymous enum alias and public extensions used across guide modules:
+// `enums_outcomes.mb` imports `ExportedStage` via `use ... as ...`, and
+// `generics.mb` activates the `pub extend` blocks via direct `use aggregates;`.
+pub type ExportedStage = enum [Queued, Active(i32), Finished];
+
+pub type ExportedCounter { pub value: i32 }
+
+pub interface ExportedScale {
+    fn scaled(borrow self, factor: i32) -> i32;
+}
+
+pub extend ExportedCounter {
+    pub fn incremented(borrow self) -> i32 { self.value + 1 }
+}
+
+pub extend ExportedCounter of ExportedScale {
+    fn scaled(borrow self, factor: i32) -> i32 { self.value * factor }
 }

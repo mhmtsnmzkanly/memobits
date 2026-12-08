@@ -43,7 +43,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 202 passed; 0 failed; 0 filtered out
+test result: ok. 217 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a
@@ -55,7 +55,7 @@ it with the same report. `mb check` type-checks every module and every test;
 
 ## Expected output
 
-Source, standalone Wasm, and Wasmtime `exec` runs print exactly the following on stdout, with empty stderr (this is checked by `crates/memobits-cli/tests/examples_documented.rs`).
+Source, standalone core Wasm, and Wasmtime `exec` runs print exactly the following on stdout, with empty stderr. `crates/memobits-cli/tests/examples_documented.rs` checks the source and standalone core Wasm runs (via Wasmi) together with the test summary above, while Wasmtime `exec` parity is checked by `.github/scripts/cli-smoke.sh` and `.github/scripts/example-ci.py`. For reproducible multi-package dependency builds, use `mb lock` and `--locked` (see [binary-package](../apps/binary-package/README.md)).
 
 ```text
 Result: Ok(i32(42))

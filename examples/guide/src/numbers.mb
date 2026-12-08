@@ -128,13 +128,65 @@ test fn checked_arithmetic() {
     assert(one.wrapping_shl(17) == 2);
 }
 
+// `overflowing_*` returns `(wrapped_value, did_overflow)` for every integer width.
+test fn overflowing_arithmetic() {
+    let byte: u8 = 250;
+    let (sum, sum_overflow) := byte.overflowing_add(10);
+    let (diff, sub_overflow) := byte.overflowing_sub(251);
+    let (prod, mul_overflow) := byte.overflowing_mul(2);
+    let low: i8 = -128;
+    let (neg_low, neg_overflow) := low.overflowing_neg();
+    let (neg_five, neg_ok) := (5i8).overflowing_neg();
+    assert(sum == 4u8);
+    assert(sum_overflow);
+    assert(diff == 255u8);
+    assert(sub_overflow);
+    assert(prod == 244u8);
+    assert(mul_overflow);
+    assert(neg_low == -128i8);
+    assert(neg_overflow);
+    assert(neg_five == -5i8);
+    assert(!neg_ok);
+}
+
+// Bit-counting methods return `u32` at the receiver's own width; `rotate_left`
+// and `rotate_right` reduce the `u32` shift count modulo the bit width.
+test fn bit_counting_and_rotations() {
+    let byte: u8 = 0b1011_0000;
+    assert(byte.count_ones() == 3u32);
+    assert(byte.count_zeros() == 5u32);
+    assert(byte.leading_ones() == 1u32);
+    assert(byte.leading_zeros() == 0u32);
+    assert(byte.trailing_zeros() == 4u32);
+    assert(byte.trailing_ones() == 0u32);
+    let low_ones: u8 = 0b0000_0111;
+    assert(low_ones.leading_zeros() == 5u32);
+    assert(low_ones.trailing_ones() == 3u32);
+    assert(byte.rotate_left(1) == 0b0110_0001u8);
+    assert(byte.rotate_right(4) == 0b0000_1011u8);
+}
+
+// `pow(exp: u32)` computes checked integer exponentiation, `abs()` returns the
+// checked absolute value of a signed integer, and `wrapping_shr`/`checked_shr`
+// mirror the left-shift variants.
+test fn pow_abs_and_right_shifts() {
+    let base: i32 = 3;
+    assert(base.pow(4) == 81);
+    let negative: i32 = -42;
+    assert(negative.abs() == 42);
+    let byte: u8 = 0b1000_0000;
+    assert(byte.wrapping_shr(11) == 0b0001_0000u8);
+    assert(match byte.checked_shr(7) { Some(v) => v == 1u8, None => false });
+    assert(match byte.checked_shr(8) { Some(_) => false, None => true });
+}
+
 // Integer literals can be written in hexadecimal (`0xFF`, `0XFF`), binary
 // (`0b1010`) or octal (`0o17`), and `_` may separate the digits of any integer
 // or float literal (`1_000`, `0xFF_FF`, `1_0.5_0`, `1e1_0`). A separator sits
 // between digits: not first, not last and not right after a radix prefix;
 // doubled `__` is allowed. They take their type from context and are range
 // checked exactly like decimal literals, also in constants and in patterns.
-// Literal suffixes such as `0xFFu8` do not exist; annotate the binding.
+// Explicit type suffixes such as `0xFF_u8` are also supported; see below.
 const RADIX_MASK: u32 = 0xFF_00;
 
 fn radix_class(value: u8) -> u32 {

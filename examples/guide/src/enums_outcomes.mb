@@ -1,5 +1,6 @@
 use collections::{Row, total};
-use alloc::List;
+use alloc::{Box, List};
+use aggregates::ExportedStage as RemoteStage;
 
 type Signal [Start, Stop] extend {
     fn is_active(borrow self) -> bool {
@@ -49,9 +50,9 @@ test fn component_option_entry_facts() {
     assert(match component_option_value(false) { Some(_) => false, None => true });
 }
 
-// Only this two-layer application entry shape currently crosses the Component
-// boundary. See the component topic for the CLI setup and source/core/Component
-// parity checks; all three states are kept distinct.
+// Scalar options up to thirty-two levels cross the Component boundary; here
+// `(i32?)?` keeps all three states distinct. See the component topic for the
+// CLI setup and source/core/Component parity checks.
 fn component_nested_option_value(state: u32) -> (i32?)? {
     match state {
         0 => None,
@@ -110,9 +111,8 @@ test fn derived_error_payload_enum_field() {
     });
 }
 
-// A `string ! E` may be stored in a struct field or a fixed-array element
-// while its Ok payload is a String literal. Heap Ok payloads are rejected
-// there (TE018); they must be matched immediately as shown above.
+// A `string ! E` (both literal and heap-backed) may be stored in a struct
+// field, fixed-array element, tuple, or List; see also `string_results_everywhere`.
 type Outcome { text: string ! Error, tag: u32 }
 
 fn failure_code(items: array<string ! Error, 2>) -> u32 {
@@ -659,8 +659,8 @@ test fn or_patterns() {
 // exhaustiveness, so an unguarded arm must still cover its values. In an owned
 // match the guard only reads its bindings (primitives by copy, everything
 // else through a read-only reference); the payload moves into the arm only
-// once the guard has held, so a failed guard consumes nothing. A guard cannot
-// see a binding of an aggregate that owns Strings (TE017).
+// once the guard has held, so a failed guard consumes nothing. Guards can also
+// inspect bindings of String-owning aggregates (see `guards_in_string_tuples`).
 fn ranked(n: i32, m: i32) -> i32 {
     match (n, m) {
         (a, b) if a > b => 1,
@@ -899,4 +899,84 @@ test fn predicates_leave_the_receiver_usable() {
     let name: string? = Some(heap_text("ab"));
     assert(name.is_some());
     assert(match name { Some(text) => text.len() == 2, None => false });
+}
+
+// Borrowed and consuming `match` on nonrecursive and recursive `List`-payload
+// enums, including `@` bindings and both bound and discarded recursive arms.
+type PacketGroup [EmptyGroup, Items(List<i32>)]
+type Expr [Lit(i32), Group(List<Box<Expr>>)]
+
+fn sum_packet_group(group: borrow PacketGroup) -> i32 {
+    match group {
+        PacketGroup::EmptyGroup => 0,
+        whole @ PacketGroup::Items(items) => {
+            var sum := 0;
+            loop value in items { sum += value; }
+            match whole { PacketGroup::Items(_) => sum, PacketGroup::EmptyGroup => 0 }
+        }
+    }
+}
+
+fn eval_expr_borrowed(expr: borrow Expr) -> i32 {
+    match expr {
+        Expr::Lit(n) => n,
+        whole @ Expr::Group(children) => {
+            var total := 0;
+            loop child in children { total += eval_expr_borrowed(child.borrow()); }
+            match whole { Expr::Group(_) => total, Expr::Lit(_) => 0 }
+        }
+    }
+}
+
+fn eval_expr_consuming(expr: Expr, keep_group: bool) -> i32 {
+    match expr {
+        Expr::Lit(n) => n,
+        Expr::Group(children) if keep_group => {
+            var total := 0;
+            var list := children;
+            loop {
+                match list.pop() {
+                    Some(child) => { total += eval_expr_consuming(unbox(child), true); }
+                    None => { break; }
+                }
+            }
+            total
+        }
+        Expr::Group(_) => 0,
+    }
+}
+
+test fn borrowed_and_consuming_match_on_list_payload_enums() {
+    let items: List<i32> = [10, 20, 12];
+    let group := PacketGroup::Items(items);
+    assert(sum_packet_group(group.borrow()) == 42);
+    var children: List<Box<Expr>> = [];
+    children.push(Box(Expr::Lit(15)));
+    children.push(Box(Expr::Lit(27)));
+    let tree := Expr::Group(children);
+    assert(eval_expr_borrowed(tree.borrow()) == 42);
+    assert(eval_expr_consuming(tree, true) == 42);
+    var discarded_children: List<Box<Expr>> = [];
+    discarded_children.push(Box(Expr::Lit(99)));
+    let discarded := Expr::Group(discarded_children);
+    assert(eval_expr_consuming(discarded, false) == 0);
+}
+
+// Cross-module anonymous enum alias imported with `use ... as ...`: variants
+// can be constructed and matched through the local alias name.
+fn stage_score(stage: RemoteStage) -> i32 {
+    match stage {
+        RemoteStage::Queued => 0,
+        RemoteStage::Active(n) => n,
+        RemoteStage::Finished => 100,
+    }
+}
+
+test fn cross_module_anonymous_enum_alias_variants() {
+    let queued := RemoteStage::Queued;
+    let active := RemoteStage::Active(42);
+    let finished := RemoteStage::Finished;
+    assert(stage_score(queued) == 0);
+    assert(stage_score(active) == 42);
+    assert(stage_score(finished) == 100);
 }

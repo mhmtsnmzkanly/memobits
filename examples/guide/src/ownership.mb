@@ -1,8 +1,10 @@
 use text::{byte_is, byte_length};
 use collections::make_words;
 use alloc::List;
+use alloc::Box;
 
-// drop consumes a whole named owned String, List<u8>, or List<u32>.
+// `drop` consumes a whole named owner (`string`, `List<T>`, `Box<T>`, or any
+// owning aggregate) and releases it immediately.
 // A mutable binding can be assigned again. A loan must end before drop.
 // A user binding or function named drop takes precedence.
 test fn explicit_drop() {
@@ -17,6 +19,22 @@ test fn explicit_drop() {
     bytes.push(7);
     assert(bytes.len() == 1);
     assert(bytes.contains(7));
+}
+
+test fn explicit_drop_box_and_string_list() {
+    let first := "heap".concat("!");
+    var boxed := Box(first);
+    let one := "one".concat("");
+    let two := "two".concat("");
+    var words: List<string> = [one, two];
+    drop(boxed);
+    drop(words);
+    let fresh := "fresh".concat("!");
+    boxed = Box(fresh);
+    let again := "again".concat("");
+    words = [again];
+    assert(boxed.len() == 6);
+    assert(words.len() == 1);
 }
 
 type TextLabel {
@@ -44,10 +62,9 @@ test fn local_string_fields() {
 
 // Move a named heap String into a new local struct, then move the whole
 // struct into another local. The final owner releases the String at scope exit.
-// Borrow the field to read it. Wasm gates temporary String initializers,
-// escaping or replacing a whole heap-owning struct, nesting, and returning
-// the struct. A flat struct can be passed and returned by value; see
-// `owned_string_struct_argument`.
+// Borrow the field to read it. Temporary String initializers, nested owners,
+// whole replacement, and passing or returning heap-owning structs by value are
+// all supported in both source and Wasm; see the tests below.
 test fn local_heap_string_fields() {
     let text := "é".concat("!");
     let label := TextLabel { number: 9, text: text };
@@ -243,7 +260,8 @@ fn inspect_shared_text_label(label: share TextLabel) -> bool {
 // Pass an explicit borrow or share of a named owner to a direct internal call.
 // The callee reads fields through either parameter. A share is exclusive for
 // the call, while the caller still owns the struct and can move it afterwards.
-// Whole references cannot be saved in another binding or forwarded.
+// Local borrow/share handles and reborrows are supported within a function;
+// returning arbitrary references or storing them in owned aggregates stays gated.
 test fn borrow_string_struct() {
     let prefix := "é";
     var label := TextLabel { text: prefix.concat("!"), number: 9 };
