@@ -833,7 +833,17 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
   instead of truncating. Verified: both engines, EOF values, no `memory.grow`
   with `alloc = false`, rejection of `array<u32, N>`, `borrow` and wrong result
   types. Tests added: 2 CLI tests, manifest assertions, 1 runtime unit test.
-  Not done: the array-to-`borrow string` bridge.
+- Bridge (same branch): `array<u8, N>.view_str(start, end) -> (borrow string)?`
+  reuses the `StringView` IR instruction with a byte-array reference source (IR
+  validation accepts it only for `StringView`). Loans and ownership are
+  unchanged because they only inspect the source operand's roots. Wasm checks
+  `start <= end <= N`, then validates `[start, end)` with the existing UTF-8
+  validator and builds the descriptor at `base + start` (the validator is now
+  emitted for byte-array views too). Verified: both engines, no `memory.grow`
+  with `alloc = false`, a write to the buffer while the view is live is BE005,
+  non-`u8` arrays are rejected, a view cannot escape (`from` on an array
+  parameter is rejected). Tests added: 8 guide `test fn`s (guide 241 -> 249, in
+  `text.mb`) and 2 CLI tests. Limit: a view cannot be returned from a function.
 - Examples: `repl` and `minisql` now read lines with the host `read_line`
   (their old `read_line` had the same end-of-input behavior) and convert each
   line to `List<u32>` scalars for their unchanged parsers. `text-io` stays on

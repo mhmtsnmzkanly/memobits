@@ -664,3 +664,98 @@ fn sized_reads_reject_wrong_declarations() {
         );
     }
 }
+
+const VIEW_STR_MANIFEST: &str = "[package]\nname='view-str'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='i32'\n";
+
+const VIEW_STR_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 32>) -> i32;
+
+fn main() -> u32 {
+    var line: array<u8, 32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let n := read_line_into(line.share());
+    if n < 0 {
+        return 1;
+    }
+    match line.view_str(0, n as u32) {
+        Some(text) => match text.find("=") {
+            Some(at) => at * 1000 + text.len(),
+            None => 2,
+        },
+        None => 3,
+    }
+}
+"#;
+
+#[test]
+fn view_str_processes_alloc_free_input_across_engines() {
+    let fixture = fixture();
+    fixture.write("project.toml", VIEW_STR_MANIFEST.as_bytes());
+    fixture.write("src/main.mb", VIEW_STR_SOURCE.as_bytes());
+
+    // "key=héllo" is 10 bytes with `=` at byte 3; the other lines select the
+    // no-separator, invalid-UTF-8 and EOF results.
+    let cases: [(&[u8], &str); 4] = [
+        ("key=héllo\n".as_bytes(), "3010"),
+        (b"abc\n", "2"),
+        (b"\xff\xfe\n", "3"),
+        (b"", "1"),
+    ];
+    let build = fixture.run(&["build", "--output", "view.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = fs::read(fixture.0.join("view.wasm")).unwrap();
+    assert!(
+        !wasm_has_memory_grow(&wasm),
+        "alloc = false view_str must not emit memory.grow"
+    );
+    for (input, value) in cases {
+        let source = fixture.run_with_stdin(&["run"], input);
+        assert!(source.status.success(), "{source:?}");
+        assert_eq!(
+            String::from_utf8(source.stdout).unwrap(),
+            format!("Result: u32({value})\n")
+        );
+        let wasmi =
+            fixture.run_with_stdin(&["run", "view.wasm", "--project", "project.toml"], input);
+        assert_eq!(
+            String::from_utf8(wasmi.stdout).unwrap(),
+            format!("Result: i32({value})\n")
+        );
+        #[cfg(feature = "wasmtime")]
+        {
+            let wasmtime =
+                fixture.run_with_stdin(&["exec", "view.wasm", "--project", "project.toml"], input);
+            assert_eq!(
+                String::from_utf8(wasmtime.stdout).unwrap(),
+                format!("Result: i32({value})\n")
+            );
+        }
+    }
+}
+
+#[test]
+fn view_str_keeps_its_buffer_borrowed_and_checks_the_receiver() {
+    let fixture = fixture();
+    fixture.write("project.toml", VIEW_STR_MANIFEST.as_bytes());
+    for (source, expected) in [
+        (
+            "fn main() -> u32 {\n    var b: array<u8, 4> = [65, 66, 67, 68];\n    match b.view_str(0, 4) {\n        Some(s) => { b[0] = 66; s.len() }\n        None => 0,\n    }\n}\n",
+            "cannot write `b[0]` while it is borrowed",
+        ),
+        (
+            "fn main() -> u32 {\n    var b: array<u32, 2> = [65, 66];\n    match b.view_str(0, 2) { Some(s) => s.len(), None => 0 }\n}\n",
+            "view_str() requires a fixed byte array",
+        ),
+        (
+            "fn text(b: borrow array<u8, 4>) -> (borrow string)? from b {\n    b.view_str(0, 4)\n}\nfn main() -> u32 { 0 }\n",
+            "must be a `borrow string` or `share string` parameter",
+        ),
+    ] {
+        fixture.write("src/main.mb", source.as_bytes());
+        let check = fixture.run(&["check"]);
+        assert!(!check.status.success(), "{source}: {check:?}");
+        assert!(
+            String::from_utf8_lossy(&check.stderr).contains(expected),
+            "{source}: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}

@@ -837,3 +837,58 @@ test fn char_from_u32_rejects_values_above_the_last_scalar() {
 test fn char_from_u32_round_trips_through_as_u32() {
     assert(scalar_or_zero('é' as u32) == 233);
 }
+
+// `array<u8, N>.view_str(start, end)` borrows `[start, end)` of a byte buffer as
+// a `string` without copying or allocating. It is `None` for a bad range or
+// invalid UTF-8, and the buffer cannot be written while the view is live.
+test fn view_str_borrows_a_valid_byte_range() {
+    var bytes: array<u8, 6> = [104, 195, 169, 108, 108, 111];
+    match bytes.view_str(0, 6) {
+        Some(text) => assert(text.len() == 6),
+        None => assert(false),
+    }
+}
+
+test fn view_str_reads_a_multibyte_scalar_from_the_view() {
+    var bytes: array<u8, 6> = [104, 195, 169, 108, 108, 111];
+    match bytes.view_str(1, 3) {
+        Some(text) => assert(text.scalar_at(0).is_some()),
+        None => assert(false),
+    }
+}
+
+test fn view_str_runs_string_search_on_the_view() {
+    var bytes: array<u8, 6> = [107, 61, 118, 118, 118, 118];
+    match bytes.view_str(0, 6) {
+        Some(text) => assert(text.find("=").is_some()),
+        None => assert(false),
+    }
+}
+
+test fn view_str_rejects_a_range_that_splits_a_scalar() {
+    var bytes: array<u8, 6> = [104, 195, 169, 108, 108, 111];
+    assert(bytes.view_str(1, 2).is_none());
+}
+
+test fn view_str_rejects_invalid_utf8() {
+    var bytes: array<u8, 4> = [65, 255, 254, 66];
+    assert(bytes.view_str(0, 4).is_none());
+}
+
+test fn view_str_rejects_an_end_past_the_buffer() {
+    var bytes: array<u8, 4> = [65, 66, 67, 68];
+    assert(bytes.view_str(0, 5).is_none());
+}
+
+test fn view_str_rejects_a_start_after_the_end() {
+    var bytes: array<u8, 4> = [65, 66, 67, 68];
+    assert(bytes.view_str(3, 1).is_none());
+}
+
+test fn view_str_accepts_an_empty_range() {
+    var bytes: array<u8, 4> = [65, 66, 67, 68];
+    match bytes.view_str(2, 2) {
+        Some(text) => assert(text.len() == 0),
+        None => assert(false),
+    }
+}

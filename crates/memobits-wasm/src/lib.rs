@@ -1465,6 +1465,18 @@ fn aggregate_bytes(structs: &[StructLayout], ty: &Type) -> Result<u32, String> {
 
 /// Aggregate values (arrays and structs) live in frame cells and are passed
 /// and returned by address.
+/// The length of the byte array a `StringView` source borrows, or `None` when
+/// the source is a String (or reference to one).
+fn byte_buffer_length(function: &Function, source: &Operand) -> Option<u32> {
+    match value_type(function, source).ok()? {
+        Type::Reference { inner, .. } => match *inner {
+            Type::Array { element, len } if *element == Type::Primitive(Primitive::U8) => Some(len),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn is_aggregate(ty: &Type) -> bool {
     matches!(
         ty,
@@ -3627,11 +3639,18 @@ fn encode_frames_traced(
     let utf8 = reachable
         .iter()
         .any(|id| {
-            program.functions[*id as usize]
+            let function = &program.functions[*id as usize];
+            function
                 .blocks
                 .iter()
                 .flat_map(|block| &block.instructions)
-                .any(|inst| matches!(inst.kind, InstructionKind::ValidateUtf8 { .. }))
+                .any(|inst| match &inst.kind {
+                    InstructionKind::ValidateUtf8 { .. } => true,
+                    InstructionKind::StringView { source, .. } => {
+                        byte_buffer_length(function, source).is_some()
+                    }
+                    _ => false,
+                })
         })
         .then(|| {
             let prior = adapter_count
@@ -7303,25 +7322,59 @@ fn compile_instruction(
                 .views
                 .get(&value.0)
                 .ok_or("String view lacks frame descriptor")?;
-            // Validate the range and both UTF-8 boundaries before constructing
-            // a descriptor. Invalid ranges select None without touching bytes.
-            emit_string_range_test(
-                body,
-                function,
-                param_count,
-                source,
-                start,
-                end,
-                output,
-                layout,
-                frame,
-            )?;
+            let buffer = byte_buffer_length(function, source);
+            if let Some(len) = buffer {
+                // A byte-array source has no descriptor and no UTF-8 guarantee:
+                // check `start <= end <= len`, then validate `[start, end)`.
+                let (validator, _) = utf8.ok_or("missing UTF-8 validator")?;
+                emit_operand(body, function, param_count, start, layout, Some(frame))?;
+                emit_operand(body, function, param_count, end, layout, Some(frame))?;
+                body.instruction(&WasmInstruction::I32LeU);
+                emit_operand(body, function, param_count, end, layout, Some(frame))?;
+                body.instruction(&WasmInstruction::I32Const(len as i32));
+                body.instruction(&WasmInstruction::I32LeU);
+                body.instruction(&WasmInstruction::I32And);
+                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
+                emit_operand(body, function, param_count, source, layout, Some(frame))?;
+                emit_operand(body, function, param_count, start, layout, Some(frame))?;
+                body.instruction(&WasmInstruction::I32Add);
+                emit_operand(body, function, param_count, end, layout, Some(frame))?;
+                emit_operand(body, function, param_count, start, layout, Some(frame))?;
+                body.instruction(&WasmInstruction::I32Sub);
+                body.instruction(&WasmInstruction::I32Const(len as i32));
+                emit_operand(body, function, param_count, start, layout, Some(frame))?;
+                body.instruction(&WasmInstruction::I32Sub);
+                body.instruction(&WasmInstruction::Call(validator));
+                body.instruction(&WasmInstruction::I64Const(32));
+                body.instruction(&WasmInstruction::I64ShrU);
+                body.instruction(&WasmInstruction::I32WrapI64);
+                body.instruction(&WasmInstruction::I32Eqz);
+                body.instruction(&WasmInstruction::Else);
+                body.instruction(&WasmInstruction::I32Const(0));
+                body.instruction(&WasmInstruction::End);
+            } else {
+                // Validate the range and both UTF-8 boundaries before constructing
+                // a descriptor. Invalid ranges select None without touching bytes.
+                emit_string_range_test(
+                    body,
+                    function,
+                    param_count,
+                    source,
+                    start,
+                    end,
+                    output,
+                    layout,
+                    frame,
+                )?;
+            }
             body.instruction(&WasmInstruction::LocalSet(output));
             body.instruction(&WasmInstruction::LocalGet(output));
             body.instruction(&WasmInstruction::If(BlockType::Empty));
             emit_address(body, frame, descriptor);
             emit_operand(body, function, param_count, source, layout, Some(frame))?;
-            string_descriptor::load_address(body);
+            if buffer.is_none() {
+                string_descriptor::load_address(body);
+            }
             emit_operand(body, function, param_count, start, layout, Some(frame))?;
             body.instruction(&WasmInstruction::I32Add);
             string_descriptor::store_address(body);

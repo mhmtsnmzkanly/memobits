@@ -4363,6 +4363,27 @@ impl<'a> Builder<'a> {
                             self.ty(expr),
                         );
                     }
+                    if name == "view_str" {
+                        let source = self.lower_expr(base)?;
+                        let source = read(self.borrow(source, Access::Borrow)?);
+                        let start = self.lower_expr(&arguments[0])?;
+                        let start = read(self.scalar(start)?);
+                        let end = self.lower_expr(&arguments[1])?;
+                        let end = read(self.scalar(end)?);
+                        let loan = LoanId(self.next_loan);
+                        self.next_loan += 1;
+                        return self.emit(
+                            expr.span,
+                            InstructionKind::StringView {
+                                loan,
+                                access: Access::Borrow,
+                                source,
+                                start,
+                                end,
+                            },
+                            self.ty(expr),
+                        );
+                    }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
                         let source = self.lower_expr(base)?;
                         let source = read(self.borrow(source, Access::Borrow)?);

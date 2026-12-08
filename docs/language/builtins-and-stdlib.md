@@ -95,6 +95,7 @@ produces an `Err(Utf8Error)`.
 | Method | Mode | Layer | Behavior and rules |
 | --- | --- | --- | --- |
 | `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
+| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of a `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[build] alloc = false`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
 | `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `alloc` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. |
 
 ## Collections: `List<T>` and `array<T, N>`

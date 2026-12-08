@@ -2427,8 +2427,17 @@ fn validate_instruction(
         | InstructionKind::StringView { source, .. }
         | InstructionKind::StringScalarRead { source, .. } => {
             let input = operand_type(program, function, source, errors, id, block);
+            // A view may also borrow a byte-array buffer (`array<u8, N>.view_str`);
+            // the backend validates its UTF-8 before building the descriptor.
+            let byte_buffer_view = matches!(instruction.kind, InstructionKind::StringView { .. })
+                && input.as_ref().is_some_and(|ty| {
+                    matches!(ty, Type::Reference { inner, .. }
+                        if matches!(inner.as_ref(), Type::Array { element, .. }
+                            if **element == Type::Primitive(Primitive::U8)))
+                });
             if !input.as_ref().is_some_and(|ty| {
-                matches!(ty, Type::String)
+                byte_buffer_view
+                    || matches!(ty, Type::String)
                     || matches!(ty, Type::Reference { inner, .. } if **inner == Type::String)
             }) || source.mode != UseMode::Read
             {

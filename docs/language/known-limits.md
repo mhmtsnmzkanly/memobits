@@ -53,8 +53,9 @@ syntax as an executable example.
 - The CLI host profile supports write_i32, read_scalar, write_scalar, write_str and read_line.
   The EOF sentinel of read_scalar is 0x110000; read_line returns None at EOF and
   needs the alloc layer. Without it, use `read_into` / `read_line_into` with a
-  `share array<u8, N>`; the bytes are not validated and there is no bridge from
-  such an array to a `string` yet. Text input and write_str check UTF-8. Other host capabilities
+  `share array<u8, N>`; the bytes are not validated by the host, and `buffer.view_str(start, end)`
+  validates a range and borrows it as a `string`. A view cannot be returned from a
+  function yet (`from` sources must be `string` parameters). Text input and write_str check UTF-8. Other host capabilities
   are not implied by Wasm support. See the [CLI reference](../../crates/memobits-cli/README.md).
 - The editor server has bounded navigation/completion and diagnostics; see
   [LSP](lsp.md). Check current formatter rules in [formatting](formatting.md).

@@ -4865,6 +4865,56 @@ impl Checker {
         }
     }
 
+    /// `buffer.view_str(start, end)` on a byte array: a validated, borrowed
+    /// UTF-8 view of `[start, end)`, or `None` for a bad range or invalid UTF-8.
+    fn byte_view_str(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+        if !place_root(base)
+            .is_some_and(|path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()))
+        {
+            self.error(
+                17,
+                base.span,
+                "view_str() requires a stable named local or reference receiver",
+            );
+        }
+        self.allow_array_value(base);
+        let input = read_type(self.expr(base, None));
+        let mut diverges = input == Ty::Never;
+        if !matches!(input, Ty::Array(element, _) if *element == Ty::Primitive("u8")) && !diverges {
+            self.error(
+                17,
+                base.span,
+                "view_str() requires a fixed byte array".to_string(),
+            );
+        }
+        for argument in arguments {
+            let bound = read_type(self.expr(argument, Some(&U32)));
+            self.ensure(&bound, &U32, argument.span);
+            diverges |= bound == Ty::Never;
+        }
+        if arguments.len() != 2 {
+            self.error(
+                10,
+                expr.span,
+                "view_str() expects a start and an end offset",
+            );
+            return Ty::Error;
+        }
+        if diverges {
+            return Ty::Never;
+        }
+        let reference = Ty::Reference {
+            access: IrAccess::Borrow,
+            inner: Box::new(Ty::String),
+            origin: ReferenceOrigin::Temporary,
+        };
+        self.table.instantiate_enum(
+            registry::by_id(registry::TemplateId::Option),
+            vec![ResolvedArgument::Type(reference)],
+            expr.span,
+        )
+    }
+
     fn byte_utf8(&mut self, expr: &Expr, base: &Expr, method: &str, arguments: &[Expr]) -> Ty {
         if method == "to_utf8_string" {
             self.require_alloc(expr.span, "to_utf8_string()");
@@ -8842,6 +8892,9 @@ impl Checker {
                     }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
                         return self.byte_utf8(expr, base, name, arguments);
+                    }
+                    if name == "view_str" {
+                        return self.byte_view_str(expr, base, arguments);
                     }
                     if matches!(name.as_str(), "contains" | "index_of") {
                         return self.collection_search(expr, base, name, arguments);
