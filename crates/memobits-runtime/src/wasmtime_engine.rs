@@ -47,6 +47,15 @@ pub fn run_with_capabilities(
                         [ValType::I32, ValType::I32]
                     )
                     && ty.results().len() == 0,
+                "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                    && ty.params().len() == 0
+                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
+                "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                    && matches!(
+                        ty.params().collect::<Vec<_>>().as_slice(),
+                        [ValType::I32, ValType::I32]
+                    )
+                    && ty.results().len() == 0,
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -155,6 +164,31 @@ pub fn run_with_capabilities(
                         wasmtime::Error::msg("memobits:console.write_str range out of bounds")
                     })?;
                     write_console_str(slice)
+                        .map_err(|error| wasmtime::Error::msg(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadLine) {
+        linker
+            .func_wrap("memobits:console", "read_line_len", || {
+                console_line_len().map_err(|error| wasmtime::Error::msg(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_line_copy",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            wasmtime::Error::msg(
+                                "memobits:console.read_line_copy requires an exported linear memory",
+                            )
+                        })?;
+                    console_line_copy(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
@@ -1653,6 +1687,15 @@ fn console_import_enabled(
                 && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
                 && ty.results().len() == 0,
             "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+                && matches!(
+                    ty.params().collect::<Vec<_>>().as_slice(),
+                    [ValType::I32, ValType::I32]
+                )
+                && ty.results().len() == 0,
+            "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                && ty.params().len() == 0
+                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
+            "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
                 && matches!(
                     ty.params().collect::<Vec<_>>().as_slice(),
                     [ValType::I32, ValType::I32]

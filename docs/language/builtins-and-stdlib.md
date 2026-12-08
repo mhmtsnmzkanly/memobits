@@ -297,6 +297,7 @@ Declare the capability in `project.toml` and bind it in Memobits source with
 | `read_scalar` | `params = []`, `result = "u32"` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
 | `write_scalar` | `params = ["u32"]`, `result = "unit"` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
 | `write_str` | `params = ["string"]`, `result = "unit"` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[build] alloc = false`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
+| `read_line` | `params = []`, `result = "string?"` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[build] alloc = false` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
 
 Example `project.toml` snippet:
 
@@ -329,6 +330,26 @@ module = "memobits:console"
 name = "write_str"
 params = ["string"]
 result = "unit"
+```
+
+`read_line` uses a two-step core Wasm contract so the host never allocates in
+guest memory: `memobits:console.read_line_len() -> i32` reads and keeps one line
+and returns its UTF-8 byte length (-1 at EOF), then
+`memobits:console.read_line_copy(ptr: i32, len: i32)` writes the pending line
+into storage the guest reserved from its own allocator. A compiler-generated
+wrapper hides both calls behind `read_line() -> string?`.
+
+Example `extern fn read_line` usage (declare `read_line` with `params = []` and `result = "string?"`):
+
+```memobits
+extern fn read_line() -> string?;
+
+fn main() -> u32 {
+    match read_line() {
+        Some(line) => line.len(),
+        None => 0,
+    }
+}
 ```
 
 Example `extern fn write_str` usage (also works with `[build] alloc = false` for static strings and `.view(...)` slices):

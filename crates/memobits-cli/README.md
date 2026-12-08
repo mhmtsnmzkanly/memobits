@@ -398,12 +398,14 @@ memory, then executes its `main` WebAssembly export. `mb run FILE.wasm
 to `main`. A project manifest can enable CLI console capabilities with `[host] profile = "cli"`
 and `[[host.imports]]` entries under `module = "memobits:console"`:
 `write_i32(i32) -> unit`, `read_scalar() -> u32`, `write_scalar(u32) -> unit`,
-and `write_str(string) -> unit`. In project source, declare them with
+`write_str(string) -> unit`, and `read_line() -> string?`. In project source, declare them with
 `extern fn` (for example `extern fn write_i32(value: i32);`,
 `extern fn write_str(text: string);`, or `extern fn write_str(text: borrow string);`).
 `write_str` writes UTF-8 bytes directly from guest linear memory without guest
 allocation (works with `[build] alloc = false`) and traps on out-of-bounds
-ranges or invalid UTF-8. Imports must match the declared module, name, and
+ranges or invalid UTF-8. `read_line` (`extern fn read_line() -> string?;`,
+manifest `result = "string?"`) returns one stdin line as an owned string without
+its line ending, or `None` at EOF, and requires the alloc layer. Imports must match the declared module, name, and
 signature; undeclared and unsupported imports fail before guest execution. Both
 forms use the same fuel-limited Wasm runtime; source execution does not use a
 separate interpreter. See the

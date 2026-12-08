@@ -307,6 +307,15 @@ pub fn lower_resolved(
                 .as_ref()
                 .and_then(|host| host.imports.iter().find(|import| import.name == *name));
             let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
+                if expected == HostValueType::OptionString {
+                    return ty.path.as_slice() == ["?"]
+                        && matches!(
+                            ty.arguments.as_slice(),
+                            [memobits_syntax::TypeArgument::Type(inner)]
+                                if inner.path.as_slice() == ["string"]
+                                    && inner.arguments.is_empty()
+                        );
+                }
                 ty.path.as_slice()
                     == [match expected {
                         HostValueType::I32 => "i32",
@@ -315,7 +324,7 @@ pub fn lower_resolved(
                         HostValueType::F32 => "f32",
                         HostValueType::F64 => "f64",
                         HostValueType::String => "string",
-                        HostValueType::Unit => return false,
+                        HostValueType::OptionString | HostValueType::Unit => return false,
                     }]
                     && ty.arguments.is_empty()
             };
@@ -344,6 +353,12 @@ pub fn lower_resolved(
                             _ => false,
                         }
                 });
+            if name == "read_line" && signature_matches && !project.manifest.alloc() {
+                return Err(vec![error(
+                    item.span,
+                    "read_line returns an owned string and is unavailable: the project sets `[build] alloc = false`",
+                )]);
+            }
             if module_name != root_module || !signature_matches || declared.is_none() {
                 return Err(vec![error(
                     item.span,

@@ -456,3 +456,119 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
         );
     }
 }
+
+const READ_LINE_MANIFEST: &str = "[package]\nname='read-line-guest'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+
+const READ_LINE_ECHO: &str = r#"extern fn read_line() -> string?;
+extern fn write_str(text: borrow string);
+
+fn main() -> u32 {
+    var bytes := 0u32;
+    var lines := 0u32;
+    loop {
+        match read_line() {
+            Some(line) => {
+                write_str("[");
+                write_str(line.borrow());
+                write_str("]\n");
+                bytes += line.len();
+                lines += 1;
+            },
+            None => { return bytes * 100 + lines; },
+        }
+    }
+}
+"#;
+
+#[test]
+fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
+    let fixture = fixture();
+    fixture.write("project.toml", READ_LINE_MANIFEST.as_bytes());
+    fixture.write("src/main.mb", READ_LINE_ECHO.as_bytes());
+
+    // CRLF and LF endings are stripped, an empty line is `Some("")`, and a
+    // final line without an ending is still delivered before EOF.
+    let input = "héllo\r\n\nwörld 😀\nlast".as_bytes();
+    let output = "[héllo]\n[]\n[wörld 😀]\n[last]\n";
+    // Source runs print the declared `u32`; artifacts only know the Wasm `i32`.
+    let expected = format!("{output}Result: u32(2104)\n");
+    let artifact_expected = format!("{output}Result: i32(2104)\n");
+
+    let source = fixture.run_with_stdin(&["run"], input);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
+
+    let build = fixture.run(&["build", "--output", "read-line.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+
+    let wasmi = fixture.run_with_stdin(
+        &["run", "read-line.wasm", "--project", "project.toml"],
+        input,
+    );
+    assert!(wasmi.status.success(), "{wasmi:?}");
+    assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), artifact_expected);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let wasmtime = fixture.run_with_stdin(
+            &["exec", "read-line.wasm", "--project", "project.toml"],
+            input,
+        );
+        assert!(wasmtime.status.success(), "{wasmtime:?}");
+        assert_eq!(
+            String::from_utf8(wasmtime.stdout).unwrap(),
+            artifact_expected
+        );
+    }
+
+    // Empty input is immediate EOF.
+    let empty = fixture.run_with_stdin(&["run"], b"");
+    assert!(empty.status.success(), "{empty:?}");
+    assert_eq!(String::from_utf8(empty.stdout).unwrap(), "Result: u32(0)\n");
+
+    // Running the artifact without its manifest must fail closed.
+    let no_project = fixture.run(&["run", "read-line.wasm"]);
+    assert!(!no_project.status.success(), "{no_project:?}");
+    assert!(String::from_utf8_lossy(&no_project.stderr).contains("RE002"));
+}
+
+#[test]
+fn read_line_rejects_invalid_utf8_and_requires_the_alloc_layer() {
+    let fixture = fixture();
+    fixture.write("project.toml", READ_LINE_MANIFEST.as_bytes());
+    fixture.write("src/main.mb", READ_LINE_ECHO.as_bytes());
+    let invalid = fixture.run_with_stdin(&["run"], b"ok\n\xff\xfe\n");
+    assert!(!invalid.status.success(), "{invalid:?}");
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid UTF-8"));
+
+    let no_alloc = "[package]\nname='read-line-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n";
+    fixture.write("project.toml", no_alloc.as_bytes());
+    fixture.write(
+        "src/main.mb",
+        b"extern fn read_line() -> string?;\nfn main() -> u32 {\n    match read_line() { Some(line) => line.len(), None => 0 }\n}\n",
+    );
+    let rejected = fixture.run(&["build", "--output", "no-alloc.wasm"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("alloc = false"));
+}
+
+#[test]
+fn read_line_handles_a_long_loop_of_large_lines() {
+    let fixture = fixture();
+    fixture.write("project.toml", READ_LINE_MANIFEST.as_bytes());
+    // 40,000 lines of 4 KiB each. This checks long-loop behavior only; that
+    // each line's block is released was verified by comparing peak memory for
+    // 10 and 1,000,000 lines (see the progress ledger).
+    fixture.write(
+        "src/main.mb",
+        b"extern fn read_line() -> string?;\nfn main() -> u32 {\n    var n := 0u32;\n    loop {\n        match read_line() {\n            Some(line) => { n += line.len() % 2; },\n            None => { return n; },\n        }\n    }\n}\n",
+    );
+    let line = format!("{}\n", "x".repeat(4095));
+    let input = line.repeat(40_000);
+    let run = fixture.run_with_stdin(&["run"], input.as_bytes());
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "Result: u32(40000)\n"
+    );
+}

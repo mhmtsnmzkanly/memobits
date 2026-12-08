@@ -576,6 +576,12 @@ fn compile_target(
                             && function.signature.result.as_ref()
                                 == &Type::Primitive(Primitive::Unit)
                     }
+                    "read_line" => {
+                        parameters.is_empty()
+                            && matches!(function.signature.result.as_ref(),
+                                Type::Enum(id) if program.types.get(id.0 as usize)
+                                    .is_some_and(|definition| definition.is_string_option()))
+                    }
                     _ => false,
                 };
             let matches_binary_package = module.starts_with("memobits:package:")
@@ -3273,10 +3279,18 @@ fn encode_frames_traced(
         .iter()
         .map(|id| &program.functions[*id as usize])
         .collect::<Vec<_>>();
+    // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
+    let is_read_line =
+        |function: &Function| host_import(function) == Some(("memobits:console", "read_line"));
+    let read_line_imports = selected
+        .iter()
+        .filter(|function| is_read_line(function))
+        .count() as u32;
     let import_count = selected
         .iter()
         .filter(|function| host_import(function).is_some())
-        .count() as u32;
+        .count() as u32
+        + read_line_imports;
     let mut next_import = 0u32;
     let mut next_definition = import_count;
     let mut indices = reachable
@@ -3285,7 +3299,7 @@ fn encode_frames_traced(
             let function = &program.functions[*id as usize];
             let index = if host_import(function).is_some() {
                 let index = next_import;
-                next_import += 1;
+                next_import += if is_read_line(function) { 2 } else { 1 };
                 index
             } else {
                 let index = next_definition;
@@ -3391,14 +3405,19 @@ fn encode_frames_traced(
     let adapter_indices: BTreeMap<_, _> = library_adapters
         .iter()
         .enumerate()
-        .map(|(index, item)| (&item.alias, selected.len() as u32 + index as u32))
+        .map(|(index, item)| {
+            (
+                &item.alias,
+                selected.len() as u32 + read_line_imports + index as u32,
+            )
+        })
         .collect();
     let mut export_section = ExportSection::new();
     for (name, function) in exports {
         let index = if let Some(&index) = adapter_indices.get(name) {
             index
         } else if entry.is_some() && name == entry_abi::ENTRY_EXPORT {
-            selected.len() as u32
+            selected.len() as u32 + read_line_imports
         } else {
             indices[&function.0]
         };
@@ -3487,11 +3506,13 @@ fn encode_frames_traced(
     let console_write_str = selected
         .iter()
         .any(|function| host_import(function) == Some(("memobits:console", "write_str")));
+    let console_read_line = selected.iter().any(|function| is_read_line(function));
     if entry.is_some()
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
         || console_write_str
+        || console_read_line
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
@@ -3524,6 +3545,7 @@ fn encode_frames_traced(
     });
     let use_heap = component_owned_values
         || package_owned_values
+        || console_read_line
         || has_list_push
         || has_string_append
         || has_interpolation
@@ -3556,7 +3578,7 @@ fn encode_frames_traced(
             types.ty().function([ValType::I32; 2], [ValType::I32]);
             functions.function(first_type + 3 + u32::from(has_list_push));
         }
-        selected.len() as u32 + adapter_count
+        selected.len() as u32 + read_line_imports + adapter_count
     });
     if package_owned_values {
         let heap = heap_copy_index.expect("package String signatures require the guest allocator");
@@ -3598,7 +3620,7 @@ fn encode_frames_traced(
                 };
             types.ty().function([ValType::I32; 3], [ValType::I64]);
             functions.function(signatures.len() as u32 + prior);
-            (selected.len() as u32 + prior, program)
+            (selected.len() as u32 + read_line_imports + prior, program)
         });
     let has_float = reachable.iter().any(|id| {
         let function = &program.functions[*id as usize];
@@ -3678,7 +3700,7 @@ fn encode_frames_traced(
                 );
             }
         }
-        selected.len() as u32 + prior
+        selected.len() as u32 + read_line_imports + prior
     });
     let has_frames = heap_copy_index.is_some()
         || reachable.iter().any(|id| {
@@ -3731,10 +3753,43 @@ fn encode_frames_traced(
         index
     });
     let mut import_section = ImportSection::new();
-    let mut write_str_wrappers: Vec<(u32, bool)> = Vec::new();
+    // Wrapper bodies must follow the order of their function-section entries:
+    // `WriteStr(raw import, owned)` or `ReadLine(length import, copy import,
+    // payload offset)`.
+    enum HostWrapper {
+        WriteStr(u32, bool),
+        ReadLine(u32, u32, u32),
+    }
+    let mut host_wrappers: Vec<HostWrapper> = Vec::new();
+    let read_line_types = console_read_line.then(|| {
+        let length = types.len();
+        types.ty().function([], [ValType::I32]);
+        let copy = types.len();
+        types.ty().function([ValType::I32, ValType::I32], []);
+        (length, copy)
+    });
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
-            if module == "memobits:console" && name == "write_str" {
+            if is_read_line(function) {
+                let (length_type, copy_type) = read_line_types.unwrap();
+                let raw_length = indices[id];
+                import_section.import(module, "read_line_len", EntityType::Function(length_type));
+                import_section.import(module, "read_line_copy", EntityType::Function(copy_type));
+                let Type::Enum(option) = function.signature.result.as_ref() else {
+                    return Err("read_line must return string?".into());
+                };
+                let payload = structs
+                    .get(option.0 as usize)
+                    .and_then(|layout| layout.enum_layout.as_ref())
+                    .and_then(|layout| layout.variants.first())
+                    .and_then(|some| some.offsets.first())
+                    .copied()
+                    .ok_or("missing string? payload layout")?;
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
+            } else if module == "memobits:console" && name == "write_str" {
                 let raw_import = indices[id];
                 import_section.import(
                     module,
@@ -3749,7 +3804,7 @@ fn encode_frames_traced(
                     .parameters
                     .first()
                     .is_some_and(|parameter| parameter.access == memobits_ir::Access::Owned);
-                write_str_wrappers.push((raw_import, owned_param));
+                host_wrappers.push(HostWrapper::WriteStr(raw_import, owned_param));
             } else {
                 import_section.import(module, name, EntityType::Function(*type_index));
             }
@@ -3902,22 +3957,84 @@ fn encode_frames_traced(
             heap_copy_index,
         )?);
     }
-    for (raw_import, owned_param) in write_str_wrappers {
-        let mut wrapper = WasmFunction::new([]);
-        wrapper.instruction(&WasmInstruction::LocalGet(0));
-        string_descriptor::load_address(&mut wrapper);
-        wrapper.instruction(&WasmInstruction::LocalGet(0));
-        string_descriptor::load_length(&mut wrapper);
-        wrapper.instruction(&WasmInstruction::Call(raw_import));
-        if owned_param {
-            if let Some(heap_copy) = heap_copy_index {
+    for host_wrapper in host_wrappers {
+        match host_wrapper {
+            HostWrapper::ReadLine(raw_length, raw_copy, payload) => {
+                // Local 0 is the caller's hidden result pointer; 1 the line length;
+                // 2 the reserved block. `Some` is tag 0 and `None` is tag 1.
+                let reserve = heap_copy_index.ok_or("read_line requires the guest allocator")? + 2;
+                let mut wrapper = WasmFunction::new([(2, ValType::I32)]);
+                let tag_arg = memory_arg(Primitive::U8);
+                wrapper.instruction(&WasmInstruction::Call(raw_length));
+                wrapper.instruction(&WasmInstruction::LocalTee(1));
+                wrapper.instruction(&WasmInstruction::I32Const(0));
+                wrapper.instruction(&WasmInstruction::I32LtS);
+                wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
                 wrapper.instruction(&WasmInstruction::LocalGet(0));
-                string_descriptor::load_allocation(&mut wrapper);
-                wrapper.instruction(&WasmInstruction::Call(heap_copy + 1));
+                wrapper.instruction(&WasmInstruction::I32Const(1));
+                wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
+                wrapper.instruction(&WasmInstruction::Else);
+                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::Call(reserve));
+                wrapper.instruction(&WasmInstruction::LocalTee(2));
+                wrapper.instruction(&WasmInstruction::I32Eqz);
+                wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
+                wrapper.instruction(&WasmInstruction::Unreachable);
+                wrapper.instruction(&WasmInstruction::End);
+                wrapper.instruction(&WasmInstruction::LocalGet(2));
+                wrapper.instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
+                wrapper.instruction(&WasmInstruction::I32Add);
+                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::Call(raw_copy));
+                for (store, value) in [(0, 0u32), (1, 1), (2, 2)] {
+                    // Descriptor fields: address, byte length, allocation (block header).
+                    wrapper.instruction(&WasmInstruction::LocalGet(0));
+                    wrapper.instruction(&WasmInstruction::I32Const(payload as i32));
+                    wrapper.instruction(&WasmInstruction::I32Add);
+                    match value {
+                        0 => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            wrapper
+                                .instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
+                            wrapper.instruction(&WasmInstruction::I32Add);
+                            string_descriptor::store_address(&mut wrapper);
+                        }
+                        1 => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(1));
+                            string_descriptor::store_length(&mut wrapper);
+                        }
+                        _ => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            string_descriptor::store_allocation(&mut wrapper);
+                        }
+                    }
+                    let _ = store;
+                }
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::I32Const(0));
+                wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
+                wrapper.instruction(&WasmInstruction::End);
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
+            HostWrapper::WriteStr(raw_import, owned_param) => {
+                let mut wrapper = WasmFunction::new([]);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                string_descriptor::load_address(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                string_descriptor::load_length(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::Call(raw_import));
+                if owned_param {
+                    if let Some(heap_copy) = heap_copy_index {
+                        wrapper.instruction(&WasmInstruction::LocalGet(0));
+                        string_descriptor::load_allocation(&mut wrapper);
+                        wrapper.instruction(&WasmInstruction::Call(heap_copy + 1));
+                    }
+                }
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
             }
         }
-        wrapper.instruction(&WasmInstruction::End);
-        code.function(&wrapper);
     }
     // Check sites may exist without any frame (pure arithmetic), so the trap
     // record needs a global of its own then.
@@ -3931,7 +4048,8 @@ fn encode_frames_traced(
         || entry.is_some()
         || !library_adapters.is_empty()
         || strings.start.is_some()
-        || console_write_str;
+        || console_write_str
+        || console_read_line;
     if has_memory {
         let pages = static_layout.pages();
         memories.memory(MemoryType {

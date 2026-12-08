@@ -34,6 +34,13 @@ impl super::Program {
         let mut moves: HashMap<Slot, Vec<Slot>> = HashMap::new();
         let mut pending = Vec::new();
         for (index, function) in self.functions.iter().enumerate() {
+            // `memobits:console.read_line` has no body: its wrapper hands the
+            // caller a freshly reserved heap block inside `Some`, so the host
+            // import itself is the source of that heap ownership.
+            if super::is_console_read_line(function) {
+                pending.push(Slot::ResultReturn(index));
+                pending.push(Slot::Return(index));
+            }
             for (position, local) in function.parameter_locals.iter().copied().enumerate() {
                 if function
                     .signature

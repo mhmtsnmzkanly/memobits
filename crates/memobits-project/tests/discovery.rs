@@ -114,6 +114,20 @@ fn manifest_host_profile_is_parsed_and_validated() {
     .unwrap();
     assert_eq!(write_str_import.host.unwrap().imports.len(), 1);
 
+    let read_line_import = Manifest::parse(
+        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n",
+    )
+    .unwrap();
+    assert_eq!(read_line_import.host.unwrap().imports.len(), 1);
+
+    let wrong_read_line = Manifest::parse(
+        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string'\n",
+    )
+    .unwrap_err();
+    assert!(wrong_read_line
+        .to_string()
+        .contains("unsupported host import"));
+
     let wrong_write_str = Manifest::parse(
         "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='i32'\n",
     )

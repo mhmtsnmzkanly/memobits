@@ -30,7 +30,7 @@ pub use traps::{
     TrapReason, TrapTable, TRAP_SECTION,
 };
 
-use std::io::{Read as IoRead, Write as IoWrite};
+use std::io::{BufRead as IoBufRead, Read as IoRead, Write as IoWrite};
 use wasmi::{
     Caller, Config, Engine, Error as WasmiError, ExternType, Func, Linker, Memory, Module, Store,
     TrapCode, Val, ValType,
@@ -71,6 +71,12 @@ pub enum HostCapability {
     /// byte slice from exported linear memory to standard output without adding
     /// a line ending.
     ConsoleWriteStr,
+    /// `memobits:console.read_line_len() -> i32` reads one line from standard
+    /// input (without its `\n` or `\r\n`) and returns its UTF-8 byte length, or
+    /// -1 at EOF; `memobits:console.read_line_copy(ptr: i32, len: i32) -> unit`
+    /// then writes that pending line into exported linear memory. The guest
+    /// reserves the storage between the two calls, so the host never allocates.
+    ConsoleReadLine,
 }
 
 /// Sentinel outside Unicode's scalar-value range, used to report EOF.
@@ -141,6 +147,66 @@ fn write_console_str(bytes: &[u8]) -> std::io::Result<()> {
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(text.as_bytes())?;
     stdout.flush()
+}
+
+/// Line read by `read_line_len` and not yet delivered by `read_line_copy`.
+static PENDING_LINE: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+fn invalid_line(message: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message.to_owned())
+}
+
+/// Read one line from standard input and keep it pending. Returns its byte
+/// length without the line ending, or -1 at EOF. Shares stdin's buffer with
+/// `read_scalar`, so the two can be mixed.
+fn console_line_len() -> std::io::Result<i32> {
+    let mut line = Vec::new();
+    let read = {
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        input.read_until(b'\n', &mut line)?
+    };
+    if read == 0 {
+        *PENDING_LINE.lock().expect("pending line lock") = None;
+        return Ok(-1);
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    if std::str::from_utf8(&line).is_err() {
+        return Err(invalid_line("invalid UTF-8 on standard input"));
+    }
+    let length =
+        i32::try_from(line.len()).map_err(|_| invalid_line("standard input line is too long"))?;
+    *PENDING_LINE.lock().expect("pending line lock") = Some(line);
+    Ok(length)
+}
+
+/// Copy the pending line into guest memory at `ptr`; `len` must equal the
+/// length reported by `console_line_len`.
+fn console_line_copy(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<()> {
+    let line = PENDING_LINE
+        .lock()
+        .expect("pending line lock")
+        .take()
+        .ok_or_else(|| invalid_line("memobits:console.read_line_copy without a pending line"))?;
+    if usize::try_from(len).ok() != Some(line.len()) {
+        return Err(invalid_line(
+            "memobits:console.read_line_copy length mismatch",
+        ));
+    }
+    let start = ptr as u32 as usize;
+    let end = start
+        .checked_add(line.len())
+        .ok_or_else(|| invalid_line("memobits:console.read_line_copy pointer overflow"))?;
+    let target = memory
+        .get_mut(start..end)
+        .ok_or_else(|| invalid_line("memobits:console.read_line_copy range out of bounds"))?;
+    target.copy_from_slice(&line);
+    Ok(())
 }
 
 impl Default for RunOptions {
@@ -309,6 +375,10 @@ pub fn run_with_capabilities(
                     && ty.params() == &[ValType::I32] && ty.results().is_empty(),
                 "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
                     && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                    && ty.params().is_empty() && ty.results() == [ValType::I32],
+                "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -424,6 +494,31 @@ pub fn run_with_capabilities(
                         WasmiError::new("memobits:console.write_str range out of bounds")
                     })?;
                     write_console_str(slice).map_err(|error| WasmiError::new(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadLine) {
+        linker
+            .func_wrap("memobits:console", "read_line_len", || {
+                console_line_len().map_err(|error| WasmiError::new(error.to_string()))
+            })
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_line_copy",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<(), WasmiError> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            WasmiError::new(
+                                "memobits:console.read_line_copy requires an exported linear memory",
+                            )
+                        })?;
+                    console_line_copy(memory.data_mut(&mut caller), ptr, len)
+                        .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
@@ -1890,6 +1985,10 @@ fn console_import_enabled(import: &wasmi::ImportType<'_>, capabilities: &[HostCa
                 && ty.params() == &[ValType::I32] && ty.results().is_empty(),
             "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
                 && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+            "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                && ty.params().is_empty() && ty.results() == [ValType::I32],
+            "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
+                && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
             _ => false,
         })
 }
@@ -2568,6 +2667,34 @@ mod tests {
             module.section(&data);
         }
         module.finish()
+    }
+
+    #[test]
+    fn read_line_copy_checks_pending_line_length_and_bounds() {
+        use super::{console_line_copy, PENDING_LINE};
+        // The pending slot is process-wide, so all cases share one test.
+        let mut memory = [0u8; 16];
+        *PENDING_LINE.lock().unwrap() = None;
+        let missing = console_line_copy(&mut memory, 0, 0).unwrap_err();
+        assert!(missing.to_string().contains("without a pending line"));
+
+        *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
+        let mismatch = console_line_copy(&mut memory, 0, 2).unwrap_err();
+        assert!(mismatch.to_string().contains("length mismatch"));
+        // A failed copy consumes the line; the guest must ask again.
+        assert!(PENDING_LINE.lock().unwrap().is_none());
+
+        *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
+        let oob = console_line_copy(&mut memory, 15, 3).unwrap_err();
+        assert!(oob.to_string().contains("out of bounds"));
+
+        *PENDING_LINE.lock().unwrap() = Some(b"abc".to_vec());
+        let overflow = console_line_copy(&mut memory, -1, 3).unwrap_err();
+        assert!(overflow.to_string().contains("out of bounds"));
+
+        *PENDING_LINE.lock().unwrap() = Some("é".as_bytes().to_vec());
+        console_line_copy(&mut memory, 4, 2).unwrap();
+        assert_eq!(&memory[4..6], "é".as_bytes());
     }
 
     #[test]

@@ -38,7 +38,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Import | `use alloc::List;`; `use model;`; `use model::Point;` |
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
-| Build & host FFI | `[build] alloc = false`; `[host] profile = "cli"`; `extern fn read_scalar() -> u32;`; `extern fn write_str(text: string);` |
+| Build & host FFI | `[build] alloc = false`; `[host] profile = "cli"`; `extern fn read_scalar() -> u32;`; `extern fn write_str(text: string);`; `extern fn read_line() -> string?;` |
 
 ## Ownership, collections and outcomes
 

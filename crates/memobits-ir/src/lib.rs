@@ -141,6 +141,11 @@ impl TypeDef {
         }
     }
 
+    /// Whether this is the optional owned String type `string?`.
+    pub fn is_string_option(&self) -> bool {
+        self.option_payload() == Some(&Type::String)
+    }
+
     fn option_payload(&self) -> Option<&Type> {
         if !self.path.name.ends_with('?')
             || self.error_ancestry.is_some()
@@ -5411,6 +5416,13 @@ fn validate_terminator(
         }
         TerminatorKind::Unreachable => {}
     }
+}
+
+/// The `memobits:console.read_line() -> string?` host import.
+fn is_console_read_line(function: &Function) -> bool {
+    is_host_import(function)
+        && function.path.module.as_slice() == [HOST_IMPORT_MODULE, "memobits:console"]
+        && function.path.name == "read_line"
 }
 
 fn is_host_import(function: &Function) -> bool {

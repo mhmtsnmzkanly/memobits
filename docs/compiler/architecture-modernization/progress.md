@@ -799,6 +799,37 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
 - Deviations / risks: stripped artifacts lose `RE007` locations by design;
   previously built artifacts keep absolute paths until rebuilt.
 
+## FW-06c — `read_line() -> string?` host capability (2026-12-08)
+
+- Package / child: stdin improvement requested by the owner (alloc layer first;
+  the alloc-free `read_into` / `read_line_into` variant is not started). Branch
+  `feat/stdin-read`.
+- Status: implemented locally, verified below; not committed/pushed, no PR, no CI link.
+- Owner decision: bind it as an `extern fn read_line() -> string?;` host import
+  (the risky owned-result path) rather than a compiler built-in.
+- Design: manifest result type `"string?"` (`HostValueType::OptionString`). The
+  module imports two core functions, `read_line_len() -> i32` (reads and keeps
+  one line, returns its byte length or -1 at EOF) and
+  `read_line_copy(ptr, len)` (writes the pending line into guest memory). A
+  generated wrapper with the internal hidden result pointer calls
+  `read_line_len`, reserves a block with the guest allocator, calls
+  `read_line_copy`, and fills the `string?` cell (tag 0 = `Some`, descriptor at
+  the payload offset). The host never allocates in guest memory. Line endings
+  `\n` / `\r\n` are stripped; invalid UTF-8 errors. stdin's buffer is shared
+  with `read_scalar`. `[build] alloc = false` is rejected at the extern check.
+- Ownership: the body-less import is seeded as a heap source in
+  `Program::heap_strings` (`is_console_read_line`), so a bound `Some(line)` or a
+  `let` result is released at scope exit. Without the seed every line leaked.
+- Verification: peak memory for 10 lines and 1,000,000 lines of 99 bytes was
+  identical (about 39 MB) on both engines; `slice` was used as the control.
+- Tests added: 3 CLI tests (`host_capability_cli.rs`), 1 manifest assertion
+  block, 1 runtime unit test. No guide `test fn`: `read_line` needs stdin, which
+  the guide's `main` (`Ok(42)`) and `mb test` do not provide.
+- Deviations / risks: allocation failure traps with `unreachable`; the pending
+  line is process-global, so concurrent runs in one process would interleave
+  (the CLI runs one guest per process); wrapper bodies share one ordered list
+  with `write_str` wrappers because function-section order must match.
+
 ## FW-03d — LANG-13 remainder: `char::from_u32` (2026-12-08)
 
 - Package / child: FW-03 child 4. Closes FW-03 locally.
