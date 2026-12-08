@@ -5388,7 +5388,8 @@ impl<'a> Builder<'a> {
         }
     }
     fn owns_storage(&self, ty: &Type) -> bool {
-        matches!(ty, Type::String) || is_string_owner_aggregate_type(self.types, ty)
+        matches!(ty, Type::String | Type::List(_) | Type::Box(_))
+            || is_string_owner_aggregate_type(self.types, ty)
     }
     /// End a hidden owner local that no binding takes over. Cleanup is
     /// directed by the type and the active variant, so it releases exactly

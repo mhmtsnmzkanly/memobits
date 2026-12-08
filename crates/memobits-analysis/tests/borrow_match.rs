@@ -282,3 +282,89 @@ fn owned_scrutinees_still_consume() {
         "match Shape::Poly(P { x: 1, y: 2 }, [3, 4, 5]) { Shape::Poly(p, _) => take(p), _ => 0 }",
     );
 }
+
+#[test]
+fn borrowing_match_binds_list_payloads_as_borrowed_references() {
+    let parse_and_check = |source: &str| {
+        let parsed = parse(SourceId(72), source);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            parsed.diagnostics
+        );
+        let program = lower_module(&parsed.module, "test", &["main".into()]).unwrap_or_else(|e| {
+            panic!("{source}: {e:?}");
+        });
+        program.validate().unwrap();
+        let found = memobits_ownership::check_ownership(&program);
+        assert!(found.is_empty(), "{source}: {found:?}");
+    };
+
+    // Recursive enum with List<Box<Expr>> payload matched by borrow (binding and `@`).
+    parse_and_check(
+        "use alloc::Box; use alloc::List; \
+         type Expr [ Int(i32), Call(u32, List<Box<Expr>>) ] \
+         fn eval(e: borrow Expr) -> i32 { \
+             match e { \
+                 Expr::Int(v) => v, \
+                 Expr::Call(op, args) => { \
+                     var sum: i32 = op as i32; \
+                     var i: u32 = 0; \
+                     loop { \
+                         if i == args.len() { break; } \
+                         sum += eval(args[i].borrow()); \
+                         i += 1; \
+                     } \
+                     sum \
+                 } \
+             } \
+         } \
+         fn count_at(e: borrow Expr) -> u32 { \
+             match e { \
+                 Expr::Int(_) => 0, \
+                 Expr::Call(_, all @ _) => all.len(), \
+             } \
+         } \
+         fn main() -> i32 { \
+             var args: List<Box<Expr>> = []; \
+             args.push(Box(Expr::Int(10))); \
+             let e := Expr::Call(2, args); \
+             eval(e.borrow()) + count_at(e.borrow()) as i32 \
+         }",
+    );
+
+    // Nonrecursive struct containing an enum with a List payload matched in place.
+    parse_and_check(
+        "use alloc::List; \
+         type Bag [ Empty, Items(List<i32>) ] \
+         type Holder { bag: Bag, extra: i32 } \
+         fn main() -> i32 { \
+             let xs: List<i32> = [1, 2, 3]; \
+             let h := Holder { bag: Bag::Items(xs), extra: 4 }; \
+             match h.bag { \
+                 Bag::Empty => 0, \
+                 Bag::Items(items) => items[0] + items.len() as i32 + h.extra, \
+             } \
+         }",
+    );
+
+    // A borrowed List payload cannot be moved or mutated.
+    let bad_move = "use alloc::List; \
+         type Bag [ Empty, Items(List<i32>) ] \
+         type Holder { bag: Bag } \
+         fn take_list(l: List<i32>) -> u32 { l.len() } \
+         fn main() -> u32 { \
+             let xs: List<i32> = [1, 2]; \
+             let h := Holder { bag: Bag::Items(xs) }; \
+             match h.bag { Bag::Items(items) => take_list(items), Bag::Empty => 0 } \
+         }";
+    let parsed = parse(SourceId(73), bad_move);
+    assert!(parsed.diagnostics.is_empty());
+    let errors = lower_module(&parsed.module, "test", &["main".into()]).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.code.to_string() == "TE017" && d.message.contains("reference")),
+        "{errors:?}"
+    );
+}

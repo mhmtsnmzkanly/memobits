@@ -4683,20 +4683,20 @@ fn validate_operand_escapes(
                                         if !scoped_string::owns_string_storage(program, payload_ty) {
                                             return false;
                                         }
-                                        block.instructions[..position].iter().enumerate().any(|(prior_position, prior)| {
+                                        block.instructions.iter().enumerate().any(|(extract_position, candidate)| {
                                             let InstructionKind::VariantExtract {
-                                                base: prior_base,
-                                                variant: prior_variant,
-                                                field: prior_field,
-                                            } = &prior.kind else {
+                                                base: candidate_base,
+                                                variant: candidate_variant,
+                                                field: candidate_field,
+                                            } = &candidate.kind else {
                                                 return false;
                                             };
-                                            prior_base.source == Source::Local(local)
-                                                && *prior_variant == *variant_index
-                                                && *prior_field as usize == field
-                                                && prior.output.is_some_and(|output| {
-                                                    // Only statements after the prior extraction can consume it.
-                                                    block.instructions[prior_position + 1..].iter().any(|next| matches!(
+                                            candidate_base.source == Source::Local(local)
+                                                && *candidate_variant == *variant_index
+                                                && *candidate_field as usize == field
+                                                && candidate.output.is_some_and(|output| {
+                                                    // Only statements after the extraction can consume it.
+                                                    block.instructions[extract_position + 1..].iter().any(|next| matches!(
                                                         &next.kind,
                                                         InstructionKind::Assign {
                                                             value,

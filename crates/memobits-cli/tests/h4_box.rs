@@ -854,3 +854,159 @@ fn builtin_methods_through_a_box_keep_the_write_rules() {
         "a method through a Box needs the box in a named local",
     );
 }
+
+// ---------------------------------------------------------------------------
+// F25 & F26: borrowed and consuming matches on enums with List<Box<Expr>> payloads
+
+#[test]
+fn borrowed_match_on_recursive_and_nonrecursive_list_payloads_runs_on_all_engines() {
+    let source = r#"use alloc::Box;
+use alloc::List;
+
+type Expr [Int(i32), Call(u32, List<Box<Expr>>)]
+
+fn eval(e: borrow Expr) -> i32 {
+    match e {
+        Expr::Int(v) => v,
+        Expr::Call(op, args) => {
+            var sum: i32 = op as i32;
+            var i: u32 = 0;
+            loop {
+                if i == args.len() { break; }
+                sum += eval(args[i].borrow());
+                i += 1;
+            }
+            sum
+        }
+    }
+}
+
+type Bag [Empty, Items(List<i32>)]
+type Holder { bag: Bag, bias: i32 }
+
+fn inspect_holder(h: borrow Holder) -> i32 {
+    match h.bag {
+        Bag::Empty => 0,
+        Bag::Items(items) => items[0] + items[1] + items.len() as i32 + h.bias,
+    }
+}
+
+fn main() -> i32 {
+    var inner_args: List<Box<Expr>> = [];
+    inner_args.push(Box(Expr::Int(3)));
+    inner_args.push(Box(Expr::Int(4)));
+    var outer_args: List<Box<Expr>> = [];
+    outer_args.push(Box(Expr::Call(10, inner_args)));
+    outer_args.push(Box(Expr::Int(5)));
+    let expr := Expr::Call(1, outer_args);
+
+    let xs: List<i32> = [6, 7];
+    let holder := Holder { bag: Bag::Items(xs), bias: 4 };
+    // eval = 1 + (10 + 3 + 4) + 5 = 23
+    // inspect_holder = 6 + 7 + 2 + 4 = 19
+    eval(expr.borrow()) + inspect_holder(holder.borrow())
+}
+"#;
+    let f = make_fixture(source);
+    verify(&f, 0, 42, "borrowed list payload match");
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "h4.wasm"]);
+        assert!(
+            exec.status.success() && exec.stderr.is_empty(),
+            "wasmtime exec failed: {}",
+            text(&exec.stderr)
+        );
+        assert_eq!(text(&exec.stdout), "Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn consuming_match_on_recursive_enum_with_list_payload_runs_and_releases_under_cap() {
+    let source = r#"use alloc::Box;
+use alloc::List;
+
+type Expr [Int(i32), Call(u32, List<Box<Expr>>)]
+
+fn make_call(seed: i32) -> Expr {
+    var inner: List<Box<Expr>> = [];
+    inner.push(Box(Expr::Int(seed)));
+    inner.push(Box(Expr::Int(seed + 1)));
+    var outer: List<Box<Expr>> = [];
+    outer.push(Box(Expr::Call(2, inner)));
+    outer.push(Box(Expr::Int(3)));
+    Expr::Call(4, outer)
+}
+
+fn consume_bound(e: Expr) -> i32 {
+    match e {
+        Expr::Int(v) => v,
+        Expr::Call(op, args) => {
+            var total: i32 = op as i32;
+            var i: u32 = 0;
+            loop {
+                if i == args.len() { break; }
+                total += match args[i] {
+                    Expr::Int(v) => v,
+                    Expr::Call(inner_op, inner_args) => {
+                        inner_op as i32 + inner_args.len() as i32
+                    }
+                };
+                i += 1;
+            }
+            total
+        }
+    }
+}
+
+fn consume_discarded(e: Expr) -> i32 {
+    match e {
+        Expr::Int(v) => v,
+        Expr::Call(_, _) => 9,
+    }
+}
+
+fn main() -> i32 {
+    var i: i32 = 0;
+    var total: i32 = 0;
+    loop {
+        if i == 1024 { break; }
+        // bound: 4 + (2 + 2) + 3 = 11; discarded: 9 -> 20 per round
+        total += consume_bound(make_call(i % 5)) + consume_discarded(make_call(i % 7));
+        i += 1;
+    }
+    total
+}
+"#;
+    let expected = 1024 * 20;
+    let want = format!("Result: i32({expected})\n");
+    let f = make_fixture(source);
+    let source_run = f.run(&["run"]);
+    assert!(
+        source_run.status.success() && source_run.stderr.is_empty(),
+        "source run failed: {}",
+        text(&source_run.stderr)
+    );
+    assert_eq!(text(&source_run.stdout), want);
+
+    let (capped_fixture, output, limits) = run_capped(source);
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "capped Wasmi run failed: {}",
+        text(&output.stderr)
+    );
+    assert_eq!(text(&output.stdout), want);
+    let (initial, maximum) = limits.unwrap();
+    assert_eq!(maximum, initial + 1);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = capped_fixture.run(&["exec", "stress.wasm"]);
+        assert!(
+            exec.status.success() && exec.stderr.is_empty(),
+            "capped Wasmtime run failed: {}",
+            text(&exec.stderr)
+        );
+        assert_eq!(text(&exec.stdout), want);
+    }
+}

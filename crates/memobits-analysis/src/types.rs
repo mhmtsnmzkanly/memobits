@@ -6489,6 +6489,7 @@ impl Checker {
                     && matches!(
                         expected,
                         Ty::String
+                            | Ty::List(..)
                             | Ty::Box(_)
                             | Ty::Array(..)
                             | Ty::Struct(..)
@@ -6572,6 +6573,7 @@ impl Checker {
                     && matches!(
                         expected,
                         Ty::String
+                            | Ty::List(..)
                             | Ty::Box(_)
                             | Ty::Array(..)
                             | Ty::Struct(..)
