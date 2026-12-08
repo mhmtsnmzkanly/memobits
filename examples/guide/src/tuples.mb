@@ -184,3 +184,21 @@ test fn tuples_with_string_owning_enums() {
     });
     assert(match rows[1] { (Token::Word(_), _) => false, (Token::Num(n), m) => n * m == 6 });
 }
+
+// An optional suffix applies to a tuple type: `(u32, u32)?`.
+fn next_pair(a: u32, ok: bool) -> (u32, u32)? {
+    if ok { Some((a, a + 1u32)) } else { None }
+}
+
+test fn optional_tuple_return() {
+    let found := match next_pair(4u32, true) {
+        Some((first, second)) => first + second,
+        None => 0u32,
+    };
+    assert(found == 9u32);
+    let missing := match next_pair(4u32, false) {
+        Some(_) => false,
+        None => true,
+    };
+    assert(missing);
+}

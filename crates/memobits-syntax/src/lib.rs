@@ -1429,11 +1429,20 @@ impl Parser {
                     }
                 }
                 self.expect(")")?;
-                return Ok(Type {
+                let mut ty = Type {
                     span: self.span(start),
                     path: vec!["\0tuple".into()],
                     arguments: elements,
-                });
+                };
+                // Optional suffixes bind to a tuple type like any other type.
+                while self.eat("?") {
+                    ty = Type {
+                        span: self.span(start),
+                        path: vec!["?".into()],
+                        arguments: vec![TypeArgument::Type(ty)],
+                    };
+                }
+                return Ok(ty);
             }
             if first_label.is_some() {
                 return self.fail("a labeled tuple type needs tuple delimiters");
