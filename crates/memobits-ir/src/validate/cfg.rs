@@ -5,25 +5,6 @@ use crate::types::{Primitive, Type, TypeDef, TypeDefKind};
 use crate::validate::{is_host_import, operand_type, push};
 use std::collections::HashSet;
 
-pub(crate) fn outgoing_edges(terminator: &TerminatorKind) -> Vec<&Edge> {
-    match terminator {
-        TerminatorKind::Goto(edge) => vec![edge],
-        TerminatorKind::Branch {
-            then_edge,
-            else_edge,
-            ..
-        } => vec![then_edge, else_edge],
-        TerminatorKind::Switch {
-            targets, default, ..
-        } => targets
-            .iter()
-            .map(|(_, edge)| edge)
-            .chain(default.iter())
-            .collect(),
-        TerminatorKind::Return(_) | TerminatorKind::Unreachable => Vec::new(),
-    }
-}
-
 pub(super) fn validate_edge(
     program: &Program,
     function: &Function,

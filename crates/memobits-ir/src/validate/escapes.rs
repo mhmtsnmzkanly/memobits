@@ -10,7 +10,6 @@ use crate::ops::{ArrayInit, Operand, Source, UseMode};
 use crate::owner_model;
 use crate::program::{Block, Function, Program, ValidationError};
 use crate::types::{Access, Type, TypeDefKind};
-use crate::validate::cfg::outgoing_edges;
 use crate::validate::{is_host_import, output_type, push};
 use std::collections::{HashMap, HashSet};
 
@@ -74,7 +73,7 @@ fn compute_read_only_values(function: &Function) -> Vec<bool> {
                     }
                 }
             }
-            for edge in outgoing_edges(&block.terminator.kind) {
+            for edge in block.terminator.kind.edges() {
                 let Some(target) = function.blocks.get(edge.target.0 as usize) else {
                     continue;
                 };

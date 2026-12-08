@@ -1,5 +1,3 @@
-use super::check::terminator_operands;
-use super::liveness::edges;
 use super::place::{LoanKey, Place, Root, Step};
 use super::provenance::{operand_provenance, transfer_provenance, Provenance};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Label, Severity, Span};
@@ -283,12 +281,16 @@ impl Explain<'_> {
                     self.consts,
                 );
             }
-            for operand in terminator_operands(&target.terminator.kind) {
-                if self.holds(&state, operand, key) {
-                    return operand.span.or(target.terminator.span);
+            let mut found = None;
+            target.terminator.kind.for_each_operand(|operand| {
+                if found.is_none() && self.holds(&state, operand, key) {
+                    found = operand.span.or(target.terminator.span);
                 }
+            });
+            if let Some(span) = found {
+                return Some(span);
             }
-            for edge in edges(&target.terminator.kind) {
+            for edge in target.terminator.kind.edges() {
                 let next = edge.target.0 as usize;
                 if !seen[next] && self.reachable.get(next).copied().unwrap_or(false) {
                     seen[next] = true;

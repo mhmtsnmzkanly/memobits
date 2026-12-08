@@ -1,7 +1,5 @@
-use super::check::{function_signature, terminator_operands};
-use super::liveness::{
-    edges, is_borrow_option, is_function, is_reference, slot, slot_count, type_at,
-};
+use super::check::function_signature;
+use super::liveness::{is_borrow_option, is_function, is_reference, slot, slot_count, type_at};
 use super::place::{LoanKey, Place, Root, Step};
 use memobits_diagnostics::Span;
 use memobits_ir::{
@@ -177,9 +175,10 @@ pub(super) fn intermediate_addresses(function: &Function) -> HashSet<u32> {
                 );
             });
         }
-        for operand in terminator_operands(&block.terminator.kind) {
-            count(operand, false);
-        }
+        block
+            .terminator
+            .kind
+            .for_each_operand(|operand| count(operand, false));
     }
     function
         .blocks
@@ -439,7 +438,7 @@ pub(super) fn provenance(
                     &consts,
                 );
             }
-            for edge in edges(&block.terminator.kind) {
+            for edge in block.terminator.kind.edges() {
                 let Some(target) = function.blocks.get(edge.target.0 as usize) else {
                     continue;
                 };

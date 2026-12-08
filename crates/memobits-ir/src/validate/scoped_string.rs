@@ -12,7 +12,6 @@ use crate::owner_model::{
 };
 use crate::program::{Function, Program, ValidationError};
 use crate::types::{Type, TypeDefKind};
-use crate::validate::cfg::outgoing_edges;
 use crate::validate::push;
 use std::collections::{HashSet, VecDeque};
 
@@ -268,7 +267,7 @@ pub(super) fn validate(
             }
             _ => None,
         };
-        for edge in outgoing_edges(&block.terminator.kind) {
+        for edge in block.terminator.kind.edges() {
             let mut edge_scope = in_scope.clone();
             if let Some((owner, enum_id, targets)) = &switch_owner {
                 if locals.contains(owner) {

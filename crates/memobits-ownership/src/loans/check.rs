@@ -14,36 +14,6 @@ use memobits_ir::{
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-pub(super) fn terminator_operands(terminator: &TerminatorKind) -> Vec<&Operand> {
-    match terminator {
-        TerminatorKind::Goto(edge) => edge.arguments.iter().collect(),
-        TerminatorKind::Branch {
-            condition,
-            then_edge,
-            else_edge,
-        } => std::iter::once(condition)
-            .chain(&then_edge.arguments)
-            .chain(&else_edge.arguments)
-            .collect(),
-        TerminatorKind::Switch {
-            tag,
-            targets,
-            default,
-            ..
-        } => std::iter::once(tag)
-            .chain(
-                targets
-                    .iter()
-                    .map(|(_, edge)| edge)
-                    .chain(default)
-                    .flat_map(|edge| &edge.arguments),
-            )
-            .collect(),
-        TerminatorKind::Return(Some(value)) => vec![value],
-        TerminatorKind::Return(None) | TerminatorKind::Unreachable => Vec::new(),
-    }
-}
-
 pub(super) fn check_terminator(
     program: &Program,
     function: &Function,
@@ -100,7 +70,7 @@ pub(super) fn check_terminator(
             }
         }
     }
-    for operand in terminator_operands(&block.terminator.kind) {
+    block.terminator.kind.for_each_operand(|operand| {
         if type_at(function, operand.source).is_some_and(is_reference) {
             check_transport(
                 program,
@@ -111,7 +81,7 @@ pub(super) fn check_terminator(
                 infos,
                 diagnostics,
             );
-            continue;
+            return;
         }
         let roots = roots_for_owner(function, state, operand);
         let access = if matches!(operand.mode, UseMode::Share | UseMode::Consume) {
@@ -127,7 +97,7 @@ pub(super) fn check_terminator(
                 conflict,
             ));
         }
-    }
+    });
 }
 
 // A handle can be relocated, or explicitly reborrowed at a fresh loan site.

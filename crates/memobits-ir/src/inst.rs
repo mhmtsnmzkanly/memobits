@@ -369,6 +369,64 @@ pub struct Terminator {
     pub kind: TerminatorKind,
 }
 
+impl TerminatorKind {
+    /// Outgoing control-flow edges of this terminator.
+    pub fn edges(&self) -> Vec<&Edge> {
+        match self {
+            Self::Goto(edge) => vec![edge],
+            Self::Branch {
+                then_edge,
+                else_edge,
+                ..
+            } => vec![then_edge, else_edge],
+            Self::Switch {
+                targets, default, ..
+            } => targets
+                .iter()
+                .map(|(_, edge)| edge)
+                .chain(default.iter())
+                .collect(),
+            Self::Return(_) | Self::Unreachable => Vec::new(),
+        }
+    }
+
+    /// Visit every operand read or consumed by this terminator, including outgoing edge arguments.
+    pub fn for_each_operand(&self, mut f: impl FnMut(&Operand)) {
+        match self {
+            Self::Goto(edge) => {
+                for argument in &edge.arguments {
+                    f(argument);
+                }
+            }
+            Self::Branch {
+                condition,
+                then_edge,
+                else_edge,
+            } => {
+                f(condition);
+                for argument in then_edge.arguments.iter().chain(&else_edge.arguments) {
+                    f(argument);
+                }
+            }
+            Self::Switch {
+                tag,
+                targets,
+                default,
+                ..
+            } => {
+                f(tag);
+                for edge in targets.iter().map(|(_, edge)| edge).chain(default.iter()) {
+                    for argument in &edge.arguments {
+                        f(argument);
+                    }
+                }
+            }
+            Self::Return(Some(value)) => f(value),
+            Self::Return(None) | Self::Unreachable => {}
+        }
+    }
+}
+
 impl InstructionKind {
     /// Loan ID introduced by this instruction, if any.
     pub fn loan(&self) -> Option<LoanId> {
@@ -598,6 +656,43 @@ mod tests {
             arguments: vec![op(1), op(2)],
         };
         kind.for_each_operand(|operand| seen.push(operand.source));
+        assert_eq!(
+            seen,
+            vec![
+                Source::Local(LocalId(0)),
+                Source::Local(LocalId(1)),
+                Source::Local(LocalId(2)),
+            ]
+        );
+    }
+
+    #[test]
+    fn terminator_edges_and_operands_cover_switch_and_default() {
+        let switch = TerminatorKind::Switch {
+            tag: op(0),
+            ty: TypeId(0),
+            targets: vec![(
+                0,
+                Edge {
+                    target: BlockId(1),
+                    arguments: vec![op(1)],
+                },
+            )],
+            default: Some(Edge {
+                target: BlockId(2),
+                arguments: vec![op(2)],
+            }),
+        };
+        assert_eq!(
+            switch
+                .edges()
+                .into_iter()
+                .map(|edge| edge.target)
+                .collect::<Vec<_>>(),
+            vec![BlockId(1), BlockId(2)]
+        );
+        let mut seen = Vec::new();
+        switch.for_each_operand(|operand| seen.push(operand.source));
         assert_eq!(
             seen,
             vec![

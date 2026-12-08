@@ -20,30 +20,11 @@ pub(super) fn reachable(function: &Function) -> Vec<bool> {
             continue;
         }
         seen[index] = true;
-        for edge in edges(&function.blocks[index].terminator.kind) {
+        for edge in function.blocks[index].terminator.kind.edges() {
             queue.push_back(edge.target);
         }
     }
     seen
-}
-
-pub(super) fn edges(terminator: &TerminatorKind) -> Vec<&Edge> {
-    match terminator {
-        TerminatorKind::Goto(edge) => vec![edge],
-        TerminatorKind::Branch {
-            then_edge,
-            else_edge,
-            ..
-        } => vec![then_edge, else_edge],
-        TerminatorKind::Switch {
-            targets, default, ..
-        } => targets
-            .iter()
-            .map(|(_, edge)| edge)
-            .chain(default.iter())
-            .collect(),
-        TerminatorKind::Return(_) | TerminatorKind::Unreachable => Vec::new(),
-    }
 }
 
 pub(super) fn slot_count(function: &Function) -> usize {
@@ -244,7 +225,7 @@ pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
                 continue;
             }
             let mut out = vec![false; slots];
-            for edge in edges(&block.terminator.kind) {
+            for edge in block.terminator.kind.edges() {
                 let incoming = map_edge_liveness(function, edge, &entries);
                 union_bits(&mut out, &incoming);
             }
@@ -271,7 +252,7 @@ pub(super) fn liveness(function: &Function, reachable: &[bool]) -> Liveness {
         }
         let mut live = outs[index].clone();
         let mut term_live = vec![false; slots];
-        for edge in edges(&block.terminator.kind) {
+        for edge in block.terminator.kind.edges() {
             union_bits(&mut term_live, &map_edge_liveness(function, edge, &entries));
         }
         match &block.terminator.kind {
