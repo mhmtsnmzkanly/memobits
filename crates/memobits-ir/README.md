@@ -74,4 +74,24 @@ Compiler-known outcomes use the same enum operations. `TypeDef::entry_outcome`
 identifies `T ! E` and `T ?! E` (that is, `T? ! E`) instances for application entry validation and
 emission. Nominal Error ancestry is tracked on struct definitions.
 
+## Module layout
+
+- **Core data model** (`src/ids.rs`, `src/types.rs`, `src/ops.rs`, `src/inst.rs`, `src/program.rs`): pure IR data structures and trivial type predicates, re-exported at the crate root (`src/lib.rs`).
+- **Type and owner queries** (`src/owner_model.rs`, `src/type_queries.rs`): read-only queries over `Program` and `TypeDef`, including the shared `OwnerTypeModel` transport predicates.
+- **Heap-string analysis** (`src/heap_strings/mod.rs`, `src/heap_strings/patterns.rs`): `Program::heap_strings()` ownership propagation and shared IR pattern recognizers.
+- **Validation** (`src/validate/`):
+  - `mod.rs`: `Program::validate` orchestration and operand/output helpers.
+  - `types.rs`: type-table, signature, and type-shape validation.
+  - `cfg.rs`: edge and terminator validation.
+  - `inst/`: instruction validation split by feature domain (`scalar.rs`, `string.rs`, `list.rs`, `aggregate.rs`, `memory.rs`, `call.rs`).
+  - `escapes.rs`: read-only provenance and escape checks.
+  - `scoped_string.rs`: lexical heap-String scope validation across CFG edges.
+
+## Adding a new IR instruction
+
+1. Add the variant to `InstructionKind` in `src/inst.rs` (and supporting operand/mode types in `src/ops.rs` if needed).
+2. Add its structural/type validation in the matching domain module under `src/validate/inst/`.
+3. Handle its operand read/consume/escape behavior in `src/validate/escapes.rs` (and `src/heap_strings/` / `src/validate/scoped_string.rs` if it creates or transfers heap ownership).
+4. Add focused validation tests under `tests/validation/`.
+
 Run tests with `cargo test --offline -p memobits-ir`.
