@@ -938,6 +938,7 @@ Fixed, each with a guide `test fn` (guide count 249 → 262):
 | LE900 (F09) | whole `borrow`/`share` parameter forwarded directly or via an element/field chain | `memobits-wasm` `validation.rs` `is_lent_parameter` |
 | RE001 | `clear()` on a `share List<T>` parameter with heap elements sized too few cleanup locals | `memobits-wasm` `max_string_array_depth` |
 | TE018 | destructuring a heap-owning nominal struct (named local or call result, including `try ... else`) | `lower.rs` `lower_owner_destructure`, `scoped_string.rs` `tuple_destructure_extractions` |
+| TE017 | user methods named `contains` / `index_of` win over the built-in on user types | `types.rs` method dispatch (`user_method_receiver`) |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory

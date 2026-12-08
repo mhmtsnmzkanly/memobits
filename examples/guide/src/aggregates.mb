@@ -271,12 +271,15 @@ pub extend ExportedCounter of ExportedScale {
 }
 
 // A user method may reuse a built-in method name such as `get`, `push`,
-// `insert` or `len`; on a user struct receiver it wins over the List method.
+// `insert`, `len`, `contains` or `index_of`; on a user struct receiver it wins
+// over the List method.
 type Tally { count: u32 } extend {
     fn get(borrow self, offset: u32) -> u32 { self.count + offset }
     fn push(share self, amount: u32) { self.count += amount; }
     fn insert(share self, amount: u32) { self.count += amount * 2u32; }
     fn len(borrow self) -> u32 { self.count }
+    fn contains(borrow self, value: u32) -> bool { value <= self.count }
+    fn index_of(borrow self, value: u32) -> u32 { self.count - value }
 }
 
 test fn user_methods_named_like_builtins() {
@@ -285,6 +288,8 @@ test fn user_methods_named_like_builtins() {
     tally.insert(3u32);
     assert(tally.len() == 9u32);
     assert(tally.get(1u32) == 10u32);
+    assert(tally.contains(9u32));
+    assert(tally.index_of(4u32) == 5u32);
 }
 
 // A struct that owns a `string` can hold a plain nested struct (only

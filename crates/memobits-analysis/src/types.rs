@@ -8934,7 +8934,8 @@ impl Checker {
                     if name == "view_str" {
                         return self.byte_view_str(expr, base, arguments);
                     }
-                    if matches!(name.as_str(), "contains" | "index_of") {
+                    let user_receiver = self.user_method_receiver(base, name);
+                    if matches!(name.as_str(), "contains" | "index_of") && !user_receiver {
                         return self.collection_search(expr, base, name, arguments);
                     }
                     if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err")
@@ -8946,7 +8947,6 @@ impl Checker {
                             return ty;
                         }
                     }
-                    let user_receiver = self.user_method_receiver(base, name);
                     if name == "get" && !user_receiver {
                         return self.list_get(expr, base, arguments);
                     }
