@@ -9,11 +9,23 @@ type Signal [Start, Stop] extend {
             Signal::Stop => false,
         }
     }
+    // An associated function without `self` is called as `Signal::from_flag`;
+    // its name is not mistaken for a missing variant.
+    fn from_flag(on: bool) -> Signal {
+        if on { Signal::Start } else { Signal::Stop }
+    }
 }
 
 test fn trailing_enum_extension() {
     let signal := Signal::Start;
     assert(signal.is_active());
+}
+
+test fn enum_associated_function() {
+    let started := Signal::from_flag(true);
+    assert(started.is_active());
+    let stopped := Signal::from_flag(false);
+    assert(!stopped.is_active());
 }
 
 // Postfix `T?` spells an optional type. Grouping matters for

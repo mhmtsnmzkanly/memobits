@@ -5695,6 +5695,10 @@ impl Checker {
             .iter()
             .position(|candidate| &candidate.name == variant)
             .map(|index| index as u32);
+        if index.is_none() && self.associated_key(path).is_some() {
+            // `Enum::name` is an associated function, not a missing variant.
+            return None;
+        }
         Some((resolved, index))
     }
     fn contextual_variant(
