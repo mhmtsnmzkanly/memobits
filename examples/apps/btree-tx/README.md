@@ -54,9 +54,10 @@ imports, as the other interactive projects do.
   `List<u64>`, starting at `1 + n * NODE_WORDS`. Each node stores its key count,
   a leaf flag, `SLOT` keys, and `SLOT` values or child ids. Word 0 holds the
   root id. Child links are plain indices, so no `Box` or reference is needed.
-- **One list per tree.** A struct that holds lists cannot be passed on whole
-  (LE900), so the tree is a `Tree { arena }` owner, and every function takes
-  the arena list itself.
+- **Methods on the owner.** `Tree { arena }` owns the list. Callers use
+  `tree.insert(k, v)`, `tree.search(k)`, `tree.delete(k)` and friends, and the
+  transaction functions take the whole tree by `share`; the private `*_in`
+  helpers in `btree.mb` work on the arena list the methods lend them.
 - **Iterative descent.** `record_path` stores the node ids and the child index
   taken at each level, so insert splits go upward without recursion.
 - **Undo log.** Each record is `(key, old_value, existed)`. Rollback walks the

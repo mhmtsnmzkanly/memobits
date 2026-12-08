@@ -1,9 +1,8 @@
 // Interactive boids flocking simulation over standard input and output.
 // Enter a number of steps, press enter for one step, or type q to quit.
 use alloc;
-use alloc::List;
 use boids;
-use self::boids::{Boid, WIDTH, HEIGHT, new_flock, update_boids};
+use self::boids::{Flock, WIDTH, HEIGHT, new_flock, update_boids};
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
@@ -35,16 +34,16 @@ fn put_number(value: u32) {
 }
 
 // Draws the grid with '*' for each boid, inside a '|' and '-' frame.
-fn render(flock: borrow List<Boid>) {
+fn render(flock: borrow Flock) {
     write_scalar(43);
-    loop _ in 0..WIDTH { write_scalar(45); }
+    loop _ in 0..flock.width { write_scalar(45); }
     write_scalar(43);
     write_scalar(NEWLINE);
-    loop y in 0..HEIGHT {
+    loop y in 0..flock.height {
         write_scalar(124);
-        loop x in 0..WIDTH {
+        loop x in 0..flock.width {
             var occupied := false;
-            loop boid in flock {
+            loop boid in flock.boids {
                 if boid.pos.x == x && boid.pos.y == y {
                     occupied = true;
                 }
@@ -55,7 +54,7 @@ fn render(flock: borrow List<Boid>) {
         write_scalar(NEWLINE);
     }
     write_scalar(43);
-    loop _ in 0..WIDTH { write_scalar(45); }
+    loop _ in 0..flock.width { write_scalar(45); }
     write_scalar(43);
     write_scalar(NEWLINE);
 }
@@ -90,7 +89,7 @@ fn read_steps() -> i32 {
 }
 
 fn main() -> i32 {
-    var flock := new_flock();
+    var flock := new_flock(WIDTH, HEIGHT);
     var generation: u32 = 0;
     render(flock.borrow());
     loop {

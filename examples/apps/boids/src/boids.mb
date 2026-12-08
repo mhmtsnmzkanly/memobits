@@ -10,6 +10,7 @@
 use alloc;
 use alloc::List;
 
+// Default grid size used by `main`; a `Flock` carries its own size.
 pub const WIDTH: i32 = 40;
 pub const HEIGHT: i32 = 16;
 const NEIGHBOR_RADIUS_SQ: i32 = 64;
@@ -26,15 +27,23 @@ pub type Boid {
     pub vel: Vector2,
 }
 
+// The boids together with the size of the grid they live on. Functions take
+// the whole flock by `borrow` or `share` and pass it on to helpers.
+pub type Flock {
+    pub boids: List<Boid>,
+    pub width: i32,
+    pub height: i32,
+}
+
 // Builds a deterministic flock of twelve boids spread over the grid.
-pub fn new_flock() -> List<Boid> {
+pub fn new_flock(width: i32, height: i32) -> Flock {
     var boids: List<Boid> = [];
     loop i in 0..12 {
-        let pos := Vector2 { x: (i * 7) % WIDTH, y: (i * 5) % HEIGHT };
+        let pos := Vector2 { x: (i * 7) % width, y: (i * 5) % height };
         let vel := Vector2 { x: i % 3 - 1, y: i % 2 };
         boids.push(Boid { pos: pos, vel: vel });
     }
-    boids
+    Flock { boids: boids, width: width, height: height }
 }
 
 // Maps a coordinate back into [0, size). Input may be one step outside.
@@ -89,18 +98,19 @@ test fn test_separation_force() {
     assert(force.y == 0);
 }
 
-// Returns the wrapped position after moving by velocity.
-pub fn advance(pos: borrow Vector2, vel: borrow Vector2) -> Vector2 {
+// Returns the wrapped position after moving by velocity on the flock's grid.
+pub fn advance(flock: borrow Flock, pos: borrow Vector2, vel: borrow Vector2) -> Vector2 {
     Vector2 {
-        x: wrap(pos.x + vel.x, WIDTH),
-        y: wrap(pos.y + vel.y, HEIGHT),
+        x: wrap(pos.x + vel.x, flock.width),
+        y: wrap(pos.y + vel.y, flock.height),
     }
 }
 
 test fn test_boundary_wrap() {
+    let flock := new_flock(WIDTH, HEIGHT);
     let pos := Vector2 { x: WIDTH - 1, y: 0 };
     let vel := Vector2 { x: 2, y: -1 };
-    let next := advance(pos.borrow(), vel.borrow());
+    let next := advance(flock.borrow(), pos.borrow(), vel.borrow());
     assert(next.x == 1);
     assert(next.y == HEIGHT - 1);
 }
@@ -108,17 +118,17 @@ test fn test_boundary_wrap() {
 // Computes the new velocity of boid `index` from the old state of the flock.
 // Neighbors are the other boids within NEIGHBOR_RADIUS_SQ. Alignment pulls
 // toward their average velocity, cohesion toward their average position.
-fn next_velocity(flock: borrow List<Boid>, index: u32) -> Vector2 {
-    let px := flock[index].pos.x;
-    let py := flock[index].pos.y;
-    let vx := flock[index].vel.x;
-    let vy := flock[index].vel.y;
+fn next_velocity(flock: borrow Flock, index: u32) -> Vector2 {
+    let px := flock.boids[index].pos.x;
+    let py := flock.boids[index].pos.y;
+    let vx := flock.boids[index].vel.x;
+    let vy := flock.boids[index].vel.y;
     var count: i32 = 0;
     var sum_vx: i32 = 0;
     var sum_vy: i32 = 0;
     var sum_px: i32 = 0;
     var sum_py: i32 = 0;
-    loop other in flock {
+    loop other in flock.boids {
         let dx := px - other.pos.x;
         let dy := py - other.pos.y;
         let d := dx * dx + dy * dy;
@@ -130,7 +140,7 @@ fn next_velocity(flock: borrow List<Boid>, index: u32) -> Vector2 {
             sum_py += other.pos.y;
         }
     }
-    let sep := compute_separation(flock[index].borrow(), flock.borrow());
+    let sep := compute_separation(flock.boids[index].borrow(), flock.boids.borrow());
     var ax: i32 = 0;
     var ay: i32 = 0;
     var cx: i32 = 0;
@@ -149,29 +159,33 @@ fn next_velocity(flock: borrow List<Boid>, index: u32) -> Vector2 {
 
 // Advances the whole flock by one step. Every velocity is computed from the
 // old positions first, then velocities and positions are written back.
-pub fn update_boids(flock: share List<Boid>) {
+pub fn update_boids(flock: share Flock) {
     var next: List<Vector2> = [];
-    let n := flock.len();
+    let n := flock.boids.len();
     loop i in 0..n {
         next.push(next_velocity(flock.borrow(), i));
     }
     loop i in 0..n {
-        flock[i].vel.x = next[i].x;
-        flock[i].vel.y = next[i].y;
-        let moved := advance(flock[i].pos.borrow(), flock[i].vel.borrow());
-        flock[i].pos.x = moved.x;
-        flock[i].pos.y = moved.y;
+        flock.boids[i].vel.x = next[i].x;
+        flock.boids[i].vel.y = next[i].y;
+        let moved := advance(
+            flock.borrow(),
+            flock.boids[i].pos.borrow(),
+            flock.boids[i].vel.borrow(),
+        );
+        flock.boids[i].pos.x = moved.x;
+        flock.boids[i].pos.y = moved.y;
     }
 }
 
-// True when every boid lies inside the grid.
-fn all_in_bounds(flock: borrow List<Boid>) -> bool {
+// True when every boid lies inside the flock's grid.
+fn all_in_bounds(flock: borrow Flock) -> bool {
     var inside := true;
-    loop boid in flock {
-        if boid.pos.x < 0 || boid.pos.x >= WIDTH {
+    loop boid in flock.boids {
+        if boid.pos.x < 0 || boid.pos.x >= flock.width {
             inside = false;
         }
-        if boid.pos.y < 0 || boid.pos.y >= HEIGHT {
+        if boid.pos.y < 0 || boid.pos.y >= flock.height {
             inside = false;
         }
     }
@@ -179,10 +193,18 @@ fn all_in_bounds(flock: borrow List<Boid>) -> bool {
 }
 
 test fn test_flock_stays_in_bounds() {
-    var flock := new_flock();
+    var flock := new_flock(WIDTH, HEIGHT);
     loop _ in 0..60 {
         update_boids(flock.share());
     }
     assert(all_in_bounds(flock.borrow()));
-    assert(flock.len() == 12);
+    assert(flock.boids.len() == 12);
+}
+
+test fn test_flock_on_a_smaller_grid() {
+    var flock := new_flock(10, 6);
+    loop _ in 0..60 {
+        update_boids(flock.share());
+    }
+    assert(all_in_bounds(flock.borrow()));
 }

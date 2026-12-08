@@ -10,7 +10,7 @@
 // read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
 use btree;
 use tx;
-use self::btree::{new_tree, contains, get_or};
+use self::btree::new_tree;
 use self::tx::{new_manager, tx_begin, tx_put, tx_remove, tx_commit, tx_rollback};
 use alloc;
 use alloc::List;
@@ -160,7 +160,7 @@ fn main() -> i32 {
         if !read_line(line.share()) {
             write_text("\n");
             if tm.active {
-                let _ := tx_rollback(tm.share(), tree.arena.share());
+                let _ := tx_rollback(tm.share(), tree.share());
                 write_text("Open transaction rolled back.\n");
             }
             write_text("End of input.\n");
@@ -185,7 +185,7 @@ fn main() -> i32 {
                 write_text("ERROR: no active transaction\n");
             }
         } else if cmd == CMD_ROLLBACK {
-            if tx_rollback(tm.share(), tree.arena.share()) {
+            if tx_rollback(tm.share(), tree.share()) {
                 write_text("ROLLBACK\n");
             } else {
                 write_text("ERROR: no active transaction\n");
@@ -193,7 +193,7 @@ fn main() -> i32 {
         } else if cmd == CMD_INSERT {
             if argc != 3 || !is_number(words[1].borrow()) || !is_number(words[2].borrow()) {
                 write_text("ERROR: usage: INSERT <key> <value>\n");
-            } else if tx_put(tm.share(), tree.arena.share(), number_of(words[1].borrow()), number_of(words[2].borrow())) {
+            } else if tx_put(tm.share(), tree.share(), number_of(words[1].borrow()), number_of(words[2].borrow())) {
                 write_text("OK\n");
             } else {
                 write_text("ERROR: tree is full\n");
@@ -203,9 +203,9 @@ fn main() -> i32 {
                 write_text("ERROR: usage: SELECT <key>\n");
             } else {
                 let key := number_of(words[1].borrow());
-                if contains(tree.arena.borrow(), key) {
+                if tree.contains(key) {
                     write_text("VALUE ");
-                    write_u64(get_or(tree.arena.borrow(), key, 0));
+                    write_u64(tree.get_or(key, 0));
                     write_scalar(10);
                 } else {
                     write_text("NOT FOUND\n");
@@ -214,7 +214,7 @@ fn main() -> i32 {
         } else if cmd == CMD_DELETE {
             if argc != 2 || !is_number(words[1].borrow()) {
                 write_text("ERROR: usage: DELETE <key>\n");
-            } else if tx_remove(tm.share(), tree.arena.share(), number_of(words[1].borrow())) {
+            } else if tx_remove(tm.share(), tree.share(), number_of(words[1].borrow())) {
                 write_text("OK\n");
             } else {
                 write_text("NOT FOUND\n");

@@ -10,8 +10,8 @@
 // (smaller keys) from child j + 1 (keys >= key j). Deletion is lazy: entries
 // leave their leaf without any merging, so separators stay valid bounds.
 //
-// The tree is a single List so that each mutating call passes exactly one
-// share argument. Calls with several share arguments inside a loop fail BE005.
+// Callers use the `Tree` methods (`tree.insert(k, v)`, `tree.search(k)`);
+// the private `*_in` helpers below work on the arena list itself.
 
 use alloc;
 use alloc::List;
@@ -28,7 +28,8 @@ pub const NODE_WORDS: u32 = 14;
 pub const MAX_NODES: u32 = 1024;
 pub const MARGIN: u32 = 16;
 
-// Owner of the arena. Callers pass `tree.arena.share()` or `.borrow()`.
+// Owner of the arena. The methods at the end of this module are the public
+// API; they lend the arena to the `*_in` helpers.
 pub type Tree {
     pub arena: List<u64>,
 }
@@ -64,7 +65,7 @@ fn val_slot(node: u32, j: u32) -> u32 {
 }
 
 // Number of nodes in the arena.
-pub fn node_count(arena: borrow List<u64>) -> u32 {
+fn node_count_in(arena: borrow List<u64>) -> u32 {
     (arena.len() - 1) / NODE_WORDS
 }
 
@@ -86,7 +87,7 @@ fn child_at(arena: borrow List<u64>, node: u32, j: u32) -> u32 {
 }
 
 // Number of levels from the root down to a leaf (1 for a single leaf).
-pub fn depth(arena: borrow List<u64>) -> u32 {
+fn depth_in(arena: borrow List<u64>) -> u32 {
     var level: u32 = 1;
     var node := root_id(arena);
     loop {
@@ -147,7 +148,7 @@ fn find_leaf(arena: borrow List<u64>, key: u64) -> u32 {
 }
 
 // Returns the value stored under `key`, or None.
-pub fn search(arena: borrow List<u64>, key: u64) -> u64? {
+fn search_in(arena: borrow List<u64>, key: u64) -> u64? {
     let leaf := find_leaf(arena, key);
     let pos := lower_bound(arena, leaf, key);
     if pos < key_count(arena, leaf) && arena[key_slot(leaf, pos)] == key {
@@ -157,16 +158,16 @@ pub fn search(arena: borrow List<u64>, key: u64) -> u64? {
 }
 
 // True when `key` is stored in the tree.
-pub fn contains(arena: borrow List<u64>, key: u64) -> bool {
-    match search(arena, key) {
+fn contains_in(arena: borrow List<u64>, key: u64) -> bool {
+    match search_in(arena, key) {
         Some(value) => true,
         None => false,
     }
 }
 
 // Returns the value under `key`, or `fallback` when the key is absent.
-pub fn get_or(arena: borrow List<u64>, key: u64, fallback: u64) -> u64 {
-    match search(arena, key) {
+fn get_or_in(arena: borrow List<u64>, key: u64, fallback: u64) -> u64 {
+    match search_in(arena, key) {
         Some(value) => value,
         None => fallback,
     }
@@ -283,8 +284,8 @@ fn record_path(arena: borrow List<u64>, key: u64, path: share List<u32>, slots: 
 
 // Inserts or updates `key`. Returns false, changing nothing, when the arena is
 // nearly full, so the caller can report a full tree.
-pub fn insert(arena: share List<u64>, key: u64, value: u64) -> bool {
-    if node_count(arena.borrow()) + MARGIN > MAX_NODES {
+fn insert_in(arena: share List<u64>, key: u64, value: u64) -> bool {
+    if node_count_in(arena.borrow()) + MARGIN > MAX_NODES {
         return false;
     }
     var path: List<u32> = [];
@@ -329,7 +330,7 @@ pub fn insert(arena: share List<u64>, key: u64, value: u64) -> bool {
 
 // Removes `key` from its leaf. Nodes are not merged (lazy deletion). Returns
 // false when the key is absent.
-pub fn delete(arena: share List<u64>, key: u64) -> bool {
+fn delete_in(arena: share List<u64>, key: u64) -> bool {
     let leaf := find_leaf(arena.borrow(), key);
     let pos := lower_bound(arena.borrow(), leaf, key);
     let n := key_count(arena.borrow(), leaf);
@@ -346,46 +347,81 @@ pub fn delete(arena: share List<u64>, key: u64) -> bool {
     true
 }
 
+pub extend Tree {
+    // Number of levels from the root down to a leaf (1 for a single leaf).
+    pub fn depth(borrow self) -> u32 {
+        depth_in(self.arena.borrow())
+    }
+
+    // Number of nodes allocated in the arena.
+    pub fn node_count(borrow self) -> u32 {
+        node_count_in(self.arena.borrow())
+    }
+
+    // The value stored under `key`, or None.
+    pub fn search(borrow self, key: u64) -> u64? {
+        search_in(self.arena.borrow(), key)
+    }
+
+    pub fn contains(borrow self, key: u64) -> bool {
+        contains_in(self.arena.borrow(), key)
+    }
+
+    pub fn get_or(borrow self, key: u64, fallback: u64) -> u64 {
+        get_or_in(self.arena.borrow(), key, fallback)
+    }
+
+    // Inserts or updates `key`; false when the arena is nearly full.
+    pub fn insert(share self, key: u64, value: u64) -> bool {
+        insert_in(self.arena.share(), key, value)
+    }
+
+    // Removes `key`; false when it is absent.
+    pub fn delete(share self, key: u64) -> bool {
+        delete_in(self.arena.share(), key)
+    }
+}
+
 test fn test_btree_split_and_search() {
     var tree := new_tree();
-    assert(depth(tree.arena.borrow()) == 1);
+    assert(tree.depth() == 1);
     loop i in 0..40 {
         let key := ((i as u64) * 37) % 101;
-        assert(insert(tree.arena.share(), key, key * 10));
+        assert(tree.insert(key, key * 10));
     }
-    assert(depth(tree.arena.borrow()) >= 2);
+    assert(tree.depth() >= 2);
     assert(!node_is_leaf(tree.arena.borrow(), root_id(tree.arena.borrow())));
     var found: u32 = 0;
     loop i in 0..40 {
         let key := ((i as u64) * 37) % 101;
-        if get_or(tree.arena.borrow(), key, 0) == key * 10 {
+        if tree.get_or(key, 0) == key * 10 {
             found += 1;
         }
     }
     assert(found == 40);
-    assert(get_or(tree.arena.borrow(), 0, 999) == 0);
-    assert(!contains(tree.arena.borrow(), 1000));
+    assert(tree.get_or(0, 999) == 0);
+    assert(!tree.contains(1000));
 }
 
 test fn test_ascending_inserts_grow_depth() {
     var tree := new_tree();
     loop i in 0..200 {
-        assert(insert(tree.arena.share(), i as u64, i as u64 + 1));
+        assert(tree.insert(i as u64, i as u64 + 1));
     }
-    assert(depth(tree.arena.borrow()) >= 3);
-    assert(get_or(tree.arena.borrow(), 0, 0) == 1);
-    assert(get_or(tree.arena.borrow(), 199, 0) == 200);
-    assert(!contains(tree.arena.borrow(), 200));
+    assert(tree.depth() >= 3);
+    assert(tree.get_or(0, 0) == 1);
+    assert(tree.get_or(199, 0) == 200);
+    assert(!tree.contains(200));
 }
 
 test fn test_update_and_delete() {
     var tree := new_tree();
-    assert(insert(tree.arena.share(), 5, 50));
-    assert(insert(tree.arena.share(), 5, 55));
-    assert(get_or(tree.arena.borrow(), 5, 0) == 55);
-    assert(delete(tree.arena.share(), 5));
-    assert(!contains(tree.arena.borrow(), 5));
-    assert(!delete(tree.arena.share(), 5));
+    assert(tree.insert(5, 50));
+    assert(tree.insert(5, 55));
+    assert(tree.get_or(5, 0) == 55);
+    assert(tree.delete(5));
+    assert(!tree.contains(5));
+    assert(!tree.delete(5));
 }
 
 test fn test_arena_limit_refuses_inserts() {
@@ -393,7 +429,7 @@ test fn test_arena_limit_refuses_inserts() {
     var refused := false;
     var inserted: u32 = 0;
     loop i in 0..20000 {
-        if !insert(tree.arena.share(), i as u64, 1) {
+        if !tree.insert(i as u64, 1) {
             refused = true;
             break;
         }
@@ -401,7 +437,7 @@ test fn test_arena_limit_refuses_inserts() {
     }
     assert(refused);
     assert(inserted > 1000);
-    assert(node_count(tree.arena.borrow()) <= MAX_NODES);
+    assert(tree.node_count() <= MAX_NODES);
     // The refused key was not written.
-    assert(!contains(tree.arena.borrow(), inserted as u64));
+    assert(!tree.contains(inserted as u64));
 }

@@ -11,8 +11,9 @@ boid steers by three classic rules computed from the other boids:
 Velocity components are clamped to [-2, 2]. All arithmetic is integer, so the
 simulation is deterministic and easy to check.
 
-- [src/boids.mb](src/boids.mb): the `Vector2` and `Boid` types, the flock
-  builder `new_flock`, the rules (`compute_separation`, `next_velocity`), and
+- [src/boids.mb](src/boids.mb): the `Vector2`, `Boid` and `Flock` types (a
+  `Flock` owns its `List<Boid>` together with the grid `width` and `height`),
+  the flock builder `new_flock`, the rules (`compute_separation`, `next_velocity`), and
   the two-phase `update_boids` step (all velocities are computed from the old
   positions, then written back). It also holds the `test fn` checks.
 - [src/main.mb](src/main.mb): the terminal loop. It draws the grid with `*` for
@@ -30,10 +31,9 @@ Behavior notes and current limits:
   random seed, so every run starts from the same positions.
 - Positions wrap at the grid edges, but distances are measured on the plane.
   Boids on opposite edges do not flock with each other.
-- The flock is a plain `List<Boid>`. A `Flock` struct that held the list
-  together with `width` and `height` was rejected with `LE900` when a
-  whole-struct `share` was passed to `update_boids`, so the grid size lives in
-  the `WIDTH` and `HEIGHT` constants instead.
+- `update_boids` takes the whole `Flock` by `share` and forwards it to the
+  `borrow` helpers (`next_velocity`, `advance`), so the grid size travels with
+  the flock instead of living in global constants.
 
 Run from the repository root:
 
@@ -59,7 +59,7 @@ cargo run -p memobits-cli -- test --project examples/apps/boids/project.toml
 The report ends with:
 
 ```text
-test result: ok. 3 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output
