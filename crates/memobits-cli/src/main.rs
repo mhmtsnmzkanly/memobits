@@ -66,6 +66,8 @@ fn host_capabilities(project: Option<&Project>) -> Vec<HostCapability> {
                 "write_scalar" => Some(HostCapability::ConsoleWriteScalar),
                 "write_str" => Some(HostCapability::ConsoleWriteStr),
                 "read_line" => Some(HostCapability::ConsoleReadLine),
+                "read_into" => Some(HostCapability::ConsoleReadInto),
+                "read_line_into" => Some(HostCapability::ConsoleReadLineInto),
                 _ => None,
             }
         })

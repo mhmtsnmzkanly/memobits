@@ -339,6 +339,13 @@ and returns its UTF-8 byte length (-1 at EOF), then
 into storage the guest reserved from its own allocator. A compiler-generated
 wrapper hides both calls behind `read_line() -> string?`.
 
+| `read_into` | `params = ["bytes"]`, `result = "u32"` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[build] alloc = false`) and no UTF-8 validation. `N` is the declared array length. |
+| `read_line_into` | `params = ["bytes"]`, `result = "i32"` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
+
+The two buffer imports declare `params = ["bytes"]` in the manifest and a
+`share array<u8, N>` parameter in source; the generated wrapper passes the array
+address and `N` to the host as `(ptr, len)`.
+
 Example `extern fn read_line` usage (declare `read_line` with `params = []` and `result = "string?"`):
 
 ```memobits

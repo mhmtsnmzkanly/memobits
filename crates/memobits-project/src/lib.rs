@@ -73,6 +73,9 @@ pub enum HostValueType {
     /// An optional `string` (`string?`), written `"string?"` in the manifest.
     #[serde(rename = "string?")]
     OptionString,
+    /// A `share array<u8, N>` buffer the host fills; `N` comes from the
+    /// guest declaration and is passed to the host as the byte length.
+    Bytes,
     Unit,
 }
 
@@ -240,6 +243,14 @@ impl Manifest {
                             import.params == [HostValueType::String]
                                 && import.result == HostValueType::Unit
                         }
+                        "read_into" => {
+                            import.params == [HostValueType::Bytes]
+                                && import.result == HostValueType::U32
+                        }
+                        "read_line_into" => {
+                            import.params == [HostValueType::Bytes]
+                                && import.result == HostValueType::I32
+                        }
                         "read_line" => {
                             import.params.is_empty() && import.result == HostValueType::OptionString
                         }
@@ -247,7 +258,7 @@ impl Manifest {
                     };
                 if !supported {
                     return Err(invalid(format!(
-                        "unsupported host import '{}.{}'; supported CLI console signatures are write_i32(i32) -> unit, read_scalar() -> u32, write_scalar(u32) -> unit, write_str(string) -> unit, and read_line() -> string?",
+                        "unsupported host import '{}.{}'; supported CLI console signatures are write_i32(i32) -> unit, read_scalar() -> u32, write_scalar(u32) -> unit, write_str(string) -> unit, read_line() -> string?, read_into(bytes) -> u32, and read_line_into(bytes) -> i32",
                         import.module, import.name
                     )));
                 }

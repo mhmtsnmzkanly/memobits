@@ -56,6 +56,18 @@ pub fn run_with_capabilities(
                         [ValType::I32, ValType::I32]
                     )
                     && ty.results().len() == 0,
+                "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+                    && matches!(
+                        ty.params().collect::<Vec<_>>().as_slice(),
+                        [ValType::I32, ValType::I32]
+                    )
+                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
+                "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+                    && matches!(
+                        ty.params().collect::<Vec<_>>().as_slice(),
+                        [ValType::I32, ValType::I32]
+                    )
+                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -189,6 +201,46 @@ pub fn run_with_capabilities(
                             )
                         })?;
                     console_line_copy(memory.data_mut(&mut caller), ptr, len)
+                        .map_err(|error| wasmtime::Error::msg(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadInto) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_into",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            wasmtime::Error::msg(
+                                "memobits:console.read_into requires an exported linear memory",
+                            )
+                        })?;
+                    console_read_into(memory.data_mut(&mut caller), ptr, len)
+                        .map_err(|error| wasmtime::Error::msg(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadLineInto) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_line_into",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            wasmtime::Error::msg(
+                                "memobits:console.read_line_into requires an exported linear memory",
+                            )
+                        })?;
+                    console_read_line_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| wasmtime::Error::msg(error.to_string()))
                 },
             )
@@ -1701,6 +1753,18 @@ fn console_import_enabled(
                     [ValType::I32, ValType::I32]
                 )
                 && ty.results().len() == 0,
+            "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+                && matches!(
+                    ty.params().collect::<Vec<_>>().as_slice(),
+                    [ValType::I32, ValType::I32]
+                )
+                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
+            "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+                && matches!(
+                    ty.params().collect::<Vec<_>>().as_slice(),
+                    [ValType::I32, ValType::I32]
+                )
+                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
             _ => false,
         })
 }

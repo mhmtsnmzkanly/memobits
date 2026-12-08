@@ -405,7 +405,10 @@ and `[[host.imports]]` entries under `module = "memobits:console"`:
 allocation (works with `[build] alloc = false`) and traps on out-of-bounds
 ranges or invalid UTF-8. `read_line` (`extern fn read_line() -> string?;`,
 manifest `result = "string?"`) returns one stdin line as an owned string without
-its line ending, or `None` at EOF, and requires the alloc layer. Imports must match the declared module, name, and
+its line ending, or `None` at EOF, and requires the alloc layer. `read_into` and
+`read_line_into` (manifest `params = ["bytes"]`, source `share array<u8, N>`) fill
+a caller-provided buffer with raw bytes, work with `[build] alloc = false`, and
+return a byte count (`0` / `-1` at EOF); a line longer than the buffer is an error. Imports must match the declared module, name, and
 signature; undeclared and unsupported imports fail before guest execution. Both
 forms use the same fuel-limited Wasm runtime; source execution does not use a
 separate interpreter. See the

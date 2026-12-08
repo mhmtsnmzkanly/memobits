@@ -576,6 +576,18 @@ fn compile_target(
                             && function.signature.result.as_ref()
                                 == &Type::Primitive(Primitive::Unit)
                     }
+                    "read_into" | "read_line_into" => {
+                        let result = if name == "read_into" {
+                            Primitive::U32
+                        } else {
+                            Primitive::I32
+                        };
+                        parameters.len() == 1
+                            && parameters[0].access == memobits_ir::Access::Share
+                            && matches!(&parameters[0].ty, Type::Array { element, .. }
+                                if **element == Type::Primitive(Primitive::U8))
+                            && function.signature.result.as_ref() == &Type::Primitive(result)
+                    }
                     "read_line" => {
                         parameters.is_empty()
                             && matches!(function.signature.result.as_ref(),
@@ -3282,6 +3294,14 @@ fn encode_frames_traced(
     // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
     let is_read_line =
         |function: &Function| host_import(function) == Some(("memobits:console", "read_line"));
+    // `read_into` / `read_line_into`: the wrapper passes the array address and
+    // its declared byte length to a `(ptr, len) -> i32` import.
+    let is_sized_read = |function: &Function| {
+        matches!(
+            host_import(function),
+            Some(("memobits:console", "read_into" | "read_line_into"))
+        )
+    };
     let read_line_imports = selected
         .iter()
         .filter(|function| is_read_line(function))
@@ -3507,12 +3527,14 @@ fn encode_frames_traced(
         .iter()
         .any(|function| host_import(function) == Some(("memobits:console", "write_str")));
     let console_read_line = selected.iter().any(|function| is_read_line(function));
+    let console_sized_read = selected.iter().any(|function| is_sized_read(function));
     if entry.is_some()
         || !library_adapters.is_empty()
         || component_owned_values
         || package_owned_values
         || console_write_str
         || console_read_line
+        || console_sized_read
     {
         export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
     }
@@ -3759,7 +3781,15 @@ fn encode_frames_traced(
     enum HostWrapper {
         WriteStr(u32, bool),
         ReadLine(u32, u32, u32),
+        SizedRead(u32, u32),
     }
+    let sized_read_type = console_sized_read.then(|| {
+        let index = types.len();
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32], [ValType::I32]);
+        index
+    });
     let mut host_wrappers: Vec<HostWrapper> = Vec::new();
     let read_line_types = console_read_line.then(|| {
         let length = types.len();
@@ -3770,7 +3800,22 @@ fn encode_frames_traced(
     });
     for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
         if let Some((module, name)) = host_import(function) {
-            if is_read_line(function) {
+            if is_sized_read(function) {
+                let Some(Type::Array { len, .. }) = function
+                    .signature
+                    .parameters
+                    .first()
+                    .map(|parameter| &parameter.ty)
+                else {
+                    return Err("sized read import needs an array parameter".into());
+                };
+                let raw_import = indices[id];
+                import_section.import(module, name, EntityType::Function(sized_read_type.unwrap()));
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                host_wrappers.push(HostWrapper::SizedRead(raw_import, *len));
+            } else if is_read_line(function) {
                 let (length_type, copy_type) = read_line_types.unwrap();
                 let raw_length = indices[id];
                 import_section.import(module, "read_line_len", EntityType::Function(length_type));
@@ -4014,6 +4059,14 @@ fn encode_frames_traced(
                 wrapper.instruction(&WasmInstruction::I32Const(0));
                 wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
                 wrapper.instruction(&WasmInstruction::End);
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
+            HostWrapper::SizedRead(raw_import, len) => {
+                let mut wrapper = WasmFunction::new([]);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::I32Const(len as i32));
+                wrapper.instruction(&WasmInstruction::Call(raw_import));
                 wrapper.instruction(&WasmInstruction::End);
                 code.function(&wrapper);
             }

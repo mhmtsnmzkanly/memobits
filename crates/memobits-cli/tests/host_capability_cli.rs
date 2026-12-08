@@ -572,3 +572,95 @@ fn read_line_handles_a_long_loop_of_large_lines() {
         "Result: u32(40000)\n"
     );
 }
+
+const SIZED_READ_MANIFEST: &str = "[package]\nname='sized-read'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_into'\nparams=['bytes']\nresult='u32'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='i32'\n";
+
+const SIZED_READ_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 16>) -> i32;
+extern fn read_into(buffer: share array<u8, 8>) -> u32;
+
+fn main() -> u32 {
+    var line: array<u8, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let n := read_line_into(line.share());
+    var raw: array<u8, 8> = [0, 0, 0, 0, 0, 0, 0, 0];
+    let m := read_into(raw.share());
+    if n < 0 {
+        return 1000 + m;
+    }
+    n as u32 * 10000 + line[0] as u32 * 100 + m
+}
+"#;
+
+#[test]
+fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
+    let fixture = fixture();
+    fixture.write("project.toml", SIZED_READ_MANIFEST.as_bytes());
+    fixture.write("src/main.mb", SIZED_READ_SOURCE.as_bytes());
+
+    // "AB" is 2 bytes (CRLF stripped, first byte 65) and "xyz" is read raw.
+    let input = b"AB\r\nxyz";
+    let source = fixture.run_with_stdin(&["run"], input);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(
+        String::from_utf8(source.stdout).unwrap(),
+        "Result: u32(26503)\n"
+    );
+
+    let build = fixture.run(&["build", "--output", "sized.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = fs::read(fixture.0.join("sized.wasm")).unwrap();
+    assert!(
+        !wasm_has_memory_grow(&wasm),
+        "alloc = false sized reads must not emit memory.grow"
+    );
+
+    let wasmi = fixture.run_with_stdin(&["run", "sized.wasm", "--project", "project.toml"], input);
+    assert!(wasmi.status.success(), "{wasmi:?}");
+    assert_eq!(
+        String::from_utf8(wasmi.stdout).unwrap(),
+        "Result: i32(26503)\n"
+    );
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let wasmtime =
+            fixture.run_with_stdin(&["exec", "sized.wasm", "--project", "project.toml"], input);
+        assert!(wasmtime.status.success(), "{wasmtime:?}");
+        assert_eq!(
+            String::from_utf8(wasmtime.stdout).unwrap(),
+            "Result: i32(26503)\n"
+        );
+    }
+
+    // EOF: read_line_into returns -1 and read_into returns 0.
+    let eof = fixture.run_with_stdin(&["run"], b"");
+    assert!(eof.status.success(), "{eof:?}");
+    assert_eq!(
+        String::from_utf8(eof.stdout).unwrap(),
+        "Result: u32(1000)\n"
+    );
+
+    // A line longer than the buffer fails closed instead of truncating.
+    let long = fixture.run_with_stdin(&["run"], b"0123456789abcdefXYZ\n");
+    assert!(!long.status.success(), "{long:?}");
+    assert!(String::from_utf8_lossy(&long.stderr).contains("longer than the buffer"));
+}
+
+#[test]
+fn sized_reads_reject_wrong_declarations() {
+    let fixture = fixture();
+    fixture.write("project.toml", SIZED_READ_MANIFEST.as_bytes());
+    // Not an array<u8, N>, and not a `share` parameter.
+    for source in [
+        "extern fn read_into(buffer: share array<u32, 8>) -> u32;\nfn main() -> u32 { 0 }\n",
+        "extern fn read_into(buffer: borrow array<u8, 8>) -> u32;\nfn main() -> u32 { 0 }\n",
+        "extern fn read_into(buffer: share array<u8, 8>) -> i32;\nfn main() -> u32 { 0 }\n",
+    ] {
+        fixture.write("src/main.mb", source.as_bytes());
+        let check = fixture.run(&["check"]);
+        assert!(!check.status.success(), "{source}: {check:?}");
+        assert!(
+            String::from_utf8_lossy(&check.stderr).contains("supported CLI console signature"),
+            "{source}"
+        );
+    }
+}

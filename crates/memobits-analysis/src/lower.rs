@@ -307,6 +307,15 @@ pub fn lower_resolved(
                 .as_ref()
                 .and_then(|host| host.imports.iter().find(|import| import.name == *name));
             let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
+                if expected == HostValueType::Bytes {
+                    return ty.path.as_slice() == ["array"]
+                        && matches!(
+                            ty.arguments.as_slice(),
+                            [memobits_syntax::TypeArgument::Type(element), memobits_syntax::TypeArgument::Integer(_) | memobits_syntax::TypeArgument::Const(_)]
+                                if element.path.as_slice() == ["u8"]
+                                    && element.arguments.is_empty()
+                        );
+                }
                 if expected == HostValueType::OptionString {
                     return ty.path.as_slice() == ["?"]
                         && matches!(
@@ -324,7 +333,9 @@ pub fn lower_resolved(
                         HostValueType::F32 => "f32",
                         HostValueType::F64 => "f64",
                         HostValueType::String => "string",
-                        HostValueType::OptionString | HostValueType::Unit => return false,
+                        HostValueType::OptionString
+                        | HostValueType::Bytes
+                        | HostValueType::Unit => return false,
                     }]
                     && ty.arguments.is_empty()
             };
@@ -336,6 +347,9 @@ pub fn lower_resolved(
                             .zip(&import.params)
                             .all(|(parameter, expected)| {
                                 let access_ok = match expected {
+                                    HostValueType::Bytes => {
+                                        parameter.access == memobits_syntax::Access::Share
+                                    }
                                     HostValueType::String => matches!(
                                         parameter.access,
                                         memobits_syntax::Access::Owned

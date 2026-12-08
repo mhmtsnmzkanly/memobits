@@ -77,6 +77,16 @@ pub enum HostCapability {
     /// then writes that pending line into exported linear memory. The guest
     /// reserves the storage between the two calls, so the host never allocates.
     ConsoleReadLine,
+    /// `memobits:console.read_into(ptr: i32, len: i32) -> i32` reads at most
+    /// `len` raw bytes from standard input into exported linear memory with one
+    /// read and returns the count (0 at EOF). It never allocates and does not
+    /// validate UTF-8.
+    ConsoleReadInto,
+    /// `memobits:console.read_line_into(ptr: i32, len: i32) -> i32` writes one
+    /// stdin line without its `\n` or `\r\n` into `[ptr, ptr + len)` and returns
+    /// its byte count, or -1 at EOF. A line longer than `len` is an error and
+    /// is consumed. Bytes are not validated as UTF-8.
+    ConsoleReadLineInto,
 }
 
 /// Sentinel outside Unicode's scalar-value range, used to report EOF.
@@ -207,6 +217,57 @@ fn console_line_copy(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<(
         .ok_or_else(|| invalid_line("memobits:console.read_line_copy range out of bounds"))?;
     target.copy_from_slice(&line);
     Ok(())
+}
+
+fn guest_range(
+    memory: &mut [u8],
+    ptr: i32,
+    len: i32,
+    name: &str,
+) -> std::io::Result<std::ops::Range<usize>> {
+    let start = ptr as u32 as usize;
+    let count = len as u32 as usize;
+    let end = start
+        .checked_add(count)
+        .ok_or_else(|| invalid_line(&format!("memobits:console.{name} pointer overflow")))?;
+    if end > memory.len() {
+        return Err(invalid_line(&format!(
+            "memobits:console.{name} range out of bounds"
+        )));
+    }
+    Ok(start..end)
+}
+
+/// One raw `read` from stdin into guest memory. Returns the byte count; zero
+/// means EOF (or an empty buffer).
+fn console_read_into(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<i32> {
+    let range = guest_range(memory, ptr, len, "read_into")?;
+    let count = std::io::stdin().lock().read(&mut memory[range])?;
+    Ok(count as i32)
+}
+
+/// One stdin line, without its ending, into guest memory. Returns the byte
+/// count or -1 at EOF; a line that does not fit is an error.
+fn console_read_line_into(memory: &mut [u8], ptr: i32, len: i32) -> std::io::Result<i32> {
+    let range = guest_range(memory, ptr, len, "read_line_into")?;
+    let mut line = Vec::new();
+    let read = std::io::stdin().lock().read_until(b'\n', &mut line)?;
+    if read == 0 {
+        return Ok(-1);
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    if line.len() > range.len() {
+        return Err(invalid_line(
+            "memobits:console.read_line_into line is longer than the buffer",
+        ));
+    }
+    memory[range.start..range.start + line.len()].copy_from_slice(&line);
+    Ok(line.len() as i32)
 }
 
 impl Default for RunOptions {
@@ -379,6 +440,10 @@ pub fn run_with_capabilities(
                     && ty.params().is_empty() && ty.results() == [ValType::I32],
                 "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
                     && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+                "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+                "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+                    && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
                 _ => false,
             }))
             || (matches!(import.ty(), ExternType::Func(_))
@@ -518,6 +583,46 @@ pub fn run_with_capabilities(
                             )
                         })?;
                     console_line_copy(memory.data_mut(&mut caller), ptr, len)
+                        .map_err(|error| WasmiError::new(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadInto) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_into",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<i32, WasmiError> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            WasmiError::new(
+                                "memobits:console.read_into requires an exported linear memory",
+                            )
+                        })?;
+                    console_read_into(memory.data_mut(&mut caller), ptr, len)
+                        .map_err(|error| WasmiError::new(error.to_string()))
+                },
+            )
+            .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    }
+    if capabilities.contains(&HostCapability::ConsoleReadLineInto) {
+        linker
+            .func_wrap(
+                "memobits:console",
+                "read_line_into",
+                |mut caller: Caller<'_, ()>, ptr: i32, len: i32| -> Result<i32, WasmiError> {
+                    let memory = caller
+                        .get_export(entry_abi::MEMORY_EXPORT)
+                        .and_then(|export| export.into_memory())
+                        .ok_or_else(|| {
+                            WasmiError::new(
+                                "memobits:console.read_line_into requires an exported linear memory",
+                            )
+                        })?;
+                    console_read_line_into(memory.data_mut(&mut caller), ptr, len)
                         .map_err(|error| WasmiError::new(error.to_string()))
                 },
             )
@@ -1989,6 +2094,10 @@ fn console_import_enabled(import: &wasmi::ImportType<'_>, capabilities: &[HostCa
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
             "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
                 && ty.params() == &[ValType::I32, ValType::I32] && ty.results().is_empty(),
+            "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+                && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
+            "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+                && ty.params() == &[ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
             _ => false,
         })
 }
@@ -2695,6 +2804,22 @@ mod tests {
         *PENDING_LINE.lock().unwrap() = Some("é".as_bytes().to_vec());
         console_line_copy(&mut memory, 4, 2).unwrap();
         assert_eq!(&memory[4..6], "é".as_bytes());
+    }
+
+    #[test]
+    fn guest_range_checks_bounds_and_overflow() {
+        use super::guest_range;
+        let mut memory = [0u8; 16];
+        assert_eq!(guest_range(&mut memory, 4, 8, "read_into").unwrap(), 4..12);
+        assert_eq!(
+            guest_range(&mut memory, 16, 0, "read_into").unwrap(),
+            16..16
+        );
+        let past = guest_range(&mut memory, 9, 8, "read_into").unwrap_err();
+        assert!(past.to_string().contains("out of bounds"));
+        // A negative pointer is the unsigned address 0xFFFF_FFFF, far outside memory.
+        let high = guest_range(&mut memory, -1, 8, "read_line_into").unwrap_err();
+        assert!(high.to_string().contains("out of bounds"));
     }
 
     #[test]
