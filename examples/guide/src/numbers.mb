@@ -282,13 +282,16 @@ test fn range_loops() {
 // can fail compilation. Dynamic overflow, zero divisors and invalid indices
 // trap at runtime. Floats use IEEE arithmetic.
 // Module constants: `const NAME: T = expr;` (`pub const` to share). The type
-// is required and is an integer type, f32, f64, bool, char or string. The
-// value is computed at compile time from literals, other constants (in this
-// or an imported module, declared in any order) and the built-in operators,
-// with the same overflow and zero-divisor errors as other static expressions.
-// A cycle, a call or any non-constant name is a compile error. Constants have
-// no storage: every use is replaced by the value. A local name shadows a
-// constant. `array<u32, DAYS_PER_WEEK>` in collections.mb uses an imported one.
+// is required and is an integer type, f32, f64, bool, char, string, or a
+// fixed `array<T, N>` of copy scalars (and nested const arrays, up to 4096
+// total elements and 8 nested array dimensions; const expressions up to depth
+// 64). The value is computed at compile time from literals, other constants
+// (in this or an imported module, declared in any order) and the built-in
+// operators, with the same overflow and zero-divisor errors as other static
+// expressions. A cycle, a call or any non-constant name is a compile error.
+// Constants have no storage: every use is replaced by the value. A local name
+// shadows a constant. `array<u32, DAYS_PER_WEEK>` in collections.mb uses an
+// imported one.
 const SECONDS_PER_DAY: u32 = SECONDS_PER_HOUR * HOURS_PER_DAY;
 const SECONDS_PER_HOUR: u32 = 60 * SECONDS_PER_MINUTE;
 const SECONDS_PER_MINUTE: u32 = 60;
@@ -317,4 +320,83 @@ test fn module_constants() {
     // A local binding with the same name shadows the constant.
     let HOURS_PER_DAY: u32 = 12;
     assert(HOURS_PER_DAY == 12);
+}
+
+// Numeric literals accept an explicit type suffix (`i8`..`i64`, `u8`..`u64`,
+// `f32`, `f64`), including after radix prefixes and `_` separators.
+const SUFFIXED_LIMIT: u64 = 1_000_u64 + 24;
+
+test fn numeric_literal_suffixes() {
+    let wide := 1u64 + 2;
+    let byte := 0xFF_u8;
+    let lowest := -128i8;
+    let half := 1f32 / 2.0f32;
+    let whole := 3f64;
+    assert(wide == 3u64);
+    assert(byte == 255u8);
+    assert(lowest == -128i8);
+    assert(half == 0.5f32);
+    assert(whole == 3.0f64);
+}
+
+test fn suffixed_range_bounds() {
+    var sum := 0u32;
+    loop i in 0u32..6 { sum += i; }
+    assert(sum == 15u32);
+    var inclusive := 0u32;
+    loop i in 0..=4u32 { inclusive += i; }
+    assert(inclusive == 10u32);
+}
+
+test fn suffixed_match_and_const() {
+    assert(SUFFIXED_LIMIT == 1024u64);
+    let value := 3u32;
+    let bucket := match value {
+        0u32 => 0,
+        1u32..=5u32 => 1,
+        _ => 2,
+    };
+    assert(bucket == 1);
+}
+
+// Module-level const arrays hold copy scalars or nested const arrays.
+const WEIGHT_COUNT: u32 = 4;
+const WEIGHTS: array<u8, WEIGHT_COUNT> = [2, 4, 6, 8];
+const FIRST_WEIGHT: u8 = WEIGHTS[0];
+const MATRIX: array<array<i32, 2>, 2> = [[1, 2], [3, 4]];
+const REPEATED_FIVE: array<u32, 3> = [5; 3];
+const VOWELS: array<char, 3> = ['a', 'e', 'i'];
+
+test fn const_array_lookup() {
+    var index := 2u32;
+    assert(FIRST_WEIGHT == 2u8);
+    assert(WEIGHTS[index] == 6u8);
+}
+
+test fn const_array_nested_and_repeat() {
+    var row_index := 1u32;
+    var col_index := 0u32;
+    assert(MATRIX[row_index][col_index] == 3);
+    assert(REPEATED_FIVE[2] == 5u32);
+    var total := 0;
+    loop row in MATRIX {
+        total += row[0] + row[1];
+    }
+    assert(total == 10);
+}
+
+test fn const_array_binding_and_char() {
+    let local_weights := WEIGHTS;
+    var sum := 0u32;
+    loop w in local_weights {
+        sum += w as u32;
+    }
+    assert(sum == 20u32);
+    var matches := 0u32;
+    loop ch in VOWELS {
+        if ch == 'e' {
+            matches += 1;
+        }
+    }
+    assert(matches == 1u32);
 }

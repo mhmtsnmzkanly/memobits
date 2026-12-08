@@ -506,6 +506,8 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::ListPush { .. }
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListClear { .. }
+        | InstructionKind::ListRemove { .. }
+        | InstructionKind::ListInsert { .. }
         | InstructionKind::EndListLocal { .. }
         | InstructionKind::EmptyList
         | InstructionKind::InitConcatString { .. }

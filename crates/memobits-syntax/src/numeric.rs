@@ -14,7 +14,7 @@ use crate::{Expr, ExprKind};
 /// while arithmetic literals default to `i32`.
 pub fn is_literal_tree(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Number(raw) => !raw.contains(['.', 'e', 'E']),
+        ExprKind::Number(raw) => raw.is_untyped_integer(),
         ExprKind::Unary { operator, operand } => {
             matches!(operator.as_str(), "+" | "-" | "~") && is_literal_tree(operand)
         }

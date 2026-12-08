@@ -91,7 +91,9 @@ fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
                 check_expr(&element.value, in_loop, diagnostics);
             }
         }
-        ExprKind::RepeatArray { value, .. } => check_expr(value, in_loop, diagnostics),
+        ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => {
+            check_expr(value, in_loop, diagnostics)
+        }
         ExprKind::Index { base, index } => {
             check_expr(base, in_loop, diagnostics);
             check_expr(index, in_loop, diagnostics);

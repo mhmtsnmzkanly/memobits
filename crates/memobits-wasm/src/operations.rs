@@ -44,6 +44,9 @@ pub(super) fn emit_numeric_cast(
     source: Primitive,
     target: Primitive,
 ) -> Result<(), String> {
+    if source == Primitive::Char && target == Primitive::U32 {
+        return Ok(());
+    }
     let source_float = is_float(source);
     let target_float = is_float(target);
     let source_width = width(source);

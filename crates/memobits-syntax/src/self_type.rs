@@ -254,7 +254,7 @@ impl Resolver {
         match &mut expr.kind {
             ExprKind::Array(items) => items.iter_mut().for_each(|item| self.expr(item)),
             ExprKind::Tuple(items) => items.iter_mut().for_each(|item| self.expr(&mut item.value)),
-            ExprKind::RepeatArray { value, .. } => self.expr(value),
+            ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => self.expr(value),
             ExprKind::Index { base, index } => {
                 self.expr(base);
                 self.expr(index);

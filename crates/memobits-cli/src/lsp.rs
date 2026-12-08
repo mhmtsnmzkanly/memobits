@@ -1347,6 +1347,7 @@ fn collect_expr_locals(
             }
         }
         ExprKind::RepeatArray { value, .. }
+        | ExprKind::ConstArray(value)
         | ExprKind::Unary { operand: value, .. }
         | ExprKind::Cast { value, .. }
         | ExprKind::Field { base: value, .. } => collect_expr_locals(value, tokens, output),

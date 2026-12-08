@@ -3808,9 +3808,10 @@ impl<'a> Builder<'a> {
                 self.load_element(reference, expr.span)
             }
             ExprKind::RepeatArray { value, .. } => self.lower_repeat(expr, value),
+            ExprKind::ConstArray(inner) => self.lower_expr(inner),
             ExprKind::Number(raw) => {
                 let ty = self.ty(expr).expect("checked number type");
-                let value = if raw.contains(['.', 'e', 'E']) {
+                let value = if raw.is_float() {
                     Constant::Float(raw.canonical.clone())
                 } else {
                     Constant::Integer(raw.canonical.clone())
@@ -4144,6 +4145,56 @@ impl<'a> Builder<'a> {
                         };
                         let target = self.list_target(place, base.span)?;
                         self.emit(expr.span, InstructionKind::ListPush { target, value }, None);
+                        return self.unit(expr.span);
+                    }
+                    if name == "remove" {
+                        let place = self.list_place(base)?;
+                        let index = self.lower_expr(&arguments[0])?;
+                        let index = read(self.scalar(index)?);
+                        let target = self.list_target(place, base.span)?;
+                        let element_ty = self.ty(expr);
+                        let removed = self.emit(
+                            expr.span,
+                            InstructionKind::ListRemove { target, index },
+                            element_ty.clone(),
+                        )?;
+                        if let Some(ty) = element_ty.filter(|ty| !ty.is_scalar()) {
+                            let staged = self.hidden_local("removed element", ty, expr.span);
+                            self.initialize_local(staged, consume(removed), expr.span);
+                            return Some(consume(op(Source::Local(staged), expr.span)));
+                        }
+                        return Some(removed);
+                    }
+                    if name == "insert" {
+                        let place = self.list_place(base)?;
+                        let mut receiver_ty = self.ty(base);
+                        while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
+                            receiver_ty
+                        {
+                            receiver_ty = Some(*inner);
+                        }
+                        let Some(Type::List(element_ty)) = receiver_ty else {
+                            unreachable!("checked List insert receiver")
+                        };
+                        let element_ty = *element_ty;
+                        let index = self.lower_expr(&arguments[0])?;
+                        let index = read(self.scalar(index)?);
+                        let value = if element_ty.is_scalar() {
+                            let value = self.lower_expr(&arguments[1])?;
+                            read(self.scalar(value)?)
+                        } else {
+                            self.owned_element(&arguments[1], &element_ty)?
+                        };
+                        let target = self.list_target(place, base.span)?;
+                        self.emit(
+                            expr.span,
+                            InstructionKind::ListInsert {
+                                target,
+                                index,
+                                value,
+                            },
+                            None,
+                        );
                         return self.unit(expr.span);
                     }
                     if name == "push_str" {
@@ -5651,6 +5702,7 @@ impl<'a> Builder<'a> {
             Some(left.span),
         );
         self.current = Some(rhs_id);
+        let rhs_scope = self.owned_locals.len();
         let rhs = self
             .lower_expr(right)
             .and_then(|operand| self.scalar(operand));
@@ -5678,7 +5730,11 @@ impl<'a> Builder<'a> {
             } else {
                 rhs
             };
+            self.end_owned_locals(rhs_scope, right.span);
+            self.owned_locals.truncate(rhs_scope);
             self.join(join_id, rhs, right.span);
+        } else {
+            self.owned_locals.truncate(rhs_scope);
         }
         self.current = Some(bypass_id);
         let bypass = self

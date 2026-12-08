@@ -497,9 +497,10 @@ fn place_root(expr: &Expr) -> Option<&Vec<String>> {
 fn constant_index(expr: &Expr) -> Option<i128> {
     match &expr.kind {
         ExprKind::Number(raw)
-            if raw
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'_') =>
+            if !raw.is_float()
+                && raw
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'_') =>
         {
             raw.replace('_', "").parse().ok()
         }
@@ -595,6 +596,7 @@ fn flow_expr(expr: &Expr) -> Flow {
                 flow_expr(value)
             }
         }
+        ExprKind::ConstArray(inner) => flow_expr(inner),
         ExprKind::Index { base, index } => flow_expr(base).then(flow_expr(index)),
         ExprKind::Unary { operand, .. } | ExprKind::Cast { value: operand, .. } => {
             flow_expr(operand)
@@ -1446,6 +1448,7 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
             ExprKind::Array(values) => values.iter().any(|value| expr_has(value, name, shadowed)),
             ExprKind::Tuple(elements) => elements.iter().any(|element| expr_has(&element.value, name, shadowed)),
             ExprKind::RepeatArray { value, .. }
+            | ExprKind::ConstArray(value)
             | ExprKind::Unary { operand: value, .. }
             | ExprKind::Cast { value, .. } => expr_has(value, name, shadowed),
             ExprKind::Index { base, index } => {
@@ -2164,7 +2167,7 @@ impl Checker {
     fn range_bounds_type(&mut self, start: &Expr, end: &Expr) -> Ty {
         fn untyped_literal(expr: &Expr) -> bool {
             match &expr.kind {
-                ExprKind::Number(raw) => !raw.contains(['.', 'e', 'E']),
+                ExprKind::Number(raw) => raw.is_untyped_integer(),
                 ExprKind::Unary { operator, operand } => {
                     (operator == "-" || operator == "+") && untyped_literal(operand)
                 }
@@ -3125,9 +3128,16 @@ impl Checker {
                 } => {
                     self.allow_array_value(items);
                     let ty = match read_type(self.expr(items, None)) {
-                        Ty::Array(element, _) if numeric(&element) || *element == BOOL => *element,
                         Ty::Array(element, _)
-                            if place_root(items).is_some()
+                            if numeric(&element)
+                                || *element == BOOL
+                                || *element == Ty::Primitive("char") =>
+                        {
+                            *element
+                        }
+                        Ty::Array(element, _)
+                            if (place_root(items).is_some()
+                                || matches!(items.kind, ExprKind::ConstArray(_)))
                                 && !matches!(*element, Ty::Primitive(_) | Ty::Reference { .. }) =>
                         {
                             // Non-copyable elements are lent read-only for each
@@ -6274,7 +6284,7 @@ impl Checker {
         match &core.kind {
             ExprKind::Number(_) | ExprKind::TypedNumber { .. } => {
                 let (raw, fixed) = match &core.kind {
-                    ExprKind::Number(raw) => (raw.replace('_', ""), None),
+                    ExprKind::Number(raw) => (raw.replace('_', ""), raw.suffix.map(str::to_owned)),
                     ExprKind::TypedNumber { raw, ty } => (raw.clone(), ty.path.first().cloned()),
                     _ => unreachable!(),
                 };
@@ -7433,6 +7443,10 @@ impl Checker {
                     None => Ty::Error,
                 }
             }
+            ExprKind::ConstArray(inner) => {
+                self.allow_array_value(inner);
+                self.expr(inner, expected)
+            }
             ExprKind::Index { base, index } => {
                 if self.lowering {
                     match &base.kind {
@@ -7442,6 +7456,9 @@ impl Checker {
                         // A row, field or element of a projection chain; its own
                         // arm marks the root.
                         ExprKind::Index { .. } | ExprKind::Field { .. } => {}
+                        ExprKind::ConstArray(inner) => {
+                            self.allow_array_value(inner);
+                        }
                         _ => self.error(
                             17,
                             base.span,
@@ -7508,8 +7525,10 @@ impl Checker {
                 result
             }
             ExprKind::Number(raw) => {
-                let float_literal = raw.contains(['.', 'e', 'E']);
-                let chosen = if let Some(want) = expected {
+                let float_literal = raw.is_float();
+                let chosen = if let Some(suffix) = raw.suffix {
+                    Ty::Primitive(suffix)
+                } else if let Some(want) = expected {
                     if (float_literal && floating(want)) || (!float_literal && integer(want)) {
                         want.clone()
                     } else {
@@ -7744,8 +7763,10 @@ impl Checker {
                 // default it to f64 before the surrounding f32 can apply.
                 if operator == "-" {
                     if let ExprKind::Number(raw) = &operand.kind {
-                        if raw.contains(['.', 'e', 'E']) {
-                            let chosen = expected.filter(|ty| floating(ty)).cloned().unwrap_or(F64);
+                        if raw.is_float() {
+                            let chosen = raw.suffix.map(Ty::Primitive).unwrap_or_else(|| {
+                                expected.filter(|ty| floating(ty)).cloned().unwrap_or(F64)
+                            });
                             // Check the magnitude under the same context so it
                             // gets a type fact for lowering as well as the
                             // unary expression receiving that type.
@@ -7756,8 +7777,10 @@ impl Checker {
                 }
                 if operator == "-" {
                     if let ExprKind::Number(raw) = &operand.kind {
-                        if !raw.contains(['.', 'e', 'E']) {
-                            let chosen = expected.filter(|t| integer(t)).cloned().unwrap_or(I32);
+                        if !raw.is_float() {
+                            let chosen = raw.suffix.map(Ty::Primitive).unwrap_or_else(|| {
+                                expected.filter(|t| integer(t)).cloned().unwrap_or(I32)
+                            });
                             if let Ty::Primitive(kind) = chosen {
                                 if !kind.starts_with('u') {
                                     let value = raw.replace('_', "").parse::<u128>();
@@ -7939,13 +7962,15 @@ impl Checker {
                     other => other,
                 };
                 let target = self.type_path(target);
-                if numeric(&source) && numeric(&target) {
+                if (numeric(&source) && numeric(&target))
+                    || (source == Ty::Primitive("char") && target == U32)
+                {
                     target
                 } else {
                     self.error(
                         7,
                         expr.span,
-                        "numeric casts require an integer or floating-point source and target",
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`)",
                     );
                     Ty::Error
                 }
@@ -7992,10 +8017,10 @@ impl Checker {
                 } else {
                     expected.filter(|t| numeric(t))
                 };
-                let left_is_literal = matches!(left.kind, ExprKind::Number(_))
+                let left_is_literal = matches!(&left.kind, ExprKind::Number(raw) if raw.suffix.is_none())
                     || matches!(&left.kind, ExprKind::Unary { operator, operand }
-                        if (operator == "+" || operator == "-")
-                            && matches!(operand.kind, ExprKind::Number(_)));
+                            if (operator == "+" || operator == "-")
+                                && matches!(&operand.kind, ExprKind::Number(raw) if raw.suffix.is_none()));
                 let (left_ty, right_ty) = if !bool_op
                     && !shift_op
                     && (if bit_op { int_expected } else { expected_num }).is_none()
@@ -8592,7 +8617,10 @@ impl Checker {
                     if name == "get" {
                         return self.list_get(expr, base, arguments);
                     }
-                    if matches!(name.as_str(), "push" | "pop" | "clear") {
+                    if matches!(
+                        name.as_str(),
+                        "push" | "pop" | "clear" | "remove" | "insert"
+                    ) {
                         return self.list_mutation(expr, base, name, arguments);
                     }
                     if name == "push_str" {

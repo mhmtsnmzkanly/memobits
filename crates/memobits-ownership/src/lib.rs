@@ -228,9 +228,21 @@ fn transfer_instruction(
         }
         InstructionKind::ListPush { target, .. }
         | InstructionKind::ListPop { target }
-        | InstructionKind::ListClear { target } => {
-            if let InstructionKind::ListPush { value, .. } = &instruction.kind {
-                transfer_operand(value, state, diagnostics.as_deref_mut(), function);
+        | InstructionKind::ListClear { target }
+        | InstructionKind::ListRemove { target, .. }
+        | InstructionKind::ListInsert { target, .. } => {
+            match &instruction.kind {
+                InstructionKind::ListPush { value, .. } => {
+                    transfer_operand(value, state, diagnostics.as_deref_mut(), function);
+                }
+                InstructionKind::ListRemove { index, .. } => {
+                    transfer_operand(index, state, diagnostics.as_deref_mut(), function);
+                }
+                InstructionKind::ListInsert { index, value, .. } => {
+                    transfer_operand(index, state, diagnostics.as_deref_mut(), function);
+                    transfer_operand(value, state, diagnostics.as_deref_mut(), function);
+                }
+                _ => {}
             }
             let receiver = Operand {
                 source: Source::Local(*target),

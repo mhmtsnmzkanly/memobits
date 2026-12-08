@@ -691,3 +691,51 @@ test fn consuming_patterns_can_unbox_nested_values() {
     assert(consume_text_tree(text_tree(9)) == 14);
     assert(consume_text_tree(text_tree(0)) == 0);
 }
+
+test fn list_insert_places_elements_at_start_middle_and_end() {
+    // `insert(i, x)` shifts `[i .. len)` right and accepts `i == len` to append.
+    // Out-of-range indices (`i > len`) trap before growing the List.
+    var items: List<u32> = [];
+    items.insert(0, 20);
+    items.insert(0, 10);
+    items.insert(2, 40);
+    items.insert(2, 30);
+    assert(items.len() == 4);
+    assert(items[0] == 10);
+    assert(items[1] == 20);
+    assert(items[2] == 30);
+    assert(items[3] == 40);
+}
+
+test fn list_remove_returns_the_element_and_shifts_the_tail() {
+    // `remove(i)` returns `T` directly (trapping on `i >= len`) and shifts `[i + 1 .. len)` left.
+    var items: List<u32> = [10, 20, 30, 40];
+    let mid := items.remove(1);
+    let first := items.remove(0);
+    let last := items.remove(1);
+    assert(mid == 20);
+    assert(first == 10);
+    assert(last == 40);
+    assert(items.len() == 1);
+    assert(items[0] == 30);
+}
+
+test fn list_insert_and_remove_transfer_owned_elements() {
+    // Non-copyable elements move in on `insert` and move out on `remove`;
+    // an ignored removed owner is released at scope exit.
+    var words: List<string> = [];
+    let mid := "mid".concat("!");
+    let head_in := "head".concat("!");
+    let tail_in := "tail".concat("!");
+    words.insert(0, mid);
+    words.insert(0, head_in);
+    words.insert(2, tail_in);
+    let head := words.remove(0);
+    words.remove(0);
+    let tail := words.remove(0);
+    assert(head.len() == 5);
+    assert(head.starts_with("head!"));
+    assert(tail.len() == 5);
+    assert(tail.starts_with("tail!"));
+    assert(words.len() == 0);
+}

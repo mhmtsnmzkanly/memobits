@@ -852,3 +852,268 @@ fn list_iteration_runs_from_source_and_wasm() {
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, source.stdout);
 }
+
+#[test]
+fn list_insert_and_remove_work_for_scalars_and_owners_on_both_engines() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='list-insert-remove'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"use alloc::Box;
+use alloc::List;
+
+type Item {
+    id: u32,
+    label: string,
+}
+
+fn prepend_word(items: share List<u32>, value: u32) {
+    items.insert(0, value);
+}
+
+fn take_first_text(items: share List<string>) -> string {
+    items.remove(0)
+}
+
+fn main() -> i32 {
+    // Empty list insert without any push() in the program pulls in the allocator.
+    var nums: List<u32> = [];
+    nums.insert(0, 20);
+    nums.insert(0, 10);
+    nums.insert(2, 40);
+    nums.insert(2, 30);
+    prepend_word(nums.share(), 5);
+    // [5, 10, 20, 30, 40]
+    let mid := nums.remove(2);
+    let first := nums.remove(0);
+    let last := nums.remove(2);
+    // Remaining: [10, 30]
+    let scalars_ok := mid == 20
+        && first == 5
+        && last == 40
+        && nums.len() == 2
+        && nums[0] == 10
+        && nums[1] == 30;
+
+    // Non-copyable heap strings: insert, remove (bound, returned, ignored).
+    var words: List<string> = [];
+    let s_mid := "mid".concat("!");
+    let s_head := "head".concat("!");
+    let s_tail := "tail".concat("!");
+    words.insert(0, s_mid);
+    words.insert(0, s_head);
+    words.insert(2, s_tail);
+    let head := take_first_text(words.share());
+    // Ignored removed string must be released cleanly at scope exit.
+    words.remove(0);
+    let tail := words.remove(0);
+    let strings_ok := head.len() == 5
+        && head.starts_with("head!")
+        && tail.len() == 5
+        && tail.starts_with("tail!")
+        && words.len() == 0;
+
+    // Nested List<List<u8>>.
+    var nested: List<List<u8>> = [];
+    nested.insert(0, [3, 4]);
+    nested.insert(0, [1, 2]);
+    let removed_inner := nested.remove(0);
+    let nested_ok := removed_inner.len() == 2
+        && removed_inner[0] == 1
+        && removed_inner[1] == 2
+        && nested.len() == 1
+        && nested[0][0] == 3;
+
+    // List<Box<i32>>.
+    var boxed_items: List<Box<i32>> = [];
+    boxed_items.insert(0, Box(99));
+    boxed_items.insert(0, Box(42));
+    let removed_box := boxed_items.remove(0);
+    let boxes_ok := unbox(removed_box) == 42
+        && boxed_items.len() == 1
+        && unbox(boxed_items.remove(0)) == 99
+        && boxed_items.len() == 0;
+
+    // Struct with heap-owning string field.
+    var records: List<Item> = [];
+    let label_two := "two".concat("!");
+    let label_one := "one".concat("!");
+    records.insert(0, Item { id: 2, label: label_two });
+    records.insert(0, Item { id: 1, label: label_one });
+    let first_rec := records.remove(0);
+    let structs_ok := first_rec.id == 1
+        && first_rec.label.len() == 4
+        && first_rec.label.starts_with("one!")
+        && records.len() == 1
+        && records[0].id == 2;
+
+    // Box<List<i32>> receiver forwarding.
+    var boxed_list: Box<List<i32>> = Box([2, 3]);
+    boxed_list.insert(0, 1);
+    let popped_first := boxed_list.remove(1);
+    let box_receiver_ok := popped_first == 2
+        && boxed_list.len() == 2
+        && boxed_list[0] == 1
+        && boxed_list[1] == 3;
+
+    if scalars_ok && strings_ok && nested_ok && boxes_ok && structs_ok && box_receiver_ok {
+        42
+    } else {
+        0
+    }
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = f.run(&["build", "--output", "insert-remove.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+
+    let bytes = fs::read(f.0.join("insert-remove.wasm")).unwrap();
+    wasmparser::Validator::new()
+        .validate_all(&bytes)
+        .expect("valid Wasm module");
+
+    let wasm = f.run(&["run", "insert-remove.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+
+    #[cfg(feature = "wasmtime")]
+    {
+        let exec = f.run(&["exec", "insert-remove.wasm"]);
+        assert!(exec.status.success(), "{exec:?}");
+        assert_eq!(exec.stdout, source.stdout);
+    }
+}
+
+#[test]
+fn list_insert_and_remove_bounds_traps_on_both_engines() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='list-bounds'\nentry='main::main'\n",
+    );
+    for (name, body) in [
+        ("remove-empty", "var items: List<u32> = []; items.remove(0)"),
+        (
+            "remove-at-len",
+            "var items: List<u32> = [1, 2]; items.remove(2)",
+        ),
+        (
+            "insert-empty-oob",
+            "var items: List<u32> = []; items.insert(1, 9); 0",
+        ),
+        (
+            "insert-past-len",
+            "var items: List<u32> = [1, 2]; items.insert(3, 9); 0",
+        ),
+    ] {
+        f.write(
+            "src/main.mb",
+            &format!("use alloc::List;\nfn main() -> u32 {{ {body} }}\n"),
+        );
+        let source = f.run(&["run"]);
+        assert!(!source.status.success(), "{name}: expected trap");
+        let stderr = String::from_utf8_lossy(&source.stderr);
+        assert!(stderr.contains("RE007"), "{name}: {stderr}");
+
+        let wasm_name = format!("{name}.wasm");
+        let build = f.run(&["build", "--output", &wasm_name]);
+        assert!(build.status.success(), "{name}: {build:?}");
+        let wasm = f.run(&["run", &wasm_name]);
+        assert!(!wasm.status.success(), "{name}: expected Wasmi trap");
+        assert!(
+            String::from_utf8_lossy(&wasm.stderr).contains("array index out of bounds"),
+            "{name}: {wasm:?}"
+        );
+
+        #[cfg(feature = "wasmtime")]
+        {
+            let exec = f.run(&["exec", &wasm_name]);
+            assert!(!exec.status.success(), "{name}: expected Wasmtime trap");
+            assert!(
+                String::from_utf8_lossy(&exec.stderr).contains("array index out of bounds"),
+                "{name}: {exec:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn list_insert_and_remove_reject_invalid_receivers_arguments_and_loans() {
+    let f = Fixture::new("memobits-cli");
+    for (source, code) in [
+        (
+            "use alloc::List; fn main() { let items: List<u8> = [1]; items.remove(0); }",
+            "TE017",
+        ),
+        (
+            "use alloc::List; fn main() { let items: List<u8> = [1]; items.insert(0, 2); }",
+            "TE017",
+        ),
+        (
+            "use alloc::List; fn f(items: borrow List<u8>) { items.remove(0); } fn main() {}",
+            "TE017",
+        ),
+        (
+            "use alloc::List; fn f(items: borrow List<u8>) { items.insert(0, 1); } fn main() {}",
+            "TE017",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.remove(); }",
+            "TE010",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.remove(0, 1); }",
+            "TE010",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.insert(0); }",
+            "TE010",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.insert(0, 1, 2); }",
+            "TE010",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.remove(true); }",
+            "TE002",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.insert(true, 1); }",
+            "TE002",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; items.insert(0, true); }",
+            "TE002",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; let r := items.borrow(); items.remove(0); r.len(); }",
+            "BE005",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<string> = [\"a\"]; let r := items[0].borrow(); items.insert(0, \"b\"); r.len(); }",
+            "BE005",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; let m := items; items.remove(0); }",
+            "BE001",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u8> = [1]; let m := items; items.insert(0, 2); }",
+            "BE001",
+        ),
+        (
+            "use alloc::List; fn main() { var items: List<u32> = []; items.insert(0, { let m := items; 1 }); }",
+            "BE001",
+        ),
+    ] {
+        f.write("list.mb", source);
+        err(f.run(&["ownership", "list.mb"]), code);
+    }
+}

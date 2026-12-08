@@ -499,3 +499,72 @@ fn array_index_checks_integer_type_and_constant_bounds() {
         .iter()
         .any(|d| d.code.to_string() == "TE017"));
 }
+
+#[test]
+fn suffixed_numeric_literals_typecheck_in_bindings_ranges_and_patterns() {
+    for source in [
+        "fn f() -> u64 { let x := 1u64; x + 2 }",
+        "fn f() -> u64 { 2 + 1u64 }",
+        "fn f() -> i8 { let x := -128i8; x }",
+        "fn f() -> f32 { let x := 1f32; x + -0.5f32 }",
+        "fn f() -> u32 { var s := 0u32; loop i in 0u32..6 { s += i; } s }",
+        "fn f() -> u32 { var s := 0u32; loop i in 0..6u32 { s += i; } s }",
+        "fn f() -> u32 { var s := 0u32; loop i in 0..=5u32 { s += i; } s }",
+        "fn f(x: u32) -> i32 { match x { 0u32 => 1, 1u32..=5u32 => 2, _ => 3 } }",
+        "fn f(x: f32) -> i32 { match x { 1f32 => 1, -2.5f32 => 2, _ => 3 } }",
+    ] {
+        assert!(check(source).is_empty(), "{source}: {:?}", check(source));
+    }
+}
+
+#[test]
+fn suffixed_numeric_literals_reject_mismatches_overflow_and_unsigned_negation() {
+    for (source, code) in [
+        ("fn f() { let x: i32 = 1u64; }", "TE002"),
+        ("fn f() { let x := 256u8; }", "TE008"),
+        ("fn f() { let x := 128i8; }", "TE008"),
+        ("fn f() { let x := -129i8; }", "TE008"),
+        ("fn f() { let x := -1u32; }", "TE007"),
+        ("fn f() { loop i in 0u32..6i32 { } }", "TE002"),
+        ("fn f() { loop i in 0f32..6 { } }", "TE017"),
+        (
+            "fn f(x: u32) -> i32 { match x { 1u64 => 1, _ => 0 } }",
+            "TE030",
+        ),
+        (
+            "fn f(x: u32) -> i32 { match x { 0u64..=5u64 => 1, _ => 0 } }",
+            "TE030",
+        ),
+    ] {
+        assert!(
+            codes(source).contains(&code.into()),
+            "{source}: expected {code}, got {:?}",
+            check(source)
+        );
+    }
+}
+
+#[test]
+fn char_as_u32_is_accepted_and_other_char_casts_are_rejected() {
+    for source in [
+        "fn f() -> u32 { 'A' as u32 }",
+        "fn f(c: char) -> u32 { c as u32 }",
+        "fn f(c: borrow char) -> u32 { c as u32 }",
+    ] {
+        assert!(check(source).is_empty(), "{source}: {:?}", check(source));
+    }
+    for source in [
+        "fn f() -> u8 { 'A' as u8 }",
+        "fn f() -> i32 { 'A' as i32 }",
+        "fn f() -> u64 { 'A' as u64 }",
+        "fn f() -> char { 65u32 as char }",
+        "fn f() -> char { 'A' as char }",
+        "fn f() -> u32 { true as u32 }",
+    ] {
+        assert!(
+            codes(source).contains(&"TE007".into()),
+            "{source}: expected TE007, got {:?}",
+            check(source)
+        );
+    }
+}

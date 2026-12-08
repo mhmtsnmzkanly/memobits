@@ -704,7 +704,9 @@ fn mark_instruction_uses(live: &mut [bool], function: &Function, kind: &Instruct
     // List mutations address the receiver directly by local slot.
     if let InstructionKind::ListPush { target, .. }
     | InstructionKind::ListPop { target }
-    | InstructionKind::ListClear { target } = kind
+    | InstructionKind::ListClear { target }
+    | InstructionKind::ListRemove { target, .. }
+    | InstructionKind::ListInsert { target, .. } = kind
     {
         mark_source(live, function, Source::Local(*target));
     }
@@ -720,6 +722,8 @@ fn instruction_operands(kind: &InstructionKind) -> Vec<&Operand> {
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListClear { .. } => Vec::new(),
         InstructionKind::ListPush { value, .. } => vec![value],
+        InstructionKind::ListRemove { index, .. } => vec![index],
+        InstructionKind::ListInsert { index, value, .. } => vec![index, value],
         InstructionKind::Capture(operand)
         | InstructionKind::DropLocal { value: operand }
         | InstructionKind::Assert { condition: operand }
@@ -2039,7 +2043,9 @@ fn check_instruction(
         }
         InstructionKind::ListPush { target, .. }
         | InstructionKind::ListPop { target }
-        | InstructionKind::ListClear { target } => {
+        | InstructionKind::ListClear { target }
+        | InstructionKind::ListRemove { target, .. }
+        | InstructionKind::ListInsert { target, .. } => {
             let receiver = Operand {
                 source: Source::Local(*target),
                 mode: UseMode::Share,
@@ -2055,6 +2061,8 @@ fn check_instruction(
                     match instruction.kind {
                         InstructionKind::ListPop { .. } => "pop from",
                         InstructionKind::ListClear { .. } => "clear",
+                        InstructionKind::ListRemove { .. } => "remove from",
+                        InstructionKind::ListInsert { .. } => "insert into",
                         _ => "push to",
                     },
                     (function, program),

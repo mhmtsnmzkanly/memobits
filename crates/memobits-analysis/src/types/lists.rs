@@ -127,17 +127,24 @@ impl Checker {
             let root = super::root_note(base);
             self.error(17, base.span, format!("{method}() requires a mutable List local, mutable share handle, or share parameter{root}"));
         }
-        let pop = method == "pop";
-        if arguments.len() != usize::from(method == "push") {
+        let expected_arity = match method {
+            "pop" | "clear" => 0,
+            "push" | "remove" => 1,
+            "insert" => 2,
+            _ => unreachable!("checked list mutation method"),
+        };
+        if arguments.len() != expected_arity {
             let message = match method {
                 "pop" => "pop() takes no arguments",
                 "clear" => "clear() takes no arguments",
+                "remove" => "remove() expects one index",
+                "insert" => "insert() expects an index and an element",
                 _ => "push() expects one element",
             };
             self.error(10, expr.span, message);
             return Ty::Error;
         }
-        if pop {
+        if method == "pop" {
             return self.table.instantiate_enum(
                 super::registry::by_id(super::registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(*element)],
@@ -146,6 +153,31 @@ impl Checker {
         }
         if method == "clear" {
             return UNIT;
+        }
+        if method == "remove" {
+            let index_type = Ty::Primitive("u32");
+            let index = read_type(self.expr(&arguments[0], Some(&index_type)));
+            self.ensure(&index, &index_type, arguments[0].span);
+            return if index == Ty::Never {
+                Ty::Never
+            } else {
+                *element
+            };
+        }
+        if method == "insert" {
+            let index_type = Ty::Primitive("u32");
+            let index = read_type(self.expr(&arguments[0], Some(&index_type)));
+            self.ensure(&index, &index_type, arguments[0].span);
+            let element = *element;
+            self.allow_array_value(&arguments[1]);
+            let value = read_type(self.expr(&arguments[1], Some(&element)));
+            self.reject_extraction(&arguments[1], &value);
+            self.ensure(&value, &element, arguments[1].span);
+            return if index == Ty::Never || value == Ty::Never {
+                Ty::Never
+            } else {
+                UNIT
+            };
         }
         let element = *element;
         self.allow_array_value(&arguments[0]);

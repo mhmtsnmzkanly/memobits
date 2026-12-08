@@ -1,5 +1,8 @@
 // Character literals contain exactly one Unicode scalar. `char` remains a
-// distinct type from `u32`, though both use a 32-bit Wasm value.
+// distinct type from `u32`, though both use a 32-bit Wasm value. `char as u32`
+// extracts the scalar's Unicode code point explicitly.
+const ZERO_CODE: u32 = '0' as u32;
+
 fn character_roundtrip(value: char) -> bool { value == '😀' }
 
 test fn character_literals() {
@@ -11,6 +14,16 @@ test fn character_literals() {
     assert('\n' == '\n');
     assert('\\' == '\\');
     assert('\'' == '\'');
+}
+
+test fn char_to_u32_cast() {
+    let letter: char = 'A';
+    let accented: char = 'é';
+    let emoji: char = '😀';
+    assert(letter as u32 == 65u32);
+    assert(accented as u32 == 0xE9u32);
+    assert(emoji as u32 == 0x1F600u32);
+    assert(ZERO_CODE == 48u32);
 }
 
 // String literals are owned UTF-8. The empty literal is also a String.

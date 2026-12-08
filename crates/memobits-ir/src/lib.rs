@@ -495,6 +495,15 @@ pub enum InstructionKind {
         target: LocalId,
         value: Operand,
     },
+    ListRemove {
+        target: LocalId,
+        index: Operand,
+    },
+    ListInsert {
+        target: LocalId,
+        index: Operand,
+        value: Operand,
+    },
     ListGet {
         source: Operand,
         index: Operand,
@@ -1665,6 +1674,21 @@ fn mutable_list_element(function: &Function, target: LocalId) -> Option<Type> {
     }
 }
 
+fn mutable_list_only_element(function: &Function, target: LocalId) -> Option<Type> {
+    let local = function.locals.get(target.0 as usize)?;
+    match &local.ty {
+        Type::List(element) if local.mutable => Some(element.as_ref().clone()),
+        Type::Reference {
+            access: Access::Share,
+            inner,
+        } if local.mutable || function.parameter_locals.contains(&target) => match inner.as_ref() {
+            Type::List(element) => Some(element.as_ref().clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `output` is the `T?` enum whose `Some` payload is exactly `element`.
 fn option_matches(program: &Program, element: Option<&Type>, output: Option<&Type>) -> bool {
     match (element, output) {
@@ -1886,6 +1910,53 @@ fn validate_instruction(
                     id,
                     Some(block),
                     "List push requires a mutable owner or share and a matching element",
+                );
+            }
+        }
+        InstructionKind::ListRemove { target, index } => {
+            let index_ty = operand_type(program, function, index, errors, id, block);
+            let receiver = mutable_list_only_element(function, *target);
+            if receiver.is_none()
+                || index_ty != Some(Type::Primitive(Primitive::U32))
+                || index.mode != UseMode::Read
+                || receiver.as_ref() != out
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "List remove requires a mutable List owner or share, a u32 index, and matching element output",
+                );
+            }
+        }
+        InstructionKind::ListInsert {
+            target,
+            index,
+            value,
+        } => {
+            let index_ty = operand_type(program, function, index, errors, id, block);
+            let actual = operand_type(program, function, value, errors, id, block);
+            let receiver = mutable_list_only_element(function, *target);
+            let owned_element = receiver
+                .as_ref()
+                .is_some_and(|element| !element.is_scalar());
+            let expected_mode = if owned_element {
+                UseMode::Consume
+            } else {
+                UseMode::Read
+            };
+            if receiver.is_none()
+                || index_ty != Some(Type::Primitive(Primitive::U32))
+                || index.mode != UseMode::Read
+                || receiver != actual
+                || instruction.output.is_some()
+                || value.mode != expected_mode
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "List insert requires a mutable List owner or share, a u32 index, and a matching element",
                 );
             }
         }
@@ -3678,9 +3749,10 @@ fn validate_instruction(
                         | Primitive::F64
                 )
             };
+            let valid_cast = (numeric(*source) && numeric(*target))
+                || (*source == Primitive::Char && *target == Primitive::U32);
             if instruction.output.is_none()
-                || !numeric(*source)
-                || !numeric(*target)
+                || !valid_cast
                 || input != Some(Type::Primitive(*source))
                 || out != Some(&expected)
                 || value.mode != UseMode::Read
@@ -4192,7 +4264,8 @@ fn validate_operand_escapes(
                         block.instructions[position + 1..]
                             .iter()
                             .any(|candidate| match &candidate.kind {
-                                InstructionKind::ListPush { value, .. } => consumes(value),
+                                InstructionKind::ListPush { value, .. }
+                                | InstructionKind::ListInsert { value, .. } => consumes(value),
                                 InstructionKind::EnumNew { payload, .. } => {
                                     payload.iter().any(consumes)
                                 }
@@ -4558,7 +4631,7 @@ fn validate_operand_escapes(
                         };
                         scoped_string::owns_string_storage(program, source_ty)
                             && block.instructions[position + 1..].iter().any(|candidate| {
-                                matches!(&candidate.kind, InstructionKind::ListPush { target, value: pushed }
+                                matches!(&candidate.kind, InstructionKind::ListPush { target, value: pushed } | InstructionKind::ListInsert { target, value: pushed, .. }
                                     if pushed.source == Source::Value(output)
                                         && pushed.mode == UseMode::Consume
                                         && function.locals.get(target.0 as usize).is_some_and(|list| {
@@ -4944,7 +5017,14 @@ fn validate_operand_escapes(
                     }
                 }
                 InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
-                InstructionKind::ListPush { target, value } => {
+                InstructionKind::ListRemove { index, .. } => {
+                    report(block_id, index, false, false);
+                }
+                InstructionKind::ListPush { target, value }
+                | InstructionKind::ListInsert { target, value, .. } => {
+                    if let InstructionKind::ListInsert { index, .. } = &instruction.kind {
+                        report(block_id, index, false, false);
+                    }
                     // An owner element moves into the list: a consumed local of
                     // the element type (or a captured one, checked above).
                     let moved_owner = value.mode == UseMode::Consume

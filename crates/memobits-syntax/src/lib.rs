@@ -258,6 +258,10 @@ pub enum ExprKind {
         raw: String,
         ty: Type,
     },
+    /// A fixed-array value produced when a module `const` array is inlined.
+    /// Wraps an `Array` or `RepeatArray` expression; only the resolver creates
+    /// it, so user-written array literals keep their existing place gates.
+    ConstArray(Box<Expr>),
     StringLiteral(String),
     CharLiteral(char),
     Bool(bool),
@@ -1192,9 +1196,10 @@ impl Parser {
     }
     fn member_name(&mut self) -> PResult<String> {
         if let TokenKind::Number(raw) = &self.current().kind {
-            if raw
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'_')
+            if raw.suffix.is_none()
+                && raw
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'_')
             {
                 let member = raw.replace('_', "");
                 self.bump();
@@ -1664,7 +1669,9 @@ impl Parser {
     }
     fn integer_literal(&mut self) -> PResult<IntegerLiteral> {
         match self.current().kind.clone() {
-            TokenKind::Number(raw) if raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') => {
+            TokenKind::Number(raw)
+                if raw.suffix.is_none() && raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+            {
                 let span = self.bump().span;
                 Ok(IntegerLiteral {
                     span,

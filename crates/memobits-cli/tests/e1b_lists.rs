@@ -467,3 +467,40 @@ fn string_lists_need_the_alloc_layer() {
     assert!(stderr.contains("ME012"), "{stderr}");
     assert!(stderr.contains("[build] alloc"), "{stderr}");
 }
+
+#[test]
+fn list_insert_and_remove_ignored_owners_do_not_leak_under_a_memory_cap() {
+    let f = Fixture::new("memobits-e1b-lists");
+    project(
+        &f,
+        "e1b-insert-remove-cap",
+        r#"use alloc::List;
+
+fn main() -> i32 {
+    var items: List<string> = [];
+    var i: u32 = 0;
+    loop {
+        if i == 4096 { break; }
+        let chunk := "0123456789abcdef0123456789abcdef".concat("0123456789abcdef");
+        items.insert(0, chunk);
+        let second := "fedcba9876543210fedcba9876543210".concat("fedcba9876543210");
+        items.insert(1, second);
+        // Ignore one removed heap string and bind+drop the other.
+        items.remove(0);
+        let taken := items.remove(0);
+        assert(taken.len() == 48);
+        i += 1;
+    }
+    items.len() as i32
+}
+"#,
+    );
+    let wasm_path = build_wasm(&f, "insert-remove-cap.wasm");
+    let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
+    fs::write(&wasm_path, capped).unwrap();
+    assert_capped_memory(&wasm_path, initial, maximum);
+
+    let run = f.run(&["run", "insert-remove-cap.wasm"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(0)\n");
+}

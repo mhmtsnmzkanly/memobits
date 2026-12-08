@@ -340,7 +340,7 @@ fn malformed_numeric_literals_are_lexer_errors() {
         ("0xG", "invalid digit 'G' in hexadecimal literal"),
         ("0b12", "invalid digit '2' in binary literal"),
         ("0o8", "invalid digit '8' in octal literal"),
-        ("0xFF_u8", "invalid digit 'u' in hexadecimal literal"),
+        ("0xFF_u128", "invalid numeric literal suffix `u128`"),
         ("0x1_", "must be followed by a digit"),
         ("1_", "must be followed by a digit"),
         ("1_000_", "must be followed by a digit"),
@@ -410,5 +410,93 @@ fn a_misplaced_self_reports_only_se002() {
         "fn id(x: Missing) -> i32 { 0 }\nfn main() -> i32 { 0 }\n",
         "NE003",
         "unknown type 'Missing'",
+    );
+}
+
+// ---- LANG-13: numeric literal suffixes and `char as u32` ----
+
+#[test]
+fn suffixed_literals_and_char_as_u32_execute_in_source_and_wasm() {
+    let source = r#"
+const BASE: u64 = 1_000_u64 + 24;
+const CHAR_A: u32 = 'A' as u32;
+const BYTE_MASK: u8 = 0xFF_u8;
+
+fn classify(n: u32) -> u32 {
+    match n {
+        0u32 => 10u32,
+        1u32..=5u32 => 20u32,
+        _ => 30u32,
+    }
+}
+
+fn main() -> i64 {
+    var total := 0u64;
+    loop i in 0u32..6 {
+        total += i as u64;
+    }
+    loop j in 0..4u32 {
+        total += j as u64;
+    }
+    let min_i8 := -128i8;
+    let half := 1f32 / 2.0f32;
+    let emoji := '😀' as u32;
+    let sum: u64 = BASE
+        + total
+        + CHAR_A as u64
+        + BYTE_MASK as u64
+        + classify(3u32) as u64
+        + (min_i8 as i32 + 128) as u64
+        + (half * 4.0f32) as u64
+        + emoji as u64;
+    sum as i64
+}
+"#;
+    // BASE = 1024, total = (0+1+2+3+4+5) + (0+1+2+3) = 21, CHAR_A = 65,
+    // BYTE_MASK = 255, classify(3) = 20, min_i8+128 = 0, half*4 = 2, emoji = 0x1F600 (128512)
+    let expected: i64 = 1024 + 21 + 65 + 255 + 20 + 0 + 2 + 0x1F600;
+    assert_eq!(
+        make_fixture().result(source),
+        format!("Result: i64({expected})")
+    );
+}
+
+#[test]
+fn suffixed_literals_and_char_casts_reject_invalid_forms() {
+    let f = make_fixture();
+    f.rejects(
+        "fn main() -> i32 { let x: i32 = 1u64; x }\n",
+        "TE002",
+        "expected i32, found u64",
+    );
+    f.rejects(
+        "fn main() -> i32 { let x := 256u8; x as i32 }\n",
+        "TE008",
+        "integer literal does not fit u8",
+    );
+    f.rejects(
+        "fn main() -> i32 { let x := -1u32; x as i32 }\n",
+        "TE007",
+        "negation requires a signed numeric type",
+    );
+    f.rejects(
+        "const BAD: u32 = -1u32;\nfn main() -> u32 { BAD }\n",
+        "TE007",
+        "negation requires a signed numeric type",
+    );
+    f.rejects(
+        "const BAD: u8 = 'A' as u8;\nfn main() -> u8 { BAD }\n",
+        "TE007",
+        "numeric casts require",
+    );
+    f.rejects(
+        "fn main() -> u8 { 'A' as u8 }\n",
+        "TE007",
+        "numeric casts require",
+    );
+    f.rejects(
+        "fn main() -> char { 65u32 as char }\n",
+        "TE007",
+        "numeric casts require",
     );
 }

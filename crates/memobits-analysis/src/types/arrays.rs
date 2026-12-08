@@ -60,6 +60,10 @@ impl Checker {
     /// Propagate an owned aggregate position through its expression tails.
     pub(super) fn allow_array_value(&mut self, value: &Expr) {
         match &value.kind {
+            ExprKind::ConstArray(inner) => {
+                self.allowed_arrays.insert(value as *const Expr as usize);
+                self.allow_array_value(inner);
+            }
             ExprKind::Array(_)
             | ExprKind::RepeatArray { .. }
             | ExprKind::Struct { .. }

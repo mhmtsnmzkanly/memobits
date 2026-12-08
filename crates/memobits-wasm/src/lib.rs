@@ -1164,6 +1164,11 @@ fn value_use_counts(function: &Function) -> Vec<u32> {
         for instruction in &block.instructions {
             match &instruction.kind {
                 InstructionKind::ListPush { value, .. } => count(value),
+                InstructionKind::ListRemove { index, .. } => count(index),
+                InstructionKind::ListInsert { index, value, .. } => {
+                    count(index);
+                    count(value);
+                }
                 InstructionKind::AppendString { owner, suffix } => {
                     count(owner);
                     count(suffix);
@@ -3487,7 +3492,12 @@ fn encode_frames_traced(
             .blocks
             .iter()
             .flat_map(|block| &block.instructions)
-            .any(|inst| matches!(inst.kind, InstructionKind::ListPush { .. }))
+            .any(|inst| {
+                matches!(
+                    inst.kind,
+                    InstructionKind::ListPush { .. } | InstructionKind::ListInsert { .. }
+                )
+            })
     });
     let has_string_append = reachable.iter().any(|id| {
         program.functions[*id as usize]
@@ -6318,6 +6328,199 @@ fn compile_instruction(
             list_descriptor::store_length(body);
             body.instructions().i32_const(0).else_().i32_const(1).end();
             emit_store(body, Primitive::U8);
+        }
+        InstructionKind::ListRemove { target, index } => {
+            let list = match &function.locals[target.0 as usize].ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                owner => owner,
+            };
+            let Type::List(element) = list else {
+                return Err("List remove target is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: memobits_ir::UseMode::Read,
+                span: instruction.span,
+            };
+            // Save index in power_count and length in cleanup_base.
+            emit_operand(body, function, param_count, index, layout, frame)?;
+            body.instruction(&WasmInstruction::LocalTee(power_count));
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_length(body);
+            body.instructions().local_tee(cleanup_base).i32_ge_u();
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::IndexOutOfBounds,
+            );
+            // Copy the removed element out before shifting the tail left.
+            match element.as_ref() {
+                Type::Primitive(kind) => {
+                    emit_operand(body, function, param_count, &receiver, layout, frame)?;
+                    list_descriptor::load_address(body);
+                    body.instructions()
+                        .local_get(power_count)
+                        .i32_const(width as i32)
+                        .i32_mul()
+                        .i32_add();
+                    emit_load(body, *kind);
+                    body.instructions()
+                        .local_set(output.ok_or("List remove lacks an output")?);
+                }
+                _ => {
+                    let frame = frame.ok_or("List remove requires a frame")?;
+                    let value = instruction.output.ok_or("List remove lacks an output")?;
+                    let cell = array_cell_of(layout, Slot::Value(value.0))?;
+                    emit_address(body, frame, cell.offset);
+                    emit_operand(body, function, param_count, &receiver, layout, Some(frame))?;
+                    list_descriptor::load_address(body);
+                    body.instructions()
+                        .local_get(power_count)
+                        .i32_const(width as i32)
+                        .i32_mul()
+                        .i32_add()
+                        .i32_const(width as i32)
+                        .memory_copy(0, 0);
+                }
+            }
+            // Shift [index + 1 .. len) left by one element when removing before the end.
+            body.instructions()
+                .local_get(cleanup_base)
+                .i32_const(1)
+                .i32_sub()
+                .local_tee(cleanup_base)
+                .local_get(power_count)
+                .i32_sub()
+                .if_(BlockType::Empty);
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions()
+                .local_get(power_count)
+                .i32_const(width as i32)
+                .i32_mul()
+                .i32_add();
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions()
+                .local_get(power_count)
+                .i32_const(1)
+                .i32_add()
+                .i32_const(width as i32)
+                .i32_mul()
+                .i32_add()
+                .local_get(cleanup_base)
+                .local_get(power_count)
+                .i32_sub()
+                .i32_const(width as i32)
+                .i32_mul()
+                .memory_copy(0, 0)
+                .end();
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instructions().local_get(cleanup_base);
+            list_descriptor::store_length(body);
+        }
+        InstructionKind::ListInsert {
+            target,
+            index,
+            value,
+        } => {
+            let list = match &function.locals[target.0 as usize].ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                owner => owner,
+            };
+            let Type::List(element) = list else {
+                return Err("List insert target is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: memobits_ir::UseMode::Read,
+                span: instruction.span,
+            };
+            // Check index <= old_len BEFORE growing the allocation.
+            emit_operand(body, function, param_count, index, layout, frame)?;
+            body.instruction(&WasmInstruction::LocalTee(power_count));
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_length(body);
+            body.instructions().local_tee(cleanup_base).i32_gt_u();
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::IndexOutOfBounds,
+            );
+            // Grow by one element slot (updates length to old_len + 1).
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instructions()
+                .i32_const(width as i32)
+                .call(heap_copy_index.ok_or("missing List allocation helper")? + 3)
+                .i32_eqz();
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::HeapAllocation,
+            );
+            // Shift [index .. old_len) right by one element using overlap-safe memory.copy.
+            body.instructions()
+                .local_get(cleanup_base)
+                .local_get(power_count)
+                .i32_sub()
+                .if_(BlockType::Empty);
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions()
+                .local_get(power_count)
+                .i32_const(1)
+                .i32_add()
+                .i32_const(width as i32)
+                .i32_mul()
+                .i32_add();
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions()
+                .local_get(power_count)
+                .i32_const(width as i32)
+                .i32_mul()
+                .i32_add()
+                .local_get(cleanup_base)
+                .local_get(power_count)
+                .i32_sub()
+                .i32_const(width as i32)
+                .i32_mul()
+                .memory_copy(0, 0)
+                .end();
+            // Store the inserted element at data + index * width.
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            list_descriptor::load_address(body);
+            body.instructions()
+                .local_get(power_count)
+                .i32_const(width as i32)
+                .i32_mul()
+                .i32_add();
+            emit_operand(body, function, param_count, value, layout, frame)?;
+            match element.as_ref() {
+                Type::Primitive(kind) => emit_store(body, *kind),
+                _ => {
+                    body.instruction(&WasmInstruction::I32Const(width as i32));
+                    body.instruction(&WasmInstruction::MemoryCopy {
+                        src_mem: 0,
+                        dst_mem: 0,
+                    });
+                    if type_has_string_storage(type_definitions, element) {
+                        clear_moved_heap_source(
+                            body,
+                            function,
+                            param_count,
+                            value,
+                            layout,
+                            frame,
+                            type_definitions,
+                            cleanup_base,
+                            heap_locals,
+                        )?;
+                    }
+                }
+            }
         }
         InstructionKind::ListGet { source, index }
         | InstructionKind::ListRead { source, index } => {

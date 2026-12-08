@@ -11,12 +11,20 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span}
 use memobits_syntax::numeric::{self, IntKind};
 use memobits_syntax::{
     Block, Expr, ExprKind, InterfaceMethod, InterpolationAlignment, InterpolationFormat,
-    InterpolationPart, InterpolationRadix, ItemKind, Module, Pattern, PatternKind, StatementKind,
-    TupleBinding, Type, TypeArgument, TypeDefinition,
+    InterpolationPart, InterpolationRadix, ItemKind, Module, NumberLiteral, Pattern, PatternKind,
+    StatementKind, TupleBinding, Type, TypeArgument, TypeDefinition,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Maximum total scalar elements in a module-level `const` array (including
+/// nested dimensions).
+const MAX_CONST_ARRAY_ELEMENTS: usize = 4096;
+/// Maximum nesting depth of a module-level `const` array (`array<array<..., N>, M>`).
+const MAX_CONST_ARRAY_DEPTH: usize = 8;
+/// Maximum expression recursion depth when evaluating a `const` initializer.
+const MAX_CONST_EXPR_DEPTH: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CTy {
     I8,
     I16,
@@ -31,6 +39,7 @@ enum CTy {
     Bool,
     Char,
     Str,
+    Array(Box<CTy>, u32),
 }
 
 impl CTy {
@@ -52,8 +61,8 @@ impl CTy {
             _ => return None,
         })
     }
-    fn name(self) -> &'static str {
-        match self {
+    fn scalar_name(&self) -> Option<&'static str> {
+        Some(match self {
             Self::I8 => "i8",
             Self::I16 => "i16",
             Self::I32 => "i32",
@@ -67,21 +76,61 @@ impl CTy {
             Self::Bool => "bool",
             Self::Char => "char",
             Self::Str => "string",
+            Self::Array(..) => return None,
+        })
+    }
+    fn name(&self) -> String {
+        match self.scalar_name() {
+            Some(name) => name.to_owned(),
+            None => match self {
+                Self::Array(elem, len) => format!("array<{}, {len}>", elem.name()),
+                _ => unreachable!(),
+            },
         }
     }
-    fn is_int(self) -> bool {
+    fn is_int(&self) -> bool {
         self.range().is_some()
     }
-    fn is_float(self) -> bool {
+    fn is_float(&self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
-    fn is_numeric(self) -> bool {
+    fn is_numeric(&self) -> bool {
         self.is_int() || self.is_float()
     }
-    fn is_signed(self) -> bool {
+    fn is_signed(&self) -> bool {
         matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
     }
-    fn range(self) -> Option<(i128, i128)> {
+    fn is_array_element(&self) -> bool {
+        match self {
+            Self::I8
+            | Self::I16
+            | Self::I32
+            | Self::I64
+            | Self::U8
+            | Self::U16
+            | Self::U32
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::Bool
+            | Self::Char => true,
+            Self::Array(elem, _) => elem.is_array_element(),
+            Self::Str => false,
+        }
+    }
+    fn array_depth(&self) -> usize {
+        match self {
+            Self::Array(elem, _) => 1 + elem.array_depth(),
+            _ => 0,
+        }
+    }
+    fn leaf_count(&self) -> Option<usize> {
+        match self {
+            Self::Array(elem, len) => elem.leaf_count()?.checked_mul(*len as usize),
+            _ => Some(1),
+        }
+    }
+    fn range(&self) -> Option<(i128, i128)> {
         Some(match self {
             Self::I8 => (i8::MIN as i128, i8::MAX as i128),
             Self::I16 => (i16::MIN as i128, i16::MAX as i128),
@@ -94,10 +143,10 @@ impl CTy {
             _ => return None,
         })
     }
-    fn int_kind(self) -> Option<IntKind> {
-        IntKind::from_name(self.name())
+    fn int_kind(&self) -> Option<IntKind> {
+        self.scalar_name().and_then(IntKind::from_name)
     }
-    fn bits(self) -> u32 {
+    fn bits(&self) -> u32 {
         match self {
             Self::I8 | Self::U8 => 8,
             Self::I16 | Self::U16 => 16,
@@ -114,6 +163,21 @@ enum CVal {
     Bool(bool),
     Char(char),
     Str(String),
+    Array(Vec<CVal>),
+}
+
+fn same_const_value(left: &CVal, right: &CVal) -> bool {
+    match (left, right) {
+        (CVal::Int(a), CVal::Int(b)) => a == b,
+        (CVal::Float(a), CVal::Float(b)) => a.to_bits() == b.to_bits(),
+        (CVal::Bool(a), CVal::Bool(b)) => a == b,
+        (CVal::Char(a), CVal::Char(b)) => a == b,
+        (CVal::Str(a), CVal::Str(b)) => a == b,
+        (CVal::Array(a), CVal::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| same_const_value(x, y))
+        }
+        _ => false,
+    }
 }
 
 type Const = (CTy, CVal);
@@ -376,27 +440,8 @@ impl Folder<'_> {
     }
 
     fn evaluate_declaration(&mut self, key: &Key, ty: &Type, initializer: &Expr) -> Option<Const> {
-        let declared = match (ty.path.as_slice(), ty.arguments.is_empty()) {
-            ([name], true) => CTy::from_name(name),
-            _ => None,
-        };
-        let Some(declared) = declared else {
-            let hint = if ty.path.as_slice() == ["String"] {
-                "; the type is spelled `string`"
-            } else {
-                ""
-            };
-            self.diagnostics.push(error(
-                Category::Type,
-                17,
-                ty.span,
-                format!(
-                    "a const type must be an integer type, f32, f64, bool, char or string{hint}"
-                ),
-            ));
-            return None;
-        };
-        let (found, value) = self.eval(initializer, Some(declared), &key.0)?;
+        let declared = self.resolve_const_type(ty, &key.0, 0)?;
+        let (found, value) = self.eval(initializer, Some(&declared), &key.0, 0)?;
         if found != declared {
             self.diagnostics.push(error(
                 Category::Type,
@@ -412,6 +457,169 @@ impl Folder<'_> {
             return None;
         }
         Some((declared, value))
+    }
+
+    fn resolve_const_type(&mut self, ty: &Type, module: &str, depth: usize) -> Option<CTy> {
+        if ty.path.as_slice() == ["array"] && ty.arguments.len() == 2 {
+            let next_depth = depth + 1;
+            if next_depth > MAX_CONST_ARRAY_DEPTH {
+                self.diagnostics.push(error(
+                    Category::StaticOperation,
+                    6,
+                    ty.span,
+                    format!("const array nesting depth exceeds limit of {MAX_CONST_ARRAY_DEPTH}"),
+                ));
+                return None;
+            }
+            let TypeArgument::Type(elem_ty) = &ty.arguments[0] else {
+                self.diagnostics.push(error(
+                    Category::Type,
+                    17,
+                    ty.span,
+                    "const array elements must be copy scalar types or nested const arrays",
+                ));
+                return None;
+            };
+            let len = self.resolve_const_len(&ty.arguments[1], ty.span, module)?;
+            if len as usize > MAX_CONST_ARRAY_ELEMENTS {
+                self.diagnostics.push(error(
+                    Category::StaticOperation,
+                    6,
+                    ty.span,
+                    format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+                ));
+                return None;
+            }
+            let elem = self.resolve_const_type(elem_ty, module, next_depth)?;
+            let array_ty = CTy::Array(Box::new(elem), len);
+            if array_ty
+                .leaf_count()
+                .is_none_or(|count| count > MAX_CONST_ARRAY_ELEMENTS)
+            {
+                self.diagnostics.push(error(
+                    Category::StaticOperation,
+                    6,
+                    ty.span,
+                    format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+                ));
+                return None;
+            }
+            return Some(array_ty);
+        }
+        if ty.arguments.is_empty() {
+            if let [name] = ty.path.as_slice() {
+                if let Some(scalar) = CTy::from_name(name) {
+                    if depth > 0 && !scalar.is_array_element() {
+                        self.diagnostics.push(error(
+                            Category::Type,
+                            17,
+                            ty.span,
+                            format!(
+                                "const array elements must be copy scalar types or nested const arrays; `{name}` is not allowed"
+                            ),
+                        ));
+                        return None;
+                    }
+                    return Some(scalar);
+                }
+            }
+        }
+        if depth == 0 {
+            let hint = if ty.path.as_slice() == ["String"] {
+                "; the type is spelled `string`"
+            } else if ty.path.as_slice() == ["Array"] {
+                "; the type is spelled `array<T, N>`"
+            } else {
+                ""
+            };
+            self.diagnostics.push(error(
+                Category::Type,
+                17,
+                ty.span,
+                format!(
+                    "a const type must be an integer type, f32, f64, bool, char, string or an array of copy scalars{hint}"
+                ),
+            ));
+        } else {
+            self.diagnostics.push(error(
+                Category::Type,
+                17,
+                ty.span,
+                "const array elements must be copy scalar types or nested const arrays",
+            ));
+        }
+        None
+    }
+
+    fn resolve_const_len(
+        &mut self,
+        arg: &TypeArgument,
+        fallback_span: Span,
+        module: &str,
+    ) -> Option<u32> {
+        match arg {
+            TypeArgument::Integer(lit) => {
+                let cleaned = lit.raw.replace('_', "");
+                match cleaned.parse::<u32>() {
+                    Ok(value) => Some(value),
+                    Err(_) => {
+                        self.diagnostics.push(error(
+                            Category::Type,
+                            8,
+                            lit.span,
+                            "array length exceeds implementation limit u32::MAX",
+                        ));
+                        None
+                    }
+                }
+            }
+            TypeArgument::Const(name) => {
+                let (ty, val) = self.path(fallback_span, std::slice::from_ref(name), module)?;
+                match (ty, val) {
+                    (CTy::U32, CVal::Int(value)) => u32::try_from(value).ok(),
+                    (found, _) => {
+                        self.diagnostics.push(error(
+                            Category::Type,
+                            17,
+                            fallback_span,
+                            format!(
+                                "const `{name}` is {}; an array length or const argument must be a u32 constant",
+                                found.name()
+                            ),
+                        ));
+                        None
+                    }
+                }
+            }
+            TypeArgument::Type(inner) if inner.arguments.is_empty() && !inner.path.is_empty() => {
+                let (ty, val) = self.path(inner.span, &inner.path, module)?;
+                match (ty, val) {
+                    (CTy::U32, CVal::Int(value)) => u32::try_from(value).ok(),
+                    (found, _) => {
+                        self.diagnostics.push(error(
+                            Category::Type,
+                            17,
+                            inner.span,
+                            format!(
+                                "const `{}` is {}; an array length or const argument must be a u32 constant",
+                                inner.path.join("::"),
+                                found.name()
+                            ),
+                        ));
+                        None
+                    }
+                }
+            }
+            _ => {
+                self.diagnostics.push(error(
+                    Category::Type,
+                    17,
+                    fallback_span,
+                    "an array length or const argument must be a u32 constant",
+                ));
+                None
+            }
+        }
     }
 
     fn fail(
@@ -435,39 +643,64 @@ impl Folder<'_> {
         )
     }
 
-    fn eval(&mut self, expr: &Expr, hint: Option<CTy>, module: &str) -> Option<Const> {
+    fn eval(
+        &mut self,
+        expr: &Expr,
+        hint: Option<&CTy>,
+        module: &str,
+        depth: usize,
+    ) -> Option<Const> {
+        if depth >= MAX_CONST_EXPR_DEPTH {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const expression nesting depth exceeds limit of {MAX_CONST_EXPR_DEPTH}"),
+            );
+        }
+        let next = depth + 1;
         match &expr.kind {
             ExprKind::Number(raw) => self.number(expr.span, raw, false, hint),
-            ExprKind::TypedNumber { .. } => None,
+            ExprKind::TypedNumber { .. } | ExprKind::ConstArray(_) => None,
             ExprKind::Bool(value) => Some((CTy::Bool, CVal::Bool(*value))),
             ExprKind::CharLiteral(value) => Some((CTy::Char, CVal::Char(*value))),
             ExprKind::StringLiteral(text) => Some((CTy::Str, CVal::Str(text.clone()))),
             ExprKind::Interpolation(_) => self.not_constant(expr.span, "string interpolation"),
             ExprKind::Path(path) => self.path(expr.span, path, module),
+            ExprKind::Array(elements) => self.array(expr, elements, hint, module, next),
+            ExprKind::RepeatArray { value, count } => {
+                self.repeat_array(expr, value, count, hint, module, next)
+            }
+            ExprKind::Index { base, index } => self.index(expr, base, index, module, next),
             ExprKind::Unary { operator, operand } => {
-                self.unary(expr, operator, operand, hint, module)
+                self.unary(expr, operator, operand, hint, module, next)
             }
             ExprKind::Cast { value, target } => {
-                let (source, value) = self.eval(value, None, module)?;
+                let (source, value) = self.eval(value, None, module, next)?;
                 let target_ty = match (target.path.as_slice(), target.arguments.is_empty()) {
-                    ([name], true) => CTy::from_name(name).filter(|ty| ty.is_numeric()),
+                    ([name], true) => CTy::from_name(name),
                     _ => None,
                 };
-                let Some(target_ty) = target_ty.filter(|_| source.is_numeric()) else {
+                let valid = target_ty.as_ref().is_some_and(|target_ty| {
+                    (source.is_numeric() && target_ty.is_numeric())
+                        || (source == CTy::Char && *target_ty == CTy::U32)
+                });
+                let Some(target_ty) = target_ty.filter(|_| valid) else {
                     return self.fail(
                         Category::Type,
                         7,
                         expr.span,
-                        "numeric casts require an integer or floating-point source and target",
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`)",
                     );
                 };
-                Some((target_ty, cast(source, &value, target_ty)))
+                let result = cast(&source, &value, &target_ty);
+                Some((target_ty, result))
             }
             ExprKind::Binary {
                 operator,
                 left,
                 right,
-            } => self.binary(expr, operator, left, right, hint, module),
+            } => self.binary(expr, operator, left, right, hint, module, next),
             ExprKind::Call { .. } => self.not_constant(expr.span, "a call"),
             ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::Match { .. } => {
                 self.not_constant(expr.span, "a block, `if` or `match`")
@@ -476,16 +709,233 @@ impl Folder<'_> {
         }
     }
 
+    fn array(
+        &mut self,
+        expr: &Expr,
+        elements: &[Expr],
+        hint: Option<&CTy>,
+        module: &str,
+        depth: usize,
+    ) -> Option<Const> {
+        if elements.len() > MAX_CONST_ARRAY_ELEMENTS {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+            );
+        }
+        let elem_hint = match hint {
+            Some(CTy::Array(elem, _)) => Some(elem.as_ref()),
+            _ => None,
+        };
+        if elements.is_empty() {
+            let Some(elem_ty) = elem_hint else {
+                return self.fail(
+                    Category::Type,
+                    2,
+                    expr.span,
+                    "cannot infer empty array element type; add an Array annotation",
+                );
+            };
+            return Some((
+                CTy::Array(Box::new(elem_ty.clone()), 0),
+                CVal::Array(Vec::new()),
+            ));
+        }
+        let mut elem_ty: Option<CTy> = elem_hint.cloned();
+        let mut values = Vec::with_capacity(elements.len());
+        for element in elements {
+            let (ty, value) = self.eval(element, elem_ty.as_ref(), module, depth)?;
+            if !ty.is_array_element() {
+                return self.fail(
+                    Category::Type,
+                    17,
+                    element.span,
+                    &format!(
+                        "const array elements must be copy scalar types or nested const arrays; `{}` is not allowed",
+                        ty.name()
+                    ),
+                );
+            }
+            if let Some(expected) = &elem_ty {
+                if ty != *expected {
+                    return self.mismatch(element.span, expected, &ty);
+                }
+            } else {
+                elem_ty = Some(ty);
+            }
+            values.push(value);
+        }
+        let elem_ty = elem_ty.expect("non-empty const array");
+        let array_ty = CTy::Array(Box::new(elem_ty), elements.len() as u32);
+        if array_ty.array_depth() > MAX_CONST_ARRAY_DEPTH {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array nesting depth exceeds limit of {MAX_CONST_ARRAY_DEPTH}"),
+            );
+        }
+        if array_ty
+            .leaf_count()
+            .is_none_or(|count| count > MAX_CONST_ARRAY_ELEMENTS)
+        {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+            );
+        }
+        Some((array_ty, CVal::Array(values)))
+    }
+
+    fn repeat_array(
+        &mut self,
+        expr: &Expr,
+        value: &Expr,
+        count: &memobits_syntax::IntegerLiteral,
+        hint: Option<&CTy>,
+        module: &str,
+        depth: usize,
+    ) -> Option<Const> {
+        let len = if count.raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
+            let cleaned = count.raw.replace('_', "");
+            match cleaned.parse::<u32>() {
+                Ok(n) => n,
+                Err(_) => {
+                    return self.fail(
+                        Category::Type,
+                        8,
+                        count.span,
+                        "array length exceeds implementation limit u32::MAX",
+                    );
+                }
+            }
+        } else {
+            let (ty, val) = self.path(count.span, std::slice::from_ref(&count.raw), module)?;
+            match (ty, val) {
+                (CTy::U32, CVal::Int(n)) => u32::try_from(n).ok()?,
+                (found, _) => {
+                    return self.fail(
+                        Category::Type,
+                        17,
+                        count.span,
+                        &format!(
+                            "const `{}` is {}; an array repeat count must be a u32 constant",
+                            count.raw,
+                            found.name()
+                        ),
+                    );
+                }
+            }
+        };
+        if len as usize > MAX_CONST_ARRAY_ELEMENTS {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+            );
+        }
+        let elem_hint = match hint {
+            Some(CTy::Array(elem, _)) => Some(elem.as_ref()),
+            _ => None,
+        };
+        let (elem_ty, elem_val) = self.eval(value, elem_hint, module, depth)?;
+        if !elem_ty.is_array_element() {
+            return self.fail(
+                Category::Type,
+                17,
+                value.span,
+                &format!(
+                    "const array elements must be copy scalar types or nested const arrays; `{}` is not allowed",
+                    elem_ty.name()
+                ),
+            );
+        }
+        let array_ty = CTy::Array(Box::new(elem_ty), len);
+        if array_ty.array_depth() > MAX_CONST_ARRAY_DEPTH {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array nesting depth exceeds limit of {MAX_CONST_ARRAY_DEPTH}"),
+            );
+        }
+        if array_ty
+            .leaf_count()
+            .is_none_or(|total| total > MAX_CONST_ARRAY_ELEMENTS)
+        {
+            return self.fail(
+                Category::StaticOperation,
+                6,
+                expr.span,
+                &format!("const array exceeds limit of {MAX_CONST_ARRAY_ELEMENTS} elements"),
+            );
+        }
+        Some((array_ty, CVal::Array(vec![elem_val; len as usize])))
+    }
+
+    fn index(
+        &mut self,
+        _expr: &Expr,
+        base: &Expr,
+        index: &Expr,
+        module: &str,
+        depth: usize,
+    ) -> Option<Const> {
+        let (base_ty, base_val) = self.eval(base, None, module, depth)?;
+        let (index_ty, index_val) = self.eval(index, None, module, depth)?;
+        if !index_ty.is_int() {
+            return self.fail(
+                Category::Type,
+                7,
+                index.span,
+                "array index must be an integer",
+            );
+        }
+        let (elem_ty, len, elements) = match (base_ty, base_val) {
+            (CTy::Array(elem_ty, len), CVal::Array(elements)) => (elem_ty, len, elements),
+            (other, _) => {
+                return self.fail(
+                    Category::Type,
+                    7,
+                    base.span,
+                    &format!(
+                        "indexing requires an Array or List value, found {}",
+                        other.name()
+                    ),
+                );
+            }
+        };
+        let CVal::Int(idx) = index_val else {
+            return None;
+        };
+        if idx < 0 || idx >= i128::from(len) {
+            return self.fail(
+                Category::Type,
+                8,
+                index.span,
+                &format!("constant array index {idx} is out of bounds for length {len}"),
+            );
+        }
+        Some((*elem_ty, elements[idx as usize].clone()))
+    }
+
     fn number(
         &mut self,
         span: Span,
-        raw: &str,
+        raw: &NumberLiteral,
         negative: bool,
-        hint: Option<CTy>,
+        hint: Option<&CTy>,
     ) -> Option<Const> {
         let cleaned = raw.replace('_', "");
-        if raw.contains(['.', 'e', 'E']) {
-            let ty = hint.filter(|ty| ty.is_float()).unwrap_or(CTy::F64);
+        let explicit = raw.suffix.and_then(CTy::from_name);
+        if raw.is_float() {
+            let ty = explicit
+                .unwrap_or_else(|| hint.filter(|ty| ty.is_float()).cloned().unwrap_or(CTy::F64));
             let Ok(mut value) = cleaned.parse::<f64>() else {
                 return self.fail(Category::Type, 8, span, "invalid floating-point literal");
             };
@@ -497,11 +947,23 @@ impl Folder<'_> {
             }
             return Some((ty, CVal::Float(value)));
         }
-        let ty = hint.filter(|ty| ty.is_int()).unwrap_or(CTy::I32);
-        let ty = if negative && !ty.is_signed() {
-            CTy::I32
-        } else {
+        let ty = if let Some(ty) = explicit {
+            if negative && !ty.is_signed() {
+                return self.fail(
+                    Category::Type,
+                    7,
+                    span,
+                    "negation requires a signed numeric type",
+                );
+            }
             ty
+        } else {
+            let ty = hint.filter(|ty| ty.is_int()).cloned().unwrap_or(CTy::I32);
+            if negative && !ty.is_signed() {
+                CTy::I32
+            } else {
+                ty
+            }
         };
         let Ok(magnitude) = cleaned.parse::<u128>() else {
             return self.fail(
@@ -570,15 +1032,16 @@ impl Folder<'_> {
         expr: &Expr,
         operator: &str,
         operand: &Expr,
-        hint: Option<CTy>,
+        hint: Option<&CTy>,
         module: &str,
+        depth: usize,
     ) -> Option<Const> {
         match operator {
             "-" => {
                 if let ExprKind::Number(raw) = &operand.kind {
                     return self.number(expr.span, raw, true, hint);
                 }
-                let (ty, value) = self.eval(operand, None, module)?;
+                let (ty, value) = self.eval(operand, None, module, depth)?;
                 match value {
                     CVal::Float(value) if ty.is_float() => Some((ty, CVal::Float(-value))),
                     CVal::Int(value) if ty.is_int() => {
@@ -601,7 +1064,8 @@ impl Folder<'_> {
                 }
             }
             "+" => {
-                let (ty, value) = self.eval(operand, hint.filter(|ty| ty.is_numeric()), module)?;
+                let (ty, value) =
+                    self.eval(operand, hint.filter(|ty| ty.is_numeric()), module, depth)?;
                 if ty.is_numeric() {
                     Some((ty, value))
                 } else {
@@ -616,7 +1080,8 @@ impl Folder<'_> {
             "~" => {
                 let int_hint = hint.filter(|ty| ty.is_int());
                 let fallback = numeric::is_literal_tree(operand).then_some(CTy::U32);
-                let (ty, value) = self.eval(operand, int_hint.or(fallback), module)?;
+                let (ty, value) =
+                    self.eval(operand, int_hint.or(fallback.as_ref()), module, depth)?;
                 match (value, ty.int_kind()) {
                     (CVal::Int(value), Some(kind)) => {
                         Some((ty, CVal::Int(numeric::complement(kind, value))))
@@ -630,10 +1095,10 @@ impl Folder<'_> {
                 }
             }
             "!" => {
-                let (ty, value) = self.eval(operand, Some(CTy::Bool), module)?;
+                let (ty, value) = self.eval(operand, Some(&CTy::Bool), module, depth)?;
                 match value {
                     CVal::Bool(value) => Some((CTy::Bool, CVal::Bool(!value))),
-                    _ => self.mismatch(operand.span, CTy::Bool, ty),
+                    _ => self.mismatch(operand.span, &CTy::Bool, &ty),
                 }
             }
             _ => self.fail(
@@ -645,7 +1110,7 @@ impl Folder<'_> {
         }
     }
 
-    fn mismatch(&mut self, span: Span, expected: CTy, found: CTy) -> Option<Const> {
+    fn mismatch(&mut self, span: Span, expected: &CTy, found: &CTy) -> Option<Const> {
         self.fail(
             Category::Type,
             2,
@@ -673,21 +1138,22 @@ impl Folder<'_> {
         operator: &str,
         left: &Expr,
         right: &Expr,
-        hint: Option<CTy>,
+        hint: Option<&CTy>,
         module: &str,
+        depth: usize,
     ) -> Option<Const> {
         let bool_op = matches!(operator, "&&" | "||");
         let bit_op = matches!(operator, "&" | "^" | "|" | "<<" | ">>");
         let (left_ty, left_value, right_ty, right_value);
         if bool_op {
-            let l = self.eval(left, Some(CTy::Bool), module);
-            let r = self.eval(right, Some(CTy::Bool), module);
+            let l = self.eval(left, Some(&CTy::Bool), module, depth);
+            let r = self.eval(right, Some(&CTy::Bool), module, depth);
             let (l, r) = (l?, r?);
             if l.0 != CTy::Bool {
-                return self.mismatch(left.span, CTy::Bool, l.0);
+                return self.mismatch(left.span, &CTy::Bool, &l.0);
             }
             if r.0 != CTy::Bool {
-                return self.mismatch(right.span, CTy::Bool, r.0);
+                return self.mismatch(right.span, &CTy::Bool, &r.0);
             }
             let (CVal::Bool(l), CVal::Bool(r)) = (l.1, r.1) else {
                 return None;
@@ -699,21 +1165,21 @@ impl Folder<'_> {
         }
         if bit_op {
             let shifting = matches!(operator, "<<" | ">>");
-            let literal_left = matches!(left.kind, ExprKind::Number(_))
+            let literal_left = matches!(&left.kind, ExprKind::Number(raw) if raw.suffix.is_none())
                 || matches!(&left.kind, ExprKind::Unary { operator, operand }
                     if (operator == "+" || operator == "-")
-                        && matches!(operand.kind, ExprKind::Number(_)));
+                        && matches!(&operand.kind, ExprKind::Number(raw) if raw.suffix.is_none()));
             let int_hint = hint.filter(|ty| ty.is_int());
             let mut early_right = None;
             let l = if !shifting && int_hint.is_none() && literal_left {
                 let right_hint = numeric::is_literal_tree(right).then_some(CTy::U32);
-                let r = self.eval(right, right_hint, module)?;
-                let l = self.eval(left, Some(r.0), module)?;
+                let r = self.eval(right, right_hint.as_ref(), module, depth)?;
+                let l = self.eval(left, Some(&r.0), module, depth)?;
                 early_right = Some(r);
                 l
             } else {
                 let fallback = numeric::is_literal_tree(left).then_some(CTy::U32);
-                self.eval(left, int_hint.or(fallback), module)?
+                self.eval(left, int_hint.or(fallback.as_ref()), module, depth)?
             };
             if !l.0.is_int() {
                 return self.fail(
@@ -727,13 +1193,13 @@ impl Folder<'_> {
                     },
                 );
             }
-            let right_expected = if shifting { CTy::U32 } else { l.0 };
+            let right_expected = if shifting { CTy::U32 } else { l.0.clone() };
             let r = match early_right {
                 Some(r) => r,
-                None => self.eval(right, Some(right_expected), module)?,
+                None => self.eval(right, Some(&right_expected), module, depth)?,
             };
             if r.0 != right_expected {
-                return self.mismatch(right.span, right_expected, r.0);
+                return self.mismatch(right.span, &right_expected, &r.0);
             }
             let (CVal::Int(lv), CVal::Int(rv)) = (l.1, r.1) else {
                 return None;
@@ -762,18 +1228,18 @@ impl Folder<'_> {
         }
         let expected_num = hint.filter(|ty| ty.is_numeric());
         let is_literal = |e: &Expr| {
-            matches!(e.kind, ExprKind::Number(_))
+            matches!(&e.kind, ExprKind::Number(raw) if raw.suffix.is_none())
                 || matches!(&e.kind, ExprKind::Unary { operator, operand }
                     if (operator == "+" || operator == "-")
-                        && matches!(operand.kind, ExprKind::Number(_)))
+                        && matches!(&operand.kind, ExprKind::Number(raw) if raw.suffix.is_none()))
         };
         if expected_num.is_none() && is_literal(left) {
-            let r = self.eval(right, None, module)?;
-            let l = self.eval(left, Some(r.0), module)?;
+            let r = self.eval(right, None, module, depth)?;
+            let l = self.eval(left, Some(&r.0), module, depth)?;
             (left_ty, left_value, right_ty, right_value) = (l.0, l.1, r.0, r.1);
         } else {
-            let l = self.eval(left, expected_num, module)?;
-            let r = self.eval(right, Some(l.0), module)?;
+            let l = self.eval(left, expected_num, module, depth)?;
+            let r = self.eval(right, Some(&l.0), module, depth)?;
             (left_ty, left_value, right_ty, right_value) = (l.0, l.1, r.0, r.1);
         }
         let arithmetic = matches!(operator, "+" | "-" | "*" | "/" | "%");
@@ -798,7 +1264,7 @@ impl Folder<'_> {
             );
         }
         if right_ty != left_ty {
-            return self.mismatch(right.span, left_ty, right_ty);
+            return self.mismatch(right.span, &left_ty, &right_ty);
         }
         match (&left_value, &right_value) {
             (CVal::Int(l), CVal::Int(r)) => {
@@ -886,7 +1352,7 @@ fn compare(operator: &str, ordering: std::cmp::Ordering) -> bool {
 }
 
 /// Rust `as` semantics between numeric types (NUM-04).
-fn cast(source: CTy, value: &CVal, target: CTy) -> CVal {
+fn cast(source: &CTy, value: &CVal, target: &CTy) -> CVal {
     match value {
         CVal::Int(value) => {
             if target.is_float() {
@@ -917,11 +1383,12 @@ fn cast(source: CTy, value: &CVal, target: CTy) -> CVal {
             CTy::U32 => CVal::Int(*value as u32 as i128),
             _ => CVal::Int(*value as u64 as i128),
         },
+        CVal::Char(ch) if *target == CTy::U32 => CVal::Int(i128::from(*ch as u32)),
         other => other.clone(),
     }
 }
 
-fn wrap(value: i128, target: CTy) -> i128 {
+fn wrap(value: i128, target: &CTy) -> i128 {
     let bits = target.bits();
     let mask = if bits == 64 {
         u64::MAX as u128
@@ -1303,6 +1770,18 @@ impl Rewriter<'_, '_> {
             };
             if let Lookup::Value(constant) = found {
                 let span = pattern.span;
+                if matches!(constant.0, CTy::Array(..)) {
+                    self.error(
+                        Category::Type,
+                        17,
+                        span,
+                        format!(
+                            "const array `{}` cannot be used as a match pattern",
+                            path.join("::")
+                        ),
+                    );
+                    return;
+                }
                 let mut value = Expr {
                     span,
                     kind: ExprKind::Bool(false),
@@ -1375,14 +1854,47 @@ impl Rewriter<'_, '_> {
         }
     }
 
-    fn inline(&mut self, expr: &mut Expr, constant: Const) {
-        let span = expr.span;
-        expr.kind = match constant {
+    fn default_value_expr(&self, span: Span, ty: &CTy) -> Expr {
+        let kind = match ty {
+            CTy::I8 | CTy::I16 | CTy::I32 | CTy::I64 | CTy::U8 | CTy::U16 | CTy::U32 | CTy::U64 => {
+                ExprKind::TypedNumber {
+                    raw: "0".to_owned(),
+                    ty: Type {
+                        span,
+                        path: vec![ty.name()],
+                        arguments: Vec::new(),
+                    },
+                }
+            }
+            CTy::F32 | CTy::F64 => ExprKind::TypedNumber {
+                raw: "0.0".to_owned(),
+                ty: Type {
+                    span,
+                    path: vec![ty.name()],
+                    arguments: Vec::new(),
+                },
+            },
+            CTy::Bool => ExprKind::Bool(false),
+            CTy::Char => ExprKind::CharLiteral('\0'),
+            CTy::Str => ExprKind::StringLiteral(String::new()),
+            CTy::Array(elem_ty, len) => ExprKind::RepeatArray {
+                value: Box::new(self.default_value_expr(span, elem_ty)),
+                count: memobits_syntax::IntegerLiteral {
+                    span,
+                    raw: len.to_string(),
+                },
+            },
+        };
+        Expr { span, kind }
+    }
+
+    fn inline_value(&self, span: Span, ty: &CTy, val: &CVal) -> Expr {
+        let kind = match (ty, val) {
             (ty, CVal::Int(value)) => ExprKind::TypedNumber {
                 raw: value.to_string(),
                 ty: Type {
                     span,
-                    path: vec![ty.name().to_owned()],
+                    path: vec![ty.name()],
                     arguments: Vec::new(),
                 },
             },
@@ -1390,13 +1902,58 @@ impl Rewriter<'_, '_> {
                 raw: format!("{value:?}"),
                 ty: Type {
                     span,
-                    path: vec![ty.name().to_owned()],
+                    path: vec![ty.name()],
                     arguments: Vec::new(),
                 },
             },
-            (_, CVal::Bool(value)) => ExprKind::Bool(value),
-            (_, CVal::Char(value)) => ExprKind::CharLiteral(value),
-            (_, CVal::Str(text)) => ExprKind::StringLiteral(text),
+            (_, CVal::Bool(value)) => ExprKind::Bool(*value),
+            (_, CVal::Char(value)) => ExprKind::CharLiteral(*value),
+            (_, CVal::Str(text)) => ExprKind::StringLiteral(text.clone()),
+            (CTy::Array(elem_ty, len), CVal::Array(elements)) => {
+                if elements.is_empty() {
+                    ExprKind::RepeatArray {
+                        value: Box::new(self.default_value_expr(span, elem_ty)),
+                        count: memobits_syntax::IntegerLiteral {
+                            span,
+                            raw: "0".to_owned(),
+                        },
+                    }
+                } else if elements.len() > 1
+                    && elements
+                        .iter()
+                        .all(|item| same_const_value(item, &elements[0]))
+                {
+                    ExprKind::RepeatArray {
+                        value: Box::new(self.inline_value(span, elem_ty, &elements[0])),
+                        count: memobits_syntax::IntegerLiteral {
+                            span,
+                            raw: len.to_string(),
+                        },
+                    }
+                } else {
+                    ExprKind::Array(
+                        elements
+                            .iter()
+                            .map(|item| self.inline_value(span, elem_ty, item))
+                            .collect(),
+                    )
+                }
+            }
+            _ => unreachable!("mismatched const type and value"),
+        };
+        Expr { span, kind }
+    }
+
+    fn inline(&mut self, expr: &mut Expr, constant: Const) {
+        let span = expr.span;
+        let inlined = self.inline_value(span, &constant.0, &constant.1);
+        *expr = if matches!(constant.0, CTy::Array(..)) {
+            Expr {
+                span,
+                kind: ExprKind::ConstArray(Box::new(inlined)),
+            }
+        } else {
+            inlined
         };
     }
 
@@ -1424,50 +1981,63 @@ impl Rewriter<'_, '_> {
                             (Some(value), Some(*format))
                         }
                     };
+                    let mut rejected_array = false;
                     let (text, numeric) = if let InterpolationPart::Text(text) = &part {
                         (Some(text.clone()), false)
-                    } else if format
-                        .is_some_and(|format| format.radix != InterpolationRadix::Decimal)
+                    } else if let Some(Expr {
+                        kind: ExprKind::Path(path),
+                        span: value_span,
+                    }) = value
                     {
-                        (
-                            value.and_then(|value| match &value.kind {
-                                ExprKind::Path(path) => match self.lookup_path(path) {
-                                    Lookup::Value((_, CVal::Int(v))) => {
-                                        let format = format.expect("non-decimal format exists");
-                                        Some(format_integer(v, format.radix, format.prefix))
-                                    }
-                                    _ => None,
-                                },
-                                _ => None,
-                            }),
-                            true,
-                        )
+                        match self.lookup_path(path) {
+                            Lookup::Value((ty @ CTy::Array(..), _)) => {
+                                self.error(
+                                    Category::Type,
+                                    17,
+                                    *value_span,
+                                    format!(
+                                        "cannot interpolate a value of type '{}'; string interpolation supports integers, floats, bool, char and string",
+                                        ty.name()
+                                    ),
+                                );
+                                rejected_array = true;
+                                (None, false)
+                            }
+                            Lookup::Value((_, CVal::Int(v)))
+                                if format.is_some_and(|format| {
+                                    format.radix != InterpolationRadix::Decimal
+                                }) =>
+                            {
+                                let format = format.expect("non-decimal format exists");
+                                (Some(format_integer(v, format.radix, format.prefix)), true)
+                            }
+                            Lookup::Value(_)
+                                if format.is_some_and(|format| {
+                                    format.radix != InterpolationRadix::Decimal
+                                }) =>
+                            {
+                                (None, true)
+                            }
+                            Lookup::Value((_, CVal::Int(v))) => (Some(v.to_string()), true),
+                            Lookup::Value((_, CVal::Bool(v))) => (Some(v.to_string()), false),
+                            Lookup::Value((_, CVal::Char(v))) => (Some(v.to_string()), false),
+                            Lookup::Value((_, CVal::Str(v))) => (Some(v), false),
+                            // Rust's `Display`, the exact text the guest formatter produces.
+                            Lookup::Value((CTy::F32, CVal::Float(v))) => {
+                                (Some(format_float(v as f32, format)), true)
+                            }
+                            Lookup::Value((_, CVal::Float(v))) => {
+                                (Some(format_float(v, format)), true)
+                            }
+                            _ => (None, false),
+                        }
                     } else {
-                        value
-                            .and_then(|value| match &value.kind {
-                                ExprKind::Path(path) => match self.lookup_path(path) {
-                                    Lookup::Value((_, CVal::Int(v))) => Some((v.to_string(), true)),
-                                    Lookup::Value((_, CVal::Bool(v))) => {
-                                        Some((v.to_string(), false))
-                                    }
-                                    Lookup::Value((_, CVal::Char(v))) => {
-                                        Some((v.to_string(), false))
-                                    }
-                                    Lookup::Value((_, CVal::Str(v))) => Some((v, false)),
-                                    // Rust's `Display`, the exact text the guest formatter produces.
-                                    Lookup::Value((CTy::F32, CVal::Float(v))) => {
-                                        Some((format_float(v as f32, format), true))
-                                    }
-                                    Lookup::Value((_, CVal::Float(v))) => {
-                                        Some((format_float(v, format), true))
-                                    }
-                                    _ => None,
-                                },
-                                _ => None,
-                            })
-                            .map(|(text, numeric)| (Some(text), numeric))
-                            .unwrap_or((None, false))
+                        (None, false)
                     };
+                    if rejected_array {
+                        changed = true;
+                        continue;
+                    }
                     let text = text.map(|text| {
                         format.map_or(text.clone(), |format| {
                             pad_interpolation(&text, format, numeric)
@@ -1625,6 +2195,7 @@ impl Rewriter<'_, '_> {
             }
             ExprKind::Number(_)
             | ExprKind::TypedNumber { .. }
+            | ExprKind::ConstArray(_)
             | ExprKind::StringLiteral(_)
             | ExprKind::CharLiteral(_)
             | ExprKind::Bool(_) => {}

@@ -826,7 +826,7 @@ impl Checker<'_> {
                     self.expr(element);
                 }
             }
-            ExprKind::RepeatArray { value, .. } => self.expr(value),
+            ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => self.expr(value),
             ExprKind::Index { base, index } => {
                 self.expr(base);
                 self.expr(index);

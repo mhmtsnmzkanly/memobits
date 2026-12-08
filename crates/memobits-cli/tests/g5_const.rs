@@ -318,12 +318,27 @@ fn const_errors_use_exact_codes() {
         "SE002",
         "needs a type annotation",
     );
-    for ty in ["Foo", "array<u8, 2>", "u8?", "String", "i32 ! Error"] {
+    for ty in [
+        "Foo",
+        "array<string, 2>",
+        "array<List<u8>, 2>",
+        "array<Foo, 2>",
+        "u8?",
+        "String",
+        "i32 ! Error",
+    ] {
+        let expected = if ty.starts_with("array<") {
+            "const array elements must be copy scalar types or nested const arrays"
+        } else {
+            "a const type must be an integer type, f32, f64, bool, char, string or an array of copy scalars"
+        };
         rejects(
             &f,
-            &format!("const A: {ty} = 5;\nfn main() {{}}\n"),
+            &format!(
+                "use alloc::List;\ntype Foo {{ x: u8 }}\nconst A: {ty} = 5;\nfn main() {{}}\n"
+            ),
             "TE017",
-            "a const type must be an integer type, f32, f64, bool, char or string",
+            expected,
         );
     }
 }
@@ -410,7 +425,7 @@ fn non_constant_initializers_are_rejected() {
             "string interpolation is not allowed in a const initializer",
         ),
         (
-            "const A: u32 = [1, 2][0];",
+            "type Point { x: u32 }\nconst A: u32 = Point { x: 1 }.x;",
             "this expression is not allowed",
         ),
     ] {
@@ -580,4 +595,239 @@ fn constants_participate_in_static_checks_like_literals() {
     );
     let out = f.run(&["run"]);
     assert!(!out.status.success());
+}
+
+#[test]
+fn const_arrays_work_from_source_wasm_and_no_alloc() {
+    let f = Fixture::new("memobits-g5-const-arrays");
+    f.write(
+        "src/tables.mb",
+        "pub const LEN: u32 = 4;\n\
+         pub const WEIGHTS: array<u8, LEN> = [2, 4, 6, 8];\n\
+         pub const GRID: array<array<i32, 3>, 2> = [[1, 2, 3], [4, 5, 6]];\n\
+         pub const FLAGS: array<bool, 3> = [true, false, true];\n\
+         pub const LETTERS: array<char, 3> = ['a', 'b', 'c'];\n\
+         pub const REPEATED: array<i16, 4> = [5; LEN];\n\
+         pub const EMPTY: array<u8, 0> = [];\n\
+         const SECRET: array<u8, 2> = [9, 9];\n\
+         pub const FIRST_SECRET: u8 = SECRET[0];\n",
+    );
+    project(
+        &f,
+        "alloc = false",
+        "use tables::{LEN, WEIGHTS, GRID, FLAGS, LETTERS, REPEATED, EMPTY, FIRST_SECRET};\n\
+         const DERIVED: i32 = GRID[1][2] + [10, 20][1];\n\
+         const SCALES: array<f32, 2> = [1.5, 2.5];\n\
+         const ZEROS_2D: array<array<u32, 2>, 2> = [[0; 2]; 2];\n\
+         fn sum_four(items: array<u8, 4>) -> u32 {\n\
+             var total: u32 = 0;\n\
+             loop x in items {\n\
+                 total += x as u32;\n\
+             }\n\
+             total\n\
+         }\n\
+         fn main() -> i32 {\n\
+             var idx: u32 = 2;\n\
+             var row_idx: u32 = 1;\n\
+             var col_idx: u32 = 1;\n\
+             assert(WEIGHTS[idx] == 6);\n\
+             assert(GRID[row_idx][col_idx] == 5);\n\
+             assert(DERIVED == 26);\n\
+             assert(FLAGS[0] && !FLAGS[1] && FLAGS[2]);\n\
+             assert(LETTERS[2] == 'c');\n\
+             assert(REPEATED[3] == 5);\n\
+             assert(FIRST_SECRET == 9);\n\
+             assert(SCALES[0] + SCALES[1] == 4.0f32);\n\
+             assert(ZEROS_2D[1][0] == 0);\n\
+             let copy := WEIGHTS;\n\
+             assert(sum_four(copy) == 20);\n\
+             assert(sum_four(WEIGHTS) == 20);\n\
+             var char_count: u32 = 0;\n\
+             loop ch in LETTERS {\n\
+                 if ch == 'b' {\n\
+                     char_count += 1;\n\
+                 }\n\
+             }\n\
+             assert(char_count == 1);\n\
+             var grid_sum: i32 = 0;\n\
+             loop row in GRID {\n\
+                 grid_sum += row[0] + row[1] + row[2];\n\
+             }\n\
+             assert(grid_sum == 21);\n\
+             var empty_count: u32 = 0;\n\
+             loop _x in EMPTY {\n\
+                 empty_count += 1;\n\
+             }\n\
+             assert(empty_count == 0);\n\
+             let empty_local := EMPTY;\n\
+             var empty_local_count: u32 = 0;\n\
+             loop _y in empty_local {\n\
+                 empty_local_count += 1;\n\
+             }\n\
+             assert(empty_local_count == 0);\n\
+             if LEN == 4 { 42 } else { 1 }\n\
+         }\n",
+    );
+    run_source_and_wasm(&f);
+    // Verify alloc = false produces no heap growth.
+    let wasm = fs::read(f.0.join("g5.wasm")).unwrap();
+    if let Some(memory) = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+    {
+        let memory = memory.unwrap();
+        assert_eq!(memory.maximum, Some(memory.initial), "no heap growth");
+    }
+    // Dynamic out-of-bounds indexing on a const array traps at run time.
+    project(
+        &f,
+        "",
+        "const TABLE: array<i32, 3> = [1, 2, 3];\n\
+         fn read_at(i: u32) -> i32 { TABLE[i] }\n\
+         fn main() -> i32 { read_at(3) }\n",
+    );
+    let out = f.run(&["run"]);
+    assert!(!out.status.success());
+}
+
+#[test]
+fn const_array_limits_and_rejections_use_exact_codes() {
+    let f = Fixture::new("memobits-g5-const-array-limits");
+    // Boundary: exactly 4096 elements (1D and 2D) is allowed.
+    project(
+        &f,
+        "",
+        "const FLAT: array<u8, 4096> = [1; 4096];\n\
+         const GRID: array<array<u8, 64>, 64> = [[2; 64]; 64];\n\
+         fn main() -> i32 {\n\
+             if FLAT[4095] == 1 && GRID[63][63] == 2 { 42 } else { 1 }\n\
+         }\n",
+    );
+    run_source_and_wasm(&f);
+
+    // Exceeding 4096 elements (1D, 2D product, repeat in expression) -> LE006.
+    rejects(
+        &f,
+        "const BIG: array<u8, 4097> = [0; 4097];\nfn main() {}\n",
+        "LE006",
+        "const array exceeds limit of 4096 elements",
+    );
+    rejects(
+        &f,
+        "const BIG2D: array<array<u8, 65>, 64> = [[0; 65]; 64];\nfn main() {}\n",
+        "LE006",
+        "const array exceeds limit of 4096 elements",
+    );
+    rejects(
+        &f,
+        "const BIG_EXPR: u8 = [0u8; 4097][0];\nfn main() {}\n",
+        "LE006",
+        "const array exceeds limit of 4096 elements",
+    );
+
+    // Boundary: nesting depth 8 is allowed, depth 9 -> LE006.
+    project(
+        &f,
+        "",
+        "const D8: array<array<array<array<array<array<array<array<i32, 1>, 1>, 1>, 1>, 1>, 1>, 1>, 1> = [[[[[[[[42]]]]]]]];\n\
+         fn main() -> i32 { D8[0][0][0][0][0][0][0][0] }\n",
+    );
+    run_source_and_wasm(&f);
+    rejects(
+        &f,
+        "const D9: array<array<array<array<array<array<array<array<array<i32, 1>, 1>, 1>, 1>, 1>, 1>, 1>, 1>, 1> = [[[[[[[[[42]]]]]]]]];\nfn main() {}\n",
+        "LE006",
+        "const array nesting depth exceeds limit of 8",
+    );
+
+    // Boundary: expression depth 64 is allowed (depth 0..=63), depth 65 -> LE006.
+    let depth_63 = format!("{}42", "+".repeat(63));
+    project(
+        &f,
+        "",
+        &format!("const DEEP_OK: i32 = {depth_63};\nfn main() -> i32 {{ DEEP_OK }}\n"),
+    );
+    run_source_and_wasm(&f);
+    let depth_64 = format!("{}42", "+".repeat(64));
+    rejects(
+        &f,
+        &format!("const DEEP_BAD: i32 = {depth_64};\nfn main() {{}}\n"),
+        "LE006",
+        "const expression nesting depth exceeds limit of 64",
+    );
+
+    // Mutation of a const array or its elements -> TE004.
+    for body in ["TABLE = [4, 5, 6];", "TABLE[0] = 9;", "TABLE[0] += 1;"] {
+        rejects(
+            &f,
+            &format!("const TABLE: array<i32, 3> = [1, 2, 3];\nfn main() {{ {body} }}\n"),
+            "TE004",
+            "cannot assign to constant 'TABLE'",
+        );
+    }
+
+    // Type and length mismatches -> TE002.
+    rejects(
+        &f,
+        "const A: array<u8, 3> = [1, 2];\nfn main() {}\n",
+        "TE002",
+        "expected array<u8, 3>, found array<u8, 2>",
+    );
+    rejects(
+        &f,
+        "const A: array<u8, 2> = [1, true];\nfn main() {}\n",
+        "TE002",
+        "expected u8, found bool",
+    );
+    rejects(
+        &f,
+        "const A: array<u32, 2> = [1u8, 2u8];\nfn main() {}\n",
+        "TE002",
+        "expected u32, found u8",
+    );
+
+    // Constant out-of-bounds indexing (in const and in function) -> TE008.
+    rejects(
+        &f,
+        "const TABLE: array<i32, 2> = [1, 2];\nconst BAD: i32 = TABLE[2];\nfn main() {}\n",
+        "TE008",
+        "constant array index 2 is out of bounds for length 2",
+    );
+    rejects(
+        &f,
+        "const TABLE: array<i32, 2> = [1, 2];\nfn main() -> i32 { TABLE[2] }\n",
+        "TE008",
+        "constant array index 2 is out of bounds for length 2",
+    );
+
+    // Non-constant element -> LE005; length cycle -> LE004.
+    rejects(
+        &f,
+        "fn f() -> u32 { 1 }\nconst A: array<u32, 1> = [f()];\nfn main() {}\n",
+        "LE005",
+        "a call is not allowed in a const initializer",
+    );
+    rejects(
+        &f,
+        "const N: u32 = A[0];\nconst A: array<u32, N> = [1];\nfn main() {}\n",
+        "LE004",
+        "constant cycle:",
+    );
+
+    // Interpolation and match pattern on a const array -> TE017.
+    rejects(
+        &f,
+        "const TABLE: array<i32, 2> = [1, 2];\nfn main() { let s := \"{TABLE}\"; }\n",
+        "TE017",
+        "cannot interpolate a value of type 'array<i32, 2>'",
+    );
+    rejects(
+        &f,
+        "const TABLE: array<i32, 2> = [1, 2];\nfn main() -> i32 { match 1 { TABLE => 1, _ => 2 } }\n",
+        "TE017",
+        "const array `TABLE` cannot be used as a match pattern",
+    );
 }

@@ -128,8 +128,8 @@ impl super::Program {
                                 }
                             }
                         }
-                        InstructionKind::ListPop { .. } => {
-                            // A popped owner moves into the binding that takes the Option.
+                        InstructionKind::ListPop { .. } | InstructionKind::ListRemove { .. } => {
+                            // A popped or removed owner moves into the binding that takes it.
                             if let (Some(output), Some(next)) = (
                                 instruction.output,
                                 block.instructions[position + 1..]
@@ -147,7 +147,7 @@ impl super::Program {
                                         && function
                                             .values
                                             .get(output.0 as usize)
-                                            .is_some_and(|ty| owns_string_aggregate(self, ty))
+                                            .is_some_and(|ty| owns_string_storage(self, ty))
                                     {
                                         pending.push(Slot::Local(index, *target));
                                     }
@@ -1872,6 +1872,8 @@ pub(super) fn validate(
                 InstructionKind::ListPush { target, .. }
                 | InstructionKind::ListPop { target }
                 | InstructionKind::ListClear { target }
+                | InstructionKind::ListRemove { target, .. }
+                | InstructionKind::ListInsert { target, .. }
                     if list_local(*target) && !in_scope.contains(target) =>
                 {
                     push(

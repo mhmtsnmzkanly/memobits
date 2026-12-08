@@ -53,7 +53,7 @@ pub(crate) fn int_kind(ty: &Type) -> Option<IntKind> {
 
 fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
     match &expr.kind {
-        ExprKind::Number(raw) if !raw.contains(['.', 'e', 'E']) => raw
+        ExprKind::Number(raw) if !raw.is_float() => raw
             .replace('_', "")
             .parse::<i128>()
             .map(Value::Integer)
@@ -159,6 +159,11 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
             let Some(target_name) = target.path.last().map(String::as_str) else {
                 return Value::Unknown;
             };
+            if target_name == "u32" {
+                if let ExprKind::CharLiteral(ch) = &source_expr.kind {
+                    return Value::Integer(i128::from(*ch as u32));
+                }
+            }
             match evaluate(source_expr, types) {
                 Value::Integer(value) => {
                     if matches!(target_name, "f32" | "f64") {
@@ -388,7 +393,9 @@ fn check_expr(
                 check_expr(&element.value, types, diagnostics);
             }
         }
-        ExprKind::RepeatArray { value, .. } => check_expr(value, types, diagnostics),
+        ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => {
+            check_expr(value, types, diagnostics)
+        }
         ExprKind::Index { base, index } => {
             check_expr(base, types, diagnostics);
             check_expr(index, types, diagnostics);
@@ -519,9 +526,10 @@ pub(crate) fn shift_assignment_count_out_of_range(expr: &Expr, bits: u32) -> boo
     fn integer(expr: &Expr) -> Option<i128> {
         match &expr.kind {
             ExprKind::Number(raw)
-                if raw
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || byte == b'_') =>
+                if !raw.is_float()
+                    && raw
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'_') =>
             {
                 raw.replace('_', "").parse().ok()
             }
