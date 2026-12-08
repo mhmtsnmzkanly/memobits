@@ -978,13 +978,6 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "requires a String literal, a move of a named String",
         ),
         (
-            include_str!(
-                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_03.mb"
-            ),
-            "TE018",
-            "can only move directly into a new local",
-        ),
-        (
             r#"fn replace(var label: Label) { label.text = label.text.concat("!"); } fn main() {}"#,
             "TE017",
             "concat requires",

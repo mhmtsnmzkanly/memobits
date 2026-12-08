@@ -919,7 +919,7 @@ Status: verified locally and pushed to `main`. Source: 28 example programs
 (now `examples/apps/`) and their finding notes, re-run against the current
 compiler (34 of 70 reproducers already passed).
 
-Fixed, each with a guide `test fn` (guide count 249 → 261):
+Fixed, each with a guide `test fn` (guide count 249 → 262):
 
 | Area | Change | Where |
 |---|---|---|
@@ -937,6 +937,7 @@ Fixed, each with a guide `test fn` (guide count 249 → 261):
 | TE018 | `head = f(head)` on a `var` heap-owning enum (`Box<T>?`, `string?`) | `lower.rs` `stage_replacement` |
 | LE900 (F09) | whole `borrow`/`share` parameter forwarded directly or via an element/field chain | `memobits-wasm` `validation.rs` `is_lent_parameter` |
 | RE001 | `clear()` on a `share List<T>` parameter with heap elements sized too few cleanup locals | `memobits-wasm` `max_string_array_depth` |
+| TE018 | destructuring a heap-owning nominal struct (named local or call result, including `try ... else`) | `lower.rs` `lower_owner_destructure`, `scoped_string.rs` `tuple_destructure_extractions` |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory
@@ -978,11 +979,23 @@ count did not look through references. A loop forwarding, relabelling and
 clearing heap elements ran 100k and 1M rounds at the same peak memory
 (28.2–28.4 MB); full workspace tests 1955 passed, 0 failed.
 
+The `try ... else` destructuring TE018 was not specific to `try`: any
+heap-owning nominal struct (heap `string`, `List`, nested owner) failed to
+destructure, because lowering extracted fields in pattern order and left the
+source on the cleanup list. Owner structs now extract every field in
+declaration order (the last one consuming the source) and drop the source
+from the cleanup list, the shape IR validation already accepted for tuples
+and owned `self`; the recognizer now admits heap-owning nominal structs too.
+A loop destructuring `try` results and call temporaries with `List`,
+`string`, nested-owner and `Box<T>?` fields ran 100k and 1M iterations at the
+same peak memory (28.4 MB) on source, Wasmi and Wasmtime; use after a
+destructure stays BE001. Full workspace tests 1955 passed, 0 failed.
+
 Open (not fixed):
 
-- (`Box<T>?` beside a plain nested struct already builds since the
-  plain-nested-struct layout fix.)
-- TE018: destructuring a `List`-owning struct returned by `try ... else`.
+- All listed LE900/TE018 items are fixed (`Box<T>?` beside a plain nested
+  struct already built after the plain-nested-struct layout fix). FW-04b
+  still owns F32 (`swap(xs[i], xs[j])`) and the F08 regression matrix.
 - Design limits: `borrow fn` parameters, assignment to a captured `var` in a
   `var fn`, copying a `fn` struct field, arrays move on assignment, `extern fn`
   only in the root module (call root wrappers through `use main::name`).

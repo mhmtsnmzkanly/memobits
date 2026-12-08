@@ -1138,6 +1138,10 @@ impl<'a> Builder<'a> {
             self.capture_consumed(source);
             return;
         }
+        if self.is_string_owner_struct(&Type::Struct(id)) {
+            self.lower_owner_destructure(fields, source, id, value.span);
+            return;
+        }
         for (position, pattern) in fields.iter().enumerate() {
             let index = definition
                 .fields
@@ -1163,6 +1167,57 @@ impl<'a> Builder<'a> {
             };
             let target = self.local_at(pattern as *const FieldPattern as usize);
             self.initialize_local(target, consume(extracted), pattern.span);
+        }
+    }
+    /// A heap-owning struct moves out whole: every field is extracted in
+    /// declaration order (the last extraction consumes the source) into its
+    /// pattern binding or a hidden discard local that the scope releases, so
+    /// each owner field has exactly one new owner and the source needs no
+    /// cleanup of its own. A temporary source is bound to a hidden local first.
+    fn lower_owner_destructure(
+        &mut self,
+        fields: &[FieldPattern],
+        source: Operand,
+        id: memobits_ir::TypeId,
+        span: Span,
+    ) {
+        let source = if matches!(source.source, Source::Local(_)) {
+            source
+        } else {
+            let staged = self.hidden_local("destructured value", Type::Struct(id), span);
+            self.initialize_local(staged, consume(source), span);
+            op(Source::Local(staged), span)
+        };
+        let types = self.types;
+        let definition = &types[id.0 as usize];
+        let count = definition.fields.len();
+        for (index, field) in definition.fields.iter().enumerate() {
+            let pattern = fields.iter().find(|pattern| pattern.field == field.name);
+            let field_span = pattern.map_or(span, |pattern| pattern.span);
+            let mut base = source;
+            base.mode = if index + 1 == count {
+                UseMode::Consume
+            } else {
+                UseMode::Read
+            };
+            let Some(extracted) = self.emit(
+                field_span,
+                InstructionKind::Extract {
+                    base,
+                    field: index as u32,
+                },
+                Some(field.ty.clone()),
+            ) else {
+                return;
+            };
+            let target = match pattern {
+                Some(pattern) => self.local_at(pattern as *const FieldPattern as usize),
+                None => self.hidden_local("discarded field", field.ty.clone(), span),
+            };
+            self.initialize_local(target, consume(extracted), field_span);
+        }
+        if let Source::Local(local) = source.source {
+            self.owned_locals.retain(|owned| *owned != local);
         }
     }
     /// Tuple patterns bind or discard every slot, then recursively destructure

@@ -11,7 +11,8 @@
 // String-owning tuples, and release only the active payload on a match or exit.
 // String-owning nominal structs move by value as owned internal arguments and
 // results, and nest in tuples, structs, enum payloads and fixed arrays (see
-// `owned_string_struct_argument`). Destructuring aliases, partial
+// `owned_string_struct_argument`) and destructure whole (see
+// `destructure_heap_owning_structs`). Destructuring aliases, partial
 // destructuring, and moving a field or element out of a live owner remain
 // unsupported.
 type NestedTupleRecord { values: (string, string), count: u32 }

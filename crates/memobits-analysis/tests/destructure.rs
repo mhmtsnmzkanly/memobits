@@ -190,6 +190,8 @@ fn tuple_destructuring_binds_positional_elements_and_consumes_the_source_once() 
         "let text := \"xy\".concat(\"!\"); let pair := (40 as u32, text); let (count, moved) := pair; let result := moved.len() + count;",
         "let text := \"xy\".concat(\"!\"); let pair := (text, 40 as u32); let (_, count) := pair; let result := count;",
         "let () := ();",
+        // A heap-owning struct moves out whole, every field in declaration order.
+        "let named := Named { text: \"xy\".concat(\"!\"), count: 40 }; let Named { count, text } := named; let result := text.len() + count;",
     ] {
         let codes = ownership(body);
         assert!(codes.is_empty(), "{body}: {codes:?}");
@@ -215,11 +217,6 @@ fn tuple_destructuring_rejects_invalid_patterns_and_accepts_nested_string_tuples
         "let text := \"xy\".concat(\"!\"); let (moved, count) := (text, 40 as u32);",
         "TE017",
         "requires a named owned tuple local",
-    );
-    rejected(
-        "let named := Named { text: \"xy\".concat(\"!\"), count: 40 }; let Named { text, count } := named;",
-        "TE018",
-        "a struct owning a heap String can only move directly into a new local",
     );
     rejected(
         "let pair := (1, true); let (same, same) := pair;",

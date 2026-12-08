@@ -291,6 +291,35 @@ test fn borrow_string_struct() {
     assert(moved.text.len() == 3);
 }
 
+// Destructuring a struct that owns heap storage (a `string`, a `List`, a
+// nested owner) moves every field into its binding and consumes the whole
+// struct, whether it is a named local or a call result such as `try ... else`.
+// Each moved field is released once by its new owner.
+type LabeledRows { label: TextLabel, rows: List<u32>, tag: u32 }
+
+fn labeled_rows(ok: bool) -> LabeledRows ! Error {
+    if !ok {
+        return Err(Error { code: 3 });
+    }
+    let text := "é".concat("!");
+    var rows: List<u32> = [4, 5];
+    rows.push(6);
+    Ok(LabeledRows { label: TextLabel { text: text, number: 9 }, rows: rows, tag: 2 })
+}
+
+test fn destructure_heap_owning_structs() {
+    let built := try labeled_rows(true) else { return; };
+    let LabeledRows { rows, tag, label } := built;
+    let TextLabel { number, text } := label;
+    assert(rows.len() == 3);
+    assert(tag + number == 11);
+    assert(text.len() == 3);
+    let LabeledRows { label: other, rows: more, tag: _tag } := try labeled_rows(true) else {
+        return;
+    };
+    assert(other.text.len() + more.len() == 6);
+}
+
 // A `borrow` or `share` parameter forwards to another helper whole
 // (`inspect_text_label(label)`) or through a `List` element
 // (`labels[i].borrow()`). A forwarded share can store a literal in a String

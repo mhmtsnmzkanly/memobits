@@ -1504,7 +1504,14 @@ pub(super) fn tuple_destructure_extractions(
                 .parameters
                 .first()
                 .is_some_and(|parameter| parameter.access == Access::Owned);
-        if !tuple_owns_string(program, type_id.0) && !owner_self {
+        // A heap-owning nominal struct destructured whole (every field in
+        // declaration order) moves out like a tuple.
+        let nominal_owner = program
+            .types
+            .get(type_id.0 as usize)
+            .is_some_and(|definition| definition.path.module.as_slice() != ["\0tuple"])
+            && owns_string_aggregate(program, &Type::Struct(*type_id));
+        if !tuple_owns_string(program, type_id.0) && !owner_self && !nominal_owner {
             position += 1;
             continue;
         }
