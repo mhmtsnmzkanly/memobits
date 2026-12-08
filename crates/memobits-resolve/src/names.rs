@@ -721,6 +721,10 @@ impl Checker<'_> {
                 StatementKind::Expression(e) => self.expr(e),
                 StatementKind::Return(Some(e)) => self.expr(e),
                 StatementKind::Loop(b) => self.block(b),
+                StatementKind::LoopIf { condition, body } => {
+                    self.expr(condition);
+                    self.block(body);
+                }
                 StatementKind::ForEach {
                     binding,
                     items,
@@ -852,7 +856,7 @@ impl Checker<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Unary { operand, .. } | ExprKind::Propagate(operand) => self.expr(operand),
             ExprKind::Binary { left, right, .. } => {
                 self.expr(left);
                 self.expr(right);

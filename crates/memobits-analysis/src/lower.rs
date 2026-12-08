@@ -2652,6 +2652,9 @@ impl<'a> Builder<'a> {
                     self.return_from_body(returned, statement.span);
                 }
                 StatementKind::Loop(body) => self.lower_loop(body, statement.span),
+                StatementKind::LoopIf { condition, body } => {
+                    self.lower_loop_if(condition, body, statement.span);
+                }
                 StatementKind::ForEach { items, body, .. } => {
                     self.lower_for_each(statement, items, body);
                 }
@@ -3285,6 +3288,38 @@ impl<'a> Builder<'a> {
         self.current = had_break.then_some(exit);
     }
 
+    fn lower_loop_if(&mut self, condition: &Expr, body: &Block, span: Span) -> Option<()> {
+        let header = self.new_block();
+        let entry = self.new_block();
+        let exit = self.new_block();
+        self.goto(header, Vec::new(), span);
+        self.current = Some(header);
+        let scope_start = self.owned_locals.len();
+        let cond_value = self.lower_expr(condition)?;
+        let cond_value = self.scalar(cond_value)?;
+        self.end_owned_locals(scope_start, condition.span);
+        let current = self.current?;
+        self.finish(
+            current,
+            TerminatorKind::Branch {
+                condition: read(cond_value),
+                then_edge: Edge {
+                    target: entry,
+                    arguments: Vec::new(),
+                },
+                else_edge: Edge {
+                    target: exit,
+                    arguments: Vec::new(),
+                },
+            },
+            Some(condition.span),
+        );
+        self.current = Some(entry);
+        let _had_break = self.lower_loop_body(body, header, exit, None);
+        self.current = Some(exit);
+        Some(())
+    }
+
     fn lower_loop_body(
         &mut self,
         body: &Block,
@@ -3462,6 +3497,91 @@ impl<'a> Builder<'a> {
         self.lower_loop_body(body, header, exit, None);
         self.current = Some(exit);
         Some(())
+    }
+
+    fn lower_propagate(&mut self, expr: &Expr, inner: &Expr) -> Option<Operand> {
+        let span = expr.span;
+        let source = self.lower_expr(inner)?;
+        let Some(ty @ Type::Enum(enum_id)) = self.operand_type(source) else {
+            unreachable!("checked propagate scrutinee")
+        };
+        let cell = self.hidden_local("propagate scrutinee", ty, span);
+        let moved = self.owned(source)?;
+        self.bind_local(cell, moved, span);
+        let tag = self.emit(
+            span,
+            InstructionKind::EnumTag {
+                base: read(op(Source::Local(cell), span)),
+            },
+            Some(Type::Primitive(Primitive::U32)),
+        )?;
+        let ok_block = self.new_block();
+        let err_block = self.new_block();
+        let edge = |target| Edge {
+            target,
+            arguments: Vec::new(),
+        };
+        let current = self.current?;
+        self.finish(
+            current,
+            TerminatorKind::Switch {
+                tag: read(tag),
+                ty: enum_id,
+                targets: vec![(0, edge(ok_block)), (1, edge(err_block))],
+                default: None,
+            },
+            Some(span),
+        );
+        let (ok_payload_ty, err_payload_ty) = {
+            let def = &self.types[enum_id.0 as usize];
+            (
+                def.variants[0].payload.first().cloned(),
+                def.variants[1].payload.first().cloned(),
+            )
+        };
+        self.current = Some(err_block);
+        let Type::Enum(ret_enum_id) = self.function.signature.result.as_ref().clone() else {
+            unreachable!("checked propagate return type")
+        };
+        let err_payload = match err_payload_ty {
+            Some(err_ty) => {
+                let extracted = self.emit(
+                    span,
+                    InstructionKind::VariantExtract {
+                        base: consume(op(Source::Local(cell), span)),
+                        variant: 1,
+                        field: 0,
+                    },
+                    Some(err_ty),
+                )?;
+                vec![consume(extracted)]
+            }
+            None => Vec::new(),
+        };
+        let ret_val = self.emit(
+            span,
+            InstructionKind::EnumNew {
+                ty: ret_enum_id,
+                variant: 1,
+                payload: err_payload,
+            },
+            Some(Type::Enum(ret_enum_id)),
+        )?;
+        self.return_from_body(Some(consume(ret_val)), span);
+
+        self.current = Some(ok_block);
+        match ok_payload_ty {
+            Some(ok_ty) => self.emit(
+                span,
+                InstructionKind::VariantExtract {
+                    base: consume(op(Source::Local(cell), span)),
+                    variant: 0,
+                    field: 0,
+                },
+                Some(ok_ty),
+            ),
+            None => self.unit(span),
+        }
     }
 
     fn lower_for_each(&mut self, statement: &Statement, items: &Expr, body: &Block) -> Option<()> {
@@ -3991,6 +4111,7 @@ impl<'a> Builder<'a> {
                     self.ty(expr),
                 )
             }
+            ExprKind::Propagate(inner) => self.lower_propagate(expr, inner),
             ExprKind::Cast { value, .. } => {
                 let source = self.lower_expr(value)?;
                 let source = self.scalar(source)?;

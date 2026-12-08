@@ -230,6 +230,10 @@ impl Resolver {
                     }
                 }
                 StatementKind::Loop(body) => self.block(body),
+                StatementKind::LoopIf { condition, body } => {
+                    self.expr(condition);
+                    self.block(body);
+                }
                 StatementKind::ForEach { items, body, .. } => {
                     self.expr(items);
                     self.block(body);
@@ -279,6 +283,7 @@ impl Resolver {
                 self.expr(value);
                 self.ty(target);
             }
+            ExprKind::Propagate(inner) => self.expr(inner),
             ExprKind::Binary { left, right, .. } => {
                 self.expr(left);
                 self.expr(right);

@@ -401,7 +401,9 @@ fn check_expr(
             check_expr(index, types, diagnostics);
         }
         ExprKind::Unary { operand, .. } => check_expr(operand, types, diagnostics),
-        ExprKind::Cast { value, .. } => check_expr(value, types, diagnostics),
+        ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => {
+            check_expr(value, types, diagnostics)
+        }
         ExprKind::Binary { left, right, .. } => {
             check_expr(left, types, diagnostics);
             check_expr(right, types, diagnostics);
@@ -479,6 +481,10 @@ fn check_block(
             StatementKind::Return(Some(value)) => check_expr(value, types, diagnostics),
             StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
             StatementKind::Loop(body) => check_block(body, types, diagnostics),
+            StatementKind::LoopIf { condition, body } => {
+                check_expr(condition, types, diagnostics);
+                check_block(body, types, diagnostics);
+            }
             StatementKind::ForEach { items, body, .. } => {
                 check_expr(items, types, diagnostics);
                 check_block(body, types, diagnostics);

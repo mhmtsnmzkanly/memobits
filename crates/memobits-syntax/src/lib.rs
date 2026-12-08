@@ -229,6 +229,10 @@ pub enum StatementKind {
     Expression(Expr),
     Return(Option<Expr>),
     Loop(Block),
+    LoopIf {
+        condition: Expr,
+        body: Block,
+    },
     ForEach {
         binding: String,
         items: Expr,
@@ -288,6 +292,7 @@ pub enum ExprKind {
         value: Box<Expr>,
         target: Type,
     },
+    Propagate(Box<Expr>),
     Binary {
         operator: String,
         left: Box<Expr>,
@@ -1931,6 +1936,14 @@ impl Parser {
         } else if self.eat("loop") {
             if self.at("{") {
                 StatementKind::Loop(self.block()?)
+            } else if self.eat("if") {
+                let saved = std::mem::replace(&mut self.no_struct, true);
+                let condition = self.expr(0);
+                self.no_struct = saved;
+                StatementKind::LoopIf {
+                    condition: condition?,
+                    body: self.block()?,
+                }
             } else {
                 let binding = self.name()?;
                 self.expect("in")?;
@@ -2878,6 +2891,13 @@ impl Parser {
                         value: Box::new(left),
                         target,
                     },
+                };
+                continue;
+            }
+            if minimum <= 15 && self.eat("?") {
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Propagate(Box::new(left)),
                 };
                 continue;
             }

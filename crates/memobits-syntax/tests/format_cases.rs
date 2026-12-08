@@ -283,3 +283,55 @@ fn same_syntax_ignores_positions_but_not_content() {
     // the formatter keeps user parentheses anyway (see the test above).
     assert!(same_syntax(&a.module, &e.module));
 }
+
+#[test]
+fn tool06_match_block_comma_and_single_line_use_lists_are_idempotent() {
+    // Empty and non-empty `{}` match arms, with and without trailing commas,
+    // single-line and multi-line, as middle and final arms.
+    let match_cases = [
+        "fn f(x: i32?) { match x { Some(_) => {}, None => {} } }\n",
+        "fn f(x: i32?) { match x { Some(_) => {} None => {}, } }\n",
+        "fn f(x: i32?) {\n    match x {\n        Some(_) => {},\n        None => {},\n    }\n}\n",
+        "fn f(x: i32?) {\n    match x {\n        Some(_) => { 1 },\n        None => {\n            2\n        },\n    }\n}\n",
+        "fn f(x: i32?) { match x { Some(_) => { first_long_statement(); second_long_statement(); }, None => {} } }\n",
+    ];
+    for case in match_cases {
+        let formatted = fmt(case);
+        assert_eq!(
+            fmt(&formatted),
+            formatted,
+            "match case not idempotent:\n{case}"
+        );
+    }
+
+    // Single-line `use` lists (single item, multiple items, trailing comma,
+    // nested lists, and over-width lists that must wrap).
+    let use_cases = [
+        "use a::{b};\n",
+        "use a::{b,};\n",
+        "use a::b::{c, d};\n",
+        "use a::b::{c, d,};\n",
+        "use a::{b as x, c, d as y};\n",
+        "pub use very_long_package_name::very_long_submodule_name::{first_exported_symbol, second_exported_symbol, third_exported_symbol};\n",
+    ];
+    for case in use_cases {
+        let formatted = fmt(case);
+        assert_eq!(
+            fmt(&formatted),
+            formatted,
+            "use case not idempotent:\n{case}"
+        );
+    }
+    assert_eq!(fmt("use a::{b,};\n"), "use a::{b};\n");
+    assert_eq!(fmt("use a::b::{c, d,};\n"), "use a::b::{c, d};\n");
+}
+
+#[test]
+fn fw05_loop_if_and_postfix_propagate_format_idempotently() {
+    let source = "fn f(items: borrow List<u32>, limit: u32) -> u32? {\n    var i := 0u32;\n    loop if i < limit && items.len() > 0 {\n        let x := items.get(i)?;\n        i += 1;\n    }\n    Some(i)\n}\n";
+    assert_eq!(fmt(source), source);
+    let compact = "fn g(x: i32?) -> i32? { let y := x?; loop if y > 0 { break; } Some(y) }\n";
+    let formatted = fmt(compact);
+    assert_eq!(fmt(&formatted), formatted);
+    assert!(formatted.contains("x?"));
+}

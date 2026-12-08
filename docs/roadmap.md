@@ -28,16 +28,15 @@ come before architecture work.
 | FW-00 regression baseline | Verified |
 | FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
 | FW-02 small additions | Done locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
-| FW-04a read-only ownership audit | Can start in parallel with FW-02 |
+| FW-04a read-only ownership audit | Verified locally (`audit/ownership-slice.md`) |
+| FW-05 control flow and propagation | Done locally: LANG-09 (`loop if`) and LANG-14 (postfix `?`) |
+| FW-06 host and tooling | In progress: TOOL-04 (`write_str`) and TOOL-06 (`mb fmt` idempotence) done locally; TOOL-07 pending owner approval |
 
 ## Next
 
-1. FW-05 (`loop if`, then `?`).
-2. FW-04b (OWN-08 engine fix, high risk) after the FW-04a audit.
-3. FW-06 host and tooling (TOOL-04 `write_str` shipped in FW-06a; remaining:
-   TOOL-06, TOOL-07; TOOL-07 needs owner approval before touching
-   `crates/memobits-cli/tests/`).
-4. Decision gate DG-1: review the experimental findings, then open
+1. FW-04b (OWN-08 engine fix, high risk) after the FW-04a audit.
+2. FW-06c (TOOL-07; needs owner approval before touching `crates/memobits-cli/tests/`).
+3. Decision gate DG-1: review the experimental findings, then open
    architecture phases only where the evidence justifies them.
 
 ## Later or conditional

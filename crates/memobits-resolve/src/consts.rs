@@ -345,7 +345,7 @@ fn module_names_repeat_count(module: &Module) -> bool {
             ExprKind::Tuple(items) => items.iter().any(|i| expr(&i.value)),
             ExprKind::Index { base, index } => expr(base) || expr(index),
             ExprKind::Unary { operand, .. } => expr(operand),
-            ExprKind::Cast { value, .. } => expr(value),
+            ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => expr(value),
             ExprKind::Binary { left, right, .. } => expr(left) || expr(right),
             ExprKind::Call {
                 callee, arguments, ..
@@ -377,6 +377,7 @@ fn module_names_repeat_count(module: &Module) -> bool {
             | StatementKind::Return(Some(value)) => expr(value),
             StatementKind::Assign { target, value, .. } => expr(target) || expr(value),
             StatementKind::Loop(body) => block(body),
+            StatementKind::LoopIf { condition, body } => expr(condition) || block(body),
             StatementKind::ForEach { items, body, .. } => expr(items) || block(body),
             StatementKind::RangeLoop {
                 start, end, body, ..
@@ -1685,6 +1686,10 @@ impl Rewriter<'_, '_> {
                 }
                 StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
                 StatementKind::Loop(body) => self.block(body),
+                StatementKind::LoopIf { condition, body } => {
+                    self.expr(condition);
+                    self.block(body);
+                }
                 StatementKind::ForEach {
                     binding,
                     items,
@@ -2117,6 +2122,7 @@ impl Rewriter<'_, '_> {
                 self.expr(index);
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Propagate(inner) => self.expr(inner),
             ExprKind::Cast { value, target } => {
                 self.expr(value);
                 self.ty(target);

@@ -31,8 +31,8 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-03 | Verified locally — FW-03a (LANG-11), FW-03b (LANG-10), FW-03c (LANG-12), FW-03d (`char::from_u32`) done locally, awaiting CI | FW-02 |
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Planned (high risk) | FW-04a |
-| FW-05 | Planned | FW-03 |
-| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) verified locally; TOOL-06/TOOL-07 pending (TOOL-07 needs owner approval) | FW-05 |
+| FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
+| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; TOOL-07 pending (needs owner approval) | FW-05 |
 | DG-1 | Gate | FW-00 to FW-06 |
 | 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
 | 01b | Planned | 01a |
@@ -822,3 +822,34 @@ TOOL-04 to TOOL-07 (see the decisions document, 2026-12-07 review).
   test (`char_from_u32_checks_its_call_shape`).
 - Deviations / risks: the table is general by structure but holds one entry;
   adding another built-in needs its own checker and lowering arm.
+
+## FW-06b — TOOL-06: `mb fmt` fixed-point verification (2026-12-08)
+
+- Status: Verified locally on branch `feat/tool06-fw05`.
+- Findings: `format_source` already runs up to 8 iterations and enforces
+  idempotence in `verify()`, and `match_doc`/`Brace::Use` already handle `{}`
+  match-arm commas and single-line `use` lists.
+- Tests added: `tool06_match_block_comma_and_single_line_use_lists_are_idempotent`
+  in `crates/memobits-syntax/tests/format_cases.rs`, plus `every_example_is_formatted`
+  and `format_corpus` verification.
+
+## FW-05 — LANG-09 (`loop if`) and LANG-14 (postfix `?`) (2026-12-08)
+
+- Status: Verified locally on branch `feat/tool06-fw05`.
+- Implementation:
+  - `LANG-09`: `StatementKind::LoopIf { condition, body }` parsed under `loop if`,
+    checked for `bool` condition and non-diverging control flow, lowered in
+    `lower_loop_if` with per-iteration condition temporary cleanup (`end_owned_locals`),
+    supporting `break`, `continue`, nested loops, and early returns.
+  - `LANG-14`: `ExprKind::Propagate(Box<Expr>)` parsed at postfix precedence 15,
+    checked against `Option`/`Result` scrutinees and compatible enclosing function
+    return types (TE029 on non-outcome operands, TE007 on incompatible return/error
+    types), lowered via `Switch` / `VariantExtract` / `EnumNew` / `return_from_body`.
+- Tests added:
+  - Guide (`examples/guide/`): 4 new `test fn`s (`conditional_loop_if`,
+    `conditional_loop_if_cleanup_and_loans` in `numbers.mb`; `postfix_propagate_option`,
+    `postfix_propagate_result` in `enums_outcomes.mb`); guide count 237 -> 241.
+  - CLI (`crates/memobits-cli/tests/fw05_control_flow.rs`): 4 tests covering
+    source + standalone Wasm execution and negative diagnostics.
+  - Syntax (`crates/memobits-syntax/tests/format_cases.rs`):
+    `fw05_loop_if_and_postfix_propagate_format_idempotently`.

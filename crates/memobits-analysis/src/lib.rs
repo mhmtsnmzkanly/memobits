@@ -47,6 +47,10 @@ fn check_block(block: &Block, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) 
             StatementKind::Return(Some(expr)) => check_expr(expr, in_loop, diagnostics),
             StatementKind::Return(None) => {}
             StatementKind::Loop(body) => check_block(body, true, diagnostics),
+            StatementKind::LoopIf { condition, body } => {
+                check_expr(condition, in_loop, diagnostics);
+                check_block(body, true, diagnostics);
+            }
             StatementKind::ForEach { items, body, .. } => {
                 check_expr(items, in_loop, diagnostics);
                 check_block(body, true, diagnostics);
@@ -99,7 +103,9 @@ fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
             check_expr(index, in_loop, diagnostics);
         }
         ExprKind::Unary { operand, .. } => check_expr(operand, in_loop, diagnostics),
-        ExprKind::Cast { value, .. } => check_expr(value, in_loop, diagnostics),
+        ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => {
+            check_expr(value, in_loop, diagnostics)
+        }
         ExprKind::Binary { left, right, .. } => {
             check_expr(left, in_loop, diagnostics);
             check_expr(right, in_loop, diagnostics);

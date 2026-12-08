@@ -59,7 +59,7 @@ This permits calls that mutate the closure environment and preserves the
 payload's ownership cleanup. A borrowing or projected in-place match does not
 grant mutation; its payload binding remains read-only.
 
-## Conditional loops: `loop if` (accepted 2026-12-07, user decision, not yet implemented)
+## Conditional loops: `loop if` (accepted 2026-12-07, shipped in FW-05)
 
 A loop with a condition is written with the existing `loop` keyword and `if`:
 
@@ -84,8 +84,7 @@ loop if count != 4 {
 - **Not decided.** The one-time `after` block (natural completion without
   `break`), labelled loops and `defer` stay open (ideas, IDEA-NOTE-L06/L08/L10).
   Binding forms such as `loop let v := e if cond` are not part of this decision.
-- **Status.** Accepted language direction; the parser, analysis, lowering and
-  guide coverage are not implemented. See [LANG-09](feature-inventory.md).
+- **Status.** Shipped in FW-05 (`StatementKind::LoopIf`, guide tests in `examples/guide/src/numbers.mb`). See [LANG-09](feature-inventory.md).
 
 ## Review of pending language ideas (2026-12-07)
 
@@ -102,7 +101,7 @@ and TOOL-04 (`write_str`), which have shipped (see the
 - Associated functions without `self` in inherent `extend` blocks, `Type::name(...)` (LANG-11; shipped in FW-03a, 2026-12-08; a trailing or standalone `extend` of a type declared in the same module; `extend ... of Interface` and interfaces still need a receiver).
 - A `string` literal can be passed to a `borrow string` parameter (LANG-12; shipped in FW-03c, 2026-12-08; literals only, other temporaries and `share string` parameters are unchanged).
 - `char as u32`, `char::from_u32`, and numeric literal suffixes (LANG-13; `char as u32` and numeric literal suffixes shipped in FW-02b, 2026-12-08; `char::from_u32` shipped in FW-03d, 2026-12-08 as a built-in associated function of `char`).
-- Postfix `?` as sugar for `try ... else { return ... }` (LANG-14).
+- Postfix `?` as sugar for `try ... else { return ... }` (LANG-14; shipped in FW-05).
 - Module-level `const` arrays (LANG-15; shipped in FW-02c, 2026-12-08; copy scalars and nested const arrays up to 4096 total elements, depth 8, expression depth 64).
 - `is_some`, `is_none`, `is_ok`, `is_err` (LANG-16; shipped in FW-02a, 2026-12-08).
 - `List::remove`, `List::insert`, and `swap` with two dynamic indices (COL-08; `List::remove` and `List::insert` shipped in FW-02d, 2026-12-08; dynamic-index `swap` waits for FW-04).

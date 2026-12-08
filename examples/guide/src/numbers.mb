@@ -452,3 +452,67 @@ test fn const_array_binding_and_char() {
     }
     assert(matches == 1u32);
 }
+
+// `loop if <bool> { ... }` evaluates its condition before every iteration,
+// including the first; `break` and `continue` work as in `loop`.
+test fn conditional_loop_if() {
+    var zero_runs := 0;
+    loop if false {
+        zero_runs += 1;
+    }
+    assert(zero_runs == 0);
+
+    var count := 0;
+    var sum := 0;
+    loop if count < 6 {
+        count += 1;
+        if count == 3 {
+            continue;
+        }
+        if count == 5 {
+            break;
+        }
+        sum += count;
+    }
+    assert(sum == 7);
+
+    var outer := 0;
+    var pairs := 0;
+    loop if outer < 3 {
+        var inner := 0;
+        loop if inner < 2 {
+            pairs += 1;
+            inner += 1;
+        }
+        outer += 1;
+    }
+    assert(pairs == 6);
+}
+
+fn loop_if_early_return(stop_at: i32) -> i32 {
+    var i := 0;
+    loop if i < 5 {
+        let scratch := "item".concat("!");
+        i += 1;
+        if i == stop_at {
+            return i + scratch.len() as i32;
+        }
+    }
+    i
+}
+
+test fn conditional_loop_if_cleanup_and_loans() {
+    var text := "ab".concat("cd");
+    var steps := 0;
+    loop if text.len() > 1 {
+        let temp := "x".concat("y");
+        steps += 1;
+        if steps == 2 && temp.len() == 2 {
+            break;
+        }
+    }
+    assert(steps == 2);
+    assert(text.len() == 4);
+    assert(loop_if_early_return(2) == 7);
+    assert(loop_if_early_return(9) == 5);
+}

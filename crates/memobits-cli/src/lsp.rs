@@ -1276,6 +1276,10 @@ fn collect_block_locals(
                 collect_expr_locals(value, tokens, output);
             }
             StatementKind::Loop(body) => collect_block_locals(body, tokens, output),
+            StatementKind::LoopIf { condition, body } => {
+                collect_expr_locals(condition, tokens, output);
+                collect_block_locals(body, tokens, output);
+            }
             StatementKind::ForEach {
                 binding,
                 items,
@@ -1350,6 +1354,7 @@ fn collect_expr_locals(
         | ExprKind::ConstArray(value)
         | ExprKind::Unary { operand: value, .. }
         | ExprKind::Cast { value, .. }
+        | ExprKind::Propagate(value)
         | ExprKind::Field { base: value, .. } => collect_expr_locals(value, tokens, output),
         ExprKind::Index { base, index }
         | ExprKind::Binary {

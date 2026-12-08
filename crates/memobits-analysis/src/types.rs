@@ -560,6 +560,7 @@ fn flow_block(block: &Block) -> Flow {
                 falls: flow_block(body).breaks,
                 breaks: false,
             },
+            StatementKind::LoopIf { condition, .. } => flow_expr(condition),
             StatementKind::ForEach { items, .. } => flow_expr(items),
             StatementKind::RangeLoop { start, end, .. } => flow_expr(start).then(flow_expr(end)),
             StatementKind::Break => Flow {
@@ -598,9 +599,9 @@ fn flow_expr(expr: &Expr) -> Flow {
         }
         ExprKind::ConstArray(inner) => flow_expr(inner),
         ExprKind::Index { base, index } => flow_expr(base).then(flow_expr(index)),
-        ExprKind::Unary { operand, .. } | ExprKind::Cast { value: operand, .. } => {
-            flow_expr(operand)
-        }
+        ExprKind::Unary { operand, .. }
+        | ExprKind::Cast { value: operand, .. }
+        | ExprKind::Propagate(operand) => flow_expr(operand),
         ExprKind::Binary {
             operator,
             left,
@@ -1416,6 +1417,9 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                     .as_ref()
                     .is_some_and(|expression| expr_has(expression, name, shadowed)),
                 StatementKind::Loop(body) => block_has(body, name, shadowed),
+                StatementKind::LoopIf { condition, body } => {
+                    expr_has(condition, name, shadowed) || block_has(body, name, shadowed)
+                }
                 StatementKind::ForEach {
                     binding,
                     items,
@@ -1454,7 +1458,8 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
             ExprKind::RepeatArray { value, .. }
             | ExprKind::ConstArray(value)
             | ExprKind::Unary { operand: value, .. }
-            | ExprKind::Cast { value, .. } => expr_has(value, name, shadowed),
+            | ExprKind::Cast { value, .. }
+            | ExprKind::Propagate(value) => expr_has(value, name, shadowed),
             ExprKind::Index { base, index } => {
                 expr_has(base, name, shadowed) || expr_has(index, name, shadowed)
             }
@@ -3135,6 +3140,11 @@ impl Checker {
                     );
                 }
                 StatementKind::Loop(body) => {
+                    self.block(body, None);
+                }
+                StatementKind::LoopIf { condition, body } => {
+                    let cond = read_type(self.expr(condition, Some(&BOOL)));
+                    self.ensure(&cond, &BOOL, condition.span);
                     self.block(body, None);
                 }
                 StatementKind::ForEach {
@@ -8042,6 +8052,82 @@ impl Checker {
                             expr.span,
                             format!("unsupported unary operator '{operator}'"),
                         );
+                        Ty::Error
+                    }
+                }
+            }
+            ExprKind::Propagate(inner) => {
+                self.allow_array_value(inner);
+                let inner_ty = read_type(self.expr(inner, None));
+                let (template, id) = match &inner_ty {
+                    Ty::Enum(id, _) => (self.table.enum_template(*id).map(|t| t.id), Some(*id)),
+                    _ => (None, None),
+                };
+                match (template, id) {
+                    (Some(registry::TemplateId::Option), Some(id)) => {
+                        let ret_template = match &self.result {
+                            Ty::Enum(ret_id, _) => self.table.enum_template(*ret_id).map(|t| t.id),
+                            _ => None,
+                        };
+                        if ret_template != Some(registry::TemplateId::Option) {
+                            if self.result != Ty::Error {
+                                self.error(
+                                    7,
+                                    expr.span,
+                                    format!(
+                                        "`?` on `{}` requires the enclosing function to return an `Option` type, found {}",
+                                        name(&inner_ty),
+                                        name(&self.result)
+                                    ),
+                                );
+                            }
+                            return Ty::Error;
+                        }
+                        let info = self.table.info(id);
+                        info.variants[0].payload[0].clone()
+                    }
+                    (Some(registry::TemplateId::Result), Some(id)) => {
+                        let ret_err = match &self.result {
+                            Ty::Enum(ret_id, _)
+                                if self.table.enum_template(*ret_id).map(|t| t.id)
+                                    == Some(registry::TemplateId::Result) =>
+                            {
+                                let ret_info = self.table.info(*ret_id);
+                                Some(ret_info.variants[1].payload[0].clone())
+                            }
+                            _ => None,
+                        };
+                        let Some(ret_err) = ret_err else {
+                            if self.result != Ty::Error {
+                                self.error(
+                                    7,
+                                    expr.span,
+                                    format!(
+                                        "`?` on `{}` requires the enclosing function to return a `Result` type, found {}",
+                                        name(&inner_ty),
+                                        name(&self.result)
+                                    ),
+                                );
+                            }
+                            return Ty::Error;
+                        };
+                        let info = self.table.info(id);
+                        let err_ty = info.variants[1].payload[0].clone();
+                        let ok_ty = info.variants[0].payload[0].clone();
+                        self.ensure(&err_ty, &ret_err, expr.span);
+                        ok_ty
+                    }
+                    _ => {
+                        if !matches!(inner_ty, Ty::Never | Ty::Error) {
+                            self.error(
+                                29,
+                                expr.span,
+                                format!(
+                                    "`?` requires a `T ! E` or `T?` value, found {}",
+                                    name(&inner_ty)
+                                ),
+                            );
+                        }
                         Ty::Error
                     }
                 }
