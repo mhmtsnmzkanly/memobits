@@ -4682,12 +4682,20 @@ impl<'a> Builder<'a> {
                 || matches!(
                     scrutinee.kind,
                     ExprKind::Index { .. } | ExprKind::Field { .. }
-                ) {
+                )
+                || (matches!(scrutinee.kind, ExprKind::Path(_))
+                    && matches!(scrutinee_ty, Some(Type::Enum(_))))
+            {
                 let (root, mut projections) = self.lower_place(scrutinee)?;
                 for _ in 0..depth {
                     projections.push(Projection::Deref);
                 }
-                self.address_chain(root, &projections, Access::Borrow, span)?
+                if projections.is_empty() {
+                    // A named local is borrowed whole and read in place.
+                    self.borrow(root, Access::Borrow)?
+                } else {
+                    self.address_chain(root, &projections, Access::Borrow, span)?
+                }
             } else if matches!(scrutinee_ty, Some(Type::String)) {
                 // Matched in place: the string is read, never moved.
                 self.lower_read_receiver(scrutinee)?

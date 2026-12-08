@@ -21,6 +21,26 @@ test fn trailing_enum_extension() {
     assert(signal.is_active());
 }
 
+// Matching a named local whose enum carries only primitive payloads (such as
+// `u32?`) reads it in place and copies the payload, so the local stays usable.
+test fn primitive_option_match_keeps_local() {
+    var slot: u32? = Some(7u32);
+    var total := 0u32;
+    loop i in 0u32..3u32 {
+        match slot {
+            Some(v) => { total += v; }
+            None => {}
+        }
+    }
+    assert(total == 21u32);
+    slot = None;
+    let emptied := match slot {
+        Some(_) => false,
+        None => true,
+    };
+    assert(emptied);
+}
+
 test fn enum_associated_function() {
     let started := Signal::from_flag(true);
     assert(started.is_active());

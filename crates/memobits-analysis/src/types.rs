@@ -5671,6 +5671,25 @@ impl Checker {
             )
         })
     }
+    /// A named local of type `T?` with a primitive `T` (such as `u32?`): matching it in place copies the payload, so the local stays
+    /// available instead of being consumed.
+    fn copy_only_local_enum(&self, scrutinee: &Expr, ty: &Ty) -> bool {
+        let (ExprKind::Path(path), Ty::Enum(id, _)) = (&scrutinee.kind, ty) else {
+            return false;
+        };
+        path.len() == 1
+            && self.lookup(&path[0]).is_some()
+            && self
+                .table
+                .enum_template(*id)
+                .is_some_and(|template| template.id == registry::TemplateId::Option)
+            && self.table.info(*id).variants.iter().all(|variant| {
+                variant
+                    .payload
+                    .iter()
+                    .all(|payload| matches!(payload, Ty::Primitive(kind) if *kind != "Unit"))
+            })
+    }
     /// A path `Enum::Variant` (the enum possibly qualified or imported): the
     /// enum's type and the variant's index, `None` inside when the enum has no
     /// such variant. `None` overall when the path does not name an enum.
@@ -6128,7 +6147,7 @@ impl Checker {
                 borrowed = matches!(
                     scrutinee.kind,
                     ExprKind::Index { .. } | ExprKind::Field { .. }
-                );
+                ) || self.copy_only_local_enum(scrutinee, &scrutinee_ty);
                 column = Some(scrutinee_ty.clone());
             }
             // Integers, floats, bool, char and strings are matched in place:
