@@ -686,13 +686,14 @@ impl Folder<'_> {
                     (source.is_numeric() && target_ty.is_numeric())
                         || (source == CTy::Char && *target_ty == CTy::U32)
                 });
+                let is_char_target = target_ty == Some(CTy::Char);
                 let Some(target_ty) = target_ty.filter(|_| valid) else {
-                    return self.fail(
-                        Category::Type,
-                        7,
-                        expr.span,
-                        "numeric casts require an integer or floating-point source and target (or `char as u32`)",
-                    );
+                    let message = if is_char_target {
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`); use `char::from_u32(...)` to convert a `u32` to `char?`"
+                    } else {
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`)"
+                    };
+                    return self.fail(Category::Type, 7, expr.span, message);
                 };
                 let result = cast(&source, &value, &target_ty);
                 Some((target_ty, result))

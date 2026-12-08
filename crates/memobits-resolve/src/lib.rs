@@ -939,11 +939,15 @@ fn resolve_with_packages(
                         )
                 }) =>
             {
-                result.diagnostics.push(error(
-                    6,
-                    format!("definition '{}::{name}' does not exist", module),
-                    reference.span,
-                ))
+                let message = if module == templates::ALLOC_MODULE && definition_name == "List" {
+                    format!(
+                        "definition '{}::{name}' does not exist; `List` has no associated functions — create a List with `[]` or `[...]`",
+                        module
+                    )
+                } else {
+                    format!("definition '{}::{name}' does not exist", module)
+                };
+                result.diagnostics.push(error(6, message, reference.span))
             }
             Some((_, _, true)) if reference.requires_type && reference.or_const => {}
             Some((_, is_type, _)) if reference.requires_type && (!is_type || variant.is_some()) => {

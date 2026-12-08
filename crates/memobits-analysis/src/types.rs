@@ -2224,9 +2224,11 @@ impl Checker {
         start_ty
     }
     fn ensure(&mut self, actual: &Ty, expected: &Ty, span: Span) {
-        // A primitive read through a reference is copied implicitly.
-        if let (Ty::Reference { inner, .. }, Ty::Primitive(_)) = (actual, expected) {
-            if matches!(inner.as_ref(), Ty::Primitive(_)) {
+        // A primitive or payload-free enum read through a reference is copied implicitly.
+        if let Ty::Reference { inner, .. } = actual {
+            let copy_through_ref = matches!(inner.as_ref(), Ty::Primitive(_))
+                || matches!(inner.as_ref(), Ty::Enum(id, _) if self.is_payload_free_enum(*id));
+            if copy_through_ref && matches!(expected, Ty::Primitive(_) | Ty::Enum(..)) {
                 return self.ensure(inner, expected, span);
             }
         }
@@ -4500,6 +4502,10 @@ impl Checker {
             if param.access != IrAccess::Owned
                 && !reference_access_matches(&actual, param.access)
                 && !matches!(actual, Ty::Function(..))
+                && !(direct
+                    && param.access == IrAccess::Borrow
+                    && actual == Ty::String
+                    && matches!(arg.kind, ExprKind::StringLiteral(_)))
             {
                 self.error(
                     17,
@@ -5523,7 +5529,11 @@ impl Checker {
                             })
                             .collect::<Vec<_>>();
                         let message = match provided.as_slice() {
-                            [] => format!("struct '{struct_name}' has no field '{field_name}'"),
+                            [] => self
+                                .associated_function_hint(&base_ty_for_hint, field_name)
+                                .unwrap_or_else(|| {
+                                    format!("struct '{struct_name}' has no field '{field_name}'")
+                                }),
                             [only] => format!(
                                 "method '{field_name}' comes from the bound {only}; select it with `of`"
                             ),
@@ -5552,14 +5562,18 @@ impl Checker {
             }
             Ty::Never | Ty::Error => Ty::Error,
             other => {
-                let message = if matches!(other, Ty::Reference { .. }) {
-                    "field access requires a struct value or a reference to one".to_owned()
-                } else {
-                    format!(
-                        "field access requires a struct value, found {}",
-                        name(&other)
-                    )
-                };
+                let message = self
+                    .associated_function_hint(&other, field_name)
+                    .unwrap_or_else(|| {
+                        if matches!(other, Ty::Reference { .. }) {
+                            "field access requires a struct value or a reference to one".to_owned()
+                        } else {
+                            format!(
+                                "field access requires a struct value, found {}",
+                                name(&other)
+                            )
+                        }
+                    });
                 self.error(24, expr.span, message);
                 Ty::Error
             }
@@ -5582,6 +5596,33 @@ impl Checker {
                 .variants
                 .iter()
                 .all(|variant| variant.payload.is_empty())
+    }
+    fn associated_function_hint(&self, ty: &Ty, field_name: &str) -> Option<String> {
+        let mut current = ty;
+        loop {
+            match current {
+                Ty::Reference { inner, .. } | Ty::Box(inner) => current = inner,
+                _ => break,
+            }
+        }
+        let raw_name = match current {
+            Ty::Struct(_, name) | Ty::Enum(_, name) => name.split('<').next().unwrap_or(name),
+            Ty::Primitive(name) => *name,
+            _ => return None,
+        };
+        let short_name = raw_name.rsplit("::").next().unwrap_or(raw_name);
+        let matches_fn = [raw_name, short_name].into_iter().any(|prefix| {
+            let qualified = format!("{prefix}::{field_name}");
+            self.functions.contains_key(&qualified)
+                || self.generic_functions.contains_key(&qualified)
+        }) || memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
+            .iter()
+            .any(|&(target, method)| target == short_name && method == field_name);
+        matches_fn.then(|| {
+            format!(
+                "'{short_name}::{field_name}' is an associated function without `self`; call it as `{short_name}::{field_name}(...)`"
+            )
+        })
     }
     /// A path `Enum::Variant` (the enum possibly qualified or imported): the
     /// enum's type and the variant's index, `None` inside when the enum has no
@@ -8145,11 +8186,12 @@ impl Checker {
                 {
                     target
                 } else {
-                    self.error(
-                        7,
-                        expr.span,
-                        "numeric casts require an integer or floating-point source and target (or `char as u32`)",
-                    );
+                    let message = if target == Ty::Primitive("char") {
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`); use `char::from_u32(...)` to convert a `u32` to `char?`"
+                    } else {
+                        "numeric casts require an integer or floating-point source and target (or `char as u32`)"
+                    };
+                    self.error(7, expr.span, message);
                     Ty::Error
                 }
             }

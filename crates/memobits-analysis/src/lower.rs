@@ -1336,7 +1336,21 @@ impl<'a> Builder<'a> {
         if let Some(Type::Reference { access, inner }) = self.operand_type(operand) {
             operand.mode = access_mode(access);
             let span = operand.span.unwrap_or(self.function.span);
-            self.load(operand, *inner, span)
+            if self.is_copy_enum(Some(&inner)) {
+                let copy = self.emit(
+                    span,
+                    InstructionKind::Copy {
+                        source: read(operand),
+                    },
+                    Some(*inner),
+                )?;
+                if let Source::Value(id) = copy.source {
+                    self.loaded.insert(id.0);
+                }
+                Some(copy)
+            } else {
+                self.load(operand, *inner, span)
+            }
         } else {
             Some(operand)
         }
