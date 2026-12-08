@@ -1,0 +1,310 @@
+//! FW-07 ownership fixes under a Wasm memory cap: each program repeats the
+//! fixed shape with 4 KiB heap strings thousands of times while the memory
+//! maximum is the initial size plus one page, so any per-iteration leak traps.
+//! Covered: an owned `string` parameter moved into a struct field, a derived
+//! `Error` with a heap `string` field returned and propagated by value,
+//! `head = f(head)` on a `Box<T>?` chain, a forwarded `share List<T>` parameter
+//! that relabels and clears heap elements, and destructuring heap-owning
+//! structs from `try ... else`. A control program that keeps every string
+//! proves the cap traps real growth.
+
+mod common;
+
+use common::Fixture;
+use std::fs;
+
+const ITERATIONS: u32 = 2_048;
+const TEXT_BYTES: usize = 4_096;
+
+fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
+    let mut value = 0;
+    let mut shift = 0;
+    loop {
+        let byte = bytes[*cursor];
+        *cursor += 1;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+        assert!(shift < 35, "invalid Wasm LEB128");
+    }
+}
+
+fn write_uleb(mut value: u32, output: &mut Vec<u8>) {
+    loop {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        output.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+/// Lower this test artifact's memory maximum while preserving every other
+/// section. The extra page permits the first String blocks and then forces
+/// repeated iterations to reuse released blocks.
+fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
+    assert_eq!(&bytes[..8], b"\0asm\x01\0\0\0");
+    let mut module = bytes[..8].to_vec();
+    let mut section_start = 8;
+    let mut result = None;
+    while section_start < bytes.len() {
+        let id = bytes[section_start];
+        let mut header_cursor = section_start + 1;
+        let payload_len = read_uleb(bytes, &mut header_cursor) as usize;
+        let payload_start = header_cursor;
+        let section_end = payload_start + payload_len;
+        assert!(section_end <= bytes.len(), "truncated Wasm section");
+        if id != 5 {
+            module.extend_from_slice(&bytes[section_start..section_end]);
+        } else {
+            assert!(result.is_none(), "unexpected second Wasm memory section");
+            let mut cursor = payload_start;
+            assert_eq!(read_uleb(bytes, &mut cursor), 1, "expected one memory");
+            let limits = read_uleb(bytes, &mut cursor);
+            assert_ne!(limits & 1, 0, "expected a declared maximum");
+            let initial = read_uleb(bytes, &mut cursor);
+            let maximum_start = cursor;
+            let old_maximum = read_uleb(bytes, &mut cursor);
+            let new_maximum = initial + 1;
+            assert!(new_maximum <= old_maximum);
+
+            let mut payload = bytes[payload_start..maximum_start].to_vec();
+            // Replace only the maximum LEB, retaining any remaining memories.
+            write_uleb(new_maximum, &mut payload);
+            payload.extend_from_slice(&bytes[cursor..section_end]);
+            module.push(id);
+            write_uleb(payload.len() as u32, &mut module);
+            module.extend_from_slice(&payload);
+            result = Some((initial, new_maximum));
+        }
+        section_start = section_end;
+    }
+    let (initial, maximum) = result.expect("Wasm memory section");
+    (module, initial, maximum)
+}
+
+/// Run `source` from source and as a memory-capped Wasm artifact; both must
+/// print `expected` (`u32` on source, `i32` through the Wasm runner).
+fn assert_bounded(name: &str, source: &str, expected: u32) {
+    let f = Fixture::new("memobits-fw07-memory");
+    f.write(
+        "project.toml",
+        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+    );
+    f.write("src/main.mb", source);
+    let run = f.run(&["run"]);
+    assert!(
+        run.status.success(),
+        "{name} source failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        format!("Result: u32({expected})\n"),
+        "{name} source"
+    );
+    let build = f.run(&["build", "--output", "app.wasm"]);
+    assert!(
+        build.status.success(),
+        "{name} build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let path = f.0.join("app.wasm");
+    let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
+    fs::write(&path, capped).unwrap();
+    let wasm = f.run(&["run", "app.wasm"]);
+    assert!(
+        wasm.status.success(),
+        "{name} capped Wasm run failed: {}",
+        String::from_utf8_lossy(&wasm.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&wasm.stdout),
+        format!("Result: i32({expected})\n"),
+        "{name} Wasm"
+    );
+}
+
+fn text() -> String {
+    "x".repeat(TEXT_BYTES)
+}
+
+#[test]
+fn owned_string_parameters_moved_into_fields_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"type Label {{ text: string, size: u32 }}
+fn make(text: string) -> Label {{ Label {{ text: text, size: 1 }} }}
+fn width(label: borrow Label) -> u32 {{ label.text.len() + label.size }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let heap := "{text}".concat("");
+        let a := make(heap);
+        let b := make("lit");
+        total += width(a.borrow()) - {TEXT_BYTES} + width(b.borrow());
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    // Per iteration: 1 + (3 + 1).
+    assert_bounded("owned-param-field", &source, 5 * ITERATIONS);
+}
+
+#[test]
+fn derived_errors_with_heap_messages_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"type Failure: Error {{ message: string }}
+fn failure() -> Failure {{
+    let message := "{text}".concat("");
+    Failure {{ code: 7, message: message }}
+}}
+fn attempt(fail: bool) -> u32 ! Failure {{
+    if fail {{
+        let error := failure();
+        return Err(error);
+    }}
+    Ok(1)
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let value := try attempt(true) else {{ 2 }};
+        let result := attempt(true);
+        let code := match result {{ Ok(v) => v, Err(error) => error.code }};
+        let kept := failure();
+        total += value + code + kept.code + try attempt(false) else {{ 0 }};
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    // Per iteration: 2 + 7 + 7 + 1.
+    assert_bounded("derived-error-message", &source, 17 * ITERATIONS);
+}
+
+#[test]
+fn optional_box_chains_reassigned_from_calls_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::Box;
+type Node {{ label: string, value: u32, prev: Box<Node>? }}
+fn push(prev: Box<Node>?, value: u32) -> Box<Node>? {{
+    let label := "{text}".concat("");
+    Some(Box(Node {{ label: label, value: value, prev: prev }}))
+}}
+fn total(node: borrow Box<Node>?) -> u32 {{
+    match node {{
+        Some(n) => n.value + total(n.prev.borrow()),
+        None => 0,
+    }}
+}}
+fn main() -> u32 {{
+    var sum: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        var head: Box<Node>? = None;
+        head = push(head, 1);
+        head = push(head, 2);
+        head = push(head, 3);
+        sum += total(head.borrow());
+        i += 1;
+    }}
+    sum
+}}"#
+    );
+    assert_bounded("box-chain-reassign", &source, 6 * ITERATIONS);
+}
+
+#[test]
+fn forwarded_share_lists_relabelled_and_cleared_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+type Label {{ text: string, size: u32 }}
+fn width(label: borrow Label) -> u32 {{ label.text.len() + label.size }}
+fn relabel(label: share Label) {{ label.text = "lit"; }}
+fn forward(label: borrow Label) -> u32 {{ width(label) }}
+fn drain(items: share List<Label>) -> u32 {{
+    relabel(items[0].share());
+    let n := width(items[0].borrow()) + forward(items[1].borrow()) - {TEXT_BYTES};
+    items.clear();
+    n
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let first := "{text}".concat("");
+        let second := "{text}".concat("");
+        var items: List<Label> = [Label {{ text: first, size: 1 }}, Label {{ text: second, size: 2 }}];
+        total += drain(items.share()) + items.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    // Per iteration: (3 + 1) + 2, then an empty list.
+    assert_bounded("forwarded-share-clear", &source, 6 * ITERATIONS);
+}
+
+#[test]
+fn destructured_heap_owning_structs_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+type Inner {{ name: string, k: u32 }}
+type Frame {{ tag: u32, rows: List<u32>, label: string, inner: Inner }}
+fn frame(ok: bool) -> Frame ! Error {{
+    if !ok {{ return Err(Error {{ code: 1 }}); }}
+    let label := "{text}".concat("");
+    let name := "{text}".concat("");
+    var rows: List<u32> = [1, 2];
+    rows.push(3);
+    Ok(Frame {{ tag: 4, rows: rows, label: label, inner: Inner {{ name: name, k: 5 }} }})
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let Frame {{ tag, rows, label, inner }} := try frame(true) else {{ return 0; }};
+        let Inner {{ name, k }} := inner;
+        total += tag + rows.len() + k + label.len() + name.len() - 2 * {TEXT_BYTES};
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    // Per iteration: 4 + 3 + 5.
+    assert_bounded("destructure-try", &source, 12 * ITERATIONS);
+}
+
+#[test]
+#[should_panic(expected = "capped Wasm run failed")]
+fn the_cap_catches_memory_that_grows_per_iteration() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+fn main() -> u32 {{
+    var kept: List<string> = [];
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let heap := "{text}".concat("");
+        kept.push(heap);
+        i += 1;
+    }}
+    kept.len()
+}}"#
+    );
+    assert_bounded("retained-control", &source, ITERATIONS);
+}
