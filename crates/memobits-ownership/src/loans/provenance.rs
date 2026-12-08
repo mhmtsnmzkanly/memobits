@@ -1,0 +1,500 @@
+use super::check::{function_signature, terminator_operands};
+use super::liveness::{
+    edges, is_borrow_option, is_function, is_reference, slot, slot_count, type_at,
+};
+use super::place::{LoanKey, Place, Root, Step};
+use memobits_diagnostics::Span;
+use memobits_ir::{
+    Access, Constant, Function, Instruction, InstructionKind, LoanId, Operand, Program, Source,
+};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Provenance {
+    pub(super) roots: BTreeSet<Place>,
+    /// Every loan this reference derives from, including its own.
+    pub(super) loans: BTreeSet<LoanKey>,
+    /// The loans created for this reference itself. A loan that is only an
+    /// ancestor of a live reference is an intermediate path step: it stays
+    /// reachable for transport checks but does not conflict on its own, since
+    /// the live descendants cover exactly the memory still reachable.
+    pub(super) own: BTreeSet<LoanKey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LoanInfo {
+    pub(super) roots: BTreeSet<Place>,
+    pub(super) parents: BTreeSet<LoanKey>,
+    pub(super) access: Access,
+    /// Only set on entries of the active set: a live reference holds this loan
+    /// itself rather than through a descendant.
+    pub(super) direct: bool,
+    /// Where the loan began: the borrowing instruction, or a parameter's
+    /// declaration. Used only to explain conflicts.
+    pub(super) origin: Option<Span>,
+}
+
+pub(super) fn operand_provenance(
+    function: &Function,
+    state: &[Provenance],
+    operand: &Operand,
+) -> Provenance {
+    slot(operand.source, function)
+        .and_then(|slot| state.get(slot))
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub(super) fn roots_for_owner(
+    function: &Function,
+    state: &[Provenance],
+    operand: &Operand,
+) -> Provenance {
+    if type_at(function, operand.source).is_some_and(is_reference) {
+        let mut provenance = operand_provenance(function, state, operand);
+        if provenance.roots.is_empty() {
+            provenance.roots.insert(Place::whole(Root::External));
+        }
+        provenance
+    } else {
+        let mut provenance = Provenance::default();
+        match operand.source {
+            Source::Local(local) => {
+                provenance.roots.insert(Place::whole(Root::Local(local.0)));
+            }
+            Source::Value(value) => {
+                provenance.roots.insert(Place::whole(Root::Value(value.0)));
+            }
+            Source::Function(_) => {
+                provenance.roots.insert(Place::whole(Root::External));
+            }
+        }
+        provenance
+    }
+}
+
+/// The locations an address instruction (`Borrow`, `FieldAddr`, `ElementAddr`)
+/// may refer to: the owner's locations extended by the instruction's step.
+/// External locations carry no path, because two unknown bases cannot be
+/// compared field by field.
+pub(super) fn address_provenance(
+    function: &Function,
+    state: &[Provenance],
+    instruction: &Instruction,
+    consts: &[Option<u128>],
+) -> Option<(Provenance, Access, LoanId)> {
+    let (loan, owner, access, step) = match &instruction.kind {
+        InstructionKind::Borrow {
+            loan,
+            owner,
+            access,
+        } => (loan, owner, access, None),
+        InstructionKind::StringView { loan, source, .. } => {
+            return Some((
+                roots_for_owner(function, state, source),
+                Access::Borrow,
+                *loan,
+            ));
+        }
+        InstructionKind::FieldAddr {
+            loan,
+            base,
+            field,
+            access,
+        } => (loan, base, access, Some(Step::Field(*field))),
+        InstructionKind::VariantAddr {
+            loan,
+            base,
+            variant,
+            field,
+            access,
+        } => (loan, base, access, Some(Step::Variant(*variant, *field))),
+        InstructionKind::ElementAddr {
+            loan,
+            base,
+            index,
+            access,
+        } => {
+            let step = match index.source {
+                Source::Value(value) => consts
+                    .get(value.0 as usize)
+                    .copied()
+                    .flatten()
+                    .map_or(Step::Dynamic, Step::Const),
+                _ => Step::Dynamic,
+            };
+            (loan, base, access, Some(step))
+        }
+        _ => return None,
+    };
+    let mut provenance = roots_for_owner(function, state, owner);
+    if let Some(step) = step {
+        provenance.roots = provenance
+            .roots
+            .into_iter()
+            .map(|mut place| {
+                if place.root != Root::External {
+                    place.path.push(step);
+                }
+                place
+            })
+            .collect();
+    }
+    Some((provenance, *access, *loan))
+}
+
+/// Address values that exist only to be projected further (`g.rows` in
+/// `g.rows[0]`): used exactly once, as the base of another address instruction.
+/// Their creation is path computation, not an access of their own place; the
+/// final address instruction of the chain carries the access and is checked.
+pub(super) fn intermediate_addresses(function: &Function) -> HashSet<u32> {
+    let mut uses = vec![0u32; function.values.len()];
+    let mut as_base = vec![0u32; function.values.len()];
+    let mut count = |operand: &Operand, base: bool| {
+        if let Source::Value(value) = operand.source {
+            if let Some(slot) = uses.get_mut(value.0 as usize) {
+                *slot += 1;
+            }
+            if base {
+                if let Some(slot) = as_base.get_mut(value.0 as usize) {
+                    *slot += 1;
+                }
+            }
+        }
+    };
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let base = match &instruction.kind {
+                InstructionKind::FieldAddr { base, .. }
+                | InstructionKind::VariantAddr { base, .. }
+                | InstructionKind::ElementAddr { base, .. } => Some(base),
+                _ => None,
+            };
+            instruction.kind.for_each_operand(|operand| {
+                count(
+                    operand,
+                    base.is_some_and(|base| std::ptr::eq(base, operand)),
+                );
+            });
+        }
+        for operand in terminator_operands(&block.terminator.kind) {
+            count(operand, false);
+        }
+    }
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter(|instruction| {
+            matches!(
+                instruction.kind,
+                InstructionKind::FieldAddr { .. }
+                    | InstructionKind::VariantAddr { .. }
+                    | InstructionKind::ElementAddr { .. }
+                    | InstructionKind::Borrow { .. }
+            )
+        })
+        .filter_map(|instruction| instruction.output)
+        .filter(|output| uses[output.0 as usize] == 1 && as_base[output.0 as usize] == 1)
+        .map(|output| output.0)
+        .collect()
+}
+
+/// Integer constants by value id, so constant indices can be told apart.
+pub(super) fn constants(function: &Function) -> Vec<Option<u128>> {
+    let mut result = vec![None; function.values.len()];
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if let (InstructionKind::Constant(Constant::Integer(text)), Some(output)) =
+                (&instruction.kind, instruction.output)
+            {
+                let text = text.replace('_', "");
+                let parsed = match text.strip_prefix("0x") {
+                    Some(hex) => u128::from_str_radix(hex, 16).ok(),
+                    None => text.parse::<u128>().ok(),
+                };
+                if let Some(slot) = result.get_mut(output.0 as usize) {
+                    *slot = parsed;
+                }
+            }
+        }
+    }
+    result
+}
+
+fn merge_info(infos: &mut HashMap<LoanKey, LoanInfo>, key: LoanKey, info: LoanInfo) -> bool {
+    if let Some(existing) = infos.get_mut(&key) {
+        let roots_changed = existing.roots.len() != existing.roots.union(&info.roots).count();
+        let parents_changed =
+            existing.parents.len() != existing.parents.union(&info.parents).count();
+        existing.roots.extend(info.roots);
+        existing.parents.extend(info.parents);
+        roots_changed || parents_changed
+    } else {
+        infos.insert(key, info);
+        true
+    }
+}
+
+pub(super) fn transfer_provenance(
+    program: &Program,
+    function: &Function,
+    instruction: &Instruction,
+    state: &mut [Provenance],
+    infos: &mut HashMap<LoanKey, LoanInfo>,
+    consts: &[Option<u128>],
+) -> bool {
+    let Some(output) = instruction.output else {
+        if let InstructionKind::Assign { target, value, .. } = &instruction.kind {
+            let target_index = target.0 as usize;
+            let new = operand_provenance(function, state, value);
+            let changed = state[target_index] != new;
+            state[target_index] = new;
+            return changed;
+        }
+        return false;
+    };
+    let output_index = function.locals.len() + output.0 as usize;
+    let new = match &instruction.kind {
+        InstructionKind::Borrow { .. }
+        | InstructionKind::StringView { .. }
+        | InstructionKind::ElementAddr { .. }
+        | InstructionKind::FieldAddr { .. }
+        | InstructionKind::VariantAddr { .. } => {
+            let (owner_provenance, access, loan) =
+                address_provenance(function, state, instruction, consts)
+                    .expect("address instruction");
+            let key = LoanKey::Site(loan.0);
+            let info = LoanInfo {
+                roots: owner_provenance.roots.clone(),
+                parents: owner_provenance.loans.clone(),
+                access,
+                direct: false,
+                origin: instruction.span,
+            };
+            let info_changed = merge_info(infos, key, info);
+            // Borrowing a closure value (to pass it to a `borrow fn`/`share fn`
+            // parameter) keeps the closure's own capture loans alive with it.
+            // (An owned function value is a wrapper struct that holds the
+            // closure's loans, so the owner's own provenance is kept for any
+            // owner type: it is empty unless a closure was stored in it.)
+            let held = match &instruction.kind {
+                InstructionKind::Borrow { owner, .. } => {
+                    Some(operand_provenance(function, state, owner))
+                }
+                InstructionKind::StringView { source, .. } => {
+                    Some(operand_provenance(function, state, source))
+                }
+                _ => None,
+            };
+            let mut new = owner_provenance;
+            new.loans.insert(key);
+            new.own = BTreeSet::from([key]);
+            if let Some(held) = held {
+                new.roots.extend(held.roots);
+                new.loans.extend(held.loans);
+                new.own.extend(held.own);
+            }
+            if let Some(slot) = state.get_mut(output_index) {
+                let state_changed = *slot != new;
+                *slot = new;
+                return state_changed || info_changed;
+            }
+            return info_changed;
+        }
+        InstructionKind::Capture(operand) => operand_provenance(function, state, operand),
+        InstructionKind::Copy { source } if is_function(&function.values[output.0 as usize]) => {
+            operand_provenance(function, state, source)
+        }
+        // A wrapper struct holds the loans of the second-class closure in it.
+        InstructionKind::StructNew { fields, .. } => {
+            let mut held = Provenance::default();
+            for field in fields {
+                let provenance = operand_provenance(function, state, field);
+                held.roots.extend(provenance.roots);
+                held.loans.extend(provenance.loans);
+                held.own.extend(provenance.own);
+            }
+            held
+        }
+        // A closure holds the loans of everything it captures.
+        InstructionKind::ClosureNew { captures, .. } => {
+            let mut held = Provenance::default();
+            for capture in captures {
+                let provenance = operand_provenance(function, state, capture);
+                held.roots.extend(provenance.roots);
+                held.loans.extend(provenance.loans);
+                held.own.extend(provenance.own);
+            }
+            held
+        }
+        // Borrowed Option payloads carry the source loan through nested
+        // Option chains and records that contain one such payload.
+        InstructionKind::EnumNew { payload, .. } => {
+            let mut held = Provenance::default();
+            for operand in payload {
+                if type_at(function, operand.source)
+                    .is_some_and(|ty| is_reference(ty) || is_borrow_option(program, ty))
+                {
+                    let provenance = operand_provenance(function, state, operand);
+                    held.roots.extend(provenance.roots);
+                    held.loans.extend(provenance.loans);
+                    held.own.extend(provenance.own);
+                }
+            }
+            held
+        }
+        InstructionKind::VariantExtract { base, .. }
+            if is_reference(&function.values[output.0 as usize]) =>
+        {
+            operand_provenance(function, state, base)
+        }
+        InstructionKind::Load { reference }
+            if is_reference(&function.values[output.0 as usize]) =>
+        {
+            operand_provenance(function, state, reference)
+        }
+        InstructionKind::Call { .. } if is_reference(&function.values[output.0 as usize]) => {
+            Provenance {
+                roots: BTreeSet::from([Place::whole(Root::External)]),
+                loans: BTreeSet::new(),
+                own: BTreeSet::new(),
+            }
+        }
+        InstructionKind::Call { callee, arguments }
+            if is_borrow_option(program, &function.values[output.0 as usize]) =>
+        {
+            function_signature(program, function, callee)
+                .and_then(|signature| {
+                    signature
+                        .borrowed_result_source
+                        .and_then(|source| arguments.get(source))
+                })
+                .map_or_else(Provenance::default, |source| {
+                    operand_provenance(function, state, source)
+                })
+        }
+        _ => Provenance::default(),
+    };
+    let changed = state.get(output_index).is_some_and(|old| old != &new);
+    if let Some(slot) = state.get_mut(output_index) {
+        *slot = new;
+    }
+    changed
+}
+
+pub(super) fn provenance(
+    program: &Program,
+    function: &Function,
+    reachable: &[bool],
+) -> (Vec<Vec<Provenance>>, HashMap<LoanKey, LoanInfo>) {
+    let slots = slot_count(function);
+    let consts = constants(function);
+    let mut inputs = vec![vec![Provenance::default(); slots]; function.blocks.len()];
+    let mut infos = HashMap::new();
+    for (local, parameter) in function
+        .parameter_locals
+        .iter()
+        .zip(&function.signature.parameters)
+    {
+        if parameter.access != Access::Owned {
+            let key = LoanKey::Parameter(local.0);
+            let info = LoanInfo {
+                roots: BTreeSet::from([Place::whole(Root::Parameter(local.0))]),
+                parents: BTreeSet::new(),
+                access: parameter.access,
+                direct: false,
+                origin: Some(function.locals[local.0 as usize].span),
+            };
+            merge_info(&mut infos, key, info);
+            inputs[function.entry.0 as usize][local.0 as usize] = Provenance {
+                roots: BTreeSet::from([Place::whole(Root::Parameter(local.0))]),
+                loans: BTreeSet::from([key]),
+                own: BTreeSet::from([key]),
+            };
+        }
+    }
+
+    // A block is processed only once some edge has delivered a state to it.
+    // Otherwise its loans would be recorded with empty owner provenance (an
+    // `External` root) and that spurious root would stay in `infos` forever.
+    let mut delivered = vec![false; function.blocks.len()];
+    delivered[function.entry.0 as usize] = true;
+    loop {
+        let previous_inputs = inputs.clone();
+        let previous_infos = infos.clone();
+        let previous_delivered = delivered.clone();
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            if !reachable[block_index] || !delivered[block_index] {
+                continue;
+            }
+            let mut state = inputs[block_index].clone();
+            for instruction in &block.instructions {
+                transfer_provenance(
+                    program,
+                    function,
+                    instruction,
+                    &mut state,
+                    &mut infos,
+                    &consts,
+                );
+            }
+            for edge in edges(&block.terminator.kind) {
+                let Some(target) = function.blocks.get(edge.target.0 as usize) else {
+                    continue;
+                };
+                let mut edge_state = state.clone();
+                for (argument, parameter) in edge.arguments.iter().zip(&target.parameters) {
+                    let index = function.locals.len() + parameter.0 as usize;
+                    edge_state[index] = if is_reference(&function.values[parameter.0 as usize])
+                        || is_function(&function.values[parameter.0 as usize])
+                        || is_borrow_option(program, &function.values[parameter.0 as usize])
+                    {
+                        operand_provenance(function, &state, argument)
+                    } else {
+                        Provenance::default()
+                    };
+                }
+                delivered[edge.target.0 as usize] = true;
+                let target_state = &mut inputs[edge.target.0 as usize];
+                for (target, incoming) in target_state.iter_mut().zip(edge_state) {
+                    target.roots.extend(incoming.roots);
+                    target.loans.extend(incoming.loans);
+                    target.own.extend(incoming.own);
+                }
+            }
+        }
+        if inputs == previous_inputs && infos == previous_infos && delivered == previous_delivered {
+            break;
+        }
+    }
+    (inputs, infos)
+}
+
+pub(super) fn active_loans(
+    state: &[Provenance],
+    live: &[bool],
+    infos: &HashMap<LoanKey, LoanInfo>,
+) -> HashMap<LoanKey, LoanInfo> {
+    let mut active = HashMap::new();
+    let mut queue = VecDeque::new();
+    let mut direct = BTreeSet::new();
+    for (index, provenance) in state.iter().enumerate() {
+        if live.get(index).copied().unwrap_or(false) {
+            queue.extend(provenance.loans.iter().copied());
+            direct.extend(provenance.own.iter().copied());
+        }
+    }
+    while let Some(key) = queue.pop_front() {
+        if active.contains_key(&key) {
+            continue;
+        }
+        if let Some(info) = infos.get(&key) {
+            queue.extend(info.parents.iter().copied());
+            let mut info = info.clone();
+            info.direct = direct.contains(&key);
+            active.insert(key, info);
+        }
+    }
+    active
+}

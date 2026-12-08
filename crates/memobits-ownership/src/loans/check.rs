@@ -1,0 +1,817 @@
+use super::diagnostics::{
+    access_verb, address_action, conflict_diagnostic, diagnostic, feeds_swap, loan_state,
+    place_name, Conflict, Pending,
+};
+use super::liveness::{is_borrow_option, is_reference, type_at};
+use super::place::{places_may_overlap, LoanKey, Place, Root, Step};
+use super::provenance::{
+    active_loans, address_provenance, operand_provenance, roots_for_owner, LoanInfo, Provenance,
+};
+use memobits_diagnostics::{Label, Span};
+use memobits_ir::{
+    Access, Block, Function, Instruction, InstructionKind, Operand, Program, Source,
+    TerminatorKind, Type, UseMode,
+};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+pub(super) fn terminator_operands(terminator: &TerminatorKind) -> Vec<&Operand> {
+    match terminator {
+        TerminatorKind::Goto(edge) => edge.arguments.iter().collect(),
+        TerminatorKind::Branch {
+            condition,
+            then_edge,
+            else_edge,
+        } => std::iter::once(condition)
+            .chain(&then_edge.arguments)
+            .chain(&else_edge.arguments)
+            .collect(),
+        TerminatorKind::Switch {
+            tag,
+            targets,
+            default,
+            ..
+        } => std::iter::once(tag)
+            .chain(
+                targets
+                    .iter()
+                    .map(|(_, edge)| edge)
+                    .chain(default)
+                    .flat_map(|edge| &edge.arguments),
+            )
+            .collect(),
+        TerminatorKind::Return(Some(value)) => vec![value],
+        TerminatorKind::Return(None) | TerminatorKind::Unreachable => Vec::new(),
+    }
+}
+
+pub(super) fn check_terminator(
+    program: &Program,
+    function: &Function,
+    block: &Block,
+    state: &[Provenance],
+    live: &[bool],
+    infos: &HashMap<LoanKey, LoanInfo>,
+    diagnostics: &mut Vec<Pending>,
+) {
+    let active = active_loans(state, live, infos);
+    if let (Some(source_index), TerminatorKind::Return(Some(value))) = (
+        function.signature.borrowed_result_source,
+        &block.terminator.kind,
+    ) {
+        if type_at(function, value.source).is_some_and(|ty| is_borrow_option(program, ty)) {
+            let expected = function
+                .parameter_locals
+                .get(source_index)
+                .map(|local| Place::whole(Root::Parameter(local.0)));
+            let provenance = operand_provenance(function, state, value);
+            let Some(expected) = expected else {
+                diagnostics.push(diagnostic(
+                    6,
+                    value.span.or(block.terminator.span),
+                    "borrowed result source parameter is unavailable",
+                ));
+                return;
+            };
+            // `External` is the conservative fallback used while CFG
+            // provenance is still converging. It can be accumulated before a
+            // predecessor supplies the concrete parameter root, so compare
+            // the concrete roots here and leave the conservative root intact
+            // for ordinary alias checks.
+            let concrete_roots = provenance
+                .roots
+                .iter()
+                .filter(|place| place.root != Root::External)
+                .collect::<Vec<_>>();
+            let has_unknown_root = provenance
+                .roots
+                .iter()
+                .any(|place| place.root == Root::External);
+            let invalid_source = if concrete_roots.is_empty() {
+                has_unknown_root
+            } else {
+                concrete_roots.len() != 1 || !concrete_roots.contains(&&expected)
+            };
+            if invalid_source {
+                diagnostics.push(diagnostic(
+                    6,
+                    value.span.or(block.terminator.span),
+                    "returned String view does not originate from the declared `from` parameter",
+                ));
+            }
+        }
+    }
+    for operand in terminator_operands(&block.terminator.kind) {
+        if type_at(function, operand.source).is_some_and(is_reference) {
+            check_transport(
+                program,
+                function,
+                state,
+                operand,
+                &active,
+                infos,
+                diagnostics,
+            );
+            continue;
+        }
+        let roots = roots_for_owner(function, state, operand);
+        let access = if matches!(operand.mode, UseMode::Share | UseMode::Consume) {
+            Access::Share
+        } else {
+            Access::Borrow
+        };
+        if let Some(conflict) = active_conflict(&roots.roots, access, &active, &BTreeSet::new()) {
+            diagnostics.push(conflict_diagnostic(
+                operand.span.or(block.terminator.span),
+                "use",
+                (function, program),
+                conflict,
+            ));
+        }
+    }
+}
+
+// A handle can be relocated, or explicitly reborrowed at a fresh loan site.
+// Copying it would give two handles the same loan identity and bypass freezing.
+fn check_transport(
+    program: &Program,
+    function: &Function,
+    state: &[Provenance],
+    operand: &Operand,
+    active: &HashMap<LoanKey, LoanInfo>,
+    infos: &HashMap<LoanKey, LoanInfo>,
+    diagnostics: &mut Vec<Pending>,
+) {
+    if operand.mode != UseMode::Consume {
+        diagnostics.push(diagnostic(2, operand.span, "reference handle transport requires Consume; use an explicit Borrow instruction to reborrow"));
+        return;
+    }
+    let provenance = operand_provenance(function, state, operand);
+    let own = parent_closure(&provenance.loans, infos);
+    let access = match type_at(function, operand.source) {
+        Some(Type::Reference { access, .. }) => *access,
+        _ => Access::Share,
+    };
+    if let Some(conflict) = active_conflict(&provenance.roots, access, active, &own) {
+        diagnostics.push(conflict_diagnostic(
+            operand.span,
+            "move a reference to",
+            (function, program),
+            conflict,
+        ));
+    }
+}
+
+fn loan_conflicts(new_access: Access, active_access: Access) -> bool {
+    new_access == Access::Share || active_access == Access::Share
+}
+
+fn parent_closure(
+    roots: &BTreeSet<LoanKey>,
+    infos: &HashMap<LoanKey, LoanInfo>,
+) -> BTreeSet<LoanKey> {
+    let mut result = roots.clone();
+    let mut queue = VecDeque::from_iter(roots.iter().copied());
+    while let Some(key) = queue.pop_front() {
+        if let Some(info) = infos.get(&key) {
+            for parent in &info.parents {
+                if result.insert(*parent) {
+                    queue.push_back(*parent);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn immutable_root(function: &Function, roots: &BTreeSet<Place>) -> bool {
+    roots.iter().any(|place| match &place.root {
+        Root::Local(local) => function
+            .locals
+            .get(*local as usize)
+            .is_some_and(|local| !local.mutable),
+        Root::Value(_) => true,
+        Root::Parameter(_) | Root::External => false,
+    })
+}
+
+/// The first (by loan identity, so output is stable) live loan that conflicts
+/// with `access` to `roots`, together with the overlapping places.
+fn active_conflict(
+    roots: &BTreeSet<Place>,
+    access: Access,
+    active: &HashMap<LoanKey, LoanInfo>,
+    exempt: &BTreeSet<LoanKey>,
+) -> Option<Conflict> {
+    active
+        .iter()
+        .filter(|(key, info)| {
+            info.direct && !exempt.contains(key) && loan_conflicts(access, info.access)
+        })
+        .filter_map(|(key, info)| {
+            roots.iter().find_map(|a| {
+                info.roots
+                    .iter()
+                    .find(|b| places_may_overlap(a, b))
+                    .map(|b| Conflict {
+                        key: *key,
+                        loan_place: b.clone(),
+                        access_place: a.clone(),
+                        loan_access: info.access,
+                        origin: info.origin,
+                    })
+            })
+        })
+        .min_by_key(|conflict| conflict.key)
+}
+
+/// A pair of overlapping places from two root sets, for call-argument conflicts.
+fn first_overlap(left: &BTreeSet<Place>, right: &BTreeSet<Place>) -> Option<Place> {
+    left.iter()
+        .find(|a| right.iter().any(|b| places_may_overlap(a, b)))
+        .cloned()
+}
+
+fn source_provenance(function: &Function, state: &[Provenance], operand: &Operand) -> Provenance {
+    if type_at(function, operand.source).is_some_and(is_reference) {
+        operand_provenance(function, state, operand)
+    } else {
+        roots_for_owner(function, state, operand)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_reference_read(
+    program: &Program,
+    function: &Function,
+    state: &[Provenance],
+    reference: &Operand,
+    span: Option<Span>,
+    active_before: &HashMap<LoanKey, LoanInfo>,
+    infos: &HashMap<LoanKey, LoanInfo>,
+    diagnostics: &mut Vec<Pending>,
+) {
+    let provenance = operand_provenance(function, state, reference);
+    let own = parent_closure(&provenance.loans, infos);
+    if let Some(conflict) = active_conflict(&provenance.roots, Access::Borrow, active_before, &own)
+    {
+        diagnostics.push(conflict_diagnostic(
+            span,
+            "read",
+            (function, program),
+            conflict,
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_instruction(
+    program: &Program,
+    function: &Function,
+    instruction: &Instruction,
+    state: &[Provenance],
+    active_before: &HashMap<LoanKey, LoanInfo>,
+    active_after: &HashMap<LoanKey, LoanInfo>,
+    infos: &HashMap<LoanKey, LoanInfo>,
+    consts: &[Option<u128>],
+    intermediates: &HashSet<u32>,
+    diagnostics: &mut Vec<Pending>,
+) {
+    let transported = match &instruction.kind {
+        InstructionKind::Capture(operand) | InstructionKind::Assign { value: operand, .. } => {
+            Some(operand)
+        }
+        InstructionKind::EnumNew { payload, .. } => payload.first(),
+        _ => None,
+    };
+    if let Some(operand) =
+        transported.filter(|op| type_at(function, op.source).is_some_and(is_reference))
+    {
+        check_transport(
+            program,
+            function,
+            state,
+            operand,
+            active_before,
+            infos,
+            diagnostics,
+        );
+    }
+    match &instruction.kind {
+        InstructionKind::Borrow {
+            loan,
+            owner,
+            access,
+        }
+        | InstructionKind::StringView {
+            loan,
+            access,
+            source: owner,
+            ..
+        }
+        | InstructionKind::ElementAddr {
+            loan,
+            base: owner,
+            access,
+            ..
+        }
+        | InstructionKind::FieldAddr {
+            loan,
+            base: owner,
+            access,
+            ..
+        }
+        | InstructionKind::VariantAddr {
+            loan,
+            base: owner,
+            access,
+            ..
+        } => {
+            if *access == Access::Share {
+                if let Source::Local(local) = owner.source {
+                    if is_reference(&function.locals[local.0 as usize].ty)
+                        && !function.locals[local.0 as usize].mutable
+                        && !function.parameter_locals.contains(&local)
+                    {
+                        diagnostics.push(diagnostic(4, instruction.span, "cannot reborrow Share access through an immutable reference handle local"));
+                    }
+                }
+            }
+            let provenance = address_provenance(function, state, instruction, consts)
+                .expect("address instruction")
+                .0;
+            let ancestors = parent_closure(&provenance.loans, infos);
+            if *access == Access::Share && immutable_root(function, &provenance.roots) {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    "cannot create Share access to an immutable owner",
+                ));
+            }
+            let repeated_site = (*access == Access::Share
+                || matches!(instruction.kind, InstructionKind::StringView { .. }))
+                && active_before.contains_key(&LoanKey::Site(loan.0));
+            if repeated_site {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    if matches!(instruction.kind, InstructionKind::StringView { .. }) {
+                        "String view loan site is re-entered while an earlier view remains live"
+                    } else {
+                        "Share loan site is re-entered while an earlier instance remains live"
+                    },
+                ));
+            }
+            let transient = instruction
+                .output
+                .is_some_and(|output| intermediates.contains(&output.0));
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, *access, active_before, &ancestors)
+            {
+                if !repeated_site && !transient {
+                    let mut pending = conflict_diagnostic(
+                        instruction.span,
+                        address_action(function, instruction.output, *access),
+                        (function, program),
+                        conflict,
+                    );
+                    if let (Some(span), true) =
+                        (instruction.span, feeds_swap(function, instruction.output))
+                    {
+                        pending.diagnostic.labels.push(Label {
+                            span,
+                            message: "swap needs two disjoint places; dynamic indices into the same collection are not provably disjoint".into(),
+                        });
+                    }
+                    diagnostics.push(pending);
+                }
+            }
+        }
+        InstructionKind::Load { reference }
+        | InstructionKind::ListLen { source: reference }
+        | InstructionKind::CollectionSearch {
+            source: reference, ..
+        }
+        | InstructionKind::ListGet {
+            source: reference, ..
+        }
+        | InstructionKind::ListRead {
+            source: reference, ..
+        }
+        | InstructionKind::StringLen { source: reference }
+        | InstructionKind::StringIsCharBoundary {
+            source: reference, ..
+        }
+        | InstructionKind::StringByteAt {
+            source: reference, ..
+        }
+        | InstructionKind::ValidateUtf8 {
+            source: reference, ..
+        }
+        | InstructionKind::StringScalarAt {
+            source: reference, ..
+        }
+        | InstructionKind::StringScalarRead {
+            source: reference, ..
+        } if type_at(function, reference.source).is_some_and(is_reference) => {
+            check_reference_read(
+                program,
+                function,
+                state,
+                reference,
+                instruction.span,
+                active_before,
+                infos,
+                diagnostics,
+            );
+        }
+        InstructionKind::StringSearch {
+            source,
+            needle,
+            start,
+            ..
+        } => {
+            for reference in [Some(source), Some(needle)]
+                .into_iter()
+                .flatten()
+                .chain(start.iter())
+            {
+                check_reference_read(
+                    program,
+                    function,
+                    state,
+                    reference,
+                    instruction.span,
+                    active_before,
+                    infos,
+                    diagnostics,
+                );
+            }
+        }
+        InstructionKind::InitConcatString { strings, .. }
+        | InstructionKind::StringEquals { strings } => {
+            for reference in strings {
+                check_reference_read(
+                    program,
+                    function,
+                    state,
+                    reference,
+                    instruction.span,
+                    active_before,
+                    infos,
+                    diagnostics,
+                );
+            }
+        }
+        InstructionKind::AppendString { owner, suffix } => {
+            let provenance = operand_provenance(function, state, owner);
+            if immutable_root(function, &provenance.roots) {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    "cannot write through Share access to an immutable owner",
+                ));
+            }
+            let own = parent_closure(&provenance.loans, infos);
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, Access::Share, active_before, &own)
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "write",
+                    (function, program),
+                    conflict,
+                ));
+            }
+            check_reference_read(
+                program,
+                function,
+                state,
+                suffix,
+                instruction.span,
+                active_before,
+                infos,
+                diagnostics,
+            );
+        }
+        InstructionKind::InitInterpolatedString { parts, .. } => {
+            for part in parts {
+                let reference = match part {
+                    memobits_ir::InterpolationPart::Value(reference)
+                    | memobits_ir::InterpolationPart::FormattedValue(reference, _) => reference,
+                    memobits_ir::InterpolationPart::Text(_) => continue,
+                };
+                if type_at(function, reference.source).is_some_and(is_reference) {
+                    check_reference_read(
+                        program,
+                        function,
+                        state,
+                        reference,
+                        instruction.span,
+                        active_before,
+                        infos,
+                        diagnostics,
+                    );
+                }
+            }
+        }
+        InstructionKind::ReplaceStringField { target, field, .. } => {
+            let local = &function.locals[target.0 as usize];
+            let root = if matches!(
+                local.ty,
+                Type::Reference {
+                    access: Access::Share,
+                    ..
+                }
+            ) && function.parameter_locals.contains(target)
+            {
+                Root::Parameter(target.0)
+            } else {
+                Root::Local(target.0)
+            };
+            let roots = BTreeSet::from([Place {
+                root,
+                path: vec![Step::Field(*field)],
+            }]);
+            if let Some(conflict) =
+                active_conflict(&roots, Access::Share, active_before, &BTreeSet::new())
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "write",
+                    (function, program),
+                    conflict,
+                ));
+            }
+        }
+        InstructionKind::SwapPlaces { left, right } => {
+            for reference in [left, right] {
+                let provenance = operand_provenance(function, state, reference);
+                if immutable_root(function, &provenance.roots) {
+                    diagnostics.push(diagnostic(
+                        5,
+                        instruction.span,
+                        "cannot write through Share access to an immutable owner",
+                    ));
+                }
+                let own = parent_closure(&provenance.loans, infos);
+                if let Some(conflict) =
+                    active_conflict(&provenance.roots, Access::Share, active_before, &own)
+                {
+                    diagnostics.push(conflict_diagnostic(
+                        instruction.span,
+                        "write",
+                        (function, program),
+                        conflict,
+                    ));
+                }
+            }
+        }
+        InstructionKind::Store { reference, .. } => {
+            if let Source::Local(local) = reference.source {
+                if !function.locals[local.0 as usize].mutable
+                    && !function.parameter_locals.contains(&local)
+                {
+                    diagnostics.push(diagnostic(
+                        4,
+                        instruction.span,
+                        "cannot write through an immutable reference handle local",
+                    ));
+                }
+            }
+            let provenance = operand_provenance(function, state, reference);
+            if immutable_root(function, &provenance.roots) {
+                diagnostics.push(diagnostic(
+                    5,
+                    instruction.span,
+                    "cannot write through Share access to an immutable owner",
+                ));
+            }
+            let own = parent_closure(&provenance.loans, infos);
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, Access::Share, active_before, &own)
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "write",
+                    (function, program),
+                    conflict,
+                ));
+            }
+        }
+        InstructionKind::EndStructLocal { local }
+        | InstructionKind::EndStringLocal { local }
+        | InstructionKind::EndListLocal { local } => {
+            let roots = BTreeSet::from([Place::whole(Root::Local(local.0))]);
+            if let Some(conflict) =
+                active_conflict(&roots, Access::Share, active_after, &BTreeSet::new())
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "end the scope of",
+                    (function, program),
+                    conflict,
+                ));
+            }
+        }
+        InstructionKind::ListPush { target, .. }
+        | InstructionKind::ListPop { target }
+        | InstructionKind::ListClear { target }
+        | InstructionKind::ListRemove { target, .. }
+        | InstructionKind::ListInsert { target, .. } => {
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: UseMode::Share,
+                span: instruction.span,
+            };
+            let provenance = source_provenance(function, state, &receiver);
+            let own = parent_closure(&provenance.loans, infos);
+            if let Some(conflict) =
+                active_conflict(&provenance.roots, Access::Share, active_before, &own)
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    match instruction.kind {
+                        InstructionKind::ListPop { .. } => "pop from",
+                        InstructionKind::ListClear { .. } => "clear",
+                        InstructionKind::ListRemove { .. } => "remove from",
+                        InstructionKind::ListInsert { .. } => "insert into",
+                        _ => "push to",
+                    },
+                    (function, program),
+                    conflict,
+                ));
+            }
+        }
+        InstructionKind::Assign { target, .. } => {
+            let roots = BTreeSet::from([Place::whole(Root::Local(target.0))]);
+            if let Some(conflict) =
+                active_conflict(&roots, Access::Share, active_after, &BTreeSet::new())
+            {
+                diagnostics.push(conflict_diagnostic(
+                    instruction.span,
+                    "assign to",
+                    (function, program),
+                    conflict,
+                ));
+            }
+        }
+        _ => {}
+    }
+
+    // Borrow creation and reference dereferences have their own access rules.
+    // Every other owner operand still reads (or consumes) the owner directly.
+    instruction.kind.for_each_operand(|operand| {
+        let is_borrow_owner = match &instruction.kind {
+            InstructionKind::Borrow { owner, .. } => std::ptr::eq(owner, operand),
+            InstructionKind::ElementAddr { base, .. }
+            | InstructionKind::FieldAddr { base, .. }
+            | InstructionKind::VariantAddr { base, .. } => std::ptr::eq(base, operand),
+            _ => false,
+        };
+        if is_borrow_owner || type_at(function, operand.source).is_some_and(is_reference) {
+            return;
+        }
+        let provenance = roots_for_owner(function, state, operand);
+        let access = if matches!(operand.mode, UseMode::Consume | UseMode::Share) {
+            Access::Share
+        } else {
+            Access::Borrow
+        };
+        if let Some(conflict) =
+            active_conflict(&provenance.roots, access, active_before, &BTreeSet::new())
+        {
+            let action = match operand.mode {
+                UseMode::Consume
+                    if matches!(instruction.kind, InstructionKind::DropLocal { .. }) =>
+                {
+                    "drop"
+                }
+                UseMode::Consume => "move",
+                UseMode::Share => "share",
+                UseMode::Read | UseMode::Borrow => "read",
+            };
+            diagnostics.push(conflict_diagnostic(
+                operand.span.or(instruction.span),
+                action,
+                (function, program),
+                conflict,
+            ));
+        }
+    });
+
+    if let InstructionKind::Call { callee, arguments } = &instruction.kind {
+        check_call(
+            program,
+            function,
+            callee,
+            arguments,
+            state,
+            active_before,
+            instruction,
+            diagnostics,
+        );
+    }
+}
+
+pub(super) fn function_signature(
+    program: &Program,
+    function: &Function,
+    callee: &Operand,
+) -> Option<memobits_ir::Signature> {
+    match callee.source {
+        Source::Function(id) => program
+            .functions
+            .get(id.0 as usize)
+            .map(|f| f.signature.clone()),
+        Source::Local(_) | Source::Value(_) => match type_at(function, callee.source) {
+            Some(Type::Function(signature)) => Some(signature.clone()),
+            _ => None,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_call(
+    program: &Program,
+    function: &Function,
+    callee: &Operand,
+    arguments: &[Operand],
+    state: &[Provenance],
+    active: &HashMap<LoanKey, LoanInfo>,
+    instruction: &Instruction,
+    diagnostics: &mut Vec<Pending>,
+) {
+    let Some(signature) = function_signature(program, function, callee) else {
+        return;
+    };
+    let mut call_loans = Vec::new();
+    for (argument, parameter) in arguments.iter().zip(&signature.parameters) {
+        if parameter.access == Access::Owned {
+            continue;
+        }
+        if parameter.access == Access::Share {
+            if let Source::Local(local) = argument.source {
+                if is_reference(&function.locals[local.0 as usize].ty)
+                    && !function.locals[local.0 as usize].mutable
+                    && !function.parameter_locals.contains(&local)
+                {
+                    diagnostics.push(diagnostic(
+                        4,
+                        argument.span.or(instruction.span),
+                        "cannot pass Share access through an immutable reference handle local",
+                    ));
+                }
+            }
+        }
+        let provenance = source_provenance(function, state, argument);
+        if parameter.access == Access::Share && immutable_root(function, &provenance.roots) {
+            diagnostics.push(diagnostic(
+                5,
+                argument.span.or(instruction.span),
+                "cannot pass an immutable owner with Share access",
+            ));
+        }
+        call_loans.push((argument, parameter.access, provenance));
+    }
+
+    for index in 0..call_loans.len() {
+        let (argument, access, provenance) = &call_loans[index];
+        // Conflicts between the arguments themselves are reported pairwise below.
+        let mut own = BTreeSet::new();
+        for (_, _, other) in &call_loans {
+            own.extend(parent_closure(&other.loans, active));
+        }
+        if let Some(conflict) = active_conflict(&provenance.roots, *access, active, &own) {
+            diagnostics.push(conflict_diagnostic(
+                argument.span.or(instruction.span),
+                access_verb(*access),
+                (function, program),
+                conflict,
+            ));
+        }
+        for (other_argument, other_access, other_provenance) in call_loans.iter().skip(index + 1) {
+            if let Some(place) = first_overlap(&provenance.roots, &other_provenance.roots)
+                .filter(|_| loan_conflicts(*access, *other_access))
+            {
+                let name = place_name(function, program, &place);
+                let mut pending = diagnostic(
+                    5,
+                    other_argument.span.or(instruction.span),
+                    format!(
+                        "cannot {} {name} while another argument of this call already {}s it",
+                        access_verb(*other_access),
+                        access_verb(*access),
+                    ),
+                );
+                if let Some(span) = argument.span.or(instruction.span) {
+                    pending.diagnostic.labels.push(Label {
+                        span,
+                        message: format!("{name} is {} here first", loan_state(*access)),
+                    });
+                }
+                pending.preferred = true;
+                diagnostics.push(pending);
+            }
+        }
+    }
+}
