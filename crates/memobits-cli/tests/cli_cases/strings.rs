@@ -994,13 +994,6 @@ fn wasm_gates_unsupported_string_struct_uses() {
             "LE900",
             "whole borrows of heap-owning structs cannot be stored in local bindings",
         ),
-        (
-            include_str!(
-                "../fixtures/cli/remaining/wasm_gates_unsupported_string_struct_uses/case_04.mb"
-            ),
-            "LE900",
-            "requires a named owner",
-        ),
     ] {
         f.write(
             "src/main.mb",
@@ -1180,16 +1173,14 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
             "while it is borrowed",
         ),
         (
-            include_str!(
-                "../fixtures/cli/remaining/string_struct_share_keeps_storage_alias_and_mutation_gates/case_07.mb"
-            ),
-            "LE900",
-            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
+            r#"type Label { text: string } fn set(label: share Label) { label.text = "a".concat("b"); } fn forward(label: share Label) { set(label); } fn main() { var label := Label { text: "x" }; forward(label.share()); }"#,
+            "TE018",
+            "heap String replacement requires a direct share of a whole mutable caller local",
         ),
         (
-            "use alloc::List; type Label { items: List<u32> } fn inspect(label: share Label) {} fn forward(label: share Label) { inspect(label); } fn main() {}",
-            "LE900",
-            "a whole borrow or share of a heap-owning struct requires a named owner and direct use as an internal call argument",
+            r#"use alloc::List; type Label { text: string } fn set(label: share Label) { label.text = "a".concat("b"); } fn forward(items: share List<Label>) { set(items[0].share()); } fn main() { var items: List<Label> = [Label { text: "x" }]; forward(items.share()); }"#,
+            "TE018",
+            "heap String replacement requires a direct share of a whole mutable caller local",
         ),
     ] {
         f.write("src/main.mb", source);
@@ -1199,6 +1190,65 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
         assert!(diagnostic.contains(code), "{source}: {diagnostic}");
         assert!(diagnostic.contains(message), "{source}: {diagnostic}");
     }
+}
+
+/// A `borrow` or `share` parameter of a heap-owning struct, or a `List` of
+/// them, forwards to an internal helper whole (`inspect(label)`) or through an
+/// element (`items[i].borrow()`). A share `List` parameter's `clear` releases
+/// its heap elements. Source and standalone Wasm agree.
+#[test]
+fn heap_owning_struct_parameters_forward_to_helpers() {
+    let f = Fixture::new("memobits-cli");
+    f.write(
+        "project.toml",
+        "[package]\nname='labels'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"use alloc::List;
+type Label { text: string, size: u32 }
+type Tree { keys: List<u64>, size: u32 }
+fn width(label: borrow Label) -> u32 { label.text.len() + label.size }
+fn forward(label: borrow Label) -> u32 { width(label) + width(label.borrow()) }
+fn touch(tree: share Tree) { tree.keys.push(1); tree.size += 1; }
+fn grow(tree: share Tree) { touch(tree); touch(tree.share()); }
+fn relabel(label: share Label) { label.text = "lit"; }
+fn drain(items: share List<Label>) -> u32 {
+    relabel(items[0].share());
+    let total := width(items[0].borrow()) + width(items[1].borrow());
+    items.clear();
+    total
+}
+fn main() -> u32 {
+    var total: u32 = 0;
+    var round: u32 = 0;
+    loop if round < 50 {
+        let first := "a{round}";
+        let second := "bcd".concat("!");
+        var items: List<Label> = [Label { text: first, size: 1 }, Label { text: second, size: 2 }];
+        total = total + forward(items[1].borrow()) + drain(items.share()) + items.len();
+        var tree := Tree { keys: [], size: 0 };
+        grow(tree.share());
+        total = total + tree.keys.len() as u32 + tree.size;
+        round = round + 1;
+    }
+    total / round
+}
+"#,
+    );
+    // forward: 2 * (4 + 2); drain: (3 + 1) + (4 + 2); cleared length 0; tree 2 + 2.
+    let run = f.run(&["run"]);
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("Result: u32(26)"),
+        "{run:?}"
+    );
+    let build = f.run(&["build", "--output", "labels.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "labels.wasm"]);
+    assert!(
+        String::from_utf8_lossy(&wasm.stdout).contains("(26)"),
+        "{wasm:?}"
+    );
 }
 
 #[test]

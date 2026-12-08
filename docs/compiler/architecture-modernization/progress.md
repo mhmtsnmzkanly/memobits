@@ -30,7 +30,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-02 | Verified locally — FW-02a (LANG-16), FW-02b (LANG-13 part), FW-02c (LANG-15), and FW-02d (COL-08 remove/insert) done locally, awaiting CI | FW-01 |
 | FW-03 | Verified locally — FW-03a (LANG-11), FW-03b (LANG-10), FW-03c (LANG-12), FW-03d (`char::from_u32`) done locally, awaiting CI | FW-02 |
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
-| FW-04b | Planned (high risk) | FW-04a |
+| FW-04b | Planned (high risk); F09 fixed in FW-07 | FW-04a |
 | FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
 | FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; FW-06d (owner-requested stdin extension: `read_line`, `read_into`, `read_line_into`, `view_str`) verified locally; TOOL-07 (FW-06c) pending (needs owner approval) | FW-05 |
 | FW-07 | Verified locally (partial) — stress-test findings batch: six language/engine fixes plus loan-analysis and plain-nested-struct fixes; open items listed in the entry | FW-06 |
@@ -919,7 +919,7 @@ Status: verified locally and pushed to `main`. Source: 28 example programs
 (now `examples/apps/`) and their finding notes, re-run against the current
 compiler (34 of 70 reproducers already passed).
 
-Fixed, each with a guide `test fn` (guide count 249 → 260):
+Fixed, each with a guide `test fn` (guide count 249 → 261):
 
 | Area | Change | Where |
 |---|---|---|
@@ -935,6 +935,8 @@ Fixed, each with a guide `test fn` (guide count 249 → 260):
 | LE900 | any named owned `string` (owned parameter, literal binding, call result) moves into a struct field | `memobits-wasm` `StructNew` field check |
 | LE900 | a derived `Error` with `string` fields is returned and passed by value | `memobits-ir` `scoped_string.rs` `admitted` |
 | TE018 | `head = f(head)` on a `var` heap-owning enum (`Box<T>?`, `string?`) | `lower.rs` `stage_replacement` |
+| LE900 (F09) | whole `borrow`/`share` parameter forwarded directly or via an element/field chain | `memobits-wasm` `validation.rs` `is_lent_parameter` |
+| RE001 | `clear()` on a `share List<T>` parameter with heap elements sized too few cleanup locals | `memobits-wasm` `max_string_array_depth` |
 
 Evidence: full workspace tests 1953 passed, 0 failed; CI clippy command clean;
 the plain-nested-struct change ran 2M loop iterations at constant memory
@@ -962,11 +964,24 @@ order to keep, so the call-result local is now the staged value. Rebuilding a
 four-node chain and replacing it each round ran 100k and 1M rounds at the
 same peak memory (28.4–28.6 MB); full workspace tests 1954 passed, 0 failed.
 
+F09 (from FW-04a): the whole-reference argument check rooted chains only at
+named owner locals, so a `borrow`/`share` parameter could not be forwarded
+(`inspect(label)`, `name_len(xs[i].borrow())`). A parameter reference is the
+same i32 frame address and the loan checker already tracks parameter
+reborrows, so such chains are now admitted. The FW-04a guardrails hold:
+aliasing arguments (`f(p, p.borrow())`, `f(xs[i].share(), xs[j].share())`)
+stay BE005, storing a whole reference in a local stays LE900, and installing
+heap text through a forwarded share stays TE018 (IR validation, an
+independent gate). While testing, `clear()` on a `share List<T>` parameter
+with heap elements produced invalid Wasm (pre-existing): the cleanup-local
+count did not look through references. A loop forwarding, relabelling and
+clearing heap elements ran 100k and 1M rounds at the same peak memory
+(28.2–28.4 MB); full workspace tests 1955 passed, 0 failed.
+
 Open (not fixed):
 
-- `LE900` for a whole `.borrow()` of a String-owning struct taken from a
-  `share List<T>` element. (`Box<T>?` beside a plain nested struct already
-  builds since the plain-nested-struct layout fix.)
+- (`Box<T>?` beside a plain nested struct already builds since the
+  plain-nested-struct layout fix.)
 - TE018: destructuring a `List`-owning struct returned by `try ... else`.
 - Design limits: `borrow fn` parameters, assignment to a captured `var` in a
   `var fn`, copying a `fn` struct field, arrays move on assignment, `extern fn`

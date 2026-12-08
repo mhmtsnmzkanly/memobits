@@ -418,6 +418,22 @@ pub(super) fn validate_string_struct_borrows(
             }
         }
     }
+    // A `borrow` or `share` parameter whose referent holds heap storage roots
+    // a forwarded chain like a named owner (`helper(p)`, `helper(xs[i].borrow())`).
+    let is_lent_parameter = |local: LocalId| {
+        function
+            .parameter_locals
+            .iter()
+            .position(|parameter| *parameter == local)
+            .and_then(|position| function.signature.parameters.get(position))
+            .is_some_and(|parameter| {
+                matches!(parameter.access, Access::Borrow | Access::Share)
+                    && matches!(&function.locals[local.0 as usize].ty,
+                        Type::Reference { access, inner }
+                            if *access == parameter.access
+                                && type_owns_string_storage(program, inner, &mut HashSet::new()))
+            })
+    };
     let mut forwarded_parameter = false;
     for instruction in instructions() {
         // A closure's captures are passed to its lifted function like call arguments.
@@ -435,6 +451,10 @@ pub(super) fn validate_string_struct_borrows(
         };
         for argument in arguments {
             let value = match argument.source {
+                // A `borrow`/`share` parameter forwards its address as is:
+                // the callee gets the same i32 frame address, and the loan
+                // checker already tracks parameter reborrows.
+                Source::Local(local) if is_lent_parameter(local) => continue,
                 Source::Local(local)
                     if is_string_struct_ref(&function.locals[local.0 as usize].ty) =>
                 {
@@ -454,7 +474,8 @@ pub(super) fn validate_string_struct_borrows(
             if matches!(root, Source::Local(local)
             if function.locals.get(local.0 as usize).is_some_and(|binding| {
                 type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
-            })) || matches!(root, Source::Local(local)
+            })) || matches!(root, Source::Local(local) if is_lent_parameter(local))
+                || matches!(root, Source::Local(local)
                     if lent_elements.contains(&local)
                         && matches!(&function.locals[local.0 as usize].ty,
                             Type::Reference { inner, .. }

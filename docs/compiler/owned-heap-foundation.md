@@ -253,8 +253,10 @@ field initializers, heap-owning struct temporaries that escape their
 constructor, whole-value replacement of a heap-owning struct, consuming
 field extraction and other field writes on heap-owning structs, aggregate
 nesting, and Error inheritance. Owned arguments, struct returns, exported
-struct reference parameters, storing whole references in local bindings, and
-forwarding a whole reference from a parameter are gated. String field
+struct reference parameters and storing whole references in local bindings
+are gated. A `borrow`/`share` parameter (or an element or field chain rooted
+at one) forwards whole to an internal helper; installing heap text through
+that forwarded share stays gated by IR validation (TE018). String field
 replacement through a reference or projection chain, indirect calls, and
 general block or branch results as field replacements are gated. Direct
 literal initializers still need to be evaluated in the constructor's

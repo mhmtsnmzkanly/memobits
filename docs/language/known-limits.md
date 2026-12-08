@@ -34,7 +34,7 @@ on current main.
 
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
-| OWN-08 / FW-04 | Whole-struct forwarding and repeated share loan fixes | Pass supported individual fields; see reported gaps below. |
+| OWN-08 / FW-04 | Repeated share loan fixes; installing heap text through a forwarded share | Whole `borrow`/`share` parameters of heap-owning structs forward to helpers; pass a direct share of the caller's local to a helper that stores new heap text. |
 | COL-08 / FW-04 | Same-List dynamic-index swap, equal-index no-op | Use statically disjoint places or an explicit ownership-safe alternative. |
 | TOOL-07 / FW-06 | Recorded stdin sessions for interactive examples | Existing examples harness; implementation needs owner approval. |
 | LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
@@ -67,7 +67,7 @@ syntax as an executable example.
 
 | Finding group | Status and next action |
 | --- | --- |
-| F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`, while whole-struct `borrow`/`share` forwarding of `List`-owning records hits `LE900` in `validation.rs`; queued for FW-04b. |
+| F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`. F09 is fixed: whole-struct `borrow`/`share` forwarding from a parameter (directly or through an element/field chain) builds; F32 remains for FW-04b. |
 | F31 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a). Fixed for plain nested structs (FW-07): a nested struct holding only primitives next to a `string` or `List` field is admitted and copied with its owner. A nested struct that itself owns heap storage, `Box<T>?` beside a plain nested struct, and a derived `Error` with a `string` field returned by value still hit `LE900`. |
 | F32 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): dynamic same-`List` `swap(items[i], items[j])` hits `BE005` in `loans.rs`; approved for FW-04b without relaxing general overlapping-loan rejection. |
 | F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |

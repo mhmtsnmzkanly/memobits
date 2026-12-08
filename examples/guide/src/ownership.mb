@@ -291,6 +291,33 @@ test fn borrow_string_struct() {
     assert(moved.text.len() == 3);
 }
 
+// A `borrow` or `share` parameter forwards to another helper whole
+// (`inspect_text_label(label)`) or through a `List` element
+// (`labels[i].borrow()`). A forwarded share can store a literal in a String
+// field; storing new heap text through a forwarded share stays gated (TE018),
+// so a helper that does that takes a direct share of the caller's local.
+fn forward_text_label(label: borrow TextLabel) -> bool {
+    inspect_text_label(label) && inspect_text_label(label.borrow())
+}
+
+fn relabel_shared(label: share TextLabel) {
+    label.text = "é!";
+}
+
+fn first_label_ok(labels: share List<TextLabel>) -> bool {
+    relabel_shared(labels[0].share());
+    inspect_text_label(labels[0].borrow())
+}
+
+test fn forward_string_struct_parameters() {
+    let prefix := "é";
+    var label := TextLabel { text: prefix.concat("!"), number: 9 };
+    assert(forward_text_label(label.borrow()));
+    var labels: List<TextLabel> = [label];
+    assert(first_label_ok(labels.share()));
+    assert(labels[0].text.len() == 3);
+}
+
 // Direct String field assignment on a var local consumes a named String
 // or stages a literal, concat, or direct internal String call. The RHS can
 // borrow the old field. The write releases the old allocation after the RHS

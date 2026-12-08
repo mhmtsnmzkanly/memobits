@@ -4804,6 +4804,9 @@ fn max_string_array_depth(types: &[TypeDef], ty: &Type, visited: &mut HashSet<u3
         Type::List(element) | Type::Box(element) => {
             1 + max_string_array_depth(types, element, visited)
         }
+        // A `share List<T>` parameter's `clear` releases elements through it,
+        // so the referent sizes the cleanup locals like an owned local does.
+        Type::Reference { inner, .. } => max_string_array_depth(types, inner, visited),
         Type::Struct(id) | Type::Enum(id) if visited.insert(id.0) => {
             let depth = match types.get(id.0 as usize).map(|definition| &definition.kind) {
                 Some(TypeDefKind::Struct { fields }) => fields
