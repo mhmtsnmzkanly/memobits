@@ -35,487 +35,7 @@ enum Slot {
 impl Program {
     /// Heap ownership propagated through bounded local, call and return edges.
     pub fn heap_strings(&self) -> Vec<HeapStrings> {
-        let mut facts = vec![HeapStrings::default(); self.functions.len()];
-        let taken = self.address_taken();
-        let mut moves: HashMap<Slot, Vec<Slot>> = HashMap::new();
-        let mut pending = Vec::new();
-        for (index, function) in self.functions.iter().enumerate() {
-            // `memobits:console.read_line` has no body: its wrapper hands the
-            // caller a freshly reserved heap block inside `Some`, so the host
-            // import itself is the source of that heap ownership.
-            if is_console_read_line(function) {
-                pending.push(Slot::ResultReturn(index));
-                pending.push(Slot::Return(index));
-            }
-            for (position, local) in function.parameter_locals.iter().copied().enumerate() {
-                if function
-                    .signature
-                    .parameters
-                    .get(position)
-                    .is_some_and(|parameter| parameter.access == Access::Owned)
-                    && function
-                        .locals
-                        .get(local.0 as usize)
-                        .is_some_and(|local| owns_string_aggregate(self, &local.ty))
-                {
-                    pending.push(Slot::Local(index, local));
-                }
-            }
-            // A local that holds a List inside an aggregate always owns heap
-            // storage, so it is tracked like a heap String owner.
-            for (position, local) in function.locals.iter().enumerate() {
-                if owns_list_aggregate(self, &local.ty) {
-                    pending.push(Slot::Local(index, LocalId(position as u32)));
-                }
-            }
-            let shares = share_borrows(function);
-            for block in &function.blocks {
-                let tuple_extractions = tuple_destructure_extractions(self, function, block);
-                if let Some((_, source)) = return_capture(block) {
-                    moves
-                        .entry(Slot::Local(index, source))
-                        .or_default()
-                        .push(Slot::Return(index));
-                } else if let Some(source) = direct_string_tuple_return(self, function, block) {
-                    moves
-                        .entry(Slot::Local(index, source))
-                        .or_default()
-                        .push(Slot::Return(index));
-                }
-                for (position, instruction) in block.instructions.iter().enumerate() {
-                    match &instruction.kind {
-                        InstructionKind::InitConcatString { target, .. }
-                        | InstructionKind::InitInterpolatedString { target, .. } => {
-                            pending.push(Slot::Local(index, *target));
-                        }
-                        InstructionKind::StructNew { fields, .. } => {
-                            if let Some(target) =
-                                struct_binding(function, &block.instructions[position..])
-                            {
-                                for field in fields {
-                                    if let Source::Local(source) = field.source {
-                                        moves
-                                            .entry(Slot::Local(index, source))
-                                            .or_default()
-                                            .push(Slot::Local(index, target));
-                                    }
-                                }
-                            }
-                        }
-                        InstructionKind::ArrayNew {
-                            init: ArrayInit::Elements(elements),
-                        } => {
-                            let destination =
-                                array_binding(function, &block.instructions[position..])
-                                    .map(|target| Slot::Local(index, target))
-                                    .or_else(|| {
-                                        let output = instruction.output?;
-                                        matches!(&block.terminator.kind,
-                                    TerminatorKind::Return(Some(Operand {
-                                        source: Source::Value(returned),
-                                        mode: UseMode::Consume,
-                                        ..
-                                    })) if *returned == output)
-                                        .then_some(Slot::Return(index))
-                                    });
-                            if let (Some(destination), Some(Type::Array { element, .. })) = (
-                                destination,
-                                instruction
-                                    .output
-                                    .and_then(|output| function.values.get(output.0 as usize)),
-                            ) {
-                                for operand in elements {
-                                    for source in owned_storage_sources(
-                                        self,
-                                        block,
-                                        operand.source,
-                                        element,
-                                        &mut HashSet::new(),
-                                    ) {
-                                        moves
-                                            .entry(Slot::Local(index, source))
-                                            .or_default()
-                                            .push(destination);
-                                    }
-                                }
-                            }
-                        }
-                        InstructionKind::ListPop { .. } | InstructionKind::ListRemove { .. } => {
-                            // A popped or removed owner moves into the binding that takes it.
-                            if let (Some(output), Some(next)) = (
-                                instruction.output,
-                                block.instructions[position + 1..]
-                                    .iter()
-                                    .find(|inst| !is_cleanup(inst)),
-                            ) {
-                                if let InstructionKind::Assign {
-                                    target,
-                                    value,
-                                    initialize: true,
-                                } = &next.kind
-                                {
-                                    if value.source == Source::Value(output)
-                                        && value.mode == UseMode::Consume
-                                        && function
-                                            .values
-                                            .get(output.0 as usize)
-                                            .is_some_and(|ty| owns_string_storage(self, ty))
-                                    {
-                                        pending.push(Slot::Local(index, *target));
-                                    }
-                                }
-                            }
-                        }
-                        InstructionKind::Extract { .. } => {
-                            if let Some((source, target, _)) = tuple_extractions.get(&position) {
-                                let field_type = instruction
-                                    .output
-                                    .and_then(|value| function.values.get(value.0 as usize));
-                                if field_type == Some(&Type::String)
-                                    || field_type.is_some_and(|ty| owns_string_aggregate(self, ty))
-                                {
-                                    moves
-                                        .entry(Slot::Local(index, *source))
-                                        .or_default()
-                                        .push(Slot::Local(index, *target));
-                                }
-                            }
-                        }
-                        InstructionKind::VariantExtract { base, .. } => {
-                            if let (Source::Local(source), Some(output)) =
-                                (base.source, instruction.output)
-                            {
-                                let final_extract_consumes_owner = base.mode == UseMode::Consume
-                                    || block.instructions[position + 1..].iter().any(|later| {
-                                        matches!(&later.kind,
-                                            InstructionKind::VariantExtract { base: later_base, .. }
-                                                if later_base.source == Source::Local(source)
-                                                    && later_base.mode == UseMode::Consume)
-                                    });
-                                if final_extract_consumes_owner
-                                    && function
-                                        .values
-                                        .get(output.0 as usize)
-                                        .is_some_and(|ty| owns_string_storage(self, ty))
-                                {
-                                    let target = block.instructions[position + 1..]
-                                        .iter()
-                                        .find(|inst| !is_cleanup(inst))
-                                        .and_then(|inst| match &inst.kind {
-                                            InstructionKind::Assign {
-                                                target,
-                                                value,
-                                                initialize: true,
-                                            } if value.source == Source::Value(output)
-                                                && value.mode == UseMode::Consume =>
-                                            {
-                                                Some(*target)
-                                            }
-                                            _ => None,
-                                        });
-                                    if let Some(target) = target {
-                                        moves
-                                            .entry(Slot::Local(index, source))
-                                            .or_default()
-                                            .push(Slot::Local(index, target));
-                                    }
-                                }
-                            }
-                        }
-                        InstructionKind::Assign {
-                            target,
-                            value,
-                            initialize,
-                        } => {
-                            if let Some(source) =
-                                local_move_source(function, *target, value, *initialize)
-                                    .or_else(|| {
-                                        struct_move_source(function, *target, value, *initialize)
-                                    })
-                                    .or_else(|| {
-                                        array_move_source(function, *target, value, *initialize)
-                                    })
-                            {
-                                moves
-                                    .entry(Slot::Local(index, source))
-                                    .or_default()
-                                    .push(Slot::Local(index, *target));
-                            }
-                        }
-                        InstructionKind::ValidateUtf8 {
-                            construct_string: true,
-                            ..
-                        }
-                        | InstructionKind::StringSlice { .. }
-                        | InstructionKind::EnumNew { .. } => {
-                            if matches!(instruction.kind, InstructionKind::EnumNew { .. }) {
-                                let enum_destination =
-                                    enum_binding(function, &block.instructions[position..])
-                                        .map(|target| Slot::Local(index, target))
-                                        .or_else(|| {
-                                            let output = instruction.output?;
-                                            matches!(block.terminator.kind,
-                                        TerminatorKind::Return(Some(Operand {
-                                            source: Source::Value(value),
-                                            mode: UseMode::Consume,
-                                            ..
-                                        })) if value == output)
-                                            .then_some(Slot::Return(index))
-                                        });
-                                if let Some(destination) = enum_destination {
-                                    if let InstructionKind::EnumNew { payload, .. } =
-                                        &instruction.kind
-                                    {
-                                        for operand in payload {
-                                            match operand.source {
-                                                Source::Local(source) => {
-                                                    moves
-                                                        .entry(Slot::Local(index, source))
-                                                        .or_default()
-                                                        .push(destination);
-                                                }
-                                                Source::Value(value) => {
-                                                    let producer = block.instructions[..position]
-                                                        .iter()
-                                                        .find(|candidate| {
-                                                            candidate.output == Some(value)
-                                                        });
-                                                    match producer.map(|candidate| &candidate.kind)
-                                                    {
-                                                        Some(InstructionKind::Capture(
-                                                            Operand {
-                                                                source: Source::Local(source),
-                                                                mode: UseMode::Consume,
-                                                                ..
-                                                            },
-                                                        )) => {
-                                                            moves
-                                                                .entry(Slot::Local(index, *source))
-                                                                .or_default()
-                                                                .push(destination);
-                                                        }
-                                                        Some(InstructionKind::Call {
-                                                            callee,
-                                                            ..
-                                                        }) => {
-                                                            for callee in call_targets(
-                                                                self, function, callee, &taken,
-                                                            ) {
-                                                                moves
-                                                                    .entry(Slot::Return(callee))
-                                                                    .or_default()
-                                                                    .push(destination);
-                                                            }
-                                                        }
-                                                        _ => {}
-                                                    }
-                                                }
-                                                Source::Function(_) => {}
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            let (value, source) = match instruction.kind {
-                                InstructionKind::ValidateUtf8 { .. }
-                                | InstructionKind::StringSlice { .. } => (instruction.output, None),
-                                _ => match owned_ok(self, function, instruction) {
-                                    Some((value, source)) => (Some(value), Some(source)),
-                                    None => (None, None),
-                                },
-                            };
-                            if let Some(value) = value {
-                                let destination = if matches!(
-                                    instruction.kind,
-                                    InstructionKind::StringSlice { .. }
-                                ) {
-                                    if returns_ok(block, position, value) {
-                                        Some(Slot::Return(index))
-                                    } else {
-                                        enum_binding(function, &block.instructions[position..])
-                                            .map(|target| Slot::Local(index, target))
-                                    }
-                                } else if returns_ok(block, position, value) {
-                                    Some(Slot::ResultReturn(index))
-                                } else {
-                                    immediate_result_match(self, function, block, position)
-                                        .map(|target| Slot::Local(index, target))
-                                };
-                                if let Some(destination) = destination {
-                                    facts[index].approved_ok.insert(value);
-                                    if let Some(source) = source {
-                                        moves
-                                            .entry(Slot::Local(index, source))
-                                            .or_default()
-                                            .push(destination);
-                                    } else {
-                                        pending.push(destination);
-                                    }
-                                }
-                            }
-                        }
-                        InstructionKind::ReplaceStringField { target, value, .. } => {
-                            if let Source::Local(source) = value.source {
-                                let parameter = function
-                                    .parameter_locals
-                                    .iter()
-                                    .position(|local| local == target)
-                                    .filter(|position| {
-                                        function.signature.parameters[*position].access
-                                            == Access::Share
-                                    });
-                                let destination = parameter
-                                    .map_or(Slot::Local(index, *target), |parameter| {
-                                        Slot::ShareWrite(index, parameter)
-                                    });
-                                moves
-                                    .entry(Slot::Local(index, source))
-                                    .or_default()
-                                    .push(destination);
-                            }
-                        }
-                        InstructionKind::AppendString { owner, .. } => {
-                            if let Some((local, shared)) = swap_root(function, owner) {
-                                match shared {
-                                    Some(parameter) => {
-                                        pending.push(Slot::ShareWrite(index, parameter))
-                                    }
-                                    None => pending.push(Slot::Local(index, local)),
-                                }
-                            }
-                        }
-                        InstructionKind::SwapPlaces { left, right } => {
-                            let slots = [left, right].map(|reference| {
-                                swap_root(function, reference).map(|(local, shared)| {
-                                    (
-                                        local,
-                                        match shared {
-                                            Some(parameter) => Slot::ShareWrite(index, parameter),
-                                            None => Slot::Local(index, local),
-                                        },
-                                        shared.is_some(),
-                                    )
-                                })
-                            });
-                            if let [Some((left_local, left_slot, left_shared)), Some((right_local, right_slot, right_shared))] =
-                                slots
-                            {
-                                moves.entry(left_slot).or_default().push(right_slot);
-                                moves.entry(right_slot).or_default().push(left_slot);
-                                // The contents of a shared parameter are unknown here.
-                                if left_shared && !right_shared {
-                                    pending.push(Slot::Local(index, right_local));
-                                }
-                                if right_shared && !left_shared {
-                                    pending.push(Slot::Local(index, left_local));
-                                }
-                            }
-                        }
-                        InstructionKind::Store { reference, value } => {
-                            if let (Some(parameter), Source::Local(source)) =
-                                (string_share_parameter(function, reference), value.source)
-                            {
-                                moves
-                                    .entry(Slot::Local(index, source))
-                                    .or_default()
-                                    .push(Slot::ShareWrite(index, parameter));
-                            }
-                        }
-                        InstructionKind::ClosureNew {
-                            function: closure,
-                            captures,
-                        } => {
-                            // A closure writes through its capture parameters
-                            // (the trailing parameters of the lifted function).
-                            let declared = self.functions[closure.0 as usize]
-                                .signature
-                                .parameters
-                                .len()
-                                - captures.len();
-                            for (offset, capture) in captures.iter().enumerate() {
-                                if let Some(owner) = direct_share_owner(function, &shares, capture)
-                                {
-                                    moves
-                                        .entry(Slot::ShareWrite(
-                                            closure.0 as usize,
-                                            declared + offset,
-                                        ))
-                                        .or_default()
-                                        .push(Slot::Local(index, owner));
-                                }
-                            }
-                        }
-                        InstructionKind::Call { callee, arguments } => {
-                            let targets = call_targets(self, function, callee, &taken);
-                            for (position, argument) in arguments.iter().enumerate() {
-                                for (source, target, parameter) in
-                                    owned_call_transfers(self, &targets, callee, position, argument)
-                                {
-                                    moves
-                                        .entry(Slot::Local(index, source))
-                                        .or_default()
-                                        .push(Slot::Local(target, parameter));
-                                }
-                                if let Some(owner) = direct_share_owner(function, &shares, argument)
-                                {
-                                    for callee in &targets {
-                                        moves
-                                            .entry(Slot::ShareWrite(*callee, position))
-                                            .or_default()
-                                            .push(Slot::Local(index, owner));
-                                    }
-                                }
-                            }
-                            if let Source::Function(callee) = callee.source {
-                                if let Some(target) =
-                                    immediate_result_match(self, function, block, position)
-                                {
-                                    moves
-                                        .entry(Slot::ResultReturn(callee.0 as usize))
-                                        .or_default()
-                                        .push(Slot::Local(index, target));
-                                }
-                            }
-                            if let Some(result) = call_binding_result(
-                                self,
-                                function,
-                                callee,
-                                &block.instructions[position..],
-                            ) {
-                                let (_, target) = result;
-                                for callee in &targets {
-                                    moves
-                                        .entry(Slot::Return(*callee))
-                                        .or_default()
-                                        .push(Slot::Local(index, target));
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        while let Some(source) = pending.pop() {
-            let changed = match source {
-                Slot::Local(function, local) => facts[function].locals.insert(local),
-                Slot::ShareWrite(function, parameter) => {
-                    facts[function].writes_heap.insert(parameter)
-                }
-                Slot::ResultReturn(function) => {
-                    !std::mem::replace(&mut facts[function].returns_heap_ok, true)
-                }
-                Slot::Return(function) => {
-                    !std::mem::replace(&mut facts[function].returns_heap, true)
-                }
-            };
-            if changed {
-                if let Some(targets) = moves.get(&source) {
-                    pending.extend(targets);
-                }
-            }
-        }
-        facts
+        HeapStringCollector::new(self).run()
     }
 
     /// Functions whose value is taken (`Constant::Function`, or a closure
@@ -557,6 +77,518 @@ impl Program {
             }
         }
         taken.into_iter().collect()
+    }
+}
+
+struct HeapStringCollector<'a> {
+    program: &'a Program,
+    taken: Vec<(usize, usize)>,
+    facts: Vec<HeapStrings>,
+    moves: HashMap<Slot, Vec<Slot>>,
+    pending: Vec<Slot>,
+}
+
+impl<'a> HeapStringCollector<'a> {
+    fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            taken: program.address_taken(),
+            facts: vec![HeapStrings::default(); program.functions.len()],
+            moves: HashMap::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    fn run(mut self) -> Vec<HeapStrings> {
+        for (index, function) in self.program.functions.iter().enumerate() {
+            self.seed_function(index, function);
+            let shares = share_borrows(function);
+            for block in &function.blocks {
+                self.collect_block(index, function, &shares, block);
+            }
+        }
+        self.propagate()
+    }
+
+    fn add_move(&mut self, from: Slot, to: Slot) {
+        self.moves.entry(from).or_default().push(to);
+    }
+
+    fn seed_function(&mut self, index: usize, function: &Function) {
+        // `memobits:console.read_line` has no body: its wrapper hands the
+        // caller a freshly reserved heap block inside `Some`, so the host
+        // import itself is the source of that heap ownership.
+        if is_console_read_line(function) {
+            self.pending.push(Slot::ResultReturn(index));
+            self.pending.push(Slot::Return(index));
+        }
+        for (position, local) in function.parameter_locals.iter().copied().enumerate() {
+            if function
+                .signature
+                .parameters
+                .get(position)
+                .is_some_and(|parameter| parameter.access == Access::Owned)
+                && function
+                    .locals
+                    .get(local.0 as usize)
+                    .is_some_and(|local| owns_string_aggregate(self.program, &local.ty))
+            {
+                self.pending.push(Slot::Local(index, local));
+            }
+        }
+        // A local that holds a List inside an aggregate always owns heap
+        // storage, so it is tracked like a heap String owner.
+        for (position, local) in function.locals.iter().enumerate() {
+            if owns_list_aggregate(self.program, &local.ty) {
+                self.pending
+                    .push(Slot::Local(index, LocalId(position as u32)));
+            }
+        }
+    }
+
+    fn collect_block(
+        &mut self,
+        index: usize,
+        function: &Function,
+        shares: &HashMap<ValueId, Source>,
+        block: &Block,
+    ) {
+        let tuple_extractions = tuple_destructure_extractions(self.program, function, block);
+        if let Some((_, source)) = return_capture(block) {
+            self.add_move(Slot::Local(index, source), Slot::Return(index));
+        } else if let Some(source) = direct_string_tuple_return(self.program, function, block) {
+            self.add_move(Slot::Local(index, source), Slot::Return(index));
+        }
+        for (position, instruction) in block.instructions.iter().enumerate() {
+            self.collect_instruction(
+                index,
+                function,
+                shares,
+                block,
+                position,
+                instruction,
+                &tuple_extractions,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_instruction(
+        &mut self,
+        index: usize,
+        function: &Function,
+        shares: &HashMap<ValueId, Source>,
+        block: &Block,
+        position: usize,
+        instruction: &Instruction,
+        tuple_extractions: &HashMap<usize, (LocalId, LocalId, u32)>,
+    ) {
+        match &instruction.kind {
+            InstructionKind::InitConcatString { target, .. }
+            | InstructionKind::InitInterpolatedString { target, .. } => {
+                self.pending.push(Slot::Local(index, *target));
+            }
+            InstructionKind::StructNew { fields, .. } => {
+                if let Some(target) = struct_binding(function, &block.instructions[position..]) {
+                    for field in fields {
+                        if let Source::Local(source) = field.source {
+                            self.add_move(Slot::Local(index, source), Slot::Local(index, target));
+                        }
+                    }
+                }
+            }
+            InstructionKind::ArrayNew {
+                init: ArrayInit::Elements(elements),
+            } => {
+                let destination = array_binding(function, &block.instructions[position..])
+                    .map(|target| Slot::Local(index, target))
+                    .or_else(|| {
+                        let output = instruction.output?;
+                        matches!(
+                            &block.terminator.kind,
+                            TerminatorKind::Return(Some(Operand {
+                                source: Source::Value(returned),
+                                mode: UseMode::Consume,
+                                ..
+                            })) if *returned == output
+                        )
+                        .then_some(Slot::Return(index))
+                    });
+                if let (Some(destination), Some(Type::Array { element, .. })) = (
+                    destination,
+                    instruction
+                        .output
+                        .and_then(|output| function.values.get(output.0 as usize)),
+                ) {
+                    for operand in elements {
+                        for source in owned_storage_sources(
+                            self.program,
+                            block,
+                            operand.source,
+                            element,
+                            &mut HashSet::new(),
+                        ) {
+                            self.add_move(Slot::Local(index, source), destination);
+                        }
+                    }
+                }
+            }
+            InstructionKind::ListPop { .. } | InstructionKind::ListRemove { .. } => {
+                // A popped or removed owner moves into the binding that takes it.
+                if let (Some(output), Some(next)) = (
+                    instruction.output,
+                    block.instructions[position + 1..]
+                        .iter()
+                        .find(|inst| !is_cleanup(inst)),
+                ) {
+                    if let InstructionKind::Assign {
+                        target,
+                        value,
+                        initialize: true,
+                    } = &next.kind
+                    {
+                        if value.source == Source::Value(output)
+                            && value.mode == UseMode::Consume
+                            && function
+                                .values
+                                .get(output.0 as usize)
+                                .is_some_and(|ty| owns_string_storage(self.program, ty))
+                        {
+                            self.pending.push(Slot::Local(index, *target));
+                        }
+                    }
+                }
+            }
+            InstructionKind::Extract { .. } => {
+                if let Some((source, target, _)) = tuple_extractions.get(&position) {
+                    let field_type = instruction
+                        .output
+                        .and_then(|value| function.values.get(value.0 as usize));
+                    if field_type == Some(&Type::String)
+                        || field_type.is_some_and(|ty| owns_string_aggregate(self.program, ty))
+                    {
+                        self.add_move(Slot::Local(index, *source), Slot::Local(index, *target));
+                    }
+                }
+            }
+            InstructionKind::VariantExtract { base, .. } => {
+                if let (Source::Local(source), Some(output)) = (base.source, instruction.output) {
+                    let final_extract_consumes_owner = base.mode == UseMode::Consume
+                        || block.instructions[position + 1..].iter().any(|later| {
+                            matches!(
+                                &later.kind,
+                                InstructionKind::VariantExtract { base: later_base, .. }
+                                    if later_base.source == Source::Local(source)
+                                        && later_base.mode == UseMode::Consume
+                            )
+                        });
+                    if final_extract_consumes_owner
+                        && function
+                            .values
+                            .get(output.0 as usize)
+                            .is_some_and(|ty| owns_string_storage(self.program, ty))
+                    {
+                        let target = block.instructions[position + 1..]
+                            .iter()
+                            .find(|inst| !is_cleanup(inst))
+                            .and_then(|inst| match &inst.kind {
+                                InstructionKind::Assign {
+                                    target,
+                                    value,
+                                    initialize: true,
+                                } if value.source == Source::Value(output)
+                                    && value.mode == UseMode::Consume =>
+                                {
+                                    Some(*target)
+                                }
+                                _ => None,
+                            });
+                        if let Some(target) = target {
+                            self.add_move(Slot::Local(index, source), Slot::Local(index, target));
+                        }
+                    }
+                }
+            }
+            InstructionKind::Assign {
+                target,
+                value,
+                initialize,
+            } => {
+                if let Some(source) = local_move_source(function, *target, value, *initialize)
+                    .or_else(|| struct_move_source(function, *target, value, *initialize))
+                    .or_else(|| array_move_source(function, *target, value, *initialize))
+                {
+                    self.add_move(Slot::Local(index, source), Slot::Local(index, *target));
+                }
+            }
+            InstructionKind::ValidateUtf8 {
+                construct_string: true,
+                ..
+            }
+            | InstructionKind::StringSlice { .. }
+            | InstructionKind::EnumNew { .. } => {
+                self.collect_enum_or_string_result(index, function, block, position, instruction);
+            }
+            InstructionKind::ReplaceStringField { target, value, .. } => {
+                if let Source::Local(source) = value.source {
+                    let parameter = function
+                        .parameter_locals
+                        .iter()
+                        .position(|local| local == target)
+                        .filter(|position| {
+                            function.signature.parameters[*position].access == Access::Share
+                        });
+                    let destination = parameter.map_or(Slot::Local(index, *target), |parameter| {
+                        Slot::ShareWrite(index, parameter)
+                    });
+                    self.add_move(Slot::Local(index, source), destination);
+                }
+            }
+            InstructionKind::AppendString { owner, .. } => {
+                if let Some((local, shared)) = swap_root(function, owner) {
+                    match shared {
+                        Some(parameter) => self.pending.push(Slot::ShareWrite(index, parameter)),
+                        None => self.pending.push(Slot::Local(index, local)),
+                    }
+                }
+            }
+            InstructionKind::SwapPlaces { left, right } => {
+                self.collect_swap_places(index, function, left, right);
+            }
+            InstructionKind::Store { reference, value } => {
+                if let (Some(parameter), Source::Local(source)) =
+                    (string_share_parameter(function, reference), value.source)
+                {
+                    self.add_move(
+                        Slot::Local(index, source),
+                        Slot::ShareWrite(index, parameter),
+                    );
+                }
+            }
+            InstructionKind::ClosureNew {
+                function: closure,
+                captures,
+            } => {
+                // A closure writes through its capture parameters
+                // (the trailing parameters of the lifted function).
+                let declared = self.program.functions[closure.0 as usize]
+                    .signature
+                    .parameters
+                    .len()
+                    - captures.len();
+                for (offset, capture) in captures.iter().enumerate() {
+                    if let Some(owner) = direct_share_owner(function, shares, capture) {
+                        self.add_move(
+                            Slot::ShareWrite(closure.0 as usize, declared + offset),
+                            Slot::Local(index, owner),
+                        );
+                    }
+                }
+            }
+            InstructionKind::Call { callee, arguments } => {
+                self.collect_call(index, function, shares, block, position, callee, arguments);
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_enum_or_string_result(
+        &mut self,
+        index: usize,
+        function: &Function,
+        block: &Block,
+        position: usize,
+        instruction: &Instruction,
+    ) {
+        if matches!(instruction.kind, InstructionKind::EnumNew { .. }) {
+            let enum_destination = enum_binding(function, &block.instructions[position..])
+                .map(|target| Slot::Local(index, target))
+                .or_else(|| {
+                    let output = instruction.output?;
+                    matches!(
+                        block.terminator.kind,
+                        TerminatorKind::Return(Some(Operand {
+                            source: Source::Value(value),
+                            mode: UseMode::Consume,
+                            ..
+                        })) if value == output
+                    )
+                    .then_some(Slot::Return(index))
+                });
+            if let Some(destination) = enum_destination {
+                if let InstructionKind::EnumNew { payload, .. } = &instruction.kind {
+                    for operand in payload {
+                        match operand.source {
+                            Source::Local(source) => {
+                                self.add_move(Slot::Local(index, source), destination);
+                            }
+                            Source::Value(value) => {
+                                let producer = block.instructions[..position]
+                                    .iter()
+                                    .find(|candidate| candidate.output == Some(value));
+                                match producer.map(|candidate| &candidate.kind) {
+                                    Some(InstructionKind::Capture(Operand {
+                                        source: Source::Local(source),
+                                        mode: UseMode::Consume,
+                                        ..
+                                    })) => {
+                                        self.add_move(Slot::Local(index, *source), destination);
+                                    }
+                                    Some(InstructionKind::Call { callee, .. }) => {
+                                        for callee in call_targets(
+                                            self.program,
+                                            function,
+                                            callee,
+                                            &self.taken,
+                                        ) {
+                                            self.add_move(Slot::Return(callee), destination);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Source::Function(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        let (value, source) = match instruction.kind {
+            InstructionKind::ValidateUtf8 { .. } | InstructionKind::StringSlice { .. } => {
+                (instruction.output, None)
+            }
+            _ => match owned_ok(self.program, function, instruction) {
+                Some((value, source)) => (Some(value), Some(source)),
+                None => (None, None),
+            },
+        };
+        if let Some(value) = value {
+            let destination = if matches!(instruction.kind, InstructionKind::StringSlice { .. }) {
+                if returns_ok(block, position, value) {
+                    Some(Slot::Return(index))
+                } else {
+                    enum_binding(function, &block.instructions[position..])
+                        .map(|target| Slot::Local(index, target))
+                }
+            } else if returns_ok(block, position, value) {
+                Some(Slot::ResultReturn(index))
+            } else {
+                immediate_result_match(self.program, function, block, position)
+                    .map(|target| Slot::Local(index, target))
+            };
+            if let Some(destination) = destination {
+                self.facts[index].approved_ok.insert(value);
+                if let Some(source) = source {
+                    self.add_move(Slot::Local(index, source), destination);
+                } else {
+                    self.pending.push(destination);
+                }
+            }
+        }
+    }
+
+    fn collect_swap_places(
+        &mut self,
+        index: usize,
+        function: &Function,
+        left: &Operand,
+        right: &Operand,
+    ) {
+        let slots = [left, right].map(|reference| {
+            swap_root(function, reference).map(|(local, shared)| {
+                (
+                    local,
+                    match shared {
+                        Some(parameter) => Slot::ShareWrite(index, parameter),
+                        None => Slot::Local(index, local),
+                    },
+                    shared.is_some(),
+                )
+            })
+        });
+        if let [Some((left_local, left_slot, left_shared)), Some((right_local, right_slot, right_shared))] =
+            slots
+        {
+            self.add_move(left_slot, right_slot);
+            self.add_move(right_slot, left_slot);
+            // The contents of a shared parameter are unknown here.
+            if left_shared && !right_shared {
+                self.pending.push(Slot::Local(index, right_local));
+            }
+            if right_shared && !left_shared {
+                self.pending.push(Slot::Local(index, left_local));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_call(
+        &mut self,
+        index: usize,
+        function: &Function,
+        shares: &HashMap<ValueId, Source>,
+        block: &Block,
+        position: usize,
+        callee: &Operand,
+        arguments: &[Operand],
+    ) {
+        let targets = call_targets(self.program, function, callee, &self.taken);
+        for (arg_pos, argument) in arguments.iter().enumerate() {
+            for (source, target, parameter) in
+                owned_call_transfers(self.program, &targets, callee, arg_pos, argument)
+            {
+                self.add_move(Slot::Local(index, source), Slot::Local(target, parameter));
+            }
+            if let Some(owner) = direct_share_owner(function, shares, argument) {
+                for &callee_id in &targets {
+                    self.add_move(
+                        Slot::ShareWrite(callee_id, arg_pos),
+                        Slot::Local(index, owner),
+                    );
+                }
+            }
+        }
+        if let Source::Function(callee) = callee.source {
+            if let Some(target) = immediate_result_match(self.program, function, block, position) {
+                self.add_move(
+                    Slot::ResultReturn(callee.0 as usize),
+                    Slot::Local(index, target),
+                );
+            }
+        }
+        if let Some((_, target)) = call_binding_result(
+            self.program,
+            function,
+            callee,
+            &block.instructions[position..],
+        ) {
+            for callee_id in targets {
+                self.add_move(Slot::Return(callee_id), Slot::Local(index, target));
+            }
+        }
+    }
+
+    fn propagate(mut self) -> Vec<HeapStrings> {
+        while let Some(source) = self.pending.pop() {
+            let changed = match source {
+                Slot::Local(function, local) => self.facts[function].locals.insert(local),
+                Slot::ShareWrite(function, parameter) => {
+                    self.facts[function].writes_heap.insert(parameter)
+                }
+                Slot::ResultReturn(function) => {
+                    !std::mem::replace(&mut self.facts[function].returns_heap_ok, true)
+                }
+                Slot::Return(function) => {
+                    !std::mem::replace(&mut self.facts[function].returns_heap, true)
+                }
+            };
+            if changed {
+                if let Some(targets) = self.moves.get(&source) {
+                    self.pending.extend(targets);
+                }
+            }
+        }
+        self.facts
     }
 }
 
