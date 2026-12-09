@@ -51,7 +51,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 04b | Verified locally — entry/library outcome layout and metadata planner extracted into `memobits-wasm/src/entry_adapter.rs` | 04a |
 | 04c | Verified locally — shared ABI layout/type/MemArg helpers consolidated in `component/abi_helpers.rs` | 04a–04b |
 | 04d | Verified locally — all 5 component adapters migrated onto `component/abi_helpers.rs` | 04c |
-| 04e | Planned | 04c–04d |
+| 04e | Verified locally — Wasmi package bridge and tests separated into `wasmi_bridge.rs` and `tests.rs` | 04c–04d |
 | DG-2 | Gate (owner decision) | 01c, 01d |
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
@@ -1106,3 +1106,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Added `crates/memobits-cli/src/component/abi_helpers.rs` (`align_up`, `memarg`, `memarg_word`, `memarg_byte`, `primitive_layout`, `primitive_core_type`) and migrated `component.rs`, `list_adapter.rs`, `string_adapter.rs`, `record_adapter.rs`, `variant_adapter.rs`, and `outcome.rs` onto the shared helpers.
 - Verified locally: `cargo test -p memobits-cli --bins` (47/47 passed, including `component::abi_helpers::tests::shared_abi_helpers_compute_alignment_layouts_and_core_types`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-04e — Runtime engine bridges and package lifecycle (2026-12-09)
+
+- Status: Verified locally.
+- Extracted Wasmi memory/package bridge helpers (`StringDescriptor`, `WasmiPackageAccess`, `copy_string_into_package`, `release_pending_*`, `checked_trap`, `classify_call`) into `crates/memobits-runtime/src/wasmi_bridge.rs` and unit tests into `crates/memobits-runtime/src/tests.rs`.
+- Verified locally: `cargo test -p memobits-runtime` (25/25 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`. Phase 4 (`WP-04a`–`04e`) complete.
