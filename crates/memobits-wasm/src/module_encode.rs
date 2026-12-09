@@ -1,0 +1,1139 @@
+//! Wasm section encoding, static string table, and traced compilation.
+use super::*;
+
+pub(super) fn encode(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    stack_size: u32,
+    entry: Option<EntryAdapter>,
+    library_adapters: Vec<LibraryAdapter>,
+    calls: &[HashMap<u32, memobits_ir::Signature>],
+    heap_strings: &[memobits_ir::HeapStrings],
+    component_abi: bool,
+    package_abi: bool,
+) -> Result<(Vec<u8>, Vec<Span>), String> {
+    let structs = struct_layouts(&program.types)?;
+    let sizes = program
+        .functions
+        .iter()
+        .map(|function| {
+            FrameLayout::for_function_in(&program.types, &structs, function, stack_size)
+                .map(|layout| layout.size)
+                .map_err(|error| error.message)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    encode_frames_traced(
+        program,
+        exports,
+        &sizes,
+        false,
+        component_abi,
+        stack_size,
+        entry,
+        library_adapters,
+        calls,
+        heap_strings,
+        package_abi,
+    )
+}
+
+// Tests may override frame sizes to exercise allocation and restoration
+// independently of owner layout.
+#[cfg(test)]
+pub(super) fn encode_with_frame_sizes(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    sizes: &[u32],
+    stack_size: u32,
+) -> Result<Vec<u8>, String> {
+    encode_frames(program, exports, sizes, true, stack_size)
+}
+
+#[cfg(test)]
+pub(super) fn encode_frames(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    sizes: &[u32],
+    observe: bool,
+    stack_size: u32,
+) -> Result<Vec<u8>, String> {
+    encode_frames_traced(
+        program,
+        exports,
+        sizes,
+        observe,
+        false,
+        stack_size,
+        None,
+        Vec::new(),
+        &[],
+        &program.heap_strings(),
+        false,
+    )
+    .map(|(bytes, _)| bytes)
+}
+
+/// A private literal table. Each entry is a String descriptor with static
+/// provenance, followed by the UTF-8 bytes. Guest code copies only
+/// the descriptor into its frame; no language operation can write the bytes.
+pub(super) struct StringData<'a> {
+    start: Option<u32>,
+    offsets: BTreeMap<&'a str, u32>,
+    bytes: Vec<u8>,
+}
+
+impl<'a> StringData<'a> {
+    fn collect(functions: &[&'a Function], layout: &mut StaticLayout) -> Result<Self, String> {
+        let mut data = Self {
+            start: None,
+            offsets: BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        for function in functions {
+            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+                let texts: Vec<&'a String> = match &instruction.kind {
+                    InstructionKind::Constant(Constant::String(text)) => vec![text],
+                    InstructionKind::InitInterpolatedString { parts, .. } => parts
+                        .iter()
+                        .filter_map(|part| match part {
+                            memobits_ir::InterpolationPart::Text(text) => Some(text),
+                            memobits_ir::InterpolationPart::Value(_)
+                            | memobits_ir::InterpolationPart::FormattedValue(_, _) => None,
+                        })
+                        .collect(),
+                    _ => continue,
+                };
+                for text in texts {
+                    if data.offsets.contains_key(text.as_str()) {
+                        continue;
+                    }
+                    let layout_error = "String literals exceed the supported Wasm memory size";
+                    let len = u32::try_from(text.len()).map_err(|_| layout_error)?;
+                    let size = string_descriptor::SIZE
+                        .checked_add(len)
+                        .ok_or(layout_error)?;
+                    let descriptor = layout.reserve(size).map_err(|_| layout_error)?;
+                    let address = descriptor + string_descriptor::SIZE;
+                    data.start.get_or_insert(descriptor);
+                    data.offsets.insert(text.as_str(), descriptor);
+                    data.bytes.extend(string_descriptor::encode(address, len));
+                    data.bytes.extend(text.as_bytes());
+                }
+            }
+        }
+        Ok(data)
+    }
+}
+
+pub(super) fn encode_frames_traced(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+    sizes: &[u32],
+    observe: bool,
+    component_abi: bool,
+    stack_size: u32,
+    entry: Option<EntryAdapter>,
+    library_adapters: Vec<LibraryAdapter>,
+    calls: &[HashMap<u32, memobits_ir::Signature>],
+    heap_strings: &[memobits_ir::HeapStrings],
+    package_abi: bool,
+) -> Result<(Vec<u8>, Vec<Span>), String> {
+    let mut reachable = BTreeSet::new();
+    let mut pending = exports.values().copied().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if !reachable.insert(id.0) {
+            continue;
+        }
+        for block in &program.functions[id.0 as usize].blocks {
+            for instruction in &block.instructions {
+                if let InstructionKind::Call {
+                    callee:
+                        Operand {
+                            source: Source::Function(target),
+                            ..
+                        },
+                    ..
+                } = &instruction.kind
+                {
+                    pending.push(*target);
+                }
+                // A function used as a value stays reachable through its slot.
+                if let InstructionKind::Constant(Constant::Function(target)) = &instruction.kind {
+                    pending.push(*target);
+                }
+                if let InstructionKind::ClosureNew {
+                    function: target, ..
+                } = &instruction.kind
+                {
+                    pending.push(*target);
+                }
+                if let InstructionKind::ClosureOwned {
+                    function: target, ..
+                } = &instruction.kind
+                {
+                    pending.push(*target);
+                }
+            }
+        }
+    }
+    let slots = function_values::function_slots(program, &reachable);
+    let value_captures = function_values::function_captures(program, &reachable);
+    let owned_environments = function_values::owned_environments(program, &reachable);
+    let selected = reachable
+        .iter()
+        .map(|id| &program.functions[*id as usize])
+        .collect::<Vec<_>>();
+    // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
+    let is_read_line =
+        |function: &Function| host_import(function) == Some(("memobits:console", "read_line"));
+    // `read_into` / `read_line_into`: the wrapper passes the array address and
+    // its declared byte length to a `(ptr, len) -> i32` import.
+    let is_sized_read = |function: &Function| {
+        matches!(
+            host_import(function),
+            Some(("memobits:console", "read_into" | "read_line_into"))
+        )
+    };
+    let read_line_imports = selected
+        .iter()
+        .filter(|function| is_read_line(function))
+        .count() as u32;
+    let import_count = selected
+        .iter()
+        .filter(|function| host_import(function).is_some())
+        .count() as u32
+        + read_line_imports;
+    let mut next_import = 0u32;
+    let mut next_definition = import_count;
+    let mut indices = reachable
+        .iter()
+        .map(|id| {
+            let function = &program.functions[*id as usize];
+            let index = if host_import(function).is_some() {
+                let index = next_import;
+                next_import += if is_read_line(function) { 2 } else { 1 };
+                index
+            } else {
+                let index = next_definition;
+                next_definition += 1;
+                index
+            };
+            (*id, index)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let layout = library_adapters
+        .last()
+        .map(|item| &item.adapter)
+        .or(entry.as_ref());
+    let mut static_layout = match layout {
+        Some(adapter) => adapter.static_layout,
+        None => {
+            StaticLayout::new(stack_size).ok_or("stack size does not fit the Wasm address space")?
+        }
+    };
+    let strings = StringData::collect(&selected, &mut static_layout)?;
+    let mut signatures = Vec::new();
+    let function_types = selected
+        .iter()
+        .map(|function| {
+            let signature = function.signature.clone();
+            if let Some(index) = signatures.iter().position(|known| known == &signature) {
+                index as u32
+            } else {
+                let index = signatures.len() as u32;
+                signatures.push(signature);
+                index
+            }
+        })
+        .collect::<Vec<_>>();
+    // Signatures of indirect calls get a Wasm type too (often shared).
+    let mut call_types: Vec<HashMap<u32, u32>> = vec![HashMap::new(); program.functions.len()];
+    for id in &reachable {
+        for (value, signature) in calls.get(*id as usize).into_iter().flatten() {
+            let signature = function_values::with_environment(signature);
+            let index = signatures
+                .iter()
+                .position(|known| known == &signature)
+                .unwrap_or_else(|| {
+                    signatures.push(signature.clone());
+                    signatures.len() - 1
+                });
+            call_types[*id as usize].insert(*value, index as u32);
+        }
+    }
+    // Every table entry is a thunk of the indirect-call type of its value.
+    let mut thunk_types: BTreeMap<u32, u32> = BTreeMap::new();
+    for (target, captures) in &value_captures {
+        let signature = function_values::with_environment(&function_values::value_signature(
+            &program.functions[*target as usize],
+            *captures,
+        ));
+        let index = signatures
+            .iter()
+            .position(|known| known == &signature)
+            .unwrap_or_else(|| {
+                signatures.push(signature.clone());
+                signatures.len() - 1
+            });
+        thunk_types.insert(*target, index as u32);
+    }
+    let mut types = TypeSection::new();
+    for signature in &signatures {
+        // Aggregate results and returned String view descriptors are written
+        // through caller-owned hidden pointer parameters.
+        let hidden_result = is_aggregate(signature.result.as_ref()).then_some(ValType::I32);
+        let hidden_view = signature
+            .borrowed_result_source
+            .is_some()
+            .then_some(ValType::I32);
+        let params = signature
+            .parameters
+            .iter()
+            .map(|p| {
+                if p.access == memobits_ir::Access::Owned {
+                    wasm_type(&p.ty)
+                } else {
+                    ValType::I32
+                }
+            })
+            .chain(hidden_result)
+            .chain(hidden_view)
+            .collect::<Vec<_>>();
+        let results = if matches!(signature.result.as_ref(), Type::Primitive(Primitive::Unit))
+            || is_aggregate(signature.result.as_ref())
+        {
+            Vec::new()
+        } else {
+            vec![wasm_type(&signature.result)]
+        };
+        types.ty().function(params, results);
+    }
+    let mut functions = FunctionSection::new();
+    for (function, type_index) in selected.iter().zip(&function_types) {
+        if host_import(function).is_none() {
+            functions.function(*type_index);
+        }
+    }
+    let adapter_indices: BTreeMap<_, _> = library_adapters
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            (
+                &item.alias,
+                selected.len() as u32 + read_line_imports + index as u32,
+            )
+        })
+        .collect();
+    let mut export_section = ExportSection::new();
+    for (name, function) in exports {
+        let index = if let Some(&index) = adapter_indices.get(name) {
+            index
+        } else if entry.is_some() && name == entry_abi::ENTRY_EXPORT {
+            selected.len() as u32 + read_line_imports
+        } else {
+            indices[&function.0]
+        };
+        export_section.export(name, ExportKind::Func, index);
+    }
+    if entry.is_some() {
+        types.ty().function([], [ValType::I32, ValType::I32]);
+        functions.function(signatures.len() as u32);
+    }
+    let adapter_type_start = signatures.len() as u32 + u32::from(entry.is_some());
+    for (index, adapter) in library_adapters.iter().enumerate() {
+        let function = &program.functions[adapter.function.0 as usize];
+        let params = function
+            .signature
+            .parameters
+            .iter()
+            .map(|parameter| wasm_type(&parameter.ty))
+            .collect::<Vec<_>>();
+        types.ty().function(params, [ValType::I32, ValType::I32]);
+        functions.function(adapter_type_start + index as u32);
+    }
+    let component_owned_values = component_abi
+        && exports.values().any(|id| {
+            let signature = &program.functions[id.0 as usize].signature;
+            signature.parameters.iter().any(|parameter| {
+                parameter.ty == Type::String
+                    || component_list_supported(&parameter.ty)
+                    || component_array_supported(program, &parameter.ty)
+                    || matches!(parameter.ty, Type::Struct(_))
+                    || matches!(parameter.ty, Type::Enum(_))
+                        && component_enum_supported(program, &parameter.ty)
+            }) || *signature.result == Type::String
+                || component_list_supported(&signature.result)
+                || component_array_supported(program, &signature.result)
+                || matches!(signature.result.as_ref(), Type::Struct(_))
+                || matches!(signature.result.as_ref(), Type::Enum(_))
+                    && component_enum_supported(program, &signature.result)
+                || component_outcome_has_string_error(program, &signature.result)
+        });
+    const PACKAGE_MEMORY_EXPORT: &str = "__memobits_package_memory_v1";
+    const PACKAGE_RELEASE_EXPORT: &str = "__memobits_package_release_v1";
+    const PACKAGE_RESERVE_EXPORT: &str = "__memobits_package_reserve_v1";
+    let package_owned_values = package_abi
+        && (exports.values().any(|id| {
+            let signature = &program.functions[id.0 as usize].signature;
+            signature.parameters.iter().any(|parameter| {
+                parameter.ty == Type::String
+                    || parameter.access != memobits_ir::Access::Owned
+                    || component_list_supported(&parameter.ty)
+                    || package_record_supported(program, &parameter.ty)
+                    || package_enum_supported(program, &parameter.ty)
+                    || package_array_supported(program, &parameter.ty)
+            }) || *signature.result == Type::String
+                || component_list_supported(&signature.result)
+                || package_record_supported(program, &signature.result)
+                || package_enum_supported(program, &signature.result)
+                || package_array_supported(program, &signature.result)
+        }) || program.functions.iter().any(|function| {
+            host_import(function).is_some_and(|(module, _)| module.starts_with("memobits:package:"))
+                && (function.signature.parameters.iter().any(|parameter| {
+                    parameter.ty == Type::String
+                        || parameter.access != memobits_ir::Access::Owned
+                        || component_list_supported(&parameter.ty)
+                        || package_record_supported(program, &parameter.ty)
+                        || package_enum_supported(program, &parameter.ty)
+                        || package_array_supported(program, &parameter.ty)
+                }) || *function.signature.result == Type::String
+                    || component_list_supported(&function.signature.result)
+                    || package_record_supported(program, &function.signature.result)
+                    || package_enum_supported(program, &function.signature.result)
+                    || package_array_supported(program, &function.signature.result))
+        }));
+    if package_owned_values {
+        for reserved in [
+            PACKAGE_MEMORY_EXPORT,
+            PACKAGE_RELEASE_EXPORT,
+            PACKAGE_RESERVE_EXPORT,
+        ] {
+            if exports.contains_key(reserved) {
+                return Err(format!(
+                    "export name '{reserved}' is reserved for package ABI adaptation"
+                ));
+            }
+        }
+    }
+    let console_write_str = selected
+        .iter()
+        .any(|function| host_import(function) == Some(("memobits:console", "write_str")));
+    let console_read_line = selected.iter().any(|function| is_read_line(function));
+    let console_sized_read = selected.iter().any(|function| is_sized_read(function));
+    if entry.is_some()
+        || !library_adapters.is_empty()
+        || component_owned_values
+        || package_owned_values
+        || console_write_str
+        || console_read_line
+        || console_sized_read
+    {
+        export_section.export(entry_abi::MEMORY_EXPORT, ExportKind::Memory, 0);
+    }
+    let adapter_count = u32::from(entry.is_some()) + library_adapters.len() as u32;
+    let has_list_push = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| {
+                matches!(
+                    inst.kind,
+                    InstructionKind::ListPush { .. } | InstructionKind::ListInsert { .. }
+                )
+            })
+    });
+    let has_string_append = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| matches!(inst.kind, InstructionKind::AppendString { .. }))
+    });
+    let has_interpolation = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| matches!(inst.kind, InstructionKind::InitInterpolatedString { .. }))
+    });
+    let use_heap = component_owned_values
+        || package_owned_values
+        || console_read_line
+        || has_list_push
+        || has_string_append
+        || has_interpolation
+        || reachable.iter().any(|id| {
+            program.functions[*id as usize]
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .any(|inst| matches!(inst.kind, InstructionKind::StringSlice { .. }))
+        })
+        || reachable.iter().any(|id| {
+            let facts = &heap_strings[*id as usize];
+            !facts.locals.is_empty() || facts.returns_heap_ok
+        });
+    let heap_copy_index = use_heap.then(|| {
+        // The helper's function index follows all selected functions and
+        // adapters. Its type index follows deduplicated signatures instead.
+        let first_type = signatures.len() as u32 + adapter_count;
+        types.ty().function([ValType::I32; 5], [ValType::I32]); // String copy
+        types.ty().function([ValType::I32], []); // block release
+        types.ty().function([ValType::I32], [ValType::I32]); // block reservation
+        for offset in 0..3 {
+            functions.function(first_type + offset);
+        }
+        if has_list_push {
+            types.ty().function([ValType::I32; 2], [ValType::I32]);
+            functions.function(first_type + 3);
+        }
+        if has_string_append {
+            types.ty().function([ValType::I32; 2], [ValType::I32]);
+            functions.function(first_type + 3 + u32::from(has_list_push));
+        }
+        selected.len() as u32 + read_line_imports + adapter_count
+    });
+    if package_owned_values {
+        let heap = heap_copy_index.expect("package String signatures require the guest allocator");
+        export_section.export(PACKAGE_MEMORY_EXPORT, ExportKind::Memory, 0);
+        export_section.export(PACKAGE_RELEASE_EXPORT, ExportKind::Func, heap + 1);
+        export_section.export(PACKAGE_RESERVE_EXPORT, ExportKind::Func, heap + 2);
+    }
+    if component_owned_values {
+        let heap =
+            heap_copy_index.expect("component String signatures require the guest allocator");
+        for name in [
+            "__memobits_component_release",
+            "__memobits_component_reserve",
+        ] {
+            if exports.contains_key(name) {
+                return Err(format!(
+                    "export name '{name}' is reserved for Component Model String adaptation"
+                ));
+            }
+        }
+        export_section.export("__memobits_component_release", ExportKind::Func, heap + 1);
+        export_section.export("__memobits_component_reserve", ExportKind::Func, heap + 2);
+    }
+    let utf8 = reachable
+        .iter()
+        .any(|id| {
+            let function = &program.functions[*id as usize];
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .any(|inst| match &inst.kind {
+                    InstructionKind::ValidateUtf8 { .. } => true,
+                    InstructionKind::StringView { source, .. } => {
+                        byte_buffer_length(function, source).is_some()
+                    }
+                    _ => false,
+                })
+        })
+        .then(|| {
+            let prior = adapter_count
+                + if use_heap {
+                    3 + u32::from(has_list_push) + u32::from(has_string_append)
+                } else {
+                    0
+                };
+            types.ty().function([ValType::I32; 3], [ValType::I64]);
+            functions.function(signatures.len() as u32 + prior);
+            (selected.len() as u32 + read_line_imports + prior, program)
+        });
+    let has_float = reachable.iter().any(|id| {
+        let function = &program.functions[*id as usize];
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| match &inst.kind {
+                InstructionKind::InitInterpolatedString { parts, .. } => parts.iter().any(|part| {
+                    matches!(
+                        part,
+                        memobits_ir::InterpolationPart::Value(operand)
+                        | memobits_ir::InterpolationPart::FormattedValue(operand, _)
+                            if matches!(
+                                value_type(function, operand),
+                                Ok(Type::Primitive(Primitive::F32 | Primitive::F64))
+                            )
+                    )
+                }),
+                _ => false,
+            })
+    });
+    // Size-class table of the guest allocator (bitmap and class heads), zeroed
+    // by fresh memory.
+    let heap_table = if use_heap {
+        static_layout
+            .reserve(string_heap::TABLE_BYTES)
+            .map_err(|_| "allocator table exceeds the supported memory size")?
+    } else {
+        0
+    };
+    let float_scratch = if has_float {
+        Some(
+            static_layout
+                .reserve(float_format::SCRATCH_BYTES)
+                .map_err(|_| "float formatting scratch exceeds the supported memory size")?,
+        )
+    } else {
+        None
+    };
+    let fmt = has_interpolation.then(|| {
+        let prior = adapter_count
+            + if use_heap {
+                3 + u32::from(has_list_push) + u32::from(has_string_append)
+            } else {
+                0
+            }
+            + u32::from(utf8.is_some());
+        types.ty().function(
+            [ValType::I64, ValType::I32, ValType::I32, ValType::I32],
+            [ValType::I32],
+        ); // int_len
+        types.ty().function(
+            [
+                ValType::I32,
+                ValType::I64,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+            ],
+            [ValType::I32],
+        ); // int_write
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32], [ValType::I32]); // char_write
+        types.ty().function([ValType::I32; 3], []); // fill_write
+        for offset in 0..interpolation::HELPER_COUNT {
+            functions.function(signatures.len() as u32 + prior + offset);
+        }
+        if has_float {
+            for (offset, (params, results)) in float_format::signatures().into_iter().enumerate() {
+                types.ty().function(params, results);
+                functions.function(
+                    signatures.len() as u32 + prior + interpolation::HELPER_COUNT + offset as u32,
+                );
+            }
+        }
+        selected.len() as u32 + read_line_imports + prior
+    });
+    let has_frames = heap_copy_index.is_some()
+        || reachable.iter().any(|id| {
+            host_import(&program.functions[*id as usize]).is_none() && sizes[*id as usize] != 0
+        });
+    if observe && has_frames {
+        export_section.export("__test_memory", ExportKind::Memory, 0);
+        export_section.export("__test_sp", ExportKind::Global, 0);
+    }
+    if has_frames {
+        export_section.export(
+            STACK_OVERFLOW_EXPORT,
+            ExportKind::Global,
+            OVERFLOW_FLAG_GLOBAL,
+        );
+    }
+    let structs = struct_layouts(&program.types)?;
+    // Thunks come last in the function index space (after every helper).
+    let mut thunk_indices: BTreeMap<u32, u32> = BTreeMap::new();
+    for (target, type_index) in &thunk_types {
+        thunk_indices.insert(*target, import_count + functions.len());
+        functions.function(*type_index);
+    }
+    // Recursive owner types are released by functions of their own.
+    let recursive_ids = if heap_copy_index.is_some() {
+        recursive::recursive_types(&program.types)
+    } else {
+        Vec::new()
+    };
+    let recursive_base = import_count + functions.len();
+    if !recursive_ids.is_empty() {
+        let type_index = types.len();
+        types.ty().function([ValType::I32], []);
+        for _ in &recursive_ids {
+            functions.function(type_index);
+        }
+        // The shared drain function takes nothing.
+        functions.function(types.len());
+        types.ty().function([], []);
+    }
+    let _recursive_table = recursive::install(recursive_ids.clone(), recursive_base);
+    // `memobits:console.write_str` imports `(ptr: i32, len: i32) -> ()` so the
+    // host ABI does not expose Memobits's internal String descriptor layout.
+    // Guest callers (direct and indirect) invoke a tiny wrapper that unpacks
+    // `(address, length)` from the descriptor and releases owned heap storage
+    // after the host call when the allocator is present.
+    let write_str_import_type = console_write_str.then(|| {
+        let index = types.len();
+        types.ty().function([ValType::I32, ValType::I32], []);
+        index
+    });
+    let mut import_section = ImportSection::new();
+    // Wrapper bodies must follow the order of their function-section entries:
+    // `WriteStr(raw import, owned)` or `ReadLine(length import, copy import,
+    // payload offset)`.
+    enum HostWrapper {
+        WriteStr(u32, bool),
+        ReadLine(u32, u32, u32),
+        SizedRead(u32, u32),
+    }
+    let sized_read_type = console_sized_read.then(|| {
+        let index = types.len();
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32], [ValType::I32]);
+        index
+    });
+    let mut host_wrappers: Vec<HostWrapper> = Vec::new();
+    let read_line_types = console_read_line.then(|| {
+        let length = types.len();
+        types.ty().function([], [ValType::I32]);
+        let copy = types.len();
+        types.ty().function([ValType::I32, ValType::I32], []);
+        (length, copy)
+    });
+    for ((id, function), type_index) in reachable.iter().zip(&selected).zip(&function_types) {
+        if let Some((module, name)) = host_import(function) {
+            if is_sized_read(function) {
+                let Some(Type::Array { len, .. }) = function
+                    .signature
+                    .parameters
+                    .first()
+                    .map(|parameter| &parameter.ty)
+                else {
+                    return Err("sized read import needs an array parameter".into());
+                };
+                let raw_import = indices[id];
+                import_section.import(module, name, EntityType::Function(sized_read_type.unwrap()));
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                host_wrappers.push(HostWrapper::SizedRead(raw_import, *len));
+            } else if is_read_line(function) {
+                let (length_type, copy_type) = read_line_types.unwrap();
+                let raw_length = indices[id];
+                import_section.import(module, "read_line_len", EntityType::Function(length_type));
+                import_section.import(module, "read_line_copy", EntityType::Function(copy_type));
+                let Type::Enum(option) = function.signature.result.as_ref() else {
+                    return Err("read_line must return string?".into());
+                };
+                let payload = structs
+                    .get(option.0 as usize)
+                    .and_then(|layout| layout.enum_layout.as_ref())
+                    .and_then(|layout| layout.variants.first())
+                    .and_then(|some| some.offsets.first())
+                    .copied()
+                    .ok_or("missing string? payload layout")?;
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
+            } else if module == "memobits:console" && name == "write_str" {
+                let raw_import = indices[id];
+                import_section.import(
+                    module,
+                    name,
+                    EntityType::Function(write_str_import_type.unwrap()),
+                );
+                let wrapper_index = import_count + functions.len();
+                functions.function(*type_index);
+                indices.insert(*id, wrapper_index);
+                let owned_param = function
+                    .signature
+                    .parameters
+                    .first()
+                    .is_some_and(|parameter| parameter.access == memobits_ir::Access::Owned);
+                host_wrappers.push(HostWrapper::WriteStr(raw_import, owned_param));
+            } else {
+                import_section.import(module, name, EntityType::Function(*type_index));
+            }
+        }
+    }
+    let mut code = CodeSection::new();
+    let mut traps = Traps {
+        global: if has_frames { TRAP_GLOBAL } else { 0 },
+        spans: Vec::new(),
+    };
+    for id in &reachable {
+        if host_import(&program.functions[*id as usize]).is_some() {
+            continue;
+        }
+        let function = &program.functions[*id as usize];
+        let indirect_calls = calls.get(*id as usize).cloned().unwrap_or_default();
+        let borrowed_result_calls = borrowed_result_calls(program, function, &indirect_calls);
+        code.function(&compile_function(
+            program,
+            function,
+            &indices,
+            &FunctionValues {
+                slots: &slots,
+                calls: &call_types[*id as usize],
+                borrowed_result_calls: &borrowed_result_calls,
+            },
+            sizes[*id as usize],
+            observe,
+            &structs,
+            stack_size,
+            &strings.offsets,
+            &heap_strings[*id as usize].locals,
+            heap_copy_index,
+            heap_copy_index
+                .filter(|_| has_string_append)
+                .map(|copy| copy + 3 + u32::from(has_list_push)),
+            utf8,
+            fmt,
+            &mut traps,
+        )?);
+    }
+    if let Some(adapter) = &entry {
+        let mut wrapper = WasmFunction::new([]);
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::Call(
+            indices[&exports[entry_abi::ENTRY_EXPORT].0],
+        ));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.size as i32));
+        wrapper.instruction(&WasmInstruction::End);
+        code.function(&wrapper);
+    }
+    for adapter in &library_adapters {
+        let function = &program.functions[adapter.function.0 as usize];
+        let mut wrapper = WasmFunction::new([]);
+        for index in 0..function.signature.parameters.len() {
+            wrapper.instruction(&WasmInstruction::LocalGet(index as u32));
+        }
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::Call(indices[&adapter.function.0]));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.address as i32));
+        wrapper.instruction(&WasmInstruction::I32Const(adapter.adapter.size as i32));
+        wrapper.instruction(&WasmInstruction::End);
+        code.function(&wrapper);
+    }
+    if let Some(copy) = heap_copy_index {
+        code.function(&string_heap::copy_ranges(copy + 2));
+        code.function(&string_heap::releaser(heap_table));
+        code.function(&string_heap::reserve(heap_table));
+        if has_list_push {
+            code.function(&list_descriptor::append(copy + 2, copy + 1));
+        }
+        if has_string_append {
+            code.function(&string_heap::append(copy + 2, copy + 1));
+        }
+    }
+    if utf8.is_some() {
+        code.function(&utf8::validator());
+    }
+    if fmt.is_some() {
+        code.function(&interpolation::int_len());
+        code.function(&interpolation::int_write());
+        code.function(&interpolation::char_write());
+        code.function(&interpolation::fill_write());
+        if let Some(scratch) = float_scratch {
+            let first = fmt.ok_or("missing formatting helpers")? + interpolation::HELPER_COUNT;
+            for function in float_format::functions(first, scratch) {
+                code.function(&function);
+            }
+        }
+    }
+    for (target, captures) in &value_captures {
+        let function = &program.functions[*target as usize];
+        let declared = function.signature.parameters.len() - captures;
+        let hidden = is_aggregate(function.signature.result.as_ref());
+        let hidden_view = function.signature.borrowed_result_source.is_some();
+        let mut thunk = WasmFunction::new([]);
+        for index in 0..declared as u32 {
+            thunk.instruction(&WasmInstruction::LocalGet(index));
+        }
+        if let Some((enum_id, variant)) = owned_environments.get(target) {
+            // An owned closure: the environment word points at the enum value
+            // in the heap block; each capture is a field of its variant.
+            let layout = structs[*enum_id as usize]
+                .enum_layout
+                .as_ref()
+                .ok_or("owned closure environment is not an enum")?;
+            for capture in 0..*captures {
+                thunk.instruction(&WasmInstruction::LocalGet(declared as u32));
+                thunk.instruction(&WasmInstruction::I32Const(
+                    layout.variants[*variant as usize].offsets[capture] as i32,
+                ));
+                thunk.instruction(&WasmInstruction::I32Add);
+            }
+        } else {
+            for capture in 0..*captures as u32 {
+                thunk.instruction(&WasmInstruction::LocalGet(declared as u32));
+                thunk.instruction(&WasmInstruction::I32Load(MemArg {
+                    offset: u64::from(capture * 4),
+                    align: 2,
+                    target: wasm_encoder::MemArgTarget::Memory(0),
+                    ordering: None,
+                }));
+            }
+        }
+        if hidden {
+            thunk.instruction(&WasmInstruction::LocalGet(declared as u32 + 1));
+        }
+        if hidden_view {
+            thunk.instruction(&WasmInstruction::LocalGet(
+                declared as u32 + 1 + u32::from(hidden),
+            ));
+        }
+        thunk.instruction(&WasmInstruction::Call(indices[target]));
+        thunk.instruction(&WasmInstruction::End);
+        code.function(&thunk);
+    }
+    for id in &recursive_ids {
+        code.function(&recursive::body(
+            &program.types,
+            &structs,
+            *id,
+            heap_copy_index,
+        )?);
+    }
+    if !recursive_ids.is_empty() {
+        code.function(&recursive::drain(
+            &program.types,
+            &structs,
+            heap_copy_index,
+        )?);
+    }
+    for host_wrapper in host_wrappers {
+        match host_wrapper {
+            HostWrapper::ReadLine(raw_length, raw_copy, payload) => {
+                // Local 0 is the caller's hidden result pointer; 1 the line length;
+                // 2 the reserved block. `Some` is tag 0 and `None` is tag 1.
+                let reserve = heap_copy_index.ok_or("read_line requires the guest allocator")? + 2;
+                let mut wrapper = WasmFunction::new([(2, ValType::I32)]);
+                let tag_arg = memory_arg(Primitive::U8);
+                wrapper.instruction(&WasmInstruction::Call(raw_length));
+                wrapper.instruction(&WasmInstruction::LocalTee(1));
+                wrapper.instruction(&WasmInstruction::I32Const(0));
+                wrapper.instruction(&WasmInstruction::I32LtS);
+                wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::I32Const(1));
+                wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
+                wrapper.instruction(&WasmInstruction::Else);
+                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::Call(reserve));
+                wrapper.instruction(&WasmInstruction::LocalTee(2));
+                wrapper.instruction(&WasmInstruction::I32Eqz);
+                wrapper.instruction(&WasmInstruction::If(BlockType::Empty));
+                wrapper.instruction(&WasmInstruction::Unreachable);
+                wrapper.instruction(&WasmInstruction::End);
+                wrapper.instruction(&WasmInstruction::LocalGet(2));
+                wrapper.instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
+                wrapper.instruction(&WasmInstruction::I32Add);
+                wrapper.instruction(&WasmInstruction::LocalGet(1));
+                wrapper.instruction(&WasmInstruction::Call(raw_copy));
+                for (store, value) in [(0, 0u32), (1, 1), (2, 2)] {
+                    // Descriptor fields: address, byte length, allocation (block header).
+                    wrapper.instruction(&WasmInstruction::LocalGet(0));
+                    wrapper.instruction(&WasmInstruction::I32Const(payload as i32));
+                    wrapper.instruction(&WasmInstruction::I32Add);
+                    match value {
+                        0 => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            wrapper
+                                .instruction(&WasmInstruction::I32Const(string_heap::HEADER_BYTES));
+                            wrapper.instruction(&WasmInstruction::I32Add);
+                            string_descriptor::store_address(&mut wrapper);
+                        }
+                        1 => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(1));
+                            string_descriptor::store_length(&mut wrapper);
+                        }
+                        _ => {
+                            wrapper.instruction(&WasmInstruction::LocalGet(2));
+                            string_descriptor::store_allocation(&mut wrapper);
+                        }
+                    }
+                    let _ = store;
+                }
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::I32Const(0));
+                wrapper.instruction(&WasmInstruction::I32Store8(tag_arg));
+                wrapper.instruction(&WasmInstruction::End);
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
+            HostWrapper::SizedRead(raw_import, len) => {
+                let mut wrapper = WasmFunction::new([]);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                wrapper.instruction(&WasmInstruction::I32Const(len as i32));
+                wrapper.instruction(&WasmInstruction::Call(raw_import));
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
+            HostWrapper::WriteStr(raw_import, owned_param) => {
+                let mut wrapper = WasmFunction::new([]);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                string_descriptor::load_address(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::LocalGet(0));
+                string_descriptor::load_length(&mut wrapper);
+                wrapper.instruction(&WasmInstruction::Call(raw_import));
+                if owned_param {
+                    if let Some(heap_copy) = heap_copy_index {
+                        wrapper.instruction(&WasmInstruction::LocalGet(0));
+                        string_descriptor::load_allocation(&mut wrapper);
+                        wrapper.instruction(&WasmInstruction::Call(heap_copy + 1));
+                    }
+                }
+                wrapper.instruction(&WasmInstruction::End);
+                code.function(&wrapper);
+            }
+        }
+    }
+    // Check sites may exist without any frame (pure arithmetic), so the trap
+    // record needs a global of its own then.
+    let has_traps = heap_copy_index.is_some() || !traps.spans.is_empty();
+    if has_traps {
+        export_section.export(TRAP_EXPORT, ExportKind::Global, traps.global);
+    }
+    let mut memories = MemorySection::new();
+    let mut globals = GlobalSection::new();
+    let has_memory = has_frames
+        || entry.is_some()
+        || !library_adapters.is_empty()
+        || strings.start.is_some()
+        || console_write_str
+        || console_read_line;
+    if has_memory {
+        let pages = static_layout.pages();
+        memories.memory(MemoryType {
+            minimum: pages,
+            maximum: Some(if heap_copy_index.is_some() {
+                memory::MAX_PAGES
+            } else {
+                pages
+            }),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+    }
+    if has_frames {
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(FRAME_START as i32),
+        );
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(0),
+        );
+    }
+    if has_traps {
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(0),
+        );
+    }
+    if heap_copy_index.is_some() {
+        // Concat always has a String frame cell and an allocation trap site.
+        debug_assert!(has_frames && has_traps);
+        let heap_start = align_up(static_layout.end(), string_heap::BLOCK_ALIGN)
+            .ok_or("heap start exceeds Wasm32 address space")?;
+        let heap_global = GlobalType {
+            val_type: ValType::I32,
+            mutable: true,
+            shared: false,
+        };
+        globals.global(heap_global, &ConstExpr::i32_const(heap_start as i32));
+        globals.global(heap_global, &ConstExpr::i32_const(0));
+        // One worklist head per deferred kind of recursive release.
+        for _ in 0..recursive::head_count() {
+            globals.global(heap_global, &ConstExpr::i32_const(0));
+        }
+    }
+    let mut module = Module::new();
+    module.section(&types);
+    if !selected
+        .iter()
+        .all(|function| host_import(function).is_none())
+    {
+        module.section(&import_section);
+    }
+    module.section(&functions);
+    if !slots.is_empty() {
+        let mut tables = TableSection::new();
+        tables.table(TableType {
+            element_type: RefType::FUNCREF,
+            table64: false,
+            minimum: slots.len() as u64 + 1,
+            maximum: Some(slots.len() as u64 + 1),
+            shared: false,
+        });
+        module.section(&tables);
+    }
+    if has_memory {
+        module.section(&memories);
+    }
+    if has_frames || has_traps {
+        module.section(&globals);
+    }
+    module.section(&export_section);
+    if !slots.is_empty() {
+        // Slot 0 stays empty so a zero function value traps.
+        let mut by_slot = slots.iter().collect::<Vec<_>>();
+        by_slot.sort_by_key(|(_, slot)| **slot);
+        let indices = by_slot
+            .iter()
+            .map(|(id, _)| thunk_indices[id])
+            .collect::<Vec<_>>();
+        let mut elements = ElementSection::new();
+        elements.active(
+            Some(0),
+            &ConstExpr::i32_const(1),
+            Elements::Functions(std::borrow::Cow::Borrowed(&indices)),
+        );
+        module.section(&elements);
+    }
+    module.section(&code);
+    if let Some(start) = strings.start {
+        let mut data = DataSection::new();
+        data.active(0, &ConstExpr::i32_const(start as i32), strings.bytes);
+        module.section(&data);
+    }
+    if let Some(adapter) = entry {
+        module.section(&CustomSection {
+            name: entry_abi::SECTION.into(),
+            data: adapter.metadata.into(),
+        });
+    }
+    if !library_adapters.is_empty() {
+        let records = library_adapters
+            .iter()
+            .map(|adapter| {
+                let outcome = entry_abi::Metadata::decode(&adapter.adapter.metadata)?;
+                Some(entry_abi::LibraryMetadata {
+                    alias: &adapter.alias,
+                    outcome,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or("invalid library outcome metadata")?;
+        let data = entry_abi::LibraryMetadata::encode_all(&records)
+            .ok_or("library outcome metadata exceeds its wire format")?;
+        module.section(&CustomSection {
+            name: entry_abi::LIBRARY_SECTION.into(),
+            data: data.into(),
+        });
+    }
+    Ok((module.finish(), traps.spans))
+}
