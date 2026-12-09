@@ -7,8 +7,10 @@
 #![allow(clippy::too_many_arguments)]
 
 mod consts;
+mod loader;
 mod names;
 mod symbols;
+use loader::{virtual_source, SourceLoader};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
@@ -192,7 +194,7 @@ struct Reference {
     or_const: bool,
     module_only: bool,
 }
-fn error(number: u16, message: String, span: Option<Span>) -> Diagnostic {
+pub(crate) fn error(number: u16, message: String, span: Option<Span>) -> Diagnostic {
     let mut d = Diagnostic::new(
         DiagnosticCode::new(Category::Module, number).unwrap(),
         Severity::Error,
@@ -280,21 +282,9 @@ fn expand_package_path(
         path.to_vec()
     }
 }
-const CORE_OPS_SOURCE: &str = "pub interface Add { type Rhs; type Output; fn add(self, rhs: Rhs) -> Output; }\npub interface Sub { type Rhs; type Output; fn sub(self, rhs: Rhs) -> Output; }\npub interface Mul { type Rhs; type Output; fn mul(self, rhs: Rhs) -> Output; }\npub interface Div { type Rhs; type Output; fn div(self, rhs: Rhs) -> Output; }\npub interface Rem { type Rhs; type Output; fn rem(self, rhs: Rhs) -> Output; }\npub interface BitAnd { type Rhs; type Output; fn bitand(self, rhs: Rhs) -> Output; }\npub interface BitOr { type Rhs; type Output; fn bitor(self, rhs: Rhs) -> Output; }\npub interface BitXor { type Rhs; type Output; fn bitxor(self, rhs: Rhs) -> Output; }\npub interface Shl { type Rhs; type Output; fn shl(self, rhs: Rhs) -> Output; }\npub interface Shr { type Rhs; type Output; fn shr(self, rhs: Rhs) -> Output; }\npub interface Neg { type Output; fn neg(self) -> Output; }\npub interface PartialEq { type Rhs; fn eq(borrow self, rhs: Rhs) -> bool; }\npub interface PartialOrd { type Rhs; fn lt(borrow self, rhs: Rhs) -> bool; fn le(borrow self, rhs: Rhs) -> bool; fn gt(borrow self, rhs: Rhs) -> bool; fn ge(borrow self, rhs: Rhs) -> bool; }\npub interface AddAssign { type Rhs; fn add_assign(share self, rhs: Rhs); }\npub interface SubAssign { type Rhs; fn sub_assign(share self, rhs: Rhs); }\npub interface MulAssign { type Rhs; fn mul_assign(share self, rhs: Rhs); }\npub interface DivAssign { type Rhs; fn div_assign(share self, rhs: Rhs); }\npub interface RemAssign { type Rhs; fn rem_assign(share self, rhs: Rhs); }\npub interface BitAndAssign { type Rhs; fn bitand_assign(share self, rhs: Rhs); }\npub interface BitOrAssign { type Rhs; fn bitor_assign(share self, rhs: Rhs); }\npub interface BitXorAssign { type Rhs; fn bitxor_assign(share self, rhs: Rhs); }\npub interface ShlAssign { type Rhs; fn shl_assign(share self, rhs: Rhs); }\npub interface ShrAssign { type Rhs; fn shr_assign(share self, rhs: Rhs); }";
 fn is_core_module(name: &str) -> bool {
     name == "core::ops"
 }
-/// Source text of a Rust-owned virtual module. `alloc` declares `List` only so
-/// that imports validate; the type itself is compiler-implemented and the
-/// module is removed from the resolution once references are checked.
-fn virtual_source(name: &str) -> Option<&'static str> {
-    match name {
-        "core::ops" => Some(CORE_OPS_SOURCE),
-        templates::ALLOC_MODULE => Some(ALLOC_SOURCE),
-        _ => None,
-    }
-}
-const ALLOC_SOURCE: &str = "pub type List;\npub type Box;";
 fn is_project_module(project: &Project, name: &str) -> bool {
     virtual_source(name).is_some() || project.modules.iter().any(|item| item.name == name)
 }
@@ -524,6 +514,7 @@ fn resolve_with_packages(
     let mut visited = BTreeSet::new();
     let mut references = Vec::new();
     let mut imports = BTreeMap::new();
+    let loader = SourceLoader::new(project, packages, source_overrides, target);
     while let Some(reference) = pending.pop() {
         let module = if reference.module_only {
             if is_project_module(project, &reference.path)
@@ -578,49 +569,21 @@ fn resolve_with_packages(
         if !visited.insert(module.clone()) {
             continue;
         }
-        let text = if let Some(source) = virtual_source(&module) {
-            source.to_owned()
-        } else if let Some(source) =
-            packages.and_then(|packages| packages.binary_module_sources.get(&module))
-        {
-            source.clone()
-        } else if let Some(candidate) = project.modules.iter().find(|m| m.name == module) {
-            if let Some(text) = source_overrides.get(&candidate.path) {
-                text.clone()
-            } else {
-                match std::fs::read_to_string(&candidate.path) {
-                    Ok(text) => text,
-                    Err(e) => {
-                        result.diagnostics.push(error(
-                            4,
-                            format!("{}: {e}", candidate.path.display()),
-                            None,
-                        ));
-                        continue;
-                    }
-                }
+        let loaded = match loader.load(&module) {
+            Ok(loaded) => loaded,
+            Err(diag) => {
+                result.diagnostics.push(diag);
+                continue;
             }
-        } else {
-            result.diagnostics.push(error(3, format!("module '{module}' is unavailable (external dependency loading is not implemented)"), None));
-            continue;
         };
-        let id = SourceId(
-            project
-                .modules
-                .iter()
-                .position(|m| m.name == module)
-                .unwrap_or(project.modules.len()) as u32,
-        );
-        let mut parsed = memobits_syntax::parse(id, &text);
-        result.diagnostics.extend(parsed.diagnostics);
-        result.warnings.extend(parsed.warnings);
-        if !matches!(target, Target::Test) {
-            // Tests never take part in normal builds or reachability.
-            parsed
-                .module
-                .items
-                .retain(|item| !matches!(item.kind, ItemKind::Function { test: true, .. }));
-        }
+        let id = loaded.id;
+        result.diagnostics.extend(loaded.diagnostics);
+        result.warnings.extend(loaded.warnings);
+        let mut parsed = memobits_syntax::ParseResult {
+            module: loaded.syntax,
+            diagnostics: Vec::new(),
+            warnings: Vec::new(),
+        };
         let mut names = BTreeSet::new();
         for item in &parsed.module.items {
             let name = match &item.kind {
@@ -870,18 +833,12 @@ fn resolve_with_packages(
             });
         }
         imports.insert(module.clone(), type_imports);
-        let source_path = project
-            .modules
-            .iter()
-            .find(|candidate| candidate.name == module)
-            .map(|candidate| candidate.path.clone())
-            .unwrap_or_default();
         result.modules.insert(
             module,
             SourceModule {
                 id,
-                path: source_path,
-                text,
+                path: loaded.path,
+                text: loaded.text,
                 syntax: parsed.module,
             },
         );
