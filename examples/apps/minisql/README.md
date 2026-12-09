@@ -74,3 +74,22 @@ sql>
 End of input.
 Result: i32(0)
 ```
+
+## Sample session
+
+```stdin
+INSERT 1, 30, 95
+INSERT 2, 18, 70
+SELECT * WHERE age > 20
+EXIT
+```
+
+```text
+sql> OK
+sql> OK
+sql> id | age | score
+1 | 30 | 95
+1 row(s)
+sql> Bye
+Result: i32(0)
+```

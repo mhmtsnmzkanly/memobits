@@ -74,3 +74,17 @@ and returns `0`:
 mlisp> 
 Result: i32(0)
 ```
+
+## Sample session
+
+```stdin
+(+ 10 20)
+42
+exit
+```
+
+```text
+mlisp> => 30
+mlisp> => 42
+mlisp> Result: i32(0)
+```

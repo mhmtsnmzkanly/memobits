@@ -15,8 +15,9 @@ use command_support::mb;
 use common::Fixture;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Output,
+    process::{Command, Output, Stdio},
 };
 
 /// Projects with no `test fn` items: the host import needs a host profile.
@@ -30,9 +31,14 @@ fn expected_output(readme: &str) -> Option<String> {
 
 /// Returns the first ```text fenced block after `heading`.
 fn text_block_after(readme: &str, heading: &str) -> Option<String> {
+    fenced_block_after(readme, heading, "```text")
+}
+
+/// Returns the first fenced block with `fence` after `heading`.
+fn fenced_block_after(readme: &str, heading: &str, fence: &str) -> Option<String> {
     let mut lines = readme.lines();
     lines.find(|line| line.trim_end() == heading)?;
-    lines.find(|line| line.trim_end() == "```text")?;
+    lines.find(|line| line.trim_end() == fence)?;
     let mut block = String::new();
     for line in lines {
         if line.trim_end() == "```" {
@@ -42,6 +48,31 @@ fn text_block_after(readme: &str, heading: &str) -> Option<String> {
         block.push('\n');
     }
     None
+}
+
+/// Returns `(stdin_input, expected_stdout)` from a `## Sample session` section
+/// containing a ```stdin block followed by a ```text block.
+fn sample_session(readme: &str) -> Option<(String, String)> {
+    let stdin = fenced_block_after(readme, "## Sample session", "```stdin")?;
+    let expected = fenced_block_after(readme, "## Sample session", "```text")?;
+    Some((stdin, expected))
+}
+
+fn run_with_stdin(args: &[&str], stdin_data: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mb"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin_data.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
 }
 
 fn check_clean_success(label: &str, output: &Output) {
@@ -66,6 +97,15 @@ fn expected_output_convention_is_parsed_strictly() {
     assert_eq!(
         text_block_after(tests, "## Tests").as_deref(),
         Some("test result: ok. 2 passed; 0 failed; 0 filtered out\n")
+    );
+    let session = "## Sample session\n\n```stdin\nhi\n```\n\n```text\n> hi\n```\n";
+    assert_eq!(
+        sample_session(session),
+        Some(("hi\n".to_string(), "> hi\n".to_string()))
+    );
+    assert_eq!(
+        sample_session("## Sample session\n```stdin\nhi\n```\n"),
+        None
     );
 }
 
@@ -156,6 +196,70 @@ fn every_example_project_documents_and_matches_its_output() {
             failures.push(format!("{name}: {message}"));
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Interactive examples with a `## Sample session` block (```stdin + ```text)
+/// must match their documented output on both source and standalone Wasm runs.
+#[test]
+fn sample_session_examples_match_documented_output() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut manifests = Vec::new();
+    for group in ["topics", "apps", "games"] {
+        manifests.extend(
+            fs::read_dir(examples.join(group))
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join("project.toml")),
+        );
+    }
+    manifests.retain(|manifest| manifest.is_file());
+    manifests.sort();
+
+    let fixture = Fixture::new("sample-sessions");
+    let temp = &fixture.0;
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+
+    for manifest in &manifests {
+        let dir = manifest.parent().unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let readme = fs::read_to_string(dir.join("README.md")).unwrap_or_default();
+        let Some((stdin_data, expected)) = sample_session(&readme) else {
+            continue;
+        };
+        checked += 1;
+        let manifest_arg = manifest.to_str().unwrap();
+        let wasm = temp.join(format!("{name}.wasm"));
+        let wasm_arg = wasm.to_str().unwrap();
+
+        let source = run_with_stdin(&["run", "--project", manifest_arg], &stdin_data);
+        let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
+        let artifact = run_with_stdin(&["run", wasm_arg, "--project", manifest_arg], &stdin_data);
+
+        let result = std::panic::catch_unwind(|| {
+            check_clean_success(&format!("{name} sample build"), &build);
+            let source_out = artifact_stdout(&format!("{name} sample source"), &source);
+            let artifact_out = artifact_stdout(&format!("{name} sample wasm"), &artifact);
+            assert_eq!(source_out, expected, "{name}: sample session source stdout");
+            assert_eq!(
+                artifact_out, expected,
+                "{name}: sample session standalone Wasm stdout"
+            );
+        });
+        if let Err(panic) = result {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(format!("{name}: {message}"));
+        }
+    }
+
+    assert!(
+        checked >= 2,
+        "expected at least 2 sample-session examples, found {checked}"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
