@@ -48,7 +48,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 03c | Verified locally — typed facts contract extracted into `types/facts.rs` and tests into `types/access_tests.rs` | 02b–02d, 03b |
 | 03d | Verified locally — pattern/match decision-tree lowering extracted into `lower/patterns.rs` | 03c |
 | 04a | Verified locally — `TerminatorKind`/`borrowed_string_option` centralization + canonical `InstructionEffects` in `memobits-ir` | 03d |
-| 04b | Planned | 04a |
+| 04b | Verified locally — entry/library outcome layout and metadata planner extracted into `memobits-wasm/src/entry_adapter.rs` | 04a |
 | 04c | Planned | 04a–04b |
 | 04d | Planned | 04c |
 | 04e | Planned | 04c–04d |
@@ -1094,3 +1094,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Added `InstructionEffects` (`PURE`, `CONSERVATIVE`, `is_pure`) and exhaustive `InstructionKind::effects(&self)` in `crates/memobits-ir/src/inst.rs`, re-exported from `crates/memobits-ir/src/lib.rs`, complementing the earlier `TerminatorKind::edges`/`for_each_operand` and `borrowed_string_option_*` centralizations (`4c39903`, `65e34f8`).
 - Verified locally: `cargo test -p memobits-ir -p memobits-ownership` (8 unit + 58 integration in `ir`; 2 unit + 63 integration in `ownership`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-04b — Layout and Wasm emission (2026-12-09)
+
+- Status: Verified locally.
+- Extracted `EntryAdapter`, `LibraryAdapter`, `outcome_entry`, `component_outcome_has_string_error`, and canonical/source outcome field layout helpers from `crates/memobits-wasm/src/lib.rs` into `crates/memobits-wasm/src/entry_adapter.rs`.
+- Verified locally: `cargo test -p memobits-wasm --lib --test structs --test trap_record` (25 unit + 12 integration passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
