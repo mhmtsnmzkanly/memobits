@@ -123,12 +123,34 @@ impl Parser {
     }
     /// Whether a word is a plain identifier, not a reserved word.
     pub(crate) fn is_identifier(&self, word: &str) -> bool {
-        ![
-            "pub", "fn", "use", "as", "type", "let", "var", "borrow", "share", "return", "loop",
-            "break", "continue", "if", "else", "true", "false", "while", "struct", "enum",
-            "import", "export", "match", "try", "const",
-        ]
-        .contains(&word)
+        !matches!(
+            word,
+            "pub"
+                | "fn"
+                | "use"
+                | "as"
+                | "type"
+                | "let"
+                | "var"
+                | "borrow"
+                | "share"
+                | "return"
+                | "loop"
+                | "break"
+                | "continue"
+                | "if"
+                | "else"
+                | "true"
+                | "false"
+                | "while"
+                | "struct"
+                | "enum"
+                | "import"
+                | "export"
+                | "match"
+                | "try"
+                | "const"
+        )
     }
     pub(crate) fn next_kind(&self) -> Option<&TokenKind> {
         self.tokens.get(self.pos + 1).map(|token| &token.kind)
@@ -141,16 +163,19 @@ impl Parser {
                 _ => false,
             })
     }
-    pub(crate) fn bump(&mut self) -> Token {
-        let t = self.current().clone();
+    pub(crate) fn advance(&mut self) {
         if !self.eof() {
             self.pos += 1;
         }
+    }
+    pub(crate) fn bump(&mut self) -> Token {
+        let t = self.current().clone();
+        self.advance();
         t
     }
     pub(crate) fn eat(&mut self, s: &str) -> bool {
         if self.at(s) {
-            self.bump();
+            self.advance();
             true
         } else {
             false
@@ -179,7 +204,7 @@ impl Parser {
         match &self.current().kind {
             TokenKind::Word(s) if self.is_identifier(s) => {
                 let s = s.clone();
-                self.bump();
+                self.advance();
                 Ok(s)
             }
             _ => self.fail("expected identifier"),
@@ -193,7 +218,7 @@ impl Parser {
                     .all(|byte| byte.is_ascii_digit() || byte == b'_')
             {
                 let member = raw.replace('_', "");
-                self.bump();
+                self.advance();
                 return Ok(member);
             }
         }
@@ -202,7 +227,7 @@ impl Parser {
                 TokenKind::Word(name) => name.clone(),
                 _ => unreachable!("keyword token must be a word"),
             };
-            self.bump();
+            self.advance();
             Ok(name)
         } else {
             self.name()
@@ -221,7 +246,7 @@ impl Parser {
     pub(crate) fn import_path(&mut self) -> PResult<Vec<String>> {
         let mut path = vec![self.name()?];
         while self.at("::") && !self.next_at("{") {
-            self.bump();
+            self.advance();
             path.push(self.name()?);
         }
         Ok(path)

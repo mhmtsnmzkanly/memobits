@@ -29,7 +29,7 @@ impl Parser {
                 Ok(_) => {}
                 Err(()) => {
                     if self.pos == before {
-                        self.bump();
+                        self.advance();
                     }
                     let mut depth = 0;
                     while !self.eof() {
@@ -45,7 +45,7 @@ impl Parser {
                         if self.eat(";") && depth == 0 {
                             break;
                         }
-                        self.bump();
+                        self.advance();
                     }
                 }
             }
@@ -252,7 +252,7 @@ impl Parser {
                 match items {
                     Ok(start) if self.at("..") || self.at("..=") => {
                         let inclusive = self.at("..=");
-                        self.bump();
+                        self.advance();
                         let end = self.expr(0);
                         self.no_struct = saved;
                         StatementKind::RangeLoop {

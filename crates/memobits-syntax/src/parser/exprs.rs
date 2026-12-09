@@ -308,7 +308,7 @@ impl Parser {
             };
             Self::try_match(try_span, operand, TryArms::Handler(handler))
         } else if self.at("fn") && self.next_at("(") {
-            self.bump();
+            self.advance();
             self.anonymous_function(start)?
         } else if self.eat("[") {
             let kind = self.nested(Self::array_literal_rest)?;
@@ -390,24 +390,24 @@ impl Parser {
         } else {
             let kind = match self.current().kind.clone() {
                 TokenKind::Number(n) => {
-                    self.bump();
+                    self.advance();
                     ExprKind::Number(n)
                 }
                 TokenKind::StringLiteral(text) => {
                     let literal = self.current().span;
-                    self.bump();
+                    self.advance();
                     string_expression(literal, text)
                 }
                 TokenKind::RawStringLiteral(text) => {
-                    self.bump();
+                    self.advance();
                     ExprKind::StringLiteral(text)
                 }
                 TokenKind::CharLiteral(value) => {
-                    self.bump();
+                    self.advance();
                     ExprKind::CharLiteral(value)
                 }
                 TokenKind::Word(s) if s == "true" || s == "false" => {
-                    self.bump();
+                    self.advance();
                     ExprKind::Bool(s == "true")
                 }
                 TokenKind::Word(_) => {
@@ -569,9 +569,9 @@ impl Parser {
             if power < minimum {
                 break;
             }
-            self.bump();
+            self.advance();
             if matches!(operator.as_str(), "<<" | ">>") {
-                self.bump();
+                self.advance();
             }
             let right = Box::new(self.expr(power + 1)?);
             left = Node {

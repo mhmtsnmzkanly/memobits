@@ -151,23 +151,23 @@ impl Parser {
         let start = self.current().span.start;
         let negative = self.at("-") && matches!(self.next_kind(), Some(TokenKind::Number(_)));
         if negative {
-            self.bump();
+            self.advance();
         }
         let mut number_span = None;
         let kind = match self.current().kind.clone() {
             TokenKind::Number(raw) => {
                 number_span = Some(self.current().span);
-                self.bump();
+                self.advance();
                 ExprKind::Number(raw)
             }
             _ if negative => unreachable!("a `-` is consumed only before a number"),
             TokenKind::CharLiteral(value) => {
-                self.bump();
+                self.advance();
                 ExprKind::CharLiteral(value)
             }
             TokenKind::StringLiteral(text) => {
                 let literal = self.current().span;
-                self.bump();
+                self.advance();
                 match string_expression(literal, text) {
                     ExprKind::Interpolation(_) => {
                         return self.fail("a string pattern cannot contain `{name}` placeholders; write `{{` and `}}` for literal braces");
@@ -176,11 +176,11 @@ impl Parser {
                 }
             }
             TokenKind::RawStringLiteral(text) => {
-                self.bump();
+                self.advance();
                 ExprKind::StringLiteral(text)
             }
             TokenKind::Word(word) if word == "true" || word == "false" => {
-                self.bump();
+                self.advance();
                 ExprKind::Bool(word == "true")
             }
             _ => return Ok(None),

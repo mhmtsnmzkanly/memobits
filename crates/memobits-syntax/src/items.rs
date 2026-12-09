@@ -13,7 +13,7 @@ impl Parser {
         let test_start = self.current().span;
         let test = self.at("test") && self.next_at("fn");
         if test {
-            self.bump();
+            self.advance();
             if public {
                 self.diagnostics.push(super::diagnostic(
                     2,
@@ -116,7 +116,7 @@ impl Parser {
                     "a const needs a type annotation: `const {name}: T = value;`"
                 ));
             }
-            self.bump();
+            self.advance();
             let ty = self.ty()?;
             self.expect("=")?;
             let value = self.expr(0)?;
@@ -237,7 +237,7 @@ impl Parser {
                     return self.fail("inherent extensions require a nominal type declaration");
                 }
                 let extension_start = self.current().span.start;
-                self.bump();
+                self.advance();
                 let (associated_types, methods) = self.interface_methods(true, true)?;
                 if !associated_types.is_empty() {
                     return self.fail("associated type bindings require an interface extension");

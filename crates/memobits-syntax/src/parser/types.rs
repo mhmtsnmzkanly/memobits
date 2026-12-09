@@ -21,7 +21,7 @@ impl Parser {
     pub(crate) fn error_operand(&mut self) -> PResult<TypeArgument> {
         if self.at("(") && (self.next_at("borrow") || self.next_at("share")) {
             let saved = (self.pos, self.diagnostics.len());
-            self.bump();
+            self.advance();
             let start = self.current().span.start;
             let access = self.access();
             let referent = self.ty()?;
@@ -44,14 +44,14 @@ impl Parser {
     pub(crate) fn ty_postfix(&mut self) -> PResult<Type> {
         let start = self.current().span.start;
         if self.at("fn") && self.next_at("(") {
-            self.bump();
+            self.advance();
             return self.function_type(start);
         }
         if self.at("var") && self.next_at("fn") {
             // `var fn(...) -> R`: an owned function value whose environment
             // may change when it is called. The path is `\0fn`, `var`.
-            self.bump();
-            self.bump();
+            self.advance();
+            self.advance();
             if !self.at("(") {
                 return self.fail("expected `(` after `var fn`");
             }
