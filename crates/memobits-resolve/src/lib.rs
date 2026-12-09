@@ -8,6 +8,7 @@
 
 mod consts;
 mod names;
+mod symbols;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
@@ -15,6 +16,7 @@ use memobits_syntax::{
     Type, TypeArgument, TypeDefinition,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
@@ -46,6 +48,8 @@ pub struct Resolution {
     pub warnings: Vec<Diagnostic>,
     /// Explicit direct module imports, kept separate from symbol imports and preludes.
     pub module_imports: BTreeMap<String, BTreeSet<String>>,
+    /// Canonical table of declared top-level symbols across loaded modules.
+    pub symbols: SymbolTable,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BinaryFunctionImport {
@@ -441,6 +445,7 @@ fn resolve_with_packages(
         diagnostics: vec![],
         warnings: vec![],
         module_imports: BTreeMap::new(),
+        symbols: SymbolTable::default(),
     };
     if project
         .modules
@@ -1008,6 +1013,7 @@ fn resolve_with_packages(
     }
     result.modules.remove(templates::ALLOC_MODULE);
     check_extension_conformance(project, &mut result, packages);
+    result.symbols = SymbolTable::from_resolution(&result);
     result
 }
 

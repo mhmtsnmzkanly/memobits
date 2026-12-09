@@ -39,7 +39,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 01b | Verified locally — `audit/feature-flow.md`, `audit/duplication.md` | 01a |
 | 01c | Verified locally — `audit/baseline.md` | 01a, 00 |
 | 01d | Verified locally — `audit/target-architecture.md` | 01a–01c |
-| 02a | Planned, only if 01d justifies | 01d |
+| 02a | Verified locally — canonical `SymbolId`/`SymbolTable` in `memobits-resolve` | 01d |
 | 02b | Planned, only if 01d justifies | 02a |
 | 02c | Planned, only if 01d justifies | 02a–02b |
 | 02d | Planned, only if 01d justifies | 02b–02c |
@@ -1040,3 +1040,9 @@ Open (not fixed):
   - `feature-flow.md` & `duplication.md` (`WP-01b`): end-to-end feature traces and ranked removable duplication targets.
   - `baseline.md` (`WP-01c`): reproducible measurement commands and recorded baseline numbers (`264` guide tests, `3,694`-byte guide Wasm, 0 clippy warnings, clean `fmt`).
   - `target-architecture.md` (`WP-01d`): incremental migration ranking (`WP-02*` -> `WP-03*` -> `WP-04b/c/d` -> `WP-04a/e`), keeping Phase 5 and Phase 6 deferred behind `DG-2`.
+
+## WP-02a — Canonical symbols and declaration collection (2026-12-09)
+
+- Status: Verified locally.
+- Added `crates/memobits-resolve/src/symbols.rs` defining `SymbolId`, `SymbolKind`, `Symbol`, and `SymbolTable`, re-exported from `memobits-resolve` and populated on `Resolution::symbols` in deterministic `BTreeMap` module order.
+- Verified locally: `cargo test -p memobits-resolve` (13 unit + 31 integration tests passed, including `symbols::tests::collects_deterministic_package_aware_symbols`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.

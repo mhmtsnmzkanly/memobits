@@ -1,0 +1,236 @@
+use crate::Resolution;
+use memobits_diagnostics::Span;
+use memobits_syntax::ItemKind;
+use std::collections::BTreeMap;
+
+/// Stable per-compilation identifier for a declared top-level symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SymbolId(pub u32);
+
+/// Classification of a top-level declaration in a resolved module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SymbolKind {
+    Function,
+    TestFunction,
+    ExternFunction,
+    Type,
+    Interface,
+    Const,
+}
+
+/// Canonical metadata for one top-level declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub id: SymbolId,
+    pub kind: SymbolKind,
+    pub package: String,
+    pub module: String,
+    pub canonical_module: String,
+    pub name: String,
+    pub span: Span,
+    pub public: bool,
+}
+
+/// Deterministic index of top-level declarations collected from a `Resolution`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SymbolTable {
+    symbols: Vec<Symbol>,
+    by_qualified: BTreeMap<(String, String), SymbolId>,
+}
+
+impl SymbolTable {
+    pub(crate) fn from_resolution(resolution: &Resolution) -> Self {
+        let mut table = Self::default();
+        for (module_name, source) in &resolution.modules {
+            let package = resolution.package_for_module(module_name).to_string();
+            let canonical_module = canonical_module_name(resolution, module_name);
+            for item in &source.syntax.items {
+                let Some((kind, name, public)) = declaration_info(&item.kind) else {
+                    continue;
+                };
+                let id = SymbolId(
+                    u32::try_from(table.symbols.len()).expect("symbol count exceeds u32::MAX"),
+                );
+                table
+                    .by_qualified
+                    .entry((module_name.clone(), name.to_string()))
+                    .or_insert(id);
+                table.symbols.push(Symbol {
+                    id,
+                    kind,
+                    package: package.clone(),
+                    module: module_name.clone(),
+                    canonical_module: canonical_module.clone(),
+                    name: name.to_string(),
+                    span: item.span,
+                    public,
+                });
+            }
+        }
+        table
+    }
+
+    pub fn get(&self, id: SymbolId) -> Option<&Symbol> {
+        self.symbols.get(id.0 as usize)
+    }
+
+    pub fn lookup(&self, module: &str, name: &str) -> Option<SymbolId> {
+        self.by_qualified
+            .iter()
+            .find(|((m, n), _)| m == module && n == name)
+            .map(|(_, &id)| id)
+    }
+
+    pub fn lookup_symbol(&self, module: &str, name: &str) -> Option<&Symbol> {
+        self.lookup(module, name).and_then(|id| self.get(id))
+    }
+
+    pub fn symbols(&self) -> &[Symbol] {
+        &self.symbols
+    }
+
+    pub fn len(&self) -> usize {
+        self.symbols.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.symbols.is_empty()
+    }
+}
+
+fn declaration_info(kind: &ItemKind) -> Option<(SymbolKind, &str, bool)> {
+    match kind {
+        ItemKind::Function {
+            public,
+            external,
+            test,
+            name,
+            ..
+        } => {
+            let symbol_kind = if *external {
+                SymbolKind::ExternFunction
+            } else if *test {
+                SymbolKind::TestFunction
+            } else {
+                SymbolKind::Function
+            };
+            Some((symbol_kind, name, *public))
+        }
+        ItemKind::Type { public, name, .. } => Some((SymbolKind::Type, name, *public)),
+        ItemKind::Interface { public, name, .. } => Some((SymbolKind::Interface, name, *public)),
+        ItemKind::Const { public, name, .. } => Some((SymbolKind::Const, name, *public)),
+        ItemKind::Use { .. } | ItemKind::Extension { .. } | ItemKind::InherentExtension { .. } => {
+            None
+        }
+    }
+}
+
+fn canonical_module_name(resolution: &Resolution, module: &str) -> String {
+    match resolution.module_namespaces.get(module) {
+        Some(namespace) => module
+            .strip_prefix(namespace)
+            .and_then(|rest| rest.strip_prefix("::"))
+            .unwrap_or(module)
+            .to_string(),
+        None => module.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SourceModule;
+    use memobits_diagnostics::SourceId;
+    use memobits_syntax::parse;
+    use std::path::PathBuf;
+
+    #[test]
+    fn collects_deterministic_package_aware_symbols() {
+        let main_src = "\
+pub type Point { x: i32 }
+pub interface Show { fn show(borrow self) -> i32; }
+pub const LIMIT: i32 = 8;
+extern fn host_tick() -> i32;
+pub fn helper() -> i32 { 1 }
+test fn check_helper() {}
+";
+        let dep_src = "pub fn helper() -> i32 { 2 }\n";
+
+        let main_parsed = parse(SourceId(0), main_src);
+        let dep_parsed = parse(SourceId(1), dep_src);
+        assert!(main_parsed.diagnostics.is_empty());
+        assert!(dep_parsed.diagnostics.is_empty());
+
+        let mut modules = BTreeMap::new();
+        modules.insert(
+            "dep::util".to_string(),
+            SourceModule {
+                id: SourceId(1),
+                path: PathBuf::from("dep/src/util.mb"),
+                text: dep_src.to_string(),
+                syntax: dep_parsed.module,
+            },
+        );
+        modules.insert(
+            "main".to_string(),
+            SourceModule {
+                id: SourceId(0),
+                path: PathBuf::from("src/main.mb"),
+                text: main_src.to_string(),
+                syntax: main_parsed.module,
+            },
+        );
+
+        let mut module_packages = BTreeMap::new();
+        module_packages.insert("dep::util".to_string(), "dep_pkg".to_string());
+        module_packages.insert("main".to_string(), "app".to_string());
+
+        let mut module_namespaces = BTreeMap::new();
+        module_namespaces.insert("dep::util".to_string(), "dep".to_string());
+
+        let resolution = Resolution {
+            package: "app".to_string(),
+            module_packages,
+            module_namespaces,
+            module_preludes: BTreeMap::new(),
+            binary_imports: BTreeMap::new(),
+            modules,
+            diagnostics: Vec::new(),
+            warnings: Vec::new(),
+            module_imports: BTreeMap::new(),
+            symbols: SymbolTable::default(),
+        };
+
+        let table = SymbolTable::from_resolution(&resolution);
+        assert_eq!(table.len(), 7);
+
+        let dep_helper = table.lookup_symbol("dep::util", "helper").unwrap();
+        let main_helper = table.lookup_symbol("main", "helper").unwrap();
+        assert_ne!(dep_helper.id, main_helper.id);
+        assert_eq!(dep_helper.package, "dep_pkg");
+        assert_eq!(dep_helper.canonical_module, "util");
+        assert_eq!(main_helper.package, "app");
+        assert_eq!(main_helper.canonical_module, "main");
+        assert!(main_helper.public);
+
+        assert_eq!(
+            table.lookup_symbol("main", "Point").unwrap().kind,
+            SymbolKind::Type
+        );
+        assert_eq!(
+            table.lookup_symbol("main", "Show").unwrap().kind,
+            SymbolKind::Interface
+        );
+        assert_eq!(
+            table.lookup_symbol("main", "LIMIT").unwrap().kind,
+            SymbolKind::Const
+        );
+        let ext = table.lookup_symbol("main", "host_tick").unwrap();
+        assert_eq!(ext.kind, SymbolKind::ExternFunction);
+        assert!(!ext.public);
+        assert_eq!(
+            table.lookup_symbol("main", "check_helper").unwrap().kind,
+            SymbolKind::TestFunction
+        );
+    }
+}
