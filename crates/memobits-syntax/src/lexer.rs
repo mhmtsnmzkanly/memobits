@@ -84,7 +84,7 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
             TokenKind::Number(number)
         } else if let Some(op) = [
             "..=", "..", "::", ":=", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=",
-            "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+            "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "?.",
         ]
         .into_iter()
         .find(|op| text[i..].starts_with(op))

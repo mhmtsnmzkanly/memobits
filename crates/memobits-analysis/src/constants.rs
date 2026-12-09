@@ -416,7 +416,9 @@ fn check_expr(
                 check_expr(argument, types, diagnostics);
             }
         }
-        ExprKind::Field { base, .. } => check_expr(base, types, diagnostics),
+        ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => {
+            check_expr(base, types, diagnostics)
+        }
         ExprKind::Struct { fields, .. } => {
             for field in fields {
                 check_expr(&field.value, types, diagnostics);

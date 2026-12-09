@@ -1435,3 +1435,24 @@ fn malformed_nested_patterns_are_syntax_errors() {
         "`..` must be the final entry",
     );
 }
+
+#[test]
+fn parses_and_formats_optional_chaining() {
+    let body = function_body("fn f(a: A) { a?.b?.m(1)?.c }");
+    let ExprKind::OptionalField { base, name } = &body.tail.as_ref().unwrap().kind else {
+        panic!("expected outer OptionalField");
+    };
+    assert_eq!(name, "c");
+    let ExprKind::Call { callee, .. } = &base.kind else {
+        panic!("expected Call");
+    };
+    let ExprKind::OptionalField { base: inner, name } = &callee.kind else {
+        panic!("expected method OptionalField");
+    };
+    assert_eq!(name, "m");
+    assert!(matches!(&inner.kind, ExprKind::OptionalField { name, .. } if name == "b"));
+
+    let src = "fn f(a: A) -> i32? {\n    a?.b?.m(1)?.c\n}\n";
+    let formatted = memobits_syntax::format::format_source(SourceId(0), src).expect("format ok");
+    assert_eq!(formatted, src);
+}

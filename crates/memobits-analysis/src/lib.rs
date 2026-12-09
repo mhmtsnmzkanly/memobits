@@ -122,7 +122,9 @@ fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
                 check_expr(argument, in_loop, diagnostics);
             }
         }
-        ExprKind::Field { base, .. } => check_expr(base, in_loop, diagnostics),
+        ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => {
+            check_expr(base, in_loop, diagnostics)
+        }
         ExprKind::Struct { fields, .. } => {
             for field in fields {
                 check_expr(&field.value, in_loop, diagnostics);

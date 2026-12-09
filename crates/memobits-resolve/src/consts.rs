@@ -350,7 +350,7 @@ fn module_names_repeat_count(module: &Module) -> bool {
             ExprKind::Call {
                 callee, arguments, ..
             } => expr(callee) || arguments.iter().any(expr),
-            ExprKind::Field { base, .. } => expr(base),
+            ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => expr(base),
             ExprKind::Struct { fields, .. } => fields.iter().any(|f| expr(&f.value)),
             ExprKind::Block(b) => block(b),
             ExprKind::Function(function) => block(&function.body),
@@ -2140,7 +2140,7 @@ impl Rewriter<'_, '_> {
                     self.ty(interface);
                 }
             }
-            ExprKind::Field { base, .. } => self.expr(base),
+            ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => self.expr(base),
             ExprKind::Struct {
                 type_arguments,
                 fields,

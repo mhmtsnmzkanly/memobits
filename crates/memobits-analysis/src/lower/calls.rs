@@ -208,10 +208,9 @@ impl Builder<'_> {
         };
         let scope_start = self.owned_locals.len();
         let result = (|| {
-            let mut values = Vec::with_capacity(arguments.len() + 1);
             let receiver_parameter = &selected.signature.parameters[0];
             let boxed = self.box_depth(base);
-            if receiver_parameter.access != Access::Owned
+            let receiver_arg = if receiver_parameter.access != Access::Owned
                 && (boxed > 0
                     || matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }))
             {
@@ -225,7 +224,7 @@ impl Builder<'_> {
                 let mut reference =
                     self.address_chain(root, &projections, receiver_parameter.access, base.span)?;
                 reference.mode = access_mode(receiver_parameter.access);
-                values.push(reference);
+                reference
             } else {
                 let mut receiver = self.lower_expr(base)?;
                 if boxed > 0 {
@@ -236,37 +235,13 @@ impl Builder<'_> {
                     };
                     receiver = self.take_box_value(receiver, option_ty, *inner, base.span)?;
                 }
-                if receiver_parameter.access == Access::Owned
-                    && self.is_string_owner_struct(&receiver_parameter.ty)
-                    && matches!(receiver.source, Source::Local(_))
-                {
-                    // Preserve a named String-owning receiver as a direct
-                    // local move. Capturing it into an SSA value would lose
-                    // the whole-owner binding required by validation.
-                    receiver.mode = UseMode::Consume;
-                    values.push(receiver);
-                } else {
-                    values.push(self.lower_selected_argument(receiver, receiver_parameter)?);
-                }
-            }
-            for (index, (argument, parameter)) in arguments
-                .iter()
-                .zip(selected.signature.parameters.iter().skip(1))
-                .enumerate()
-            {
-                values.push(self.lower_call_argument(
-                    argument,
-                    parameter,
-                    true,
-                    index + 1 < arguments.len(),
-                )?);
-            }
-            self.emit(
-                expr.span,
-                InstructionKind::Call {
-                    callee: read(op(Source::Function(selected.function), expr.span)),
-                    arguments: values,
-                },
+                self.prepare_selected_receiver(receiver, receiver_parameter)?
+            };
+            self.emit_selected_call_with_receiver_arg(
+                expr,
+                receiver_arg,
+                &selected,
+                arguments,
                 self.ty(expr),
             )
         })();
@@ -275,6 +250,89 @@ impl Builder<'_> {
         }
         self.owned_locals.truncate(scope_start);
         result
+    }
+
+    pub(super) fn lower_selected_call_on_operand(
+        &mut self,
+        expr: &Expr,
+        mut receiver: Operand,
+        selected: &SelectedCall,
+        arguments: &[Expr],
+    ) -> Option<Operand> {
+        let scope_start = self.owned_locals.len();
+        let result = (|| {
+            let receiver_parameter = &selected.signature.parameters[0];
+            if let Some(option_ty) = self.match_unboxes.get(&self.id(expr)).cloned() {
+                if let Some(Type::Box(inner)) = self.operand_type(receiver) {
+                    receiver = self.take_box_value(receiver, option_ty, *inner, expr.span)?;
+                }
+            }
+            let receiver_arg = self.prepare_selected_receiver(receiver, receiver_parameter)?;
+            let call_result_ty = Some(selected.signature.result.as_ref().clone());
+            self.emit_selected_call_with_receiver_arg(
+                expr,
+                receiver_arg,
+                selected,
+                arguments,
+                call_result_ty,
+            )
+        })();
+        if result.is_some() {
+            self.end_owned_locals(scope_start, expr.span);
+        }
+        self.owned_locals.truncate(scope_start);
+        result
+    }
+
+    fn prepare_selected_receiver(
+        &mut self,
+        mut receiver: Operand,
+        receiver_parameter: &memobits_ir::ParameterType,
+    ) -> Option<Operand> {
+        if receiver_parameter.access == Access::Owned
+            && self.is_string_owner_struct(&receiver_parameter.ty)
+            && matches!(receiver.source, Source::Local(_))
+        {
+            // Preserve a named String-owning receiver as a direct
+            // local move. Capturing it into an SSA value would lose
+            // the whole-owner binding required by validation.
+            receiver.mode = UseMode::Consume;
+            Some(receiver)
+        } else {
+            self.lower_selected_argument(receiver, receiver_parameter)
+        }
+    }
+
+    fn emit_selected_call_with_receiver_arg(
+        &mut self,
+        expr: &Expr,
+        receiver_arg: Operand,
+        selected: &SelectedCall,
+        arguments: &[Expr],
+        result_ty: Option<Type>,
+    ) -> Option<Operand> {
+        let mut values = Vec::with_capacity(arguments.len() + 1);
+        values.push(receiver_arg);
+        for (index, (argument, parameter)) in arguments
+            .iter()
+            .zip(selected.signature.parameters.iter().skip(1))
+            .enumerate()
+        {
+            values.push(self.lower_call_argument(
+                argument,
+                parameter,
+                true,
+                index + 1 < arguments.len(),
+            )?);
+        }
+        self.emit(
+            expr.span,
+            InstructionKind::Call {
+                callee: read(op(Source::Function(selected.function), expr.span)),
+                arguments: values,
+            },
+            result_ty,
+        )
     }
     pub(super) fn lower_selected_operator(
         &mut self,

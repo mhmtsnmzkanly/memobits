@@ -157,8 +157,10 @@ impl Parser {
     /// An expression-level `<...>` is a generic call only when it follows a
     /// path/member and the matching `>` is immediately followed by `(`.
     pub(crate) fn generic_call_ahead(&self, callee: &Expr) -> bool {
-        if !matches!(&callee.kind, ExprKind::Path(_) | ExprKind::Field { .. })
-            || !self.at("<")
+        if !matches!(
+            &callee.kind,
+            ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::OptionalField { .. }
+        ) || !self.at("<")
             || callee.span.end != self.current().span.start
         {
             return false;
@@ -513,6 +515,17 @@ impl Parser {
                 }
                 *selected = Some(interface);
                 left.span = self.span(start);
+                continue;
+            }
+            if minimum <= 15 && self.eat("?.") {
+                let name = self.member_name()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::OptionalField {
+                        base: Box::new(left),
+                        name,
+                    },
+                };
                 continue;
             }
             if minimum <= 15 && self.eat(".") {

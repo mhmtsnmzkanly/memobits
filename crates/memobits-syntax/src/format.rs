@@ -1192,7 +1192,9 @@ impl<'a> Formatter<'a> {
             Prev::Start => false,
             Prev::Group(_) => true,
             Prev::Tok(i) => match &self.tokens[i].kind {
-                TokenKind::Word(w) => !is_keyword(w) || (i > 0 && self.sym(i - 1) == "."),
+                TokenKind::Word(w) => {
+                    !is_keyword(w) || (i > 0 && matches!(self.sym(i - 1), "." | "?."))
+                }
                 TokenKind::Number(_)
                 | TokenKind::StringLiteral(_)
                 | TokenKind::RawStringLiteral(_)
@@ -1241,10 +1243,10 @@ impl<'a> Formatter<'a> {
         if !is_group && matches!(c, "," | ";") {
             return false;
         }
-        if matches!(c, "." | "::" | ".." | "..=") && !is_group {
+        if matches!(c, "." | "?." | "::" | ".." | "..=") && !is_group {
             return false;
         }
-        if matches!(p, "." | "::" | ".." | "..=") && matches!(st.prev, Prev::Tok(_)) {
+        if matches!(p, "." | "?." | "::" | ".." | "..=") && matches!(st.prev, Prev::Tok(_)) {
             return false;
         }
         if !is_group && c == "?" {
@@ -1269,7 +1271,10 @@ impl<'a> Formatter<'a> {
             if is_group && c == "[" {
                 return st.head == Head::Type;
             }
-            return !matches!(c, "(" | "[" | "::" | "," | ";" | ")" | "?" | ">" | ".");
+            return !matches!(
+                c,
+                "(" | "[" | "::" | "," | ";" | ")" | "?" | "?." | ">" | "."
+            );
         }
         if !is_group && c == ":" {
             return false;
@@ -1411,7 +1416,7 @@ impl<'a> Formatter<'a> {
             let sym = self.sym(i);
             let unary = self.is_unary_at(i, st);
             let spaced = self.space_before(i, false, st);
-            if sym == "." && !first {
+            if matches!(sym, "." | "?.") && !first {
                 // Keep a fitting member chain compact. When its expression
                 // group breaks, put each member selector at the next indent.
                 parts.push(indent(Doc::IfBreak(
@@ -1449,7 +1454,7 @@ impl<'a> Formatter<'a> {
             if spaced && !self.starts_own_line(i) {
                 parts.push(text(" "));
             }
-            if self.word(i) == Some("match") && !(i > lo && self.sym(i - 1) == ".") {
+            if self.word(i) == Some("match") && !(i > lo && matches!(self.sym(i - 1), "." | "?.")) {
                 st.match_pending += 1;
             }
             // `<<` and `>>` are two adjacent single-character tokens.

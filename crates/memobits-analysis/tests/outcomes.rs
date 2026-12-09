@@ -829,3 +829,35 @@ fn borrow_option_loan_is_live_only_on_branches_that_use_it() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn optional_chaining_supports_fields_flattening_and_rejects_non_option() {
+    let valid = "
+        type Inner { pub x: i32, pub maybe: i32? }
+        type Outer { pub inner: Inner? }
+        fn main() -> i32 {
+            let some_outer: Outer? = Some(Outer { inner: Some(Inner { x: 10, maybe: Some(5) }) });
+            let other_outer: Outer? = Some(Outer { inner: Some(Inner { x: 10, maybe: Some(5) }) });
+            let none_outer: Outer? = None;
+            let a := some_outer?.inner?.x;
+            let b := other_outer?.inner?.maybe;
+            let c := none_outer?.inner?.x;
+            match (a, b, c) {
+                (Some(x), Some(y), None) => x + y,
+                _ => 0,
+            }
+        }
+    ";
+    assert!(memobits_ownership::check_ownership(&lower(valid)).is_empty());
+
+    rejects(
+        "type P { pub x: i32 } fn main() -> i32? { let p := P { x: 1 }; p?.x }",
+        "TE007",
+        "optional chaining requires an Option value",
+    );
+    rejects(
+        "type P { pub x: i32 } fn main() -> i32? { let p := P { x: 1 }; p?.get() }",
+        "TE007",
+        "optional chaining requires an Option value",
+    );
+}

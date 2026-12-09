@@ -1355,7 +1355,8 @@ fn collect_expr_locals(
         | ExprKind::Unary { operand: value, .. }
         | ExprKind::Cast { value, .. }
         | ExprKind::Propagate(value)
-        | ExprKind::Field { base: value, .. } => collect_expr_locals(value, tokens, output),
+        | ExprKind::Field { base: value, .. }
+        | ExprKind::OptionalField { base: value, .. } => collect_expr_locals(value, tokens, output),
         ExprKind::Index { base, index }
         | ExprKind::Binary {
             left: base,

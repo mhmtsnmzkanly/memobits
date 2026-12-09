@@ -892,7 +892,7 @@ impl Checker<'_> {
                     self.ty(interface);
                 }
             }
-            ExprKind::Field { base, .. } => self.expr(base),
+            ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => self.expr(base),
             ExprKind::Struct {
                 path,
                 type_arguments,

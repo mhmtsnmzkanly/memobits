@@ -295,6 +295,10 @@ pub enum ExprKind {
         base: Box<Expr>,
         name: String,
     },
+    OptionalField {
+        base: Box<Expr>,
+        name: String,
+    },
     /// `Name { field: value, ... }`. Field initialisers keep source order; the
     /// parser does not check that they match the type's declaration.
     Struct {

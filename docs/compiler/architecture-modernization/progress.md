@@ -55,7 +55,7 @@ merge and main status. Each parent may have numbered child WPs.
 | DG-2 | Deferred — Phase 5 & 6 stay deferred pending measured perf/stdlib need | 01c, 01d |
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
-| 07a | In progress — WP-07a-1 (`pub use` re-exports) verified locally | DG-1 |
+| 07a | In progress — WP-07a-1 (`pub use`) and WP-07a-3 (`?.` optional chaining) verified locally | DG-1 |
 | 07b | Planned / decision gated | FW-03, FW-04b |
 | 07c | Planned / decision gated | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
@@ -1126,3 +1126,10 @@ Open (not fixed):
 - Added `Resolution::resolve_reexport` and cycle-safe `pub use` re-export resolution in `crates/memobits-resolve/src/lib.rs`, `crates/memobits-analysis/src/types.rs`, and `crates/memobits-analysis/src/types/typetable.rs` (functions, types, and aliased re-exports; private declarations remain rejected with `ME007` and private `use` bindings remain non-exported `ME006`).
 - Added guide test `ownership::pub_use_reexports_symbol` (`examples/guide/src/functions.mb`, `examples/guide/src/ownership.mb`, `examples/guide/README.md` updated to `265`).
 - Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`265 passed; 0 failed`), `cargo test -p memobits-resolve`, `cargo test -p memobits-analysis --lib`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-07a-3 — Optional chaining (`?.`) (2026-12-09)
+
+- Status: Verified locally.
+- Added `?.` lexing/parsing/formatting (`ExprKind::OptionalField`) in `crates/memobits-syntax`, resolver/LSP walkers in `crates/memobits-resolve` and `crates/memobits-cli`, type-checking with `Option` flattening and non-`Option` diagnostics (`TE007`) in `crates/memobits-analysis/src/types.rs`, and lazy short-circuiting IR lowering (`lower_optional_chain`) in `crates/memobits-analysis/src/lower.rs` and `lower/calls.rs`.
+- Added parser/formatter test `parses_and_formats_optional_chaining`, analysis test `optional_chaining_supports_fields_flattening_and_rejects_non_option`, and guide test `enums_outcomes::optional_chaining_fields_methods_and_short_circuit` (`examples/guide/README.md` updated to `266`).
+- Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`266 passed; 0 failed`), `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo test -p memobits-syntax --test parser`, `cargo test -p memobits-analysis --lib`, `cargo test -p memobits-analysis --test outcomes`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.

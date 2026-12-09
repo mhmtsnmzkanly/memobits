@@ -1126,3 +1126,50 @@ test fn try_else_tail_and_unit_statement() {
     };
     assert(bad);
 }
+
+type OptionalLeaf {
+    pub value: i32,
+}
+
+type OptionalBranch {
+    pub leaf: OptionalLeaf?,
+}
+
+extend OptionalLeaf {
+    pub fn add(borrow self, delta: i32) -> i32 {
+        self.value + delta
+    }
+
+    pub fn maybe_value(borrow self) -> i32? {
+        if self.value > 0 { Some(self.value) } else { None }
+    }
+}
+
+fn option_or(value: i32?, fallback: i32) -> i32 {
+    match value {
+        Some(n) => n,
+        None => fallback,
+    }
+}
+
+fn make_branch(value: i32) -> OptionalBranch? {
+    Some(OptionalBranch { leaf: Some(OptionalLeaf { value: value }) })
+}
+
+test fn optional_chaining_fields_methods_and_short_circuit() {
+    let empty: OptionalBranch? = None;
+    let missing_leaf: OptionalBranch? = Some(OptionalBranch { leaf: None });
+
+    var calls := 0;
+    let bump := fn(delta: i32) -> i32 {
+        calls += 1;
+        delta
+    };
+
+    assert(option_or(make_branch(40)?.leaf?.value, -1) == 40);
+    assert(option_or(make_branch(40)?.leaf?.add(bump(2)), -1) == 42);
+    assert(option_or(make_branch(40)?.leaf?.maybe_value(), -1) == 40);
+    assert(empty?.leaf?.add(bump(9)).is_none());
+    assert(missing_leaf?.leaf?.value.is_none());
+    assert(calls == 1);
+}

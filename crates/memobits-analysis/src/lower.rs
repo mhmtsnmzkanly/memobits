@@ -761,6 +761,7 @@ struct Builder<'a> {
     matches: HashMap<ExprId, &'a MatchFact>,
     tuple_projections: HashMap<usize, u32>,
     tuple_initializers: HashMap<usize, Vec<u32>>,
+    optional_chains: HashMap<ExprId, bool>,
     current: Option<BlockId>,
     owned_locals: Vec<LocalId>,
     loops: Vec<LoopTargets>,
@@ -929,6 +930,11 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|fact| (fact.node_addr, fact.slots.clone()))
             .collect();
+        let optional_chains = facts
+            .optional_chains
+            .iter()
+            .map(|fact| (fact.expression, fact.flattened))
+            .collect();
         let selected_calls = facts
             .selected_calls
             .iter()
@@ -990,6 +996,7 @@ impl<'a> Builder<'a> {
             matches,
             tuple_projections,
             tuple_initializers,
+            optional_chains,
             current: Some(BlockId(0)),
             owned_locals,
             value_sink: None,
@@ -3618,6 +3625,192 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn lower_optional_chain(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        name: &str,
+        arguments: Option<&[Expr]>,
+    ) -> Option<Operand> {
+        let span = expr.span;
+        let flattened = self.optional_chains[&self.id(expr)];
+        let (sink, own_sink) = self.take_value_sink(expr);
+        let source = self.lower_expr(base)?;
+        let Some(opt_ty @ Type::Enum(enum_id)) = self.operand_type(source) else {
+            unreachable!("checked optional chain base")
+        };
+        let cell = self.hidden_local("optional chain base", opt_ty, span);
+        let moved = self.owned(source)?;
+        self.bind_local(cell, moved, span);
+        let tag = self.emit(
+            span,
+            InstructionKind::EnumTag {
+                base: read(op(Source::Local(cell), span)),
+            },
+            Some(Type::Primitive(Primitive::U32)),
+        )?;
+        let some_block = self.new_block();
+        let none_block = self.new_block();
+        let join_block = self.new_block();
+        let result_ty = self.ty(expr).filter(|_| sink.is_none());
+        let parameter = result_ty.map(|ty| {
+            let id = self.new_value(ty);
+            self.function.blocks[join_block.0 as usize]
+                .parameters
+                .push(id);
+            id
+        });
+        let edge = |target| Edge {
+            target,
+            arguments: Vec::new(),
+        };
+        let current = self.current?;
+        self.finish(
+            current,
+            TerminatorKind::Switch {
+                tag: read(tag),
+                ty: enum_id,
+                targets: vec![(0, edge(some_block)), (1, edge(none_block))],
+                default: None,
+            },
+            Some(span),
+        );
+
+        let Some(Type::Enum(result_enum_id)) = self.ty(expr) else {
+            unreachable!("checked optional chain result")
+        };
+        let payload_ty = self.types[enum_id.0 as usize].variants[0].payload[0].clone();
+
+        self.current = Some(some_block);
+        let extracted = self.emit(
+            span,
+            InstructionKind::VariantExtract {
+                base: consume(op(Source::Local(cell), span)),
+                variant: 0,
+                field: 0,
+            },
+            Some(payload_ty.clone()),
+        )?;
+        let payload_local = self.hidden_local("optional chain payload", payload_ty.clone(), span);
+        self.bind_local(payload_local, extracted, span);
+        let payload_scope = self.owned_locals.len();
+        let payload_is_owned_heap =
+            matches!(payload_ty, Type::String | Type::List(_) | Type::Box(_))
+                || self.is_string_owner_struct(&payload_ty);
+        let consumes_payload = arguments.is_some()
+            && self
+                .selected_calls
+                .get(&self.id(expr))
+                .is_some_and(|call| call.signature.parameters[0].access == Access::Owned);
+        let uses_struct_extract = arguments.is_none() && matches!(payload_ty, Type::Struct(_));
+        if payload_is_owned_heap && !consumes_payload && !uses_struct_extract {
+            self.owned_locals.push(payload_local);
+        }
+
+        let inner_val = if let Some(arguments) = arguments {
+            let selected = self.selected_calls[&self.id(expr)].clone();
+            self.lower_selected_call_on_operand(
+                expr,
+                op(Source::Local(payload_local), span),
+                &selected,
+                arguments,
+            )
+        } else if let Type::Struct(struct_id) = &payload_ty {
+            let field_index =
+                if let Some(&slot) = self.tuple_projections.get(&(expr as *const Expr as usize)) {
+                    slot
+                } else {
+                    self.types[struct_id.0 as usize]
+                        .fields
+                        .iter()
+                        .position(|field| field.name == name)
+                        .expect("checked struct field") as u32
+                };
+            let field_ty = self.types[struct_id.0 as usize].fields[field_index as usize]
+                .ty
+                .clone();
+            self.emit(
+                span,
+                InstructionKind::Extract {
+                    base: consume(op(Source::Local(payload_local), span)),
+                    field: field_index,
+                },
+                Some(field_ty),
+            )
+        } else {
+            let mut projections = Vec::new();
+            let mut cur_ty = &payload_ty;
+            if let Type::Reference { inner, .. } = cur_ty {
+                cur_ty = inner;
+            }
+            while let Type::Box(inner) = cur_ty {
+                projections.push(Projection::Deref);
+                cur_ty = inner;
+            }
+            if let Some(&slot) = self.tuple_projections.get(&(expr as *const Expr as usize)) {
+                projections.push(Projection::FieldSlot(slot));
+            } else {
+                projections.push(Projection::Field(name.to_owned()));
+            }
+            let reference = self.address_chain(
+                op(Source::Local(payload_local), span),
+                &projections,
+                Access::Borrow,
+                span,
+            )?;
+            self.load_element(reference, span)
+        };
+        if let Some(inner_val) = inner_val {
+            let out_val = if flattened {
+                inner_val
+            } else {
+                let owned_inner = self.owned(inner_val)?;
+                self.emit(
+                    span,
+                    InstructionKind::EnumNew {
+                        ty: result_enum_id,
+                        variant: 0,
+                        payload: vec![owned_inner],
+                    },
+                    Some(Type::Enum(result_enum_id)),
+                )?
+            };
+            self.end_owned_locals(payload_scope, span);
+            self.owned_locals.truncate(payload_scope);
+            if let Some(sink) = &sink {
+                self.deliver_to_sink(sink, out_val, span)?;
+                self.goto(join_block, Vec::new(), span);
+            } else {
+                self.join(join_block, out_val, span);
+            }
+        } else {
+            self.owned_locals.truncate(payload_scope);
+        }
+
+        self.current = Some(none_block);
+        let none_val = self.emit(
+            span,
+            InstructionKind::EnumNew {
+                ty: result_enum_id,
+                variant: 1,
+                payload: Vec::new(),
+            },
+            Some(Type::Enum(result_enum_id)),
+        )?;
+        if let Some(sink) = &sink {
+            self.deliver_to_sink(sink, none_val, span)?;
+            self.goto(join_block, Vec::new(), span);
+        } else {
+            self.join(join_block, none_val, span);
+        }
+
+        self.current = Some(join_block);
+        if sink.is_some() {
+            return self.finish_value_sink(expr, own_sink, true);
+        }
+        parameter.map(|id| op(Source::Value(id), span))
+    }
+
     fn lower_for_each(&mut self, statement: &Statement, items: &Expr, body: &Block) -> Option<()> {
         let scope_start = self.owned_locals.len();
         let receiver = self.lower_read_receiver(items)?;
@@ -4057,6 +4250,9 @@ impl<'a> Builder<'a> {
                     self.address_chain(root, &projections, Access::Borrow, expr.span)?;
                 self.load_element(reference, expr.span)
             }
+            ExprKind::OptionalField { base, name } => {
+                self.lower_optional_chain(expr, base, name, None)
+            }
             ExprKind::RepeatArray { value, .. } => self.lower_repeat(expr, value),
             ExprKind::ConstArray(inner) => self.lower_expr(inner),
             ExprKind::Number(raw) => {
@@ -4248,6 +4444,14 @@ impl<'a> Builder<'a> {
                 let value = consume(self.lower_expr(&arguments[0])?);
                 self.emit(expr.span, InstructionKind::DropLocal { value }, None);
                 self.unit(expr.span)
+            }
+            ExprKind::Call {
+                callee, arguments, ..
+            } if matches!(callee.kind, ExprKind::OptionalField { .. }) => {
+                let ExprKind::OptionalField { base, name } = &callee.kind else {
+                    unreachable!();
+                };
+                self.lower_optional_chain(expr, base, name, Some(arguments))
             }
             ExprKind::Call {
                 callee, arguments, ..

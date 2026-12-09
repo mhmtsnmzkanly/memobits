@@ -34,8 +34,8 @@ mod typetable;
 pub(crate) use facts::{AnonymousInfo, CaptureFact, OwnedClosure};
 pub use facts::{
     ExprId, ExpressionFact, FieldFact, FunctionFacts, LocalFact, MatchArmFact, MatchFact,
-    MatchPattern, PathTarget, PathUse, PatternLiteral, SelectedCall, TupleInitializerFact,
-    TupleProjectionFact, TypeFact, TypedModule, VariantFact, VariantUse,
+    MatchPattern, OptionalChainFact, PathTarget, PathUse, PatternLiteral, SelectedCall,
+    TupleInitializerFact, TupleProjectionFact, TypeFact, TypedModule, VariantFact, VariantUse,
 };
 use generics::validate_template;
 use interfaces::qualified_interface;
@@ -585,7 +585,7 @@ fn flow_expr(expr: &Expr) -> Flow {
         } => arguments
             .iter()
             .fold(flow_expr(callee), |flow, arg| flow.then(flow_expr(arg))),
-        ExprKind::Field { base, .. } => flow_expr(base),
+        ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => flow_expr(base),
         ExprKind::Struct { fields, .. } => fields
             .iter()
             .fold(Flow::NEXT, |flow, field| flow.then(flow_expr(&field.value))),
@@ -955,7 +955,9 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                 expr_has(callee, name, shadowed)
                     || arguments.iter().any(|argument| expr_has(argument, name, shadowed))
             }
-            ExprKind::Field { base, .. } => expr_has(base, name, shadowed),
+            ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => {
+                expr_has(base, name, shadowed)
+            }
             ExprKind::Struct { fields, .. } => fields.iter().any(|field| expr_has(&field.value, name, shadowed)),
             ExprKind::Block(block) => block_has(block, name, shadowed),
             ExprKind::If { condition, then_branch, else_branch } => {
@@ -3207,6 +3209,7 @@ impl Checker {
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
+                    optional_chains: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -4955,20 +4958,24 @@ impl Checker {
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
         if self.lowering {
             match &base.kind {
-                        ExprKind::Path(path) if path.len() == 1 => {
-                            self.index_base = base as *const Expr as usize;
-                        }
-                        // A sub-aggregate of a projection chain; its own arm
-                        // marks the root.
-                        ExprKind::Index { .. } | ExprKind::Field { .. } => {}
-                        _ => self.error(
-                            17,
-                            base.span,
-                            "field access is supported on named local structs and projections of them only; bind the struct to a local first",
-                        ),
-                    }
+                ExprKind::Path(path) if path.len() == 1 => {
+                    self.index_base = base as *const Expr as usize;
+                }
+                // A sub-aggregate of a projection chain; its own arm
+                // marks the root.
+                ExprKind::Index { .. } | ExprKind::Field { .. } => {}
+                _ => self.error(
+                    17,
+                    base.span,
+                    "field access is supported on named local structs and projections of them only; bind the struct to a local first",
+                ),
+            }
         }
         let base_ty = self.expr(base, None);
+        self.field_read_on_ty(base_ty, field_name, expr)
+    }
+
+    fn field_read_on_ty(&mut self, base_ty: Ty, field_name: &str, expr: &Expr) -> Ty {
         // A struct reference (`borrow`/`share` parameter or binding) reads
         // its fields like its owner.
         let base_ty = match base_ty {
@@ -5093,6 +5100,212 @@ impl Checker {
             }
         }
     }
+    fn option_inner_type(&mut self, ty: &Ty, span: Span, message: &str) -> Option<Ty> {
+        if let Ty::Enum(id, _) = ty {
+            if self.table.enum_template(*id).map(|t| t.id) == Some(registry::TemplateId::Option) {
+                return Some(self.table.info(*id).variants[0].payload[0].clone());
+            }
+        }
+        if !matches!(ty, Ty::Never | Ty::Error) {
+            self.error(7, span, message);
+        }
+        None
+    }
+
+    fn wrap_optional_result(&self, ty: Ty, span: Span) -> (Ty, bool) {
+        if matches!(ty, Ty::Never | Ty::Error) {
+            return (ty, false);
+        }
+        if let Ty::Enum(id, _) = &ty {
+            if self.table.enum_template(*id).map(|t| t.id) == Some(registry::TemplateId::Option) {
+                return (ty, true);
+            }
+        }
+        let option = self.table.instantiate_enum(
+            registry::by_id(registry::TemplateId::Option),
+            vec![ResolvedArgument::Type(ty)],
+            span,
+        );
+        (option, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_inherent_method_call(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        receiver: Ty,
+        name: &str,
+        type_arguments: &[memobits_syntax::TypeArgument],
+        arguments: &[Expr],
+        expected: Option<&Ty>,
+        id: Option<ExprId>,
+        is_optional_chain: bool,
+    ) -> Ty {
+        // A box lends its value: the method is found on what it holds.
+        let box_levels = box_depth(&receiver);
+        let (receiver, boxed) = peel_boxes(receiver);
+        let available = self.extension_candidates.clone();
+        let mut matching = Vec::new();
+        for candidate in available.into_iter().filter(|candidate| {
+            candidate.interface.is_none() && candidate.methods.contains_key(name)
+        }) {
+            if candidate.target == receiver {
+                matching.push(candidate);
+            } else if let Some(candidate) =
+                self.specialize_inherent_candidate(&candidate, &receiver)
+            {
+                matching.push(candidate);
+            }
+        }
+        let applicable = matching
+            .iter()
+            .filter(|candidate| {
+                candidate.visible
+                    && (candidate.local
+                        || candidate.interface.is_some()
+                        || candidate.public_methods.contains(name))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if applicable.is_empty() && !matching.is_empty() {
+            self.error(
+                7,
+                expr.span,
+                "matching inherent extension is private or inactive",
+            );
+            return Ty::Error;
+        }
+        if applicable.is_empty() {
+            self.error(
+                7,
+                expr.span,
+                format!(
+                    "no visible inherent method '{}' for {}",
+                    name,
+                    self::name(&receiver)
+                ),
+            );
+            return Ty::Error;
+        }
+        if applicable.len() > 1 {
+            self.error(
+                7,
+                expr.span,
+                format!("ambiguous inherent method '{}'", name),
+            );
+            return Ty::Error;
+        }
+        let candidate = &applicable[0];
+        let (receiver_access, mut parameters, mut result, _, mut function) =
+            candidate.methods.get(name).cloned().unwrap();
+        let own_generics = candidate
+            .generic_methods
+            .iter()
+            .find(|method| method.name == *name && !method.generic_parameters.is_empty())
+            .cloned();
+        if boxed && receiver_access == Access::Owned {
+            // A by-value method consumes the box and moves its
+            // value into the call.
+            if box_levels > 1 {
+                self.error(
+                    17,
+                    base.span,
+                    "a by-value method consumes one Box level; unbox the outer boxes first",
+                );
+                return Ty::Error;
+            }
+            let option = self.table.instantiate_enum(
+                registry::by_id(registry::TemplateId::Option),
+                vec![ResolvedArgument::Type(receiver.clone())],
+                expr.span,
+            );
+            if let (Some((facts, expression)), Some(option)) =
+                (self.facts.as_mut().zip(id), ir_type(&option))
+            {
+                facts.match_unboxes.push((expression, option));
+            }
+        }
+        if !is_optional_chain {
+            if receiver_access == Access::Owned {
+                self.reject_extraction(base, &receiver);
+            }
+            if receiver_access == Access::Share {
+                self.note_write_root(base);
+            }
+        }
+        if let Some(method) = &own_generics {
+            let candidate = candidate.clone();
+            let Some((inferred, inferred_result, inferred_function)) = self.generic_method_call(
+                expr,
+                &candidate,
+                method,
+                type_arguments,
+                arguments,
+                expected,
+            ) else {
+                return Ty::Error;
+            };
+            parameters = inferred;
+            result = inferred_result;
+            function = inferred_function;
+        } else {
+            if !type_arguments.is_empty() {
+                self.error(
+                    7,
+                    expr.span,
+                    "explicit generic arguments require a generic method",
+                );
+                return Ty::Error;
+            }
+            if parameters.len() != arguments.len() {
+                self.error(
+                    10,
+                    expr.span,
+                    format!(
+                        "expected {} method arguments, found {}",
+                        parameters.len(),
+                        arguments.len()
+                    ),
+                );
+            }
+            for (argument, parameter) in arguments.iter().zip(&parameters) {
+                self.check_call_argument(argument, Some(parameter), true);
+            }
+        }
+        if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
+            let mut function_parameters = vec![FunctionParameter {
+                access: ir_access(receiver_access),
+                reassignable: false,
+                ty: candidate.target.clone(),
+            }];
+            function_parameters.extend(parameters.clone());
+            let signature = match ir_scalar_function(&Ty::Function(
+                function_parameters,
+                Box::new(result.clone()),
+                false,
+                None,
+            )) {
+                Some(IrType::Function(signature)) => signature,
+                _ => {
+                    self.error(
+                        7,
+                        expr.span,
+                        "inherent method signature is outside the executable type subset",
+                    );
+                    return Ty::Error;
+                }
+            };
+            facts.selected_calls.push(SelectedCall {
+                expression,
+                function,
+                receiver_access,
+                signature,
+            });
+        }
+        result
+    }
+
     /// `Enum::Variant` naming a variant without payload of a payload-free enum.
     fn is_unit_variant_path(&self, expr: &Expr) -> bool {
         let ExprKind::Path(path) = &expr.kind else {
@@ -8453,171 +8666,51 @@ impl Checker {
                     }) {
                         self.allow_array_value(base);
                         let receiver = read_type(self.expr(base, None));
-                        // A box lends its value: the method is found on what it holds.
-                        let box_levels = box_depth(&receiver);
-                        let (receiver, boxed) = peel_boxes(receiver);
-                        let available = self.extension_candidates.clone();
-                        let mut matching = Vec::new();
-                        for candidate in available.into_iter().filter(|candidate| {
-                            candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        }) {
-                            if candidate.target == receiver {
-                                matching.push(candidate);
-                            } else if let Some(candidate) =
-                                self.specialize_inherent_candidate(&candidate, &receiver)
-                            {
-                                matching.push(candidate);
-                            }
-                        }
-                        let applicable = matching
-                            .iter()
-                            .filter(|candidate| {
-                                candidate.visible
-                                    && (candidate.local
-                                        || candidate.interface.is_some()
-                                        || candidate.public_methods.contains(name))
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        if applicable.is_empty() && !matching.is_empty() {
-                            self.error(
-                                7,
-                                expr.span,
-                                "matching inherent extension is private or inactive",
-                            );
-                            return Ty::Error;
-                        }
-                        if applicable.is_empty() {
-                            self.error(
-                                7,
-                                expr.span,
-                                format!(
-                                    "no visible inherent method '{}' for {}",
-                                    name,
-                                    self::name(&receiver)
-                                ),
-                            );
-                            return Ty::Error;
-                        }
-                        if applicable.len() > 1 {
-                            self.error(
-                                7,
-                                expr.span,
-                                format!("ambiguous inherent method '{}'", name),
-                            );
-                            return Ty::Error;
-                        }
-                        let candidate = &applicable[0];
-                        let (receiver_access, mut parameters, mut result, _, mut function) =
-                            candidate.methods.get(name).cloned().unwrap();
-                        let own_generics = candidate
-                            .generic_methods
-                            .iter()
-                            .find(|method| {
-                                method.name == *name && !method.generic_parameters.is_empty()
-                            })
-                            .cloned();
-                        if boxed && receiver_access == Access::Owned {
-                            // A by-value method consumes the box and moves its
-                            // value into the call.
-                            if box_levels > 1 {
-                                self.error(
-                                    17,
-                                    base.span,
-                                    "a by-value method consumes one Box level; unbox the outer boxes first",
-                                );
-                                return Ty::Error;
-                            }
-                            let option = self.table.instantiate_enum(
-                                registry::by_id(registry::TemplateId::Option),
-                                vec![ResolvedArgument::Type(receiver.clone())],
-                                expr.span,
-                            );
-                            if let (Some((facts, expression)), Some(option)) =
-                                (self.facts.as_mut().zip(id), ir_type(&option))
-                            {
-                                facts.match_unboxes.push((expression, option));
-                            }
-                        }
-                        if receiver_access == Access::Owned {
-                            self.reject_extraction(base, &receiver);
-                        }
-                        if receiver_access == Access::Share {
-                            self.note_write_root(base);
-                        }
-                        if let Some(method) = &own_generics {
-                            let candidate = candidate.clone();
-                            let Some((inferred, inferred_result, inferred_function)) = self
-                                .generic_method_call(
-                                    expr,
-                                    &candidate,
-                                    method,
-                                    type_arguments,
-                                    arguments,
-                                    expected,
-                                )
-                            else {
-                                return Ty::Error;
-                            };
-                            parameters = inferred;
-                            result = inferred_result;
-                            function = inferred_function;
-                        } else {
-                            if !type_arguments.is_empty() {
-                                self.error(
-                                    7,
-                                    expr.span,
-                                    "explicit generic arguments require a generic method",
-                                );
-                                return Ty::Error;
-                            }
-                            if parameters.len() != arguments.len() {
-                                self.error(
-                                    10,
-                                    expr.span,
-                                    format!(
-                                        "expected {} method arguments, found {}",
-                                        parameters.len(),
-                                        arguments.len()
-                                    ),
-                                );
-                            }
-                            for (argument, parameter) in arguments.iter().zip(&parameters) {
-                                self.check_call_argument(argument, Some(parameter), true);
-                            }
-                        }
-                        if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
-                            let mut function_parameters = vec![FunctionParameter {
-                                access: ir_access(receiver_access),
-                                reassignable: false,
-                                ty: candidate.target.clone(),
-                            }];
-                            function_parameters.extend(parameters.clone());
-                            let signature = match ir_scalar_function(&Ty::Function(
-                                function_parameters,
-                                Box::new(result.clone()),
-                                false,
-                                None,
-                            )) {
-                                Some(IrType::Function(signature)) => signature,
-                                _ => {
-                                    self.error(
-                                        7,
-                                        expr.span,
-                                        "inherent method signature is outside the executable type subset",
-                                    );
-                                    return Ty::Error;
-                                }
-                            };
-                            facts.selected_calls.push(SelectedCall {
-                                expression,
-                                function,
-                                receiver_access,
-                                signature,
-                            });
-                        }
-                        return result;
+                        return self.resolve_inherent_method_call(
+                            expr,
+                            base,
+                            receiver,
+                            name,
+                            type_arguments,
+                            arguments,
+                            expected,
+                            id,
+                            false,
+                        );
                     }
+                }
+                if let ExprKind::OptionalField { base, name } = &callee.kind {
+                    self.allow_array_value(base);
+                    let opt_ty = read_type(self.expr(base, None));
+                    let Some(inner_ty) = self.option_inner_type(
+                        &opt_ty,
+                        expr.span,
+                        "optional chaining requires an Option value",
+                    ) else {
+                        for arg in arguments {
+                            self.expr(arg, None);
+                        }
+                        return Ty::Error;
+                    };
+                    let method_result = self.resolve_inherent_method_call(
+                        expr,
+                        base,
+                        inner_ty,
+                        name,
+                        type_arguments,
+                        arguments,
+                        expected,
+                        id,
+                        true,
+                    );
+                    let (wrapped, flattened) = self.wrap_optional_result(method_result, expr.span);
+                    if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
+                        facts.optional_chains.push(OptionalChainFact {
+                            expression,
+                            flattened,
+                        });
+                    }
+                    return wrapped;
                 }
                 if matches!(&callee.kind, ExprKind::Path(path) if path.len() == 1) {
                     self.closure_uses.insert(&**callee as *const Expr as usize);
@@ -8695,6 +8788,34 @@ impl Checker {
                     self.failed_fields.insert(expr as *const Expr as usize);
                 }
                 ty
+            }
+            ExprKind::OptionalField {
+                base,
+                name: field_name,
+            } => {
+                self.allow_array_value(base);
+                let opt_ty = read_type(self.expr(base, None));
+                let Some(inner_ty) = self.option_inner_type(
+                    &opt_ty,
+                    expr.span,
+                    "optional chaining requires an Option value",
+                ) else {
+                    self.failed_fields.insert(expr as *const Expr as usize);
+                    return Ty::Error;
+                };
+                let field_ty = self.field_read_on_ty(inner_ty, field_name, expr);
+                if matches!(field_ty, Ty::Error) {
+                    self.failed_fields.insert(expr as *const Expr as usize);
+                    return Ty::Error;
+                }
+                let (wrapped, flattened) = self.wrap_optional_result(field_ty, expr.span);
+                if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
+                    facts.optional_chains.push(OptionalChainFact {
+                        expression,
+                        flattened,
+                    });
+                }
+                wrapped
             }
             ExprKind::Struct {
                 path,
@@ -9399,6 +9520,7 @@ fn check_standalone_once(
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
+                    optional_chains: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -10022,6 +10144,7 @@ fn check_resolved_mode_once(
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
+                            optional_chains: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -10146,6 +10269,7 @@ fn check_resolved_mode_once(
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
+                            optional_chains: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -10292,6 +10416,7 @@ fn check_resolved_mode_once(
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
+                    optional_chains: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -10465,6 +10590,7 @@ fn check_resolved_mode_once(
                         selected_assignments: Vec::new(),
                         matches: Vec::new(),
                         tuple_projections: Vec::new(),
+                        optional_chains: Vec::new(),
                         box_constructors: Vec::new(),
                         box_coercions: Vec::new(),
                         match_unboxes: Vec::new(),

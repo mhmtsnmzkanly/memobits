@@ -56,6 +56,12 @@ pub struct PathUse {
     pub access: Option<IrAccess>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionalChainFact {
+    pub expression: ExprId,
+    pub flattened: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedCall {
     pub expression: ExprId,
@@ -315,6 +321,8 @@ pub struct FunctionFacts {
     /// `match` expressions over owned enums, with the pattern facts lowering needs.
     pub matches: Vec<MatchFact>,
     pub tuple_projections: Vec<TupleProjectionFact>,
+    /// `opt?.field` and `opt?.method(...)` optional chaining expressions.
+    pub optional_chains: Vec<OptionalChainFact>,
     /// `Box(value)` constructor calls.
     pub box_constructors: Vec<ExprId>,
     /// `unbox(b)` calls.
