@@ -11,6 +11,7 @@ pub const BUILTIN_ASSOCIATED_FUNCTIONS: &[(&str, &str)] = &[("char", "from_u32")
 
 mod associated;
 mod ast;
+mod interpolation;
 mod lexer;
 pub mod numeric;
 mod parser;

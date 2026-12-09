@@ -4,7 +4,8 @@ use crate::ast::{
     Statement, StatementKind, StructPatternField, Token, TokenKind, TupleBinding, TupleElement,
     Type, TypeArgument,
 };
-use crate::lexer::{diagnostic, lex, string_expression};
+use crate::interpolation::string_expression;
+use crate::lexer::{diagnostic, lex};
 use crate::{associated, self_type, templates};
 use memobits_diagnostics::{Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 
