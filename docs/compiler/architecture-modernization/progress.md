@@ -30,7 +30,7 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-02 | Verified locally — FW-02a (LANG-16), FW-02b (LANG-13 part), FW-02c (LANG-15), and FW-02d (COL-08 remove/insert) done locally, awaiting CI | FW-01 |
 | FW-03 | Verified locally — FW-03a (LANG-11), FW-03b (LANG-10), FW-03c (LANG-12), FW-03d (`char::from_u32`) done locally, awaiting CI | FW-02 |
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
-| FW-04b | Planned (high risk); F09 fixed in FW-07 | FW-04a |
+| FW-04b | Verified locally — dynamic-index `swap(xs[i], xs[j])` (F32) and F08 regression matrix | FW-04a |
 | FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
 | FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; FW-06d (owner-requested stdin extension: `read_line`, `read_into`, `read_line_into`, `view_str`) verified locally; TOOL-07 (FW-06c) pending (needs owner approval) | FW-05 |
 | FW-07 | Verified locally (partial) — stress-test findings batch: six language/engine fixes plus loan-analysis and plain-nested-struct fixes; open items listed in the entry | FW-06 |
@@ -1009,3 +1009,14 @@ Open (not fixed):
 - Design limits: `borrow fn` parameters, assignment to a captured `var` in a
   `var fn`, copying a `fn` struct field, arrays move on assignment, `extern fn`
   only in the root module (call root wrappers through `use main::name`).
+
+## FW-04b — Dynamic-index swap and F08 regression matrix (2026-12-09)
+
+- Status: Verified locally.
+- Ownership loan check (`crates/memobits-ownership/src/loans/check.rs`):
+  - Added `has_dynamic_step` and `swap_partner_operand` so `ElementAddr` (`Access::Share`) and `SwapPlaces` exempt self-overlap between the two dynamic-index `ElementAddr` operands of the same `SwapPlaces` instruction while still checking all other active loans (`BE005`).
+  - Guardrails preserved: `swap(items[0], items[0])`, `swap(s, s)`, active borrows across `swap`, and ordinary multi-argument calls (`take_two(xs[i].share(), xs[j].share())`) remain rejected with `BE005`.
+- Tests and guide:
+  - `crates/memobits-cli/tests/r1_replace_swap.rs`: added `fw04b_dynamic_index_swap_and_f08_regression_matrix` (verified failing-first `BE005` on all 6 dynamic-index `swap` cases before the fix; 7/7 pass after, including source/Wasm parity for `List<i32>`, `List<string>`, `array<i32, 3>`, equal-index no-op, negative `BE005` guardrails, and F08 loop/forwarding/`try` matrix).
+  - `examples/guide/src/ownership.mb` and `examples/guide/README.md`: added `swap_accepts_dynamic_indices_and_noop_equal_indices` and updated expected guide test count to `264`.
+  - Verified locally: `cargo test -p memobits-ownership`, `cargo test -p memobits-cli --test r1_replace_swap`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`264 passed`), source/Wasmi/Wasmtime guide runs (`Ok(i32(42))`).

@@ -10,7 +10,7 @@ use super::provenance::{
 use memobits_diagnostics::{Label, Span};
 use memobits_ir::{
     Access, Block, Function, Instruction, InstructionKind, Operand, Program, Source,
-    TerminatorKind, Type, UseMode,
+    TerminatorKind, Type, UseMode, ValueId,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -334,8 +334,17 @@ pub(super) fn check_instruction(
             let transient = instruction
                 .output
                 .is_some_and(|output| intermediates.contains(&output.0));
+            let mut ignore = ancestors;
+            if *access == Access::Share && has_dynamic_step(&provenance.roots) {
+                if let Some(partner) = swap_partner_operand(function, instruction.output) {
+                    let partner_prov = operand_provenance(function, state, &partner);
+                    if has_dynamic_step(&partner_prov.roots) {
+                        ignore.extend(parent_closure(&partner_prov.loans, infos));
+                    }
+                }
+            }
             if let Some(conflict) =
-                active_conflict(&provenance.roots, *access, active_before, &ancestors)
+                active_conflict(&provenance.roots, *access, active_before, &ignore)
             {
                 if !repeated_site && !transient {
                     let mut pending = conflict_diagnostic(
@@ -514,8 +523,11 @@ pub(super) fn check_instruction(
             }
         }
         InstructionKind::SwapPlaces { left, right } => {
-            for reference in [left, right] {
-                let provenance = operand_provenance(function, state, reference);
+            let left_prov = operand_provenance(function, state, left);
+            let right_prov = operand_provenance(function, state, right);
+            let dynamic_pair =
+                has_dynamic_step(&left_prov.roots) && has_dynamic_step(&right_prov.roots);
+            for (provenance, other_prov) in [(&left_prov, &right_prov), (&right_prov, &left_prov)] {
                 if immutable_root(function, &provenance.roots) {
                     diagnostics.push(diagnostic(
                         5,
@@ -523,7 +535,10 @@ pub(super) fn check_instruction(
                         "cannot write through Share access to an immutable owner",
                     ));
                 }
-                let own = parent_closure(&provenance.loans, infos);
+                let mut own = parent_closure(&provenance.loans, infos);
+                if dynamic_pair {
+                    own.extend(parent_closure(&other_prov.loans, infos));
+                }
                 if let Some(conflict) =
                     active_conflict(&provenance.roots, Access::Share, active_before, &own)
                 {
@@ -784,4 +799,30 @@ fn check_call(
             }
         }
     }
+}
+
+fn has_dynamic_step(roots: &BTreeSet<Place>) -> bool {
+    roots
+        .iter()
+        .any(|place| place.path.iter().any(|step| matches!(step, Step::Dynamic)))
+}
+
+fn swap_partner_operand(function: &Function, output: Option<ValueId>) -> Option<Operand> {
+    let output = output?;
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match &instruction.kind {
+            InstructionKind::SwapPlaces { left, right } => {
+                if left.source == Source::Value(output) {
+                    Some(*right)
+                } else if right.source == Source::Value(output) {
+                    Some(*left)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
 }

@@ -395,10 +395,10 @@ test fn share_receiver_field_transfer_uses_replace() {
     assert(capsule.text.len() == 0);
 }
 
-// swap(a, b) exchanges two places of one type without copying heap data. The
-// places must be provably disjoint: different locals or fields, or distinct
-// constant indices. Two dynamic indices into one collection are rejected
-// (BE005); swapping them is a later extension.
+// swap(a, b) exchanges two places of one type without copying heap data.
+// Different locals or fields, distinct constant indices, and dynamic indices
+// into one collection are accepted (equal dynamic indices are a no-op);
+// identical constant places (`swap(s, s)`, `swap(a[0], a[0])`) are rejected (BE005).
 test fn swap_exchanges_disjoint_places() {
     let first := "alpha".concat("");
     let second := "be".concat("");
@@ -410,6 +410,17 @@ test fn swap_exchanges_disjoint_places() {
     var high: u32 = 2;
     swap(low, high);
     assert(low == 2);
+}
+
+test fn swap_accepts_dynamic_indices_and_noop_equal_indices() {
+    var xs: List<i32> = [10, 20, 30];
+    let i: u32 = 0;
+    let j: u32 = 2;
+    swap(xs[i], xs[j]);
+    assert(xs[0] == 30);
+    assert(xs[2] == 10);
+    swap(xs[i], xs[i]);
+    assert(xs[0] == 30);
 }
 
 // Assigning an owning element or field is an RHS-first replacement: the new

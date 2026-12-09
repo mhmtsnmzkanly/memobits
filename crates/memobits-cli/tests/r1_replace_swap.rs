@@ -402,16 +402,13 @@ fn replace_and_swap_reject_bad_places_types_and_loans() {
         "TE007",
         "same type",
     );
-    // Overlapping swap: same constant element, dynamic indices into one array,
-    // the same local.
-    for call in ["swap(items[0], items[0])", "swap(items[i], items[j])"] {
-        rejects(
-            &f,
-            &format!("{prelude}    var items: array<string, 2> = [a, b];\n    let i: u32 = 0;\n    let j: u32 = 1;\n    {call};\n    1\n}}"),
-            "BE005",
-            "items[",
-        );
-    }
+    // Overlapping swap: same constant element or the same local.
+    rejects(
+        &f,
+        &format!("{prelude}    var items: array<string, 2> = [a, b];\n    swap(items[0], items[0]);\n    1\n}}"),
+        "BE005",
+        "items[",
+    );
     rejects(
         &f,
         &format!("{prelude}    var s := a;\n    swap(s, s);\n    1\n}}"),
@@ -435,5 +432,125 @@ fn replace_and_swap_reject_bad_places_types_and_loans() {
         "r1-user.wasm",
         b"Result: u32(15)\n",
         b"Result: i32(15)\n",
+    );
+}
+
+#[test]
+fn fw04b_dynamic_index_swap_and_f08_regression_matrix() {
+    let f = Fixture::new("fw04b-swap");
+    // F32 positive: dynamic-index swap on List<i32>, List<string>, and array<i32, 3>,
+    // including equal indices (defined no-op).
+    project(
+        &f,
+        "fw04b-swap",
+        r#"use alloc::List;
+
+fn main() -> i32 {
+    var xs: List<i32> = [10, 20, 30];
+    let i: u32 = 0;
+    let j: u32 = 2;
+    swap(xs[i], xs[j]);
+    swap(xs[i], xs[i]);
+
+    var words: List<string> = ["alpha", "beta"];
+    let wi: u32 = 0;
+    let wj: u32 = 1;
+    swap(words[wi], words[wj]);
+    swap(words[wj], words[wj]);
+
+    var arr: array<i32, 3> = [1, 2, 3];
+    let ai: u32 = 0;
+    let aj: u32 = 1;
+    swap(arr[ai], arr[aj]);
+    swap(arr[ai], arr[ai]);
+
+    let ok_words: i32 = if words[0].borrow().len() == 4 && words[1].borrow().len() == 5 { 1 } else { 0 };
+    xs[0] * 100 + xs[2] + arr[0] * 10 + arr[1] + ok_words
+}
+"#,
+    );
+    run_source_and_wasm(
+        &f,
+        "fw04b-swap.wasm",
+        b"Result: i32(3032)\n",
+        b"Result: i32(3032)\n",
+    );
+
+    // F32 negative guardrails: active borrow across swap and ordinary multi-arg share calls remain BE005.
+    rejects(
+        &f,
+        r#"use alloc::List;
+fn main() -> i32 {
+    var xs: List<string> = ["a", "b"];
+    let i: u32 = 0;
+    let j: u32 = 1;
+    let r := xs[0].borrow();
+    swap(xs[i], xs[j]);
+    r.len() as i32
+}
+"#,
+        "BE005",
+        "borrowed",
+    );
+    rejects(
+        &f,
+        r#"use alloc::List;
+fn take_two(a: share string, b: share string) -> i32 { (a.len() + b.len()) as i32 }
+fn main() -> i32 {
+    var xs: List<string> = ["a", "b"];
+    let i: u32 = 0;
+    let j: u32 = 1;
+    take_two(xs[i].share(), xs[j].share())
+}
+"#,
+        "BE005",
+        "xs[",
+    );
+
+    // F08 regression matrix: repeated share in a loop, struct with List field, forwarded share, and try/match in a loop.
+    project(
+        &f,
+        "fw04b-f08",
+        r#"use alloc::List;
+
+type Bag {
+    items: List<i32>,
+}
+
+fn bump(items: share List<i32>, v: i32) {
+    items.push(v);
+}
+
+fn forward_bag(bag: share Bag, v: i32) {
+    bump(bag.items.share(), v);
+}
+
+fn maybe_push(items: share List<i32>, v: i32) -> i32 ! Error {
+    if v < 0 {
+        return Err(Error { code: 1 });
+    }
+    items.push(v);
+    Ok(v)
+}
+
+fn main() -> i32 {
+    var xs: List<i32> = [];
+    var bag := Bag { items: [] };
+    var k: i32 = 0;
+    loop if k < 4 {
+        bump(xs.share(), k);
+        forward_bag(bag.share(), k);
+        let got := try maybe_push(xs.share(), k) else { 0 };
+        k = k + 1 + (got - got);
+    }
+    xs.len() as i32 * 10 + bag.items.len() as i32
+}
+"#,
+    );
+    run_source_and_wasm(
+        &f,
+        "fw04b-f08.wasm",
+        b"Result: i32(84)\n",
+        b"Result: i32(84)\n",
     );
 }
