@@ -3248,15 +3248,9 @@ fn reserve(body: &mut WasmFunction, local: u32, bytes: i32) {
         .end();
 }
 
-fn layout(primitive: Primitive) -> (u32, u32) {
-    match primitive {
-        Primitive::Bool | Primitive::I8 | Primitive::U8 => (1, 1),
-        Primitive::I16 | Primitive::U16 => (2, 2),
-        Primitive::I32 | Primitive::U32 | Primitive::Char | Primitive::F32 => (4, 4),
-        Primitive::I64 | Primitive::U64 | Primitive::F64 => (8, 8),
-        Primitive::Unit => unreachable!(),
-    }
-}
+use super::abi_helpers::{
+    memarg_byte as memarg, primitive_core_type as core_type, primitive_layout as layout,
+};
 
 fn is_error_enum(program: &Program, id: memobits_ir::TypeId) -> bool {
     let Some(TypeDefKind::Enum { variants }) = program.types.get(id.0 as usize).map(|d| &d.kind)
@@ -3330,23 +3324,6 @@ fn enum_tag_width(program: &Program, id: memobits_ir::TypeId) -> u32 {
         0..=256 => 1,
         257..=65_536 => 2,
         _ => 4,
-    }
-}
-
-fn core_type(primitive: Primitive) -> ValType {
-    match primitive {
-        Primitive::Bool
-        | Primitive::Char
-        | Primitive::I8
-        | Primitive::I16
-        | Primitive::I32
-        | Primitive::U8
-        | Primitive::U16
-        | Primitive::U32 => ValType::I32,
-        Primitive::I64 | Primitive::U64 => ValType::I64,
-        Primitive::F32 => ValType::F32,
-        Primitive::F64 => ValType::F64,
-        Primitive::Unit => unreachable!(),
     }
 }
 
@@ -3465,13 +3442,4 @@ fn load(body: &mut WasmFunction, primitive: Primitive, offset: u32) {
         })),
         Primitive::Unit => unreachable!(),
     };
-}
-
-fn memarg(offset: u32) -> MemArg {
-    MemArg {
-        offset: u64::from(offset),
-        align: 0,
-        target: wasm_encoder::MemArgTarget::Memory(0),
-        ordering: None,
-    }
 }

@@ -1357,14 +1357,7 @@ fn emit_scalar_copy(
     }));
 }
 
-fn list_memarg(offset: u64) -> MemArg {
-    MemArg {
-        offset,
-        align: 2,
-        target: wasm_encoder::MemArgTarget::Memory(0),
-        ordering: None,
-    }
-}
+use super::abi_helpers::memarg_word as list_memarg;
 
 fn copy_error_list(depth: u8, helper_start: u32) -> Function {
     let index = 2;

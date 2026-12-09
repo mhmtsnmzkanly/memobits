@@ -3,8 +3,7 @@
 use memobits_ir::{Function, Primitive, Type};
 use wasm_encoder::{
     BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction,
-    FunctionSection, ImportSection, Instruction as I, MemArg, MemoryType, Module, TypeSection,
-    ValType,
+    FunctionSection, ImportSection, Instruction as I, MemoryType, Module, TypeSection, ValType,
 };
 
 const MAIN_IMPORT: u32 = 0;
@@ -141,19 +140,9 @@ fn nested_primitive(ty: &Type) -> Option<Primitive> {
 fn core_type(ty: &Type) -> Result<ValType, String> {
     Ok(match ty {
         Type::List(_) => ValType::I32,
-        Type::Primitive(
-            Primitive::Bool
-            | Primitive::Char
-            | Primitive::I8
-            | Primitive::I16
-            | Primitive::I32
-            | Primitive::U8
-            | Primitive::U16
-            | Primitive::U32,
-        ) => ValType::I32,
-        Type::Primitive(Primitive::I64 | Primitive::U64) => ValType::I64,
-        Type::Primitive(Primitive::F32) => ValType::F32,
-        Type::Primitive(Primitive::F64) => ValType::F64,
+        Type::Primitive(primitive) if *primitive != Primitive::Unit => {
+            super::abi_helpers::primitive_core_type(*primitive)
+        }
         Type::Primitive(Primitive::Unit) => {
             return Err("Component parameters cannot use Unit".into());
         }
@@ -3613,11 +3602,4 @@ fn release_string_list_elements(
         .end();
 }
 
-fn memarg(offset: u64) -> MemArg {
-    MemArg {
-        offset,
-        align: 2,
-        target: wasm_encoder::MemArgTarget::Memory(0),
-        ordering: None,
-    }
-}
+use super::abi_helpers::memarg_word as memarg;

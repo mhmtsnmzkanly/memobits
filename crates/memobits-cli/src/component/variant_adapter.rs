@@ -5,8 +5,7 @@ use memobits_ir::{Access, Function, Primitive, Program, Type, TypeDefKind};
 use memobits_resolve::Resolution;
 use wasm_encoder::{
     BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction,
-    FunctionSection, ImportSection, Instruction as I, MemArg, MemoryType, Module, TypeSection,
-    ValType,
+    FunctionSection, ImportSection, Instruction as I, MemoryType, Module, TypeSection, ValType,
 };
 
 const MAIN: u32 = 0;
@@ -1798,22 +1797,7 @@ fn zero(body: &mut WasmFunction, ty: ValType) {
         _ => unreachable!(),
     }
 }
-fn core_type(primitive: Primitive) -> ValType {
-    match primitive {
-        Primitive::Bool
-        | Primitive::Char
-        | Primitive::I8
-        | Primitive::I16
-        | Primitive::I32
-        | Primitive::U8
-        | Primitive::U16
-        | Primitive::U32 => ValType::I32,
-        Primitive::I64 | Primitive::U64 => ValType::I64,
-        Primitive::F32 => ValType::F32,
-        Primitive::F64 => ValType::F64,
-        Primitive::Unit => unreachable!(),
-    }
-}
+use super::abi_helpers::{memarg, primitive_core_type as core_type, primitive_layout as layout};
 fn list_shape(ty: &Type) -> (i32, i32, i32) {
     let mut depth = 0;
     let mut leaf = ty;
@@ -1866,21 +1850,4 @@ fn record_has_lists(enumeration: &Enum) -> bool {
     record_fields(enumeration)
         .iter()
         .any(|field| matches!(field.ty, Type::List(_)))
-}
-fn layout(primitive: Primitive) -> (u32, u32) {
-    match primitive {
-        Primitive::Bool | Primitive::I8 | Primitive::U8 => (1, 1),
-        Primitive::I16 | Primitive::U16 => (2, 2),
-        Primitive::I32 | Primitive::U32 | Primitive::Char | Primitive::F32 => (4, 4),
-        Primitive::I64 | Primitive::U64 | Primitive::F64 => (8, 8),
-        Primitive::Unit => unreachable!(),
-    }
-}
-fn memarg(offset: u64, align: u32) -> MemArg {
-    MemArg {
-        offset,
-        align,
-        target: wasm_encoder::MemArgTarget::Memory(0),
-        ordering: None,
-    }
 }

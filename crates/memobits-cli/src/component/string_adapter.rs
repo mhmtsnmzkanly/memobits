@@ -766,19 +766,9 @@ fn reserve_for_value(body: &mut WasmFunction, local: u32, size_local: u32) {
 fn core_type(ty: &Type) -> Result<ValType, String> {
     Ok(match ty {
         Type::String => ValType::I32,
-        Type::Primitive(
-            Primitive::Bool
-            | Primitive::Char
-            | Primitive::I8
-            | Primitive::I16
-            | Primitive::I32
-            | Primitive::U8
-            | Primitive::U16
-            | Primitive::U32,
-        ) => ValType::I32,
-        Type::Primitive(Primitive::I64 | Primitive::U64) => ValType::I64,
-        Type::Primitive(Primitive::F32) => ValType::F32,
-        Type::Primitive(Primitive::F64) => ValType::F64,
+        Type::Primitive(primitive) if *primitive != Primitive::Unit => {
+            super::abi_helpers::primitive_core_type(*primitive)
+        }
         Type::Primitive(Primitive::Unit) => {
             return Err("component parameters cannot use Unit".into());
         }
@@ -790,14 +780,7 @@ fn core_type(ty: &Type) -> Result<ValType, String> {
     })
 }
 
-fn memarg(offset: u64) -> MemArg {
-    MemArg {
-        offset,
-        align: 2,
-        target: wasm_encoder::MemArgTarget::Memory(0),
-        ordering: None,
-    }
-}
+use super::abi_helpers::memarg_word as memarg;
 
 fn byte_memarg(offset: u64) -> MemArg {
     MemArg {
