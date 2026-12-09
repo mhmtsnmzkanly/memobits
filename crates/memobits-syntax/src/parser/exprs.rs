@@ -1,0 +1,588 @@
+use super::{PResult, Parser, TryArms};
+use crate::ast::{
+    Access, AnonymousFunction, AnonymousParameter, Block, Expr, ExprKind, FieldInit,
+    IntegerLiteral, Node, StatementKind, Token, TokenKind, TupleElement, TypeArgument,
+};
+use crate::interpolation::string_expression;
+
+impl Parser {
+    pub(crate) fn expression_body(&mut self) -> PResult<Block> {
+        let start = self.current().span.start;
+        let tail = self.nested(|p| p.expr(0))?;
+        if [
+            "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+        ]
+        .iter()
+        .any(|symbol| self.at(symbol))
+        {
+            let operator = match self.bump().kind {
+                TokenKind::Symbol(symbol) => symbol,
+                _ => unreachable!(),
+            };
+            let value = self.nested(|p| p.expr(0))?;
+            let span = self.span(start);
+            return Ok(Block {
+                span,
+                statements: vec![Node {
+                    span,
+                    kind: StatementKind::Assign {
+                        target: tail,
+                        operator,
+                        value,
+                    },
+                }],
+                tail: None,
+            });
+        }
+        Ok(Block {
+            span: self.span(start),
+            statements: Vec::new(),
+            tail: Some(Box::new(tail)),
+        })
+    }
+    /// An anonymous function after the `fn` keyword.
+    pub(crate) fn anonymous_function(&mut self, start: usize) -> PResult<Expr> {
+        self.expect("(")?;
+        let mut parameters = Vec::new();
+        while !self.at(")") && !self.eof() {
+            let parameter_start = self.current().span.start;
+            let mutable = self.eat("var");
+            let name = self.name()?;
+            let (access, ty) = if self.eat(":") {
+                let access = self.access();
+                (access, Some(self.ty()?))
+            } else {
+                (Access::Owned, None)
+            };
+            parameters.push(AnonymousParameter {
+                span: self.span(parameter_start),
+                mutable,
+                name,
+                access,
+                ty,
+            });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let result = if self.eat("->") {
+            Some(self.ty()?)
+        } else {
+            None
+        };
+        let expression = self.at("=>");
+        let body = if self.eat("=>") {
+            self.expression_body()?
+        } else if self.at("{") {
+            self.block()?
+        } else {
+            return self.fail("expected `=>` or a block as the body of an anonymous function");
+        };
+        Ok(Node {
+            span: self.span(start),
+            kind: ExprKind::Function(Box::new(AnonymousFunction {
+                parameters,
+                result,
+                body,
+                expression,
+            })),
+        })
+    }
+    /// Report a non-failing warning. The channel (`ParseResult::warnings`, then
+    /// `Resolution::warnings`, then the CLI) currently has no producer: the
+    /// migration warnings MW001 to MW003 were removed with the old type spellings.
+    #[allow(dead_code)]
+    pub(crate) fn integer_literal(&mut self) -> PResult<IntegerLiteral> {
+        match self.current().kind.clone() {
+            TokenKind::Number(raw)
+                if raw.suffix.is_none() && raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+            {
+                let span = self.bump().span;
+                Ok(IntegerLiteral {
+                    span,
+                    raw: raw.canonical,
+                })
+            }
+            _ => self.fail("expected nonnegative integer literal"),
+        }
+    }
+    pub(crate) fn before_block(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct, true);
+        let result = self.expr(0);
+        self.no_struct = saved;
+        result
+    }
+
+    /// Parse inside delimiters, where a brace can start a struct literal.
+    pub(crate) fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let saved_range = self.range_bound.take();
+        let result = parse(self);
+        self.range_bound = saved_range;
+        self.no_struct = saved;
+        result
+    }
+    /// At `{`: whether `word :` follows, which no block statement can start with.
+    pub(crate) fn looks_like_struct_fields(&self) -> bool {
+        matches!(
+            (self.tokens.get(self.pos + 1), self.tokens.get(self.pos + 2)),
+            (
+                Some(Token { kind: TokenKind::Word(_), .. }),
+                Some(Token { kind: TokenKind::Symbol(colon), .. })
+            ) if colon == ":"
+        )
+    }
+    pub(crate) fn generic_struct_literal_ahead(&self) -> bool {
+        if !matches!(self.current().kind, TokenKind::Word(_)) || !self.next_at("<") {
+            return false;
+        }
+        let mut depth = 0usize;
+        for token in self.tokens.iter().skip(self.pos + 1) {
+            match &token.kind {
+                TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
+                TokenKind::Symbol(symbol) if symbol == ">" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.tokens.iter().find(|next| next.span.start >= token.span.end)
+                            .is_some_and(|next| matches!(&next.kind, TokenKind::Symbol(symbol) if symbol == "{"));
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+    /// An expression-level `<...>` is a generic call only when it follows a
+    /// path/member and the matching `>` is immediately followed by `(`.
+    pub(crate) fn generic_call_ahead(&self, callee: &Expr) -> bool {
+        if !matches!(&callee.kind, ExprKind::Path(_) | ExprKind::Field { .. })
+            || !self.at("<")
+            || callee.span.end != self.current().span.start
+        {
+            return false;
+        }
+        let mut depth = 0usize;
+        for (offset, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match &token.kind {
+                TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
+                TokenKind::Symbol(symbol) if symbol == ">" => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.tokens.get(offset + 1).is_some_and(
+                            |next| matches!(&next.kind, TokenKind::Symbol(symbol) if symbol == "("),
+                        );
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+    pub(crate) fn call_type_arguments(&mut self) -> PResult<Vec<TypeArgument>> {
+        self.expect("<")?;
+        let mut arguments = Vec::new();
+        while !self.at(">") && !self.eof() {
+            if !arguments.is_empty() {
+                self.expect(",")?;
+            }
+            arguments.push(if matches!(self.current().kind, TokenKind::Number(_)) {
+                TypeArgument::Integer(self.integer_literal()?)
+            } else {
+                let start = self.current().span.start;
+                let access = self.access();
+                let referent = self.ty()?;
+                match access {
+                    Access::Owned => TypeArgument::Type(referent),
+                    Access::Borrow | Access::Share => TypeArgument::Reference {
+                        span: self.span(start),
+                        access,
+                        referent,
+                    },
+                }
+            });
+            if !self.at(",") {
+                break;
+            }
+        }
+        self.expect(">")?;
+        Ok(arguments)
+    }
+    pub(crate) fn call_arguments(&mut self) -> PResult<Vec<Expr>> {
+        let arguments = self.nested(|p| {
+            let mut arguments = Vec::new();
+            while !p.at(")") && !p.eof() {
+                arguments.push(p.expr(0)?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            Ok(arguments)
+        })?;
+        self.expect(")")?;
+        Ok(arguments)
+    }
+    pub(crate) fn array_literal_rest(&mut self) -> PResult<ExprKind> {
+        if self.eat("]") {
+            return Ok(ExprKind::Array(Vec::new()));
+        }
+        let first = self.expr(0)?;
+        if self.eat(";") {
+            // A module `const` name is kept in `raw` and replaced by the
+            // resolver; an unresolved name is reported there.
+            // After `;` only an integer literal or a name can follow, so any
+            // identifier is a constant name.
+            let count = match self.current().kind.clone() {
+                TokenKind::Word(name) if self.is_identifier(&name) => {
+                    let span = self.bump().span;
+                    IntegerLiteral { span, raw: name }
+                }
+                _ => self.integer_literal()?,
+            };
+            self.expect("]")?;
+            Ok(ExprKind::RepeatArray {
+                value: Box::new(first),
+                count,
+            })
+        } else {
+            let mut elements = vec![first];
+            while self.eat(",") && !self.at("]") {
+                elements.push(self.expr(0)?);
+            }
+            self.expect("]")?;
+            Ok(ExprKind::Array(elements))
+        }
+    }
+    /// `{ name: expression, ... }` after a struct literal's path.
+    pub(crate) fn struct_fields(&mut self) -> PResult<Vec<FieldInit>> {
+        self.expect("{")?;
+        let mut fields = Vec::new();
+        while !self.at("}") && !self.eof() {
+            let start = self.current().span.start;
+            let name = self.name()?;
+            if self.at(",") || self.at("}") {
+                return self.fail(format!(
+                    "struct literal field '{name}' needs a value: write '{name}: expression' (shorthand is not supported)"
+                ));
+            }
+            self.expect(":")?;
+            let value = self.expr(0)?;
+            fields.push(FieldInit {
+                span: self.span(start),
+                name,
+                value,
+            });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect("}")?;
+        Ok(fields)
+    }
+    pub(crate) fn range_outside_header<T>(&mut self) -> PResult<T> {
+        self.fail(
+            "a range `a..b` or `a..=b` is not a value; it is only allowed as the iterable of `loop name in a..b { ... }`",
+        )
+    }
+    pub(crate) fn expr(&mut self, minimum: u8) -> PResult<Expr> {
+        let start = self.current().span.start;
+        if self.at("..") || self.at("..=") {
+            return self.range_outside_header();
+        }
+        let mut left = if self.at("-") || self.at("!") || self.at("+") || self.at("~") {
+            let operator = match self.bump().kind {
+                TokenKind::Symbol(s) => s,
+                _ => unreachable!(),
+            };
+            let operand = Box::new(self.expr(13)?);
+            Node {
+                span: self.span(start),
+                kind: ExprKind::Unary { operator, operand },
+            }
+        } else if self.at("try") {
+            let (try_span, operand, handler) = self.try_parts()?;
+            let Some(handler) = handler else {
+                return self.try_needs_else(try_span);
+            };
+            Self::try_match(try_span, operand, TryArms::Handler(handler))
+        } else if self.at("fn") && self.next_at("(") {
+            self.bump();
+            self.anonymous_function(start)?
+        } else if self.eat("[") {
+            let kind = self.nested(Self::array_literal_rest)?;
+            Node {
+                span: self.span(start),
+                kind,
+            }
+        } else if self.at("{") && self.looks_like_struct_fields() && self.no_struct {
+            return self.fail(
+                "an anonymous record literal is not allowed directly in an `if` condition, `match` scrutinee, or loop iterable; wrap it in parentheses",
+            );
+        } else if self.at("{") && self.looks_like_struct_fields() {
+            let fields = self.nested(Self::struct_fields)?;
+            Node {
+                span: self.span(start),
+                kind: ExprKind::Struct {
+                    path: Vec::new(),
+                    type_arguments: Vec::new(),
+                    fields,
+                },
+            }
+        } else if self.at("{") || self.at("if") || self.at("match") {
+            self.block_like(false)?
+        } else if self.eat("(") {
+            if self.eat(")") {
+                Node {
+                    span: self.span(start),
+                    kind: ExprKind::Tuple(Vec::new()),
+                }
+            } else {
+                let first_label = if self.tuple_label_ahead() {
+                    let name = self.name()?;
+                    self.expect(":")?;
+                    Some(name)
+                } else {
+                    None
+                };
+                let first = self.nested(|p| p.expr(0))?;
+                if self.eat(",") {
+                    let mut values = vec![TupleElement {
+                        span: first.span,
+                        label: first_label,
+                        value: first,
+                    }];
+                    while !self.at(")") && !self.eof() {
+                        let label = if self.tuple_label_ahead() {
+                            let name = self.name()?;
+                            self.expect(":")?;
+                            Some(name)
+                        } else {
+                            None
+                        };
+                        let value = self.expr(0)?;
+                        values.push(TupleElement {
+                            span: value.span,
+                            label,
+                            value,
+                        });
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    Node {
+                        span: self.span(start),
+                        kind: ExprKind::Tuple(values),
+                    }
+                } else {
+                    if first_label.is_some() {
+                        return self.fail("a labeled tuple value needs tuple delimiters");
+                    }
+                    self.expect(")")?;
+                    Node {
+                        span: self.span(start),
+                        kind: first.kind,
+                    }
+                }
+            }
+        } else {
+            let kind = match self.current().kind.clone() {
+                TokenKind::Number(n) => {
+                    self.bump();
+                    ExprKind::Number(n)
+                }
+                TokenKind::StringLiteral(text) => {
+                    let literal = self.current().span;
+                    self.bump();
+                    string_expression(literal, text)
+                }
+                TokenKind::RawStringLiteral(text) => {
+                    self.bump();
+                    ExprKind::StringLiteral(text)
+                }
+                TokenKind::CharLiteral(value) => {
+                    self.bump();
+                    ExprKind::CharLiteral(value)
+                }
+                TokenKind::Word(s) if s == "true" || s == "false" => {
+                    self.bump();
+                    ExprKind::Bool(s == "true")
+                }
+                TokenKind::Word(_) => {
+                    let (path, type_arguments) = if self.generic_struct_literal_ahead() {
+                        let ty = self.ty()?;
+                        (ty.path, ty.arguments)
+                    } else {
+                        (self.path()?, Vec::new())
+                    };
+                    if self.at("{") && self.no_struct && self.looks_like_struct_fields() {
+                        return self.fail(
+                            "a struct literal is not allowed directly in an `if` condition, `match` scrutinee, or loop iterable; wrap it in parentheses",
+                        );
+                    }
+                    if self.at("{") && !self.no_struct {
+                        let fields = self.nested(Self::struct_fields)?;
+                        ExprKind::Struct {
+                            path,
+                            type_arguments,
+                            fields,
+                        }
+                    } else {
+                        ExprKind::Path(path)
+                    }
+                }
+                _ => return self.fail("expected expression"),
+            };
+            Node {
+                span: self.span(start),
+                kind,
+            }
+        };
+        loop {
+            if minimum <= 15 && self.generic_call_ahead(&left) {
+                let type_arguments = self.call_type_arguments()?;
+                self.expect("(")?;
+                let arguments = self.call_arguments()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Call {
+                        callee: Box::new(left),
+                        type_arguments,
+                        arguments,
+                        interface: None,
+                    },
+                };
+                continue;
+            }
+            if minimum <= 12 && self.eat("as") {
+                let target = self.ty_postfix()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Cast {
+                        value: Box::new(left),
+                        target,
+                    },
+                };
+                continue;
+            }
+            if minimum <= 15 && self.eat("?") {
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Propagate(Box::new(left)),
+                };
+                continue;
+            }
+            if minimum <= 15 && self.eat("[") {
+                let index = Box::new(self.nested(|p| p.expr(0))?);
+                self.expect("]")?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Index {
+                        base: Box::new(left),
+                        index,
+                    },
+                };
+                continue;
+            }
+            if minimum <= 15 && self.eat("(") {
+                let arguments = self.call_arguments()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Call {
+                        callee: Box::new(left),
+                        type_arguments: Vec::new(),
+                        arguments,
+                        interface: None,
+                    },
+                };
+                continue;
+            }
+            if minimum <= 15 && self.eat("of") {
+                let interface = self.ty()?;
+                let ExprKind::Call {
+                    interface: selected,
+                    ..
+                } = &mut left.kind
+                else {
+                    return self.fail("interface selection applies to a method call");
+                };
+                if selected.is_some() {
+                    return self.fail("a call can select only one interface");
+                }
+                *selected = Some(interface);
+                left.span = self.span(start);
+                continue;
+            }
+            if minimum <= 15 && self.eat(".") {
+                let name = self.member_name()?;
+                left = Node {
+                    span: self.span(start),
+                    kind: ExprKind::Field {
+                        base: Box::new(left),
+                        name,
+                    },
+                };
+                continue;
+            }
+            let shift_right = self.at(">")
+                && self.tokens.get(self.pos + 1).is_some_and(
+                    |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == ">"),
+                );
+            let shift_left = self.at("<")
+                && self.tokens.get(self.pos + 1).is_some_and(
+                    |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == "<"),
+                );
+            let (operator, power) = match &self.current().kind {
+                TokenKind::Symbol(s) => {
+                    let operator = if shift_right {
+                        ">>"
+                    } else if shift_left {
+                        "<<"
+                    } else {
+                        s.as_str()
+                    };
+                    let power = match operator {
+                        "||" => 1,
+                        "&&" => 2,
+                        "==" | "!=" => 3,
+                        "<" | "<=" | ">" | ">=" => 4,
+                        "|" => 5,
+                        "^" => 6,
+                        "&" => 7,
+                        "<<" | ">>" => 8,
+                        "+" | "-" => 9,
+                        "*" | "/" | "%" => 11,
+                        ".." | "..=" => {
+                            if self.range_bound.is_some() {
+                                break;
+                            }
+                            return self.range_outside_header();
+                        }
+                        _ => break,
+                    };
+                    (operator.to_owned(), power)
+                }
+                _ => break,
+            };
+            if power < minimum {
+                break;
+            }
+            self.bump();
+            if matches!(operator.as_str(), "<<" | ">>") {
+                self.bump();
+            }
+            let right = Box::new(self.expr(power + 1)?);
+            left = Node {
+                span: self.span(start),
+                kind: ExprKind::Binary {
+                    operator,
+                    left: Box::new(left),
+                    right,
+                },
+            };
+        }
+        Ok(left)
+    }
+}
