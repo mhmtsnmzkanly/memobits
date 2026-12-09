@@ -45,7 +45,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 02d | Verified locally — canonical operator-to-interface registry in `types/operations.rs` | 02b–02c |
 | 03a | Verified locally — `SourceLoader` separated in `memobits-resolve/src/loader.rs` | 02a, 01d |
 | 03b | Verified locally — extension conformance pass separated into `memobits-resolve/src/extensions.rs` | 03a, 02a–02c |
-| 03c | Planned | 02b–02d, 03b |
+| 03c | Verified locally — typed facts contract extracted into `types/facts.rs` and tests into `types/access_tests.rs` | 02b–02d, 03b |
 | 03d | Planned | 03c |
 | 04a | Planned | 03d |
 | 04b | Planned | 04a |
@@ -1076,3 +1076,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted `check_extension_conformance` and its canonical type/method normalization helpers from `crates/memobits-resolve/src/lib.rs` into `crates/memobits-resolve/src/extensions.rs`.
 - Verified locally: `cargo test -p memobits-resolve` (14 unit + 31 integration tests passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-03c — Type, generic and interface engines (2026-12-09)
+
+- Status: Verified locally.
+- Extracted the typed-facts contract (`ExprId`, `ExpressionFact`, `LocalFact`, `PathTarget`, `PathUse`, `SelectedCall`, `VariantUse`, `MatchFact`, `MatchArmFact`, `MatchPattern`, `PatternLiteral`, `TupleProjectionFact`, `TupleInitializerFact`, `FunctionFacts`, `AnonymousInfo`, `OwnedClosure`, `CaptureFact`, `FieldFact`, `VariantFact`, `TypeFact`, `TypedModule`) into `crates/memobits-analysis/src/types/facts.rs` with full `pub use` re-exports in `types.rs`, and moved `access_tests` into `crates/memobits-analysis/src/types/access_tests.rs`.
+- Verified locally: `cargo test -p memobits-analysis --lib` (24/24 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
