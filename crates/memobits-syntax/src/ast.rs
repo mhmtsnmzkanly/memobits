@@ -177,6 +177,7 @@ pub struct Parameter {
     pub name: String,
     pub access: Access,
     pub ty: Type,
+    pub default: Option<Expr>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
@@ -289,6 +290,9 @@ pub enum ExprKind {
         /// compiler should infer them.
         type_arguments: Vec<TypeArgument>,
         arguments: Vec<Expr>,
+        /// Optional argument names (`f(a: 1, b: 2)`). Empty when all arguments
+        /// are positional; otherwise has the same length as `arguments`.
+        argument_names: Vec<Option<String>>,
         interface: Option<Type>,
     },
     Field {

@@ -42,12 +42,18 @@ impl Parser {
                 self.expect(":")?;
                 let access = self.access();
                 let ty = self.ty()?;
+                let default = if self.eat("=") {
+                    Some(self.expr(0)?)
+                } else {
+                    None
+                };
                 parameters.push(Parameter {
                     span: self.span(start),
                     mutable,
                     name,
                     access,
                     ty,
+                    default,
                 });
                 if !self.eat(",") {
                     break;
@@ -465,12 +471,18 @@ impl Parser {
                 self.expect(":")?;
                 let access = self.access();
                 let ty = self.ty()?;
+                let default = if self.eat("=") {
+                    Some(self.expr(0)?)
+                } else {
+                    None
+                };
                 parameters.push(Parameter {
                     span: self.span(parameter_start),
                     mutable,
                     name,
                     access,
                     ty,
+                    default,
                 });
                 if associated && !self.at(")") {
                     self.expect(",")?;

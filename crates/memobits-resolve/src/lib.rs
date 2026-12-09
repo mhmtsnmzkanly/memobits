@@ -6,6 +6,7 @@
 // add indirection without clarifying the code, so the lint is allowed here.
 #![allow(clippy::too_many_arguments)]
 
+mod calls;
 mod consts;
 mod extensions;
 mod loader;
@@ -965,6 +966,7 @@ fn resolve_with_packages(
         result.diagnostics.extend(diagnostics);
     }
     result.modules.remove(templates::ALLOC_MODULE);
+    calls::desugar_named_and_default_calls(&mut result);
     extensions::check_extension_conformance(project, &mut result, packages);
     result.symbols = SymbolTable::from_resolution(&result);
     result

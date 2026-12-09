@@ -903,3 +903,45 @@ fn pub_use_reexports_public_declarations_and_rejects_private_ones() {
         .iter()
         .any(|d| d.code.to_string() == "ME007"));
 }
+
+#[test]
+fn named_and_default_arguments_desugar_and_reject_invalid_calls() {
+    let f = Fixture::new("pub fn helper() -> i32 { 1 }\n");
+    fs::write(
+        f.0.join("src/main.mb"),
+        "fn calc(a: i32, b: i32 = 10, c: i32 = 20) -> i32 { a + b + c }\n\
+         fn main() -> i32 { calc(1) + calc(c: 2, a: 3) }\n",
+    )
+    .unwrap();
+    let ok = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+    assert!(ok.diagnostics.is_empty(), "{:?}", ok.diagnostics);
+
+    for (bad, expected_msg) in [
+        (
+            "fn f(a: i32, b: i32) -> i32 { a + b }\nfn main() -> i32 { f(a: 1, 2) }\n",
+            "positional argument cannot follow a named argument",
+        ),
+        (
+            "fn f(a: i32) -> i32 { a }\nfn main() -> i32 { f(z: 1) }\n",
+            "function 'f' has no parameter 'z'",
+        ),
+        (
+            "fn f(a: i32, b: i32 = 1) -> i32 { a + b }\nfn main() -> i32 { f(1, a: 2) }\n",
+            "duplicate argument for parameter 'a'",
+        ),
+        (
+            "fn f(a: i32, b: i32 = 1) -> i32 { a + b }\nfn main() -> i32 { f(b: 2) }\n",
+            "missing required argument for parameter 'a'",
+        ),
+    ] {
+        fs::write(f.0.join("src/main.mb"), bad).unwrap();
+        let res = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+        assert!(
+            res.diagnostics
+                .iter()
+                .any(|d| d.message.contains(expected_msg)),
+            "expected {expected_msg:?} in {:?}",
+            res.diagnostics
+        );
+    }
+}

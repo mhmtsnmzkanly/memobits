@@ -145,6 +145,9 @@ impl Resolver {
     fn parameters(&mut self, parameters: &mut [Parameter]) {
         for parameter in parameters {
             self.ty(&mut parameter.ty);
+            if let Some(default) = &mut parameter.default {
+                self.expr(default);
+            }
         }
     }
 
@@ -293,6 +296,7 @@ impl Resolver {
                 type_arguments,
                 arguments,
                 interface,
+                ..
             } => {
                 self.expr(callee);
                 arguments

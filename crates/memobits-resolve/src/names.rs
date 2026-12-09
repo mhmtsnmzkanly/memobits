@@ -189,6 +189,9 @@ pub(crate) fn check(
             checker.scopes.push(BTreeSet::new());
             for parameter in parameters {
                 checker.ty(&parameter.ty);
+                if let Some(default) = &parameter.default {
+                    checker.expr(default);
+                }
                 if !checker
                     .scopes
                     .last_mut()
@@ -865,6 +868,7 @@ impl Checker<'_> {
                 type_arguments,
                 arguments,
                 interface,
+                ..
             } => {
                 // An unbound `drop` or `assert` is a built-in only in call position.
                 if !matches!(&callee.kind, ExprKind::Path(path)

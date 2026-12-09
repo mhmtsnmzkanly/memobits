@@ -212,19 +212,40 @@ impl Parser {
         self.expect(">")?;
         Ok(arguments)
     }
-    pub(crate) fn call_arguments(&mut self) -> PResult<Vec<Expr>> {
-        let arguments = self.nested(|p| {
+    pub(crate) fn call_arguments(&mut self) -> PResult<(Vec<Expr>, Vec<Option<String>>)> {
+        let (arguments, names) = self.nested(|p| {
             let mut arguments = Vec::new();
+            let mut names = Vec::new();
+            let mut has_named = false;
             while !p.at(")") && !p.eof() {
+                let named = match &p.current().kind {
+                    TokenKind::Word(name)
+                        if p.is_identifier(name)
+                            && p.tokens.get(p.pos + 1).is_some_and(
+                                |tok| matches!(&tok.kind, TokenKind::Symbol(s) if s == ":"),
+                            ) =>
+                    {
+                        let name = name.clone();
+                        p.bump();
+                        p.bump();
+                        has_named = true;
+                        Some(name)
+                    }
+                    _ => None,
+                };
+                names.push(named);
                 arguments.push(p.expr(0)?);
                 if !p.eat(",") {
                     break;
                 }
             }
-            Ok(arguments)
+            if !has_named {
+                names.clear();
+            }
+            Ok((arguments, names))
         })?;
         self.expect(")")?;
-        Ok(arguments)
+        Ok((arguments, names))
     }
     pub(crate) fn array_literal_rest(&mut self) -> PResult<ExprKind> {
         if self.eat("]") {
@@ -446,13 +467,14 @@ impl Parser {
             if minimum <= 15 && self.generic_call_ahead(&left) {
                 let type_arguments = self.call_type_arguments()?;
                 self.expect("(")?;
-                let arguments = self.call_arguments()?;
+                let (arguments, argument_names) = self.call_arguments()?;
                 left = Node {
                     span: self.span(start),
                     kind: ExprKind::Call {
                         callee: Box::new(left),
                         type_arguments,
                         arguments,
+                        argument_names,
                         interface: None,
                     },
                 };
@@ -489,13 +511,14 @@ impl Parser {
                 continue;
             }
             if minimum <= 15 && self.eat("(") {
-                let arguments = self.call_arguments()?;
+                let (arguments, argument_names) = self.call_arguments()?;
                 left = Node {
                     span: self.span(start),
                     kind: ExprKind::Call {
                         callee: Box::new(left),
                         type_arguments: Vec::new(),
                         arguments,
+                        argument_names,
                         interface: None,
                     },
                 };

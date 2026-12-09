@@ -386,7 +386,14 @@ fn module_names_repeat_count(module: &Module) -> bool {
         }) || b.tail.as_deref().is_some_and(expr)
     }
     module.items.iter().any(|item| match &item.kind {
-        ItemKind::Function { body, .. } => block(body),
+        ItemKind::Function {
+            parameters, body, ..
+        } => {
+            parameters
+                .iter()
+                .any(|p| p.default.as_ref().is_some_and(expr))
+                || block(body)
+        }
         ItemKind::Extension { methods, .. } | ItemKind::InherentExtension { methods, .. } => {
             methods.iter().any(|m| m.body.as_ref().is_some_and(block))
         }
@@ -1470,6 +1477,9 @@ impl Rewriter<'_, '_> {
                     }
                     for parameter in parameters.iter_mut() {
                         self.ty(&mut parameter.ty);
+                        if let Some(default) = &mut parameter.default {
+                            self.expr(default);
+                        }
                     }
                     if let Some(result) = result {
                         self.ty(result);
@@ -2132,6 +2142,7 @@ impl Rewriter<'_, '_> {
                 type_arguments,
                 arguments,
                 interface,
+                ..
             } => {
                 self.expr(callee);
                 self.exprs(arguments);

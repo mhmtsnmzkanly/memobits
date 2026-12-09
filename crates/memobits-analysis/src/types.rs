@@ -7061,6 +7061,7 @@ impl Checker {
                 type_arguments,
                 arguments,
                 interface: None,
+                ..
             } if matches!(&callee.kind, ExprKind::Path(path)
             if (path.len() == 1 && self.generic_functions.contains_key(&path[0]))
                 || (path.len() > 1 && {
@@ -8485,6 +8486,7 @@ impl Checker {
                 type_arguments,
                 arguments,
                 interface,
+                ..
             } => {
                 if let Some(interface) = interface {
                     return self.interface_selected_call(
@@ -9471,6 +9473,15 @@ fn check_standalone_once(
             ..
         } = &item.kind
         {
+            for parameter in parameters {
+                if let Some(default) = &parameter.default {
+                    let param_ty = c.type_path(&parameter.ty);
+                    let saved_facts = c.facts.take();
+                    let actual = c.expr(default, Some(&param_ty));
+                    c.ensure(&actual, &param_ty, default.span);
+                    c.facts = saved_facts;
+                }
+            }
             let Ty::Function(params, result, _, _) = c.functions.get(name).cloned().unwrap() else {
                 unreachable!()
             };
@@ -10096,6 +10107,15 @@ fn check_resolved_mode_once(
             } = &item.kind
             {
                 let key = format!("{module_name}::{name}");
+                for parameter in parameters {
+                    if let Some(default) = &parameter.default {
+                        let param_ty = c.type_path(&parameter.ty);
+                        let saved_facts = c.facts.take();
+                        let actual = c.expr(default, Some(&param_ty));
+                        c.ensure(&actual, &param_ty, default.span);
+                        c.facts = saved_facts;
+                    }
+                }
                 if let (Some(Ty::Function(params, result, _, _)), Some(id)) =
                     (signatures.get(&key), ids.get(&key))
                 {
@@ -10220,6 +10240,7 @@ fn check_resolved_mode_once(
                     name: "self".to_owned(),
                     access: method.receiver,
                     ty: target.clone(),
+                    default: None,
                 }];
                 parameters.extend(method.parameters.iter().cloned());
                 let params = parameters
@@ -10512,6 +10533,7 @@ fn check_resolved_mode_once(
                     path: vec!["Self".into()],
                     arguments: Vec::new(),
                 },
+                default: None,
             }];
             parameters.extend(method.parameters.iter().cloned());
             let mut c = Checker {

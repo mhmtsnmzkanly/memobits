@@ -1,0 +1,475 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
+use memobits_syntax::{
+    Block, Expr, ExprKind, ItemKind, Parameter, Pattern, PatternKind, StatementKind,
+};
+
+use crate::Resolution;
+
+pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
+    let mut signatures: BTreeMap<(String, String), Vec<Parameter>> = BTreeMap::new();
+    let mut module_imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
+
+    for (module_name, source) in &resolution.modules {
+        let mut imports = BTreeMap::new();
+        for item in &source.syntax.items {
+            match &item.kind {
+                ItemKind::Function {
+                    name, parameters, ..
+                } => {
+                    signatures.insert((module_name.clone(), name.clone()), parameters.clone());
+                }
+                ItemKind::Use { path, alias, .. } if path.len() >= 2 => {
+                    let target_module = path[..path.len() - 1].join("::");
+                    let target_name = path.last().unwrap().clone();
+                    let local_name = alias.clone().unwrap_or_else(|| target_name.clone());
+                    let resolved = resolution
+                        .resolve_reexport(&target_module, &target_name)
+                        .unwrap_or((target_module, target_name));
+                    imports.insert(local_name, resolved);
+                }
+                _ => {}
+            }
+        }
+        module_imports.insert(module_name.clone(), imports);
+    }
+
+    let module_names: Vec<String> = resolution.modules.keys().cloned().collect();
+    let mut diagnostics = Vec::new();
+
+    for module_name in module_names {
+        let imports = &module_imports[&module_name];
+        let reexports: BTreeMap<(String, String), (String, String)> = {
+            let mut map = BTreeMap::new();
+            for (mod_name, src) in &resolution.modules {
+                for item in &src.syntax.items {
+                    if let ItemKind::Use {
+                        public: true,
+                        path,
+                        alias,
+                        ..
+                    } = &item.kind
+                    {
+                        if path.len() >= 2 {
+                            let export_name = alias
+                                .clone()
+                                .unwrap_or_else(|| path.last().unwrap().clone());
+                            let target_mod = path[..path.len() - 1].join("::");
+                            let target_name = path.last().unwrap();
+                            if let Some(resolved) =
+                                resolution.resolve_reexport(&target_mod, target_name)
+                            {
+                                map.insert((mod_name.clone(), export_name), resolved);
+                            }
+                        }
+                    }
+                }
+            }
+            map
+        };
+        let source = resolution.modules.get_mut(&module_name).unwrap();
+        let mut desugarer = CallDesugarer {
+            current_module: &module_name,
+            imports,
+            signatures: &signatures,
+            reexports: &reexports,
+            scopes: Vec::new(),
+            diagnostics: &mut diagnostics,
+        };
+        for item in &mut source.syntax.items {
+            match &mut item.kind {
+                ItemKind::Function {
+                    parameters, body, ..
+                } => {
+                    desugarer.scopes.push(
+                        parameters
+                            .iter()
+                            .map(|parameter| parameter.name.clone())
+                            .collect(),
+                    );
+                    desugarer.block(body);
+                    desugarer.scopes.pop();
+                }
+                ItemKind::Extension { methods, .. }
+                | ItemKind::InherentExtension { methods, .. } => {
+                    for method in methods {
+                        if let Some(body) = &mut method.body {
+                            let mut scope: BTreeSet<String> = method
+                                .parameters
+                                .iter()
+                                .map(|parameter| parameter.name.clone())
+                                .collect();
+                            scope.insert("self".to_owned());
+                            desugarer.scopes.push(scope);
+                            desugarer.block(body);
+                            desugarer.scopes.pop();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    resolution.diagnostics.extend(diagnostics);
+}
+
+struct CallDesugarer<'a> {
+    current_module: &'a str,
+    imports: &'a BTreeMap<String, (String, String)>,
+    signatures: &'a BTreeMap<(String, String), Vec<Parameter>>,
+    reexports: &'a BTreeMap<(String, String), (String, String)>,
+    scopes: Vec<BTreeSet<String>>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+}
+
+impl CallDesugarer<'_> {
+    fn error(&mut self, number: u16, span: Span, message: impl Into<String>) {
+        self.diagnostics.push(Diagnostic {
+            code: DiagnosticCode::new(Category::Type, number).expect("valid diagnostic code"),
+            severity: Severity::Error,
+            message: message.into(),
+            span: Some(span),
+            labels: Vec::new(),
+            help: None,
+        });
+    }
+
+    fn is_shadowed(&self, name: &str) -> bool {
+        self.scopes.iter().rev().any(|scope| scope.contains(name))
+    }
+
+    fn lookup_function<'b>(&self, path: &'b [String]) -> Option<(&'b str, &[Parameter])> {
+        if path.len() == 1 {
+            let name = &path[0];
+            if self.is_shadowed(name) {
+                return None;
+            }
+            if let Some(target) = self.imports.get(name) {
+                return self
+                    .signatures
+                    .get(target)
+                    .map(|params| (name.as_str(), params.as_slice()));
+            }
+            return self
+                .signatures
+                .get(&(self.current_module.to_owned(), name.clone()))
+                .map(|params| (name.as_str(), params.as_slice()));
+        }
+        if path.len() >= 2 {
+            let module_part = path[..path.len() - 1].join("::");
+            let fn_name = &path[path.len() - 1];
+            let key = self
+                .reexports
+                .get(&(module_part.clone(), fn_name.clone()))
+                .cloned()
+                .unwrap_or_else(|| (module_part, fn_name.clone()));
+            return self
+                .signatures
+                .get(&key)
+                .map(|params| (fn_name.as_str(), params.as_slice()));
+        }
+        None
+    }
+
+    fn block(&mut self, block: &mut Block) {
+        self.scopes.push(BTreeSet::new());
+        for statement in &mut block.statements {
+            match &mut statement.kind {
+                StatementKind::Binding { name, value, .. } => {
+                    self.expr(value);
+                    self.scopes.last_mut().unwrap().insert(name.clone());
+                }
+                StatementKind::Destructure { fields, value, .. } => {
+                    self.expr(value);
+                    for field in fields {
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(field.binding.clone());
+                    }
+                }
+                StatementKind::TupleDestructure {
+                    elements, value, ..
+                } => {
+                    self.expr(value);
+                    for element in elements {
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(element.binding.clone());
+                    }
+                }
+                StatementKind::Assign { target, value, .. } => {
+                    self.expr(target);
+                    self.expr(value);
+                }
+                StatementKind::Expression(expr) => self.expr(expr),
+                StatementKind::Return(Some(expr)) => self.expr(expr),
+                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Loop(body) => self.block(body),
+                StatementKind::LoopIf { condition, body } => {
+                    self.expr(condition);
+                    self.block(body);
+                }
+                StatementKind::ForEach {
+                    binding,
+                    items,
+                    body,
+                } => {
+                    self.expr(items);
+                    self.scopes.push(BTreeSet::from([binding.clone()]));
+                    self.block(body);
+                    self.scopes.pop();
+                }
+                StatementKind::RangeLoop {
+                    binding,
+                    start,
+                    end,
+                    body,
+                    ..
+                } => {
+                    self.expr(start);
+                    self.expr(end);
+                    self.scopes.push(BTreeSet::from([binding.clone()]));
+                    self.block(body);
+                    self.scopes.pop();
+                }
+            }
+        }
+        if let Some(tail) = &mut block.tail {
+            self.expr(tail);
+        }
+        self.scopes.pop();
+    }
+
+    fn pattern_bindings(pattern: &Pattern, out: &mut BTreeSet<String>) {
+        match &pattern.kind {
+            PatternKind::Wildcard
+            | PatternKind::Literal(_)
+            | PatternKind::Range { .. }
+            | PatternKind::Constant { .. } => {}
+            PatternKind::Binding(name) => {
+                out.insert(name.clone());
+            }
+            PatternKind::At { binding, pattern } => {
+                out.insert(binding.clone());
+                Self::pattern_bindings(pattern, out);
+            }
+            PatternKind::Tuple(items) => {
+                for item in items {
+                    Self::pattern_bindings(item, out);
+                }
+            }
+            PatternKind::Variant { slots, .. } => {
+                for slot in slots {
+                    Self::pattern_bindings(slot, out);
+                }
+            }
+            PatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    Self::pattern_bindings(&field.pattern, out);
+                }
+            }
+            PatternKind::Or(alts) => {
+                for alt in alts {
+                    Self::pattern_bindings(alt, out);
+                }
+            }
+        }
+    }
+
+    fn expr(&mut self, expr: &mut Expr) {
+        let span = expr.span;
+        match &mut expr.kind {
+            ExprKind::Array(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    self.expr(&mut item.value);
+                }
+            }
+            ExprKind::RepeatArray { value, .. }
+            | ExprKind::ConstArray(value)
+            | ExprKind::Unary { operand: value, .. }
+            | ExprKind::Cast { value, .. }
+            | ExprKind::Propagate(value)
+            | ExprKind::Field { base: value, .. }
+            | ExprKind::OptionalField { base: value, .. } => self.expr(value),
+            ExprKind::Index { base, index }
+            | ExprKind::Binary {
+                left: base,
+                right: index,
+                ..
+            } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            ExprKind::Struct { fields, .. } => {
+                for field in fields {
+                    self.expr(&mut field.value);
+                }
+            }
+            ExprKind::Block(body) => self.block(body),
+            ExprKind::Function(function) => {
+                let scope: BTreeSet<String> =
+                    function.parameters.iter().map(|p| p.name.clone()).collect();
+                self.scopes.push(scope);
+                self.block(&mut function.body);
+                self.scopes.pop();
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                self.expr(condition);
+                self.block(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.expr(else_branch);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    let mut scope = BTreeSet::new();
+                    Self::pattern_bindings(&arm.pattern, &mut scope);
+                    self.scopes.push(scope);
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&mut arm.body);
+                    self.scopes.pop();
+                }
+            }
+            ExprKind::Call {
+                callee,
+                arguments,
+                argument_names,
+                ..
+            } => {
+                self.expr(callee);
+                for arg in arguments.iter_mut() {
+                    self.expr(arg);
+                }
+                let resolved = match &callee.kind {
+                    ExprKind::Path(path) => self
+                        .lookup_function(path)
+                        .map(|(name, params)| (name.to_owned(), params.to_vec())),
+                    _ => None,
+                };
+                if let Some((fn_name, params)) = resolved {
+                    let has_defaults = params.iter().any(|p| p.default.is_some());
+                    if !argument_names.is_empty() || has_defaults {
+                        self.desugar_call(span, &fn_name, &params, arguments, argument_names);
+                    }
+                } else if !argument_names.is_empty() {
+                    self.error(
+                        10,
+                        span,
+                        "named arguments are only supported on direct function calls",
+                    );
+                }
+            }
+            ExprKind::Number(_)
+            | ExprKind::TypedNumber { .. }
+            | ExprKind::StringLiteral(_)
+            | ExprKind::CharLiteral(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Interpolation(_)
+            | ExprKind::Path(_) => {}
+        }
+    }
+
+    fn desugar_call(
+        &mut self,
+        span: Span,
+        fn_name: &str,
+        params: &[Parameter],
+        arguments: &mut Vec<Expr>,
+        argument_names: &mut Vec<Option<String>>,
+    ) {
+        let mut slots: Vec<Option<Expr>> = vec![None; params.len()];
+        let mut seen_named = false;
+        let mut had_error = false;
+
+        let provided = std::mem::take(arguments);
+        let names = std::mem::take(argument_names);
+
+        for (index, arg) in provided.into_iter().enumerate() {
+            let opt_name = names.get(index).and_then(|n| n.as_deref());
+            match opt_name {
+                None => {
+                    if seen_named {
+                        self.error(
+                            10,
+                            arg.span,
+                            "positional argument cannot follow a named argument",
+                        );
+                        had_error = true;
+                        continue;
+                    }
+                    if index >= params.len() {
+                        self.error(
+                            10,
+                            arg.span,
+                            format!("too many arguments for function '{fn_name}'"),
+                        );
+                        had_error = true;
+                        continue;
+                    }
+                    slots[index] = Some(arg);
+                }
+                Some(name) => {
+                    seen_named = true;
+                    let Some(param_index) = params.iter().position(|p| p.name == name) else {
+                        self.error(
+                            10,
+                            arg.span,
+                            format!("function '{fn_name}' has no parameter '{name}'"),
+                        );
+                        had_error = true;
+                        continue;
+                    };
+                    if slots[param_index].is_some() {
+                        self.error(
+                            10,
+                            arg.span,
+                            format!("duplicate argument for parameter '{name}'"),
+                        );
+                        had_error = true;
+                        continue;
+                    }
+                    slots[param_index] = Some(arg);
+                }
+            }
+        }
+
+        let mut reordered = Vec::with_capacity(params.len());
+        for (index, slot) in slots.into_iter().enumerate() {
+            if let Some(arg) = slot {
+                reordered.push(arg);
+            } else if let Some(default) = &params[index].default {
+                reordered.push(default.clone());
+            } else {
+                self.error(
+                    10,
+                    span,
+                    format!(
+                        "missing required argument for parameter '{}'",
+                        params[index].name
+                    ),
+                );
+                had_error = true;
+            }
+        }
+
+        if !had_error {
+            *arguments = reordered;
+        }
+    }
+}

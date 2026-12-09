@@ -532,3 +532,14 @@ test fn plain_function_values_follow_the_same_rules() {
     // `running` was copied into the closure: the outer variable is unchanged.
     assert(running == 0);
 }
+
+fn configure_window(width: i32, height: i32 = 480, scale: i32 = 1) -> i32 {
+    (width + height) * scale
+}
+
+test fn named_and_default_parameters() {
+    assert(configure_window(640) == 1120);
+    assert(configure_window(640, 200) == 840);
+    assert(configure_window(scale: 2, width: 100) == 1160);
+    assert(configure_window(100, scale: 3, height: 20) == 360);
+}

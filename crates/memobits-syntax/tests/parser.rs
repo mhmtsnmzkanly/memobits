@@ -1456,3 +1456,38 @@ fn parses_and_formats_optional_chaining() {
     let formatted = memobits_syntax::format::format_source(SourceId(0), src).expect("format ok");
     assert_eq!(formatted, src);
 }
+
+#[test]
+fn parses_and_formats_named_and_default_parameters() {
+    let parsed = parse(
+        SourceId(0),
+        "fn greet(a: i32, b: i32 = 10) -> i32 { a + b }\nfn main() -> i32 { greet(b: 2, a: 40) }\n",
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Function { parameters, .. } = &parsed.module.items[0].kind else {
+        panic!();
+    };
+    assert!(parameters[0].default.is_none());
+    assert!(parameters[1].default.is_some());
+    let ItemKind::Function { body, .. } = &parsed.module.items[1].kind else {
+        panic!();
+    };
+    let ExprKind::Call {
+        arguments,
+        argument_names,
+        ..
+    } = &body.tail.as_ref().unwrap().kind
+    else {
+        panic!();
+    };
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(
+        argument_names.as_slice(),
+        &[Some("b".to_string()), Some("a".to_string())]
+    );
+
+    let src =
+        "fn greet(a: i32, b: i32 = 10) -> i32 {\n    a + b\n}\n\nfn main() -> i32 {\n    greet(b: 2, a: 40)\n}\n";
+    let formatted = memobits_syntax::format::format_source(SourceId(0), src).expect("format ok");
+    assert_eq!(formatted, src);
+}
