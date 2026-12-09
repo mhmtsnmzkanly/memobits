@@ -1,4 +1,5 @@
 use alloc::List;
+pub use text::byte_length as reexported_byte_length;
 
 // Function values. A function type is written `fn(T1, T2) -> R`; the result is
 // omitted for Unit (`fn(i32)`), and a parameter may carry an access mode

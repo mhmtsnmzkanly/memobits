@@ -1011,6 +1011,32 @@ impl TypeTable {
         let mut alias_items = Vec::new();
         for (module, syntax) in modules {
             for item in &syntax.items {
+                if let ItemKind::Use {
+                    public: true,
+                    path,
+                    alias,
+                    ..
+                } = &item.kind
+                {
+                    if path.len() >= 2 {
+                        if let Some(exported) =
+                            alias.as_deref().or_else(|| path.last().map(String::as_str))
+                        {
+                            table
+                                .defs
+                                .entry(key(module, exported))
+                                .or_insert_with(|| Def::Alias {
+                                    module: (*module).to_string(),
+                                    target: Type {
+                                        span: item.span,
+                                        path: path.clone(),
+                                        arguments: Vec::new(),
+                                    },
+                                });
+                        }
+                    }
+                    continue;
+                }
                 let ItemKind::Type {
                     name,
                     definition,

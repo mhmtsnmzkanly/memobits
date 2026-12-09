@@ -845,3 +845,61 @@ fn cross_module_anonymous_enum_alias_qualified_variant_lookup() {
         assert_eq!(codes, expected.into_iter().collect::<Vec<_>>(), "{source}");
     }
 }
+
+#[test]
+fn pub_use_reexports_public_declarations_and_rejects_private_ones() {
+    let f = Fixture::new(
+        "pub fn double(x: i32) -> i32 { x + x }\n\
+         pub type Pair { a: i32, b: i32 }\n\
+         fn hidden() -> i32 { 0 }\n",
+    );
+    fs::write(
+        f.0.join("src/facade.mb"),
+        "pub use math::double;\n\
+         pub use math::double as twice;\n\
+         pub use math::Pair;\n\
+         use math::double as private_alias;\n",
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("src/main.mb"),
+        "use facade::twice;\n\
+         use facade::Pair;\n\
+         fn main() -> i32 { let p := Pair { a: 1, b: 2 }; facade::double(p.a) + twice(p.b) }\n",
+    )
+    .unwrap();
+    let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(
+        result.resolve_reexport("facade", "twice"),
+        Some(("math".into(), "double".into()))
+    );
+    assert_eq!(result.resolve_reexport("facade", "private_alias"), None);
+
+    fs::write(
+        f.0.join("src/main.mb"),
+        "use facade::private_alias;\nfn main() -> i32 { private_alias(1) }\n",
+    )
+    .unwrap();
+    let private_use = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+    assert_eq!(
+        private_use
+            .diagnostics
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect::<Vec<_>>(),
+        vec!["ME006"]
+    );
+
+    fs::write(f.0.join("src/facade.mb"), "pub use math::hidden;\n").unwrap();
+    fs::write(
+        f.0.join("src/main.mb"),
+        "use facade::hidden;\nfn main() -> i32 { hidden() }\n",
+    )
+    .unwrap();
+    let reexport_private = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+    assert!(reexport_private
+        .diagnostics
+        .iter()
+        .any(|d| d.code.to_string() == "ME007"));
+}

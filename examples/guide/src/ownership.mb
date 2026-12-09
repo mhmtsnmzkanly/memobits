@@ -712,3 +712,9 @@ test fn share_parameter_reshared_after_loops_and_branches() {
     assert(fill_in_branches(bytes.share(), true) == 5u32);
     assert(fill_in_branches(bytes.share(), false) == 6u32);
 }
+
+// `pub use` re-exports a public symbol from another module under its original
+// or aliased name.
+test fn pub_use_reexports_symbol() {
+    assert(functions::reexported_byte_length("abc") == 3u32);
+}

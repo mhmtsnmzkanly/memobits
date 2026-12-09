@@ -8978,7 +8978,7 @@ fn extension_candidates_for(
                     continue;
                 }
                 if let Some(local) = alias.as_ref().or(path.last()) {
-                    imports.insert(local.clone(), path.join("::"));
+                    imports.insert(local.clone(), resolved_use_target(resolution, path));
                 }
             }
         }
@@ -9510,7 +9510,9 @@ fn install_function_environment(
                         .any(|candidate| candidate.name == path[0]);
                 if !module_only {
                     if let Some(local) = alias.as_ref().or(path.last()) {
-                        checker.imports.insert(local.clone(), path.join("::"));
+                        checker
+                            .imports
+                            .insert(local.clone(), resolved_use_target(resolution, path));
                     }
                 }
             }
@@ -9547,6 +9549,17 @@ fn install_function_environment(
     }
 }
 
+fn resolved_use_target(resolution: &Resolution, path: &[String]) -> String {
+    if path.len() >= 2 {
+        let module = path[..path.len() - 1].join("::");
+        let name = path.last().unwrap();
+        if let Some((target_module, target_name)) = resolution.resolve_reexport(&module, name) {
+            return format!("{target_module}::{target_name}");
+        }
+    }
+    path.join("::")
+}
+
 pub(crate) fn check_resolved_mode(
     project: &Project,
     resolution: &Resolution,
@@ -9579,7 +9592,7 @@ fn check_resolved_mode_once(
                     continue;
                 }
                 if let Some(local) = alias.as_ref().or(path.last()) {
-                    imports.insert(local.clone(), path.join("::"));
+                    imports.insert(local.clone(), resolved_use_target(resolution, path));
                 }
             }
         }
@@ -9830,6 +9843,39 @@ fn check_resolved_mode_once(
         }
         diagnostics.extend(c.diagnostics);
         diagnostics.extend(crate::check_control_flow(&source.syntax));
+    }
+    for (module_name, source) in &resolution.modules {
+        for item in &source.syntax.items {
+            if let ItemKind::Use {
+                public: true,
+                path,
+                alias,
+                ..
+            } = &item.kind
+            {
+                if path.len() >= 2 {
+                    if let Some(exported) =
+                        alias.as_deref().or_else(|| path.last().map(String::as_str))
+                    {
+                        if let Some((target_module, target_name)) =
+                            resolution.resolve_reexport(module_name, exported)
+                        {
+                            let reexport_key = format!("{module_name}::{exported}");
+                            let target_key = format!("{target_module}::{target_name}");
+                            if let Some(sig) = signatures.get(&target_key).cloned() {
+                                signatures.entry(reexport_key.clone()).or_insert(sig);
+                            }
+                            if let Some(id) = ids.get(&target_key).copied() {
+                                ids.entry(reexport_key.clone()).or_insert(id);
+                            }
+                            if let Some(template) = generic_templates.get(&target_key).cloned() {
+                                generic_templates.entry(reexport_key).or_insert(template);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     let mut all_facts = Vec::with_capacity(next_id as usize);
     for (module_name, source) in &resolution.modules {

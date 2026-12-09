@@ -83,6 +83,11 @@ pub struct InherentExtensionCandidate {
     pub methods: Vec<InterfaceMethod>,
 }
 impl Resolution {
+    /// Follow `pub use` re-exports from `module::name` to the defining `(module, name)`.
+    pub fn resolve_reexport(&self, module: &str, name: &str) -> Option<(String, String)> {
+        resolve_reexport_in(&self.modules, module, name)
+    }
+
     pub fn package_for_module(&self, module: &str) -> &str {
         self.module_packages
             .get(module)
@@ -861,40 +866,30 @@ fn resolve_with_packages(
             name.split_once("::")
                 .map_or((name.as_str(), None), |(n, v)| (n, Some(v)))
         };
-        let declaration = source
-            .syntax
-            .items
-            .iter()
-            .find_map(|item| match &item.kind {
-                // Test functions cannot be named from any source.
-                ItemKind::Function { test: true, .. } => None,
-                ItemKind::Const {
-                    public, name: n, ..
-                } if n == definition_name => Some((*public, false, true)),
-                ItemKind::Function {
-                    public, name: n, ..
-                }
-                | ItemKind::Type {
-                    public, name: n, ..
-                }
-                | ItemKind::Interface {
-                    public, name: n, ..
-                } if n == definition_name => {
-                    let is_type = matches!(
-                        item.kind,
-                        ItemKind::Type { .. } | ItemKind::Interface { .. }
-                    );
-                    Some((*public, is_type, false))
-                }
-                _ => None,
-            });
+        let (resolved_module, resolved_def_name, declaration) = if let Some(decl) =
+            find_declaration(&source.syntax, definition_name)
+        {
+            (module.clone(), definition_name.to_owned(), Some(decl))
+        } else if let Some((target_module, target_name)) =
+            resolve_reexport_in(&result.modules, &module, definition_name)
+        {
+            let decl = result
+                .modules
+                .get(&target_module)
+                .and_then(|target_source| find_declaration(&target_source.syntax, &target_name));
+            (target_module, target_name, decl)
+        } else {
+            (module.clone(), definition_name.to_owned(), None)
+        };
         match declaration {
             None => result.diagnostics.push(error(
                 6,
                 format!("definition '{}::{name}' does not exist", module),
                 reference.span,
             )),
-            Some((false, ..)) if reference.public && reference.from.as_deref() != Some(&module) => {
+            Some((false, ..))
+                if reference.public && reference.from.as_deref() != Some(&resolved_module) =>
+            {
                 result.diagnostics.push(error(
                     7,
                     format!("definition '{}::{name}' is private", module),
@@ -905,8 +900,8 @@ fn resolve_with_packages(
                 if variant.is_some_and(|variant| {
                     !is_type
                         || !variant_exists(
-                            module.clone(),
-                            definition_name.to_owned(),
+                            resolved_module.clone(),
+                            resolved_def_name.clone(),
                             variant,
                             project,
                             &result.modules,
@@ -973,4 +968,78 @@ fn resolve_with_packages(
     extensions::check_extension_conformance(project, &mut result, packages);
     result.symbols = SymbolTable::from_resolution(&result);
     result
+}
+
+fn find_declaration(syntax: &Module, definition_name: &str) -> Option<(bool, bool, bool)> {
+    syntax.items.iter().find_map(|item| match &item.kind {
+        // Test functions cannot be named from any source.
+        ItemKind::Function { test: true, .. } => None,
+        ItemKind::Const {
+            public, name: n, ..
+        } if n == definition_name => Some((*public, false, true)),
+        ItemKind::Function {
+            public, name: n, ..
+        }
+        | ItemKind::Type {
+            public, name: n, ..
+        }
+        | ItemKind::Interface {
+            public, name: n, ..
+        } if n == definition_name => {
+            let is_type = matches!(
+                item.kind,
+                ItemKind::Type { .. } | ItemKind::Interface { .. }
+            );
+            Some((*public, is_type, false))
+        }
+        _ => None,
+    })
+}
+
+fn resolve_reexport_in(
+    modules: &BTreeMap<String, SourceModule>,
+    module: &str,
+    name: &str,
+) -> Option<(String, String)> {
+    let mut current_module = module.to_string();
+    let mut current_name = name.to_string();
+    let mut seen = HashSet::new();
+    for depth in 0.. {
+        if !seen.insert((current_module.clone(), current_name.clone())) {
+            return None;
+        }
+        let source = modules.get(&current_module)?;
+        if depth > 0 && find_declaration(&source.syntax, &current_name).is_some() {
+            return Some((current_module, current_name));
+        }
+        let next = source
+            .syntax
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::Use {
+                    public: true,
+                    path,
+                    alias,
+                    ..
+                } if path.len() >= 2 => {
+                    let exported = alias
+                        .as_deref()
+                        .or_else(|| path.last().map(String::as_str))?;
+                    if exported == current_name {
+                        Some((
+                            path[..path.len() - 1].join("::"),
+                            path.last().unwrap().clone(),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            });
+        let (next_module, next_name) = next?;
+        current_module = next_module;
+        current_name = next_name;
+    }
+    None
 }

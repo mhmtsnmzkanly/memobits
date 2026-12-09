@@ -55,7 +55,7 @@ merge and main status. Each parent may have numbered child WPs.
 | DG-2 | Deferred — Phase 5 & 6 stay deferred pending measured perf/stdlib need | 01c, 01d |
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
-| 07a | Planned / decision gated | DG-1 |
+| 07a | In progress — WP-07a-1 (`pub use` re-exports) verified locally | DG-1 |
 | 07b | Planned / decision gated | FW-03, FW-04b |
 | 07c | Planned / decision gated | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
@@ -1119,3 +1119,10 @@ Open (not fixed):
 - `DG-2`: Phase 5 (`WP-05a`–`05e`) and Phase 6 (`WP-06a`–`06d`) remain explicitly deferred until an owner decision backed by measured guest perf/size or stdlib duplication evidence; Phase 7 and Phase 8 remain decision/consumer-gated.
 - `WP-09`: Recorded final comparison and verification ledger in `docs/compiler/architecture-modernization/audit/final-review.md` (142 `src/**/*.rs` files, 98,979 LOC).
 - Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`264 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-07a-1 — Module re-exports (`pub use`) (2026-12-09)
+
+- Status: Verified locally.
+- Added `Resolution::resolve_reexport` and cycle-safe `pub use` re-export resolution in `crates/memobits-resolve/src/lib.rs`, `crates/memobits-analysis/src/types.rs`, and `crates/memobits-analysis/src/types/typetable.rs` (functions, types, and aliased re-exports; private declarations remain rejected with `ME007` and private `use` bindings remain non-exported `ME006`).
+- Added guide test `ownership::pub_use_reexports_symbol` (`examples/guide/src/functions.mb`, `examples/guide/src/ownership.mb`, `examples/guide/README.md` updated to `265`).
+- Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`265 passed; 0 failed`), `cargo test -p memobits-resolve`, `cargo test -p memobits-analysis --lib`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
