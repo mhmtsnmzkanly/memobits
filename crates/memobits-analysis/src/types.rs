@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
-    Access as IrAccess, ErrorAncestry, FunctionId, LocalId, ParameterType, Primitive, Signature,
-    Type as IrType, TypeId,
+    Access as IrAccess, ErrorAncestry, FunctionId, LocalId, Primitive, Signature, Type as IrType,
+    TypeId,
 };
 use memobits_project::Project;
 use memobits_resolve::Resolution;
@@ -24,6 +24,7 @@ mod arrays;
 mod generics;
 mod interfaces;
 mod lists;
+mod model;
 mod operations;
 mod owned_fn;
 mod patterns;
@@ -32,6 +33,10 @@ mod typetable;
 use generics::validate_template;
 use interfaces::qualified_interface;
 use memobits_syntax::templates::{self as registry, Template};
+use model::{
+    ir_access, ir_parameter_access, ir_scalar_function, ir_type, FunctionParameter,
+    ReferenceOrigin, TupleAliases, Ty,
+};
 use operations::{floating, int_limit, integer, numeric};
 use patterns::ConstructorNames;
 use templates::ResolvedArgument;
@@ -43,51 +48,6 @@ pub(crate) enum CheckMode {
     Execution,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Ty {
-    Primitive(&'static str),
-    String,
-    List(Box<Ty>),
-    /// `Box<T>` of the alloc layer: a single-owner heap box. The IR stores it
-    /// as a one-element list, so every list owner rule applies to it.
-    Box(Box<Ty>),
-    Array(Box<Ty>, u32),
-    /// A struct, by index in the type table, with its name for messages.
-    Struct(u32, Rc<str>),
-    /// A tuple occurrence with recursively scoped aliases. The id remains the
-    /// canonical identity of its ordered element types.
-    Tuple(u32, Rc<str>, TupleAliases),
-    /// An enum, by index in the same table as structs, with its name.
-    Enum(u32, Rc<str>),
-    Reference {
-        access: IrAccess,
-        inner: Box<Ty>,
-        origin: ReferenceOrigin,
-    },
-    /// `fn(..) -> R`, or `var fn(..) -> R` when the flag is set: a value whose
-    /// environment may change when it is called.
-    Function(Vec<FunctionParameter>, Box<Ty>, bool, Option<usize>),
-    Never,
-    Error,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct TupleAliases {
-    pub(super) labels: Vec<Option<String>>,
-    pub(super) nested: Vec<Option<Box<TupleAliases>>>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ReferenceOrigin {
-    Binding(usize),
-    Temporary,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FunctionParameter {
-    access: IrAccess,
-    ty: Ty,
-    /// A `share fn` parameter reassigned by its body borrows a writable
-    /// caller-owned function cell instead of only sharing its captures.
-    reassignable: bool,
-}
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ExtensionIdentity {
     package: String,
@@ -228,14 +188,6 @@ fn target_name(ty: &Ty) -> Option<&'static str> {
         _ => None,
     }
 }
-fn ir_access(access: Access) -> IrAccess {
-    match access {
-        Access::Owned => IrAccess::Owned,
-        Access::Borrow => IrAccess::Borrow,
-        Access::Share => IrAccess::Share,
-    }
-}
-
 fn access_name(access: IrAccess) -> &'static str {
     match access {
         IrAccess::Owned => "owned",
@@ -1181,67 +1133,6 @@ fn type_facts_once(table: &TypeTable) -> Vec<TypeFact> {
         .collect()
 }
 
-/// The scalar IR type of a function value: a table slot plus an environment
-/// word. Owned function types wrap it in a struct (see `owned_fn`).
-fn ir_scalar_function(ty: &Ty) -> Option<IrType> {
-    let Ty::Function(parameters, result, _, source) = ty else {
-        return None;
-    };
-    Some(IrType::Function(Signature {
-        parameters: parameters
-            .iter()
-            .map(|p| {
-                let ty = ir_type(&p.ty)?;
-                Some(ParameterType {
-                    access: ir_parameter_access(p.access, &ty, p.reassignable),
-                    ty,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?,
-        result: Box::new(ir_type(result)?),
-        borrowed_result_source: *source,
-    }))
-}
-
-fn ir_type(ty: &Ty) -> Option<IrType> {
-    Some(match ty {
-        Ty::Primitive(name) => IrType::Primitive(match *name {
-            "Unit" => Primitive::Unit,
-            "bool" => Primitive::Bool,
-            "char" => Primitive::Char,
-            "i8" => Primitive::I8,
-            "i16" => Primitive::I16,
-            "i32" => Primitive::I32,
-            "i64" => Primitive::I64,
-            "u8" => Primitive::U8,
-            "u16" => Primitive::U16,
-            "u32" => Primitive::U32,
-            "u64" => Primitive::U64,
-            "f32" => Primitive::F32,
-            "f64" => Primitive::F64,
-            _ => return None,
-        }),
-        Ty::Function(..) => IrType::Struct(TypeId(owned_fn::wrapper_id(ty)?)),
-        Ty::Reference { access, inner, .. } => {
-            let inner = ir_type(inner)?;
-            IrType::Reference {
-                access: ir_parameter_access(*access, &inner, false),
-                inner: Box::new(inner),
-            }
-        }
-        Ty::List(element) => IrType::List(Box::new(ir_type(element)?)),
-        Ty::Box(element) => IrType::Box(Box::new(ir_type(element)?)),
-        Ty::Array(element, len) => IrType::Array {
-            element: Box::new(ir_type(element)?),
-            len: *len,
-        },
-        Ty::Struct(id, _) | Ty::Tuple(id, _, _) => IrType::Struct(TypeId(*id)),
-        Ty::Enum(id, _) => IrType::Enum(TypeId(*id)),
-        Ty::String => IrType::String,
-        Ty::Never | Ty::Error => return None,
-    })
-}
-
 /// One captured variable of the closure being checked.
 struct CapturePlan {
     name: String,
@@ -1332,21 +1223,6 @@ fn infer_view(binding: &Binding, origin: usize) -> Binding {
         access,
         id: None,
         origin,
-    }
-}
-
-/// The access recorded in IR for a parameter of this type: a `share fn`
-/// parameter is a borrow in IR (the function value itself is never written;
-/// the share effect lives in the closure's loans on its captures).
-fn ir_parameter_access(access: IrAccess, ty: &IrType, reassignable: bool) -> IrAccess {
-    if access == IrAccess::Share
-        && !reassignable
-        && (matches!(ty, IrType::Function(_))
-            || matches!(ty, IrType::Struct(id) if owned_fn::is_wrapper(id.0)))
-    {
-        IrAccess::Borrow
-    } else {
-        access
     }
 }
 

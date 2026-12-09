@@ -40,7 +40,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 01c | Verified locally — `audit/baseline.md` | 01a, 00 |
 | 01d | Verified locally — `audit/target-architecture.md` | 01a–01c |
 | 02a | Verified locally — canonical `SymbolId`/`SymbolTable` in `memobits-resolve` | 01d |
-| 02b | Planned, only if 01d justifies | 02a |
+| 02b | Verified locally — canonical semantic type model and IR boundary in `types/model.rs` | 02a |
 | 02c | Planned, only if 01d justifies | 02a–02b |
 | 02d | Planned, only if 01d justifies | 02b–02c |
 | 03a | Planned | 02a, 01d |
@@ -1046,3 +1046,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Added `crates/memobits-resolve/src/symbols.rs` defining `SymbolId`, `SymbolKind`, `Symbol`, and `SymbolTable`, re-exported from `memobits-resolve` and populated on `Resolution::symbols` in deterministic `BTreeMap` module order.
 - Verified locally: `cargo test -p memobits-resolve` (13 unit + 31 integration tests passed, including `symbols::tests::collects_deterministic_package_aware_symbols`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-02b — Canonical semantic types (2026-12-09)
+
+- Status: Verified locally.
+- Extracted `Ty`, `TupleAliases`, `ReferenceOrigin`, `FunctionParameter`, `Ty::canonical_eq`, `ir_access`, `ir_parameter_access`, `ir_scalar_function`, and `ir_type` into `crates/memobits-analysis/src/types/model.rs`.
+- Verified locally: `cargo test -p memobits-analysis --lib` (22/22 passed, including `types::model::tests::*`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
