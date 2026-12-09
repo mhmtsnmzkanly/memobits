@@ -46,7 +46,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 03a | Verified locally — `SourceLoader` separated in `memobits-resolve/src/loader.rs` | 02a, 01d |
 | 03b | Verified locally — extension conformance pass separated into `memobits-resolve/src/extensions.rs` | 03a, 02a–02c |
 | 03c | Verified locally — typed facts contract extracted into `types/facts.rs` and tests into `types/access_tests.rs` | 02b–02d, 03b |
-| 03d | Planned | 03c |
+| 03d | Verified locally — pattern/match decision-tree lowering extracted into `lower/patterns.rs` | 03c |
 | 04a | Planned | 03d |
 | 04b | Planned | 04a |
 | 04c | Planned | 04a–04b |
@@ -1082,3 +1082,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted the typed-facts contract (`ExprId`, `ExpressionFact`, `LocalFact`, `PathTarget`, `PathUse`, `SelectedCall`, `VariantUse`, `MatchFact`, `MatchArmFact`, `MatchPattern`, `PatternLiteral`, `TupleProjectionFact`, `TupleInitializerFact`, `FunctionFacts`, `AnonymousInfo`, `OwnedClosure`, `CaptureFact`, `FieldFact`, `VariantFact`, `TypeFact`, `TypedModule`) into `crates/memobits-analysis/src/types/facts.rs` with full `pub use` re-exports in `types.rs`, and moved `access_tests` into `crates/memobits-analysis/src/types/access_tests.rs`.
 - Verified locally: `cargo test -p memobits-analysis --lib` (24/24 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-03d — Lowering and semantic service boundary (2026-12-09)
+
+- Status: Verified locally.
+- Extracted the pattern/match decision-tree lowering helpers, plan structs (`MatchRow`, `MatchPlan`, `MatchOccurrence`), and `Builder` methods (`lower_match`, `decide_match`, `literal_test`, `bind_arm`, `variant_reference_operand`, `variant_reference`, `bind_in_place`, `move_out_of`, `bind_local`, `bind_extracted`) from `crates/memobits-analysis/src/lower.rs` into `crates/memobits-analysis/src/lower/patterns.rs`.
+- Verified locally: `cargo test -p memobits-analysis --lib` (24/24 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`. Phase 3 (`WP-03a`–`03d`) complete.
