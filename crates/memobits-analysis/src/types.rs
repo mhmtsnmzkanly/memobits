@@ -23,6 +23,7 @@ use memobits_syntax::{
 mod arrays;
 mod generics;
 mod interfaces;
+mod intrinsics;
 mod lists;
 mod model;
 mod operations;
@@ -32,6 +33,7 @@ mod templates;
 mod typetable;
 use generics::validate_template;
 use interfaces::qualified_interface;
+use intrinsics::IntrinsicId;
 use memobits_syntax::templates::{self as registry, Template};
 use model::{
     ir_access, ir_parameter_access, ir_scalar_function, ir_type, FunctionParameter,
@@ -8715,31 +8717,37 @@ impl Checker {
                     );
                 }
                 if let ExprKind::Path(path) = &callee.kind {
-                    if path.as_slice() == ["drop"]
-                        && self.lookup("drop").is_none()
-                        && !self.functions.contains_key("drop")
-                        && !self.imports.contains_key("drop")
-                    {
-                        return self.explicit_drop(expr.span, arguments, id);
-                    }
-                    if path.as_slice() == ["replace"]
-                        && self.lookup("replace").is_none()
-                        && !self.functions.contains_key("replace")
-                        && !self.imports.contains_key("replace")
-                    {
-                        return self.explicit_replace(expr.span, arguments, id);
-                    }
-                    if path.as_slice() == ["swap"]
-                        && self.lookup("swap").is_none()
-                        && !self.functions.contains_key("swap")
-                        && !self.imports.contains_key("swap")
-                    {
-                        return self.explicit_swap(expr.span, arguments, id);
+                    if let [name] = path.as_slice() {
+                        if let Some(intrinsic) = intrinsics::lookup_unqualified(name) {
+                            if self.lookup(name).is_none()
+                                && !self.functions.contains_key(name)
+                                && !self.imports.contains_key(name)
+                            {
+                                return match intrinsic {
+                                    IntrinsicId::Drop => {
+                                        self.explicit_drop(expr.span, arguments, id)
+                                    }
+                                    IntrinsicId::Replace => {
+                                        self.explicit_replace(expr.span, arguments, id)
+                                    }
+                                    IntrinsicId::Swap => {
+                                        self.explicit_swap(expr.span, arguments, id)
+                                    }
+                                    IntrinsicId::Unbox => {
+                                        self.explicit_unbox(expr.span, arguments, id)
+                                    }
+                                    IntrinsicId::Assert => {
+                                        self.explicit_assert(expr.span, arguments, id)
+                                    }
+                                    IntrinsicId::BoxNew | IntrinsicId::CharFromU32 => {
+                                        unreachable!("non-unqualified intrinsic")
+                                    }
+                                };
+                            }
+                        }
                     }
                     if path.len() == 2
-                        && memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
-                            .iter()
-                            .any(|(ty, name)| *ty == path[0] && *name == path[1])
+                        && intrinsics::lookup_associated(&path[0], &path[1]).is_some()
                         && self.lookup(&path[0]).is_none()
                         && !self.imports.contains_key(&path[0])
                     {
@@ -8751,20 +8759,6 @@ impl Checker {
                         && self.imports.get("Box").map(String::as_str) == Some("alloc::Box")
                     {
                         return self.box_constructor(expr, arguments, id, expected);
-                    }
-                    if path.as_slice() == ["unbox"]
-                        && self.lookup("unbox").is_none()
-                        && !self.functions.contains_key("unbox")
-                        && !self.imports.contains_key("unbox")
-                    {
-                        return self.explicit_unbox(expr.span, arguments, id);
-                    }
-                    if path.as_slice() == ["assert"]
-                        && self.lookup("assert").is_none()
-                        && !self.functions.contains_key("assert")
-                        && !self.imports.contains_key("assert")
-                    {
-                        return self.explicit_assert(expr.span, arguments, id);
                     }
                     if let Some((template, variant)) = self.prelude_variant(path) {
                         return self.infer_variant(

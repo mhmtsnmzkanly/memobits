@@ -41,7 +41,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 01d | Verified locally — `audit/target-architecture.md` | 01a–01c |
 | 02a | Verified locally — canonical `SymbolId`/`SymbolTable` in `memobits-resolve` | 01d |
 | 02b | Verified locally — canonical semantic type model and IR boundary in `types/model.rs` | 02a |
-| 02c | Planned, only if 01d justifies | 02a–02b |
+| 02c | Verified locally — canonical `IntrinsicId` registry and unified dispatch in `types/intrinsics.rs` | 02a–02b |
 | 02d | Planned, only if 01d justifies | 02b–02c |
 | 03a | Planned | 02a, 01d |
 | 03b | Planned | 03a, 02a–02c |
@@ -1052,3 +1052,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted `Ty`, `TupleAliases`, `ReferenceOrigin`, `FunctionParameter`, `Ty::canonical_eq`, `ir_access`, `ir_parameter_access`, `ir_scalar_function`, and `ir_type` into `crates/memobits-analysis/src/types/model.rs`.
 - Verified locally: `cargo test -p memobits-analysis --lib` (22/22 passed, including `types::model::tests::*`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-02c — Intrinsic registry and typed selection (2026-12-09)
+
+- Status: Verified locally.
+- Added `crates/memobits-analysis/src/types/intrinsics.rs` defining `IntrinsicId`, `IntrinsicSpec`, `INTRINSICS`, `spec`, `lookup_unqualified`, and `lookup_associated`, and unified the 5 duplicated unqualified shadowability/dispatch branches in `crates/memobits-analysis/src/types.rs`.
+- Verified locally: `cargo test -p memobits-analysis --lib` (23/23 passed, including `types::intrinsics::tests::intrinsic_registry_is_consistent_and_complete`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
