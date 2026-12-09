@@ -16,7 +16,9 @@ pub use ids::{
     BlockId, CanonicalFunction, CanonicalType, FunctionId, LoanId, LocalId, TypeId, ValueId,
     HOST_IMPORT_MODULE,
 };
-pub use inst::{Edge, Instruction, InstructionKind, Terminator, TerminatorKind};
+pub use inst::{
+    Edge, Instruction, InstructionEffects, InstructionKind, Terminator, TerminatorKind,
+};
 pub use ops::{
     ArrayInit, BinaryOp, Constant, InterpolationAlignment, InterpolationFormat, InterpolationPart,
     InterpolationRadix, Operand, Source, StringSearchMode, UnaryOp, UseMode,

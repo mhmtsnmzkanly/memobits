@@ -47,7 +47,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 03b | Verified locally — extension conformance pass separated into `memobits-resolve/src/extensions.rs` | 03a, 02a–02c |
 | 03c | Verified locally — typed facts contract extracted into `types/facts.rs` and tests into `types/access_tests.rs` | 02b–02d, 03b |
 | 03d | Verified locally — pattern/match decision-tree lowering extracted into `lower/patterns.rs` | 03c |
-| 04a | Planned | 03d |
+| 04a | Verified locally — `TerminatorKind`/`borrowed_string_option` centralization + canonical `InstructionEffects` in `memobits-ir` | 03d |
 | 04b | Planned | 04a |
 | 04c | Planned | 04a–04b |
 | 04d | Planned | 04c |
@@ -1088,3 +1088,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted the pattern/match decision-tree lowering helpers, plan structs (`MatchRow`, `MatchPlan`, `MatchOccurrence`), and `Builder` methods (`lower_match`, `decide_match`, `literal_test`, `bind_arm`, `variant_reference_operand`, `variant_reference`, `bind_in_place`, `move_out_of`, `bind_local`, `bind_extracted`) from `crates/memobits-analysis/src/lower.rs` into `crates/memobits-analysis/src/lower/patterns.rs`.
 - Verified locally: `cargo test -p memobits-analysis --lib` (24/24 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`. Phase 3 (`WP-03a`–`03d`) complete.
+
+## WP-04a — IR and ownership contracts (2026-12-09)
+
+- Status: Verified locally.
+- Added `InstructionEffects` (`PURE`, `CONSERVATIVE`, `is_pure`) and exhaustive `InstructionKind::effects(&self)` in `crates/memobits-ir/src/inst.rs`, re-exported from `crates/memobits-ir/src/lib.rs`, complementing the earlier `TerminatorKind::edges`/`for_each_operand` and `borrowed_string_option_*` centralizations (`4c39903`, `65e34f8`).
+- Verified locally: `cargo test -p memobits-ir -p memobits-ownership` (8 unit + 58 integration in `ir`; 2 unit + 63 integration in `ownership`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.

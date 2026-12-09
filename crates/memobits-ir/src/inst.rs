@@ -5,6 +5,42 @@ use crate::ops::{
 use crate::types::{Access, Primitive};
 use memobits_diagnostics::Span;
 
+/// Conservative effect summary for one IR instruction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InstructionEffects {
+    pub may_trap: bool,
+    pub allocates: bool,
+    pub reads_memory: bool,
+    pub writes_memory: bool,
+    pub has_host_effect: bool,
+}
+
+impl InstructionEffects {
+    pub const PURE: Self = Self {
+        may_trap: false,
+        allocates: false,
+        reads_memory: false,
+        writes_memory: false,
+        has_host_effect: false,
+    };
+
+    pub const CONSERVATIVE: Self = Self {
+        may_trap: true,
+        allocates: true,
+        reads_memory: true,
+        writes_memory: true,
+        has_host_effect: true,
+    };
+
+    pub const fn is_pure(&self) -> bool {
+        !self.may_trap
+            && !self.allocates
+            && !self.reads_memory
+            && !self.writes_memory
+            && !self.has_host_effect
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstructionKind {
     Constant(Constant),
@@ -428,6 +464,104 @@ impl TerminatorKind {
 }
 
 impl InstructionKind {
+    /// Conservative effect summary used by analysis and future optimization passes.
+    pub fn effects(&self) -> InstructionEffects {
+        match self {
+            Self::Constant(_)
+            | Self::EmptyList
+            | Self::Capture(_)
+            | Self::Borrow { .. }
+            | Self::ArrayNew { .. }
+            | Self::StructNew { .. }
+            | Self::EnumNew { .. }
+            | Self::FieldAddr { .. }
+            | Self::VariantAddr { .. }
+            | Self::StringView { .. }
+            | Self::Extract { .. }
+            | Self::EnumTag { .. }
+            | Self::VariantExtract { .. }
+            | Self::Copy { .. }
+            | Self::ClosureNew { .. }
+            | Self::ClosureOwned { .. } => InstructionEffects::PURE,
+
+            Self::Assign { .. } => InstructionEffects::PURE,
+
+            Self::CharFromU32 { .. }
+            | Self::Assert { .. }
+            | Self::ElementAddr { .. }
+            | Self::Unary { .. }
+            | Self::Cast { .. }
+            | Self::Binary { .. } => InstructionEffects {
+                may_trap: true,
+                ..InstructionEffects::PURE
+            },
+
+            Self::Load { .. }
+            | Self::ListLen { .. }
+            | Self::ListGet { .. }
+            | Self::ListRead { .. }
+            | Self::CollectionSearch { .. }
+            | Self::StringLen { .. }
+            | Self::StringSearch { .. }
+            | Self::StringIsCharBoundary { .. }
+            | Self::StringByteAt { .. }
+            | Self::StringScalarAt { .. }
+            | Self::StringNextScalar { .. }
+            | Self::StringScalarRead { .. }
+            | Self::StringEquals { .. } => InstructionEffects {
+                reads_memory: true,
+                may_trap: matches!(
+                    self,
+                    Self::ListGet { .. }
+                        | Self::ListRead { .. }
+                        | Self::StringByteAt { .. }
+                        | Self::StringScalarAt { .. }
+                        | Self::StringScalarRead { .. }
+                ),
+                ..InstructionEffects::PURE
+            },
+
+            Self::AppendString { .. } | Self::StringSlice { .. } | Self::ValidateUtf8 { .. } => {
+                InstructionEffects {
+                    may_trap: true,
+                    allocates: true,
+                    reads_memory: true,
+                    ..InstructionEffects::PURE
+                }
+            }
+
+            Self::ListPush { .. }
+            | Self::ListInsert { .. }
+            | Self::InitConcatString { .. }
+            | Self::InitInterpolatedString { .. } => InstructionEffects {
+                may_trap: true,
+                allocates: true,
+                reads_memory: true,
+                writes_memory: true,
+                ..InstructionEffects::PURE
+            },
+
+            Self::Store { .. }
+            | Self::SwapPlaces { .. }
+            | Self::ReplaceStringField { .. }
+            | Self::ListClear { .. }
+            | Self::ListPop { .. }
+            | Self::ListRemove { .. }
+            | Self::EndStructLocal { .. }
+            | Self::EndStringLocal { .. }
+            | Self::EndListLocal { .. }
+            | Self::DropLocal { .. } => InstructionEffects {
+                writes_memory: true,
+                may_trap: matches!(self, Self::ListRemove { .. }),
+                ..InstructionEffects::PURE
+            },
+
+            Self::Call { .. } => InstructionEffects::CONSERVATIVE,
+        }
+    }
+}
+
+impl InstructionKind {
     /// Loan ID introduced by this instruction, if any.
     pub fn loan(&self) -> Option<LoanId> {
         match self {
@@ -701,5 +835,34 @@ mod tests {
                 Source::Local(LocalId(2)),
             ]
         );
+    }
+
+    #[test]
+    fn instruction_effects_classify_pure_alloc_and_conservative_calls() {
+        assert!(InstructionKind::Constant(Constant::Bool(true))
+            .effects()
+            .is_pure());
+        assert_eq!(
+            InstructionKind::Call {
+                callee: Operand {
+                    source: Source::Function(crate::FunctionId(0)),
+                    mode: UseMode::Read,
+                    span: None,
+                },
+                arguments: Vec::new(),
+            }
+            .effects(),
+            InstructionEffects::CONSERVATIVE
+        );
+        let push = InstructionKind::ListPush {
+            target: LocalId(0),
+            value: Operand {
+                source: Source::Local(LocalId(1)),
+                mode: UseMode::Consume,
+                span: None,
+            },
+        }
+        .effects();
+        assert!(push.allocates && push.writes_memory && push.may_trap);
     }
 }
