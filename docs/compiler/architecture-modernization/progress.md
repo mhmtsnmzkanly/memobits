@@ -42,7 +42,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 02a | Verified locally — canonical `SymbolId`/`SymbolTable` in `memobits-resolve` | 01d |
 | 02b | Verified locally — canonical semantic type model and IR boundary in `types/model.rs` | 02a |
 | 02c | Verified locally — canonical `IntrinsicId` registry and unified dispatch in `types/intrinsics.rs` | 02a–02b |
-| 02d | Planned, only if 01d justifies | 02b–02c |
+| 02d | Verified locally — canonical operator-to-interface registry in `types/operations.rs` | 02b–02c |
 | 03a | Planned | 02a, 01d |
 | 03b | Planned | 03a, 02a–02c |
 | 03c | Planned | 02b–02d, 03b |
@@ -1058,3 +1058,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Added `crates/memobits-analysis/src/types/intrinsics.rs` defining `IntrinsicId`, `IntrinsicSpec`, `INTRINSICS`, `spec`, `lookup_unqualified`, and `lookup_associated`, and unified the 5 duplicated unqualified shadowability/dispatch branches in `crates/memobits-analysis/src/types.rs`.
 - Verified locally: `cargo test -p memobits-analysis --lib` (23/23 passed, including `types::intrinsics::tests::intrinsic_registry_is_consistent_and_complete`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-02d — Operator registry and common selection (2026-12-09)
+
+- Status: Verified locally.
+- Added `OperatorInterface`, `binary_overload`, `compound_assign_overload`, `unary_overload`, and `comparison_overload` to `crates/memobits-analysis/src/types/operations.rs`, and replaced the duplicated compound-assignment and binary operator interface tables in `crates/memobits-analysis/src/types.rs`.
+- Verified locally: `cargo test -p memobits-analysis --lib` (24/24 passed, including `types::operations::tests::operator_registry_maps_all_supported_operators`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`. Phase 2 (`WP-02a`–`02d`) complete.

@@ -39,7 +39,9 @@ use model::{
     ir_access, ir_parameter_access, ir_scalar_function, ir_type, FunctionParameter,
     ReferenceOrigin, TupleAliases, Ty,
 };
-use operations::{floating, int_limit, integer, numeric};
+use operations::{
+    binary_overload, compound_assign_overload, floating, int_limit, integer, numeric,
+};
 use patterns::ConstructorNames;
 use templates::ResolvedArgument;
 use typetable::{StructInfo, TypeTable, VariantInfo};
@@ -2764,52 +2766,42 @@ impl Checker {
                     {
                         self.allow_array_value(value);
                     }
-                    let rhs_expected = if matches!(
-                        operator.as_str(),
-                        "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                    ) && matches!(target_ty, Ty::Struct(..) | Ty::Enum(..))
-                    {
-                        let (interface_name, method_name) = match operator.as_str() {
-                            "+=" => ("AddAssign", "add_assign"),
-                            "-=" => ("SubAssign", "sub_assign"),
-                            "*=" => ("MulAssign", "mul_assign"),
-                            "/=" => ("DivAssign", "div_assign"),
-                            "%=" => ("RemAssign", "rem_assign"),
-                            "&=" => ("BitAndAssign", "bitand_assign"),
-                            "|=" => ("BitOrAssign", "bitor_assign"),
-                            ">>=" => ("ShrAssign", "shr_assign"),
-                            "<<=" => ("ShlAssign", "shl_assign"),
-                            _ => ("BitXorAssign", "bitxor_assign"),
-                        };
-                        let interface = qualified_interface(
-                            &self.module,
-                            &self.imports,
-                            &Type {
-                                span: statement.span,
-                                path: vec!["core".into(), "ops".into(), interface_name.into()],
-                                arguments: Vec::new(),
-                            },
-                        );
-                        self.generic_evidence
-                            .iter()
-                            .find(|evidence| {
-                                evidence.interface == interface
-                                    && evidence.candidate.target == target_ty
-                                    && evidence.candidate.methods.contains_key(method_name)
-                            })
-                            .map(|evidence| &evidence.candidate)
-                            .or_else(|| {
-                                self.extension_candidates.iter().find(|c| {
-                                    c.interface.as_deref() == Some(interface.as_str())
-                                        && c.target == target_ty
-                                        && c.methods.contains_key(method_name)
-                                        && c.visible
-                                        && (c.local || c.public_methods.contains(method_name))
+                    let rhs_expected = if matches!(target_ty, Ty::Struct(..) | Ty::Enum(..)) {
+                        if let Some(op_iface) = compound_assign_overload(operator.as_str()) {
+                            let interface_name = op_iface.interface;
+                            let method_name = op_iface.method;
+                            let interface = qualified_interface(
+                                &self.module,
+                                &self.imports,
+                                &Type {
+                                    span: statement.span,
+                                    path: vec!["core".into(), "ops".into(), interface_name.into()],
+                                    arguments: Vec::new(),
+                                },
+                            );
+                            self.generic_evidence
+                                .iter()
+                                .find(|evidence| {
+                                    evidence.interface == interface
+                                        && evidence.candidate.target == target_ty
+                                        && evidence.candidate.methods.contains_key(method_name)
                                 })
-                            })
-                            .and_then(|candidate| candidate.associated_types.get("Rhs"))
-                            .cloned()
-                            .unwrap_or_else(|| target_ty.clone())
+                                .map(|evidence| &evidence.candidate)
+                                .or_else(|| {
+                                    self.extension_candidates.iter().find(|c| {
+                                        c.interface.as_deref() == Some(interface.as_str())
+                                            && c.target == target_ty
+                                            && c.methods.contains_key(method_name)
+                                            && c.visible
+                                            && (c.local || c.public_methods.contains(method_name))
+                                    })
+                                })
+                                .and_then(|candidate| candidate.associated_types.get("Rhs"))
+                                .cloned()
+                                .unwrap_or_else(|| target_ty.clone())
+                        } else {
+                            target_ty.clone()
+                        }
                     } else if matches!(operator.as_str(), "<<=" | ">>=") {
                         U32
                     } else {
@@ -2831,23 +2823,12 @@ impl Checker {
                     if operator == "=" {
                         self.ensure(&value_ty, &target_ty, value.span);
                     } else {
-                        if matches!(
-                            operator.as_str(),
-                            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                        ) && matches!(target_ty, Ty::Struct(..) | Ty::Enum(..))
+                        if matches!(target_ty, Ty::Struct(..) | Ty::Enum(..))
+                            && compound_assign_overload(operator.as_str()).is_some()
                         {
-                            let (interface_name, method_name) = match operator.as_str() {
-                                "+=" => ("AddAssign", "add_assign"),
-                                "-=" => ("SubAssign", "sub_assign"),
-                                "*=" => ("MulAssign", "mul_assign"),
-                                "/=" => ("DivAssign", "div_assign"),
-                                "%=" => ("RemAssign", "rem_assign"),
-                                "&=" => ("BitAndAssign", "bitand_assign"),
-                                "|=" => ("BitOrAssign", "bitor_assign"),
-                                ">>=" => ("ShrAssign", "shr_assign"),
-                                "<<=" => ("ShlAssign", "shl_assign"),
-                                _ => ("BitXorAssign", "bitxor_assign"),
-                            };
+                            let op_iface = compound_assign_overload(operator.as_str()).unwrap();
+                            let interface_name = op_iface.interface;
+                            let method_name = op_iface.method;
                             let interface = qualified_interface(
                                 &self.module,
                                 &self.imports,
@@ -8261,130 +8242,112 @@ impl Checker {
                     );
                     return Ty::Error;
                 }
-                if matches!(
-                    operator.as_str(),
-                    "+" | "-" | "*" | "/" | "%" | "&" | "^" | "|" | "<<" | ">>"
-                ) && matches!(left_ty, Ty::Struct(..) | Ty::Enum(..))
-                    && left_ty != Ty::Error
-                {
-                    let (interface_name, method_name, operator_name) = if operator == "<<" {
-                        ("Shl", "shl", "Shl")
-                    } else if operator == ">>" {
-                        ("Shr", "shr", "Shr")
-                    } else if operator == "&" {
-                        ("BitAnd", "bitand", "BitAnd")
-                    } else if operator == "^" {
-                        ("BitXor", "bitxor", "BitXor")
-                    } else if operator == "|" {
-                        ("BitOr", "bitor", "BitOr")
-                    } else if operator == "+" {
-                        ("Add", "add", "Add")
-                    } else if operator == "-" {
-                        ("Sub", "sub", "Sub")
-                    } else if operator == "*" {
-                        ("Mul", "mul", "Mul")
-                    } else if operator == "/" {
-                        ("Div", "div", "Div")
-                    } else {
-                        ("Rem", "rem", "Rem")
-                    };
-                    let add_interface = qualified_interface(
-                        &self.module,
-                        &self.imports,
-                        &Type {
-                            span: expr.span,
-                            path: vec![
-                                "core".to_owned(),
-                                "ops".to_owned(),
-                                interface_name.to_owned(),
-                            ],
-                            arguments: Vec::new(),
-                        },
-                    );
-                    let forwarded = self.generic_evidence.iter().find(|evidence| {
-                        evidence.interface == add_interface && evidence.candidate.target == left_ty
-                    });
-                    let matching = if let Some(evidence) = forwarded {
-                        vec![evidence.candidate.clone()]
-                    } else {
-                        self.extension_candidates
+                if matches!(left_ty, Ty::Struct(..) | Ty::Enum(..)) && left_ty != Ty::Error {
+                    if let Some(op_iface) = binary_overload(operator.as_str()) {
+                        let interface_name = op_iface.interface;
+                        let method_name = op_iface.method;
+                        let operator_name = op_iface.display;
+                        let add_interface = qualified_interface(
+                            &self.module,
+                            &self.imports,
+                            &Type {
+                                span: expr.span,
+                                path: vec![
+                                    "core".to_owned(),
+                                    "ops".to_owned(),
+                                    interface_name.to_owned(),
+                                ],
+                                arguments: Vec::new(),
+                            },
+                        );
+                        let forwarded = self.generic_evidence.iter().find(|evidence| {
+                            evidence.interface == add_interface
+                                && evidence.candidate.target == left_ty
+                        });
+                        let matching = if let Some(evidence) = forwarded {
+                            vec![evidence.candidate.clone()]
+                        } else {
+                            self.extension_candidates
+                                .iter()
+                                .filter(|candidate| {
+                                    candidate.interface.as_deref() == Some(add_interface.as_str())
+                                        && candidate.target == left_ty
+                                        && candidate.methods.contains_key(method_name)
+                                })
+                                .cloned()
+                                .collect::<Vec<_>>()
+                        };
+                        let applicable = matching
                             .iter()
                             .filter(|candidate| {
-                                candidate.interface.as_deref() == Some(add_interface.as_str())
-                                    && candidate.target == left_ty
-                                    && candidate.methods.contains_key(method_name)
+                                candidate.visible
+                                    && (candidate.local
+                                        || candidate.public_methods.contains(method_name))
                             })
                             .cloned()
-                            .collect::<Vec<_>>()
-                    };
-                    let applicable = matching
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.visible
-                                && (candidate.local
-                                    || candidate.public_methods.contains(method_name))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if applicable.len() > 1 {
+                            .collect::<Vec<_>>();
+                        if applicable.len() > 1 {
+                            self.error(
+                                7,
+                                expr.span,
+                                format!(
+                                    "ambiguous {operator_name} implementation for `{operator}`"
+                                ),
+                            );
+                            return Ty::Error;
+                        }
+                        if let Some(candidate) = applicable.first() {
+                            let (receiver_access, parameters, result, _, function) =
+                                candidate.methods.get(method_name).cloned().unwrap();
+                            if receiver_access != Access::Owned
+                                || parameters.len() != 1
+                                || parameters[0].access != IrAccess::Owned
+                                || parameters[0].ty != right_ty
+                            {
+                                self.error(7, expr.span, format!("{operator_name} requires an owned receiver and an owned operand matching its associated Rhs"));
+                                return Ty::Error;
+                            }
+                            if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
+                                let signature = match ir_scalar_function(&Ty::Function(
+                                    vec![
+                                        FunctionParameter {
+                                            access: IrAccess::Owned,
+                                            reassignable: false,
+                                            ty: left_ty.clone(),
+                                        },
+                                        parameters[0].clone(),
+                                    ],
+                                    Box::new(result.clone()),
+                                    false,
+                                    None,
+                                )) {
+                                    Some(IrType::Function(signature)) => signature,
+                                    _ => return Ty::Error,
+                                };
+                                facts.selected_operators.push(SelectedCall {
+                                    expression,
+                                    function,
+                                    receiver_access,
+                                    signature,
+                                });
+                            }
+                            return result;
+                        }
                         self.error(
                             7,
                             expr.span,
-                            format!("ambiguous {operator_name} implementation for `{operator}`"),
+                            if matching.is_empty() {
+                                format!(
+                                "no visible {operator_name} implementation for this operand type"
+                            )
+                            } else {
+                                format!(
+                                "matching {operator_name} implementation is private or inactive"
+                            )
+                            },
                         );
                         return Ty::Error;
                     }
-                    if let Some(candidate) = applicable.first() {
-                        let (receiver_access, parameters, result, _, function) =
-                            candidate.methods.get(method_name).cloned().unwrap();
-                        if receiver_access != Access::Owned
-                            || parameters.len() != 1
-                            || parameters[0].access != IrAccess::Owned
-                            || parameters[0].ty != right_ty
-                        {
-                            self.error(7, expr.span, format!("{operator_name} requires an owned receiver and an owned operand matching its associated Rhs"));
-                            return Ty::Error;
-                        }
-                        if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
-                            let signature = match ir_scalar_function(&Ty::Function(
-                                vec![
-                                    FunctionParameter {
-                                        access: IrAccess::Owned,
-                                        reassignable: false,
-                                        ty: left_ty.clone(),
-                                    },
-                                    parameters[0].clone(),
-                                ],
-                                Box::new(result.clone()),
-                                false,
-                                None,
-                            )) {
-                                Some(IrType::Function(signature)) => signature,
-                                _ => return Ty::Error,
-                            };
-                            facts.selected_operators.push(SelectedCall {
-                                expression,
-                                function,
-                                receiver_access,
-                                signature,
-                            });
-                        }
-                        return result;
-                    }
-                    self.error(
-                        7,
-                        expr.span,
-                        if matching.is_empty() {
-                            format!(
-                                "no visible {operator_name} implementation for this operand type"
-                            )
-                        } else {
-                            format!(
-                                "matching {operator_name} implementation is private or inactive"
-                            )
-                        },
-                    );
-                    return Ty::Error;
                 }
                 if matches!(operator.as_str(), "==" | "!=")
                     && matches!(left_ty, Ty::Struct(..) | Ty::Enum(..))
