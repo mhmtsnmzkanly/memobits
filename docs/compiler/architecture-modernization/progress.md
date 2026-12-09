@@ -44,7 +44,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 02c | Verified locally — canonical `IntrinsicId` registry and unified dispatch in `types/intrinsics.rs` | 02a–02b |
 | 02d | Verified locally — canonical operator-to-interface registry in `types/operations.rs` | 02b–02c |
 | 03a | Verified locally — `SourceLoader` separated in `memobits-resolve/src/loader.rs` | 02a, 01d |
-| 03b | Planned | 03a, 02a–02c |
+| 03b | Verified locally — extension conformance pass separated into `memobits-resolve/src/extensions.rs` | 03a, 02a–02c |
 | 03c | Planned | 02b–02d, 03b |
 | 03d | Planned | 03c |
 | 04a | Planned | 03d |
@@ -1070,3 +1070,9 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted `SourceLoader`, `LoadedModule`, and `virtual_source` into `crates/memobits-resolve/src/loader.rs`, isolating virtual modules, binary package sources, in-memory LSP overrides, filesystem I/O, deterministic `SourceId` assignment, parsing, and `Target::Test` item filtering from `crates/memobits-resolve/src/lib.rs`.
 - Verified locally: `cargo test -p memobits-resolve` (14 unit + 31 integration tests passed, including `loader::tests::override_takes_precedence_and_target_controls_test_filtering`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-03b — Name resolver (2026-12-09)
+
+- Status: Verified locally.
+- Extracted `check_extension_conformance` and its canonical type/method normalization helpers from `crates/memobits-resolve/src/lib.rs` into `crates/memobits-resolve/src/extensions.rs`.
+- Verified locally: `cargo test -p memobits-resolve` (14 unit + 31 integration tests passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
