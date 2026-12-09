@@ -481,3 +481,56 @@ fn lsp_workspace_folder_replacement_reloads_workspace_documents() {
         .iter()
         .any(|item| item["label"] == "first"));
 }
+
+#[test]
+fn lsp_document_formatting_returns_edits_and_skips_unchanged() {
+    let fixture = Fixture::new("memobits-lsp-format");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='fmt_test'\nentry='main::main'\n",
+    );
+    let unformatted = "fn main()->i32{1+2}\n";
+    fixture.write("src/main.mb", unformatted);
+    let root = path_to_uri(&fixture.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let mut input = Vec::new();
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/formatting",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+        &mut input,
+    );
+
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    let packets = packets(&output.stdout);
+    let init = packets.iter().find(|packet| packet["id"] == 1).unwrap();
+    assert_eq!(
+        init["result"]["capabilities"]["documentFormattingProvider"],
+        true
+    );
+    let fmt = packets.iter().find(|packet| packet["id"] == 2).unwrap();
+    let edits = fmt["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0]["newText"], "fn main() -> i32 { 1 + 2 }\n");
+}

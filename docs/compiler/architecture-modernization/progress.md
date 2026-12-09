@@ -56,8 +56,8 @@ merge and main status. Each parent may have numbered child WPs.
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
 | 07a | Done — WP-07a-1 (`pub use`), WP-07a-2 (named/default params), WP-07a-3 (`?.`) verified | DG-1 |
-| 07b | Planned / decision gated | FW-03, FW-04b |
-| 07c | Planned / decision gated | DG-1 |
+| 07b | Deferred / decision gated pending core library/stdlib need | FW-03, FW-04b |
+| 07c | Done — LSP `textDocument/formatting` verified locally | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
 | 08b | Planned / consumer gated | 08a, 04c–04e |
 | 09 | Verified locally — `audit/final-review.md` recorded | mandatory WPs complete, deferrals documented |
@@ -1140,3 +1140,11 @@ Open (not fixed):
 - Added `Parameter::default` and `ExprKind::Call::argument_names` in `crates/memobits-syntax`, resolver desugaring and validation (`crates/memobits-resolve/src/calls.rs`) with `Parameter::default` const-folding and name checking, and default-expression type checking in `crates/memobits-analysis/src/types.rs`.
 - Added parser/formatter test `parses_and_formats_named_and_default_parameters`, resolver test `named_and_default_arguments_desugar_and_reject_invalid_calls`, and guide test `functions::named_and_default_parameters` (`examples/guide/README.md` updated to `267`).
 - Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`267 passed; 0 failed`), `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo test -p memobits-syntax --test parser --test g2_try`, `cargo test -p memobits-resolve`, `cargo test -p memobits-analysis --lib`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-07c — LSP document formatting & Phase 7 closeout (2026-12-09)
+
+- Status: Verified locally.
+- Added `textDocument/formatting` (`documentFormattingProvider: true`) in `crates/memobits-cli/src/lsp.rs` backed by `memobits_syntax::format::format_source`.
+- Added integration test `lsp_document_formatting_returns_edits_and_skips_unchanged` in `crates/memobits-cli/tests/lsp.rs`.
+- `WP-07b` (larger core library/stdlib expansion) remains explicitly decision-gated until consumer demand requires it.
+- Verified locally: `cargo test -p memobits-cli --test lsp`, `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`267 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.

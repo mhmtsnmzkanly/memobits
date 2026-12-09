@@ -205,6 +205,7 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                                 "capabilities": {
                                     "textDocumentSync": { "openClose": true, "change": 2 },
                                     "definitionProvider": true,
+                                    "documentFormattingProvider": true,
                                     "completionProvider": { "triggerCharacters": [":"] },
                                     "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } }
                                 },
@@ -314,6 +315,28 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                         let _ = request_sender.send(LoopEvent::RequestFinished {
                             id,
                             method: "textDocument/completion".into(),
+                            result,
+                            canceled,
+                        });
+                    });
+                }
+            }
+            "textDocument/formatting" => {
+                if let Some(id) = id {
+                    active_requests += 1;
+                    let canceled = cancellations.register(&id);
+                    let snapshot = server.clone();
+                    let request_sender = sender.clone();
+                    let params = params.clone();
+                    thread::spawn(move || {
+                        let result = if canceled.load(Ordering::Relaxed) {
+                            Value::Null
+                        } else {
+                            Value::Array(snapshot.formatting(&params, &canceled))
+                        };
+                        let _ = request_sender.send(LoopEvent::RequestFinished {
+                            id,
+                            method: "textDocument/formatting".into(),
                             result,
                             canceled,
                         });
@@ -782,6 +805,43 @@ impl Server {
                     .iter()
                     .any(|module| canonical_path(&module.path) == path)
             })
+    }
+
+    fn formatting(&self, params: &Value, canceled: &AtomicBool) -> Vec<Value> {
+        if canceled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
+            return Vec::new();
+        };
+        let text = if let Some(document) = self.documents.get(uri) {
+            document.text.clone()
+        } else if let Some(path) = uri_to_path(uri) {
+            match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(_) => return Vec::new(),
+            }
+        } else {
+            return Vec::new();
+        };
+        let Ok(formatted) = memobits_syntax::format::format_source(SourceId(0), &text) else {
+            return Vec::new();
+        };
+        if formatted == text {
+            return Vec::new();
+        }
+        let (end_line, end_char) = text
+            .split('\n')
+            .enumerate()
+            .last()
+            .map_or((0, 0), |(line, rest)| (line, rest.encode_utf16().count()));
+        vec![json!({
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": end_line, "character": end_char }
+            },
+            "newText": formatted
+        })]
     }
 
     fn definition(&self, params: &Value, canceled: &AtomicBool) -> Value {
