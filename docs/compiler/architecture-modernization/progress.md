@@ -52,7 +52,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 04c | Verified locally — shared ABI layout/type/MemArg helpers consolidated in `component/abi_helpers.rs` | 04a–04b |
 | 04d | Verified locally — all 5 component adapters migrated onto `component/abi_helpers.rs` | 04c |
 | 04e | Verified locally — Wasmi package bridge and tests separated into `wasmi_bridge.rs` and `tests.rs` | 04c–04d |
-| DG-2 | Gate (owner decision) | 01c, 01d |
+| DG-2 | Deferred — Phase 5 & 6 stay deferred pending measured perf/stdlib need | 01c, 01d |
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
 | 07a | Planned / decision gated | DG-1 |
@@ -60,7 +60,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 07c | Planned / decision gated | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
 | 08b | Planned / consumer gated | 08a, 04c–04e |
-| 09 | Planned | mandatory WPs complete, deferrals documented |
+| 09 | Verified locally — `audit/final-review.md` recorded | mandatory WPs complete, deferrals documented |
 
 ## WP-00a — Package test fixture isolation (2026-12-07)
 
@@ -1112,3 +1112,10 @@ Open (not fixed):
 - Status: Verified locally.
 - Extracted Wasmi memory/package bridge helpers (`StringDescriptor`, `WasmiPackageAccess`, `copy_string_into_package`, `release_pending_*`, `checked_trap`, `classify_call`) into `crates/memobits-runtime/src/wasmi_bridge.rs` and unit tests into `crates/memobits-runtime/src/tests.rs`.
 - Verified locally: `cargo test -p memobits-runtime` (25/25 passed), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`. Phase 4 (`WP-04a`–`04e`) complete.
+
+## DG-2 & WP-09 — Final architectural review (2026-12-09)
+
+- Status: Verified locally.
+- `DG-2`: Phase 5 (`WP-05a`–`05e`) and Phase 6 (`WP-06a`–`06d`) remain explicitly deferred until an owner decision backed by measured guest perf/size or stdlib duplication evidence; Phase 7 and Phase 8 remain decision/consumer-gated.
+- `WP-09`: Recorded final comparison and verification ledger in `docs/compiler/architecture-modernization/audit/final-review.md` (142 `src/**/*.rs` files, 98,979 LOC).
+- Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`264 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
