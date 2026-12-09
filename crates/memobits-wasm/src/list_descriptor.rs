@@ -178,6 +178,195 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
     body
 }
 
+pub(super) fn reserve(reserve: u32, release: u32) -> Function {
+    const OWNER: u32 = 0;
+    const WIDTH: u32 = 1;
+    const ADDITIONAL: u32 = 2;
+    const LENGTH: u32 = 3;
+    const OLD: u32 = 4;
+    const BLOCK: u32 = 5;
+    const DATA: u32 = 6;
+    const USED: u32 = 7;
+    const REQUIRED: u32 = 8;
+    const WIDE: u32 = 9;
+    const MAX_BYTES: i64 =
+        (memory::MAX_PAGES * memory::PAGE_BYTES) as i64 - string_heap::HEADER_BYTES as i64;
+
+    let mut body = Function::new([(6, ValType::I32), (1, ValType::I64)]);
+    body.instructions()
+        .local_get(ADDITIONAL)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end();
+    body.instructions().local_get(OWNER);
+    load_length(&mut body);
+    body.instructions()
+        .local_tee(LENGTH)
+        .i64_extend_i32_u()
+        .local_get(ADDITIONAL)
+        .i64_extend_i32_u()
+        .i64_add()
+        .local_get(WIDTH)
+        .i64_extend_i32_u()
+        .i64_mul()
+        .local_tee(WIDE)
+        .i64_const(MAX_BYTES)
+        .i64_gt_u();
+    failure_if(&mut body);
+    body.instructions()
+        .local_get(WIDE)
+        .i32_wrap_i64()
+        .local_tee(REQUIRED)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end()
+        .local_get(LENGTH)
+        .local_get(WIDTH)
+        .i32_mul()
+        .local_set(USED)
+        .local_get(OWNER);
+    load_allocation(&mut body);
+    body.instructions()
+        .local_tee(OLD)
+        .i32_eqz()
+        .if_(BlockType::Result(ValType::I32))
+        .i32_const(0)
+        .else_()
+        .local_get(OLD);
+    string_heap::load_capacity(&mut body);
+    body.instructions()
+        .end()
+        .local_get(REQUIRED)
+        .i32_ge_u()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end();
+    body.instructions()
+        .local_get(REQUIRED)
+        .call(reserve)
+        .local_tee(BLOCK)
+        .i32_eqz();
+    failure_if(&mut body);
+    body.instructions()
+        .local_get(BLOCK)
+        .i32_const(string_heap::HEADER_BYTES)
+        .i32_add()
+        .local_set(DATA)
+        .local_get(USED)
+        .if_(BlockType::Empty)
+        .local_get(DATA)
+        .local_get(OWNER)
+        .i32_load(field(DATA_OFFSET))
+        .local_get(USED)
+        .memory_copy(0, 0)
+        .end();
+    body.instructions()
+        .local_get(OWNER)
+        .local_get(DATA)
+        .i32_store(field(DATA_OFFSET))
+        .local_get(OWNER)
+        .local_get(BLOCK)
+        .i32_store(field(ALLOCATION_OFFSET))
+        .local_get(OLD)
+        .if_(BlockType::Empty)
+        .local_get(OLD)
+        .local_get(BLOCK)
+        .i32_ne()
+        .if_(BlockType::Empty)
+        .local_get(OLD)
+        .call(release)
+        .end()
+        .end()
+        .i32_const(1)
+        .end();
+    body
+}
+
+pub(super) fn shrink(reserve: u32, release: u32) -> Function {
+    const OWNER: u32 = 0;
+    const WIDTH: u32 = 1;
+    const LENGTH: u32 = 2;
+    const OLD: u32 = 3;
+    const BLOCK: u32 = 4;
+    const DATA: u32 = 5;
+    const REQUIRED: u32 = 6;
+
+    let mut body = Function::new([(5, ValType::I32)]);
+    body.instructions().local_get(OWNER);
+    load_allocation(&mut body);
+    body.instructions()
+        .local_tee(OLD)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end()
+        .local_get(OWNER);
+    load_length(&mut body);
+    body.instructions()
+        .local_tee(LENGTH)
+        .i32_eqz()
+        .if_(BlockType::Empty)
+        .local_get(OWNER)
+        .i32_const(0)
+        .i32_store(field(DATA_OFFSET))
+        .local_get(OWNER)
+        .i32_const(0)
+        .i32_store(field(ALLOCATION_OFFSET))
+        .local_get(OLD)
+        .call(release)
+        .i32_const(1)
+        .return_()
+        .end()
+        .local_get(LENGTH)
+        .local_get(WIDTH)
+        .i32_mul()
+        .local_tee(REQUIRED)
+        .local_get(OLD);
+    string_heap::load_capacity(&mut body);
+    body.instructions()
+        .i32_ge_u()
+        .if_(BlockType::Empty)
+        .i32_const(1)
+        .return_()
+        .end()
+        .local_get(REQUIRED)
+        .call(reserve)
+        .local_tee(BLOCK)
+        .i32_eqz();
+    failure_if(&mut body);
+    body.instructions()
+        .local_get(BLOCK)
+        .local_get(OLD)
+        .i32_ne()
+        .if_(BlockType::Empty)
+        .local_get(BLOCK)
+        .i32_const(string_heap::HEADER_BYTES)
+        .i32_add()
+        .local_tee(DATA)
+        .local_get(OWNER)
+        .i32_load(field(DATA_OFFSET))
+        .local_get(REQUIRED)
+        .memory_copy(0, 0)
+        .local_get(OWNER)
+        .local_get(DATA)
+        .i32_store(field(DATA_OFFSET))
+        .local_get(OWNER)
+        .local_get(BLOCK)
+        .i32_store(field(ALLOCATION_OFFSET))
+        .local_get(OLD)
+        .call(release)
+        .end()
+        .i32_const(1)
+        .end();
+    body
+}
+
 fn failure_if(body: &mut Function) {
     body.instructions()
         .if_(BlockType::Empty)

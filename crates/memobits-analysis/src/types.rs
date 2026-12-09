@@ -8603,10 +8603,13 @@ impl Checker {
                     if name == "get" && !user_receiver {
                         return self.list_get(expr, base, arguments);
                     }
+                    if name == "capacity" && !user_receiver {
+                        return self.list_capacity(expr, base, arguments);
+                    }
                     if !user_receiver
                         && matches!(
                             name.as_str(),
-                            "push" | "pop" | "clear" | "remove" | "insert"
+                            "push" | "pop" | "clear" | "remove" | "insert" | "reserve" | "shrink"
                         )
                     {
                         return self.list_mutation(expr, base, name, arguments);

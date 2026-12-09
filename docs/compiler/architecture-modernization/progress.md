@@ -56,7 +56,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
 | 07a | Done — WP-07a-1 (`pub use`), WP-07a-2 (named/default params), WP-07a-3 (`?.`) verified | DG-1 |
-| 07b | Deferred / decision gated pending core library/stdlib need | FW-03, FW-04b |
+| 07b | In progress — WP-07b-1 (`List::capacity`, `reserve`, `shrink`) verified locally | FW-03, FW-04b |
 | 07c | Done — LSP `textDocument/formatting` verified locally | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
 | 08b | Planned / consumer gated | 08a, 04c–04e |
@@ -1148,3 +1148,10 @@ Open (not fixed):
 - Added integration test `lsp_document_formatting_returns_edits_and_skips_unchanged` in `crates/memobits-cli/tests/lsp.rs`.
 - `WP-07b` (larger core library/stdlib expansion) remains explicitly decision-gated until consumer demand requires it.
 - Verified locally: `cargo test -p memobits-cli --test lsp`, `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`267 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-07b-1 — List capacity, reserve, and shrink (2026-12-09)
+
+- Status: Verified locally.
+- Added `ListCapacity`, `ListReserve`, and `ListShrink` IR instructions (`crates/memobits-ir/src/inst.rs`, `validate/inst/list.rs`, `validate/scoped_string.rs`), ownership/loan handling (`crates/memobits-ownership`), type-checking and lowering (`crates/memobits-analysis/src/types/lists.rs`, `types.rs`, `lower.rs`), and Wasm helpers (`crates/memobits-wasm/src/list_descriptor.rs`, `module_encode.rs`, `emit.rs`, `frame_layout.rs`, `validation.rs`).
+- Added guide test `collections::list_capacity_reserve_and_shrink` covering `capacity()`, `reserve()`, and `shrink()` on both primitive `List<i32>` and heap-owning `List<string>` (`examples/guide/README.md` updated to `268`).
+- Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`268 passed; 0 failed`), `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo test -p memobits-ir`, `cargo test -p memobits-ownership`, `cargo test -p memobits-wasm`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.

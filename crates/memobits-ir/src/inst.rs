@@ -98,6 +98,13 @@ pub enum InstructionKind {
     ListClear {
         target: LocalId,
     },
+    ListReserve {
+        target: LocalId,
+        additional: Operand,
+    },
+    ListShrink {
+        target: LocalId,
+    },
     ListPop {
         target: LocalId,
     },
@@ -124,6 +131,9 @@ pub enum InstructionKind {
         index: Operand,
     },
     ListLen {
+        source: Operand,
+    },
+    ListCapacity {
         source: Operand,
     },
     /// Read a primitive collection through a shared loan, returning membership or the first index.
@@ -498,6 +508,7 @@ impl InstructionKind {
 
             Self::Load { .. }
             | Self::ListLen { .. }
+            | Self::ListCapacity { .. }
             | Self::ListGet { .. }
             | Self::ListRead { .. }
             | Self::CollectionSearch { .. }
@@ -532,6 +543,8 @@ impl InstructionKind {
 
             Self::ListPush { .. }
             | Self::ListInsert { .. }
+            | Self::ListReserve { .. }
+            | Self::ListShrink { .. }
             | Self::InitConcatString { .. }
             | Self::InitInterpolatedString { .. } => InstructionEffects {
                 may_trap: true,
@@ -591,6 +604,7 @@ impl InstructionKind {
             | Self::EmptyList
             | Self::EndListLocal { .. }
             | Self::ListClear { .. }
+            | Self::ListShrink { .. }
             | Self::ListPop { .. } => {}
             Self::InitConcatString { strings, .. } | Self::StringEquals { strings } => {
                 for operand in strings {
@@ -659,14 +673,16 @@ impl InstructionKind {
                 f(other);
             }
             Self::ListPush { value, .. } => f(value),
+            Self::ListReserve { additional, .. } => f(additional),
             Self::ListRemove { index, .. } => f(index),
             Self::ListInsert { index, value, .. } => {
                 f(index);
                 f(value);
             }
-            Self::ListLen { source } | Self::StringLen { source } | Self::Copy { source } => {
-                f(source)
-            }
+            Self::ListLen { source }
+            | Self::ListCapacity { source }
+            | Self::StringLen { source }
+            | Self::Copy { source } => f(source),
             Self::StringSearch {
                 source,
                 needle,

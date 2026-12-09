@@ -367,6 +367,7 @@ pub(super) fn check_instruction(
         }
         InstructionKind::Load { reference }
         | InstructionKind::ListLen { source: reference }
+        | InstructionKind::ListCapacity { source: reference }
         | InstructionKind::CollectionSearch {
             source: reference, ..
         }
@@ -601,6 +602,8 @@ pub(super) fn check_instruction(
         InstructionKind::ListPush { target, .. }
         | InstructionKind::ListPop { target }
         | InstructionKind::ListClear { target }
+        | InstructionKind::ListReserve { target, .. }
+        | InstructionKind::ListShrink { target }
         | InstructionKind::ListRemove { target, .. }
         | InstructionKind::ListInsert { target, .. } => {
             let receiver = Operand {
@@ -618,6 +621,8 @@ pub(super) fn check_instruction(
                     match instruction.kind {
                         InstructionKind::ListPop { .. } => "pop from",
                         InstructionKind::ListClear { .. } => "clear",
+                        InstructionKind::ListReserve { .. } => "reserve on",
+                        InstructionKind::ListShrink { .. } => "shrink",
                         InstructionKind::ListRemove { .. } => "remove from",
                         InstructionKind::ListInsert { .. } => "insert into",
                         _ => "push to",

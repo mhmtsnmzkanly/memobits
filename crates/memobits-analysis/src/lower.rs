@@ -4599,10 +4599,41 @@ impl<'a> Builder<'a> {
                             return result;
                         }
                     }
+                    if name == "capacity" {
+                        let receiver = self.lower_read_receiver(base)?;
+                        return self.emit(
+                            expr.span,
+                            InstructionKind::ListCapacity {
+                                source: read(receiver),
+                            },
+                            self.ty(expr),
+                        );
+                    }
                     if name == "clear" {
                         let place = self.list_place(base)?;
                         let target = self.list_target(place, base.span)?;
                         self.emit(expr.span, InstructionKind::ListClear { target }, None);
+                        return self.unit(expr.span);
+                    }
+                    if name == "shrink" {
+                        let place = self.list_place(base)?;
+                        let target = self.list_target(place, base.span)?;
+                        self.emit(expr.span, InstructionKind::ListShrink { target }, None);
+                        return self.unit(expr.span);
+                    }
+                    if name == "reserve" {
+                        let place = self.list_place(base)?;
+                        let additional = self.lower_expr(&arguments[0])?;
+                        let additional = self.scalar(additional)?;
+                        let target = self.list_target(place, base.span)?;
+                        self.emit(
+                            expr.span,
+                            InstructionKind::ListReserve {
+                                target,
+                                additional: read(additional),
+                            },
+                            None,
+                        );
                         return self.unit(expr.span);
                     }
                     if name == "pop" {

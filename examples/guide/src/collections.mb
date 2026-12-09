@@ -802,6 +802,35 @@ test fn list_insert_and_remove_transfer_owned_elements() {
     assert(words.len() == 0);
 }
 
+test fn list_capacity_reserve_and_shrink() {
+    var nums: List<i32> = [];
+    assert(nums.capacity() == 0);
+    nums.reserve(16);
+    let reserved := nums.capacity();
+    assert(reserved >= 16);
+    assert(nums.len() == 0);
+    nums.push(10);
+    nums.push(20);
+    assert(nums.capacity() == reserved);
+    nums.shrink();
+    assert(nums.capacity() >= 2);
+    assert(nums.capacity() < reserved);
+    assert(nums[0] == 10);
+    assert(nums[1] == 20);
+    nums.clear();
+    nums.shrink();
+    assert(nums.capacity() == 0);
+
+    var labels: List<string> = [];
+    labels.reserve(8);
+    assert(labels.capacity() >= 8);
+    let alpha := "alpha".concat("");
+    labels.push(alpha);
+    labels.shrink();
+    assert(labels.len() == 1);
+    assert(labels[0].starts_with("alpha"));
+}
+
 // Public generic containers for the cross-module generics example in
 // `generics.mb`: there they are instantiated with types that only that module
 // can name. `Scale` puts its bound on the type, so each instantiation uses the

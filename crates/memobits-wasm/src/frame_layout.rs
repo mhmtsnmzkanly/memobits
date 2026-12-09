@@ -384,6 +384,7 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
         for instruction in &block.instructions {
             match &instruction.kind {
                 InstructionKind::ListPush { value, .. } => count(value),
+                InstructionKind::ListReserve { additional, .. } => count(additional),
                 InstructionKind::ListRemove { index, .. } => count(index),
                 InstructionKind::ListInsert { index, value, .. } => {
                     count(index);
@@ -393,7 +394,9 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
                     count(owner);
                     count(suffix);
                 }
-                InstructionKind::ListClear { .. } | InstructionKind::ListPop { .. } => {}
+                InstructionKind::ListClear { .. }
+                | InstructionKind::ListShrink { .. }
+                | InstructionKind::ListPop { .. } => {}
                 InstructionKind::EndListLocal { .. }
                 | InstructionKind::DropLocal { .. }
                 | InstructionKind::EmptyList
@@ -404,6 +407,7 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
                 | InstructionKind::Assert { condition: operand }
                 | InstructionKind::Copy { source: operand }
                 | InstructionKind::ListLen { source: operand }
+                | InstructionKind::ListCapacity { source: operand }
                 | InstructionKind::StringLen { source: operand }
                 | InstructionKind::Borrow { owner: operand, .. }
                 | InstructionKind::Load { reference: operand }

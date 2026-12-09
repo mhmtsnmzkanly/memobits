@@ -40,13 +40,28 @@ pub(super) fn validate(
                 );
             }
         }
-        InstructionKind::ListClear { target } => {
+        InstructionKind::ListClear { target } | InstructionKind::ListShrink { target } => {
             if mutable_list_element(function, *target).is_none() || instruction.output.is_some() {
                 push(
                     errors,
                     id,
                     Some(block),
-                    "List clear requires a mutable owner or share and no output",
+                    "List mutation requires a mutable owner or share and no output",
+                );
+            }
+        }
+        InstructionKind::ListReserve { target, additional } => {
+            let count = operand_type(program, function, additional, errors, id, block);
+            if mutable_list_element(function, *target).is_none()
+                || count != Some(Type::Primitive(Primitive::U32))
+                || additional.mode != UseMode::Read
+                || instruction.output.is_some()
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "List reserve requires a mutable owner or share, u32 count, and no output",
                 );
             }
         }
@@ -222,7 +237,7 @@ pub(super) fn validate(
                 );
             }
         }
-        InstructionKind::ListLen { source } => {
+        InstructionKind::ListLen { source } | InstructionKind::ListCapacity { source } => {
             let input = operand_type(program, function, source, errors, id, block);
             if input.as_ref().and_then(list_read_element).is_none()
                 || (!matches!(source.source, Source::Local(_))

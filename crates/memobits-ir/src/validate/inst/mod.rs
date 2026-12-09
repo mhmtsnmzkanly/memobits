@@ -55,6 +55,8 @@ pub(crate) fn validate_instruction(
         InstructionKind::EmptyList
         | InstructionKind::EndListLocal { .. }
         | InstructionKind::ListClear { .. }
+        | InstructionKind::ListReserve { .. }
+        | InstructionKind::ListShrink { .. }
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListPush { .. }
         | InstructionKind::ListRemove { .. }
@@ -62,7 +64,8 @@ pub(crate) fn validate_instruction(
         | InstructionKind::ListGet { .. }
         | InstructionKind::ListRead { .. }
         | InstructionKind::CollectionSearch { .. }
-        | InstructionKind::ListLen { .. } => {
+        | InstructionKind::ListLen { .. }
+        | InstructionKind::ListCapacity { .. } => {
             list::validate(program, function, instruction, out, errors, id, block)
         }
         InstructionKind::EndStructLocal { .. }

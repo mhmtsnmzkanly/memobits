@@ -229,11 +229,16 @@ fn transfer_instruction(
         InstructionKind::ListPush { target, .. }
         | InstructionKind::ListPop { target }
         | InstructionKind::ListClear { target }
+        | InstructionKind::ListReserve { target, .. }
+        | InstructionKind::ListShrink { target }
         | InstructionKind::ListRemove { target, .. }
         | InstructionKind::ListInsert { target, .. } => {
             match &instruction.kind {
                 InstructionKind::ListPush { value, .. } => {
                     transfer_operand(value, state, diagnostics.as_deref_mut(), function);
+                }
+                InstructionKind::ListReserve { additional, .. } => {
+                    transfer_operand(additional, state, diagnostics.as_deref_mut(), function);
                 }
                 InstructionKind::ListRemove { index, .. } => {
                     transfer_operand(index, state, diagnostics.as_deref_mut(), function);
@@ -305,6 +310,7 @@ fn transfer_instruction(
             transfer_operand(end, state, diagnostics, function);
         }
         InstructionKind::ListLen { source }
+        | InstructionKind::ListCapacity { source }
         | InstructionKind::Copy { source }
         | InstructionKind::StringLen { source } => {
             transfer_operand(source, state, diagnostics, function);

@@ -514,9 +514,12 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::ListRead { .. }
         | InstructionKind::CollectionSearch { .. }
         | InstructionKind::ListLen { .. }
+        | InstructionKind::ListCapacity { .. }
         | InstructionKind::ListPush { .. }
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListClear { .. }
+        | InstructionKind::ListReserve { .. }
+        | InstructionKind::ListShrink { .. }
         | InstructionKind::ListRemove { .. }
         | InstructionKind::ListInsert { .. }
         | InstructionKind::EndListLocal { .. }

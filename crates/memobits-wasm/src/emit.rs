@@ -140,6 +140,8 @@ pub(super) fn compile_function(
     heap_locals: &HashSet<LocalId>,
     heap_copy_index: Option<u32>,
     string_append_index: Option<u32>,
+    list_reserve_index: Option<u32>,
+    list_shrink_index: Option<u32>,
     utf8: Option<(u32, &Program)>,
     fmt: Option<u32>,
     traps: &mut Traps,
@@ -299,6 +301,8 @@ pub(super) fn compile_function(
                 &program.types,
                 heap_copy_index,
                 string_append_index,
+                list_reserve_index,
+                list_shrink_index,
                 utf8,
                 fmt,
                 traps,
@@ -1868,6 +1872,8 @@ pub(super) fn compile_instruction(
     type_definitions: &[TypeDef],
     heap_copy_index: Option<u32>,
     string_append_index: Option<u32>,
+    list_reserve_index: Option<u32>,
+    list_shrink_index: Option<u32>,
     utf8: Option<(u32, &Program)>,
     fmt: Option<u32>,
     traps: &mut Traps,
@@ -2334,6 +2340,57 @@ pub(super) fn compile_instruction(
             body.instructions().i32_const(0);
             list_descriptor::store_length(body);
         }
+        InstructionKind::ListReserve { target, additional } => {
+            let list = match &function.locals[target.0 as usize].ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                owner => owner,
+            };
+            let Type::List(element) = list else {
+                return Err("List reserve target is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: memobits_ir::UseMode::Read,
+                span: instruction.span,
+            };
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instruction(&WasmInstruction::I32Const(width as i32));
+            emit_operand(body, function, param_count, additional, layout, frame)?;
+            body.instructions()
+                .call(list_reserve_index.ok_or("missing List reserve helper")?)
+                .i32_eqz();
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::HeapAllocation,
+            );
+        }
+        InstructionKind::ListShrink { target } => {
+            let list = match &function.locals[target.0 as usize].ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                owner => owner,
+            };
+            let Type::List(element) = list else {
+                return Err("List shrink target is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: memobits_ir::UseMode::Read,
+                span: instruction.span,
+            };
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instruction(&WasmInstruction::I32Const(width as i32));
+            body.instructions()
+                .call(list_shrink_index.ok_or("missing List shrink helper")?)
+                .i32_eqz();
+            trap_if(
+                body,
+                traps.site(instruction.span),
+                TrapReason::HeapAllocation,
+            );
+        }
         InstructionKind::ListPop { target } => {
             let frame = frame.ok_or("List pop requires a frame")?;
             let value = instruction.output.ok_or("List pop lacks an output")?;
@@ -2780,6 +2837,36 @@ pub(super) fn compile_instruction(
             list_descriptor::load_length(body);
             body.instructions()
                 .local_set(output.ok_or("List length lacks an output")?);
+        }
+        InstructionKind::ListCapacity { source } => {
+            let list = match &value_type(function, source)? {
+                Type::Reference { inner, .. } => inner.as_ref().clone(),
+                owner => owner.clone(),
+            };
+            let Type::List(element) = list else {
+                return Err("List capacity source is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, &element)?;
+            emit_operand(body, function, param_count, source, layout, frame)?;
+            if width == 0 {
+                list_descriptor::load_length(body);
+            } else {
+                list_descriptor::load_allocation(body);
+                body.instructions()
+                    .local_tee(cleanup_base)
+                    .i32_eqz()
+                    .if_(BlockType::Result(ValType::I32))
+                    .i32_const(0)
+                    .else_()
+                    .local_get(cleanup_base);
+                string_heap::load_capacity(body);
+                body.instructions()
+                    .i32_const(width as i32)
+                    .i32_div_u()
+                    .end();
+            }
+            body.instructions()
+                .local_set(output.ok_or("List capacity lacks an output")?);
         }
         InstructionKind::StringLen { source } => {
             emit_operand(body, function, param_count, source, layout, frame)?;

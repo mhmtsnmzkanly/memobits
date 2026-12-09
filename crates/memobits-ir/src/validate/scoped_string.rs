@@ -163,6 +163,8 @@ pub(super) fn validate(
                 InstructionKind::ListPush { target, .. }
                 | InstructionKind::ListPop { target }
                 | InstructionKind::ListClear { target }
+                | InstructionKind::ListReserve { target, .. }
+                | InstructionKind::ListShrink { target }
                 | InstructionKind::ListRemove { target, .. }
                 | InstructionKind::ListInsert { target, .. }
                     if list_local(*target) && !in_scope.contains(target) =>

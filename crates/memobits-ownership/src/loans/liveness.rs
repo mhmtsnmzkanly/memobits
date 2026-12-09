@@ -134,6 +134,8 @@ fn mark_instruction_uses(live: &mut [bool], function: &Function, kind: &Instruct
     if let InstructionKind::ListPush { target, .. }
     | InstructionKind::ListPop { target }
     | InstructionKind::ListClear { target }
+    | InstructionKind::ListReserve { target, .. }
+    | InstructionKind::ListShrink { target }
     | InstructionKind::ListRemove { target, .. }
     | InstructionKind::ListInsert { target, .. } = kind
     {

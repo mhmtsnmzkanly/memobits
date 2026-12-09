@@ -16,6 +16,31 @@ impl Checker {
         }
     }
 
+    pub(super) fn list_capacity(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
+        self.allow_array_value(base);
+        let receiver = self.builtin_receiver(base);
+        if !matches!(receiver, Ty::List(_)) {
+            self.error(
+                17,
+                base.span,
+                "capacity() requires a whole List local or a direct internal List call",
+            );
+            return Ty::Error;
+        }
+        if !self.list_read_receiver(base) {
+            self.error(
+                17,
+                base.span,
+                "List capacity() requires a local binding or a direct internal List call",
+            );
+        }
+        if !arguments.is_empty() {
+            self.error(10, expr.span, "capacity() expects 0 arguments");
+            return Ty::Error;
+        }
+        Ty::Primitive("u32")
+    }
+
     pub(super) fn list_get(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
         self.allow_array_value(base);
         let receiver = self.builtin_receiver(base);
@@ -128,8 +153,8 @@ impl Checker {
             self.error(17, base.span, format!("{method}() requires a mutable List local, mutable share handle, or share parameter{root}"));
         }
         let expected_arity = match method {
-            "pop" | "clear" => 0,
-            "push" | "remove" => 1,
+            "pop" | "clear" | "shrink" => 0,
+            "push" | "remove" | "reserve" => 1,
             "insert" => 2,
             _ => unreachable!("checked list mutation method"),
         };
@@ -137,7 +162,9 @@ impl Checker {
             let message = match method {
                 "pop" => "pop() takes no arguments",
                 "clear" => "clear() takes no arguments",
+                "shrink" => "shrink() takes no arguments",
                 "remove" => "remove() expects one index",
+                "reserve" => "reserve() expects one count",
                 "insert" => "insert() expects an index and an element",
                 _ => "push() expects one element",
             };
@@ -151,8 +178,14 @@ impl Checker {
                 expr.span,
             );
         }
-        if method == "clear" {
+        if matches!(method, "clear" | "shrink") {
             return UNIT;
+        }
+        if method == "reserve" {
+            let count_type = Ty::Primitive("u32");
+            let count = read_type(self.expr(&arguments[0], Some(&count_type)));
+            self.ensure(&count, &count_type, arguments[0].span);
+            return if count == Ty::Never { Ty::Never } else { UNIT };
         }
         if method == "remove" {
             let index_type = Ty::Primitive("u32");

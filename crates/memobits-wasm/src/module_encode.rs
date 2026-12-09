@@ -450,6 +450,20 @@ pub(super) fn encode_frames_traced(
             .flat_map(|block| &block.instructions)
             .any(|inst| matches!(inst.kind, InstructionKind::AppendString { .. }))
     });
+    let has_list_reserve = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| matches!(inst.kind, InstructionKind::ListReserve { .. }))
+    });
+    let has_list_shrink = reachable.iter().any(|id| {
+        program.functions[*id as usize]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|inst| matches!(inst.kind, InstructionKind::ListShrink { .. }))
+    });
     let has_interpolation = reachable.iter().any(|id| {
         program.functions[*id as usize]
             .blocks
@@ -461,6 +475,8 @@ pub(super) fn encode_frames_traced(
         || package_owned_values
         || console_read_line
         || has_list_push
+        || has_list_reserve
+        || has_list_shrink
         || has_string_append
         || has_interpolation
         || reachable.iter().any(|id| {
@@ -491,6 +507,21 @@ pub(super) fn encode_frames_traced(
         if has_string_append {
             types.ty().function([ValType::I32; 2], [ValType::I32]);
             functions.function(first_type + 3 + u32::from(has_list_push));
+        }
+        if has_list_reserve {
+            types.ty().function([ValType::I32; 3], [ValType::I32]);
+            functions
+                .function(first_type + 3 + u32::from(has_list_push) + u32::from(has_string_append));
+        }
+        if has_list_shrink {
+            types.ty().function([ValType::I32; 2], [ValType::I32]);
+            functions.function(
+                first_type
+                    + 3
+                    + u32::from(has_list_push)
+                    + u32::from(has_string_append)
+                    + u32::from(has_list_reserve),
+            );
         }
         selected.len() as u32 + read_line_imports + adapter_count
     });
@@ -535,7 +566,10 @@ pub(super) fn encode_frames_traced(
         .then(|| {
             let prior = adapter_count
                 + if use_heap {
-                    3 + u32::from(has_list_push) + u32::from(has_string_append)
+                    3 + u32::from(has_list_push)
+                        + u32::from(has_string_append)
+                        + u32::from(has_list_reserve)
+                        + u32::from(has_list_shrink)
                 } else {
                     0
                 };
@@ -585,7 +619,10 @@ pub(super) fn encode_frames_traced(
     let fmt = has_interpolation.then(|| {
         let prior = adapter_count
             + if use_heap {
-                3 + u32::from(has_list_push) + u32::from(has_string_append)
+                3 + u32::from(has_list_push)
+                    + u32::from(has_string_append)
+                    + u32::from(has_list_reserve)
+                    + u32::from(has_list_shrink)
             } else {
                 0
             }
@@ -785,6 +822,15 @@ pub(super) fn encode_frames_traced(
             heap_copy_index
                 .filter(|_| has_string_append)
                 .map(|copy| copy + 3 + u32::from(has_list_push)),
+            heap_copy_index
+                .filter(|_| has_list_reserve)
+                .map(|copy| copy + 3 + u32::from(has_list_push) + u32::from(has_string_append)),
+            heap_copy_index.filter(|_| has_list_shrink).map(|copy| {
+                copy + 3
+                    + u32::from(has_list_push)
+                    + u32::from(has_string_append)
+                    + u32::from(has_list_reserve)
+            }),
             utf8,
             fmt,
             &mut traps,
@@ -823,6 +869,12 @@ pub(super) fn encode_frames_traced(
         }
         if has_string_append {
             code.function(&string_heap::append(copy + 2, copy + 1));
+        }
+        if has_list_reserve {
+            code.function(&list_descriptor::reserve(copy + 2, copy + 1));
+        }
+        if has_list_shrink {
+            code.function(&list_descriptor::shrink(copy + 2, copy + 1));
         }
     }
     if utf8.is_some() {
