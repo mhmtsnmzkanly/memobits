@@ -32,13 +32,13 @@ merge and main status. Each parent may have numbered child WPs.
 | FW-04a | Verified locally — audit/ownership-slice.md recorded | FW-00 |
 | FW-04b | Verified locally — dynamic-index `swap(xs[i], xs[j])` (F32) and F08 regression matrix | FW-04a |
 | FW-05 | Verified locally — LANG-09 (`loop if`) and LANG-14 (postfix `?`) | FW-03 |
-| FW-06 | In progress — FW-06a (TOOL-04 `write_str`) and FW-06b (TOOL-06 formatter fixed point) verified locally; FW-06d (owner-requested stdin extension: `read_line`, `read_into`, `read_line_into`, `view_str`) verified locally; TOOL-07 (FW-06c) pending (needs owner approval) | FW-05 |
+| FW-06 | Verified locally — FW-06a (`write_str`), FW-06b (formatter fixed point), FW-06c (TOOL-07 `## Sample session` stdin harness), FW-06d (stdin extension) | FW-05 |
 | FW-07 | Verified locally (partial) — stress-test findings batch: six language/engine fixes plus loan-analysis and plain-nested-struct fixes; open items listed in the entry | FW-06 |
-| DG-1 | Gate | FW-00 to FW-06 |
-| 01a | Planned | 00, DG-1 (ownership slice done as FW-04a) |
-| 01b | Planned | 01a |
-| 01c | Planned | 01a, 00 |
-| 01d | Planned | 01a–01c |
+| DG-1 | Verified locally — Phase F closed; Phase 1 authorized | FW-00 to FW-06 |
+| 01a | Verified locally — `audit/inventory.md` | 00, DG-1 (ownership slice done as FW-04a) |
+| 01b | Verified locally — `audit/feature-flow.md`, `audit/duplication.md` | 01a |
+| 01c | Verified locally — `audit/baseline.md` | 01a, 00 |
+| 01d | Verified locally — `audit/target-architecture.md` | 01a–01c |
 | 02a | Planned, only if 01d justifies | 01d |
 | 02b | Planned, only if 01d justifies | 02a |
 | 02c | Planned, only if 01d justifies | 02a–02b |
@@ -1020,3 +1020,23 @@ Open (not fixed):
   - `crates/memobits-cli/tests/r1_replace_swap.rs`: added `fw04b_dynamic_index_swap_and_f08_regression_matrix` (verified failing-first `BE005` on all 6 dynamic-index `swap` cases before the fix; 7/7 pass after, including source/Wasm parity for `List<i32>`, `List<string>`, `array<i32, 3>`, equal-index no-op, negative `BE005` guardrails, and F08 loop/forwarding/`try` matrix).
   - `examples/guide/src/ownership.mb` and `examples/guide/README.md`: added `swap_accepts_dynamic_indices_and_noop_equal_indices` and updated expected guide test count to `264`.
   - Verified locally: `cargo test -p memobits-ownership`, `cargo test -p memobits-cli --test r1_replace_swap`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`264 passed`), source/Wasmi/Wasmtime guide runs (`Ok(i32(42))`).
+
+## FW-06c & DG-1 — Stdin sample-session harness and Findings Review Gate (2026-12-09)
+
+- Status: Verified locally; Phase F closed and Phase 1 authorized.
+- `FW-06c` (`TOOL-07`):
+  - Added `sample_session`, `run_with_stdin`, and `sample_session_examples_match_documented_output` in `crates/memobits-cli/tests/examples_documented.rs`.
+  - Documented deterministic `## Sample session` blocks in `examples/apps/repl/README.md` and `examples/apps/minisql/README.md`; verified `cargo test -p memobits-cli --test examples_documented` (4/4 passed, source + standalone Wasm).
+- `DG-1` decision record:
+  - Phase F (`FW-00`–`FW-07`) items are verified locally with regression tests and guide coverage (`264 passed`).
+  - Remaining explicit language design limits stay out of scope (`borrow fn` params, captured `var` assignment in `var fn`, copying `fn` struct fields, array move-on-assignment, root-only `extern fn`).
+  - Phase 1 (`WP-01a`–`01d`) authorized to inventory the codebase, measure baseline metrics, and rank Phase 2+ architectural packages.
+
+## Phase 1 (WP-01a–01d) — Architecture Audit & Baseline (2026-12-09)
+
+- Status: Verified locally.
+- Deliverables under `docs/compiler/architecture-modernization/audit/`:
+  - `inventory.md` (`WP-01a`): 12 workspace crates (130 `src/**/*.rs` files, 98,096 LOC), monolith hotspots, and production vs dev dependency DAG.
+  - `feature-flow.md` & `duplication.md` (`WP-01b`): end-to-end feature traces and ranked removable duplication targets.
+  - `baseline.md` (`WP-01c`): reproducible measurement commands and recorded baseline numbers (`264` guide tests, `3,694`-byte guide Wasm, 0 clippy warnings, clean `fmt`).
+  - `target-architecture.md` (`WP-01d`): incremental migration ranking (`WP-02*` -> `WP-03*` -> `WP-04b/c/d` -> `WP-04a/e`), keeping Phase 5 and Phase 6 deferred behind `DG-2`.
