@@ -568,3 +568,13 @@ fn char_as_u32_is_accepted_and_other_char_casts_are_rejected() {
         );
     }
 }
+
+#[test]
+fn list_capacity_reserve_and_shrink_reject_invalid_receivers_and_arguments() {
+    assert!(codes("fn f() { let xs: List<i32> = []; xs.reserve(4); }").contains(&"TE017".into()));
+    assert!(codes("fn f() { let xs: List<i32> = []; xs.shrink(); }").contains(&"TE017".into()));
+    assert!(
+        codes("fn f() -> u32 { let xs: List<i32> = []; xs.capacity(1) }").contains(&"TE010".into())
+    );
+    assert!(!codes("fn f() { var xs: List<i32> = []; xs.reserve(true); }").is_empty());
+}

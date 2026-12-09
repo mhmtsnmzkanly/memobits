@@ -831,6 +831,156 @@ test fn list_capacity_reserve_and_shrink() {
     assert(labels[0].starts_with("alpha"));
 }
 
+// Library collections (`Queue`, `Set`, `Map`) built on `List` and `PartialEq`.
+type GuideQueue<T> { items: List<T> } extend {
+    fn new() -> Self {
+        GuideQueue<T> { items: [] }
+    }
+
+    fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    fn enqueue(share self, value: T) {
+        self.items.push(value);
+    }
+
+    fn dequeue(share self) -> T? {
+        if self.items.len() == 0 {
+            None
+        } else {
+            Some(self.items.remove(0))
+        }
+    }
+
+    fn shrink(share self) {
+        self.items.shrink();
+    }
+}
+
+type GuideIntSet { items: List<u32> } extend {
+    fn new() -> Self {
+        GuideIntSet { items: [] }
+    }
+
+    fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    fn contains(borrow self, value: u32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn insert(share self, value: u32) -> bool {
+        if self.contains(value) {
+            false
+        } else {
+            self.items.push(value);
+            true
+        }
+    }
+
+    fn remove(share self, value: u32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                self.items.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn shrink(share self) {
+        self.items.shrink();
+    }
+}
+
+type GuideMapEntry<V> { pub key: u32, pub value: V }
+
+type GuideIntMap<V> { entries: List<GuideMapEntry<V>> } extend {
+    fn new() -> Self {
+        GuideIntMap<V> { entries: [] }
+    }
+
+    fn len(borrow self) -> u32 {
+        self.entries.len()
+    }
+
+    fn put(share self, key: u32, value: V) {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return;
+            }
+        }
+        self.entries.push(GuideMapEntry<V> { key: key, value: value });
+    }
+
+    fn get_or(borrow self, key: u32, fallback: V) -> V {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                return self.entries[i].value;
+            }
+        }
+        fallback
+    }
+
+    fn remove(share self, key: u32) -> bool {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn shrink(share self) {
+        self.entries.shrink();
+    }
+}
+
+test fn library_queue_set_and_map() {
+    var q: GuideQueue<i32> = GuideQueue::new();
+    assert(q.dequeue().is_none());
+    q.enqueue(10);
+    q.enqueue(20);
+    assert(q.len() == 2);
+    let first := match q.dequeue() {
+        Some(v) => v,
+        None => -1,
+    };
+    assert(first == 10);
+    q.shrink();
+    assert(q.len() == 1);
+
+    var s := GuideIntSet::new();
+    assert(s.insert(1));
+    assert(!s.insert(1));
+    assert(s.insert(2));
+    assert(s.contains(1));
+    assert(s.remove(1));
+    assert(!s.contains(1));
+    s.shrink();
+    assert(s.len() == 1);
+
+    var m: GuideIntMap<i32> = GuideIntMap::new();
+    m.put(1, 100);
+    m.put(2, 200);
+    m.put(1, 150);
+    assert(m.len() == 2);
+    assert(m.get_or(1, -1) == 150);
+    assert(m.get_or(9, -1) == -1);
+    assert(m.remove(2));
+    m.shrink();
+    assert(m.len() == 1);
+}
+
 // Public generic containers for the cross-module generics example in
 // `generics.mb`: there they are instantiated with types that only that module
 // can name. `Scale` puts its bound on the type, so each instantiation uses the

@@ -56,7 +56,7 @@ merge and main status. Each parent may have numbered child WPs.
 | 05a–05e | Deferred behind DG-2 | DG-2, 04a–04e |
 | 06a–06d | Deferred behind DG-2 | DG-2, 02c, 03b |
 | 07a | Done — WP-07a-1 (`pub use`), WP-07a-2 (named/default params), WP-07a-3 (`?.`) verified | DG-1 |
-| 07b | In progress — WP-07b-1 (`List::capacity`, `reserve`, `shrink`) verified locally | FW-03, FW-04b |
+| 07b | Done — WP-07b-1 (`capacity`/`reserve`/`shrink`) and WP-07b-2 (library `Queue`/`Set`/`Map` + negative tests) verified | FW-03, FW-04b |
 | 07c | Done — LSP `textDocument/formatting` verified locally | DG-1 |
 | 08a | Planned / consumer gated (first item is FW-06) | DG-1 |
 | 08b | Planned / consumer gated | 08a, 04c–04e |
@@ -1155,3 +1155,11 @@ Open (not fixed):
 - Added `ListCapacity`, `ListReserve`, and `ListShrink` IR instructions (`crates/memobits-ir/src/inst.rs`, `validate/inst/list.rs`, `validate/scoped_string.rs`), ownership/loan handling (`crates/memobits-ownership`), type-checking and lowering (`crates/memobits-analysis/src/types/lists.rs`, `types.rs`, `lower.rs`), and Wasm helpers (`crates/memobits-wasm/src/list_descriptor.rs`, `module_encode.rs`, `emit.rs`, `frame_layout.rs`, `validation.rs`).
 - Added guide test `collections::list_capacity_reserve_and_shrink` covering `capacity()`, `reserve()`, and `shrink()` on both primitive `List<i32>` and heap-owning `List<string>` (`examples/guide/README.md` updated to `268`).
 - Verified locally: `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`268 passed; 0 failed`), `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo test -p memobits-ir`, `cargo test -p memobits-ownership`, `cargo test -p memobits-wasm`, `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## WP-07b-2 — Library Queue/Set/Map & WP-07b closeout (2026-12-09)
+
+- Status: Verified locally.
+- Added library `GuideQueue<T>`, `GuideSet<T>`, and `GuideMap<K, V>` in `examples/guide/src/collections.mb` with `test fn library_queue_set_and_map()` (`examples/guide/README.md` updated to `269`).
+- Added negative type/ownership tests for `List::capacity`, `List::reserve`, and `List::shrink` in `crates/memobits-analysis/tests/types.rs`.
+- Per `WP-07b` ownership rules, general reference returns, borrowed fields, named lifetimes, and nested partial moves remain rejected.
+- Verified locally: `cargo test -p memobits-analysis --test types`, `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`269 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
