@@ -183,4 +183,4 @@ pub use types::{
 };
 
 mod lower;
-pub use lower::{lower_module, lower_resolved};
+pub use lower::{lower_module, lower_resolved, lower_resolved_for_check};

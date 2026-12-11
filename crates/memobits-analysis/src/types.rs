@@ -9701,13 +9701,30 @@ pub(crate) fn check_resolved_mode(
     resolution: &Resolution,
     mode: CheckMode,
 ) -> Result<TypedModule, Vec<Diagnostic>> {
-    with_wrappers(|| check_resolved_mode_once(project, resolution, mode))
+    with_wrappers(|| check_resolved_mode_once(project, resolution, mode, None))
+}
+
+pub(crate) fn check_resolved_for_diagnostics(
+    project: &Project,
+    resolution: &Resolution,
+) -> (Result<TypedModule, Vec<Diagnostic>>, Vec<Diagnostic>) {
+    let mut diagnostics = Vec::new();
+    let typed = with_wrappers(|| {
+        check_resolved_mode_once(
+            project,
+            resolution,
+            CheckMode::Execution,
+            Some(&mut diagnostics),
+        )
+    });
+    (typed, diagnostics)
 }
 
 fn check_resolved_mode_once(
     project: &Project,
     resolution: &Resolution,
     mode: CheckMode,
+    body_diagnostics: Option<&mut Vec<Diagnostic>>,
 ) -> Result<TypedModule, Vec<Diagnostic>> {
     let lowering = mode != CheckMode::Types;
     if !resolution.diagnostics.is_empty() {
@@ -10642,7 +10659,10 @@ fn check_resolved_mode_once(
         }
     }
     all_facts.append(&mut specialization_registry.borrow_mut().anonymous);
-    if diagnostics.is_empty() {
+    if diagnostics.is_empty() || body_diagnostics.is_some() {
+        if let Some(output) = body_diagnostics {
+            *output = diagnostics;
+        }
         all_facts.sort_by_key(|facts| facts.id.0);
         Ok(TypedModule {
             functions: all_facts,

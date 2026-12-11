@@ -169,8 +169,16 @@ pub(super) fn project_command(
                 .extend(memobits_ownership::check_ownership(&program));
         }
         if (command == "build" || command == "check") && result.diagnostics.is_empty() {
-            let program = memobits_analysis::lower_resolved(project, &result)
-                .map_err(|diagnostics| source_error(diagnostics, &result))?;
+            let program = if command == "check" {
+                memobits_analysis::lower_resolved_for_check(
+                    project,
+                    &result,
+                    memobits_ownership::check_ownership,
+                )
+            } else {
+                memobits_analysis::lower_resolved(project, &result)
+            }
+            .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(project, &result, &program, library)?;
             let options = backend_options(project);
             let bytes = compile_with_locations(

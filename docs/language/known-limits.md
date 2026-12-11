@@ -68,7 +68,7 @@ syntax as an executable example.
 | F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`. F09 is fixed: whole-struct `borrow`/`share` forwarding from a parameter (directly or through an element/field chain) builds; F32 is fixed in FW-04b. |
 | F32 | Fixed in FW-04b: dynamic same-collection `swap(items[i], items[j])` is supported for Lists and arrays; equal runtime indices are a no-op. Other overlapping loans still fail `BE005`. |
 | F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |
-| F38 | Triaged (architecture task): phase-gated pipeline stops on type errors before ownership runs; requires safe per-function error isolation without analyzing invalid IR. |
+| F38 | `mb check` can report ownership errors in other functions when type errors are confined to ordinary function bodies without closures. It uses validated diagnostic IR and emits no artifact. Declaration errors and errors in unsupported body shapes still stop the check before ownership analysis. |
 | F39/F40 | Triaged (existing rules): F39 heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md); F40 single-pass literal match-arm inference defaults unconstrained literals to `i32` (mitigated by `LANG-13` suffixes such as `0u32`). |
 
 F31 is closed. The compiler supports nominal nested owners beside a `List` and

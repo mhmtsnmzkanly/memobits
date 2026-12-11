@@ -1173,3 +1173,14 @@ Open (not fixed):
   unrelated live loan still produces `BE005` without the swap-specific note.
 - Verified locally: `cargo test -p memobits-cli --test d1_cleanup swap_allows_dynamic_indices_and_preserves_other_loan_diagnostics` (1 passed).
 - Cross-platform CI after this correction is pending.
+
+
+## F38 — Ownership diagnostics after function body type errors
+
+- `mb check` can report type errors and ownership errors from different
+  functions in one run. The diagnostic path keeps function IDs and signatures,
+  replaces failed ordinary function bodies with unreachable IR, and requires
+  whole-program IR validation before running ownership analysis.
+- Errors outside supported bodies, including bodies with closures, retain the
+  phase gate. The build path retains the ordinary lowering requirements.
+- Verified with `cargo test -p memobits-cli --test check_cli` (8 passed).

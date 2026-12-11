@@ -124,3 +124,23 @@ fn check_explains_misplaced_parameter_access() {
     );
     assert!(!f.0.join("target").exists());
 }
+
+#[test]
+fn check_reports_type_and_ownership_errors_in_independent_functions() {
+    let f = fixture(
+        r#"fn bad_type() -> i32 { true }
+fn take(value: string) {}
+fn main() {
+    bad_type();
+    let value := "hello".concat(" world");
+    take(value);
+    take(value);
+}"#,
+    );
+    let output = f.run(&["check"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("TE"), "{text}");
+    assert!(text.contains("BE001"), "{text}");
+    assert!(!f.0.join("target").exists());
+}

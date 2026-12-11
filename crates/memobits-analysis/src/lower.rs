@@ -37,8 +37,9 @@ fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
 }
 
 use crate::types::{
-    check_resolved_mode, check_typed_module, CheckMode, ExprId, FunctionFacts, MatchFact,
-    MatchPattern, PathTarget, PatternLiteral, SelectedCall, TypeFact, VariantUse,
+    check_resolved_for_diagnostics, check_resolved_mode, check_typed_module, CheckMode, ExprId,
+    FunctionFacts, MatchFact, MatchPattern, PathTarget, PatternLiteral, SelectedCall, TypeFact,
+    TypedModule, VariantUse,
 };
 
 /// The anonymous functions of one program. A parent's lowering lowers each
@@ -272,6 +273,63 @@ pub fn lower_resolved(
     resolution: &Resolution,
 ) -> Result<Program, Vec<Diagnostic>> {
     let typed = check_resolved_mode(project, resolution, CheckMode::Execution)?;
+    lower_checked_project(project, resolution, typed, &Default::default())
+}
+
+/// Collect additional diagnostics from validated IR after errors in ordinary
+/// function bodies. The diagnostic program is never returned for execution.
+pub fn lower_resolved_for_check(
+    project: &Project,
+    resolution: &Resolution,
+    analyze: impl FnOnce(&Program) -> Vec<Diagnostic>,
+) -> Result<Program, Vec<Diagnostic>> {
+    let (typed, mut diagnostics) = check_resolved_for_diagnostics(project, resolution);
+    let typed = typed?;
+    if diagnostics.is_empty() {
+        return lower_checked_project(project, resolution, typed, &Default::default());
+    }
+
+    // Recover only when every error belongs to a body with an already checked
+    // signature. Declarations and specialized bodies can affect other functions.
+    let mut skipped = std::collections::HashSet::new();
+    for diagnostic in &diagnostics {
+        let Some(span) = diagnostic.span else {
+            return Err(diagnostics);
+        };
+        let Some(fact) = typed.functions.iter().find(|fact| {
+            fact.anonymous.is_none()
+                && fact.anonymous_functions.is_empty()
+                && fact.specialization_key.is_none()
+                && resolution.modules[&fact.source_module]
+                    .syntax
+                    .items
+                    .iter()
+                    .any(|item| {
+                        item.span == fact.span
+                            && matches!(&item.kind,
+                            ItemKind::Function { body, external: false, .. }
+                            if body.span.source == span.source
+                                && body.span.start <= span.start
+                                && span.end <= body.span.end)
+                    })
+        }) else {
+            return Err(diagnostics);
+        };
+        skipped.insert(fact.id);
+    }
+
+    if let Ok(program) = lower_checked_project(project, resolution, typed, &skipped) {
+        diagnostics.extend(analyze(&program));
+    }
+    Err(diagnostics)
+}
+
+fn lower_checked_project(
+    project: &Project,
+    resolution: &Resolution,
+    typed: TypedModule,
+    skipped: &std::collections::HashSet<memobits_ir::FunctionId>,
+) -> Result<Program, Vec<Diagnostic>> {
     for (module_name, source) in &resolution.modules {
         for item in &source.syntax.items {
             let ItemKind::Function {
@@ -618,6 +676,14 @@ pub fn lower_resolved(
             }],
             entry: BlockId(0),
         };
+        if skipped.contains(&fact.id) {
+            // Preserve the canonical ID and signature for calls in valid bodies.
+            // The unreachable body contains no instructions from the failed AST.
+            let mut function = function;
+            function.locals.truncate(parameter_count);
+            functions.push(function);
+            continue;
+        }
         interpolations
             .borrow_mut()
             .enter(&function.path.package, &function.path.module);
