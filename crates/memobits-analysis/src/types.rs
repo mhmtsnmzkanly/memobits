@@ -4580,6 +4580,18 @@ impl Checker {
         }
 
         let temporary_inner = match (expected, &base.kind) {
+            (
+                Some(
+                    inner @ (Ty::String
+                    | Ty::List(_)
+                    | Ty::Box(_)
+                    | Ty::Struct(..)
+                    | Ty::Tuple(..)
+                    | Ty::Enum(..)
+                    | Ty::Array(..)),
+                ),
+                ExprKind::Field { .. } | ExprKind::Index { .. },
+            ) if lists::temporary_root(base) => Some(inner),
             (Some(inner @ Ty::String), ExprKind::Call { .. } | ExprKind::Interpolation(_)) => {
                 Some(inner)
             }

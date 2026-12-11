@@ -1367,3 +1367,8 @@ from implicit field moves.
 F04 temporary List element moves: owned elements can move from a direct
 temporary List index. Bounds are checked before narrowing an index to u32,
 and the remaining List elements are cleaned on normal or early exit.
+
+F04 projected temporary borrows: direct internal call arguments can borrow
+fields and elements rooted in a temporary owner. The owner stays alive through
+the call and is cleaned on normal or early exit; storing the borrow and shared
+mutation remain gated.

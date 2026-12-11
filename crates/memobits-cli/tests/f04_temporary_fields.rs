@@ -659,3 +659,36 @@ fn main() -> u32 {
         assert!(String::from_utf8_lossy(&run.stderr).contains("RE007"));
     }
 }
+
+#[test]
+fn borrow_fields_and_elements_of_temporary_owners_for_direct_calls() {
+    let f = Fixture::new("memobits-f04-temporary-projection-borrow");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-temp-projection-borrow'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::List;
+type Item { text: string, values: List<string> }
+fn heap(s: borrow string) -> string { let v := s.concat("!"); v }
+fn make() -> Item { Item { text: heap("abc"), values: [heap("xy")] } }
+fn width(s: borrow string) -> u32 { s.len() }
+fn count(values: borrow List<string>) -> u32 { values.len() }
+fn main() -> u32 { width(make().text.borrow()) + width(make().values[0].borrow()) + count(make().values.borrow()) + 34 }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "borrow-projection.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "borrow-projection.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    for statement in [
+        "let reference := make().text.borrow();",
+        "count(make().values.share());",
+    ] {
+        f.write("src/main.mb", format!(r#"use alloc::List; type Item {{ text: string, values: List<string> }} fn make() -> Item {{ Item {{ text: "x", values: ["y"] }} }} fn count(v: borrow List<string>) {{}} fn main() {{ {statement} }}"#));
+        assert!(!f.run(&["check"]).status.success(), "{statement}");
+    }
+}

@@ -799,3 +799,29 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 7) * ITERATIONS,
     );
 }
+
+#[test]
+fn borrowed_temporary_projection_survives_call_and_cleans_on_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ first: string, second: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn make() -> Item {{ Item {{ first: heap(), second: heap() }} }}
+fn inspect(text: borrow string, extra: u32) -> u32 {{ text.len() + extra }}
+fn early() -> u32 {{ inspect(make().first.borrow(), {{ return 7; 0 }}) }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += inspect(make().second.borrow(), 1) + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-projection-borrow",
+        &source,
+        (TEXT_BYTES as u32 + 8) * ITERATIONS,
+    );
+}

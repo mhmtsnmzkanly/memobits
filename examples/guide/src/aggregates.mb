@@ -434,6 +434,7 @@ test fn read_nested_fields_from_temporary_record() {
 type LiteralText { note: string, text: string }
 type LiteralWrapper { inner: LiteralText }
 fn temporary_texts() -> List<string> { ["first", "second"] }
+fn temporary_text_width(text: borrow string) -> u32 { text.len() }
 
 // Temporary aggregate literals can be read through a field without retaining
 // their owner. Heap-owning fields are cleaned up after the read.
@@ -449,6 +450,8 @@ test fn read_fields_from_temporary_literals() {
     assert(count == 2);
     assert(tuple_value == 40);
     assert(indexed_text.len() == 6);
+    assert(temporary_text_width((LiteralText { note: "x", text: "borrow" }).text.borrow()) == 6);
+    assert(temporary_text_width(temporary_texts()[0].borrow()) == 5);
     assert(owned_text.len() == 5);
     assert(boxed_text.len() == 3);
     assert(nested_text.len() == 6);

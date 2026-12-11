@@ -2,12 +2,14 @@
 use super::{is_scalar, read_type, Checker, IrAccess, ResolvedArgument, Ty, UNIT};
 use memobits_syntax::{Expr, ExprKind};
 
-fn temporary_root(expr: &Expr) -> bool {
+pub(super) fn temporary_root(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => temporary_root(base),
         ExprKind::Call { .. }
         | ExprKind::Struct { .. }
         | ExprKind::Tuple(_)
+        | ExprKind::Array(_)
+        | ExprKind::RepeatArray { .. }
         | ExprKind::If { .. }
         | ExprKind::Match { .. }
         | ExprKind::Block(_) => true,
