@@ -173,3 +173,87 @@ fn main() {{ {body} }}
         assert!(stderr.contains("TE017"), "{body}: {stderr}");
     }
 }
+
+#[test]
+fn temporary_aggregate_borrow_arguments_run_without_escaping() {
+    let f = Fixture::new("memobits-f04-temporary-borrow");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-borrow'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+type Item { text: string, n: u32 }
+fn make() -> Item { let text := "x".concat("y"); Item { text: text, n: 40 } }
+fn inspect(item: borrow Item) -> u32 { item.text.len() + item.n }
+fn main() -> u32 { inspect(make().borrow()) }
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "f04-borrow.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-borrow.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}
+
+#[test]
+fn temporary_borrow_handles_supported_aggregate_kinds_and_rejects_escape() {
+    let f = Fixture::new("memobits-f04-borrow-kinds");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-borrow-kinds'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::Box;
+type Label { text: string }
+type State [Empty, Full(u32)]
+fn tuple() -> (u32, u32) { (20, 22) }
+fn array() -> array<u32, 2> { [20, 22] }
+fn state() -> State { State::Full(42) }
+fn boxed() -> Box<Label> { let text := "hi".concat(""); Box(Label { text: text }) }
+fn tuple_sum(pair: borrow (u32, u32)) -> u32 { pair.0 + pair.1 }
+fn array_sum(values: borrow array<u32, 2>) -> u32 { values[0] + values[1] }
+fn state_value(value: borrow State) -> u32 { match value { State::Empty => 0, State::Full(n) => n } }
+fn boxed_len(value: borrow Box<Label>) -> u32 { value.text.len() }
+fn main() -> u32 { tuple_sum(tuple().borrow()) + array_sum(array().borrow()) + state_value(state().borrow()) + boxed_len(boxed().borrow()) }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(128)\n");
+    let build = f.run(&["build", "--output", "f04-borrow-kinds.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-borrow-kinds.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(128)\n");
+
+    for body in [
+        "let r := make().borrow();",
+        "take(make().share());",
+        "inspect({ make().borrow() });",
+        "let indirect := inspect; indirect(make().borrow());",
+        "inspect(other().borrow());",
+    ] {
+        f.write(
+            "src/main.mb",
+            format!(
+                r#"
+type Item {{ text: string }}
+type Other {{ text: string }}
+fn make() -> Item {{ Item {{ text: "hello" }} }}
+fn other() -> Other {{ Other {{ text: "hello" }} }}
+fn take(item: share Item) {{}}
+fn inspect(item: borrow Item) {{}}
+fn main() {{ {body} }}
+"#
+            ),
+        );
+        let result = f.run(&["check"]);
+        assert!(!result.status.success(), "accepted {body}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("TE0"), "{body}: {stderr}");
+    }
+}

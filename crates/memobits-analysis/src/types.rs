@@ -3823,9 +3823,16 @@ impl Checker {
             let argument = arg as *const Expr as usize;
             match (&parameter.ty, parameter.access) {
                 (Ty::String, IrAccess::Owned) => self.concat_destination = Some(argument),
-                (Ty::String | Ty::List(_), IrAccess::Borrow) => {
-                    self.temporary_borrow_argument = Some(argument)
-                }
+                (
+                    Ty::String
+                    | Ty::List(_)
+                    | Ty::Box(_)
+                    | Ty::Struct(..)
+                    | Ty::Tuple(..)
+                    | Ty::Enum(..)
+                    | Ty::Array(..),
+                    IrAccess::Borrow,
+                ) => self.temporary_borrow_argument = Some(argument),
                 _ => {}
             }
         }
@@ -4564,6 +4571,16 @@ impl Checker {
             {
                 Some(inner)
             }
+            (
+                Some(
+                    inner @ (Ty::Box(_)
+                    | Ty::Struct(..)
+                    | Ty::Tuple(..)
+                    | Ty::Enum(..)
+                    | Ty::Array(..)),
+                ),
+                ExprKind::Call { callee, .. },
+            ) if self.direct_callee(callee) => Some(inner),
             _ => None,
         };
         if let Some(inner) = temporary_inner.filter(|_| {
@@ -4574,6 +4591,7 @@ impl Checker {
             if *inner == Ty::String {
                 self.concat_destination = Some(base as *const Expr as usize);
             }
+            self.allow_array_value(base);
             let receiver = self.expr(base, Some(inner));
             self.concat_destination = previous;
             return match (receiver, inner) {
@@ -4582,6 +4600,23 @@ impl Checker {
                     inner: Box::new(ty),
                     origin: ReferenceOrigin::Temporary,
                 },
+                (ty, expected)
+                    if compatible(&ty, expected)
+                        && matches!(
+                            ty,
+                            Ty::Box(_)
+                                | Ty::Struct(..)
+                                | Ty::Tuple(..)
+                                | Ty::Enum(..)
+                                | Ty::Array(..)
+                        ) =>
+                {
+                    Ty::Reference {
+                        access,
+                        inner: Box::new(ty),
+                        origin: ReferenceOrigin::Temporary,
+                    }
+                }
                 (ty @ (Ty::Never | Ty::Error), _) => ty,
                 _ => {
                     self.error(

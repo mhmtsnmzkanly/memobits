@@ -415,3 +415,25 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-box-builtins", &source, 31 * ITERATIONS);
 }
+
+#[test]
+fn temporary_aggregate_borrow_arguments_release_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ text: string, n: u32 }}
+fn make() -> Item {{ let text := "{text}".concat(""); Item {{ text: text, n: 1 }} }}
+fn inspect(item: borrow Item, extra: u32) -> u32 {{ item.text.len() + item.n + extra }}
+fn early() -> u32 {{ inspect(make().borrow(), {{ return 9; 0 }}) }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += inspect(make().borrow(), 0) - {TEXT_BYTES};
+        total += early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-aggregate-borrow", &source, 10 * ITERATIONS);
+}

@@ -406,3 +406,11 @@ test fn temporary_box_builtin_reads() {
     assert(temporary_list_box().capacity() >= 2u32);
     assert(temporary_list_box().get(1).is_some());
 }
+
+fn inspect_temporary_record(record: borrow TemporaryMethodRecord) -> u32 {
+    record.text.len() + record.tag
+}
+
+test fn borrow_temporary_record_for_direct_call() {
+    assert(inspect_temporary_record(temporary_method_record().borrow()) == 42u32);
+}

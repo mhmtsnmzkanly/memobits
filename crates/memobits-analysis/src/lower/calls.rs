@@ -111,6 +111,12 @@ impl Builder<'_> {
     ) -> Option<Operand> {
         let direct_string = direct && parameter.ty == Type::String;
         let direct_list = direct && matches!(parameter.ty, Type::List(_) | Type::Box(_));
+        let direct_aggregate_borrow = direct
+            && parameter.access == Access::Borrow
+            && matches!(
+                parameter.ty,
+                Type::Box(_) | Type::Struct(_) | Type::Enum(_) | Type::Array { .. }
+            );
         let direct_owned_string_aggregate = direct
             && parameter.access == Access::Owned
             && (self.is_string_transport_owner(&parameter.ty)
@@ -128,7 +134,9 @@ impl Builder<'_> {
             }
             ExprKind::Call {
                 callee: conversion, ..
-            } if (direct_string || direct_list) && parameter.access == Access::Borrow => {
+            } if (direct_string || direct_list || direct_aggregate_borrow)
+                && parameter.access == Access::Borrow =>
+            {
                 match &conversion.kind {
                     ExprKind::Field { base, name }
                         if name == "borrow"
@@ -145,7 +153,22 @@ impl Builder<'_> {
             _ => None,
         };
         let value = if let Some(base) = temporary_receiver {
-            self.lower_with_temporary_owner(base)?
+            if direct_aggregate_borrow {
+                let value = self.lower_expr(base)?;
+                if matches!(value.source, Source::Local(_)) {
+                    value
+                } else {
+                    let owner = self.hidden_local(
+                        "temporary borrowed argument",
+                        parameter.ty.clone(),
+                        base.span,
+                    );
+                    self.initialize_local(owner, consume(value), base.span);
+                    op(Source::Local(owner), base.span)
+                }
+            } else {
+                self.lower_with_temporary_owner(base)?
+            }
         } else {
             self.lower_expr(argument)?
         };

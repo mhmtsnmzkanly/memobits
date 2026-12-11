@@ -1247,3 +1247,16 @@ Open (not fixed):
   The capped-memory test repeats normal and early-exit cases 2,048 times.
   The guide passed 277 tests and the documented source, Wasmi, and Wasmtime
   runs returned `Ok(i32(42))`.
+
+## F04e — Borrow temporary aggregate call results
+
+- Direct internal calls can receive an explicit `.borrow()` of an owned Box,
+  struct, tuple, enum, or array call result. The owner is staged for the call
+  and remains live while later arguments run. Stored borrows, indirect calls,
+  mismatched types, and temporary `.share()` remain rejected.
+- Verified `cargo test -p memobits-analysis --tests` and the
+  `f04_temporary_fields` (8 passed) and `fw07_memory_stability` (11 passed)
+  CLI targets with default and no-default features. The latter includes
+  2,048 capped-memory iterations with an early exit in a later argument.
+  The guide passed 278 tests and documented source, Wasmi, and Wasmtime runs
+  returned `Ok(i32(42))`.

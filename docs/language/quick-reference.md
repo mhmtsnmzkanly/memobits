@@ -48,7 +48,9 @@ fn update(p: share Point) { p.x = 42; }
 ```
 
 Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`. String
-literals can also be passed directly to a `borrow string` parameter.
+literals can also be passed directly to a `borrow string` parameter. An owned
+aggregate call result can be passed to a direct internal `borrow` parameter
+with `make().borrow()` for the duration of that call.
 The access mode follows the colon in named parameters. A bare type is owned;
 primitives copy, but aggregate owners move. Do not implicitly move a field
 or indexed element out of its parent. For supported places, use

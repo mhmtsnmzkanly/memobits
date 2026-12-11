@@ -506,6 +506,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   the method arguments are evaluated and is released after the call or an
   early exit from a later argument. The same rule applies to user methods
   through a temporary `Box<T>` call result.
+- An owned aggregate call result can be borrowed with `.borrow()` as an
+  immediate argument to a direct internal call. The owner remains live through
+  the argument evaluation and call, and is released on normal or early exit.
+  Storing the temporary borrow and sharing it remain gated.
 - **Fixed-array spelling.** `Array<T, N>` is the target spelling, consistent
   with `List<T>`, `Option<T>` and other applied types. The earlier
   `array(T; N)` proposal is withdrawn. `Bytes<N>` remains a compatibility

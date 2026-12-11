@@ -37,7 +37,7 @@ when not imported from `alloc::Box`).
 
 | Expression | Result | Layer | Behavior and rules |
 | --- | --- | --- | --- |
-| `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner/reference, or from an admitted direct `string`/`List<T>` call result or interpolating literal passed directly to a `borrow` parameter. Deref-coerces `Box<T>` when `borrow T` is expected. |
+| `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner/reference, or from an admitted direct owned call result or interpolating literal passed directly to an internal `borrow` parameter. Deref-coerces `Box<T>` when `borrow T` is expected. |
 | `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a named `var` owner, a `share` parameter, or a field/element projection of one. Deref-coerces `Box<T>` when `share T` is expected. |
 | `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Rejected for aggregates (`TE017`). |
 
