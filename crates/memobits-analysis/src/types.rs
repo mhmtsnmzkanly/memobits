@@ -5825,10 +5825,103 @@ impl Checker {
     /// read-only references to aggregates. Arms are checked with a pattern
     /// matrix: an arm no value reaches is unreachable (TE032) and the match
     /// must cover every value (TE031, naming uncovered example patterns).
+    /// Read a pattern binding's declared type without checking the arm early.
+    fn match_pattern_binding_type(
+        &self,
+        pattern: &Pattern,
+        expected: &Ty,
+        name: &str,
+    ) -> Option<Ty> {
+        match &pattern.kind {
+            PatternKind::Binding(binding) if binding == name => {
+                if self
+                    .contextual_variant(std::slice::from_ref(binding), pattern.span, Some(expected))
+                    .is_some()
+                    || self
+                        .prelude_variant(std::slice::from_ref(binding))
+                        .is_some()
+                {
+                    None
+                } else {
+                    Some(expected.clone())
+                }
+            }
+            PatternKind::At {
+                binding,
+                pattern: nested,
+            } => {
+                if binding == name {
+                    Some(expected.clone())
+                } else {
+                    self.match_pattern_binding_type(nested, expected, name)
+                }
+            }
+            PatternKind::Variant { path, slots } => {
+                let (resolved, Some(variant)) =
+                    self.contextual_variant(path, pattern.span, Some(expected))?
+                else {
+                    return None;
+                };
+                if &resolved != expected {
+                    return None;
+                }
+                let Ty::Enum(id, _) = expected else {
+                    return None;
+                };
+                let info = self.table.info(*id);
+                let payload = &info.variants.get(variant as usize)?.payload;
+                if payload.len() != slots.len() {
+                    return None;
+                }
+                slots
+                    .iter()
+                    .zip(payload)
+                    .find_map(|(slot, ty)| self.match_pattern_binding_type(slot, ty, name))
+            }
+            PatternKind::Tuple(slots) => {
+                let Ty::Tuple(id, _, _) = expected else {
+                    return None;
+                };
+                let info = self.table.info(*id);
+                if slots.len() != info.fields.len() {
+                    return None;
+                }
+                slots.iter().zip(&info.fields).find_map(|(slot, field)| {
+                    self.match_pattern_binding_type(slot, &field.ty, name)
+                })
+            }
+            PatternKind::Struct { ty, fields, .. } => {
+                let Ty::Struct(id, _) = expected else {
+                    return None;
+                };
+                if self.table.resolve(&self.module, ty).ok().as_ref() != Some(expected) {
+                    return None;
+                }
+                let info = self.table.info(*id);
+                fields.iter().find_map(|field| {
+                    let ty = &info
+                        .fields
+                        .iter()
+                        .find(|declared| declared.name == field.field)?
+                        .ty;
+                    self.match_pattern_binding_type(&field.pattern, ty, name)
+                })
+            }
+            PatternKind::Or(alternatives) => {
+                let mut types = alternatives.iter().map(|alternative| {
+                    self.match_pattern_binding_type(alternative, expected, name)
+                });
+                let ty = types.next()??;
+                types.all(|other| other.as_ref() == Some(&ty)).then_some(ty)
+            }
+            _ => None,
+        }
+    }
+
     /// Look ahead for a fixed numeric type before defaulting a leading
     /// literal. Do not check arm expressions out of order: lowering consumes
     /// their expression and binding facts in source order.
-    fn match_numeric_context(&self, arms: &[MatchArm]) -> Option<Ty> {
+    fn match_numeric_context(&self, arms: &[MatchArm], column: Option<&Ty>) -> Option<Ty> {
         fn tail(expr: &Expr) -> &Expr {
             match &expr.kind {
                 ExprKind::Block(block) if block.statements.is_empty() => {
@@ -5864,27 +5957,91 @@ impl Checker {
                 callee,
                 type_arguments,
                 interface,
+                arguments,
                 ..
             } if type_arguments.is_empty() && interface.is_none() => {
-                let ExprKind::Path(path) = &callee.kind else {
-                    return None;
-                };
-                let [callee_name] = path.as_slice() else {
-                    return None;
-                };
-                if pattern_binds(&arm.pattern, callee_name)
-                    || self
-                        .scopes
+                if let ExprKind::Field { base, name } = &callee.kind {
+                    let ExprKind::Path(path) = &base.kind else {
+                        return None;
+                    };
+                    let [base_name] = path.as_slice() else {
+                        return None;
+                    };
+                    let receiver = if pattern_binds(&arm.pattern, base_name) {
+                        self.match_pattern_binding_type(&arm.pattern, column?, base_name)?
+                    } else {
+                        self.scopes
+                            .iter()
+                            .rev()
+                            .find_map(|scope| scope.get(base_name))?
+                            .ty
+                            .clone()
+                    };
+                    let (receiver, _) = peel_boxes(read_type(receiver));
+                    let matching: Vec<_> = self
+                        .extension_candidates
                         .iter()
-                        .rev()
-                        .any(|scope| scope.contains_key(callee_name))
-                {
-                    return None;
+                        .filter(|candidate| {
+                            candidate.interface.is_none() && candidate.methods.contains_key(name)
+                        })
+                        .collect();
+                    if name == "len"
+                        && arguments.is_empty()
+                        && matches!(receiver, Ty::String | Ty::List(_) | Ty::Array(_, _))
+                        && matching.is_empty()
+                    {
+                        Ty::Primitive("u32")
+                    } else {
+                        // Generic candidates may specialize to this receiver and change
+                        // selection; leave those to ordinary ordered checking.
+                        if !matches!(receiver, Ty::Struct(..) | Ty::Enum(..)) || name == "to_u32" {
+                            return None;
+                        }
+                        if matching
+                            .iter()
+                            .any(|candidate| candidate.generic_target.is_some())
+                        {
+                            return None;
+                        }
+                        let mut applicable = matching.into_iter().filter(|candidate| {
+                            candidate.target == receiver
+                                && candidate.visible
+                                && (candidate.local || candidate.public_methods.contains(name))
+                        });
+                        let candidate = applicable.next()?;
+                        if applicable.next().is_some()
+                            || candidate.generic_methods.iter().any(|method| {
+                                method.name == *name && !method.generic_parameters.is_empty()
+                            })
+                        {
+                            return None;
+                        }
+                        candidate.methods.get(name)?.2.clone()
+                    }
+                } else {
+                    let ExprKind::Path(path) = &callee.kind else {
+                        return None;
+                    };
+                    let [callee_name] = path.as_slice() else {
+                        return None;
+                    };
+                    if pattern_binds(&arm.pattern, callee_name)
+                        || self
+                            .scopes
+                            .iter()
+                            .rev()
+                            .any(|scope| scope.contains_key(callee_name))
+                    {
+                        return None;
+                    }
+                    let Ty::Function(_, result, _, _) = self.functions.get(callee_name)? else {
+                        return None;
+                    };
+                    (**result).clone()
                 }
-                let Ty::Function(_, result, _, _) = self.functions.get(callee_name)? else {
-                    return None;
-                };
-                (**result).clone()
+            }
+            ExprKind::Path(path) if path.len() == 1 && pattern_binds(&arm.pattern, &path[0]) => {
+                self.match_pattern_binding_type(&arm.pattern, column?, &path[0])?
             }
             ExprKind::Path(path) if path.len() == 1 && !pattern_binds(&arm.pattern, &path[0]) => {
                 self.scopes
@@ -6052,7 +6209,7 @@ impl Checker {
         let is_try = is_try_match(arms);
         let consuming = !borrowed && column.is_some();
         let numeric_context = if expected.is_none() && !is_try {
-            self.match_numeric_context(arms)
+            self.match_numeric_context(arms, column.as_ref())
         } else {
             None
         };

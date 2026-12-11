@@ -367,6 +367,9 @@ fn matches_can_sit_in_owned_value_positions() {
 fn match_numeric_context_preserves_explicit_types_and_range_checks() {
     lower("fn main() -> u32 { let n := match true { true => 0, false => 7u32 }; n }");
     lower("fn value() -> u32 { 7 } fn main() -> u32 { let n := match true { true => 0, false => value() }; n }");
+    lower("type State [ Empty, Full(string) ] fn main() -> u32 { let state := State::Full(\"hello\"); let n := match state { State::Empty => 0, State::Full(text) => text.len() }; n }");
+    lower("type State [ Empty, Full(u32) ] fn main() -> u32 { let state := State::Full(7u32); let n := match state { State::Empty => 0, State::Full(value) => value }; n }");
+    lower("fn main() -> u32 { let text := \"test\"; let n := match true { true => 0, false => text.len() }; n }");
     lower("fn main() -> i32 { let n := match true { true => 0, false => 7 }; n }");
     lower("fn main() -> u32 { match true { true => 0, false => 7 } }");
 

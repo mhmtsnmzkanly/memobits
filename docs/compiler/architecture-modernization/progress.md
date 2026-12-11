@@ -1311,3 +1311,10 @@ then clears the List; alias and loan checks remain independent gates.
 F40 follow-up: a later direct call to an unshadowed function with a numeric
 return type can supply context for leading numeric literals in a match.
 Method calls and pattern-bound values remain separate inference cases.
+
+
+F40 pattern and method follow-up: leading match literals can use the declared
+type of a later pattern binding, a supported `len()` call, or an unambiguous
+nongeneric nominal method result. Pattern types are inspected without checking
+or evaluating arms out of order; ambiguous and generic cases retain the
+explicit-type workaround.

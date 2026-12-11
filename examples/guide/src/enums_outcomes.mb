@@ -1174,6 +1174,12 @@ test fn optional_chaining_fields_methods_and_short_circuit() {
     assert(calls == 1);
 }
 
+type MatchMeter { count: u32 } extend {
+    fn value(borrow self) -> u32 { self.count }
+}
+
+type MatchInput [Empty, Text(string), Number(u32), Meter(MatchMeter)]
+
 fn match_count() -> u32 { 7 }
 
 // An untyped numeric arm can use the type supplied by a later arm.
@@ -1187,6 +1193,27 @@ test fn match_literals_use_later_numeric_context() {
     assert(leading == 0u32);
     assert(reversed == 0u32);
     assert(from_call == 7u32);
+    let text_input := MatchInput::Text("hello");
+    let text_count := match text_input {
+        MatchInput::Empty => 0,
+        MatchInput::Text(text) => text.len(),
+        _ => 0,
+    };
+    assert(text_count == 5u32);
+    let number_input := MatchInput::Number(7);
+    let number := match number_input {
+        MatchInput::Empty => 0,
+        MatchInput::Number(value) => value,
+        _ => 0,
+    };
+    assert(number == 7u32);
+    let meter_input := MatchInput::Meter(MatchMeter { count: 9 });
+    let meter := match meter_input {
+        MatchInput::Empty => 0,
+        MatchInput::Meter(value) => value.value(),
+        _ => 0,
+    };
+    assert(meter == 9u32);
     assert(fraction == -0.5f32);
     assert(default_integer == 0i32);
 }
