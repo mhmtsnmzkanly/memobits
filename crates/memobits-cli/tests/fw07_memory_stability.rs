@@ -495,3 +495,51 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-index-owners", &source, 9 * ITERATIONS);
 }
+
+#[test]
+fn temporary_list_mutations_release_owners_and_preserve_removed_values() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::Box;
+use alloc::List;
+fn words() -> Box<List<string>> {{
+    let word := "{text}".concat("");
+    let values: List<string> = [word];
+    Box(values)
+}}
+fn early() -> u32 {{ words().insert(0, {{ return 9; "unused" }}); 0 }}
+type Holder {{ values: List<string> }}
+fn holder() -> Holder {{
+    let word := "{text}".concat("");
+    Holder {{ values: [word] }}
+}}
+fn pop_word() -> string? {{ words().pop() }}
+fn remove_word() -> string {{ words().remove(0) }}
+fn try_word() -> string {{ let word := try words().pop() else {{ return ""; }}; word }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let popped := match words().pop() {{ Some(word) => word, None => "" }};
+        let removed := remove_word();
+        let returned := match pop_word() {{ Some(word) => word, None => "" }};
+        let tried := try_word();
+        total += tried.len() - {TEXT_BYTES};
+        total += returned.len() - {TEXT_BYTES};
+        total += popped.len() - {TEXT_BYTES};
+        total += removed.len() - {TEXT_BYTES};
+        words().clear();
+        words().reserve(5);
+        words().shrink();
+        words().push("more");
+        let field := holder().values.remove(0);
+        total += field.len() - {TEXT_BYTES};
+        holder().values.push("more");
+        total += early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-list-mutations", &source, 9 * ITERATIONS);
+}

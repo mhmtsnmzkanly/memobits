@@ -1013,3 +1013,20 @@ test fn read_from_temporary_collection_indices() {
     assert(temporary_index_numbers()[0] + temporary_index_numbers()[1] == 42u32);
     assert(temporary_index_box()[0] == 42u32);
 }
+
+// A temporary List may be mutated. Values removed from it become new owners.
+fn temporary_mutable_words() -> Box<List<string>> {
+    let word := "hi".concat("!");
+    let values: List<string> = [word];
+    Box(values)
+}
+
+fn temporary_mutable_numbers() -> List<u32> { [20, 22] }
+
+test fn mutate_temporary_lists() {
+    let first := temporary_mutable_numbers().remove(0);
+    let last := match temporary_mutable_numbers().pop() { Some(n) => n, None => 0u32 };
+    let word := match temporary_mutable_words().pop() { Some(value) => value, None => "" };
+    assert(first + last == 42u32);
+    assert(word.len() == 3u32);
+}

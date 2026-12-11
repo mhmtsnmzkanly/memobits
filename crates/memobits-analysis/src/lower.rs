@@ -2073,7 +2073,15 @@ impl<'a> Builder<'a> {
     fn list_place(&mut self, base: &Expr) -> Option<ListPlace> {
         let depth = self.box_depth(base);
         if depth > 0 {
-            let (root, mut projections) = self.lower_place(base)?;
+            let (root, mut projections) = if matches!(base.kind, ExprKind::Call { .. }) {
+                let value = self.lower_expr(base)?;
+                let ty = self.operand_type(value)?;
+                let owner = self.hidden_local("temporary boxed list", ty, base.span);
+                self.initialize_local(owner, consume(value), base.span);
+                (op(Source::Local(owner), base.span), Vec::new())
+            } else {
+                self.lower_place(base)?
+            };
             for _ in 0..depth {
                 projections.push(Projection::Deref);
             }
@@ -2082,6 +2090,13 @@ impl<'a> Builder<'a> {
         if let ExprKind::Index { .. } | ExprKind::Field { .. } = base.kind {
             let (root, positions) = self.lower_place(base)?;
             return Some(ListPlace::Element(root, positions));
+        }
+        if matches!(base.kind, ExprKind::Call { .. }) {
+            let value = self.lower_expr(base)?;
+            let ty = self.operand_type(value)?;
+            let owner = self.hidden_local("temporary list", ty, base.span);
+            self.initialize_local(owner, consume(value), base.span);
+            return Some(ListPlace::Local(owner));
         }
         let PathTarget::Local(local) = self.path(base) else {
             unreachable!("checked List receiver")
@@ -4739,11 +4754,17 @@ impl<'a> Builder<'a> {
                     if name == "pop" {
                         let place = self.list_place(base)?;
                         let target = self.list_target(place, base.span)?;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::ListPop { target },
-                            self.ty(expr),
-                        );
+                        let ty = self.ty(expr);
+                        let result =
+                            self.emit(expr.span, InstructionKind::ListPop { target }, ty.clone())?;
+                        if let Some(ty) = ty.filter(|ty| self.is_string_owner_struct(ty)) {
+                            // A returned Option can own its popped element.
+                            // Track it across cleanup of the temporary List.
+                            let owner = self.hidden_local("popped value", ty, expr.span);
+                            self.initialize_local(owner, consume(result), expr.span);
+                            return Some(consume(op(Source::Local(owner), expr.span)));
+                        }
+                        return Some(result);
                     }
                     if name == "push" {
                         // The place path (indices) is evaluated first, then the

@@ -1287,3 +1287,16 @@ Open (not fixed):
   The 2,048-iteration capped-memory test covers heap-owning indexed elements
   and early exit. The guide passed 280 tests; documented source, Wasmi and
   Wasmtime runs returned `Ok(i32(42))`.
+
+## F04h — Mutating temporary Lists
+
+- Owned temporary List call results and List fields of temporary owners can
+  receive mutating List methods. Removed elements transfer to the caller;
+  remaining elements and temporary owners are cleaned up at scope exit.
+- Fixed the lifetime of a heap-owning `pop()` result returned directly from a
+  function by staging it before the List owner's cleanup.
+- Verified the analysis test suite and relevant CLI tests with both default
+  and no-default features. A 2,048-iteration capped-memory test covers
+  `pop`, `remove`, `try`, direct return, mutation, and early argument exit.
+  The guide passed 281 tests and source, Wasmi, and Wasmtime runs returned
+  `Ok(i32(42))`.

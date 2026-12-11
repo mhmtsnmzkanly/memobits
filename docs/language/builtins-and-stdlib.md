@@ -118,7 +118,7 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | `get(index: u32) -> T?` | `borrow self` | `alloc` | **Primitive elements only** (`TE022` for non-copyable elements; use `xs[i]` in place or `pop()`/`remove()`). Returns `None` when `index >= len()`. |
 | `contains(value: T) -> bool` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
 | `index_of(value: T) -> u32?` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
-| `push(value: T) -> Unit` | `share self` | `alloc` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`). |
+| `push(value: T) -> Unit` | `share self` | `alloc` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`) or an owned temporary List call result. |
 | `pop() -> T?` | `share self` | `alloc` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
 | `insert(index: u32, value: T) -> Unit` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
 | `remove(index: u32) -> T` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |

@@ -149,13 +149,16 @@ fn main() -> u32 {
 }
 
 #[test]
-fn temporary_box_read_cannot_escape_or_mutate_its_owner() {
+fn temporary_box_view_cannot_escape_or_mutate_borrowed_owner() {
     let f = Fixture::new("memobits-f04-box-builtins-negative");
     f.write(
         "project.toml",
         "[package]\nname='f04-box-negative'\nentry='main::main'\n",
     );
-    for body in ["let v := text().view(0, 1);", "list().push(4);"] {
+    for body in [
+        "let v := text().view(0, 1);",
+        "let values := list(); let borrowed := values.borrow(); borrowed.push(4);",
+    ] {
         f.write(
             "src/main.mb",
             format!(
@@ -400,4 +403,37 @@ fn main() {{ {body} }}
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(stderr.contains("TE0"), "{body}: {stderr}");
     }
+}
+
+#[test]
+fn temporary_lists_support_owned_mutation_results() {
+    let f = Fixture::new("memobits-f04-list-mutation");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-list-mutation'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::Box;
+use alloc::List;
+fn values() -> List<u32> { [20, 22] }
+fn words() -> Box<List<string>> { let word := "x".concat("y"); let words: List<string> = [word]; Box(words) }
+type Holder { values: List<u32> }
+fn holder() -> Holder { Holder { values: [42] } }
+fn main() -> u32 {
+    let first := values().remove(0);
+    let last := match values().pop() { Some(n) => n, None => 0u32 };
+    let word := match words().pop() { Some(s) => s, None => "" };
+    values().push(3);
+    let field := holder().values.remove(0);
+    first + last + word.len() + field - 42
+}
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(44)\n");
+    let build = f.run(&["build", "--output", "f04-list-mutation.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-list-mutation.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(44)\n");
 }

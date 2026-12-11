@@ -2,6 +2,14 @@
 use super::{is_scalar, read_type, Checker, IrAccess, ResolvedArgument, Ty, UNIT};
 use memobits_syntax::{Expr, ExprKind};
 
+fn temporary_root(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => temporary_root(base),
+        ExprKind::Call { .. } => true,
+        _ => false,
+    }
+}
+
 impl Checker {
     pub(super) fn list_read_receiver(&self, base: &Expr) -> bool {
         match &base.kind {
@@ -10,15 +18,6 @@ impl Checker {
             // An element of an outer List or array, or a field: a place rooted
             // at a local.
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
-                fn temporary_root(expr: &Expr) -> bool {
-                    match &expr.kind {
-                        ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
-                            temporary_root(base)
-                        }
-                        ExprKind::Call { .. } => true,
-                        _ => false,
-                    }
-                }
                 matches!(super::place_root(base), Some(path) if path.len() == 1)
                     || temporary_root(base)
             }
@@ -132,8 +131,10 @@ impl Checker {
                             }
                         )
                 }),
-                _ => false,
+                _ => temporary_root(base) && matches!(receiver, Ty::List(_) | Ty::Box(_)),
             },
+            // A freshly returned owner is writable and cleaned up at scope exit.
+            ExprKind::Call { .. } => matches!(receiver, Ty::List(_) | Ty::Box(_)),
             _ => false,
         };
         if writable {
@@ -143,7 +144,10 @@ impl Checker {
         if boxed
             && !matches!(
                 base.kind,
-                ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+                ExprKind::Path(_)
+                    | ExprKind::Field { .. }
+                    | ExprKind::Index { .. }
+                    | ExprKind::Call { .. }
             )
         {
             self.error(
