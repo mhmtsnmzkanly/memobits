@@ -5860,6 +5860,32 @@ impl Checker {
             {
                 typetable::primitive(&ty.path[0])?
             }
+            ExprKind::Call {
+                callee,
+                type_arguments,
+                interface,
+                ..
+            } if type_arguments.is_empty() && interface.is_none() => {
+                let ExprKind::Path(path) = &callee.kind else {
+                    return None;
+                };
+                let [callee_name] = path.as_slice() else {
+                    return None;
+                };
+                if pattern_binds(&arm.pattern, callee_name)
+                    || self
+                        .scopes
+                        .iter()
+                        .rev()
+                        .any(|scope| scope.contains_key(callee_name))
+                {
+                    return None;
+                }
+                let Ty::Function(_, result, _, _) = self.functions.get(callee_name)? else {
+                    return None;
+                };
+                (**result).clone()
+            }
             ExprKind::Path(path) if path.len() == 1 && !pattern_binds(&arm.pattern, &path[0]) => {
                 self.scopes
                     .iter()

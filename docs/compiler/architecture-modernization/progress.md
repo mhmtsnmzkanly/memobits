@@ -1306,3 +1306,8 @@ OWN-08 follow-up: heap String replacement now propagates ownership through
 forwarded share parameters and aggregate element addresses to the caller. A
 bounded-memory regression replaces heap text through a forwarded List element,
 then clears the List; alias and loan checks remain independent gates.
+
+
+F40 follow-up: a later direct call to an unshadowed function with a numeric
+return type can supply context for leading numeric literals in a match.
+Method calls and pattern-bound values remain separate inference cases.

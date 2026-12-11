@@ -366,10 +366,15 @@ fn matches_can_sit_in_owned_value_positions() {
 #[test]
 fn match_numeric_context_preserves_explicit_types_and_range_checks() {
     lower("fn main() -> u32 { let n := match true { true => 0, false => 7u32 }; n }");
+    lower("fn value() -> u32 { 7 } fn main() -> u32 { let n := match true { true => 0, false => value() }; n }");
     lower("fn main() -> i32 { let n := match true { true => 0, false => 7 }; n }");
     lower("fn main() -> u32 { match true { true => 0, false => 7 } }");
 
     for (source, code) in [
+        (
+            "fn value() -> u8 { 7 } fn main() { let n := match true { true => 256, false => value() }; }",
+            "TE008",
+        ),
         (
             "fn main() { let n := match true { true => 256, false => 7u8 }; }",
             "TE008",

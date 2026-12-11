@@ -1174,15 +1174,19 @@ test fn optional_chaining_fields_methods_and_short_circuit() {
     assert(calls == 1);
 }
 
+fn match_count() -> u32 { 7 }
+
 // An untyped numeric arm can use the type supplied by a later arm.
 test fn match_literals_use_later_numeric_context() {
     let count: u32 = 7;
     let leading := match true { true => 0, false => count };
     let reversed := match false { true => count, false => 0 };
+    let from_call := match false { true => 0, false => match_count() };
     let fraction := match true { true => -0.5, false => 1.0f32 };
     let default_integer := match true { true => 0, false => 1 };
     assert(leading == 0u32);
     assert(reversed == 0u32);
+    assert(from_call == 7u32);
     assert(fraction == -0.5f32);
     assert(default_integer == 0i32);
 }
