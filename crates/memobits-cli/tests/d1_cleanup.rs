@@ -367,7 +367,10 @@ fn swap_allows_dynamic_indices_and_preserves_other_loan_diagnostics() {
     let check = f.run(&["check"]);
     assert!(!check.status.success());
     let stderr = String::from_utf8_lossy(&check.stderr);
-    assert!(stderr.contains("BE005"), "expected overlapping-loan error: {stderr}");
+    assert!(
+        stderr.contains("BE005"),
+        "expected overlapping-loan error: {stderr}"
+    );
     assert!(!stderr.contains("swap needs two disjoint places"));
 }
 
