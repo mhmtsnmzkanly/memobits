@@ -206,6 +206,28 @@ pub(crate) fn direct_share_owner(
         .then_some(*local)
 }
 
+/// Resolve a writable call argument to its owning local or forwarded share.
+pub(crate) fn share_write_root(
+    function: &Function,
+    argument: &Operand,
+) -> Option<(LocalId, Option<usize>)> {
+    if argument.mode != UseMode::Share {
+        return None;
+    }
+    let (local, parameter) = swap_root(function, argument)?;
+    if parameter.is_some()
+        || (!function.parameter_locals.contains(&local)
+            && function
+                .locals
+                .get(local.0 as usize)
+                .is_some_and(|local| local.mutable))
+    {
+        Some((local, parameter))
+    } else {
+        None
+    }
+}
+
 /// Capture the outgoing descriptor before any lexical cleanup runs. This
 /// temporary can only feed the return at the end of the same block. Final
 /// iteration-loan reads may follow the capture before cleanup.

@@ -1165,16 +1165,6 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
             "BE005",
             "while it is borrowed",
         ),
-        (
-            r#"type Label { text: string } fn set(label: share Label) { label.text = "a".concat("b"); } fn forward(label: share Label) { set(label); } fn main() { var label := Label { text: "x" }; forward(label.share()); }"#,
-            "TE018",
-            "heap String replacement requires a direct share of a whole mutable caller local",
-        ),
-        (
-            r#"use alloc::List; type Label { text: string } fn set(label: share Label) { label.text = "a".concat("b"); } fn forward(items: share List<Label>) { set(items[0].share()); } fn main() { var items: List<Label> = [Label { text: "x" }]; forward(items.share()); }"#,
-            "TE018",
-            "heap String replacement requires a direct share of a whole mutable caller local",
-        ),
     ] {
         f.write("src/main.mb", source);
         let output = f.run(&["build"]);

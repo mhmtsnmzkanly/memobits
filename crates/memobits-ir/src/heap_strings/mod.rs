@@ -10,8 +10,9 @@ use crate::validate::is_console_read_line;
 use patterns::{
     array_binding, array_move_source, call_binding_result, call_targets, direct_share_owner,
     direct_string_tuple_return, enum_binding, immediate_result_match, is_cleanup,
-    local_move_source, owned_call_transfers, return_capture, share_borrows, string_share_parameter,
-    struct_binding, struct_move_source, swap_root, tuple_destructure_extractions,
+    local_move_source, owned_call_transfers, return_capture, share_borrows, share_write_root,
+    string_share_parameter, struct_binding, struct_move_source, swap_root,
+    tuple_destructure_extractions,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -386,7 +387,7 @@ impl<'a> HeapStringCollector<'a> {
                 }
             }
             InstructionKind::Call { callee, arguments } => {
-                self.collect_call(index, function, shares, block, position, callee, arguments);
+                self.collect_call(index, function, block, position, callee, arguments);
             }
             _ => {}
         }
@@ -526,7 +527,6 @@ impl<'a> HeapStringCollector<'a> {
         &mut self,
         index: usize,
         function: &Function,
-        shares: &HashMap<ValueId, Source>,
         block: &Block,
         position: usize,
         callee: &Operand,
@@ -539,12 +539,12 @@ impl<'a> HeapStringCollector<'a> {
             {
                 self.add_move(Slot::Local(index, source), Slot::Local(target, parameter));
             }
-            if let Some(owner) = direct_share_owner(function, shares, argument) {
+            if let Some((owner, parameter)) = share_write_root(function, argument) {
+                let destination = parameter.map_or(Slot::Local(index, owner), |parameter| {
+                    Slot::ShareWrite(index, parameter)
+                });
                 for &callee_id in &targets {
-                    self.add_move(
-                        Slot::ShareWrite(callee_id, arg_pos),
-                        Slot::Local(index, owner),
-                    );
+                    self.add_move(Slot::ShareWrite(callee_id, arg_pos), destination);
                 }
             }
         }

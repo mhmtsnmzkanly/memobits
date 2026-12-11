@@ -233,10 +233,11 @@ fn forwarded_share_lists_relabelled_and_cleared_stay_bounded() {
         r#"use alloc::List;
 type Label {{ text: string, size: u32 }}
 fn width(label: borrow Label) -> u32 {{ label.text.len() + label.size }}
-fn relabel(label: share Label) {{ label.text = "lit"; }}
+fn relabel(label: share Label) {{ label.text = "li".concat("t"); }}
+fn forward_relabel(label: share Label) {{ relabel(label.share()); }}
 fn forward(label: borrow Label) -> u32 {{ width(label) }}
 fn drain(items: share List<Label>) -> u32 {{
-    relabel(items[0].share());
+    forward_relabel(items[0].share());
     let n := width(items[0].borrow()) + forward(items[1].borrow()) - {TEXT_BYTES};
     items.clear();
     n
@@ -542,4 +543,25 @@ fn main() -> u32 {{
 }}"#
     );
     assert_bounded("temporary-list-mutations", &source, 9 * ITERATIONS);
+}
+
+#[test]
+fn forwarded_share_heap_replacement_marks_caller_owner() {
+    let source = format!(
+        r#"type Label {{ text: string }}
+fn set(label: share Label) {{ label.text = "heap".concat(" text"); }}
+fn forward(label: share Label) {{ set(label.share()); }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        var label := Label {{ text: "static" }};
+        forward(label.share());
+        total += label.text.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("forwarded-share-heap-owner", &source, 9 * ITERATIONS);
 }

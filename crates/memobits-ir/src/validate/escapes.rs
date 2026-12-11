@@ -1,7 +1,8 @@
 use crate::heap_strings::patterns::{
     array_binding, array_move_source, call_binding, call_targets, direct_share_owner, enum_binding,
     local_move_source, owned_aggregate_call_argument, owned_call_transfers, return_capture,
-    share_borrows, string_share_parameter, struct_move_source, tuple_destructure_extractions,
+    share_borrows, share_write_root, string_share_parameter, struct_move_source,
+    tuple_destructure_extractions,
 };
 use crate::heap_strings::HeapStrings;
 use crate::ids::{BlockId, FunctionId, LocalId, TypeId};
@@ -269,7 +270,7 @@ fn validate_call_and_capture_shapes(
                     for parameter in &facts.writes_heap {
                         if arguments
                             .get(*parameter)
-                            .and_then(|arg| direct_share_owner(function, shares, arg))
+                            .and_then(|arg| share_write_root(function, arg))
                             .is_none()
                         {
                             push(

@@ -34,7 +34,6 @@ on current main.
 
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
-| OWN-08 / FW-04 | Repeated share loan fixes; installing heap text through a forwarded share | Whole `borrow`/`share` parameters of heap-owning structs forward to helpers; pass a direct share of the caller's local to a helper that stores new heap text. |
 | LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
 
 These accepted items are not a claim that their implementations have landed.

@@ -1300,3 +1300,9 @@ Open (not fixed):
   `pop`, `remove`, `try`, direct return, mutation, and early argument exit.
   The guide passed 281 tests and source, Wasmi, and Wasmtime runs returned
   `Ok(i32(42))`.
+
+
+OWN-08 follow-up: heap String replacement now propagates ownership through
+forwarded share parameters and aggregate element addresses to the caller. A
+bounded-memory regression replaces heap text through a forwarded List element,
+then clears the List; alias and loan checks remain independent gates.

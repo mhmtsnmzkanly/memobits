@@ -62,7 +62,7 @@ come before architecture work.
 - Accepted language directions that are not implemented yet: function-result
   `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16 (all
   recorded shipped work is reflected in the feature inventory), COL-08,
-  OWN-08 and TOOL-04 to TOOL-07 (see
+  OWN-08 and TOOL-04 to TOOL-07, now shipped (see
   [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).
   Completed order (see the [modernization plan](compiler/architecture-modernization/README.md)):
   WP-00 stabilization, then Phase F (FW-00 to FW-07: diagnostics and reference
