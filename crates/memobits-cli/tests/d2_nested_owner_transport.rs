@@ -170,11 +170,21 @@ fn repeated_nested_string_owners_release_on_normal_and_early_returns() {
         &f,
         "nested-owner-stress",
         &format!(
-            r#"use alloc::List;
+            r#"use alloc::Box;
+use alloc::List;
 type Label {{ text: string, n: u32 }}
 type Outer {{ inner: Label, labels: List<u32>, k: u32 }}
 type Bag {{ items: array<Label, 2>, k: u32 }}
 type Slot [Empty, Full(Outer), One(Label), Many(array<Label, 2>)]
+type Plain {{ tag: u32 }}
+type WithOptionalBox {{ plain: Plain, payload: Box<string>? }}
+fn optional_box_caller(present: bool) -> u32 {{
+    let payload: Box<string>? = if present {{ let heap := "{text}".concat(""); Some(Box(heap)) }} else {{ None }};
+    consume_optional_box(WithOptionalBox {{ plain: Plain {{ tag: 1 }}, payload: payload }})
+}}
+fn consume_optional_box(owner: WithOptionalBox) -> u32 {{
+    owner.plain.tag + (if owner.payload.is_some() {{ 10u32 }} else {{ 0u32 }})
+}}
 fn make_outer() -> Outer {{
     let heap := "{text}".concat("");
     let label := Label {{ text: heap, n: 1 }};
@@ -249,6 +259,8 @@ fn main() -> u32 {{
         total += slot_caller(false, false);
         total += many_caller(true);
         total += many_caller(false);
+        total += optional_box_caller(true);
+        total += optional_box_caller(false);
         iteration += 1;
     }}
     total
@@ -256,8 +268,8 @@ fn main() -> u32 {{
 "#
         ),
     );
-    // Per iteration: 7 + 4098 + 5 + 4098 + 9 + 3 + 3 + 11 + 4098 + 11 + 13 = 12356.
-    let expected = 12_356u32 * ITERATIONS;
+    // Per iteration: 7 + 4098 + 5 + 4098 + 9 + 3 + 3 + 11 + 4098 + 11 + 13 + 11 + 1 = 12368.
+    let expected = 12_368u32 * ITERATIONS;
     run_source_and_wasm(
         &f,
         "nested-owner-stress.wasm",

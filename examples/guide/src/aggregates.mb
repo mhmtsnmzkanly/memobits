@@ -4,6 +4,7 @@
 // List<string>, and nested List fields (through sixteen levels) are also
 // supported by library Component exports. Their WIT canonical adapters copy
 // owned values and reclaim them after each call; see examples/topics/component.
+use alloc::Box;
 use alloc::List;
 type TextRecord { text: string, tag: u32 }
 // Inline anonymous enum declarations keep their nominal identity by source
@@ -331,4 +332,19 @@ test fn string_struct_with_nested_heap_owner_and_list() {
     assert(record.detail.code == 2u32);
     assert(record.labels[0].len() == 3u32);
     assert(record.count == 3u32);
+}
+
+// A plain nested record travels with an optional owned Box through calls.
+type OptionalBoxMetadata { id: u32 }
+type OptionalBoxRecord { metadata: OptionalBoxMetadata, value: Box<u32>? }
+
+fn optional_box_record_value(record: OptionalBoxRecord) -> u32 {
+    record.metadata.id + (if record.value.is_some() { 10u32 } else { 0u32 })
+}
+
+test fn plain_nested_struct_with_optional_box() {
+    let present := OptionalBoxRecord { metadata: OptionalBoxMetadata { id: 1 }, value: Some(Box(42u32)) };
+    let absent := OptionalBoxRecord { metadata: OptionalBoxMetadata { id: 2 }, value: None };
+    assert(optional_box_record_value(present) == 11u32);
+    assert(optional_box_record_value(absent) == 2u32);
 }

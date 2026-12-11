@@ -98,8 +98,8 @@ heap-owning nominal struct beside a `List` field was reproduced and verified
 through source and Wasm in
 `crates/memobits-cli/tests/d2_nested_owner_transport.rs`. The audit's old
 statement that nested heap-owning structs remain rejected is stale for that
-shape. `Box<T>?` combinations and derived `Error` values remain separate
-restrictions.
+shape. The guide also verifies a plain nested struct beside `Box<T>?` and
+returning a derived `Error` with a `string` field by value.
 
 - **Shape:** `type Point { x: i32, y: i32 }` + `type SnakeGame { body: List<Point>, food: Point }`.
 - **Root Cause:**

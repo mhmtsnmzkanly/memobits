@@ -66,11 +66,15 @@ syntax as an executable example.
 | Finding group | Status and next action |
 | --- | --- |
 | F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`. F09 is fixed: whole-struct `borrow`/`share` forwarding from a parameter (directly or through an element/field chain) builds; F32 is fixed in FW-04b. |
-| F31 | Plain nested structs next to a `string` or `List` field are supported. A nested heap-owning struct beside a `List` field is also supported; source, Wasm, and bounded-memory cleanup coverage is in `d2_nested_owner_transport.rs`. Heap-owning structs containing `Box<T>?` beside a plain nested struct, and derived `Error` values with a `string` field returned by value, remain gated by `LE900`. |
 | F32 | Fixed in FW-04b: dynamic same-collection `swap(items[i], items[j])` is supported for Lists and arrays; equal runtime indices are a no-op. Other overlapping loans still fail `BE005`. |
 | F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |
 | F38 | Triaged (architecture task): phase-gated pipeline stops on type errors before ownership runs; requires safe per-function error isolation without analyzing invalid IR. |
 | F39/F40 | Triaged (existing rules): F39 heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md); F40 single-pass literal match-arm inference defaults unconstrained literals to `i32` (mitigated by `LANG-13` suffixes such as `0u32`). |
+
+F31 is closed. The compiler supports nominal nested owners beside a `List` and
+plain nested structs beside an optional `Box`. A derived `Error` with an owned
+`string` field can also be returned by value. See the [aggregates](../../examples/guide/src/aggregates.mb)
+and [outcomes](../../examples/guide/src/enums_outcomes.mb) guide tests.
 
 Previously reported defects F25 (borrowed match on `List`-payload enums), F26
 (consuming match on recursive `List`-payload enums), and F34 (cross-module
