@@ -835,30 +835,30 @@ fn infer_view(binding: &Binding, origin: usize) -> Binding {
     }
 }
 
+fn pattern_binds(pattern: &Pattern, name: &str) -> bool {
+    match &pattern.kind {
+        PatternKind::Binding(binding) => binding == name,
+        PatternKind::At { binding, pattern } => binding == name || pattern_binds(pattern, name),
+        PatternKind::Variant { slots, .. } | PatternKind::Tuple(slots) => {
+            slots.iter().any(|slot| pattern_binds(slot, name))
+        }
+        PatternKind::Struct { fields, .. } => fields
+            .iter()
+            .any(|field| pattern_binds(&field.pattern, name)),
+        PatternKind::Or(alternatives) => alternatives
+            .iter()
+            .any(|pattern| pattern_binds(pattern, name)),
+        PatternKind::Wildcard
+        | PatternKind::Literal(_)
+        | PatternKind::Constant { .. }
+        | PatternKind::Range { .. } => false,
+    }
+}
+
 /// Detect whether a function body assigns directly to one of its parameter
 /// cells. This summary is needed before checking callers so source order does
 /// not affect the access required by a `share fn` parameter.
 fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
-    fn pattern_binds(pattern: &Pattern, name: &str) -> bool {
-        match &pattern.kind {
-            PatternKind::Binding(binding) => binding == name,
-            PatternKind::At { binding, pattern } => binding == name || pattern_binds(pattern, name),
-            PatternKind::Variant { slots, .. } | PatternKind::Tuple(slots) => {
-                slots.iter().any(|slot| pattern_binds(slot, name))
-            }
-            PatternKind::Struct { fields, .. } => fields
-                .iter()
-                .any(|field| pattern_binds(&field.pattern, name)),
-            PatternKind::Or(alternatives) => alternatives
-                .iter()
-                .any(|pattern| pattern_binds(pattern, name)),
-            PatternKind::Wildcard
-            | PatternKind::Literal(_)
-            | PatternKind::Constant { .. }
-            | PatternKind::Range { .. } => false,
-        }
-    }
-
     fn block_has(block: &Block, name: &str, shadowed: bool) -> bool {
         let mut shadowed = shadowed;
         for statement in &block.statements {
@@ -5774,6 +5774,59 @@ impl Checker {
     /// read-only references to aggregates. Arms are checked with a pattern
     /// matrix: an arm no value reaches is unreachable (TE032) and the match
     /// must cover every value (TE031, naming uncovered example patterns).
+    /// Look ahead for a fixed numeric type before defaulting a leading
+    /// literal. Do not check arm expressions out of order: lowering consumes
+    /// their expression and binding facts in source order.
+    fn match_numeric_context(&self, arms: &[MatchArm]) -> Option<Ty> {
+        fn tail(expr: &Expr) -> &Expr {
+            match &expr.kind {
+                ExprKind::Block(block) if block.statements.is_empty() => {
+                    block.tail.as_deref().map_or(expr, tail)
+                }
+                ExprKind::Unary { operator, operand }
+                    if operator == "-" && matches!(operand.kind, ExprKind::Number(_)) =>
+                {
+                    operand
+                }
+                _ => expr,
+            }
+        }
+
+        let ExprKind::Number(first) = &tail(&arms.first()?.body).kind else {
+            return None;
+        };
+        if first.suffix.is_some() {
+            return None;
+        }
+        let arm = arms.iter().skip(1).find(|arm| {
+            !matches!(&tail(&arm.body).kind, ExprKind::Number(raw)
+                if raw.suffix.is_none() && raw.is_float() == first.is_float())
+        })?;
+        let ty = match &tail(&arm.body).kind {
+            ExprKind::Number(raw) => Ty::Primitive(raw.suffix?),
+            ExprKind::TypedNumber { ty, .. } | ExprKind::Cast { target: ty, .. }
+                if ty.arguments.is_empty() && ty.path.len() == 1 =>
+            {
+                typetable::primitive(&ty.path[0])?
+            }
+            ExprKind::Path(path) if path.len() == 1 && !pattern_binds(&arm.pattern, &path[0]) => {
+                self.scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(&path[0]))?
+                    .ty
+                    .clone()
+            }
+            _ => return None,
+        };
+        let compatible_literal = if first.is_float() {
+            floating(&ty)
+        } else {
+            integer(&ty)
+        };
+        compatible_literal.then_some(ty)
+    }
+
     fn match_expr(
         &mut self,
         expr: &Expr,
@@ -5921,6 +5974,11 @@ impl Checker {
         let mut facts = Vec::new();
         let is_try = is_try_match(arms);
         let consuming = !borrowed && column.is_some();
+        let numeric_context = if expected.is_none() && !is_try {
+            self.match_numeric_context(arms)
+        } else {
+            None
+        };
         for arm in arms {
             self.scopes.push(HashMap::new());
             let mut arm_tainted = false;
@@ -5983,7 +6041,9 @@ impl Checker {
                 guarded: arm.guard.is_some(),
                 guard_alternatives,
             });
-            let arm_expected = expected.or(result.as_ref().filter(|ty| **ty != Ty::Never));
+            let arm_expected = expected
+                .or(result.as_ref().filter(|ty| **ty != Ty::Never))
+                .or(numeric_context.as_ref());
             let ty = self.expr(&arm.body, arm_expected);
             self.reject_extraction(&arm.body, &ty);
             self.scopes.pop();

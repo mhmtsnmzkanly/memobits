@@ -69,7 +69,8 @@ syntax as an executable example.
 | F32 | Fixed in FW-04b: dynamic same-collection `swap(items[i], items[j])` is supported for Lists and arrays; equal runtime indices are a no-op. Other overlapping loans still fail `BE005`. |
 | F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |
 | F38 | `mb check` can report ownership errors in other functions when type errors are confined to ordinary function bodies without closures. It uses validated diagnostic IR and emits no artifact. Declaration errors and errors in unsupported body shapes still stop the check before ownership analysis. |
-| F39/F40 | Triaged (existing rules): F39 heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md); F40 single-pass literal match-arm inference defaults unconstrained literals to `i32` (mitigated by `LANG-13` suffixes such as `0u32`). |
+| F39 | Heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md). |
+| F40 | Leading untyped numeric literals in `match` can use a later typed literal, primitive cast, or unshadowed numeric local as context. For other expressions, use an explicit result type or a suffix such as `0u32` when inference needs help. |
 
 F31 is closed. The compiler supports nominal nested owners beside a `List` and
 plain nested structs beside an optional `Box`. A derived `Error` with an owned

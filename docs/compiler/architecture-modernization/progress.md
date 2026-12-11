@@ -1184,3 +1184,11 @@ Open (not fixed):
 - Errors outside supported bodies, including bodies with closures, retain the
   phase gate. The build path retains the ordinary lowering requirements.
 - Verified with `cargo test -p memobits-cli --test check_cli` (8 passed).
+
+## F40 — Numeric context for leading match literals
+
+- Leading untyped numeric arms can use the next typed literal, primitive cast,
+  or unshadowed numeric local as context. The checker visits and lowers arms
+  in source order. Explicit result types and unconstrained defaults still apply.
+- Verified with the `match_enums` integration suite (16 tests), the runnable
+  guide (272 tests), and the documented guide source, Wasmi, and Wasmtime runs.

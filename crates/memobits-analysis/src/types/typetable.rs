@@ -196,7 +196,7 @@ fn within(inner: Span, outer: Span) -> bool {
     inner.source == outer.source && inner.start >= outer.start && inner.end <= outer.end
 }
 
-fn primitive(name: &str) -> Option<Ty> {
+pub(super) fn primitive(name: &str) -> Option<Ty> {
     Some(Ty::Primitive(match name {
         "i8" => "i8",
         "i16" => "i16",

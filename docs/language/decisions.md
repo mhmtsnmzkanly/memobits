@@ -435,6 +435,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   as well as writes lets a module keep invariants and change its representation.
 - A struct literal `Name { field: value }` may not appear directly in an `if`
   condition, where `{` would be ambiguous with the block; parenthesize it.
+- A `match` uses its expected result type when available. With no expected type,
+  leading untyped numeric literal arms can use the next typed numeric literal,
+  primitive cast, or unshadowed numeric local as context. Unconstrained integer
+  and floating literals still default to `i32` and `f64` respectively.
 - `match` arms are separated by commas; the comma is optional after an arm whose
   body is a block.
 - A struct literal may not appear directly as a `match` scrutinee either. An arm
