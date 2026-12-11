@@ -168,3 +168,45 @@ fn main() -> u32 {
         "Result: u32(6)"
     );
 }
+
+#[test]
+fn defaults_do_not_evaluate_before_explicit_values_or_divergence() {
+    let fixture = app_fixture("memobits-lang06-lazy", "lang06");
+    assert_eq!(
+        fixture.result(
+            r#"
+fn bad() -> u32 { let zero: u32 = 0; 1 / zero }
+fn explicit() -> u32 defaults bad() { return 42; }
+fn main() -> u32 { explicit() }
+"#
+        ),
+        "Result: u32(42)"
+    );
+    fixture.write(
+        "src/app.mb",
+        r#"
+fn bad() -> u32 { let zero: u32 = 0; 1 / zero }
+fn forever() -> u32 defaults bad() { loop {} }
+fn main() -> u32 { forever() }
+"#,
+    );
+    let run = fixture.run(&["run", "--fuel", "10000"]);
+    assert!(!run.status.success());
+    let error = String::from_utf8_lossy(&run.stderr);
+    assert!(error.contains("fuel"), "{error}");
+    assert!(!error.contains("division by zero"), "{error}");
+
+    fixture.write(
+        "src/app.mb",
+        r#"
+fn fallback() -> u32 { assert(false); 0 }
+fn crash() -> u32 defaults fallback() { let zero: u32 = 0; 1 / zero }
+fn main() -> u32 { crash() }
+"#,
+    );
+    let run = fixture.run(&["run"]);
+    assert!(!run.status.success());
+    let error = String::from_utf8_lossy(&run.stderr);
+    assert!(error.contains("division"), "{error}");
+    assert!(!error.contains("assertion failed"), "{error}");
+}
