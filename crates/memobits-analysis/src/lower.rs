@@ -902,6 +902,7 @@ struct Builder<'a> {
     explicit_swaps: HashSet<ExprId>,
     self_field_extractions: HashSet<ExprId>,
     temporary_field_extractions: HashSet<ExprId>,
+    temporary_field_unboxes: HashMap<ExprId, Type>,
     consuming_self_fields: HashMap<String, LocalId>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
@@ -1144,6 +1145,7 @@ impl<'a> Builder<'a> {
                 .iter()
                 .copied()
                 .collect(),
+            temporary_field_unboxes: facts.temporary_field_unboxes.iter().cloned().collect(),
             consuming_self_fields: HashMap::new(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
@@ -2634,6 +2636,15 @@ impl<'a> Builder<'a> {
             self.lower_temporary_field_extraction(parent, name, base)?
         } else {
             self.lower_expr(base)?
+        };
+        let source = if let Some(option) = self.temporary_field_unboxes.get(&self.id(base)).cloned()
+        {
+            let Type::Box(inner) = self.operand_type(source)? else {
+                return None;
+            };
+            self.take_box_value(source, option, *inner, span)?
+        } else {
+            source
         };
         let Type::Struct(id) = self.operand_type(source)? else {
             return None;

@@ -567,7 +567,7 @@ fn main() -> u32 {
     let wasm = f.run(&["run", "move-field.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
-    f.write("src/main.mb", r#"use alloc::Box; type Item { text: string } fn box_it() -> Box<Item> { Box(Item { text: "a" }) } fn main() { let value := box_it().text; }"#);
+    f.write("src/main.mb", r#"use alloc::Box; type Item { text: string } fn box_it() -> Box<Item> { Box(Item { text: "a" }) } fn main() { let holder := box_it(); let value := holder.text; }"#);
     let rejected = f.run(&["check"]);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("TE022"));
@@ -601,4 +601,27 @@ fn main() -> u32 { let text := get(); let list := make().inner.others; text.len(
     let rejected = f.run(&["check"]);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("TE022"));
+}
+
+#[test]
+fn move_field_out_of_temporary_box() {
+    let f = Fixture::new("memobits-f04-box-move");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-box-move'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::Box;
+type Item { left: string, right: string }
+fn make() -> Box<Item> { let a := "hello".concat("!"); let b := "ok".concat("!"); Box(Item { left: a, right: b }) }
+fn main() -> u32 { let right := make().right; let left := (if true { make() } else { make() }).left; right.len() + left.len() + 33 }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "box-move.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "box-move.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
 }

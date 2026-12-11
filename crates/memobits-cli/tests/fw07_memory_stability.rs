@@ -747,3 +747,29 @@ fn main() -> u32 {{
         TEXT_BYTES as u32 * ITERATIONS,
     );
 }
+
+#[test]
+fn field_moves_out_of_temporary_boxes_release_all_storage() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::Box;
+type Item {{ first: string, second: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn make() -> Box<Item> {{ Box(Item {{ first: heap(), second: heap() }}) }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let value := (if i % 2 == 0 {{ make() }} else {{ make() }}).second;
+        total += value.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-box-field-move",
+        &source,
+        TEXT_BYTES as u32 * ITERATIONS,
+    );
+}

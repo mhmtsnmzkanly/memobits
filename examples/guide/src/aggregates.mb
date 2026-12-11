@@ -440,12 +440,14 @@ test fn read_fields_from_temporary_literals() {
     let count := (LiteralText { note: "note", text: "ok" }).text.len();
     let tuple_value := (40u32, true).0;
     let owned_text := (LiteralText { note: "keep", text: "moved" }).text;
+    let boxed_text := Box(LiteralText { note: "x", text: "box" }).text;
     let nested_text := (LiteralWrapper { inner: LiteralText { note: "x", text: "nested" } })
         .inner
         .text;
     assert(count == 2);
     assert(tuple_value == 40);
     assert(owned_text.len() == 5);
+    assert(boxed_text.len() == 3);
     assert(nested_text.len() == 6);
     assert([40u32, 2][1] == 2);
     assert([7u32; 2][0] == 7);

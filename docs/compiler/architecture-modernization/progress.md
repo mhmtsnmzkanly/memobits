@@ -1358,3 +1358,8 @@ existing partial-move gates. Capped tests exercise String and List siblings.
 F04 nested field moves: a temporary owner can transfer a field through a chain
 of owned struct or tuple fields, consuming and cleaning siblings at each
 level. References, Box dereferences and indexed extraction remain gated.
+
+F04 temporary Box field moves: a single owned temporary Box of a
+reference-free struct is consumed and unboxed before its selected field moves;
+other fields and the box storage are released. Named Boxes remain protected
+from implicit field moves.

@@ -1,5 +1,5 @@
 //! Fixed-array element gates and owned-position propagation.
-use super::{is_scalar, Checker, Ty};
+use super::{ir_type, is_scalar, registry, Checker, ResolvedArgument, Ty};
 use memobits_diagnostics::Span;
 use memobits_ir::Access as IrAccess;
 use memobits_syntax::{Expr, ExprKind, IntegerLiteral};
@@ -141,6 +141,65 @@ impl Checker {
         }
     }
 
+    /// Prepare one owned temporary Box whose value is a reference-free struct.
+    fn temporary_box_field(&mut self, expr: &Expr) -> bool {
+        if !matches!(
+            expr.kind,
+            ExprKind::Call { .. }
+                | ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+        ) {
+            return false;
+        }
+        let Some((expression, id)) = self
+            .facts
+            .as_ref()
+            .and_then(|facts| {
+                facts
+                    .expressions
+                    .iter()
+                    .find(|fact| fact.node_addr == expr as *const Expr as usize)
+            })
+            .and_then(|fact| match &fact.ty {
+                Some(memobits_ir::Type::Box(inner)) => match inner.as_ref() {
+                    memobits_ir::Type::Struct(id) => Some((fact.id, *id)),
+                    _ => None,
+                },
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        let info = self.table.info(id.0);
+        if info
+            .fields
+            .iter()
+            .any(|field| self.contains_reference(&field.ty, &mut std::collections::HashSet::new()))
+        {
+            return false;
+        }
+        let inner = Ty::Struct(id.0, info.name.into());
+        let option = self.table.instantiate_enum(
+            registry::by_id(registry::TemplateId::Option),
+            vec![ResolvedArgument::Type(inner)],
+            expr.span,
+        );
+        let Some(option) = ir_type(&option) else {
+            return false;
+        };
+        if let Some(facts) = self.facts.as_mut() {
+            if !facts
+                .temporary_field_unboxes
+                .iter()
+                .any(|(id, _)| *id == expression)
+            {
+                facts.temporary_field_unboxes.push((expression, option));
+            }
+        }
+        true
+    }
+
     /// Aggregate projections cannot be moved out by an implicit field or index read.
     pub(super) fn reject_extraction(&mut self, expr: &Expr, ty: &Ty) {
         if self.lowering && self.is_consuming_self_field_extraction(expr, ty) {
@@ -163,7 +222,7 @@ impl Checker {
             && !self.contains_reference(ty, &mut std::collections::HashSet::new())
         {
             if let ExprKind::Field { base, .. } = &expr.kind {
-                if self.temporary_struct_chain(base) {
+                if self.temporary_struct_chain(base) || self.temporary_box_field(base) {
                     if let Some(facts) = self.facts.as_mut() {
                         if let Some(expression) = facts
                             .expressions
