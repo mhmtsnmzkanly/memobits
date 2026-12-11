@@ -219,9 +219,12 @@ fn nested_type_errors() {
 
 #[test]
 fn forms_that_stay_gated_report_te017() {
+    assert!(ownership(
+        "fn make() -> array<i32, 2> { [1, 2] } fn main() { let x := make()[0] + 1; }"
+    )
+    .is_empty());
     for source in [
-        // indexing a temporary
-        "fn make() -> array<i32, 2> { [1, 2] } fn main() { let x := make()[0] + 1; }",
+        // indexing a literal still requires a named binding
         "fn main() { let x := [[1, 2], [3, 4]][0][1] + 1; }",
         // references to primitive elements and to temporaries
         "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].share(); }",

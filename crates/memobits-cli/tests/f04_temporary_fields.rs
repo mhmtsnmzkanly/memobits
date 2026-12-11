@@ -329,3 +329,75 @@ fn main() -> u32 {
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
 }
+
+#[test]
+fn indexing_owned_temporary_call_results_runs_in_source_and_wasm() {
+    let f = Fixture::new("memobits-f04-index");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-index'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::Box;
+use alloc::List;
+fn values() -> List<u32> { [10, 20] }
+fn numbers() -> array<u32, 2> { [1, 2] }
+fn boxed() -> Box<List<u32>> { Box(values()) }
+fn main() -> u32 { values()[1] + numbers()[1] + boxed()[1] }
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "f04-index.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-index.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}
+
+#[test]
+fn temporary_collection_index_preserves_order_and_move_rules() {
+    let f = Fixture::new("memobits-f04-index-rules");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-index-rules'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::List;
+fn values(calls: share u32) -> List<u32> { calls += 1; [10, 20] }
+fn index(calls: share u32) -> u32 { calls += 1; 1 }
+fn main() -> u32 { var calls: u32 = 0; let value := values(calls.share())[index(calls.share())]; value + calls }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(22)\n");
+    let build = f.run(&["build", "--output", "f04-index-rules.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-index-rules.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(22)\n");
+
+    for body in [
+        "let text := texts()[0];",
+        "let r := texts()[0].borrow();",
+        "texts()[0] = \"x\";",
+    ] {
+        f.write(
+            "src/main.mb",
+            format!(
+                r#"
+use alloc::List;
+fn texts() -> List<string> {{ ["hello"] }}
+fn main() {{ {body} }}
+"#
+            ),
+        );
+        let result = f.run(&["check"]);
+        assert!(!result.status.success(), "accepted {body}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("TE0"), "{body}: {stderr}");
+    }
+}

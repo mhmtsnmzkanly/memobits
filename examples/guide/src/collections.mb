@@ -995,3 +995,21 @@ pub type Scale<T> where T: Weighed { pub items: List<T> } extend {
         sum
     }
 }
+
+fn temporary_index_values() -> List<string> {
+    let text := "hi".concat("!");
+    [text]
+}
+
+fn temporary_index_numbers() -> array<u32, 2> { [20, 22] }
+
+fn temporary_index_box() -> Box<List<u32>> {
+    let values: List<u32> = [42];
+    Box(values)
+}
+
+test fn read_from_temporary_collection_indices() {
+    assert(temporary_index_values()[0].len() == 3u32);
+    assert(temporary_index_numbers()[0] + temporary_index_numbers()[1] == 42u32);
+    assert(temporary_index_box()[0] == 42u32);
+}

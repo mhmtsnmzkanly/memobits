@@ -102,8 +102,6 @@ fn unsupported_array_forms_stay_gated() {
         "fn main() { [1, 2]; }",
         "fn main() { [1; 2]; }",
         "fn main() { let x := [1, 2][0] + 1; }",
-        // indexing a call result
-        "fn make() -> array<i32, 2> { [1, 2] } fn main() { let x := make()[0] + 1; }",
         // references to primitive elements are not expressible
         "fn main() { var a := [1, 2]; let r := a[0].share(); }",
     ] {

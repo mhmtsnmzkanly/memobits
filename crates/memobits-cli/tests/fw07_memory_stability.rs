@@ -471,3 +471,27 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-owner-projections", &source, 61 * ITERATIONS);
 }
+
+#[test]
+fn indexed_temporary_collections_release_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+fn make() -> List<string> {{
+    let text := "{text}".concat("");
+    [text]
+}}
+fn early() -> u32 {{ make()[{{ return 9; 0 }}].len() }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += make()[0].len() - {TEXT_BYTES};
+        total += early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-index-owners", &source, 9 * ITERATIONS);
+}

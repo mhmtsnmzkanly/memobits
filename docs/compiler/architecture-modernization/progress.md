@@ -1274,3 +1274,16 @@ Open (not fixed):
   nested owner reads, concatenation, match, iteration, and early exit.
   The guide passed 279 tests, and its documented source, Wasmi and Wasmtime
   runs returned `Ok(i32(42))`.
+
+## F04g — Index owned temporary collections
+
+- Owned List, array, and Box collection call results can be indexed directly.
+  The collection is staged before evaluating the index and is released after
+  the read or an early exit. Non-copyable element moves, temporary loans, and
+  writes remain gated.
+- Verified `cargo test -p memobits-analysis --tests`, `cargo test -p
+  memobits-cli --test cli --test f04_temporary_fields --test
+  fw07_memory_stability`, and the two F04 targets with no-default features.
+  The 2,048-iteration capped-memory test covers heap-owning indexed elements
+  and early exit. The guide passed 280 tests; documented source, Wasmi and
+  Wasmtime runs returned `Ok(i32(42))`.

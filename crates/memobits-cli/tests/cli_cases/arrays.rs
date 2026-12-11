@@ -265,6 +265,13 @@ fn array_parameters_run_from_source_and_artifact() {
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
 
+    // Indexing an owned call result reads the element in source and Wasm.
+    let temporary = run_both(
+        &f,
+        include_str!("../fixtures/cli/arrays/result_temporary_index.mb"),
+    );
+    assert!(temporary.contains("1"), "{temporary}");
+
     // Compile-time diagnostics.
     f.write(
         "src/app.mb",
@@ -372,10 +379,6 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
         (
             include_str!("../fixtures/cli/arrays/result_use_after_move.mb"),
             "BE001",
-        ),
-        (
-            include_str!("../fixtures/cli/arrays/result_temporary_index_rejected.mb"),
-            "TE017",
         ),
         ("fn main() -> array<i32, 2> { [1, 2] }", "LE900"),
         (

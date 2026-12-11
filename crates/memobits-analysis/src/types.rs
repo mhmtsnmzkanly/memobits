@@ -7465,6 +7465,7 @@ impl Checker {
                         // A row, field or element of a projection chain; its own
                         // arm marks the root.
                         ExprKind::Index { .. } | ExprKind::Field { .. } => {}
+                        ExprKind::Call { .. } => self.allow_array_value(base),
                         ExprKind::ConstArray(inner) => {
                             self.allow_array_value(inner);
                         }
@@ -7476,6 +7477,16 @@ impl Checker {
                     }
                 }
                 let base_ty = self.expr(base, None);
+                if self.lowering
+                    && matches!(base.kind, ExprKind::Call { .. })
+                    && matches!(base_ty, Ty::Reference { .. })
+                {
+                    self.error(
+                        17,
+                        base.span,
+                        "indexing a temporary call result requires an owned collection",
+                    );
+                }
                 let index_ty = self.expr(index, None);
                 if !integer(&index_ty) && !matches!(index_ty, Ty::Never | Ty::Error) {
                     self.error(7, index.span, "array index must be an integer");
