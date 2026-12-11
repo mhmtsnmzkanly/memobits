@@ -492,12 +492,9 @@ fn array_index_checks_integer_type_and_constant_bounds() {
     assert!(codes("fn f() { let x: i32 = [10, 20][-1]; }").contains(&"TE008".into()));
     assert!(codes("fn f() { let x: i32 = [10, 20][true]; }").contains(&"TE007".into()));
     assert!(codes("fn f() { let x: i32 = [10, 20][2]; }").contains(&"TE008".into()));
-    // Indexing a literal is type-correct but executable indexing needs a named local array.
+    // Literal indexing is supported in typed IR as well as in the type-only pass.
     let parsed = parse(SourceId(9), "fn f() { let x: i32 = [10, 20][1]; }");
-    assert!(memobits_analysis::check_typed_module(&parsed.module)
-        .unwrap_err()
-        .iter()
-        .any(|d| d.code.to_string() == "TE017"));
+    assert!(memobits_analysis::check_typed_module(&parsed.module).is_ok());
 }
 
 #[test]

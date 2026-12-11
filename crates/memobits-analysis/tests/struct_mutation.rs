@@ -414,11 +414,7 @@ fn struct_results_are_owned_values() {
 #[test]
 fn scalar_field_reads_on_call_results_are_supported() {
     accepted(&main_body("let x := make().x;"));
-    rejected(
-        &main_body("let x := P { x: 1, y: 2 }.x;"),
-        "TE017",
-        "named local structs and projections of them only",
-    );
+    accepted(&main_body("let x := P { x: 1, y: 2 }.x;"));
 }
 
 #[test]

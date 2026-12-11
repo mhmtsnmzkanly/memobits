@@ -233,7 +233,6 @@ fn array_syntax_cannot_produce_executable_ir() {
         "fn main() { []; }",
         "fn main() { [1, 2]; }",
         "fn main() { [1; 2]; }",
-        "fn main() { [1][0]; }",
     ] {
         assert!(lowering_codes(source).contains(&"TE017".into()), "{source}");
     }

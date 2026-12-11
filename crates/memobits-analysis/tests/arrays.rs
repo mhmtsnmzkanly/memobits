@@ -93,6 +93,7 @@ fn extracting_a_primitive_element_into_an_owned_position_copies_it() {
 
 #[test]
 fn unsupported_array_forms_stay_gated() {
+    lower("fn main() { let x := [1, 2][0] + 1; }");
     for source in [
         // whole arrays as values outside a binding initializer or `=`
         "fn main() { let a := [1, 2]; a; }",
@@ -101,7 +102,6 @@ fn unsupported_array_forms_stay_gated() {
         // literals and repetition outside a binding initializer or `=`
         "fn main() { [1, 2]; }",
         "fn main() { [1; 2]; }",
-        "fn main() { let x := [1, 2][0] + 1; }",
         // references to primitive elements are not expressible
         "fn main() { var a := [1, 2]; let r := a[0].share(); }",
     ] {
@@ -123,7 +123,7 @@ fn element_assignment_requires_a_mutable_array() {
     assert!(codes("fn main() { var a := [1, 2]; a[0] = true; }").contains(&"TE002".into()));
     assert!(codes("fn main() { var a := [true]; a[0] += true; }").contains(&"TE007".into()));
     assert!(codes("fn main() { var a := [1, 2]; let b := a; b = a; }").contains(&"TE004".into()));
-    assert!(codes("fn main() { [1, 2][0] = 3; }").contains(&"TE017".into()));
+    assert!(codes("fn main() { [1, 2][0] = 3; }").contains(&"TE006".into()));
 }
 
 #[test]

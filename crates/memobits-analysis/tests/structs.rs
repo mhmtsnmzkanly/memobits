@@ -321,10 +321,6 @@ fn gated_forms_are_diagnostics_not_panics() {
             format!("{P} fn main() {{ P {{ x: 1, y: 2 }}; }}"),
             "struct literals must be used as an owned value",
         ),
-        (
-            format!("{P} fn main() {{ let x := P {{ x: 1, y: 2 }}.x; }}"),
-            "named local structs and projections of them only",
-        ),
         // whole-struct use outside an owned position
         (
             format!("{P} fn main() {{ {p} p; }}"),
