@@ -10,7 +10,17 @@ impl Checker {
             // An element of an outer List or array, or a field: a place rooted
             // at a local.
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
+                fn temporary_root(expr: &Expr) -> bool {
+                    match &expr.kind {
+                        ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
+                            temporary_root(base)
+                        }
+                        ExprKind::Call { .. } => true,
+                        _ => false,
+                    }
+                }
                 matches!(super::place_root(base), Some(path) if path.len() == 1)
+                    || temporary_root(base)
             }
             _ => false,
         }

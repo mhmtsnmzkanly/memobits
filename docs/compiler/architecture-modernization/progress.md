@@ -1260,3 +1260,17 @@ Open (not fixed):
   2,048 capped-memory iterations with an early exit in a later argument.
   The guide passed 278 tests and documented source, Wasmi, and Wasmtime runs
   returned `Ok(i32(42))`.
+
+## F04f — Read projections of temporary owners
+
+- Nested fields and List/array projections can be read from owned aggregate
+  call results. Lowering stages the root owner so read-only methods, `match`,
+  and List iteration keep it alive. Field moves and escaping borrowed views
+  remain rejected.
+- Verified `cargo test -p memobits-analysis --tests` and the
+  `f04_temporary_fields` (10 passed), `fw07_memory_stability` (12 passed),
+  and `d2_owned_struct_transport` (9 passed) CLI targets with default and
+  no-default features. A 2,048-iteration capped-memory regression covers
+  nested owner reads, concatenation, match, iteration, and early exit.
+  The guide passed 279 tests, and its documented source, Wasmi and Wasmtime
+  runs returned `Ok(i32(42))`.

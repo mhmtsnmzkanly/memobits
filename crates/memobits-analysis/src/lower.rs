@@ -2871,6 +2871,12 @@ impl<'a> Builder<'a> {
         let (root, mut projections) =
             if matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }) {
                 self.lower_place(base)?
+            } else if matches!(base.kind, ExprKind::Call { .. }) {
+                let value = self.lower_expr(base)?;
+                let ty = self.operand_type(value)?;
+                let owner = self.hidden_local("temporary projection owner", ty, base.span);
+                self.initialize_local(owner, consume(value), base.span);
+                (op(Source::Local(owner), base.span), Vec::new())
             } else {
                 (self.lower_expr(base)?, Vec::new())
             };
@@ -4328,30 +4334,15 @@ impl<'a> Builder<'a> {
                     expr.span,
                 ))
             }
-            ExprKind::Field { base, name } if matches!(base.kind, ExprKind::Call { .. }) => {
+            ExprKind::Index { .. } | ExprKind::Field { .. } => {
                 let scope_start = self.owned_locals.len();
-                let value = self.lower_expr(base)?;
-                let ty = self.operand_type(value)?;
-                let owner = self.hidden_local("temporary field owner", ty, base.span);
-                self.initialize_local(owner, consume(value), base.span);
-                let root = op(Source::Local(owner), base.span);
-                let reference = if let Some(slot) =
-                    self.tuple_projections.get(&(expr as *const Expr as usize))
-                {
-                    self.field_addr_slot(root, *slot, Access::Borrow, expr.span)?
-                } else {
-                    self.field_addr(root, name, Access::Borrow, expr.span)?
-                };
+                let (root, projections) = self.lower_place(expr)?;
+                let reference =
+                    self.address_chain(root, &projections, Access::Borrow, expr.span)?;
                 let result = self.load_element(reference, expr.span)?;
                 self.end_owned_locals(scope_start, expr.span);
                 self.owned_locals.truncate(scope_start);
                 Some(result)
-            }
-            ExprKind::Index { .. } | ExprKind::Field { .. } => {
-                let (root, projections) = self.lower_place(expr)?;
-                let reference =
-                    self.address_chain(root, &projections, Access::Borrow, expr.span)?;
-                self.load_element(reference, expr.span)
             }
             ExprKind::OptionalField { base, name } => {
                 self.lower_optional_chain(expr, base, name, None)

@@ -437,3 +437,37 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-aggregate-borrow", &source, 10 * ITERATIONS);
 }
+
+#[test]
+fn temporary_owner_projections_release_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+type State [Empty, Full(string)]
+type Item {{ text: string, values: List<u32>, state: State }}
+fn make() -> Item {{
+    let text := "{text}".concat("");
+    let state_text := "{text}".concat("");
+    let values: List<u32> = [10, 20];
+    Item {{ text: text, values: values, state: State::Full(state_text) }}
+}}
+fn early() -> u32 {{ let value := make().values.get({{ return 9; 0 }}); 0 }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += make().text.len() - {TEXT_BYTES};
+        let joined := make().text.concat("");
+        total += joined.len() - {TEXT_BYTES};
+        total += make().values.len();
+        total += match make().values.get(1) {{ Some(v) => v, None => 0 }};
+        total += early();
+        total += match make().state {{ State::Empty => 0u32, State::Full(text) => text.len() - {TEXT_BYTES} }};
+        loop value in make().values {{ total += value; }}
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-owner-projections", &source, 61 * ITERATIONS);
+}

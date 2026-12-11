@@ -498,9 +498,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   does not return. Borrowed/shared receivers, nested projections and closure
   captures remain subject to the no-partial-move rule.
 - A scalar field of an owned struct or tuple returned by a call can be read
-  directly, as in `make_point().x`. The result is copied and the temporary
-  owner is released after the read. Taking ownership of a field or lending the
-  temporary still requires a named owner.
+  directly, as in `make_point().x`. Nested field reads, read-only methods,
+  matches and List iteration can use projections of a temporary call result;
+  the owner stays live for that operation and is released on scope exit.
+  Taking ownership of a field or storing a loan still requires a named owner.
 - An owned heap-owning struct returned by a call may receive a user method
   with an owned, `borrow`, or `share` receiver. The temporary stays live while
   the method arguments are evaluated and is released after the call or an

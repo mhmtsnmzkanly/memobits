@@ -4994,7 +4994,7 @@ impl Checker {
         Some(BOOL)
     }
 
-    /// `base.field`: a read of one field of a named local struct.
+    /// `base.field`: a field of a named place or an owned call result.
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
         let temporary_call = matches!(base.kind, ExprKind::Call { .. });
         if self.lowering {
@@ -5014,14 +5014,14 @@ impl Checker {
             }
         }
         let base_ty = self.expr(base, None);
-        let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..));
+        let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..) | Ty::Box(_));
         let field_ty = self.field_read_on_ty(base_ty, field_name, expr);
-        if self.lowering
-            && temporary_call
-            && field_ty != Ty::Error
-            && !(owned_aggregate && is_scalar(&field_ty))
-        {
-            self.error(17, base.span, "a temporary call result supports only scalar field reads; bind it to a local for other access");
+        if self.lowering && temporary_call && field_ty != Ty::Error && !owned_aggregate {
+            self.error(
+                17,
+                base.span,
+                "a temporary field receiver must be an owned aggregate call result",
+            );
         }
         field_ty
     }

@@ -38,6 +38,7 @@ fn temporary_fields_do_not_grant_owner_or_reference_access() {
     for body in [
         "let text := make().label;",
         "let reference := make().x.borrow();",
+        "let reference := make().label.view(0, 1);",
         "make().x = 5;",
     ] {
         f.write(
@@ -256,4 +257,75 @@ fn main() {{ {body} }}
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(stderr.contains("TE0"), "{body}: {stderr}");
     }
+}
+
+#[test]
+fn temporary_aggregate_projections_can_be_read_without_moving_fields() {
+    let f = Fixture::new("memobits-f04-projections");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-projections'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::Box;
+use alloc::List;
+type Inner { n: u32 } extend { fn value(borrow self) -> u32 { self.n } }
+type Item { text: string, inner: Inner, values: List<u32> }
+type Numbers { nums: array<u32, 2> }
+fn numbers() -> Numbers { Numbers { nums: [10, 15] } }
+fn make() -> Item {
+    let text := "xy".concat("");
+    let values: List<u32> = [3, 4];
+    Item { text: text, inner: Inner { n: 8 }, values: values }
+}
+fn boxed() -> Box<Item> { Box(make()) }
+fn main() -> u32 {
+    let joined := make().text.concat("!");
+    make().text.len() + make().inner.n + make().values.len() + numbers().nums[0] + boxed().inner.n + make().inner.value() + joined.len() + 1
+}
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "f04-projections.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-projections.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}
+
+#[test]
+fn temporary_projected_owners_lend_for_match_and_iteration() {
+    let f = Fixture::new("memobits-f04-projection-loans");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-projection-loans'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::List;
+type State [Empty, Full(string)]
+type Item { state: State, values: List<u32> }
+fn make() -> Item {
+    let text := "hello".concat("!");
+    let values: List<u32> = [10, 20];
+    Item { state: State::Full(text), values: values }
+}
+fn main() -> u32 {
+    let n := match make().state { State::Empty => 0u32, State::Full(text) => text.len() };
+    var total: u32 = 0;
+    loop value in make().values { total += value; }
+    n + total + 6
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "f04-projection-loans.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-projection-loans.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
 }
