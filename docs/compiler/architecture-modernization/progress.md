@@ -1213,3 +1213,14 @@ Open (not fixed):
   rejection of ownership, borrow, and write access through the temporary.
   The guide passed 274 tests, and source, Wasmi, and Wasmtime runs returned
   `Ok(i32(42))`.
+
+## F04b — Heap-owning temporary method receivers
+
+- Heap-owning struct call results can serve as owned, `borrow`, and `share`
+  method receivers. Lowering stages their owner through argument evaluation.
+  Backend validation permits an unused borrow of a named owner when a later
+  argument exits before the call.
+- Verified `f04_temporary_fields` (3 passed), `fw07_memory_stability` (8
+  passed, including 2,048 capped-memory iterations with early argument exit),
+  `cargo test -p memobits-wasm --lib` (25 passed), and the guide (275 passed).
+  Guide source, Wasmi, and Wasmtime runs returned `Ok(i32(42))`.

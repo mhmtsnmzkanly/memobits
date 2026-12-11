@@ -501,6 +501,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   directly, as in `make_point().x`. The result is copied and the temporary
   owner is released after the read. Taking ownership of a field or lending the
   temporary still requires a named owner.
+- An owned heap-owning struct returned by a call may receive a user method
+  with an owned, `borrow`, or `share` receiver. The temporary stays live while
+  the method arguments are evaluated and is released after the call or an
+  early exit from a later argument.
 - **Fixed-array spelling.** `Array<T, N>` is the target spelling, consistent
   with `List<T>`, `Option<T>` and other applied types. The earlier
   `array(T; N)` proposal is withdrawn. `Bytes<N>` remains a compatibility

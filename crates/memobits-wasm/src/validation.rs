@@ -402,6 +402,34 @@ pub(super) fn validate_string_struct_borrows(
         }
     };
     let mut allowed = HashSet::new();
+    // A receiver can be borrowed before a later argument exits the function.
+    // In that case there is no call and the borrow has no uses or escapes.
+    // Permit only a direct borrow of a named owned local in this situation.
+    for (value, producer) in &producers {
+        if uses.get(value.0 as usize) != Some(&0) {
+            continue;
+        }
+        if let InstructionKind::Borrow {
+            owner:
+                Operand {
+                    source: Source::Local(local),
+                    ..
+                },
+            ..
+        } = &producer.kind
+        {
+            if function
+                .locals
+                .get(local.0 as usize)
+                .is_some_and(|binding| {
+                    !matches!(binding.ty, Type::Reference { .. })
+                        && type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
+                })
+            {
+                allowed.insert(*value);
+            }
+        }
+    }
     for instruction in instructions() {
         if let InstructionKind::Assign {
             target,

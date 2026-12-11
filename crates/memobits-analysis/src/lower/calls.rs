@@ -227,6 +227,21 @@ impl Builder<'_> {
                 reference
             } else {
                 let mut receiver = self.lower_expr(base)?;
+                if boxed == 0
+                    && self.is_string_owner_struct(&receiver_parameter.ty)
+                    && matches!(receiver.source, Source::Value(_))
+                {
+                    // The owner must remain live while later arguments run.
+                    // Staging it also gives borrowed and owned receivers the
+                    // whole local required by heap-ownership validation.
+                    let owner = self.hidden_local(
+                        "temporary method receiver",
+                        receiver_parameter.ty.clone(),
+                        base.span,
+                    );
+                    self.initialize_local(owner, consume(receiver), base.span);
+                    receiver = op(Source::Local(owner), base.span);
+                }
                 if boxed > 0 {
                     // A by-value method on a box consumes it.
                     let option_ty = self.match_unboxes[&self.id(expr)].clone();

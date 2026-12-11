@@ -361,3 +361,20 @@ fn temporary_field_record() -> TextRecord {
 test fn read_scalar_field_from_temporary_record() {
     assert(temporary_field_record().tag == 42u32);
 }
+
+type TemporaryMethodRecord { text: string, tag: u32 } extend {
+    fn read(borrow self) -> u32 { self.text.len() + self.tag }
+    fn consume(self) -> u32 { self.text.len() + self.tag }
+    fn update(share self) -> u32 { self.tag += 2; self.tag }
+}
+
+fn temporary_method_record() -> TemporaryMethodRecord {
+    let text := "x".concat("y");
+    TemporaryMethodRecord { text: text, tag: 40 }
+}
+
+test fn temporary_heap_owner_method_receivers() {
+    assert(temporary_method_record().read() == 42u32);
+    assert(temporary_method_record().consume() == 42u32);
+    assert(temporary_method_record().update() == 42u32);
+}

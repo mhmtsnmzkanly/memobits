@@ -56,3 +56,32 @@ fn main() {{ {body} }}
         assert!(stderr.contains("TE0"), "{body}: {stderr}");
     }
 }
+
+#[test]
+fn heap_temporary_receivers_support_owned_and_borrowed_methods() {
+    let f = Fixture::new("memobits-f04-method");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-method'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+type Item { text: string, n: u32 } extend {
+    fn read(borrow self) -> u32 { self.text.len() + self.n }
+    fn take(self) -> u32 { self.text.len() + self.n }
+    fn update(share self) -> u32 { self.n += 2; self.n }
+}
+fn make() -> Item { let text := "x".concat("y"); Item { text: text, n: 40 } }
+fn main() -> u32 { make().read() + make().take() + make().update() }
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(126)\n");
+    let build = f.run(&["build", "--output", "f04-method.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-method.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(126)\n");
+}
