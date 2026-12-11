@@ -426,7 +426,7 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
         (
             "fn main() { let n := make().text.len(); }",
             "TE017",
-            "bind the struct to a local first",
+            "temporary call result supports only scalar field reads",
         ),
         // `fn main() { make(); }` is accepted since F2: a discarded owner call
         // result is staged in a hidden local and released (see f2_payloads.rs).

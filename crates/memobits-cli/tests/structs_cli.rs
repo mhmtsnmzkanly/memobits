@@ -182,11 +182,6 @@ fn still_gated_struct_forms_have_clear_diagnostics() {
     let f = make_fixture();
     for (source, code, text) in [
         (
-            "type P { x: i32 } fn make() -> P { P { x: 1 } } fn main() -> i32 { make().x }",
-            "TE017",
-            "named local structs and projections of them only",
-        ),
-        (
             "type P { x: i32 } fn main() -> i32 { var p := P { x: 1 }; let r := p.x.share(); 0 }",
             "TE017",
             "struct field",
@@ -205,4 +200,13 @@ fn still_gated_struct_forms_have_clear_diagnostics() {
         let message = f.error(source, code);
         assert!(message.contains(text), "{source}: {message}");
     }
+}
+
+#[test]
+fn scalar_field_of_a_temporary_struct_runs_in_both_engines() {
+    let f = make_fixture();
+    assert_eq!(
+        f.result("type P { x: i32 } fn make() -> P { P { x: 1 } } fn main() -> i32 { make().x }"),
+        "Result: i32(1)"
+    );
 }
