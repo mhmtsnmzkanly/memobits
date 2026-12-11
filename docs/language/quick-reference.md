@@ -52,14 +52,16 @@ literals can also be passed directly to a `borrow string` parameter.
 The access mode follows the colon in named parameters. A bare type is owned;
 primitives copy, but aggregate owners move. Do not implicitly move a field
 or indexed element out of its parent. For supported places, use
-`replace(place, value)` or disjoint `swap(a, b)`.
+`replace(place, value)` or `swap(a, b)`; same-collection dynamic indices are
+supported, and equal runtime indices make `swap` a no-op.
 
 ```text
 use alloc::List;
 fn count() -> u32 {
     var items: List<u32> = [];
     items.push(42);
-    items.len()
+    items.reserve(8);
+    items.capacity() // available capacity
 }
 fn unwrap(value: i32?) -> i32 {
     match value { Some(n) => n, None => 0 }
@@ -68,6 +70,8 @@ fn unwrap(value: i32?) -> i32 {
 
 `pop()` returns an optional value; `insert(i, x)` and `remove(i) -> T` mutate at
 a checked `u32` index (shifting elements and trapping on out-of-range indices).
+`reserve(additional)` grows capacity without changing length; `shrink()` releases
+unused capacity (and releases storage for an empty List).
 Test an optional or result without moving it
 with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
 `match`, `try expr else { ... }` or postfix `expr?` (which returns `None` or

@@ -85,7 +85,7 @@ emission. Nominal Error ancestry is tracked on struct definitions.
   - `cfg.rs`: edge and terminator validation.
   - `inst/`: instruction validation split by feature domain (`scalar.rs`, `string.rs`, `list.rs`, `aggregate.rs`, `memory.rs`, `call.rs`).
   - `escapes.rs`: read-only provenance and escape checks.
-  - `scoped_string.rs`: lexical heap-String scope validation across CFG edges.
+  - `validate/scoped_string.rs`: lexical heap-String scope validation across CFG edges.
 
 ## Adding a new IR instruction
 

@@ -29,7 +29,7 @@ when not imported from `alloc::Box`).
 | `assert(condition: bool) -> Unit` | `core` | Traps (`RE007`: `assertion failed`) with source location when `false`. Works in both ordinary functions and `test fn`. |
 | `drop(value)` | `core` | Consumes a whole named owned `string`, `List<T>`, or `Box<T>` local or owned parameter, releasing it immediately. Active loans fail with `BE005`; `var` slots may be reinitialized afterwards. |
 | `replace(place, value: T) -> T` | `core` | Evaluates `value` first (may read or move the old value, and may be an `if`/`match` of owners), addresses/bounds-checks `place` (a writable local, `share` parameter, field, array element, or `List` element at any depth, including inside `Box`), swaps bitwise, and returns the old `T` unreleased. |
-| `swap(a, b) -> Unit` | `core` | Exchanges two provably disjoint writable places of the same type `T` bitwise without copying heap data. Overlapping places or two dynamic indices into one collection fail with `BE005`. |
+| `swap(a, b) -> Unit` | `core` | Exchanges writable places of the same type `T` bitwise without copying heap data. Two dynamic indices into the same array or `List` are supported; if they evaluate to the same index, the operation is a no-op. Other overlapping places and conflicts with separate live loans fail with `BE005`. |
 | `Box(value: T) -> Box<T>` | `alloc` | Requires `use alloc::Box;` (`NE003` without import, `ME012` when `alloc = false`). Moves `value` into a single-owner heap box. Cannot hold references (`borrow`/`share`), `Unit`, or un-admitted `(borrow T)?`. |
 | `unbox(b: Box<T>) -> T` | `alloc` | Consumes an owned `Box<T>` and moves `T` out, releasing the box header. |
 
@@ -112,6 +112,9 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | --- | --- | --- | --- |
 | `[]` / `[a, b, c]` | — | `alloc` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
 | `len() -> u32` | `borrow self` | `alloc` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct call results. |
+| `capacity() -> u32` | `borrow self` | `alloc` | Current element capacity. Supported for a local List and places rooted in a local; does not consume or mutate the List. |
+| `reserve(additional: u32) -> Unit` | `share self` | `alloc` | Ensures capacity for at least `len() + additional` elements; does not change length or shrink existing capacity. |
+| `shrink() -> Unit` | `share self` | `alloc` | Releases unused capacity while retaining elements. An empty List releases its backing allocation and has capacity `0`. |
 | `get(index: u32) -> T?` | `borrow self` | `alloc` | **Primitive elements only** (`TE022` for non-copyable elements; use `xs[i]` in place or `pop()`/`remove()`). Returns `None` when `index >= len()`. |
 | `contains(value: T) -> bool` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
 | `index_of(value: T) -> u32?` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
@@ -152,7 +155,7 @@ of the type.
   `replace`/`swap`, `match b { ... }` (both in-place and consuming nested
   unboxing), user methods, and built-in `string`/`List` methods (`len`, `get`,
   `contains`, `index_of`, `push`, `pop`, `clear`, `insert`, `remove`, `byte_at`,
-  `scalar_at`, etc.) act through the box automatically. `push_str` and `concat`
+  `scalar_at`, `capacity`, `reserve`, `shrink`, etc.) act through the box automatically. `push_str` and `concat`
   do not currently forward through a `Box`.
 - **Deref coercion**: `b.borrow()` / `b.share()` passed where `borrow T` /
   `share T` is expected lends the boxed `T`.

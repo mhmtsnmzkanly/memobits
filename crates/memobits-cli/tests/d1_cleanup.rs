@@ -128,15 +128,6 @@ fn run_source_and_wasm(f: &Fixture, artifact: &str, source_out: &[u8], wasm_out:
     assert_eq!(wasm.stdout, wasm_out);
 }
 
-fn rejects(f: &Fixture, source: &str, code: &str, text: &str) {
-    f.write("src/main.mb", source);
-    let check = f.run(&["check"]);
-    assert!(!check.status.success(), "expected {code} for:\n{source}");
-    let stderr = String::from_utf8_lossy(&check.stderr);
-    assert!(stderr.contains(code), "expected {code}, got: {stderr}");
-    assert!(stderr.contains(text), "expected `{text}`, got: {stderr}");
-}
-
 /// Run the source and Wasm artifacts, then the Wasm artifact again with its
 /// memory capped to the initial size plus one page.
 fn assert_source_wasm_and_capped(f: &Fixture, artifact: &str, expected: u64) {
@@ -350,25 +341,34 @@ fn main() -> u32 {
 }
 
 #[test]
-fn swap_overlap_diagnostic_explains_disjoint_places() {
+fn swap_allows_dynamic_indices_and_preserves_other_loan_diagnostics() {
     let f = Fixture::new("memobits-d1-cleanup");
     project(&f, "d1-swap-note", "fn main() -> u32 { 0 }");
-    let prelude = "fn main() -> u32 {\n    let a := \"x\".concat(\"y\");\n    let b := \"p\".concat(\"q\");\n    var items: array<string, 2> = [a, b];\n    let i: u32 = 0;\n    let j: u32 = 1;\n";
-    for call in ["swap(items[i], items[j])", "swap(items[0], items[0])"] {
-        rejects(
+    let prelude = "fn main() -> u32 {\n    let a := \"xy\".concat(\"\");\n    let b := \"pqr\".concat(\"\");\n    var items: array<string, 2> = [a, b];\n    let i: u32 = 0;\n    let j: u32 = 1;\n";
+    for (indices, expected) in [("i], items[j", 32), ("i], items[i", 23)] {
+        let source = format!(
+            "{prelude}    swap(items[{indices}]);\n    items[0].len() * 10 + items[1].len()\n}}"
+        );
+        project(&f, "d1-swap-note", &source);
+        run_source_and_wasm(
             &f,
-            &format!("{prelude}    {call};\n    1\n}}"),
-            "BE005",
-            "swap needs two disjoint places; dynamic indices into the same collection are not provably disjoint",
+            "d1-swap-note.wasm",
+            format!("Result: u32({expected})\n").as_bytes(),
+            format!("Result: i32({expected})\n").as_bytes(),
         );
     }
-    // A plain overlapping loan outside swap gets no swap note.
+
+    // A separate live loan still blocks a potentially overlapping write and
+    // does not receive the swap-specific diagnostic note.
     f.write(
         "src/main.mb",
-        format!("{prelude}    let r := items[i].borrow();\n    items[j] = \"z\".concat(\"z\");\n    r.len()\n}}"),
+        format!("{prelude}    let r := items[i].borrow();\n    items[1] = \"z\".concat(\"z\");\n    r.len()\n}}"),
     );
     let check = f.run(&["check"]);
-    assert!(!String::from_utf8_lossy(&check.stderr).contains("swap needs two disjoint places"));
+    assert!(!check.status.success());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("BE005"), "expected overlapping-loan error: {stderr}");
+    assert!(!stderr.contains("swap needs two disjoint places"));
 }
 
 #[test]

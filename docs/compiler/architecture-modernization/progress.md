@@ -1163,3 +1163,13 @@ Open (not fixed):
 - Added negative type/ownership tests for `List::capacity`, `List::reserve`, and `List::shrink` in `crates/memobits-analysis/tests/types.rs`.
 - Per `WP-07b` ownership rules, general reference returns, borrowed fields, named lifetimes, and nested partial moves remain rejected.
 - Verified locally: `cargo test -p memobits-analysis --test types`, `cargo run -p memobits-cli -- fmt --check --project examples/guide/project.toml`, `cargo run -p memobits-cli -- test --project examples/guide/project.toml` (`269 passed; 0 failed`), `cargo clippy --workspace --all-targets` (0 warnings), `cargo fmt --check`.
+
+## CI expectation correction (2026-12-11)
+
+- The reported cross-platform CI failure came from `d1_cleanup` still rejecting
+  `swap(items[i], items[j])` after FW-04b had made same-collection dynamic-index
+  swaps valid. The regression now runs distinct and equal dynamic indices through
+  source and Wasm (equal indices are a no-op), while retaining a check that an
+  unrelated live loan still produces `BE005` without the swap-specific note.
+- Verified locally: `cargo test -p memobits-cli --test d1_cleanup swap_allows_dynamic_indices_and_preserves_other_loan_diagnostics` (1 passed).
+- Cross-platform CI after this correction is pending.

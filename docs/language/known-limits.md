@@ -21,7 +21,7 @@ on current main.
 | Wrong error type | `T ! E` requires Error or an Error-derived type; a plain enum is not sufficient. See outcome rules in decisions. |
 | TE017 on call arguments | Use explicit borrow/share conversions where needed. Bind temporary aggregate values first when the current borrowing/receiver gate requires a named place; some direct String/List call-result borrows are supported. |
 | BE001 / TE022 | A moved owner is unavailable; field/index extraction does not implicitly move non-copyable values. Read by borrow, or use supported explicit replace/pop to take an owner. |
-| BE005 | Overlapping live loans are rejected. Keep shared mutation exclusive and end read loans before moving or mutating the owner. Distinct constant indices can be disjoint; dynamic indices are conservative. |
+| BE005 | Overlapping live loans are rejected. Keep shared mutation exclusive and end read loans before moving or mutating the owner. Distinct constant indices can be disjoint; dynamic indices are conservative except for the two operands of `swap`, where same-collection dynamic indices are allowed and equal runtime indices are a no-op. |
 | List iteration / mutation | Non-copyable List elements are lent read-only; unbox requires an owned Box. Use a mutable place for push/pop/clear/insert/remove. |
 | Numeric and text types | Use typed bounds and explicit supported numeric casts; match optional bytes before casting. Checked integer overflow traps; use checked/wrapping/saturating methods when appropriate. UTF-8 bytes are not Unicode scalars. |
 | Match syntax | Assignment needs a block arm; inspect enum variants with match. Payload-free enums are automatically `Copy` and `PartialEq`; payload enums need an explicit visible `PartialEq` implementation where admitted. |
@@ -35,8 +35,6 @@ on current main.
 | ID / package | Missing feature | Current alternative |
 | --- | --- | --- |
 | OWN-08 / FW-04 | Repeated share loan fixes; installing heap text through a forwarded share | Whole `borrow`/`share` parameters of heap-owning structs forward to helpers; pass a direct share of the caller's local to a helper that stores new heap text. |
-| COL-08 / FW-04 | Same-List dynamic-index swap, equal-index no-op | Use statically disjoint places or an explicit ownership-safe alternative. |
-| TOOL-07 / FW-06 | Recorded stdin sessions for interactive examples | Existing examples harness; implementation needs owner approval. |
 | LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
 
 These accepted items are not a claim that their implementations have landed.
@@ -67,9 +65,9 @@ syntax as an executable example.
 
 | Finding group | Status and next action |
 | --- | --- |
-| F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`. F09 is fixed: whole-struct `borrow`/`share` forwarding from a parameter (directly or through an element/field chain) builds; F32 remains for FW-04b. |
+| F08/F09 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): valid `List` F08 shapes pass on `main`. F09 is fixed: whole-struct `borrow`/`share` forwarding from a parameter (directly or through an element/field chain) builds; F32 is fixed in FW-04b. |
 | F31 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a). Fixed for plain nested structs (FW-07): a nested struct holding only primitives next to a `string` or `List` field is admitted and copied with its owner. A nested struct that itself owns heap storage, `Box<T>?` beside a plain nested struct, and a derived `Error` with a `string` field returned by value still hit `LE900`. |
-| F32 | Audited in [ownership-slice.md](../compiler/architecture-modernization/audit/ownership-slice.md) (FW-04a): dynamic same-`List` `swap(items[i], items[j])` hits `BE005` in `loans.rs`; approved for FW-04b without relaxing general overlapping-loan rejection. |
+| F32 | Fixed in FW-04b: dynamic same-collection `swap(items[i], items[j])` is supported for Lists and arrays; equal runtime indices are a no-op. Other overlapping loans still fail `BE005`. |
 | F04 | Triaged: `(a * b).sum()` on primitive structs already compiles; temporary field projections, `.borrow()`, `Box`, and heap-owning temporary receivers stay intentionally gated pending OWN-01/IFACE-03. |
 | F38 | Triaged (architecture task): phase-gated pipeline stops on type errors before ownership runs; requires safe per-function error isolation without analyzing invalid IR. |
 | F39/F40 | Triaged (existing rules): F39 heap-owning tuple destructuring stays gated on named locals per [decisions.md](decisions.md); F40 single-pass literal match-arm inference defaults unconstrained literals to `i32` (mitigated by `LANG-13` suffixes such as `0u32`). |

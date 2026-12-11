@@ -1,6 +1,6 @@
 # Memobits roadmap and status
 
-Status updated: 2026-12-08. This page answers three questions: what is
+Status updated: 2026-12-11. This page answers three questions: what is
 happening now, what comes next, and what is deliberately later. Binding
 language rules live in [language/decisions.md](language/decisions.md); the
 feature catalog is [language/feature-inventory.md](language/feature-inventory.md).
@@ -22,22 +22,29 @@ the [progress ledger](compiler/architecture-modernization/progress.md) is the
 source of truth for package status. Problems found by the stress-test programs
 come before architecture work.
 
-| Package | State (2026-12-08) |
+| Package | State (2026-12-11) |
 | --- | --- |
 | WP-00 stabilize main | Merged |
 | FW-00 regression baseline | Verified |
 | FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
-| FW-02 small additions | Done locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
+| FW-02 small additions | Verified locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
+| FW-03 language additions | Verified locally (FW-03a–d): LANG-10–12 and `char::from_u32` |
 | FW-04a read-only ownership audit | Verified locally (`audit/ownership-slice.md`) |
-| FW-05 control flow and propagation | Done locally: LANG-09 (`loop if`) and LANG-14 (postfix `?`) |
-| FW-06 host and tooling | In progress: TOOL-04 (`write_str`), TOOL-06 (`mb fmt` idempotence) and the owner-requested stdin extension (`read_line`, `read_into`, `read_line_into`, `view_str`; ledger FW-06d) done locally; TOOL-07 pending owner approval |
+| FW-04b ownership fix | Verified locally: dynamic-index `swap` for arrays and Lists; equal runtime indices are a no-op |
+| FW-05 control flow and propagation | Verified locally: LANG-09 (`loop if`) and LANG-14 (postfix `?`) |
+| FW-06 host and tooling | Verified locally: TOOL-04, TOOL-06, TOOL-07 and stdin extensions (see progress ledger) |
+| FW-07 stress-test fixes | Verified locally, partial; remaining findings are recorded in the progress ledger |
+| WP-07b library additions | Verified locally: `List::capacity`, `reserve`, `shrink`, and Queue/Set/Map |
+| DG-1 / Phase 1–4 | DG-1 and Phase 1–4 work packages verified locally; Phase 5–6 deferred behind DG-2 |
 
 ## Next
 
-1. FW-04b (OWN-08 engine fix, high risk) after the FW-04a audit.
-2. FW-06c (TOOL-07; needs owner approval before touching `crates/memobits-cli/tests/`).
-3. Decision gate DG-1: review the experimental findings, then open
-   architecture phases only where the evidence justifies them.
+1. Push the corrected `d1_cleanup` expectation and confirm the reported CI
+   failure is cleared. The regression test covers distinct and equal runtime
+   indices and passes locally.
+2. Use the [progress ledger](compiler/architecture-modernization/progress.md)
+   for the next architecture or stress-test item; do not restart completed FW
+   work packages.
 
 ## Later or conditional
 
@@ -54,14 +61,13 @@ come before architecture work.
 
 ## Known open items
 
-- Accepted language directions that are not implemented yet: conditional loops,
-  `loop if condition { ... }` (LANG-09, accepted 2026-12-07), and function-result
-  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16 (LANG-16 has
-  shipped: `is_some`, `is_none`, `is_ok`, `is_err`), COL-08,
+- Accepted language directions that are not implemented yet: function-result
+  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16 (all
+  recorded shipped work is reflected in the feature inventory), COL-08,
   OWN-08 and TOOL-04 to TOOL-07 (see
   [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).
-  Planned order (see the [modernization plan](compiler/architecture-modernization/README.md)):
-  WP-00 stabilization, then Phase F (FW-00 to FW-06: diagnostics and reference
+  Completed order (see the [modernization plan](compiler/architecture-modernization/README.md)):
+  WP-00 stabilization, then Phase F (FW-00 to FW-07: diagnostics and reference
   documents, small additions, enum and constructor work, ownership fixes,
   `loop if` and `?`, host and tooling), then the findings review gate DG-1, and
   only then architecture work that the audit justifies.

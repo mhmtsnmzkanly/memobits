@@ -279,7 +279,7 @@ elements (TE017 otherwise), `.pop()` moves an owner out, and `loop x in items`
 binds copies of primitive elements and read-only loans of other elements (the
 same holds for `loop x in array` over non-copyable array elements). The
 List releases every owned element exactly once on `clear`, reassignment, drop
-and scope exit. A List supports local moves, and non-consuming `.len()`.
+and scope exit. A List supports local moves, and non-consuming `.len()` and `.capacity()`. Mutable Lists also provide `.reserve(additional)` to ensure capacity without changing length, and `.shrink()` to release unused capacity (an empty List returns to capacity zero).
 `.push(value)` appends through a whole mutable local. Empty construction
 allocates no heap block. `.get(index)` copies an element into `T?`
 and returns `None` when the `u32` index is outside the List. Direct internal
@@ -309,8 +309,9 @@ replacement slot. A struct literal may mix a String field with owner and
 owner-array fields. A type derived from `Error` may contain supported public primitive and String
 fields, recursive Lists, nested records, fixed arrays, and supported enum
 fields; unsupported or private field shapes are rejected (LE900). A BE005 overlap
-reported for `swap(a, b)` notes that swap needs two disjoint places and that
-dynamic indices into one collection are not provably disjoint.
+reported for `swap(a, b)` can still result from overlapping places or a separate
+live loan. Two dynamic indices into the same array or List are supported; equal
+runtime indices are a no-op.
 A direct share parameter or a stored `var` share handle can also replace
 the owner's List. A standalone direct internal call statement releases its
 unused List result. Use `make_list().len()` or `make_list().get(index)` to
@@ -320,8 +321,9 @@ normal early exit from the index. A direct internal `borrow List<T>` parameter
 also accepts `make_list().borrow()` when the factory is a direct internal call.
 Arguments run left to right, and the caller releases the temporary after the
 call or on a normal early exit from a later argument. Storing that borrow,
-sharing a temporary, other temporary uses, subscript syntax,
-indirect calls, and exported List signatures remain gated. Ordinary UTF-8 `String` literals execute
+sharing a temporary and other temporary uses remain gated; List indexing is
+supported for named List places. External List signatures follow the bounded
+package and Component contracts. Ordinary UTF-8 `String` literals execute
 with owned transfers and internal references. Use `.len()` for the UTF-8
 byte length, `.is_char_boundary(offset)` to test a byte offset, and
 `.byte_at(index)` to read a raw byte as `u8?`. Use `.scalar_at(index)`
