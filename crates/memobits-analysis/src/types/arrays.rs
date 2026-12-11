@@ -239,6 +239,43 @@ impl Checker {
                 }
             }
         }
+        if self.lowering
+            && !is_scalar(ty)
+            && !self.contains_reference(ty, &mut std::collections::HashSet::new())
+        {
+            if let ExprKind::Index { base, .. } = &expr.kind {
+                if matches!(
+                    base.kind,
+                    ExprKind::Call { .. }
+                        | ExprKind::If { .. }
+                        | ExprKind::Match { .. }
+                        | ExprKind::Block(_)
+                ) {
+                    if let Some(facts) = self.facts.as_mut() {
+                        let owned_list = facts
+                            .expressions
+                            .iter()
+                            .find(|fact| fact.node_addr == &**base as *const Expr as usize)
+                            .is_some_and(|fact| {
+                                matches!(fact.ty, Some(memobits_ir::Type::List(_)))
+                            });
+                        if owned_list {
+                            if let Some(expression) = facts
+                                .expressions
+                                .iter()
+                                .find(|fact| fact.node_addr == expr as *const Expr as usize)
+                                .map(|fact| fact.id)
+                            {
+                                if !facts.temporary_index_extractions.contains(&expression) {
+                                    facts.temporary_index_extractions.push(expression);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let copy_enum = matches!(ty, Ty::Enum(id, _) if self.is_payload_free_enum(*id));
         if self.lowering
             && !is_scalar(ty)

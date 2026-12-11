@@ -314,6 +314,7 @@ pub struct FunctionFacts {
     pub self_field_extractions: Vec<ExprId>,
     pub temporary_field_extractions: Vec<ExprId>,
     pub temporary_field_unboxes: Vec<(ExprId, IrType)>,
+    pub temporary_index_extractions: Vec<ExprId>,
     /// Interface extension selected for each explicitly constrained call.
     pub selected_calls: Vec<SelectedCall>,
     /// User-defined binary operator implementations selected for lowering.

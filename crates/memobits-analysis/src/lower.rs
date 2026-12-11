@@ -903,6 +903,7 @@ struct Builder<'a> {
     self_field_extractions: HashSet<ExprId>,
     temporary_field_extractions: HashSet<ExprId>,
     temporary_field_unboxes: HashMap<ExprId, Type>,
+    temporary_index_extractions: HashSet<ExprId>,
     consuming_self_fields: HashMap<String, LocalId>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
@@ -1146,6 +1147,11 @@ impl<'a> Builder<'a> {
                 .copied()
                 .collect(),
             temporary_field_unboxes: facts.temporary_field_unboxes.iter().cloned().collect(),
+            temporary_index_extractions: facts
+                .temporary_index_extractions
+                .iter()
+                .copied()
+                .collect(),
             consuming_self_fields: HashMap::new(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
@@ -4553,6 +4559,51 @@ impl<'a> Builder<'a> {
                 if self.temporary_field_extractions.contains(&self.id(expr)) =>
             {
                 self.lower_temporary_field_extraction(base, name, expr)
+            }
+            ExprKind::Index { base, index }
+                if self.temporary_index_extractions.contains(&self.id(expr)) =>
+            {
+                let value = self.lower_expr(base)?;
+                let owner_ty = self.operand_type(value)?;
+                let owner = self.hidden_local("temporary indexed list", owner_ty, base.span);
+                self.function.locals[owner.0 as usize].mutable = true;
+                self.initialize_local(owner, consume(value), base.span);
+                let index = self.lower_expr(index)?;
+                let index = read(self.scalar(index)?);
+                // Check the original integer width before narrowing for
+                // ListRemove, so negative and wide indices cannot wrap.
+                self.element_addr(
+                    op(Source::Local(owner), base.span),
+                    index,
+                    Access::Borrow,
+                    expr.span,
+                )?;
+                let index_ty = self.operand_type(index)?;
+                let index = if index_ty == Type::Primitive(Primitive::U32) {
+                    index
+                } else {
+                    self.emit(
+                        expr.span,
+                        InstructionKind::Cast {
+                            value: index,
+                            source: primitive_type(&index_ty)?,
+                            target: Primitive::U32,
+                        },
+                        Some(Type::Primitive(Primitive::U32)),
+                    )?
+                };
+                let ty = self.ty(expr)?;
+                let value = self.emit(
+                    expr.span,
+                    InstructionKind::ListRemove {
+                        target: owner,
+                        index,
+                    },
+                    Some(ty.clone()),
+                )?;
+                let selected = self.hidden_local("temporary indexed element", ty, expr.span);
+                self.initialize_local(selected, consume(value), expr.span);
+                Some(consume(op(Source::Local(selected), expr.span)))
             }
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
                 let scope_start = self.owned_locals.len();

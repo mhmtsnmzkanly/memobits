@@ -382,11 +382,7 @@ fn main() -> u32 { var calls: u32 = 0; let value := values(calls.share())[index(
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(22)\n");
 
-    for body in [
-        "let text := texts()[0];",
-        "let r := texts()[0].borrow();",
-        "texts()[0] = \"x\";",
-    ] {
+    for body in ["let r := texts()[0].borrow();", "texts()[0] = \"x\";"] {
         f.write(
             "src/main.mb",
             format!(
@@ -624,4 +620,42 @@ fn main() -> u32 { let right := make().right; let left := (if true { make() } el
     let wasm = f.run(&["run", "box-move.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}
+
+#[test]
+fn move_owned_elements_from_temporary_lists() {
+    let f = Fixture::new("memobits-f04-list-move");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-list-move'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::List;
+fn heap(s: borrow string) -> string { let text := s.concat("!"); text }
+fn values() -> List<string> { [heap("a"), heap("bb"), heap("ccc")] }
+fn returned() -> string { values()[1i64] }
+fn main() -> u32 {
+    let a := values()[0];
+    let b := (if true { values() } else { values() })[2u32];
+    let c := returned();
+    a.len() + b.len() + c.len() + 33
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "list-move.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "list-move.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    for index in ["-1i64", "4294967296u64"] {
+        f.write("src/main.mb", format!(r#"use alloc::List; fn values() -> List<string> {{ ["x"] }} fn main() {{ let value := values()[{index}]; }}"#));
+        let run = f.run(&["run"]);
+        assert!(!run.status.success());
+        assert!(String::from_utf8_lossy(&run.stderr).contains("RE007"));
+    }
 }

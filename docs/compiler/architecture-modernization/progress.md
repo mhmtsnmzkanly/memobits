@@ -1363,3 +1363,7 @@ F04 temporary Box field moves: a single owned temporary Box of a
 reference-free struct is consumed and unboxed before its selected field moves;
 other fields and the box storage are released. Named Boxes remain protected
 from implicit field moves.
+
+F04 temporary List element moves: owned elements can move from a direct
+temporary List index. Bounds are checked before narrowing an index to u32,
+and the remaining List elements are cleaned on normal or early exit.

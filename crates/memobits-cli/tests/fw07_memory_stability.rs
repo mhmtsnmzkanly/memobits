@@ -773,3 +773,29 @@ fn main() -> u32 {{
         TEXT_BYTES as u32 * ITERATIONS,
     );
 }
+
+#[test]
+fn temporary_list_index_moves_release_other_elements_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn values() -> List<string> {{ [heap(), heap(), heap()] }}
+fn early() -> u32 {{ values()[{{ return 7; 0 }}].len() }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let value := values()[i % 3];
+        total += value.len() + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-list-index-move",
+        &source,
+        (TEXT_BYTES as u32 + 7) * ITERATIONS,
+    );
+}
