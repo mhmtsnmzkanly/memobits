@@ -4,6 +4,7 @@
 // List<string>, and nested List fields (through sixteen levels) are also
 // supported by library Component exports. Their WIT canonical adapters copy
 // owned values and reclaim them after each call; see examples/topics/component.
+use alloc::List;
 type TextRecord { text: string, tag: u32 }
 // Inline anonymous enum declarations keep their nominal identity by source
 // site; unit and payload variants can be selected by an expected type.
@@ -316,4 +317,18 @@ test fn string_struct_with_plain_nested_struct() {
     assert(moved.stats.hits == 3u32);
     let owner := moved;
     assert(owner.name.len() == 3u32);
+}
+
+// A heap-owning nested record can sit beside another heap-owning field. Both
+// owners travel with the outer record and are cleaned up when it leaves scope.
+type NestedLabel { text: string, code: u32 }
+type NestedLabelRecord { detail: NestedLabel, labels: List<string>, count: u32 }
+
+test fn string_struct_with_nested_heap_owner_and_list() {
+    let detail := NestedLabel { text: "nested".concat(" owner"), code: 2u32 };
+    let record := NestedLabelRecord { detail: detail, labels: ["one"], count: 3u32 };
+    assert(record.detail.text.len() == 12u32);
+    assert(record.detail.code == 2u32);
+    assert(record.labels[0].len() == 3u32);
+    assert(record.count == 3u32);
 }

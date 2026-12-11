@@ -93,6 +93,14 @@ Scope: Read-only audit of `LE900` (F09, F31) and `BE005` (F08, F32) across `memo
 
 ### 2.2 F31: Mixed `List` + Plain Nested Struct Field (`snake-06`, `LE900`)
 
+**Follow-up status:** The plain nested case described below is fixed. A nested
+heap-owning nominal struct beside a `List` field was reproduced and verified
+through source and Wasm in
+`crates/memobits-cli/tests/d2_nested_owner_transport.rs`. The audit's old
+statement that nested heap-owning structs remain rejected is stale for that
+shape. `Box<T>?` combinations and derived `Error` values remain separate
+restrictions.
+
 - **Shape:** `type Point { x: i32, y: i32 }` + `type SnakeGame { body: List<Point>, food: Point }`.
 - **Root Cause:**
   1. `SnakeGame` has `has_string_fields == true` (`layout.rs:250-252`) because `body: List<Point>` owns heap storage.

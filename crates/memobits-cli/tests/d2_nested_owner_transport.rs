@@ -145,6 +145,22 @@ fn nested_string_owners_run_in_source_and_wasm() {
 }
 
 #[test]
+fn nested_heap_owner_with_neighbouring_list_runs_in_source_and_wasm() {
+    let f = Fixture::new("memobits-nested-owner");
+    project(
+        &f,
+        "nested-owner-list",
+        include_str!("fixtures/d2_nested_owner_transport/nested_owner_with_list.mb"),
+    );
+    run_source_and_wasm(
+        &f,
+        "nested-owner-list.wasm",
+        b"Result: u32(18)\n",
+        b"Result: i32(18)\n",
+    );
+}
+
+#[test]
 fn repeated_nested_string_owners_release_on_normal_and_early_returns() {
     const ITERATIONS: u32 = 8_192;
     const TEXT_BYTES: usize = 4_096;
@@ -154,14 +170,15 @@ fn repeated_nested_string_owners_release_on_normal_and_early_returns() {
         &f,
         "nested-owner-stress",
         &format!(
-            r#"type Label {{ text: string, n: u32 }}
-type Outer {{ inner: Label, k: u32 }}
+            r#"use alloc::List;
+type Label {{ text: string, n: u32 }}
+type Outer {{ inner: Label, labels: List<u32>, k: u32 }}
 type Bag {{ items: array<Label, 2>, k: u32 }}
 type Slot [Empty, Full(Outer), One(Label), Many(array<Label, 2>)]
 fn make_outer() -> Outer {{
     let heap := "{text}".concat("");
     let label := Label {{ text: heap, n: 1 }};
-    let outer := Outer {{ inner: label, k: 2 }};
+    let outer := Outer {{ inner: label, labels: [1u32], k: 2 }};
     outer
 }}
 fn consume_outer(outer: Outer, flag: bool) -> u32 {{
@@ -172,7 +189,7 @@ fn consume_outer(outer: Outer, flag: bool) -> u32 {{
 fn outer_caller(flag: bool) -> u32 {{
     let heap := "{text}".concat("");
     let label := Label {{ text: heap, n: 1 }};
-    let outer := Outer {{ inner: label, k: 2 }};
+    let outer := Outer {{ inner: label, labels: [1u32], k: 2 }};
     if flag {{ return 7; }}
     consume_outer(outer, false)
 }}
@@ -203,7 +220,7 @@ fn slot_len(slot: Slot, flag: bool) -> u32 {{
 fn slot_caller(flag: bool, consume: bool) -> u32 {{
     let heap := "{text}".concat("");
     let label := Label {{ text: heap, n: 1 }};
-    let outer := Outer {{ inner: label, k: 2 }};
+    let outer := Outer {{ inner: label, labels: [1u32], k: 2 }};
     let slot := Slot::Full(outer);
     if flag {{ return 3; }}
     slot_len(slot, consume)

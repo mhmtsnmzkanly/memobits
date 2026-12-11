@@ -1,0 +1,8 @@
+use alloc::List;
+type Detail { name: string, code: u32 }
+type Record { detail: Detail, labels: List<string>, count: u32 }
+fn main() -> u32 {
+    let detail := Detail { name: "nested".concat(" owner"), code: 2 };
+    let record := Record { detail: detail, labels: ["one"], count: 3 };
+    record.detail.name.len() + record.labels[0].len() + record.count
+}
