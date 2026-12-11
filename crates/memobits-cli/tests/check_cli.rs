@@ -144,3 +144,55 @@ fn main() {
     assert!(text.contains("BE001"), "{text}");
     assert!(!f.0.join("target").exists());
 }
+
+#[test]
+fn check_reports_independent_ownership_errors_when_invalid_function_has_closures() {
+    let f = fixture(
+        r#"fn bad_type() -> i32 {
+    let capture := 4;
+    let read := fn() -> i32 { capture };
+    read();
+    true
+}
+fn take(value: string) {}
+fn main() {
+    let value := "hello".concat(" world");
+    take(value);
+    take(value);
+}"#,
+    );
+    let output = f.run(&["check"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("TE"), "{text}");
+    assert!(text.contains("BE001"), "{text}");
+    assert!(!f.0.join("target").exists());
+}
+
+#[test]
+fn check_recovers_with_nested_and_independent_closures() {
+    for bad in [
+        r#"let a := 2; let f := fn() -> i32 { let g := fn() -> i32 { a }; g() }; f(); true"#,
+        r#"let f := fn() -> i32 { true }; f(); 0"#,
+    ] {
+        let source = format!(
+            r#"fn bad_type() -> i32 {{ {bad} }}
+fn take(value: string) {{}}
+fn main() {{
+    let n := 7;
+    let good := fn() -> i32 {{ n }};
+    good();
+    let value := "hello".concat(" world");
+    take(value);
+    take(value);
+}}"#
+        );
+        let f = fixture(&source);
+        let output = f.run(&["check"]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("TE"), "{text}");
+        assert!(text.contains("BE001"), "{text}");
+        assert!(!f.0.join("target").exists());
+    }
+}

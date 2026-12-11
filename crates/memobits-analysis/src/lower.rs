@@ -298,7 +298,6 @@ pub fn lower_resolved_for_check(
         };
         let Some(fact) = typed.functions.iter().find(|fact| {
             fact.anonymous.is_none()
-                && fact.anonymous_functions.is_empty()
                 && fact.specialization_key.is_none()
                 && resolution.modules[&fact.source_module]
                     .syntax
@@ -316,6 +315,25 @@ pub fn lower_resolved_for_check(
             return Err(diagnostics);
         };
         skipped.insert(fact.id);
+    }
+
+    // Closure bodies are lowered with their enclosing function. When that
+    // function is unavailable, preserve every nested closure's ID with an
+    // unreachable placeholder as well.
+    loop {
+        let before = skipped.len();
+        for fact in &typed.functions {
+            if fact
+                .anonymous
+                .as_ref()
+                .is_some_and(|anonymous| skipped.contains(&anonymous.parent))
+            {
+                skipped.insert(fact.id);
+            }
+        }
+        if skipped.len() == before {
+            break;
+        }
     }
 
     if let Ok(program) = lower_checked_project(project, resolution, typed, &skipped) {
@@ -460,12 +478,61 @@ fn lower_checked_project(
     let anonymous = AnonymousFunctions::new(&typed.functions);
     let mut functions = Vec::with_capacity(typed.functions.len());
     for fact in &typed.functions {
-        if fact.anonymous.is_some() {
+        if let Some(info) = &fact.anonymous {
             if fact.id.0 as usize != functions.len() {
                 return Err(vec![error(
                     fact.span,
                     "typed project function ID differs from canonical program order",
                 )]);
+            }
+            if skipped.contains(&fact.id) {
+                let Some(parent) = functions.get(info.parent.0 as usize) else {
+                    return Err(vec![error(
+                        fact.span,
+                        "anonymous function has no enclosing function",
+                    )]);
+                };
+                let parent: &Function = parent;
+                let count = fact.signature.parameters.len();
+                let locals: Vec<Local> = fact
+                    .locals
+                    .iter()
+                    .take(count)
+                    .map(|local| Local {
+                        name: local.name.clone(),
+                        ty: local.ty.clone(),
+                        mutable: local.mutable,
+                        kind: LocalKind::Ordinary,
+                        span: local.span,
+                    })
+                    .collect();
+                functions.push(Function {
+                    path: CanonicalFunction {
+                        package: parent.path.package.clone(),
+                        module: parent.path.module.clone(),
+                        name: format!("{}$anonymous${}", parent.path.name, fact.id.0),
+                    },
+                    span: fact.span,
+                    signature: fact.signature.clone(),
+                    parameter_locals: fact
+                        .locals
+                        .iter()
+                        .take(count)
+                        .map(|local| local.id)
+                        .collect(),
+                    locals,
+                    values: Vec::new(),
+                    blocks: vec![IrBlock {
+                        parameters: Vec::new(),
+                        instructions: Vec::new(),
+                        terminator: Terminator {
+                            span: None,
+                            kind: TerminatorKind::Unreachable,
+                        },
+                    }],
+                    entry: BlockId(0),
+                });
+                continue;
             }
             let Some(function) = anonymous.lowered.borrow_mut().remove(&fact.id.0) else {
                 return Err(vec![error(

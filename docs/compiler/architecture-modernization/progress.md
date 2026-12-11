@@ -1318,3 +1318,10 @@ type of a later pattern binding, a supported `len()` call, or an unambiguous
 nongeneric nominal method result. Pattern types are inspected without checking
 or evaluating arms out of order; ambiguous and generic cases retain the
 explicit-type workaround.
+
+
+F38 closure follow-up: when a failed ordinary function contains closures,
+`mb check` preserves the identities and signatures of its nested anonymous
+functions with unreachable diagnostic bodies. The resulting IR must still
+validate before independent ownership diagnostics run; the build path is
+unchanged. Regression cases cover nested and independent closures.
