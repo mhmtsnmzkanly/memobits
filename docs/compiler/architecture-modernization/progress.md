@@ -1201,3 +1201,15 @@ Open (not fixed):
   extraction and cleanup path.
 - Verified direct and successful/early-return `try` paths, including discarded
   List and String owners over 8,192 iterations under a Wasm memory cap.
+
+## F04a — Scalar fields of temporary call results
+
+- Scalar fields of owned struct and tuple call results can be read directly.
+  Lowering binds the temporary owner for the field read and releases it after
+  the scalar is copied. Field moves, temporary loans, and Box receiver access
+  remain separately gated.
+- Verified `cargo test -p memobits-cli --test f04_temporary_fields --test fw07_memory_stability`
+  (2 and 7 passed), including a 2,048-iteration capped-memory case and
+  rejection of ownership, borrow, and write access through the temporary.
+  The guide passed 274 tests, and source, Wasmi, and Wasmtime runs returned
+  `Ok(i32(42))`.

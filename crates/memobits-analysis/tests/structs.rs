@@ -339,14 +339,14 @@ fn gated_forms_are_diagnostics_not_panics() {
             format!("{P} fn main() {{ {p} let q := p.copy(); }}"),
             "copy is currently available only for primitive values",
         ),
-        // field access on a non-local base
-        (
-            format!("{P} fn f() -> i32 {{ 1 }} fn main() -> i32 {{ f().x + 1 }}"),
-            "named local structs and projections of them only",
-        ),
     ] {
         rejected(&source, "TE017", text);
     }
+    rejected(
+        &format!("{P} fn f() -> i32 {{ 1 }} fn main() -> i32 {{ f().x + 1 }}"),
+        "TE024",
+        "field access requires a struct value",
+    );
 }
 
 #[test]

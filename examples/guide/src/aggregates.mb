@@ -351,3 +351,13 @@ test fn plain_nested_struct_with_optional_box() {
     assert(optional_box_record_value(present) == 11u32);
     assert(optional_box_record_value(absent) == 2u32);
 }
+
+// A scalar field can be read directly from a temporary owned call result.
+fn temporary_field_record() -> TextRecord {
+    let text := "hello".concat("!");
+    TextRecord { text: text, tag: 42 }
+}
+
+test fn read_scalar_field_from_temporary_record() {
+    assert(temporary_field_record().tag == 42u32);
+}

@@ -4959,6 +4959,7 @@ impl Checker {
 
     /// `base.field`: a read of one field of a named local struct.
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
+        let temporary_call = matches!(base.kind, ExprKind::Call { .. });
         if self.lowering {
             match &base.kind {
                 ExprKind::Path(path) if path.len() == 1 => {
@@ -4967,6 +4968,7 @@ impl Checker {
                 // A sub-aggregate of a projection chain; its own arm
                 // marks the root.
                 ExprKind::Index { .. } | ExprKind::Field { .. } => {}
+                ExprKind::Call { .. } => {}
                 _ => self.error(
                     17,
                     base.span,
@@ -4975,7 +4977,16 @@ impl Checker {
             }
         }
         let base_ty = self.expr(base, None);
-        self.field_read_on_ty(base_ty, field_name, expr)
+        let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..));
+        let field_ty = self.field_read_on_ty(base_ty, field_name, expr);
+        if self.lowering
+            && temporary_call
+            && field_ty != Ty::Error
+            && !(owned_aggregate && is_scalar(&field_ty))
+        {
+            self.error(17, base.span, "a temporary call result supports only scalar field reads; bind it to a local for other access");
+        }
+        field_ty
     }
 
     fn field_read_on_ty(&mut self, base_ty: Ty, field_name: &str, expr: &Expr) -> Ty {

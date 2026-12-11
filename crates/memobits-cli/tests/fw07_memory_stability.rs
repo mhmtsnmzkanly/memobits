@@ -308,3 +308,27 @@ fn main() -> u32 {{
     );
     assert_bounded("retained-control", &source, ITERATIONS);
 }
+
+#[test]
+fn temporary_struct_scalar_field_reads_release_heap_owner() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ text: string, count: u32 }}
+fn make(counter: share u32) -> Item {{
+    counter = counter + 1;
+    let text := "{text}".concat("");
+    Item {{ text: text, count: 42 }}
+}}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var calls: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += make(calls.share()).count;
+        i += 1;
+    }}
+    total + calls
+}}"#
+    );
+    assert_bounded("temporary-field-owner", &source, 43 * ITERATIONS);
+}

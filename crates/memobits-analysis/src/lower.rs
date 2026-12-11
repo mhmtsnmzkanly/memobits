@@ -4317,6 +4317,25 @@ impl<'a> Builder<'a> {
                     expr.span,
                 ))
             }
+            ExprKind::Field { base, name } if matches!(base.kind, ExprKind::Call { .. }) => {
+                let scope_start = self.owned_locals.len();
+                let value = self.lower_expr(base)?;
+                let ty = self.operand_type(value)?;
+                let owner = self.hidden_local("temporary field owner", ty, base.span);
+                self.initialize_local(owner, consume(value), base.span);
+                let root = op(Source::Local(owner), base.span);
+                let reference = if let Some(slot) =
+                    self.tuple_projections.get(&(expr as *const Expr as usize))
+                {
+                    self.field_addr_slot(root, *slot, Access::Borrow, expr.span)?
+                } else {
+                    self.field_addr(root, name, Access::Borrow, expr.span)?
+                };
+                let result = self.load_element(reference, expr.span)?;
+                self.end_owned_locals(scope_start, expr.span);
+                self.owned_locals.truncate(scope_start);
+                Some(result)
+            }
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
                 let (root, projections) = self.lower_place(expr)?;
                 let reference =

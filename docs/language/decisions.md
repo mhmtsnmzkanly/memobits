@@ -497,6 +497,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   field into a fresh local and ordinary cleanup releases the fields the method
   does not return. Borrowed/shared receivers, nested projections and closure
   captures remain subject to the no-partial-move rule.
+- A scalar field of an owned struct or tuple returned by a call can be read
+  directly, as in `make_point().x`. The result is copied and the temporary
+  owner is released after the read. Taking ownership of a field or lending the
+  temporary still requires a named owner.
 - **Fixed-array spelling.** `Array<T, N>` is the target spelling, consistent
   with `List<T>`, `Option<T>` and other applied types. The earlier
   `array(T; N)` proposal is withdrawn. `Bytes<N>` remains a compatibility
