@@ -422,12 +422,14 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
         "project.toml",
         "[package]\nname='owned-struct-result-negatives'\nentry='main::main'\n",
     );
+    f.write(
+        "src/main.mb",
+        format!("{RESULT_HEADER}fn main() -> u32 {{ let text := make().text; text.len() }}"),
+    );
+    let run = f.run(&["run"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: u32(2)\n");
     for (source, code, message) in [
-        (
-            "fn main() { let text := make().text; }",
-            "TE022",
-            "cannot be moved out by field access",
-        ),
         // `fn main() { make(); }` is accepted since F2: a discarded owner call
         // result is staged in a hidden local and released (see f2_payloads.rs).
         // `var x := make(); x = make();` is accepted since F4 (whole-owner
