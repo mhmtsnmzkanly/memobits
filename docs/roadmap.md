@@ -39,12 +39,10 @@ come before architecture work.
 
 ## Next
 
-1. Push the corrected `d1_cleanup` expectation and confirm the reported CI
-   failure is cleared. The regression test covers distinct and equal runtime
-   indices and passes locally.
-2. Use the [progress ledger](compiler/architecture-modernization/progress.md)
-   for the next architecture or stress-test item; do not restart completed FW
-   work packages.
+1. Investigate the remaining F04 temporary receiver restrictions and define
+   safe owner lifetimes for any supported extension.
+2. Review the remaining findings and deferred work in the
+   [progress ledger](compiler/architecture-modernization/progress.md).
 
 ## Later or conditional
 

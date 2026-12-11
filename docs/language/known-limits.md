@@ -28,7 +28,7 @@ on current main.
 | Formatting and artifacts | Use fmt then fmt --check. Normalization alone is not a bug. Ordinary build excludes tests; use build --tests. Host imports require the matching project manifest on artifact execution. |
 | Bounds on a generic type's parameter | Declare them on the type (`type Heap<T> where T: Ranked { ... } extend { ... }`); each instantiation selects the implementation visible where it is named, so a private `extend Job of Ranked` in the using module works. A `where T: Ranked` on a method that bounds the type's own `T` is resolved in the declaring module instead, and a caller's private implementation is not found (TE007). |
 | Console imports in modules | `extern fn` declarations must live in the root module. Other modules call root wrappers (`pub fn put(v: u32) { write_scalar(v); }`, then `use main::put;`); a circular `use` between the root and a child module is accepted. |
-| Reassigning `Box<T>?` and `try` results | `head = f(head)` on a `var Box<T>?` and destructuring a `List`-owning struct bound from `try ... else` fail IR validation (TE018). Bind the call result to a `let` first, then assign or destructure it. |
+| Reassigning `Box<T>?` and `try` results | `head = f(head)` on a mutable `Box<T>?` and destructuring a heap-owning struct returned by `try ... else` are supported. The FW-07 bounded-memory regressions cover both forms. |
 
 ## Accepted but not shipped at this baseline
 
