@@ -118,6 +118,59 @@ impl Checker {
             }
             return;
         }
+        if self.lowering
+            && !is_scalar(ty)
+            && !self.contains_reference(ty, &mut std::collections::HashSet::new())
+        {
+            if let ExprKind::Field { base, .. } = &expr.kind {
+                if matches!(
+                    base.kind,
+                    ExprKind::Call { .. }
+                        | ExprKind::Struct { .. }
+                        | ExprKind::Tuple(_)
+                        | ExprKind::If { .. }
+                        | ExprKind::Match { .. }
+                        | ExprKind::Block(_)
+                ) {
+                    let safe_owner = self
+                        .facts
+                        .as_ref()
+                        .and_then(|facts| {
+                            facts
+                                .expressions
+                                .iter()
+                                .find(|fact| fact.node_addr == &**base as *const Expr as usize)
+                        })
+                        .and_then(|fact| match &fact.ty {
+                            Some(memobits_ir::Type::Struct(id)) => Some(*id),
+                            _ => None,
+                        })
+                        .is_some_and(|id| {
+                            self.table.info(id.0).fields.iter().all(|field| {
+                                !self.contains_reference(
+                                    &field.ty,
+                                    &mut std::collections::HashSet::new(),
+                                )
+                            })
+                        });
+                    if safe_owner {
+                        if let Some(facts) = self.facts.as_mut() {
+                            if let Some(expression) = facts
+                                .expressions
+                                .iter()
+                                .find(|fact| fact.node_addr == expr as *const Expr as usize)
+                                .map(|fact| fact.id)
+                            {
+                                if !facts.temporary_field_extractions.contains(&expression) {
+                                    facts.temporary_field_extractions.push(expression);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let copy_enum = matches!(ty, Ty::Enum(id, _) if self.is_payload_free_enum(*id));
         if self.lowering
             && !is_scalar(ty)

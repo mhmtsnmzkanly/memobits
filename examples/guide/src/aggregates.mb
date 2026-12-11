@@ -438,8 +438,10 @@ type LiteralText { note: string, text: string }
 test fn read_fields_from_temporary_literals() {
     let count := (LiteralText { note: "note", text: "ok" }).text.len();
     let tuple_value := (40u32, true).0;
+    let owned_text := (LiteralText { note: "keep", text: "moved" }).text;
     assert(count == 2);
     assert(tuple_value == 40);
+    assert(owned_text.len() == 5);
     assert([40u32, 2][1] == 2);
     assert([7u32; 2][0] == 7);
     assert((if true {

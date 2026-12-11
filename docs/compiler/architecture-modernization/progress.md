@@ -1349,3 +1349,8 @@ directly; temporary arrays with heap elements release every owned element.
 F04 conditional projections: owned results of `if`, `match`, and block
 expressions can be staged for field and index projections; bounded tests cover
 branch and early-return cleanup. Reference results remain gated.
+
+F04 owned field extraction: a direct temporary struct or tuple can transfer a
+field into an owned value. Its remaining fields are extracted and cleaned up
+exactly once; named owners, deeper projections and Box owners retain their
+existing partial-move gates. Capped tests exercise String and List siblings.

@@ -36,7 +36,6 @@ fn temporary_fields_do_not_grant_owner_or_reference_access() {
         "[package]\nname='f04-negative'\nentry='main::main'\n",
     );
     for body in [
-        "let text := make().label;",
         "let reference := make().x.borrow();",
         "let reference := make().label.view(0, 1);",
         "make().x = 5;",
@@ -467,13 +466,6 @@ fn main() -> u32 {
     let wasm = f.run(&["run", "literal.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
-    f.write(
-        "src/main.mb",
-        r#"type Item { text: string } fn main() { let value := (Item { text: "a" }).text; }"#,
-    );
-    let error = f.run(&["check"]);
-    assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("TE022"));
 }
 
 #[test]
@@ -534,4 +526,49 @@ fn main() -> u32 {
     let wasm = f.run(&["run", "conditional.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}
+
+#[test]
+fn move_fields_from_temporary_structs_and_tuples() {
+    let f = Fixture::new("memobits-f04-temporary-move");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-temporary-move'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::List;
+type Item { left: string, n: u32, right: string, values: List<u32> }
+fn text(s: borrow string) -> string { let value := s.concat("!"); value }
+fn item() -> Item { Item { left: text("a"), n: 2, right: text("bc"), values: [3, 4] } }
+fn pair() -> (string, string) { (text("a"), text("b")) }
+fn named() -> (first: string, second: string) { (first: text("a"), second: text("b")) }
+fn field_return() -> string { item().right }
+fn field_return_early() -> string { return item().left; }
+fn main() -> u32 {
+    let left := item().left;
+    let right := (if true { item() } else { item() }).right;
+    let values := item().values;
+    let tuple := pair().1;
+    let named_value := named().second;
+    let returned := field_return();
+    let returned_early := field_return_early();
+    let literal := (Item { left: text("a"), n: 0, right: text("b"), values: [1, 2] }).right;
+    left.len() + right.len() + values.len() + tuple.len() + named_value.len() + returned.len() + returned_early.len() + literal.len() + 24
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "move-field.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "move-field.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    f.write("src/main.mb", r#"use alloc::Box; type Item { text: string } fn box_it() -> Box<Item> { Box(Item { text: "a" }) } fn main() { let value := box_it().text; }"#);
+    let rejected = f.run(&["check"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("TE022"));
 }

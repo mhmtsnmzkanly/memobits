@@ -901,6 +901,7 @@ struct Builder<'a> {
     explicit_replaces: HashSet<ExprId>,
     explicit_swaps: HashSet<ExprId>,
     self_field_extractions: HashSet<ExprId>,
+    temporary_field_extractions: HashSet<ExprId>,
     consuming_self_fields: HashMap<String, LocalId>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
@@ -1138,6 +1139,11 @@ impl<'a> Builder<'a> {
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
             explicit_swaps: facts.explicit_swaps.iter().copied().collect(),
             self_field_extractions: facts.self_field_extractions.iter().copied().collect(),
+            temporary_field_extractions: facts
+                .temporary_field_extractions
+                .iter()
+                .copied()
+                .collect(),
             consuming_self_fields: HashMap::new(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
@@ -2613,6 +2619,61 @@ impl<'a> Builder<'a> {
                 .insert(field.name.clone(), target);
         }
         self.owned_locals.retain(|local| *local != self_local);
+    }
+
+    /// Consume a temporary aggregate completely, preserving the selected field
+    /// and cleaning up every other owning field exactly once.
+    fn lower_temporary_field_extraction(
+        &mut self,
+        base: &Expr,
+        name: &str,
+        expression: &Expr,
+    ) -> Option<Operand> {
+        let span = expression.span;
+        let source = self.lower_expr(base)?;
+        let Type::Struct(id) = self.operand_type(source)? else {
+            return None;
+        };
+        let fields = self.types[id.0 as usize].fields.clone();
+        let selected = self
+            .tuple_projections
+            .get(&(expression as *const Expr as usize))
+            .map(|slot| *slot as usize)
+            .or_else(|| struct_field_index(&self.types[id.0 as usize], name))?;
+        let owner = self.hidden_local("temporary extracted owner", Type::Struct(id), span);
+        self.initialize_local(owner, consume(source), span);
+        let mut result = None;
+        for (index, field) in fields.iter().enumerate() {
+            let mut source = op(Source::Local(owner), span);
+            source.mode = if index + 1 == fields.len() {
+                UseMode::Consume
+            } else {
+                UseMode::Read
+            };
+            let extracted = self.emit(
+                span,
+                InstructionKind::Extract {
+                    base: source,
+                    field: index as u32,
+                },
+                Some(field.ty.clone()),
+            )?;
+            let local = self.hidden_local(
+                if index == selected {
+                    "temporary extracted field"
+                } else {
+                    "discarded temporary field"
+                },
+                field.ty.clone(),
+                span,
+            );
+            self.initialize_local(local, consume(extracted), span);
+            if index == selected {
+                result = Some(local);
+            }
+        }
+        self.owned_locals.retain(|local| *local != owner);
+        Some(op(Source::Local(result?), span))
     }
 
     fn lower_default_result(&mut self) -> Option<Operand> {
@@ -4472,6 +4533,11 @@ impl<'a> Builder<'a> {
                     Source::Local(self.consuming_self_fields[name]),
                     expr.span,
                 ))
+            }
+            ExprKind::Field { base, name }
+                if self.temporary_field_extractions.contains(&self.id(expr)) =>
+            {
+                self.lower_temporary_field_extraction(base, name, expr)
             }
             ExprKind::Index { .. } | ExprKind::Field { .. } => {
                 let scope_start = self.owned_locals.len();

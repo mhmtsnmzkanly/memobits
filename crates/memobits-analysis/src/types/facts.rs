@@ -312,6 +312,7 @@ pub struct FunctionFacts {
     pub explicit_swaps: Vec<ExprId>,
     /// Direct owner field projections moved from a consuming `self` receiver.
     pub self_field_extractions: Vec<ExprId>,
+    pub temporary_field_extractions: Vec<ExprId>,
     /// Interface extension selected for each explicitly constrained call.
     pub selected_calls: Vec<SelectedCall>,
     /// User-defined binary operator implementations selected for lowering.

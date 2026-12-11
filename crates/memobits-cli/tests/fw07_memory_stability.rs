@@ -693,3 +693,31 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 10) * ITERATIONS + ITERATIONS / 2,
     );
 }
+
+#[test]
+fn temporary_field_moves_release_siblings_and_selected_owner() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+type Item {{ a: string, values: List<string>, b: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn make() -> Item {{ let list: List<string> = [heap()]; Item {{ a: heap(), values: list, b: heap() }} }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let value := make().b;
+        total += value.len();
+        let list := (if i % 2 == 0 {{ make() }} else {{ make() }}).values;
+        total += list.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-field-moves",
+        &source,
+        (TEXT_BYTES as u32 + 1) * ITERATIONS,
+    );
+}
