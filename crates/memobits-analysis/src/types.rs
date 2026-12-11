@@ -1961,7 +1961,10 @@ impl Checker {
             }
         };
         if fields.is_some() {
+            let owned_result = matches!(value.kind, ExprKind::Call { .. })
+                || matches!(&value.kind, ExprKind::Match { arms, .. } if is_try_match(arms));
             if self.contains_string_owner(&inferred, &mut HashSet::new())
+                && !owned_result
                 && !matches!(&value.kind, ExprKind::Path(path)
                     if path.len() == 1
                         && self.lookup(&path[0]).is_some_and(|binding|
@@ -1971,7 +1974,7 @@ impl Checker {
                 self.error(
                     17,
                     value.span,
-                    "String-owning tuple destructuring requires a named owned tuple local",
+                    "heap-owning tuple destructuring requires a named owned tuple local, call result, or try result",
                 );
             }
             if self.tuple_has_unsupported_nested_string_owner(&inferred) {

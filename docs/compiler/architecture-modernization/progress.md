@@ -1192,3 +1192,12 @@ Open (not fixed):
   in source order. Explicit result types and unconstrained defaults still apply.
 - Verified with the `match_enums` integration suite (16 tests), the runnable
   guide (272 tests), and the documented guide source, Wasmi, and Wasmtime runs.
+
+
+## F39 — Destructure owned tuple call and try results
+
+- Direct tuple bindings accept owned call results and successful `try` results.
+  Lowering stages temporary owners in a local and uses the existing tuple
+  extraction and cleanup path.
+- Verified direct and successful/early-return `try` paths, including discarded
+  List and String owners over 8,192 iterations under a Wasm memory cap.

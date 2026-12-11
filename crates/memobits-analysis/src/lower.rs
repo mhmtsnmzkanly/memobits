@@ -1199,6 +1199,13 @@ impl<'a> Builder<'a> {
         let Some(ty @ Type::Struct(_)) = self.operand_type(source) else {
             unreachable!("checked tuple destructuring source");
         };
+        let source = if self.is_string_tuple(&ty) && !matches!(source.source, Source::Local(_)) {
+            let staged = self.hidden_local("destructured tuple", ty.clone(), value.span);
+            self.initialize_local(staged, consume(source), value.span);
+            op(Source::Local(staged), value.span)
+        } else {
+            source
+        };
         self.lower_tuple_patterns(elements, source, ty);
     }
     fn lower_tuple_patterns(&mut self, elements: &[TupleBinding], source: Operand, ty: Type) {

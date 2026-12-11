@@ -1,6 +1,6 @@
 // Tuples preserve element order in local values and internal calls. Numeric
 // projections use `.0`, `.1`; labels are occurrence-local projection aliases.
-// Positional destructuring consumes every slot of a named tuple local,
+// Positional destructuring consumes every slot of an owned tuple from a local, call, or try,
 // including direct owned String elements. Nested tuple patterns and `_`
 // discards are supported; discarded String slots still receive normal cleanup.
 // A temporary tuple with owned String slots can move into an owned internal
@@ -202,4 +202,31 @@ test fn optional_tuple_return() {
         None => true,
     };
     assert(missing);
+}
+
+// A call or successful try can supply an owned tuple directly to a binding.
+fn temporary_tuple_pair() -> (u32, string) {
+    let text := "x".concat("y");
+    (40, text)
+}
+
+fn temporary_tuple_result(ok: bool) -> (u32, string) ! Error {
+    if ok {
+        return Ok(temporary_tuple_pair());
+    }
+    Err(Error { code: 1 })
+}
+
+fn destructure_tuple_result(ok: bool) -> u32 {
+    let (count, text) := try temporary_tuple_result(ok) else {
+        return 9;
+    };
+    count + text.len()
+}
+
+test fn destructure_owned_tuple_call_and_try_results() {
+    let (count, text) := temporary_tuple_pair();
+    assert(count + text.len() == 42u32);
+    assert(destructure_tuple_result(true) == 42u32);
+    assert(destructure_tuple_result(false) == 9u32);
 }

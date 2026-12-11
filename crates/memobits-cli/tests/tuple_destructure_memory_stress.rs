@@ -729,3 +729,63 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     assert_eq!(memory.initial, u64::from(initial));
     assert_eq!(memory.maximum, Some(u64::from(maximum)));
 }
+
+#[test]
+fn tuple_call_and_try_destructuring_release_discarded_owners() {
+    let text = "x".repeat(4096);
+    let f = Fixture::new("memobits-tuple-memory");
+    f.write(
+        "project.toml",
+        "[package]\nname='tuple-destructure-result'\nentry='main::main'\n[build]\nstack_size=4096\n",
+    );
+    f.write(
+        "src/main.mb",
+        format!(
+            r#"use alloc::List;
+fn make() -> (List<u32>, string) {{
+    let text := "{text}".concat("");
+    ([42], text)
+}}
+fn attempt(ok: bool) -> (List<u32>, string) ! Error {{
+    if ok {{ return Ok(make()); }}
+    Err(Error {{ code: 1 }})
+}}
+fn call_value() -> u32 {{
+    let (_, text) := make();
+    text.len()
+}}
+fn try_value(ok: bool) -> u32 {{
+    let (items, _) := try attempt(ok) else {{ return 9; }};
+    items[0]
+}}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var sum: u32 = 0;
+    loop {{
+        if i == 8192 {{ break; }}
+        sum += call_value() + try_value(true) + try_value(false);
+        i += 1;
+    }}
+    sum
+}}"#
+        ),
+    );
+
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    let expected = (4096u32 + 42 + 9) * 8192;
+    assert_eq!(
+        source.stdout,
+        format!("Result: u32({expected})\n").as_bytes()
+    );
+
+    let artifact = "tuple-destructure-result.wasm";
+    let build = f.run(&["build", "--output", artifact]);
+    assert!(build.status.success(), "{build:?}");
+    let path = f.0.join(artifact);
+    let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
+    fs::write(path, capped).unwrap();
+    let wasm = f.run(&["run", artifact]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, format!("Result: i32({expected})\n").as_bytes());
+}
