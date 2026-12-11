@@ -3000,7 +3000,10 @@ impl<'a> Builder<'a> {
         let (root, mut projections) =
             if matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }) {
                 self.lower_place(base)?
-            } else if matches!(base.kind, ExprKind::Call { .. }) {
+            } else if matches!(
+                base.kind,
+                ExprKind::Call { .. } | ExprKind::Struct { .. } | ExprKind::Tuple(_)
+            ) {
                 let value = self.lower_expr(base)?;
                 let ty = self.operand_type(value)?;
                 let owner = self.hidden_local("temporary projection owner", ty, base.span);

@@ -437,3 +437,41 @@ fn main() -> u32 {
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(44)\n");
 }
+
+#[test]
+fn literal_temporary_projections_run_in_source_and_wasm() {
+    let f = Fixture::new("memobits-f04-literal");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-literal'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::List;
+type Item { text: string, values: List<u32>, n: u32 }
+fn text() -> string { let s := "a".concat("b"); s }
+fn main() -> u32 {
+    (Item { text: text(), values: [1, 2], n: 30 }).n
+        + (Item { text: text(), values: [1, 2], n: 0 }).text.len()
+        + (Item { text: text(), values: [1, 2], n: 0 }).values.len()
+        + (8u32, true).0
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "literal.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "literal.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    f.write(
+        "src/main.mb",
+        r#"type Item { text: string } fn main() { let value := (Item { text: "a" }).text; }"#,
+    );
+    let error = f.run(&["check"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("TE022"));
+}

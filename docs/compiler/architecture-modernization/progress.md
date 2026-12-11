@@ -1337,3 +1337,8 @@ The fallback sees parameters and is evaluated only for bare returns and
 valueless completion. Explicit values, errors and traps retain their normal
 behavior. Regression tests exercise side effects, generics, closures, owned
 results and bounded cleanup on normal and early exits.
+
+
+F04 literal projections: struct and tuple literals can be staged as temporary
+owners for field and nested read projections; the owner and its heap fields
+are released after use. Source, Wasm and capped-memory tests cover the path.

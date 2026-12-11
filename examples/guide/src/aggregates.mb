@@ -430,3 +430,14 @@ test fn read_nested_fields_from_temporary_record() {
     assert(temporary_nested_record().detail.code == 7u32);
     assert(temporary_nested_record().labels.len() == 2u32);
 }
+
+type LiteralText { note: string, text: string }
+
+// Temporary aggregate literals can be read through a field without retaining
+// their owner. Heap-owning fields are cleaned up after the read.
+test fn read_fields_from_temporary_literals() {
+    let count := (LiteralText { note: "note", text: "ok" }).text.len();
+    let tuple_value := (40u32, true).0;
+    assert(count == 2);
+    assert(tuple_value == 40);
+}

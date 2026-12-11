@@ -5020,6 +5020,9 @@ impl Checker {
                 // marks the root.
                 ExprKind::Index { .. } | ExprKind::Field { .. } => {}
                 ExprKind::Call { .. } => {}
+                ExprKind::Struct { .. } | ExprKind::Tuple(_) => {
+                    self.allow_array_value(base);
+                }
                 _ => self.error(
                     17,
                     base.span,

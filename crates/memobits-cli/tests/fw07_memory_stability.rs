@@ -618,3 +618,27 @@ fn main() -> u32 {{
         TEXT_BYTES as u32 * ITERATIONS,
     );
 }
+
+#[test]
+fn temporary_struct_literal_fields_release_owned_values() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ text: string, n: u32 }}
+fn make() -> string {{ let s := "{text}".concat(""); s }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += (Item {{ text: make(), n: 3 }}).n;
+        total += (Item {{ text: make(), n: 0 }}).text.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-literal-fields",
+        &source,
+        (TEXT_BYTES as u32 + 3) * ITERATIONS,
+    );
+}

@@ -5,7 +5,7 @@ use memobits_syntax::{Expr, ExprKind};
 fn temporary_root(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => temporary_root(base),
-        ExprKind::Call { .. } => true,
+        ExprKind::Call { .. } | ExprKind::Struct { .. } | ExprKind::Tuple(_) => true,
         _ => false,
     }
 }
