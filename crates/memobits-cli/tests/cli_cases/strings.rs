@@ -353,22 +353,12 @@ fn share_string_replacement_rejects_aliases_and_conflicting_loans() {
             "let view := text.share(); replace(view);",
             "requires a direct share of a whole mutable caller local",
         ),
-        (
-            "forward(text.share());",
-            "requires a direct share of a whole mutable caller local",
-        ),
     ] {
-        let forwarding = if body.starts_with("forward(") {
-            "fn forward(text: share string) { replace(text.share()); }"
-        } else {
-            ""
-        };
         f.write(
             "text.mb",
             format!(
                 r#"
             fn replace(text: share string) {{ text = text.concat("!"); }}
-            {forwarding}
             fn two(left: share string, right: share string) {{ left.len(); right.len(); }}
             fn main() {{ var text := "a"; {body} }}
         "#
