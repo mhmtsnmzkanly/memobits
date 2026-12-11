@@ -1325,3 +1325,6 @@ F38 closure follow-up: when a failed ordinary function contains closures,
 functions with unreachable diagnostic bodies. The resulting IR must still
 validate before independent ownership diagnostics run; the build path is
 unchanged. Regression cases cover nested and independent closures.
+
+F38 method follow-up: the same validated diagnostic recovery now recognizes
+nongeneric inherent and interface method bodies, including nested closures.

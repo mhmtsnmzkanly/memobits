@@ -304,12 +304,26 @@ pub fn lower_resolved_for_check(
                     .items
                     .iter()
                     .any(|item| {
-                        item.span == fact.span
-                            && matches!(&item.kind,
-                            ItemKind::Function { body, external: false, .. }
-                            if body.span.source == span.source
+                        let contains = |body: &Block| {
+                            body.span.source == span.source
                                 && body.span.start <= span.start
-                                && span.end <= body.span.end)
+                                && span.end <= body.span.end
+                        };
+                        match &item.kind {
+                            ItemKind::Function {
+                                body,
+                                external: false,
+                                ..
+                            } => item.span == fact.span && contains(body),
+                            ItemKind::Extension { methods, .. }
+                            | ItemKind::InherentExtension { methods, .. } => {
+                                methods.iter().any(|method| {
+                                    method.span == fact.span
+                                        && method.body.as_ref().is_some_and(contains)
+                                })
+                            }
+                            _ => false,
+                        }
                     })
         }) else {
             return Err(diagnostics);
