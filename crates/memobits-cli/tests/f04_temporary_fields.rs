@@ -506,3 +506,32 @@ fn main() -> u32 { [text(), text()][0].len() + [20u32, 22u32][0] + [20u32; 2][1]
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("TE022"));
 }
+
+#[test]
+fn project_conditional_and_block_temporary_owners() {
+    let f = Fixture::new("memobits-f04-conditional");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-conditional'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+type Item { text: string, value: u32 }
+fn make(n: u32) -> Item { let text := "heap".concat("!"); Item { text: text, value: n } }
+fn main() -> u32 {
+    (if true { make(20) } else { make(1) }).value
+        + (match false { true => make(1), false => make(20) }).value
+        + ({ make(2) }).value
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "conditional.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "conditional.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+}

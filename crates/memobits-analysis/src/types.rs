@@ -5010,7 +5010,15 @@ impl Checker {
 
     /// `base.field`: a field of a named place or an owned call result.
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
-        let temporary_call = matches!(base.kind, ExprKind::Call { .. });
+        let temporary_owner = matches!(
+            base.kind,
+            ExprKind::Call { .. }
+                | ExprKind::Struct { .. }
+                | ExprKind::Tuple(_)
+                | ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+        );
         if self.lowering {
             match &base.kind {
                 ExprKind::Path(path) if path.len() == 1 => {
@@ -5020,7 +5028,7 @@ impl Checker {
                 // marks the root.
                 ExprKind::Index { .. } | ExprKind::Field { .. } => {}
                 ExprKind::Call { .. } => {}
-                ExprKind::Struct { .. } | ExprKind::Tuple(_) => {
+                ExprKind::Struct { .. } | ExprKind::Tuple(_) | ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => {
                     self.allow_array_value(base);
                 }
                 _ => self.error(
@@ -5033,11 +5041,11 @@ impl Checker {
         let base_ty = self.expr(base, None);
         let owned_aggregate = matches!(base_ty, Ty::Struct(..) | Ty::Tuple(..) | Ty::Box(_));
         let field_ty = self.field_read_on_ty(base_ty, field_name, expr);
-        if self.lowering && temporary_call && field_ty != Ty::Error && !owned_aggregate {
+        if self.lowering && temporary_owner && field_ty != Ty::Error && !owned_aggregate {
             self.error(
                 17,
                 base.span,
-                "a temporary field receiver must be an owned aggregate call result",
+                "a temporary field receiver must be an owned aggregate",
             );
         }
         field_ty
@@ -7665,7 +7673,7 @@ impl Checker {
                         // A row, field or element of a projection chain; its own
                         // arm marks the root.
                         ExprKind::Index { .. } | ExprKind::Field { .. } => {}
-                        ExprKind::Call { .. } | ExprKind::Array(_) | ExprKind::RepeatArray { .. } => self.allow_array_value(base),
+                        ExprKind::Call { .. } | ExprKind::Array(_) | ExprKind::RepeatArray { .. } | ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => self.allow_array_value(base),
                         ExprKind::ConstArray(inner) => {
                             self.allow_array_value(inner);
                         }
@@ -7678,7 +7686,13 @@ impl Checker {
                 }
                 let base_ty = self.expr(base, None);
                 if self.lowering
-                    && matches!(base.kind, ExprKind::Call { .. })
+                    && matches!(
+                        base.kind,
+                        ExprKind::Call { .. }
+                            | ExprKind::If { .. }
+                            | ExprKind::Match { .. }
+                            | ExprKind::Block(_)
+                    )
                     && matches!(base_ty, Ty::Reference { .. })
                 {
                     self.error(

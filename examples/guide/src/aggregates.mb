@@ -442,4 +442,10 @@ test fn read_fields_from_temporary_literals() {
     assert(tuple_value == 40);
     assert([40u32, 2][1] == 2);
     assert([7u32; 2][0] == 7);
+    assert((if true {
+        LiteralText { note: "x", text: "yes" }
+    } else {
+        LiteralText { note: "x", text: "no" }
+    }).text.len() == 3);
+    assert((match true { true => (40u32, true), false => (1u32, false) }).0 == 40);
 }

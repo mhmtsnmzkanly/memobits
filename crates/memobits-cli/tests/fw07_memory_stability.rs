@@ -667,3 +667,29 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 7) * ITERATIONS,
     );
 }
+
+#[test]
+fn conditional_temporary_projections_release_on_all_paths() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ text: string, value: u32 }}
+fn make(n: u32) -> Item {{ let text := "{text}".concat(""); Item {{ text: text, value: n }} }}
+fn early() -> u32 {{ (if true {{ make({{ return 7; 0 }}) }} else {{ make(0) }}).value }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += (if i % 2 == 0 {{ make(2) }} else {{ make(3) }}).value;
+        total += (match i % 2 {{ 0 => make(1), _ => make(2) }}).text.len();
+        total += ({{ make(1) }}).value + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "conditional-temporary-projections",
+        &source,
+        (TEXT_BYTES as u32 + 10) * ITERATIONS + ITERATIONS / 2,
+    );
+}

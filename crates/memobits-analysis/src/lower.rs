@@ -3007,6 +3007,9 @@ impl<'a> Builder<'a> {
                     | ExprKind::Tuple(_)
                     | ExprKind::Array(_)
                     | ExprKind::RepeatArray { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::Block(_)
             ) {
                 let value = self.lower_expr(base)?;
                 let ty = self.operand_type(value)?;

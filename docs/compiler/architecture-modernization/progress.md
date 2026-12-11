@@ -1345,3 +1345,7 @@ are released after use. Source, Wasm and capped-memory tests cover the path.
 
 F04 literal indexing: fixed-array literals and repetitions can be indexed
 directly; temporary arrays with heap elements release every owned element.
+
+F04 conditional projections: owned results of `if`, `match`, and block
+expressions can be staged for field and index projections; bounded tests cover
+branch and early-return cleanup. Reference results remain gated.
