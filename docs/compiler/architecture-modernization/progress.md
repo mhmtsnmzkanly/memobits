@@ -1224,3 +1224,15 @@ Open (not fixed):
   passed, including 2,048 capped-memory iterations with early argument exit),
   `cargo test -p memobits-wasm --lib` (25 passed), and the guide (275 passed).
   Guide source, Wasmi, and Wasmtime runs returned `Ok(i32(42))`.
+
+## F04c — Temporary boxed user-method receivers
+
+- Staged temporary `Box<T>` receivers before borrowing or sharing their
+  contents for user methods. Owned receiver methods continue to consume the
+  boxed value. Unused projection chains from an early argument exit are
+  accepted only when rooted at a named owner and do not escape.
+- Verified `f04_temporary_fields` (4 passed), `fw07_memory_stability` (9
+  passed, including 2,048 iterations under a Wasm memory cap with early
+  argument exit), `cargo test -p memobits-wasm --lib` (25 passed), and the
+  runnable guide (276 passed). Guide source, Wasmi, and Wasmtime runs all
+  returned `Ok(i32(42))`.

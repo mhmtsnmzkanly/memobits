@@ -217,7 +217,18 @@ impl Builder<'_> {
                 // A projected receiver (`t.first.read()`, `xs[0].m()`) is
                 // addressed in place, never loaded as a whole aggregate. A
                 // boxed receiver is addressed through the box.
-                let (root, mut projections) = self.lower_place(base)?;
+                let (root, mut projections) = if matches!(
+                    base.kind,
+                    ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Field { .. }
+                ) {
+                    self.lower_place(base)?
+                } else {
+                    let value = self.lower_expr(base)?;
+                    let ty = self.operand_type(value)?;
+                    let owner = self.hidden_local("temporary boxed receiver", ty, base.span);
+                    self.initialize_local(owner, consume(value), base.span);
+                    (op(Source::Local(owner), base.span), Vec::new())
+                };
                 for _ in 0..boxed {
                     projections.push(Projection::Deref);
                 }

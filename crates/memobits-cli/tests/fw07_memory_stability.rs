@@ -360,3 +360,32 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-method-owner", &source, 11 * ITERATIONS);
 }
+
+#[test]
+fn temporary_box_method_receivers_release_on_call_and_early_argument_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::Box;
+type Item {{ text: string, n: u32 }} extend {{
+    fn read(borrow self, extra: u32) -> u32 {{ self.text.len() + self.n + extra }}
+    fn take(self) -> u32 {{ self.text.len() + self.n }}
+}}
+fn make() -> Box<Item> {{
+    let text := "{text}".concat("");
+    Box(Item {{ text: text, n: 1 }})
+}}
+fn early() -> u32 {{ make().read({{ return 9; 0 }}) }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += make().read(0) - {TEXT_BYTES};
+        total += make().take() - {TEXT_BYTES};
+        total += early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-box-method", &source, 11 * ITERATIONS);
+}

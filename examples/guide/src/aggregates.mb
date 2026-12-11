@@ -378,3 +378,14 @@ test fn temporary_heap_owner_method_receivers() {
     assert(temporary_method_record().consume() == 42u32);
     assert(temporary_method_record().update() == 42u32);
 }
+
+// A temporary box remains live for its borrowed or shared method receiver.
+fn temporary_method_box() -> Box<TemporaryMethodRecord> {
+    Box(temporary_method_record())
+}
+
+test fn temporary_box_method_receivers() {
+    assert(temporary_method_box().read() == 42u32);
+    assert(temporary_method_box().update() == 42u32);
+    assert(temporary_method_box().consume() == 42u32);
+}

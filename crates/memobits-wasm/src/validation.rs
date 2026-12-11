@@ -368,11 +368,14 @@ pub(super) fn validate_string_struct_borrows(
     // when the chain is rooted at a named owner (or a borrowed parameter) that
     // holds String storage: `grid[i][j].borrow()`, `bag.items[0].borrow()`,
     // `d.title.size()`.
-    let single_use_chain = |value: ValueId| -> Option<(Vec<ValueId>, Source)> {
+    let single_use_chain = |value: ValueId, initial_uses: u32| -> Option<(Vec<ValueId>, Source)> {
         let mut current = value;
         let mut chain = Vec::new();
         loop {
-            if uses.get(current.0 as usize) != Some(&1) || chain.len() > function.values.len() {
+            let expected_uses = if chain.is_empty() { initial_uses } else { 1 };
+            if uses.get(current.0 as usize) != Some(&expected_uses)
+                || chain.len() > function.values.len()
+            {
                 return None;
             }
             let producer = producers.get(&current)?;
@@ -402,34 +405,6 @@ pub(super) fn validate_string_struct_borrows(
         }
     };
     let mut allowed = HashSet::new();
-    // A receiver can be borrowed before a later argument exits the function.
-    // In that case there is no call and the borrow has no uses or escapes.
-    // Permit only a direct borrow of a named owned local in this situation.
-    for (value, producer) in &producers {
-        if uses.get(value.0 as usize) != Some(&0) {
-            continue;
-        }
-        if let InstructionKind::Borrow {
-            owner:
-                Operand {
-                    source: Source::Local(local),
-                    ..
-                },
-            ..
-        } = &producer.kind
-        {
-            if function
-                .locals
-                .get(local.0 as usize)
-                .is_some_and(|binding| {
-                    !matches!(binding.ty, Type::Reference { .. })
-                        && type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
-                })
-            {
-                allowed.insert(*value);
-            }
-        }
-    }
     for instruction in instructions() {
         if let InstructionKind::Assign {
             target,
@@ -462,6 +437,27 @@ pub(super) fn validate_string_struct_borrows(
                                 && type_owns_string_storage(program, inner, &mut HashSet::new()))
             })
     };
+    // A receiver borrow or the last projection of a boxed receiver may be unused
+    // when argument evaluation exits. Every preceding address has exactly one
+    // use in that chain, and its root must still be a named owned local.
+    for (index, ty) in function.values.iter().enumerate() {
+        let value = ValueId(index as u32);
+        if !is_string_struct_ref(ty) || uses.get(index) != Some(&0) {
+            continue;
+        }
+        if let Some((chain, Source::Local(local))) = single_use_chain(value, 0) {
+            if function
+                .locals
+                .get(local.0 as usize)
+                .is_some_and(|binding| {
+                    !matches!(binding.ty, Type::Reference { .. })
+                        && type_owns_string_storage(program, &binding.ty, &mut HashSet::new())
+                })
+            {
+                allowed.extend(chain);
+            }
+        }
+    }
     let mut forwarded_parameter = false;
     for instruction in instructions() {
         // A closure's captures are passed to its lifted function like call arguments.
@@ -492,7 +488,7 @@ pub(super) fn validate_string_struct_borrows(
                 Source::Value(value) => value,
                 _ => continue,
             };
-            let Some((chain, root @ Source::Local(_))) = single_use_chain(value) else {
+            let Some((chain, root @ Source::Local(_))) = single_use_chain(value, 1) else {
                 continue;
             };
             // The root stays a named owner local (a borrowed parameter cannot

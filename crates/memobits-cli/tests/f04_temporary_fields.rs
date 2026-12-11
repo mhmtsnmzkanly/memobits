@@ -85,3 +85,33 @@ fn main() -> u32 { make().read() + make().take() + make().update() }
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(126)\n");
 }
+
+#[test]
+fn temporary_box_receivers_support_borrow_share_and_owned_methods() {
+    let f = Fixture::new("memobits-f04-box");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-box'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+use alloc::Box;
+type Item { text: string, n: u32 } extend {
+    fn read(borrow self) -> u32 { self.text.len() + self.n }
+    fn update(share self) -> u32 { self.n += 2; self.n }
+    fn take(self) -> u32 { self.text.len() + self.n }
+}
+fn make() -> Box<Item> { let text := "x".concat("y"); Box(Item { text: text, n: 40 }) }
+fn main() -> u32 { make().read() + make().update() + make().take() }
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(126)\n");
+    let build = f.run(&["build", "--output", "f04-box.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "f04-box.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(126)\n");
+}
