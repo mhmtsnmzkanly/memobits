@@ -155,7 +155,8 @@ of the type.
   `replace`/`swap`, `match b { ... }` (both in-place and consuming nested
   unboxing), user methods, and built-in `string`/`List` methods (`len`, `get`,
   `contains`, `index_of`, `push`, `pop`, `clear`, `insert`, `remove`, `byte_at`,
-  `scalar_at`, `capacity`, `reserve`, `shrink`, etc.) act through the box automatically. `push_str` and `concat`
+  `scalar_at`, `capacity`, `reserve`, `shrink`, etc.) act through the box automatically. Read-only built-in methods also work on temporary `Box` call results,
+  except `view`, which requires a stable named owner. `push_str` and `concat`
   do not currently forward through a `Box`.
 - **Deref coercion**: `b.borrow()` / `b.share()` passed where `borrow T` /
   `share T` is expected lends the boxed `T`.

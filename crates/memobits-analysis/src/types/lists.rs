@@ -18,7 +18,7 @@ impl Checker {
 
     pub(super) fn list_capacity(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base);
+        let receiver = self.builtin_receiver(base, true);
         if !matches!(receiver, Ty::List(_)) {
             self.error(
                 17,
@@ -43,7 +43,7 @@ impl Checker {
 
     pub(super) fn list_get(&mut self, expr: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base);
+        let receiver = self.builtin_receiver(base, true);
         let Ty::List(element) = receiver else {
             self.error(
                 17,

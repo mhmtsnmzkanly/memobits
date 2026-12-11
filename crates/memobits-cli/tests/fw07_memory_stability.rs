@@ -389,3 +389,29 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-box-method", &source, 11 * ITERATIONS);
 }
+
+#[test]
+fn temporary_boxed_builtin_reads_release_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::Box;
+use alloc::List;
+fn make_text() -> Box<string> {{ let text := "{text}".concat(""); Box(text) }}
+fn make_list() -> Box<List<u32>> {{ let list: List<u32> = [10, 20]; Box(list) }}
+fn early() -> u32 {{ let value := make_list().get({{ return 9; 0 }}); 0 }}
+fn main() -> u32 {{
+    var i: u32 = 0;
+    var total: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += make_text().len() - {TEXT_BYTES};
+        total += make_list().len();
+        if make_list().capacity() < 2 {{ return 0; }}
+        total += match make_list().get(1) {{ Some(v) => v, None => 0 }};
+        total += early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-box-builtins", &source, 31 * ITERATIONS);
+}

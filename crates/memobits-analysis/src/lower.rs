@@ -2042,7 +2042,18 @@ impl<'a> Builder<'a> {
         if depth > 0 {
             // A built-in method on a boxed String or List reads through the
             // box: a borrow of the value the box holds.
-            let (root, mut projections) = self.lower_place(base)?;
+            let (root, mut projections) = if matches!(
+                base.kind,
+                ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Field { .. }
+            ) {
+                self.lower_place(base)?
+            } else {
+                let value = self.lower_expr(base)?;
+                let ty = self.operand_type(value)?;
+                let owner = self.hidden_local("temporary boxed read receiver", ty, base.span);
+                self.initialize_local(owner, consume(value), base.span);
+                (op(Source::Local(owner), base.span), Vec::new())
+            };
             for _ in 0..depth {
                 projections.push(Projection::Deref);
             }
@@ -4692,14 +4703,20 @@ impl<'a> Builder<'a> {
                         }
                     }
                     if name == "capacity" {
+                        let scope_start = self.owned_locals.len();
                         let receiver = self.lower_read_receiver(base)?;
-                        return self.emit(
+                        let result = self.emit(
                             expr.span,
                             InstructionKind::ListCapacity {
                                 source: read(receiver),
                             },
                             self.ty(expr),
                         );
+                        if result.is_some() {
+                            self.end_owned_locals(scope_start, expr.span);
+                        }
+                        self.owned_locals.truncate(scope_start);
+                        return result;
                     }
                     if name == "clear" {
                         let place = self.list_place(base)?;

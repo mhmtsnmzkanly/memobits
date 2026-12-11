@@ -634,10 +634,11 @@ impl Checker {
     /// itself, looking through one reference and any boxes (a box lends its
     /// value). A boxed receiver must be a named place, so the box is addressed
     /// in place.
-    pub(super) fn builtin_receiver(&mut self, base: &Expr) -> Ty {
+    pub(super) fn builtin_receiver(&mut self, base: &Expr, temporary_box_read: bool) -> Ty {
         let ty = self.expr(base, None);
         let (peeled, boxed) = peel_boxes(read_type(ty));
         if boxed
+            && !(temporary_box_read && matches!(base.kind, ExprKind::Call { .. }))
             && !matches!(
                 base.kind,
                 ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
@@ -4090,7 +4091,8 @@ impl Checker {
         if method != "concat" {
             self.concat_destination = Some(base as *const Expr as usize);
         }
-        let receiver = receiver_hint.unwrap_or_else(|| self.builtin_receiver(base));
+        let receiver = receiver_hint
+            .unwrap_or_else(|| self.builtin_receiver(base, method != "concat" && method != "view"));
         self.concat_destination = previous;
         if matches!(receiver, Ty::List(_)) && method == "len" {
             if !self.list_read_receiver(base) {
@@ -4439,7 +4441,7 @@ impl Checker {
         arguments: &[Expr],
     ) -> Ty {
         self.allow_array_value(base);
-        let receiver = self.builtin_receiver(base);
+        let receiver = self.builtin_receiver(base, true);
         let mut diverges = receiver == Ty::Never;
         let element = match receiver {
             Ty::Array(element, _) if numeric(&element) || *element == BOOL => Some(*element),
@@ -8713,7 +8715,7 @@ impl Checker {
                             let previous = self.concat_destination;
                             self.concat_destination = Some(base.as_ref() as *const Expr as usize);
                             self.allow_array_value(base);
-                            let receiver = self.builtin_receiver(base);
+                            let receiver = self.builtin_receiver(base, name != "view");
                             self.concat_destination = previous;
                             if receiver == Ty::String {
                                 return self.string_read(

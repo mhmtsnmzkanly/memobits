@@ -1236,3 +1236,14 @@ Open (not fixed):
   argument exit), `cargo test -p memobits-wasm --lib` (25 passed), and the
   runnable guide (276 passed). Guide source, Wasmi, and Wasmtime runs all
   returned `Ok(i32(42))`.
+
+## F04d — Read built-in methods through temporary boxes
+
+- Read-only String and List methods can use a temporary Box call result. The
+  temporary is held for the read and cleaned up on completion or early exit.
+  Borrowed views and mutable operations continue to require a stable place.
+- Verified `cargo test -p memobits-analysis --tests`, `f04_temporary_fields`,
+  `fw07_memory_stability`, and `h4_box` in both CLI feature configurations.
+  The capped-memory test repeats normal and early-exit cases 2,048 times.
+  The guide passed 277 tests and the documented source, Wasmi, and Wasmtime
+  runs returned `Ok(i32(42))`.

@@ -848,11 +848,9 @@ fn builtin_methods_through_a_box_keep_the_write_rules() {
         "TE017",
         "push() requires a mutable List local",
     );
-    rejects(
-        include_str!("fixtures/h4_box/temporary_list.mb"),
-        "TE017",
-        "a method through a Box needs the box in a named local",
-    );
+    let temporary = make_fixture(include_str!("fixtures/h4_box/temporary_list.mb"));
+    let result = temporary.run(&["check"]);
+    assert!(result.status.success(), "{}", text(&result.stderr));
 }
 
 // ---------------------------------------------------------------------------
