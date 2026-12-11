@@ -572,3 +572,33 @@ fn main() -> u32 {
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("TE022"));
 }
+
+#[test]
+fn move_nested_fields_from_temporary_aggregate_chains() {
+    let f = Fixture::new("memobits-f04-nested-move");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-nested-move'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::List;
+type Inner { text: string, others: List<string> }
+type Outer { tag: string, inner: Inner }
+fn heap(s: borrow string) -> string { let value := s.concat("!"); value }
+fn make() -> Outer { Outer { tag: heap("tag"), inner: Inner { text: heap("ok"), others: [heap("a")] } } }
+fn get() -> string { make().inner.text }
+fn main() -> u32 { let text := get(); let list := make().inner.others; text.len() + list.len() + 38 }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "nested-move.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "nested-move.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    f.write("src/main.mb", r#"type Inner { text: string } type Outer { inner: Inner } fn main() { let value := Outer { inner: Inner { text: "x" } }; let text := value.inner.text; }"#);
+    let rejected = f.run(&["check"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("TE022"));
+}

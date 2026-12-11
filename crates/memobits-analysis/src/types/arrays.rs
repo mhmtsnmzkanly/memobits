@@ -101,6 +101,46 @@ impl Checker {
             .contains(&(expr as *const Expr as usize))
     }
 
+    /// A temporary field chain may move only through owned structs whose
+    /// fields contain no references; each level is consumed whole.
+    fn temporary_struct_chain(&self, expr: &Expr) -> bool {
+        let Some(id) = self
+            .facts
+            .as_ref()
+            .and_then(|facts| {
+                facts
+                    .expressions
+                    .iter()
+                    .find(|fact| fact.node_addr == expr as *const Expr as usize)
+            })
+            .and_then(|fact| match fact.ty {
+                Some(memobits_ir::Type::Struct(id)) => Some(id),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        if self
+            .table
+            .info(id.0)
+            .fields
+            .iter()
+            .any(|field| self.contains_reference(&field.ty, &mut std::collections::HashSet::new()))
+        {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Field { base, .. } => self.temporary_struct_chain(base),
+            ExprKind::Call { .. }
+            | ExprKind::Struct { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_) => true,
+            _ => false,
+        }
+    }
+
     /// Aggregate projections cannot be moved out by an implicit field or index read.
     pub(super) fn reject_extraction(&mut self, expr: &Expr, ty: &Ty) {
         if self.lowering && self.is_consuming_self_field_extraction(expr, ty) {
@@ -123,49 +163,18 @@ impl Checker {
             && !self.contains_reference(ty, &mut std::collections::HashSet::new())
         {
             if let ExprKind::Field { base, .. } = &expr.kind {
-                if matches!(
-                    base.kind,
-                    ExprKind::Call { .. }
-                        | ExprKind::Struct { .. }
-                        | ExprKind::Tuple(_)
-                        | ExprKind::If { .. }
-                        | ExprKind::Match { .. }
-                        | ExprKind::Block(_)
-                ) {
-                    let safe_owner = self
-                        .facts
-                        .as_ref()
-                        .and_then(|facts| {
-                            facts
-                                .expressions
-                                .iter()
-                                .find(|fact| fact.node_addr == &**base as *const Expr as usize)
-                        })
-                        .and_then(|fact| match &fact.ty {
-                            Some(memobits_ir::Type::Struct(id)) => Some(*id),
-                            _ => None,
-                        })
-                        .is_some_and(|id| {
-                            self.table.info(id.0).fields.iter().all(|field| {
-                                !self.contains_reference(
-                                    &field.ty,
-                                    &mut std::collections::HashSet::new(),
-                                )
-                            })
-                        });
-                    if safe_owner {
-                        if let Some(facts) = self.facts.as_mut() {
-                            if let Some(expression) = facts
-                                .expressions
-                                .iter()
-                                .find(|fact| fact.node_addr == expr as *const Expr as usize)
-                                .map(|fact| fact.id)
-                            {
-                                if !facts.temporary_field_extractions.contains(&expression) {
-                                    facts.temporary_field_extractions.push(expression);
-                                }
-                                return;
+                if self.temporary_struct_chain(base) {
+                    if let Some(facts) = self.facts.as_mut() {
+                        if let Some(expression) = facts
+                            .expressions
+                            .iter()
+                            .find(|fact| fact.node_addr == expr as *const Expr as usize)
+                            .map(|fact| fact.id)
+                        {
+                            if !facts.temporary_field_extractions.contains(&expression) {
+                                facts.temporary_field_extractions.push(expression);
                             }
+                            return;
                         }
                     }
                 }

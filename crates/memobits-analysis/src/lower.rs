@@ -2630,7 +2630,11 @@ impl<'a> Builder<'a> {
         expression: &Expr,
     ) -> Option<Operand> {
         let span = expression.span;
-        let source = self.lower_expr(base)?;
+        let source = if let ExprKind::Field { base: parent, name } = &base.kind {
+            self.lower_temporary_field_extraction(parent, name, base)?
+        } else {
+            self.lower_expr(base)?
+        };
         let Type::Struct(id) = self.operand_type(source)? else {
             return None;
         };

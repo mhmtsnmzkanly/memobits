@@ -721,3 +721,29 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 1) * ITERATIONS,
     );
 }
+
+#[test]
+fn nested_temporary_field_moves_release_every_sibling() {
+    let text = text();
+    let source = format!(
+        r#"type Inner {{ first: string, second: string }}
+type Outer {{ label: string, inner: Inner, other: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn make() -> Outer {{ Outer {{ label: heap(), inner: Inner {{ first: heap(), second: heap() }}, other: heap() }} }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let value := make().inner.second;
+        total += value.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "nested-temporary-field-moves",
+        &source,
+        TEXT_BYTES as u32 * ITERATIONS,
+    );
+}

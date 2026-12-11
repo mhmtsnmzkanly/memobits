@@ -1354,3 +1354,7 @@ F04 owned field extraction: a direct temporary struct or tuple can transfer a
 field into an owned value. Its remaining fields are extracted and cleaned up
 exactly once; named owners, deeper projections and Box owners retain their
 existing partial-move gates. Capped tests exercise String and List siblings.
+
+F04 nested field moves: a temporary owner can transfer a field through a chain
+of owned struct or tuple fields, consuming and cleaning siblings at each
+level. References, Box dereferences and indexed extraction remain gated.
