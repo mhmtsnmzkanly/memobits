@@ -79,6 +79,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                             parameters: method.parameters,
                             result: method.result,
                             return_source: None,
+                            default_result: method.default_result,
                             body,
                         },
                     });

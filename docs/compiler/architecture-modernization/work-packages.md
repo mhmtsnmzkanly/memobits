@@ -545,10 +545,11 @@ covers only what is still open or deferred. See the
 
 ### WP-07a — Deferred ergonomics
 
+LANG-06 result `defaults` has shipped (lazy fallback on normal valueless
+completion or bare return).
+
 Dependencies: 06d if Phase 6 ran, otherwise DG-1. Candidates, each only after
-a use case and written approval: accepted LANG-06 `defaults` (lazy fallback on
-normal valueless completion or bare return only), named and default
-parameters, the one-time `after` block, labelled loops, stepped and reversed
+a use case and written approval: named and default parameters, the one-time `after` block, labelled loops, stepped and reversed
 ranges, `?.`, spread and comprehensions, borrow and share blocks, module
 re-export. Not candidates (decided not adopted): grouped bindings, multiple
 assignment, `defer`, refinement types, the property system, `loop until`.

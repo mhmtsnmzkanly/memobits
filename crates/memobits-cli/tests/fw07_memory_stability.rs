@@ -590,3 +590,31 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 1) * ITERATIONS,
     );
 }
+
+#[test]
+fn default_heap_result_releases_locals_and_results_on_each_exit() {
+    let text = text();
+    let source = format!(
+        r#"fn make() -> string {{ let text := "{text}".concat(""); text }}
+fn choose(early: bool) -> string defaults make() {{
+    let scratch := "{text}".concat("");
+    if early {{ return; }}
+    scratch.len();
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let result := choose(i % 2 == 0);
+        total += result.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "default-heap-result",
+        &source,
+        TEXT_BYTES as u32 * ITERATIONS,
+    );
+}

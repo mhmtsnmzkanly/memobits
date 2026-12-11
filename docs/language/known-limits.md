@@ -30,16 +30,6 @@ on current main.
 | Console imports in modules | `extern fn` declarations must live in the root module. Other modules call root wrappers (`pub fn put(v: u32) { write_scalar(v); }`, then `use main::put;`); a circular `use` between the root and a child module is accepted. |
 | Reassigning `Box<T>?` and `try` results | `head = f(head)` on a mutable `Box<T>?` and destructuring a heap-owning struct returned by `try ... else` are supported. The FW-07 bounded-memory regressions cover both forms. |
 
-## Accepted but not shipped at this baseline
-
-| ID / package | Missing feature | Current alternative |
-| --- | --- | --- |
-| LANG-06 / deferred | Function-result defaults | Explicit return or tail expression. |
-
-These accepted items are not a claim that their implementations have landed.
-Update this page with verified feature changes; do not treat the planned
-syntax as an executable example.
-
 ## Engine and tooling boundaries
 
 - Heap-owning records and aggregate references have shape-specific transport,

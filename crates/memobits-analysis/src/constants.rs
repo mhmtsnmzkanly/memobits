@@ -425,7 +425,12 @@ fn check_expr(
             }
         }
         ExprKind::Block(block) => check_block(block, types, diagnostics),
-        ExprKind::Function(function) => check_block(&function.body, types, diagnostics),
+        ExprKind::Function(function) => {
+            if let Some(default) = &function.default_result {
+                check_expr(default, types, diagnostics);
+            }
+            check_block(&function.body, types, diagnostics);
+        }
         ExprKind::If {
             condition,
             then_branch,
@@ -576,7 +581,13 @@ pub(crate) fn shift_assignment_count_out_of_range(expr: &Expr, bits: u32) -> boo
 pub(crate) fn check_module(module: &Module, facts: &[FunctionFacts]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for item in &module.items {
-        if let ItemKind::Function { name, body, .. } = &item.kind {
+        if let ItemKind::Function {
+            name,
+            body,
+            default_result,
+            ..
+        } = &item.kind
+        {
             for facts in facts
                 .iter()
                 .filter(|facts| facts.span == item.span && facts.source_name == *name)
@@ -586,6 +597,9 @@ pub(crate) fn check_module(module: &Module, facts: &[FunctionFacts]) -> Vec<Diag
                     .iter()
                     .map(|fact| (fact.node_addr, fact.ty.clone()))
                     .collect::<HashMap<_, _>>();
+                if let Some(default) = default_result {
+                    check_expr(default, &types, &mut diagnostics);
+                }
                 check_block(body, &types, &mut diagnostics);
             }
         }

@@ -22,7 +22,7 @@ The sections below keep the original discussion for context.
 | --- | --- | --- |
 | IDEA-NOTE-L01 | Existing open item, LANG-08 | Named parameters/arguments: make multi-argument calls easier to read. |
 | IDEA-NOTE-L02 | Existing open item, LANG-08 | Default parameters: omit arguments with a defined default. |
-| IDEA-NOTE-L03 | Accepted, unshipped, LANG-06 | Function-result `defaults`: use a fallback only for ordinary valueless completion or bare return. |
+| IDEA-NOTE-L03 | Shipped, LANG-06 | Function-result `defaults`: use a fallback only for ordinary valueless completion or bare return. |
 | IDEA-NOTE-L04 | Existing open item, IDEA-04 | Grouped bindings/constant declarations: reduce repetitive syntax. |
 | IDEA-NOTE-L05 | Conversation candidate, assistant suggestion | Multiple assignment / destructuring assignment: concise exchanges and updates. |
 
@@ -42,7 +42,7 @@ Named/default arguments need label matching, positional mixing, duplicate
 handling, visibility of earlier parameters, evaluation order and ownership
 transfer rules. Consider written-order argument evaluation and whether defaults
 are evaluated in the caller or callee; no choice is made here. Distinguish
-parameter defaults from LANG-06's already accepted lazy result fallback.
+parameter defaults from LANG-06's lazy result fallback.
 Grouped bindings need rules for initializer order, per-binding mutability,
 scope and errors. Multi-assignment must not silently copy an owner, must
 define whether all RHS values precede writes, and must reject unsafe aliasing

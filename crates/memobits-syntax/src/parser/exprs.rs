@@ -71,6 +71,14 @@ impl Parser {
         } else {
             None
         };
+        let default_result = if self.eat("defaults") {
+            if result.is_none() {
+                return self.fail("`defaults` requires an explicit result type");
+            }
+            Some(self.before_block()?)
+        } else {
+            None
+        };
         let expression = self.at("=>");
         let body = if self.eat("=>") {
             self.expression_body()?
@@ -84,6 +92,7 @@ impl Parser {
             kind: ExprKind::Function(Box::new(AnonymousFunction {
                 parameters,
                 result,
+                default_result,
                 body,
                 expression,
             })),

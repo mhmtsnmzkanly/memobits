@@ -353,7 +353,9 @@ fn module_names_repeat_count(module: &Module) -> bool {
             ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => expr(base),
             ExprKind::Struct { fields, .. } => fields.iter().any(|f| expr(&f.value)),
             ExprKind::Block(b) => block(b),
-            ExprKind::Function(function) => block(&function.body),
+            ExprKind::Function(function) => {
+                function.default_result.as_ref().is_some_and(expr) || block(&function.body)
+            }
             ExprKind::If {
                 condition,
                 then_branch,
@@ -387,15 +389,21 @@ fn module_names_repeat_count(module: &Module) -> bool {
     }
     module.items.iter().any(|item| match &item.kind {
         ItemKind::Function {
-            parameters, body, ..
+            parameters,
+            body,
+            default_result,
+            ..
         } => {
             parameters
                 .iter()
                 .any(|p| p.default.as_ref().is_some_and(expr))
+                || default_result.as_ref().is_some_and(expr)
                 || block(body)
         }
         ItemKind::Extension { methods, .. } | ItemKind::InherentExtension { methods, .. } => {
-            methods.iter().any(|m| m.body.as_ref().is_some_and(block))
+            methods.iter().any(|m| {
+                m.default_result.as_ref().is_some_and(expr) || m.body.as_ref().is_some_and(block)
+            })
         }
         _ => false,
     })
@@ -1467,6 +1475,7 @@ impl Rewriter<'_, '_> {
                     parameters,
                     result,
                     body,
+                    default_result,
                     ..
                 } => {
                     let names: HashSet<String> =
@@ -1487,6 +1496,9 @@ impl Rewriter<'_, '_> {
                     let mut scope = names;
                     scope.extend(parameters.iter().map(|p| p.name.clone()));
                     self.scopes.push(scope);
+                    if let Some(default) = default_result {
+                        self.expr(default);
+                    }
                     self.block(body);
                     self.scopes.pop();
                     self.generics.pop();
@@ -1582,6 +1594,9 @@ impl Rewriter<'_, '_> {
                 scope.insert("self".to_owned());
                 scope.extend(method.parameters.iter().map(|p| p.name.clone()));
                 self.scopes.push(scope);
+                if let Some(default) = &mut method.default_result {
+                    self.expr(default);
+                }
                 self.block(body);
                 self.scopes.pop();
             }
@@ -2180,6 +2195,9 @@ impl Rewriter<'_, '_> {
                         .map(|parameter| parameter.name.clone())
                         .collect(),
                 );
+                if let Some(default) = &mut function.default_result {
+                    self.expr(default);
+                }
                 self.block(&mut function.body);
                 self.scopes.pop();
             }

@@ -23,7 +23,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Immutable / mutable binding | `let n := 1;` / `var n := 1;` |
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
-| Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }` |
+| Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }`; `fn f() -> i32 defaults 42 { return; }` evaluates the fallback on a valueless exit |
 | Branch | `if n > 0 { 1 } else { 0 }` |
 | Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |

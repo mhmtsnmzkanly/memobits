@@ -44,6 +44,7 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                 parameters,
                 result,
                 body,
+                default_result,
                 bounds,
                 ..
             } => {
@@ -51,6 +52,9 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                 resolver.optional_type(result);
                 for bound in bounds {
                     resolver.ty(&mut bound.interface);
+                }
+                if let Some(default) = default_result {
+                    resolver.expr(default);
                 }
                 resolver.block(body);
             }
@@ -136,6 +140,9 @@ impl Resolver {
         for method in methods {
             self.parameters(&mut method.parameters);
             self.optional_type(&mut method.result);
+            if let Some(default) = &mut method.default_result {
+                self.expr(default);
+            }
             if let Some(body) = &mut method.body {
                 self.block(body);
             }
@@ -348,6 +355,9 @@ impl Resolver {
                     }
                 }
                 self.optional_type(&mut function.result);
+                if let Some(default) = &mut function.default_result {
+                    self.expr(default);
+                }
                 self.block(&mut function.body);
             }
             ExprKind::If {

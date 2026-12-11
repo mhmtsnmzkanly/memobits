@@ -129,7 +129,6 @@ grouped bindings (L04), multiple assignment (L05), `defer` (L10), refinement
 types (L11), the property/accessor system (L12), and `loop until` (L07).
 
 **Deferred** (stay in the [idea notebook](../ideas/README.md)): `after` blocks,
-function-result `defaults` implementation (LANG-06 stays accepted),
 named/default arguments, labelled loops, stepped and reversed ranges, `?.`,
 spread, comprehensions, borrow/share blocks, `@no_alloc` effects, tasks,
 `on_panic`, and Map/Set/Queue (after LANG-10).
@@ -212,7 +211,9 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
 - Functions may declare `defaults` for normal completion without an explicit
   result. Explicit returns and tail values win; a bare return or ordinary
   valueless completion yields the default. This is not error or trap recovery.
-  Evaluate the default only when needed, after normal return checking exists.
+  Evaluate the default only when needed. LANG-06 is implemented: named
+  functions, methods and anonymous functions support `defaults` after an
+  explicit result type; the expression sees parameters, not body locals.
 
 ## Types, numbers, and text
 

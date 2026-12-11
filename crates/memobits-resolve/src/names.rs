@@ -163,6 +163,7 @@ pub(crate) fn check(
             bounds,
             parameters,
             body,
+            default_result,
             result,
             ..
         } = &item.kind
@@ -204,6 +205,9 @@ pub(crate) fn check(
                         format!("duplicate parameter '{}'", parameter.name),
                     );
                 }
+            }
+            if let Some(default) = default_result {
+                checker.expr(default);
             }
             checker.block(body);
             checker.scopes.pop();
@@ -373,6 +377,9 @@ pub(crate) fn check(
             }
             if let Some(result) = &method.result {
                 checker.ty(result);
+            }
+            if let Some(default) = &method.default_result {
+                checker.expr(default);
             }
             if let Some(body) = &method.body {
                 checker.block(body);
@@ -931,6 +938,9 @@ impl Checker<'_> {
                         .map(|parameter| parameter.name.clone())
                         .collect(),
                 );
+                if let Some(default) = &function.default_result {
+                    self.expr(default);
+                }
                 self.block(&function.body);
                 self.scopes.pop();
             }

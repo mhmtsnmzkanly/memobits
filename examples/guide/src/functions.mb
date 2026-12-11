@@ -543,3 +543,27 @@ test fn named_and_default_parameters() {
     assert(configure_window(scale: 2, width: 100) == 1160);
     assert(configure_window(100, scale: 3, height: 20) == 360);
 }
+
+// A result default runs only when the function has no explicit value.
+fn default_next(calls: share u32) -> u32 {
+    calls += 1;
+    calls
+}
+
+fn default_result(calls: share u32, mode: u32) -> u32 defaults default_next(calls.share()) {
+    if mode == 0 { return; }
+    if mode == 1 { return 10; }
+    if mode == 2 { 20 } else { return; }
+}
+
+fn default_on_completion(calls: share u32) -> u32 defaults default_next(calls.share()) {}
+
+test fn lazy_function_result_defaults() {
+    var calls: u32 = 0;
+    assert(default_result(calls.share(), 0) == 1);
+    assert(default_result(calls.share(), 1) == 10);
+    assert(default_result(calls.share(), 2) == 20);
+    assert(calls == 1);
+    assert(default_on_completion(calls.share()) == 2);
+    assert(calls == 2);
+}

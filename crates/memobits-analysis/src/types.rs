@@ -976,7 +976,8 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
             }
             ExprKind::Function(function) => {
                 let local_shadow = function.parameters.iter().any(|parameter| parameter.name == name);
-                block_has(&function.body, name, shadowed || local_shadow)
+                function.default_result.as_ref().is_some_and(|default| expr_has(default, name, shadowed || local_shadow))
+                    || block_has(&function.body, name, shadowed || local_shadow)
             }
             ExprKind::Interpolation(parts) => parts.iter().any(|part| {
                 matches!(part,
@@ -1078,6 +1079,7 @@ struct Checker {
     /// Set while the arguments of a call through a function value are checked.
     value_call: bool,
     result: Ty,
+    result_has_default: bool,
 }
 
 /// Where a function literal stands.
@@ -2595,6 +2597,9 @@ impl Checker {
                     }
                 }
                 StatementKind::Return(value) => {
+                    if value.is_none() && self.result_has_default {
+                        continue;
+                    }
                     if let Some(value) = value {
                         self.allow_array_value(value);
                     }
@@ -3244,6 +3249,7 @@ impl Checker {
         };
         let saved_captured = std::mem::take(&mut *self.captured.borrow_mut());
         let saved_result = std::mem::replace(&mut self.result, result.clone());
+        let saved_default = std::mem::replace(&mut self.result_has_default, false);
         let saved_origins = std::mem::take(&mut self.parameter_origins);
         let saved_context = self.closure_context.take();
         self.scopes.push(HashMap::new());
@@ -3293,6 +3299,13 @@ impl Checker {
                 );
             }
         }
+        if let Some(default) = &function.default_result {
+            self.allow_array_value(default);
+            let actual = self.expr(default, Some(&result));
+            self.reject_extraction(default, &actual);
+            self.ensure(&actual, &result, default.span);
+        }
+        self.result_has_default = function.default_result.is_some();
         if let Some(tail) = &function.body.tail {
             self.allow_array_value(tail);
         }
@@ -3318,7 +3331,7 @@ impl Checker {
             } else {
                 result = tail;
             }
-        } else if !returns {
+        } else if !returns && !(function.default_result.is_some() && tail == UNIT) {
             self.ensure(
                 &tail,
                 &result,
@@ -3332,6 +3345,7 @@ impl Checker {
         self.scopes.pop();
         self.parameter_origins = saved_origins;
         self.result = saved_result;
+        self.result_has_default = saved_default;
         self.scopes = saved_scopes;
         self.outer_scopes = saved_outer;
         self.outer_boundary = saved_boundary;
@@ -9631,6 +9645,7 @@ fn check_standalone_once(
         direct_callees: HashSet::new(),
         value_call: false,
         result: UNIT,
+        result_has_default: false,
     };
     let mut next_function = 0u32;
     for item in &module.items {
@@ -9777,6 +9792,7 @@ fn check_standalone_once(
             name,
             parameters,
             return_source,
+            default_result,
             body,
             ..
         } = &item.kind
@@ -9852,7 +9868,14 @@ fn check_standalone_once(
                     share_function_arguments: Vec::new(),
                 });
             }
-            check_function_body(&mut c, parameters, body, params, *result);
+            check_function_body(
+                &mut c,
+                parameters,
+                body,
+                params,
+                *result,
+                default_result.as_ref(),
+            );
             if let Some(facts) = c.facts.take() {
                 functions.push(facts);
             }
@@ -9872,18 +9895,27 @@ fn check_function_body(
     body: &Block,
     params: Vec<FunctionParameter>,
     result: Ty,
+    default_result: Option<&Expr>,
 ) {
     let previous_parameter_origins = std::mem::take(&mut c.parameter_origins);
     c.result = result;
+    let previous_default = std::mem::replace(&mut c.result_has_default, false);
     c.scopes.push(HashMap::new());
     for (p, parameter) in parameters.iter().zip(params) {
         bind_parameter(c, p, parameter.ty);
     }
+    if let Some(default) = default_result {
+        c.allow_array_value(default);
+        let actual = c.expr(default, Some(&c.result.clone()));
+        c.reject_extraction(default, &actual);
+        c.ensure(&actual, &c.result.clone(), default.span);
+    }
+    c.result_has_default = default_result.is_some();
     if let Some(tail) = &body.tail {
         c.allow_array_value(tail);
     }
     let (tail, returns) = c.block(body, Some(&c.result.clone()));
-    if !returns {
+    if !returns && !(default_result.is_some() && tail == UNIT) {
         c.ensure(
             &tail,
             &c.result.clone(),
@@ -9892,6 +9924,7 @@ fn check_function_body(
     }
     c.scopes.pop();
     c.parameter_origins = previous_parameter_origins;
+    c.result_has_default = previous_default;
 }
 
 /// Check primitive and fixed-array types in the modules loaded by `resolve`.
@@ -10427,6 +10460,7 @@ fn check_resolved_mode_once(
                 external,
                 parameters,
                 return_source,
+                default_result,
                 body,
                 ..
             } = &item.kind
@@ -10521,6 +10555,7 @@ fn check_resolved_mode_once(
                             body,
                             params.clone(),
                             *result.clone(),
+                            default_result.as_ref(),
                         );
                     }
                     if let Some(facts) = c.facts.take() {
@@ -10629,7 +10664,14 @@ fn check_resolved_mode_once(
                         });
                     }
                 }
-                check_function_body(&mut c, &parameters, body, params, result);
+                check_function_body(
+                    &mut c,
+                    &parameters,
+                    body,
+                    params,
+                    result,
+                    method.default_result.as_ref(),
+                );
                 if let Some(facts) = c.facts.take() {
                     all_facts.push(facts);
                 }
@@ -10688,7 +10730,10 @@ fn check_resolved_mode_once(
                 continue;
             };
             let ItemKind::Function {
-                parameters, body, ..
+                parameters,
+                body,
+                default_result,
+                ..
             } = &item.kind
             else {
                 unreachable!("generic template points to a function item")
@@ -10775,7 +10820,14 @@ fn check_resolved_mode_once(
                     share_function_arguments: Vec::new(),
                 });
             }
-            check_function_body(&mut c, parameters, body, params, result);
+            check_function_body(
+                &mut c,
+                parameters,
+                body,
+                params,
+                result,
+                default_result.as_ref(),
+            );
             if let Some(facts) = c.facts.take() {
                 all_facts.push(facts);
             }
@@ -10952,7 +11004,14 @@ fn check_resolved_mode_once(
                 }
             }
             if let Some(body) = &method.body {
-                check_function_body(&mut c, &parameters, body, parameter_types, result);
+                check_function_body(
+                    &mut c,
+                    &parameters,
+                    body,
+                    parameter_types,
+                    result,
+                    method.default_result.as_ref(),
+                );
             }
             if let Some(facts) = c.facts.take() {
                 all_facts.push(facts);
@@ -11024,6 +11083,7 @@ fn checker() -> Checker {
         direct_callees: HashSet::new(),
         value_call: false,
         result: UNIT,
+        result_has_default: false,
     }
 }
 

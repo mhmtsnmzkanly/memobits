@@ -18,7 +18,15 @@ use memobits_syntax::{Block, Expr, ExprKind, ItemKind, Module, StatementKind};
 pub fn check_control_flow(module: &Module) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for item in &module.items {
-        if let ItemKind::Function { body, .. } = &item.kind {
+        if let ItemKind::Function {
+            body,
+            default_result,
+            ..
+        } = &item.kind
+        {
+            if let Some(default) = default_result {
+                check_expr(default, false, &mut diagnostics);
+            }
             check_block(body, false, &mut diagnostics);
         }
     }
@@ -132,7 +140,12 @@ fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
         }
         ExprKind::Block(block) => check_block(block, in_loop, diagnostics),
         // `break` and `continue` never cross a function boundary.
-        ExprKind::Function(function) => check_block(&function.body, false, diagnostics),
+        ExprKind::Function(function) => {
+            if let Some(default) = &function.default_result {
+                check_expr(default, false, diagnostics);
+            }
+            check_block(&function.body, false, diagnostics);
+        }
         ExprKind::If {
             condition,
             then_branch,

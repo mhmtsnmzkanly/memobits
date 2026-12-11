@@ -74,6 +74,14 @@ impl Parser {
             } else {
                 None
             };
+            let default_result = if self.eat("defaults") {
+                Some(self.before_block()?)
+            } else {
+                None
+            };
+            if default_result.is_some() && (result.is_none() || external || test) {
+                return self.fail("`defaults` requires a result type on a non-external function");
+            }
             let return_source = if self.eat("from") {
                 Some(self.name()?)
             } else {
@@ -113,6 +121,7 @@ impl Parser {
                 parameters,
                 result,
                 return_source,
+                default_result,
                 body,
             }
         } else if self.eat("const") {
@@ -495,6 +504,14 @@ impl Parser {
             } else {
                 None
             };
+            let default_result = if self.eat("defaults") {
+                if !implementation || result.is_none() {
+                    return self.fail("`defaults` requires a result type on a method with a body");
+                }
+                Some(self.before_block()?)
+            } else {
+                None
+            };
             let bounds = if generics {
                 self.where_bounds()?
             } else {
@@ -520,6 +537,7 @@ impl Parser {
                 bounds,
                 parameters,
                 result,
+                default_result,
                 body,
             });
         }

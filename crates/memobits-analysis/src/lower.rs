@@ -164,6 +164,7 @@ pub fn lower_module(
             name,
             body,
             parameters,
+            default_result,
             ..
         } = &item.kind
         else {
@@ -212,6 +213,7 @@ pub fn lower_module(
             interpolations.clone(),
             &anonymous,
         );
+        builder.default_result = default_result.as_ref();
         builder.lower_body(body);
         functions.push(builder.function);
     }
@@ -593,6 +595,7 @@ fn lower_checked_project(
                 name,
                 body,
                 parameters,
+                default_result,
                 ..
             } = &item.kind
             {
@@ -601,18 +604,19 @@ fn lower_checked_project(
                     body,
                     parameters.len(),
                     *external,
+                    default_result.as_ref(),
                 ))
             } else {
                 None
             }
         });
-        let (ir_name, body, parameter_count, external) =
-            if let Some((name, body, count, external)) = source_function {
+        let (ir_name, body, parameter_count, external, default_result) =
+            if let Some((name, body, count, external, default_result)) = source_function {
                 let ir_name = fact.specialization_key.as_ref().map_or_else(
                     || name.to_owned(),
                     |_| format!("{name}$specialization${}", fact.id.0),
                 );
-                (ir_name, body, count, external)
+                (ir_name, body, count, external, default_result)
             } else {
                 let extension = source.syntax.items.iter().find_map(|item| {
                     let (interface, methods) = match &item.kind {
@@ -625,8 +629,8 @@ fn lower_checked_project(
                     methods
                         .iter()
                         .find(|method| method.span == fact.span && method.name == fact.source_name)
-                        .and_then(|method| method.body.as_ref())
-                        .map(|body| {
+                        .and_then(|method| method.body.as_ref().map(|body| (method, body)))
+                        .map(|(method, body)| {
                             let name = interface.map_or_else(
                                 || inherent_function_name(item.span.start, &fact.source_name),
                                 |interface| {
@@ -653,6 +657,7 @@ fn lower_checked_project(
                                     .len()
                                     + 1,
                                 false,
+                                method.default_result.as_ref(),
                             )
                         })
                 });
@@ -776,6 +781,7 @@ fn lower_checked_project(
             &anonymous,
         );
         if !external {
+            builder.default_result = default_result;
             builder.lower_body(body);
         } else {
             builder.set_terminator(BlockId(0), TerminatorKind::Return(None), Some(fact.span));
@@ -920,6 +926,7 @@ struct Builder<'a> {
     /// Values produced by `Load`: read-only provenance that must be copied
     /// before it can be used as an owned value.
     loaded: HashSet<u32>,
+    default_result: Option<&'a Expr>,
 }
 
 fn is_string_tuple_type(types: &[TypeFact], ty: &Type) -> bool {
@@ -1150,6 +1157,7 @@ impl<'a> Builder<'a> {
             loops: Vec::new(),
             next_loan: 0,
             loaded: HashSet::new(),
+            default_result: None,
         }
     }
     /// How many boxes the value of `expr` sits in (zero for a non-box).
@@ -2453,6 +2461,7 @@ impl<'a> Builder<'a> {
             self.interpolations.clone(),
             self.anonymous,
         );
+        builder.default_result = function.default_result.as_ref();
         builder.lower_body(&function.body);
         self.anonymous
             .lowered
@@ -2606,10 +2615,30 @@ impl<'a> Builder<'a> {
         self.owned_locals.retain(|local| *local != self_local);
     }
 
+    fn lower_default_result(&mut self) -> Option<Operand> {
+        let default = self.default_result.take()?;
+        let value = self.lower_expr(default);
+        self.default_result = Some(default);
+        value
+    }
+
     fn lower_body(&mut self, body: &Block) {
         self.extract_consuming_self_fields(body.span);
         let value = self.lower_block(body);
         let result = self.function.signature.result.as_ref().clone();
+        let valueless = body
+            .tail
+            .as_deref()
+            .is_none_or(|tail| self.ty(tail) == Some(Type::Primitive(Primitive::Unit)));
+        let value = if valueless && self.current.is_some() {
+            if self.default_result.is_some() {
+                self.lower_default_result()
+            } else {
+                value
+            }
+        } else {
+            value
+        };
         let returned = if result == Type::Primitive(Primitive::Unit) {
             None
         } else {
@@ -2854,7 +2883,11 @@ impl<'a> Builder<'a> {
                                     }
                                 })
                         }
-                        None => None,
+                        None => {
+                            let result = self.function.signature.result.as_ref().clone();
+                            self.lower_default_result()
+                                .and_then(|value| self.owned_result(value, &result))
+                        }
                     };
                     self.return_from_body(returned, statement.span);
                 }

@@ -59,8 +59,8 @@ come before architecture work.
 
 ## Known open items
 
-- Accepted language directions that are not implemented yet: function-result
-  `defaults` (LANG-06). The 2026-12-07 review added LANG-10 to LANG-16 (all
+- Function-result `defaults` (LANG-06) is implemented. The 2026-12-07 review
+  added LANG-10 to LANG-16 (all
   recorded shipped work is reflected in the feature inventory), COL-08,
   OWN-08 and TOOL-04 to TOOL-07, now shipped (see
   [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).

@@ -27,6 +27,8 @@ pub enum ItemKind {
         result: Option<Type>,
         /// Explicit source parameter for a borrowed result, written `from name`.
         return_source: Option<String>,
+        /// Lazy result used by a bare return or valueless completion.
+        default_result: Option<Expr>,
         body: Block,
     },
     Use {
@@ -110,6 +112,7 @@ pub struct InterfaceMethod {
     pub bounds: Vec<WhereBound>,
     pub parameters: Vec<Parameter>,
     pub result: Option<Type>,
+    pub default_result: Option<Expr>,
     pub body: Option<Block>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -331,6 +334,7 @@ pub enum ExprKind {
 pub struct AnonymousFunction {
     pub parameters: Vec<AnonymousParameter>,
     pub result: Option<Type>,
+    pub default_result: Option<Expr>,
     pub body: Block,
     /// Written `=> expr`: the result type may be inferred from the expression.
     pub expression: bool,

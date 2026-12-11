@@ -80,7 +80,10 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
         for item in &mut source.syntax.items {
             match &mut item.kind {
                 ItemKind::Function {
-                    parameters, body, ..
+                    parameters,
+                    body,
+                    default_result,
+                    ..
                 } => {
                     desugarer.scopes.push(
                         parameters
@@ -88,6 +91,9 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
                             .map(|parameter| parameter.name.clone())
                             .collect(),
                     );
+                    if let Some(default) = default_result {
+                        desugarer.expr(default);
+                    }
                     desugarer.block(body);
                     desugarer.scopes.pop();
                 }
@@ -102,6 +108,9 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
                                 .collect();
                             scope.insert("self".to_owned());
                             desugarer.scopes.push(scope);
+                            if let Some(default) = &mut method.default_result {
+                                desugarer.expr(default);
+                            }
                             desugarer.block(body);
                             desugarer.scopes.pop();
                         }
@@ -319,6 +328,9 @@ impl CallDesugarer<'_> {
                 let scope: BTreeSet<String> =
                     function.parameters.iter().map(|p| p.name.clone()).collect();
                 self.scopes.push(scope);
+                if let Some(default) = &mut function.default_result {
+                    self.expr(default);
+                }
                 self.block(&mut function.body);
                 self.scopes.pop();
             }

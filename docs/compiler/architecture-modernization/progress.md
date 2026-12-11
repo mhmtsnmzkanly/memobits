@@ -1328,3 +1328,12 @@ unchanged. Regression cases cover nested and independent closures.
 
 F38 method follow-up: the same validated diagnostic recovery now recognizes
 nongeneric inherent and interface method bodies, including nested closures.
+
+
+## LANG-06 — Lazy result defaults
+
+Named functions, methods and anonymous functions can specify a result default.
+The fallback sees parameters and is evaluated only for bare returns and
+valueless completion. Explicit values, errors and traps retain their normal
+behavior. Regression tests exercise side effects, generics, closures, owned
+results and bounded cleanup on normal and early exits.
