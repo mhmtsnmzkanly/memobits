@@ -1342,3 +1342,6 @@ results and bounded cleanup on normal and early exits.
 F04 literal projections: struct and tuple literals can be staged as temporary
 owners for field and nested read projections; the owner and its heap fields
 are released after use. Source, Wasm and capped-memory tests cover the path.
+
+F04 literal indexing: fixed-array literals and repetitions can be indexed
+directly; temporary arrays with heap elements release every owned element.

@@ -475,3 +475,34 @@ fn main() -> u32 {
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("TE022"));
 }
+
+#[test]
+fn index_temporary_array_literals_and_repetitions() {
+    let f = Fixture::new("memobits-f04-literal-index");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-literal-index'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+fn text() -> string { let value := "a".concat("b"); value }
+fn main() -> u32 { [text(), text()][0].len() + [20u32, 22u32][0] + [20u32; 2][1] }
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "literal-index.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "literal-index.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    f.write(
+        "src/main.mb",
+        r#"fn main() { let value := ["a", "b"][0]; }"#,
+    );
+    let error = f.run(&["check"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("TE022"));
+}

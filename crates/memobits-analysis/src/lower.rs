@@ -3002,7 +3002,11 @@ impl<'a> Builder<'a> {
                 self.lower_place(base)?
             } else if matches!(
                 base.kind,
-                ExprKind::Call { .. } | ExprKind::Struct { .. } | ExprKind::Tuple(_)
+                ExprKind::Call { .. }
+                    | ExprKind::Struct { .. }
+                    | ExprKind::Tuple(_)
+                    | ExprKind::Array(_)
+                    | ExprKind::RepeatArray { .. }
             ) {
                 let value = self.lower_expr(base)?;
                 let ty = self.operand_type(value)?;

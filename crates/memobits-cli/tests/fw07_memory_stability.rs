@@ -644,3 +644,26 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 3) * ITERATIONS,
     );
 }
+
+#[test]
+fn temporary_array_literals_release_each_owned_element() {
+    let text = text();
+    let source = format!(
+        r#"fn make() -> string {{ let s := "{text}".concat(""); s }}
+fn early() -> u32 {{ [make(), make()][{{ return 7; 0 }}].len() }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += [make(), make()][i % 2].len() + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "temporary-array-literals",
+        &source,
+        (TEXT_BYTES as u32 + 7) * ITERATIONS,
+    );
+}

@@ -7665,7 +7665,7 @@ impl Checker {
                         // A row, field or element of a projection chain; its own
                         // arm marks the root.
                         ExprKind::Index { .. } | ExprKind::Field { .. } => {}
-                        ExprKind::Call { .. } => self.allow_array_value(base),
+                        ExprKind::Call { .. } | ExprKind::Array(_) | ExprKind::RepeatArray { .. } => self.allow_array_value(base),
                         ExprKind::ConstArray(inner) => {
                             self.allow_array_value(inner);
                         }
