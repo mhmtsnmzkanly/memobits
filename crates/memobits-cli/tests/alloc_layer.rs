@@ -273,15 +273,78 @@ fn fixed_pool_reuses_released_nested_lists() {
 }
 
 #[test]
-fn fixed_pool_rejects_box_even_through_module_import() {
+fn core_box_works_in_fixed_memory_and_legacy_imports_still_work() {
     for source in [
-        "use alloc::Box; fn main() -> i32 { 1 }",
-        "use alloc; fn main() -> i32 { let x: alloc::Box<i32> = alloc::Box(1); 1 }",
+        "fn main() -> i32 { let value: Box<i32> = Box(42); unbox(value) }",
+        "use alloc::Box; fn main() -> i32 { let value: Box<i32> = Box(42); unbox(value) }",
     ] {
-        let output = make_fixture("alloc = false", source).run(&["check"]);
-        assert!(!output.status.success());
-        assert!(stderr(&output).contains("alloc = false"), "{output:?}");
+        let project = make_fixture("alloc = false", source);
+        let run = project.run(&["run"]);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+        let bytes = project.artifact("box.wasm");
+        let fixed = shape(&bytes);
+        assert!(!fixed.grows);
+        let (initial, maximum) = fixed.memory.expect("Box uses guest memory");
+        assert_eq!(maximum, Some(initial));
     }
+}
+
+#[test]
+fn core_box_recursive_cleanup_reuses_fixed_pool() {
+    let source = r#"
+        type Node [End(i32), Link(i32, Box<Node>)]
+        fn build(depth: i32) -> Node {
+            if depth == 0 { Node::End(0) } else { Node::Link(depth, Box(build(depth - 1))) }
+        }
+        fn total(node: Node) -> i32 {
+            match node {
+                End(value) => value,
+                Link(value, next) => value + total(unbox(next)),
+            }
+        }
+        fn main() -> i32 {
+            var count := 0;
+            var sum := 0;
+            loop {
+                if count == 1000 { break; }
+                sum += total(build(10));
+                count += 1;
+            }
+            sum
+        }
+    "#;
+    let project = make_fixture("alloc = false", source);
+    let bytes = project.artifact("recursive-box.wasm");
+    let fixed = shape(&bytes);
+    assert!(!fixed.grows);
+    let (initial, maximum) = fixed.memory.expect("recursive Box uses guest memory");
+    assert_eq!(maximum, Some(initial));
+    let run = project.run(&["run", "recursive-box.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(55000)\n");
+}
+
+#[test]
+fn fixed_heap_sizes_a_large_box_payload_and_explicit_one_page_fails() {
+    let source = "fn main() -> i32 { let first := Box([0u8; 40000]); let second := Box([0u8; 40000]); first[0] as i32 + second[0] as i32 + 42 }";
+    let project = make_fixture("alloc = false\nstack_size = 262144", source);
+    let bytes = project.artifact("large-box.wasm");
+    let fixed = shape(&bytes);
+    assert!(!fixed.grows);
+    let (initial, maximum) = fixed.memory.expect("Box uses guest memory");
+    assert_eq!(maximum, Some(initial));
+    let run = project.run(&["run", "large-box.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+
+    project.set_build("alloc = false\nstack_size = 262144\nfixed_heap_pages = 1");
+    let failure = project.run(&["run"]);
+    assert!(!failure.status.success(), "{failure:?}");
+    assert!(
+        stderr(&failure).contains("guest heap allocation failed"),
+        "{failure:?}"
+    );
 }
 
 #[test]

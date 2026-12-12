@@ -24,6 +24,6 @@ Scope: End-to-end trace of representative language features across `syntax -> re
 | `assert(cond)` | Call expr | Built-in scope | Typed as `bool -> ()` | Trap/check marker | Checked trap + trap record |
 | `swap(xs[i], xs[j])` | Call expr | Built-in | `explicit_swap` / `lower_swap` | `ElementAddr(Share)` x2 + `SwapPlaces` | Bytewise scratch exchange (FW-04b safe no-op for `i == j`) |
 | `List::push/pop` | Method call | `alloc::List` | Built-in list method dispatch | `ListPush`/`ListPop` IR ops | Allocator-backed guest buffer |
-| `Box<T>?` release | Type + `Box::new` | `alloc::Box` | Recursive owner check | `Box` ownership & scope drop | Iterative drop loop |
+| `Box<T>?` release | Core type + `Box::new` | Core `Box` (legacy `alloc::Box` path) | Recursive owner check | `Box` ownership & scope drop | Iterative drop loop |
 | `try e else { ... }` | `try_parts` / `try_match` | Scopes | Outcome typing (`T ! E`, `T?`) | Tagged switch + cleanup | Tagged result layout |
 | Nominal `Add` / `+` | `ExprKind::Binary` | Interface in scope | Primitive checked op vs interface dispatch | `BinaryOp` vs `Call` | Native Wasm op vs lowered call |

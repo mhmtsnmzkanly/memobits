@@ -4,8 +4,8 @@
 > as shipped. Use the [roadmap](../../roadmap.md) and [accepted decisions](../../language/decisions.md)
 > for current support and open limitations.
 
-`Box<T>` is the alloc layer's single-owner heap box (`use alloc::Box;`). The
-language rules are in `decisions.md` ("Stage 4" and "Shipped H4 details"); this
+`Box<T>` is Core's single-owner heap box; the guest allocator backs it in either
+allocation mode. `use alloc::Box;` remains accepted for compatibility. The language rules are in `decisions.md` ("Stage 4" and "Shipped H4 details"); this
 file records how the compiler realizes them.
 
 ## Representation

@@ -1,7 +1,6 @@
 use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
-use alloc::Box;
 
 // List is a Core type. Legacy imports and the qualified spelling below
 // still work. See examples/topics/fixed-list for an alloc = false build.
@@ -10,9 +9,10 @@ use alloc::Box;
 // The fixed pool can run out. reserve() may trap if it cannot fit the block.
 // Check capacity before push() to avoid requesting more storage.
 //
-// Box still requires use alloc::Box and an allocation-enabled build.
-// `Box(value)` moves a value into it, `unbox(b)` moves it back out, and
-// the box and everything it owns are released exactly once. See
+// `Box<T>` is a Core type in either allocation mode. `Box(value)` moves a
+// value into it and `unbox(b)` moves it back out. Allocation uses the guest
+// heap and can exhaust a fixed pool. `use alloc::Box;` remains accepted for
+// compatibility. See
 // `boxes_hold_recursive_types` below and examples/apps/tree.
 
 // Fixed arrays, structs, and ownership.
@@ -630,6 +630,11 @@ type Pixel { x: i32, y: i32 }
 
 extend Pixel {
     fn sum(borrow self) -> i32 { self.x + self.y }
+}
+
+test fn core_box_needs_no_import() {
+    let value: Box<i32> = Box(42);
+    assert(unbox(value) == 42);
 }
 
 test fn boxes_hold_recursive_types() {

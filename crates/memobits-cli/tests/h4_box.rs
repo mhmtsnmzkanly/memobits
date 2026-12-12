@@ -465,31 +465,23 @@ fn main() -> i32 {{
 // Diagnostics
 
 #[test]
-fn box_needs_its_import() {
-    rejects(
-        "type P { x: i32 }\nfn make() -> Box<P> => Box(P { x: 1 })\nfn main() {}\n",
-        "NE003",
-        "unknown type 'Box'",
-    );
-    rejects(
-        "type P { x: i32 }\nfn make() -> Box<P> => Box(P { x: 1 })\nfn main() {}\n",
-        "NE003",
-        "add `use alloc::Box;` to use Box",
-    );
-    rejects(
-        "type P { x: i32 }\nfn main() { let b := Box(P { x: 1 }); }\n",
-        "NE001",
-        "add `use alloc::Box;` to construct a Box",
+fn box_constructor_uses_the_core_spelling_without_an_import() {
+    single(
+        "type Point { x: i32 }\nfn make() -> Box<Point> => Box(Point { x: 42 })\nfn main() -> i32 { unbox(make()).x }\n",
+        0,
+        42,
+        "Core Box without import",
     );
 }
 
 #[test]
-fn box_is_unavailable_without_the_alloc_layer() {
-    let f = fixture_using(
-        &[("main", "use alloc::Box;\nfn main() -> i32 { 1 }\n")],
-        "[build]\nalloc = false\n",
+fn a_user_function_named_box_keeps_precedence() {
+    single(
+        "fn Box(value: i32) -> i32 { value + 1 }\nfn main() -> i32 { Box(41) }\n",
+        0,
+        42,
+        "user Box function",
     );
-    rejects_with(&f, "ME012", "the project sets `[build] alloc = false`");
 }
 
 #[test]

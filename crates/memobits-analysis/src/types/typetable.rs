@@ -2079,6 +2079,16 @@ impl TypeTable {
             }
             return Ok(self.instantiate_anonymous_enum(&variants, ty.span));
         }
+        // The unqualified Core spelling is built in. Resolve a declared or
+        // imported nominal `Box` first so user types and aliases keep priority.
+        if ty.path.as_slice() == ["Box"]
+            && !ty.arguments.is_empty()
+            && self.lookup_definition(module, ty).is_none()
+        {
+            let mut core_box = ty.clone();
+            core_box.path = vec![templates::ALLOC_MODULE.into(), "Box".into()];
+            return self.resolve(module, &core_box);
+        }
         if let Some(template) = templates::lookup_type(ty) {
             let arguments = resolve_arguments(template, ty, |kind, argument| {
                 let resolved = self.resolve(module, argument)?;
@@ -2214,6 +2224,23 @@ impl TypeTable {
             }
         };
         self.defs.get_key_value(normalize(&expanded))
+    }
+
+    /// Whether a source-level `Box` name resolves to a user type or alias.
+    /// The legacy alloc import still denotes the compiler Box template.
+    pub fn has_box_nominal(&self, module: &str) -> bool {
+        let local = key(module, "Box");
+        if self.defs.contains_key(&local) {
+            return true;
+        }
+        let Some(target) = self
+            .imports
+            .get(module)
+            .and_then(|imports| imports.get("Box"))
+        else {
+            return false;
+        };
+        target != "alloc::Box" && self.defs.contains_key(normalize(target))
     }
 }
 

@@ -763,9 +763,9 @@ and "no implicit partial moves"; no new user-facing principle.
 - **Generics**: several type parameters and bounds via
   `where T: A + B, U: C`; borrowed generic parameters allowed; existing
   single-bound forms keep working.
-- **`Box<T>`** (alloc layer, `use alloc::Box;`): single-owner heap box built
-  with `Box(value)`; field access, method calls and `match` see through the
-  box automatically; recursive types are allowed only through `Box`.
+- **`Box<T>`** (Core; legacy `use alloc::Box;` remains accepted): single-owner heap box built
+  with `Box(value)`; allocation uses the guest heap and can exhaust a fixed pool.
+  Field access, method calls and `match` see through it; recursive types require `Box` indirection.
 - Order: H1 function values + anonymous non-capturing functions + `=> expr`
   bodies → H2 borrow/share closures → H3 generics → H4 Box → H5 owned
   (escaping) closures.

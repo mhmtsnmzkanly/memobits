@@ -17,7 +17,7 @@ on current main.
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
 | SE002 on enum syntax | Write `type State [Ready, Done]` without a declaration semicolon; not pub enum. |
 | Missing names / extensions | Import each required type or qualified module; direct module imports activate its public extensions. Selective imports do not. Use pub fields for cross-module access. |
-| List or Box storage | `List<T>` is in Core. In fixed mode, reserve capacity within the pool and check it before pushing. `Box<T>` still requires `use alloc::Box;` and `alloc = true`. |
+| List or Box storage | `List<T>` and `Box<T>` are in Core. Fixed mode uses a reusable bounded pool; known reachable `with_capacity` and Box requests are estimated when `fixed_heap_pages` is omitted. Later growth or unknown allocations can still exhaust it. |
 | Wrong error type | `T ! E` requires Error or an Error-derived type; a plain enum is not sufficient. See outcome rules in decisions. |
 | TE017 on call arguments | Use explicit borrow/share conversions where needed. Bind temporary aggregate values first when the current borrowing/receiver gate requires a named place; direct call-result borrows are supported for Strings, Lists, Boxes, arrays, structs, tuples and enums. |
 | BE001 / TE022 | A moved owner is unavailable; field/index extraction does not implicitly move non-copyable values. Read by borrow, or use supported explicit replace/pop to take an owner. |

@@ -1002,7 +1002,7 @@ Facts about the shipped generics step; the Stage 4 decision is unchanged.
   consts, invalid declarations, wrong arity/kind of type arguments, the 256 limit).
   Guide: `generics.mb` (+5 tests, 139 total); example `generics-operators` (6 tests).
 
-### Shipped H4 details (2026-11-25)
+### Shipped H4 details (2026-11-25; original H4 behavior)
 
 Facts about the shipped `Box<T>` step; the Stage 4 decision is unchanged. The
 implementation notes are in `docs/compiler/features/box.md`.

@@ -1637,3 +1637,24 @@ own reachable program is analyzed.
 Automatic sizing covers only the statically known constructor requests. Use an
 explicit pool limit when later pushes, dynamic reservations, loops or other
 allocations need a predictable budget.
+
+### 2026-12-12 — Core Box migration
+
+`Box<T>` and `Box(value)` now resolve as Core without an import in both
+allocation modes. Existing `use alloc::Box;` and qualified `alloc::Box<T>`
+spellings remain supported, with user nominal types and functions retaining
+name precedence. Box construction uses the same guest heap allocator, can trap
+on exhaustion, and recursive cleanup remains iterative. When fixed memory is
+enabled without an explicit page count, reachable Box requests contribute their
+actual payload layout, allocator size class, and header to the pool estimate.
+Dynamic later growth remains outside the estimate; an explicit page count is
+never raised automatically.
+
+- Updated the Core contract in built-in, limitation, quick-reference, decision,
+  implementation, feature inventory, CLI, example and guide documentation.
+- Added a no-import guide test, fixed-pool cases for legacy imports, recursive
+  cleanup and two simultaneously live large boxes, plus a name-precedence test.
+- Verification: H4 Box 28 tests, alloc layer 18 tests, fixed-memory packages 6
+  tests and resolver roots 34 tests passed. The guide passed 289 tests and its
+  source run returned `Ok(i32(42))`. Standalone Wasm returned the same result.
+  All four documented-example checks passed.

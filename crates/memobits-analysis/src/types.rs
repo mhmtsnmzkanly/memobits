@@ -9035,7 +9035,11 @@ impl Checker {
                     if path.as_slice() == ["Box"]
                         && self.lookup("Box").is_none()
                         && !self.functions.contains_key("Box")
-                        && self.imports.get("Box").map(String::as_str) == Some("alloc::Box")
+                        && self
+                            .imports
+                            .get("Box")
+                            .is_none_or(|path| path == "alloc::Box")
+                        && !self.table.has_box_nominal(&self.module)
                     {
                         return self.box_constructor(expr, arguments, id, expected);
                     }

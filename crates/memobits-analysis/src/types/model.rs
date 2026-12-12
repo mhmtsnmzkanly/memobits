@@ -14,7 +14,7 @@ pub(in crate::types) enum Ty {
     Primitive(&'static str),
     String,
     List(Box<Ty>),
-    /// `Box<T>` of the alloc layer: a single-owner heap box. The IR stores it
+    /// Core `Box<T>`: a single-owner heap box. The IR stores it
     /// as a one-element list, so every list owner rule applies to it.
     Box(Box<Ty>),
     Array(Box<Ty>, u32),

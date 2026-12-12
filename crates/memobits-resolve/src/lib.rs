@@ -543,17 +543,6 @@ fn resolve_with_packages(
             ));
             continue;
         };
-        if module == templates::ALLOC_MODULE
-            && !project.manifest.alloc()
-            && reference.path.rsplit("::").next() == Some("Box")
-        {
-            result.diagnostics.push(error(
-                12,
-                "Box is unavailable: the project sets `[build] alloc = false`".into(),
-                reference.span,
-            ));
-            continue;
-        }
         if reference.module_only {
             if let Some(from) = &reference.from {
                 let imports = result.module_imports.entry(from.clone()).or_default();

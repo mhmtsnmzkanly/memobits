@@ -13,8 +13,8 @@ in a struct behind a `Box`, and returns `sum * 100 + depth * 10 + count`:
 the values add up to 32, the tree is three levels deep and the holder counts
 5, so the result is 3235.
 
-[The tree module](src/tree.mb) shows the pieces of `Box<T>` (alloc layer,
-`use alloc::Box;`):
+[The tree module](src/tree.mb) shows the pieces of Core `Box<T>` (the legacy
+`use alloc::Box;` import remains supported):
 
 - `type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]` is recursive. A type may
   contain itself only through a `Box` (directly, in a `T?` of a box, in a

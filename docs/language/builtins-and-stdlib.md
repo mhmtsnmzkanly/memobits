@@ -12,17 +12,16 @@ Conventions used in the tables below:
 - **Mode** gives the receiver or argument access mode: `borrow self`, `share self`,
   or owned `self` (moves the receiver). Non-receiver parameters are owned unless
   marked `borrow` or `share`.
-- **Layer** indicates whether the operation works with `[build] alloc = false`
-  (`core`) or requires allocation-enabled builds (`alloc`; rejected with `TE033` or
-  `ME012` when `alloc = false`).
+- **Layer** indicates whether the operation is available with `[build] alloc = false`
+  (`core`) or requires allocation-enabled builds (`alloc`). Core heap operations
+  still use the configured guest heap and can exhaust a fixed pool.
 
 ## Built-in free functions and ownership conversions
 
 ### Free operations
 
-User bindings, functions, or imports with the same name take precedence over the
-built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`; and `Box`
-when not imported from `alloc::Box`).
+User bindings, functions, nominal types, or imports with the same name take precedence over the
+built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`, and Core `Box`).
 
 | Signature | Layer | Behavior and rules |
 | --- | --- | --- |
@@ -30,8 +29,8 @@ when not imported from `alloc::Box`).
 | `drop(value)` | `core` | Consumes a whole named owned `string`, `List<T>`, or `Box<T>` local or owned parameter, releasing it immediately. Active loans fail with `BE005`; `var` slots may be reinitialized afterwards. |
 | `replace(place, value: T) -> T` | `core` | Evaluates `value` first (may read or move the old value, and may be an `if`/`match` of owners), addresses/bounds-checks `place` (a writable local, `share` parameter, field, array element, or `List` element at any depth, including inside `Box`), swaps bitwise, and returns the old `T` unreleased. |
 | `swap(a, b) -> Unit` | `core` | Exchanges writable places of the same type `T` bitwise without copying heap data. Two dynamic indices into the same array or `List` are supported; if they evaluate to the same index, the operation is a no-op. Other overlapping places and conflicts with separate live loans fail with `BE005`. |
-| `Box(value: T) -> Box<T>` | `alloc` | Requires `use alloc::Box;` (`NE003` without import, `ME012` when `alloc = false`). Moves `value` into a single-owner heap box. Cannot hold references (`borrow`/`share`), `Unit`, or un-admitted `(borrow T)?`. |
-| `unbox(b: Box<T>) -> T` | `alloc` | Consumes an owned `Box<T>` and moves `T` out, releasing the box header. |
+| `Box(value: T) -> Box<T>` | `core` | Moves `value` into a single-owner heap box. Works in both allocation modes and can trap when the guest heap is exhausted. `use alloc::Box;` remains accepted for compatibility. Cannot hold references (`borrow`/`share`), `Unit`, or un-admitted `(borrow T)?`. |
+| `unbox(b: Box<T>) -> T` | `core` | Consumes an owned `Box<T>` and moves `T` out, releasing the box header. |
 
 ### Suffix ownership and copy conversions
 
@@ -148,9 +147,9 @@ of the type.
 | `arr[i]` / `arr[i] = v` | — | `core` | Constant out-of-bounds fails at compile time (`TE008`); dynamic out-of-bounds traps (`RE007`). Non-copyable elements are places with the same rules as `List<T>`. |
 | `loop x in arr` | `borrow` | `core` | Binds immutable copies for copyable elements and read-only `borrow T` loans for non-copyable elements (`array<string, N>`). |
 
-## `Box<T>` (`use alloc::Box;`)
+## `Box<T>`
 
-`Box<T>` is a single-owner heap pointer (1 pointer word) in the `alloc` layer:
+`Box<T>` is a Core single-owner heap pointer (1 pointer word). It works in both allocation modes, but construction can exhaust the available guest heap. `use alloc::Box;` remains accepted for compatibility:
 
 - **Construction and extraction**: `Box(value)` moves `value` to the heap;
   `unbox(b)` consumes the box and moves `value` out. Recursive nominal types are
@@ -413,7 +412,7 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 | `NE` | Name | Name resolution errors (`NE003` unknown name / missing `alloc` import, `NE004` unknown local variant, `NE006` duplicate variant). |
 | `TE` | Type | Type checking, arity (`TE010`), mutability (`TE004`), cast/operator (`TE007`), out-of-range literal/index (`TE008`), pattern errors (`TE030`–`TE032`), partial-move/extract (`TE022`), `alloc = false` heap operation (`TE033`), removed spelling (`TE001`). |
 | `BE` | Borrow | Ownership and loan errors (`BE001` use after move/drop, `BE005` overlapping live loan or non-disjoint `swap`). |
-| `ME` | Module | Module import, visibility (`ME007`), missing export (`ME006`), or a disabled `Box` import under `alloc = false` (`ME012`). |
+| `ME` | Module | Module import, visibility (`ME007`) or missing export (`ME006`). Legacy Box imports resolve in either allocation mode. |
 | `LE` | StaticOperation | Compile-time evaluation and backend limits (`LE001` overflow, `LE002` division/rem by zero, `LE003` shift count, `LE004` const cycle, `LE005` non-const initializer, `LE006` const array/depth limit, `LE900` backend layout/frame/gate limit). |
 | `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[build]` setting, `PE008` `mb fmt` self-check). |
 | `RE` | Runtime | Wasm runtime failures (`RE001` invalid Wasm, `RE002` unsupported host import, `RE003` instantiation, `RE004` missing export, `RE005` signature, `RE006` fuel exhausted, `RE007` guest trap such as overflow/bounds/`assert`, `RE008` stack overflow, `RE009` invalid outcome entry adapter). |

@@ -61,7 +61,7 @@ pub const INTRINSICS: &[IntrinsicSpec] = &[
         name: "unbox",
         min_arity: 1,
         max_arity: 1,
-        requires_alloc: true,
+        requires_alloc: false,
         may_trap: false,
     },
     IntrinsicSpec {
@@ -69,8 +69,8 @@ pub const INTRINSICS: &[IntrinsicSpec] = &[
         name: "Box",
         min_arity: 1,
         max_arity: 1,
-        requires_alloc: true,
-        may_trap: false,
+        requires_alloc: false,
+        may_trap: true,
     },
     IntrinsicSpec {
         id: IntrinsicId::CharFromU32,
@@ -150,6 +150,9 @@ mod tests {
         assert_eq!(lookup_unqualified("unbox"), Some(IntrinsicId::Unbox));
         assert_eq!(lookup_unqualified("Box"), None);
         assert_eq!(lookup_unqualified("user_fn"), None);
+        assert!(!spec(IntrinsicId::BoxNew).requires_alloc);
+        assert!(spec(IntrinsicId::BoxNew).may_trap);
+        assert!(!spec(IntrinsicId::Unbox).requires_alloc);
 
         for entry in INTRINSICS {
             if let Some(path) = entry.name.split_once("::") {

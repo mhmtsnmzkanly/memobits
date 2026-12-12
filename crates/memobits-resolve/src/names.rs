@@ -509,6 +509,13 @@ impl Checker<'_> {
             }
             return;
         }
+        // Bare `Box<T>` is a Core type unless a local or imported nominal Box
+        // shadows it. The qualified `alloc::Box<T>` spelling remains a legacy
+        // import path below.
+        if ty.path.as_slice() == ["Box"] && !ty.arguments.is_empty() && !self.types.contains("Box")
+        {
+            return;
+        }
         if ty.path.as_slice() == ["\0tuple"]
             || ty.path.as_slice() == ["\0record"]
             || ty.path.first().is_some_and(|part| part == "\0fn")
@@ -521,21 +528,9 @@ impl Checker<'_> {
                 templates::TemplateId::Box => Some("Box"),
                 _ => None,
             };
-            if let Some(type_name) = alloc_type
-                .filter(|name| !self.alloc_enabled || !self.alloc_type_is_imported(ty, name))
+            if let Some(type_name) =
+                alloc_type.filter(|name| !self.alloc_type_is_imported(ty, name))
             {
-                if !self.alloc_enabled {
-                    let mut d = Diagnostic::new(
-                        DiagnosticCode::new(Category::Module, 12).unwrap(),
-                        Severity::Error,
-                        format!(
-                            "{type_name} is unavailable: the project sets `[build] alloc = false`"
-                        ),
-                    );
-                    d.span = Some(ty.span);
-                    self.diagnostics.push(d);
-                    return;
-                }
                 let note = format!("add `use alloc::{type_name};` to use {type_name}");
                 let mut d = Diagnostic::new(
                     DiagnosticCode::new(Category::Name, 3).unwrap(),
@@ -582,10 +577,9 @@ impl Checker<'_> {
             self.error(3, ty.span, format!("unknown type '{}'", ty.path[0]));
             if box_note {
                 let note = if self.alloc_enabled {
-                    "add `use alloc::Box;` to use Box".to_owned()
+                    "declare a nominal `Box` type or use the Core `Box<T>` spelling with a matching built-in constructor".to_owned()
                 } else {
-                    "Box is part of the alloc layer, which `[build] alloc = false` disables"
-                        .to_owned()
+                    "declare a nominal `Box` type or use the Core `Box<T>` spelling; heap exhaustion is possible in fixed memory".to_owned()
                 };
                 if let Some(last) = self.diagnostics.pop() {
                     self.diagnostics.push(last.with_label(ty.span, note));
@@ -670,7 +664,7 @@ impl Checker<'_> {
             self.qualified.push((expanded, span, Requires::Any));
         }
     }
-    /// `Box<T>` needs `use alloc::Box;` (or `use alloc;` with `alloc::Box<T>`).
+    /// `Box<T>` is Core; the legacy `alloc::Box<T>` path remains supported.
     fn alloc_type_is_imported(&self, ty: &Type, type_name: &str) -> bool {
         match ty.path.as_slice() {
             [name] => self
@@ -853,11 +847,12 @@ impl Checker<'_> {
                         .iter()
                         .rev()
                         .any(|variants| variants.contains(&path[0]))
+                    && !(path[0] == "Box" && !self.types.contains("Box"))
                 {
                     let hint = if self.test_names.contains(&path[0]) {
                         " (test functions cannot be called or used as values)"
                     } else if path[0] == "Box" {
-                        " (add `use alloc::Box;` to construct a Box)"
+                        " (construct a heap box with `Box(value)`)"
                     } else {
                         ""
                     };

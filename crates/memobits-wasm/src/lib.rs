@@ -140,11 +140,11 @@ pub fn static_data_start(stack_size: u32) -> Option<u32> {
 }
 
 /// Estimate a fixed heap for statically sized `List::with_capacity` requests
-/// reachable from `exports`. The estimate includes the allocator's size-class
-/// rounding and each block header. It sums requests even when they occur in
-/// exclusive branches, so it may overestimate. Unknown requests are omitted;
-/// callers should retain the one-page minimum fallback. This does not prove
-/// that arbitrary later growth or unrelated heap operations fit.
+/// and Box constructions reachable from `exports`. The estimate includes the
+/// allocator's size-class rounding and each block header. It sums requests even
+/// when they occur in exclusive branches, so it may overestimate. Unknown
+/// requests are omitted; callers should retain the one-page minimum fallback.
+/// This does not prove that arbitrary later growth or unrelated heap operations fit.
 pub fn estimate_fixed_heap_pages(
     program: &Program,
     exports: &BTreeMap<String, FunctionId>,
@@ -194,7 +194,20 @@ pub fn estimate_fixed_heap_pages(
             let Type::List(element) = &local.ty else {
                 return Err("List capacity metadata is attached to a non-List local".into());
             };
-            requests.push((capacity, element.as_ref().clone()));
+            requests.push((capacity, element.as_ref().clone(), false));
+        }
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let InstructionKind::ListPush { target, .. } = &instruction.kind {
+                    if let Some(Type::Box(element)) = function
+                        .locals
+                        .get(target.0 as usize)
+                        .map(|local| &local.ty)
+                    {
+                        requests.push((1, element.as_ref().clone(), true));
+                    }
+                }
+            }
         }
     }
     if requests.is_empty() {
@@ -203,7 +216,7 @@ pub fn estimate_fixed_heap_pages(
 
     let mut structs = vec![None; program.types.len()];
     let mut bytes = 0u64;
-    for (capacity, element) in requests {
+    for (capacity, element, is_box) in requests {
         if capacity == 0 {
             continue;
         }
@@ -212,26 +225,26 @@ pub fn estimate_fixed_heap_pages(
             &|id| structs.get(id as usize).and_then(Option::as_ref),
             &element,
         )?;
-        if stride == 0 {
+        if stride == 0 && !is_box {
             continue;
         }
         let required = u64::from(capacity)
             .checked_mul(u64::from(stride))
-            .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?;
+            .ok_or_else(|| "known heap request exceeds the supported heap size".to_owned())?;
         let block = allocator_block_size(required)?;
         bytes = bytes
             .checked_add(u64::from(block) + u64::from(string_heap::HEADER_BYTES as u32))
-            .ok_or_else(|| "known List capacities exceed the supported heap size".to_owned())?;
+            .ok_or_else(|| "known heap requests exceed the supported heap size".to_owned())?;
     }
     let pages = bytes
         .checked_add(memory::PAGE_BYTES - 1)
-        .ok_or_else(|| "known List capacities exceed the supported heap size".to_owned())?
+        .ok_or_else(|| "known heap requests exceed the supported heap size".to_owned())?
         / memory::PAGE_BYTES;
     let pages = pages.max(1);
     u32::try_from(pages)
         .ok()
         .filter(|pages| *pages <= 65_534)
-        .ok_or_else(|| "known List capacities exceed the supported fixed heap page limit".into())
+        .ok_or_else(|| "known heap requests exceed the supported fixed heap page limit".into())
 }
 
 fn allocator_block_size(request: u64) -> Result<u32, String> {
@@ -242,14 +255,14 @@ fn allocator_block_size(request: u64) -> Result<u32, String> {
     if request > CLASS_LIMIT {
         let aligned = request
             .checked_add(3)
-            .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?
+            .ok_or_else(|| "known heap request exceeds the supported heap size".to_owned())?
             & !3;
         return u32::try_from(aligned)
-            .map_err(|_| "known List capacity exceeds the supported heap size".into());
+            .map_err(|_| "known heap request exceeds the supported heap size".into());
     }
     let aligned = request
         .checked_add(3)
-        .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?
+        .ok_or_else(|| "known heap request exceeds the supported heap size".to_owned())?
         & !3;
     if aligned <= 32 {
         return Ok(aligned.max(4) as u32);
@@ -257,7 +270,7 @@ fn allocator_block_size(request: u64) -> Result<u32, String> {
     let shift = (63 - (aligned - 1).leading_zeros() as u64) - 2;
     let class = ((aligned - 1) >> shift) + 1;
     u32::try_from(class << shift)
-        .map_err(|_| "known List capacity exceeds the supported heap size".into())
+        .map_err(|_| "known heap request exceeds the supported heap size".into())
 }
 
 /// Like [`compile`], with explicit backend settings.

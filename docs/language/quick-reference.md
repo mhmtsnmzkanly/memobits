@@ -34,7 +34,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |
 | Optional / result | `i32?`, `i32 ! Error`, `i32 ?! Error` |
-| Heap box | `use alloc::Box;`; `let b := Box(value);`; `let v := unbox(b);` |
+| Heap box (Core) | `let b: Box<T> = Box(value);`; `let v := unbox(b);` (`use alloc::Box;` remains accepted) |
 | Import | `use alloc::List;`; `use model;`; `use model::Point;` |
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |

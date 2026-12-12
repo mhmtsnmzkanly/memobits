@@ -189,8 +189,7 @@ parameters and bounds as inherent methods; `callee<T, 4>(...)` supplies explicit
 const arguments; and `type Pair<T> where T: Add { .. }` checks bounds at every instantiation
 (TE007 naming the bound) and gives the type's methods the selected evidence. `where` bounds
 may name associated projections, including nested projections such as `T::Outer::Output`.
-`Box<T>` (H4): `use alloc::Box;` (alloc layer; ME012 with `[build] alloc = false`, NE003
-without the import) gives a single-owner heap box. `Box(value)` moves a value in,
+`Box<T>` (H4): Core provides a single-owner heap box in either allocation mode; `use alloc::Box;` remains accepted for compatibility. `Box(value)` moves a value in,
 `unbox(b)` consumes the box and moves the value out. Field access, indexing, method calls
 and `match` see through a box (`b.x`, `b.x = v`, `b[i]`, `b.m()`, `match b { .. }`). In-place
 matches lend nested values through the box; consuming matches can unbox nested patterns and

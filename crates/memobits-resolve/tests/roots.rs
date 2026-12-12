@@ -133,21 +133,24 @@ fn list_is_a_core_type_and_legacy_alloc_imports_resolve_in_both_alloc_modes() {
         }
     }
 
-    for source in [
-        "use alloc::Box; fn main() { let value: Box<u32> = Box(1); }",
-        "use alloc; fn main() { let value: alloc::Box<u32> = alloc::Box(1); }",
-    ] {
-        fs::write(f.0.join("src/main.mb"), source).unwrap();
-        let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
-        assert!(
-            result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code.to_string() == "ME012"
-                    && diagnostic.message.contains("Box is unavailable")
-                    && diagnostic.message.contains("alloc = false")
-            }),
-            "{source}: {:?}",
-            result.diagnostics
-        );
+    for alloc_enabled in [true, false] {
+        fs::write(
+            f.0.join("project.toml"),
+            format!("[package]\nname='test'\nentry='main::main'\n[build]\nalloc={alloc_enabled}\n"),
+        )
+        .unwrap();
+        for source in [
+            "fn main() { let value: Box<u32> = Box(1); }",
+            "use alloc::Box; fn main() { let value: Box<u32> = Box(1); }",
+        ] {
+            fs::write(f.0.join("src/main.mb"), source).unwrap();
+            let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+            assert!(
+                result.diagnostics.is_empty(),
+                "alloc={alloc_enabled}, {source}: {:?}",
+                result.diagnostics
+            );
+        }
     }
 }
 
