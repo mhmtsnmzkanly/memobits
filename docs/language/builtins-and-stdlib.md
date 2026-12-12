@@ -295,9 +295,14 @@ Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
     initial and maximum sizes and no `memory.grow`. List blocks can be
     allocated and reused within that memory. Box, owned closures with
     captures and heap-producing string operations still require `true`.
-  - `fixed_heap_pages` applies only with `alloc = false`. It defaults to
-    one 64 KiB page. The range is 1–65,534, subject to a total limit of
-    65,535 pages including the stack and static data. Modules without
+  - `fixed_heap_pages` applies only with `alloc = false`. When omitted, the
+    CLI estimates reachable compile-time-known `List::with_capacity(...)` requests from
+    element layouts and allocator size classes, with a one-page minimum. If
+    no such request is known, it uses one page. This does not predict later
+    pushes, dynamic reservations, loop counts or other allocation patterns.
+    An explicit value is never increased automatically. The valid range is
+    1–65,534, subject to a total limit of 65,535 pages including the stack and
+    static data. Modules without
     allocator helpers do not reserve this pool. Block headers, size-class rounding, alignment
     and temporary storage during resizing count toward the budget.
 - `[host]`: `profile = "cli"` and `[[host.imports]]` entries (`module`, `name`,

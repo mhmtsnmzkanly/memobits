@@ -29,6 +29,13 @@ pub(super) struct ExternalSourceBuilds {
 enum MemoryPolicy {
     Growable,
     Fixed(u32),
+    FixedAuto,
+}
+
+impl MemoryPolicy {
+    fn is_fixed(self) -> bool {
+        !matches!(self, Self::Growable)
+    }
 }
 
 impl ExternalSourceBuilds {
@@ -115,6 +122,9 @@ impl ExternalSourceBuilds {
                 project.manifest.build.alloc = Some(false);
                 project.manifest.build.fixed_heap_pages = Some(pages);
             }
+            MemoryPolicy::FixedAuto => {
+                project.manifest.build.alloc = Some(false);
+            }
         }
         let graph = PackageGraph::load_with_source_overrides_and_external_artifacts(
             project,
@@ -124,10 +134,7 @@ impl ExternalSourceBuilds {
         .map_err(project_error)?;
         let mut compilation = graph.compilation();
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
-        validate_fixed_dependencies(
-            matches!(policy, MemoryPolicy::Fixed(_)),
-            &compilation.binary_artifacts,
-        )?;
+        validate_fixed_dependencies(policy.is_fixed(), &compilation.binary_artifacts)?;
         let project = &compilation.project;
         let resolution = resolve_packages(&compilation, Target::Library);
         print_warnings(&resolution.warnings, &resolution);
@@ -141,7 +148,7 @@ impl ExternalSourceBuilds {
         )
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
         let exports = build_exports(project, &resolution, &program, true)?;
-        let options = backend_options(project);
+        let options = backend_options(project, &program, &exports)?;
         let mut bytes =
             compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
         for dependency in compilation
@@ -220,8 +227,10 @@ fn memory_policy_for_project(
     }
     Ok(if project.manifest.alloc() {
         MemoryPolicy::Growable
+    } else if let Some(pages) = project.manifest.build.fixed_heap_pages {
+        MemoryPolicy::Fixed(pages)
     } else {
-        MemoryPolicy::Fixed(project.manifest.fixed_heap_pages())
+        MemoryPolicy::FixedAuto
     })
 }
 

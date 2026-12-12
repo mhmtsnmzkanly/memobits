@@ -12,6 +12,9 @@ pub enum LocalKind {
     /// (`_`). Ownership validation does not treat an ignored heap payload as
     /// an accepted immediate consuming match.
     DiscardedMatchPayload,
+    /// A List capacity constructor with a statically known request. Backends
+    /// may use this metadata for fixed-memory sizing; it has no runtime effect.
+    ListCapacityRequest(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

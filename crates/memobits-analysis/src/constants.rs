@@ -288,6 +288,29 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
     }
 }
 
+/// Return the checked compile-time integer value of an expression when it is
+/// known to fit `u32`. This shares the same typed constant evaluator as the
+/// static integer diagnostics used during module checking.
+pub(crate) fn known_u32_expression(expr: &Expr, facts: &FunctionFacts) -> Option<u32> {
+    let types = facts
+        .expressions
+        .iter()
+        .map(|fact| {
+            (
+                fact.node_addr,
+                StaticFact {
+                    ty: fact.ty.clone(),
+                    method: fact.core_method,
+                },
+            )
+        })
+        .collect();
+    match evaluate(expr, &types) {
+        Value::Integer(value) => u32::try_from(value).ok(),
+        _ => None,
+    }
+}
+
 fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Number(_)

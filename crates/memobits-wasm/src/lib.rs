@@ -14,7 +14,7 @@ use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span}
 use memobits_entry_abi as entry_abi;
 use memobits_ir::{
     ArrayInit, BinaryOp, BlockId, Constant, ErrorAncestry, Function, FunctionId, Instruction,
-    InstructionKind, LocalId, Operand, Primitive, Program, Source, StringSearchMode,
+    InstructionKind, LocalId, LocalKind, Operand, Primitive, Program, Source, StringSearchMode,
     TerminatorKind, Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -137,6 +137,127 @@ impl Default for CompileOptions {
 /// here. `None` when the layout does not fit 32-bit memory.
 pub fn static_data_start(stack_size: u32) -> Option<u32> {
     align_up(RESERVED_BYTES.checked_add(stack_size)?, 16)
+}
+
+/// Estimate a fixed heap for statically sized `List::with_capacity` requests
+/// reachable from `exports`. The estimate includes the allocator's size-class
+/// rounding and each block header. It sums requests even when they occur in
+/// exclusive branches, so it may overestimate. Unknown requests are omitted;
+/// callers should retain the one-page minimum fallback. This does not prove
+/// that arbitrary later growth or unrelated heap operations fit.
+pub fn estimate_fixed_heap_pages(
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+) -> Result<u32, String> {
+    let mut reachable = BTreeSet::new();
+    let mut pending = exports.values().copied().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if !reachable.insert(id.0) {
+            continue;
+        }
+        let function = program
+            .functions
+            .get(id.0 as usize)
+            .ok_or_else(|| "export references a missing function".to_owned())?;
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                match &instruction.kind {
+                    InstructionKind::Call {
+                        callee:
+                            Operand {
+                                source: Source::Function(target),
+                                ..
+                            },
+                        ..
+                    }
+                    | InstructionKind::Constant(Constant::Function(target)) => {
+                        pending.push(*target);
+                    }
+                    InstructionKind::ClosureNew {
+                        function: target, ..
+                    } => {
+                        pending.push(*target);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut requests = Vec::new();
+    for function_id in &reachable {
+        let function = &program.functions[*function_id as usize];
+        for local in &function.locals {
+            let LocalKind::ListCapacityRequest(capacity) = local.kind else {
+                continue;
+            };
+            let Type::List(element) = &local.ty else {
+                return Err("List capacity metadata is attached to a non-List local".into());
+            };
+            requests.push((capacity, element.as_ref().clone()));
+        }
+    }
+    if requests.is_empty() {
+        return Ok(1);
+    }
+
+    let mut structs = vec![None; program.types.len()];
+    let mut bytes = 0u64;
+    for (capacity, element) in requests {
+        if capacity == 0 {
+            continue;
+        }
+        layout::nested_struct_layouts(&program.types, &element, &mut structs, &mut Vec::new())?;
+        let (stride, _) = layout::type_layout(
+            &|id| structs.get(id as usize).and_then(Option::as_ref),
+            &element,
+        )?;
+        if stride == 0 {
+            continue;
+        }
+        let required = u64::from(capacity)
+            .checked_mul(u64::from(stride))
+            .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?;
+        let block = allocator_block_size(required)?;
+        bytes = bytes
+            .checked_add(u64::from(block) + u64::from(string_heap::HEADER_BYTES as u32))
+            .ok_or_else(|| "known List capacities exceed the supported heap size".to_owned())?;
+    }
+    let pages = bytes
+        .checked_add(memory::PAGE_BYTES - 1)
+        .ok_or_else(|| "known List capacities exceed the supported heap size".to_owned())?
+        / memory::PAGE_BYTES;
+    let pages = pages.max(1);
+    u32::try_from(pages)
+        .ok()
+        .filter(|pages| *pages <= 65_534)
+        .ok_or_else(|| "known List capacities exceed the supported fixed heap page limit".into())
+}
+
+fn allocator_block_size(request: u64) -> Result<u32, String> {
+    const CLASS_LIMIT: u64 = 1 << 16;
+    if request == 0 {
+        return Ok(4);
+    }
+    if request > CLASS_LIMIT {
+        let aligned = request
+            .checked_add(3)
+            .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?
+            & !3;
+        return u32::try_from(aligned)
+            .map_err(|_| "known List capacity exceeds the supported heap size".into());
+    }
+    let aligned = request
+        .checked_add(3)
+        .ok_or_else(|| "known List capacity exceeds the supported heap size".to_owned())?
+        & !3;
+    if aligned <= 32 {
+        return Ok(aligned.max(4) as u32);
+    }
+    let shift = (63 - (aligned - 1).leading_zeros() as u64) - 2;
+    let class = ((aligned - 1) >> shift) + 1;
+    u32::try_from(class << shift)
+        .map_err(|_| "known List capacity exceeds the supported heap size".into())
 }
 
 /// Like [`compile`], with explicit backend settings.

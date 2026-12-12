@@ -6,11 +6,25 @@ use memobits_project::{PackageCompilation, Project};
 use memobits_resolve::{resolve_packages, Target};
 use std::collections::BTreeMap;
 
-pub(super) fn backend_options(project: &Project) -> memobits_wasm::CompileOptions {
-    memobits_wasm::CompileOptions {
+pub(super) fn backend_options(
+    project: &Project,
+    program: &Program,
+    exports: &BTreeMap<String, FunctionId>,
+) -> CliResult<memobits_wasm::CompileOptions> {
+    let fixed_heap_pages = if project.manifest.alloc() {
+        None
+    } else if let Some(pages) = project.manifest.build.fixed_heap_pages {
+        Some(pages)
+    } else {
+        Some(
+            memobits_wasm::estimate_fixed_heap_pages(program, exports)
+                .map_err(|message| CliError::project(memobits_project::Error::Build(message)))?,
+        )
+    };
+    Ok(memobits_wasm::CompileOptions {
         stack_size: project.manifest.stack_size(),
-        fixed_heap_pages: (!project.manifest.alloc()).then(|| project.manifest.fixed_heap_pages()),
-    }
+        fixed_heap_pages,
+    })
 }
 
 fn canonical_function_id(program: &Program, target: &str) -> Option<FunctionId> {
@@ -655,7 +669,7 @@ pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<
     )
     .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
-    let options = backend_options(project);
+    let options = backend_options(project, &program, &exports)?;
     let bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
     Ok((bytes, exports.len()))
 }

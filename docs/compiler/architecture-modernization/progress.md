@@ -1604,3 +1604,36 @@ recovered payload, and allocate again after cleanup.
   integration passed all 4 tests. Guide and fixed-list source and standalone
   application runs returned `Ok(i32(42))` and `i32(100)`.
 - `cargo fmt --all -- --check` and `git diff --check` passed.
+
+### 2026-12-12 — Fixed heap sizing from known List capacities
+
+When `[build] alloc = false` omits `fixed_heap_pages`, the CLI now estimates a
+fixed pool from reachable `List::with_capacity` calls whose capacity has a
+compile-time `u32` value. Lowering carries this request as non-runtime IR
+metadata; the shared checked integer constant evaluator recognizes literals,
+constant names and folded constant arithmetic. The Wasm estimator uses the
+actual element layout and allocator size-class rounding, includes the block
+header, sums all reachable requests with checked arithmetic, and chooses at
+least one 64 KiB page. Summing can overestimate mutually exclusive branches.
+`try_reserve`, `try_push`, dynamic capacities and ordinary later growth are not
+counted. Explicit page counts remain unchanged, `alloc = true` keeps growable
+behavior, and external source packages preserve automatic sizing until their
+own reachable program is analyzed.
+
+- `cargo test --offline --locked -j2 -p memobits-cli --test alloc_layer`
+  passed 16 tests, including two simultaneously live large capacities,
+  explicit one-page refusal, allocator rounding/header boundaries, unreachable
+  requests, and exclusion of fallible reservation calls.
+- `cargo test --offline --locked -j2 -p memobits-cli --test fixed_memory_packages`
+  passed 6 tests, including a large external-source capacity with automatic
+  fixed sizing.
+- The allocator size-class unit test passed. The guide passed 288 project and
+  standalone Wasm tests; the fixed-list example passed 6 tests. Guide and
+  fixed-list source and standalone application runs returned `Ok(i32(42))`
+  and `i32(100)`.
+- `cargo test --offline --locked -j2 -p memobits-cli --test examples_documented`
+  passed 4 tests. `cargo fmt --all -- --check` and `git diff --check` passed.
+
+Automatic sizing covers only the statically known constructor requests. Use an
+explicit pool limit when later pushes, dynamic reservations, loops or other
+allocations need a predictable budget.

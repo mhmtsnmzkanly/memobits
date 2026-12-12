@@ -1,5 +1,14 @@
 use super::*;
 
+#[test]
+fn fixed_heap_estimator_matches_allocator_size_classes() {
+    assert_eq!(allocator_block_size(1).unwrap(), 4);
+    assert_eq!(allocator_block_size(32).unwrap(), 32);
+    assert_eq!(allocator_block_size(33).unwrap(), 40);
+    assert_eq!(allocator_block_size(65).unwrap(), 80);
+    assert_eq!(allocator_block_size(65_537).unwrap(), 65_540);
+}
+
 #[cfg(test)]
 mod frame_layout_tests {
     use super::*;

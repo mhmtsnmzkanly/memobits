@@ -7,6 +7,12 @@ reserved capacity. A shorter input produces a shorter list.
 `List<T>` needs no import. The [manifest](project.toml) disables Wasm memory
 growth and gives the guest a reusable pool of one 64 KiB page in addition to
 the stack and static data. The pool is shared across live allocations.
+When `fixed_heap_pages` is omitted, the compiler sizes the pool from reachable,
+statically known `List::with_capacity(...)` requests, using the element
+layout and allocator size classes. If there are no such requests, it uses one
+page. This is a minimum estimate: later pushes, dynamic reservations, loop
+counts and other allocation patterns are not inferred. Set `fixed_heap_pages`
+to choose an explicit pool size; that value is never increased automatically.
 `List<T>::with_capacity(100)` requests **at least** 100 slots for an empty
 List. It can trap if storage is exhausted. The capacity check only prevents
 growth after a successful reservation. `try_reserve(additional)` returns

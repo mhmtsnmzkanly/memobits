@@ -203,7 +203,7 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
         .signature
         .result
         .as_ref();
-    let options = backend_options(project);
+    let options = backend_options(project, &program, &exports)?;
     let mut bytes =
         compile_with_locations(&program, &exports, &options, &resolution, false, false)?;
     for dependency in compilation.binary_artifacts.iter() {

@@ -81,7 +81,9 @@ pub struct Build {
     pub stack_size: Option<i64>,
     /// Allow guest memory growth and allocation-gated APIs. Enabled by default.
     pub alloc: Option<bool>,
-    /// Additional 64 KiB pages for fixed-mode modules with heap operations.
+    /// Additional 64 KiB pages for fixed-mode modules. If omitted, the CLI
+    /// estimates reachable constant List capacity requests and falls back to
+    /// one page when none are known.
     pub fixed_heap_pages: Option<u32>,
 }
 
@@ -182,7 +184,9 @@ impl Manifest {
     pub fn alloc(&self) -> bool {
         self.build.alloc.unwrap_or(true)
     }
-    /// Fixed pool size, separate from the stack and static data.
+    /// Explicit fixed pool size, separate from stack and static data, or one
+    /// page as the fallback for callers that do not perform CLI estimation.
+    /// The CLI estimates known `List::with_capacity` requests when omitted.
     pub fn fixed_heap_pages(&self) -> u32 {
         self.build.fixed_heap_pages.unwrap_or(1)
     }

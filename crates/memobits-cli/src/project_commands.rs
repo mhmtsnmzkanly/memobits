@@ -181,7 +181,7 @@ pub(super) fn project_command(
             )
             .map_err(|diagnostics| source_error(diagnostics, &result))?;
             let exports = build_exports(project, &result, &program, library)?;
-            let options = backend_options(project);
+            let options = backend_options(project, &program, &exports)?;
             let bytes = compile_with_locations(
                 &program,
                 &exports,

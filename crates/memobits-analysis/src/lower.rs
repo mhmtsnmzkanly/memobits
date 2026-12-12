@@ -4926,7 +4926,15 @@ impl<'a> Builder<'a> {
                 let list_ty = self.ty(expr)?;
                 let empty =
                     self.emit(expr.span, InstructionKind::EmptyList, Some(list_ty.clone()))?;
-                let list = self.hidden_local("List capacity constructor", list_ty, expr.span);
+                let kind = crate::constants::known_u32_expression(&arguments[0], self.facts)
+                    .map(LocalKind::ListCapacityRequest)
+                    .unwrap_or(LocalKind::Ordinary);
+                let list = self.hidden_local_of_kind(
+                    "List capacity constructor",
+                    list_ty,
+                    expr.span,
+                    kind,
+                );
                 self.function.locals[list.0 as usize].mutable = true;
                 self.initialize_local(list, consume(empty), expr.span);
                 self.emit(

@@ -5,6 +5,8 @@ use alloc::Box;
 
 // List is a Core type. Legacy imports and the qualified spelling below
 // still work. See examples/topics/fixed-list for an alloc = false build.
+// If fixed_heap_pages is omitted, that build estimates reachable compile-time
+// List::with_capacity requests. Dynamic growth still uses the configured pool.
 // The fixed pool can run out. reserve() may trap if it cannot fit the block.
 // Check capacity before push() to avoid requesting more storage.
 //

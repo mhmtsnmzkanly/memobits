@@ -135,6 +135,82 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
 }
 
 #[test]
+fn fixed_heap_sizes_known_list_capacity_requests_without_growth() {
+    let source = r#"
+        const CAPACITY: u32 = 99_999 + 1;
+        fn main() -> u32 {
+            var first: List<u8> = List::with_capacity(CAPACITY);
+            var second: List<u8> = List::with_capacity(CAPACITY);
+            if first.capacity() >= CAPACITY && second.capacity() >= CAPACITY { 1 } else { 0 }
+        }
+    "#;
+    let project = make_fixture("alloc = false\nstack_size = 4096", source);
+    let bytes = project.artifact("auto.wasm");
+    let fixed = shape(&bytes);
+    assert!(!fixed.grows);
+    assert_eq!(fixed.memory, Some((5, Some(5))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(1)\n");
+
+    project.set_build("alloc = false\nstack_size = 4096\nfixed_heap_pages = 1");
+    let explicit = project.run(&["run"]);
+    assert!(!explicit.status.success(), "{explicit:?}");
+    assert!(
+        stderr(&explicit).contains("guest heap allocation failed"),
+        "{explicit:?}"
+    );
+}
+
+#[test]
+fn fixed_heap_sizing_ignores_unreachable_capacity_constructors() {
+    let source = r#"
+        fn unused() -> u32 {
+            let values: List<u8> = List::with_capacity(100_000);
+            values.capacity()
+        }
+        fn main() -> u32 {
+            let values: List<u8> = List::with_capacity(1);
+            values.capacity()
+        }
+    "#;
+    let project = make_fixture("alloc = false\nstack_size = 4096", source);
+    let bytes = project.artifact("auto.wasm");
+    assert_eq!(shape(&bytes).memory, Some((2, Some(2))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(4)\n");
+}
+
+#[test]
+fn fixed_heap_sizing_includes_allocator_rounding_and_headers() {
+    let project = make_fixture(
+        "alloc = false\nstack_size = 4096",
+        "fn main() -> u32 { let values: List<u32> = List::with_capacity(16382); values.capacity() }",
+    );
+    let bytes = project.artifact("auto.wasm");
+    // The u32 stride makes the request 65,528 bytes. The allocator rounds it
+    // to 65,536 and adds an 8-byte header, requiring two pool pages.
+    assert_eq!(shape(&bytes).memory, Some((3, Some(3))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(16384)\n");
+}
+
+#[test]
+fn fixed_heap_sizing_does_not_treat_fallible_calls_as_capacity_requests() {
+    let project = make_fixture(
+        "alloc = false\nstack_size = 4096",
+        "fn main() -> i32 { var values: List<u8> = []; let reserved := values.try_reserve(100000); let rejected := values.try_push(42); if !reserved && rejected.is_none() && values.len() == 1 { 0 } else { 1 } }",
+    );
+    let bytes = project.artifact("auto.wasm");
+    assert_eq!(shape(&bytes).memory, Some((2, Some(2))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(0)\n");
+}
+
+#[test]
 fn fixed_pool_exhaustion_traps_and_more_pages_allow_the_same_request() {
     let source = r#"fn main() -> u32 {
         var bytes: List<u8> = [];

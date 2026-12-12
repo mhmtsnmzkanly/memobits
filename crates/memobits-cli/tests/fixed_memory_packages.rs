@@ -164,7 +164,7 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     );
     fixture.write(
         "codec/src/api.mb",
-        "use alloc::List;\npub fn count() -> u32 { var values: List<u32> = []; values.push(42); values.len() }\n",
+        "use alloc::List;\npub fn count() -> u32 { var values: List<u32> = List::with_capacity(20000); values.push(42); values.len() }\n",
     );
 
     let output = fixture.run(&["run"]);

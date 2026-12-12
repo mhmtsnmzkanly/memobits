@@ -670,8 +670,11 @@ The growth policy supersedes the 2026-11-24 List import requirement.
 remain valid. A plain user-defined type called `List` is still permitted.
 
 `[build] alloc = false` fixes linear memory at instantiation. Modules that
-need the allocator get a reusable pool sized by `fixed_heap_pages` (default
-one 64 KiB page). `reserve(additional)` traps when the requested capacity
+need the allocator get a reusable pool sized by `fixed_heap_pages`. When the
+CLI manifest omits the setting, it estimates reachable compile-time-known
+`List::with_capacity` requests and uses one page when none are known. This
+does not infer later growth; an explicit value remains authoritative.
+`reserve(additional)` traps when the requested capacity
 cannot be supplied; `try_reserve(additional)` instead returns `false` and
 preserves the List's length, capacity, and elements. A List can change length
 within reserved capacity. `try_push(value)` returns `None` when appended and
