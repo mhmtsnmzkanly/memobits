@@ -552,3 +552,25 @@ fn local_lock_is_stable_round_trips_and_tracks_source_inputs() {
         .unwrap();
     assert_ne!(old_geometry.inputs_sha256, new_geometry.inputs_sha256);
 }
+
+#[test]
+fn fixed_heap_pages_are_only_for_fixed_memory() {
+    let base = "[package]\nname='demo'\nentry='main::run'\n[build]\n";
+    let parse = |v: &str| Manifest::parse(&format!("{base}{v}\n"));
+    assert_eq!(parse("alloc=false").unwrap().fixed_heap_pages(), 1);
+    assert_eq!(
+        parse("alloc=false\nfixed_heap_pages=2")
+            .unwrap()
+            .fixed_heap_pages(),
+        2
+    );
+    for bad in [
+        "fixed_heap_pages=1",
+        "alloc=true\nfixed_heap_pages=2",
+        "alloc=false\nfixed_heap_pages=0",
+        "alloc=false\nfixed_heap_pages=65535",
+        "alloc=false\nfixed_heap_pages=-1",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}

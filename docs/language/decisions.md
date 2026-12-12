@@ -618,6 +618,9 @@ This section supersedes earlier spelling statements in this file, including
 
 ## Platform layers and memory model (2026-11-24, user decision)
 
+The original allocation boundary below was revised on 2026-12-12 for
+Lists. See [fixed memory](#fixed-memory-and-core-lists-2026-12-12).
+
 - The library surface is layered like Rust's core/alloc/std:
   - **core** — always available, needs no heap: primitives, `bool`, `char`,
     `array<T, N>`, `T?`, `T ! E`, tuples, records, enums, interfaces,
@@ -660,18 +663,19 @@ This section supersedes earlier spelling statements in this file, including
   elements, locals), consistent with `drop(value)`. Details are designed with
   the general owned-element work.
 
-## Alloc layer switch (2026-11-24, architect under the platform-layer decision)
+## Fixed memory and Core Lists (2026-12-12)
 
-- `[build] alloc = true|false` in `project.toml` (default `true`) selects
-  whether the guest allocator and heap are part of the build. It is
-  independent of `[host] profile`.
-- `List<T>` lives in the Rust-owned virtual module `alloc` and must be
-  imported: `use alloc::List;`. Using `List` without the import is an
-  unknown-type error whose note names the import.
-- With `alloc = false`: importing from `alloc` and heap-producing string
-  operations (`concat`, `push_str`, `to_utf8_string`, …) are compile errors
-  that name the `[build] alloc` setting; string literals and read-only string
-  operations remain available; the emitted module contains no allocator code.
+The growth policy supersedes the 2026-11-24 List import requirement.
+`List<T>` is available without an import. Existing `alloc::List` imports
+remain valid. A plain user-defined type called `List` is still permitted.
+
+`[build] alloc = false` fixes linear memory at instantiation. Modules that
+need the allocator get a reusable pool sized by `fixed_heap_pages` (default
+one 64 KiB page). A failed reservation traps. A List can change length
+within reserved capacity. Arrays retain their type-level length.
+`alloc = true` remains the default and permits growth within runtime limits.
+Neither setting grants host services. `Box`, owned capturing closures and
+heap-producing string operations retain their allocation gates.
 
 ## Owned elements in collections (2026-11-24, architect, from accepted principles)
 

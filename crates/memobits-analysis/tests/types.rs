@@ -575,3 +575,28 @@ fn list_capacity_reserve_and_shrink_reject_invalid_receivers_and_arguments() {
     );
     assert!(!codes("fn f() { var xs: List<i32> = []; xs.reserve(true); }").is_empty());
 }
+
+#[test]
+fn list_with_capacity_uses_context_and_checks_capacity_argument() {
+    assert!(check(
+        "fn main() -> u32 { let xs: List<i32> = List::with_capacity(100); xs.capacity() }"
+    )
+    .is_empty());
+    assert!(codes("fn main() { let xs := List::with_capacity(100); }")
+        .iter()
+        .any(|code| code == "TE007"));
+    assert!(!check("fn main() { let xs: List<i32> = List::with_capacity(true); }").is_empty());
+    assert!(
+        codes("fn main() { let xs: List<i32> = List::with_capacity(); }").contains(&"TE010".into())
+    );
+    assert!(check(
+        "fn f() -> u32 { let xs: List<i32> = List::with_capacity(if true { return 17; } else { 0 }); xs.capacity() }"
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_bare_nominal_type_named_list_remains_available() {
+    let source = "type List { value: u32 } fn main() { let item := List { value: 1 }; }";
+    assert!(check(source).is_empty(), "{:?}", check(source));
+}

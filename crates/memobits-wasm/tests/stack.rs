@@ -20,7 +20,14 @@ fn build(source: &str, stack_size: u32) -> Result<Vec<u8>, Vec<memobits_diagnost
     let program = lower(source);
     let main = program.functions.len() as u32 - 1;
     let exports = BTreeMap::from([("main".to_string(), FunctionId(main))]);
-    compile_with(&program, &exports, &CompileOptions { stack_size })
+    compile_with(
+        &program,
+        &exports,
+        &CompileOptions {
+            stack_size,
+            fixed_heap_pages: None,
+        },
+    )
 }
 
 fn instantiate(bytes: &[u8]) -> (Store<()>, wasmi::Instance) {
@@ -96,6 +103,77 @@ fn memory_covers_reserved_space_and_stack_in_whole_pages() {
 }
 
 #[test]
+fn fixed_heap_is_preallocated_and_emits_no_memory_grow() {
+    let program = lower(
+        "use alloc::List; fn main() -> u32 { var values: List<u32> = []; values.push(7); match values.get(0) { Some(value) => value, None => 0 } }",
+    );
+    let artifact = compile_application_traced(
+        &program,
+        FunctionId(0),
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: Some(1),
+        },
+    )
+    .unwrap();
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&artifact.bytes)
+        .find_map(|part| match part.unwrap() {
+            wasmparser::Payload::MemorySection(reader) => reader.into_iter().next(),
+            _ => None,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(memory.initial, 2);
+    assert_eq!(memory.maximum, Some(2));
+    let has_memory_grow = wasmparser::Parser::new(0)
+        .parse_all(&artifact.bytes)
+        .filter_map(|part| match part.unwrap() {
+            wasmparser::Payload::CodeSectionEntry(body) => Some(body),
+            _ => None,
+        })
+        .flat_map(|body| body.get_operators_reader().unwrap().into_iter())
+        .any(|operator| matches!(operator.unwrap(), wasmparser::Operator::MemoryGrow { .. }));
+    assert!(!has_memory_grow);
+
+    let (mut store, instance) = instantiate(&artifact.bytes);
+    let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), 7);
+}
+
+#[test]
+fn fixed_heap_exhaustion_reports_allocation_failure() {
+    let program = lower(
+        "use alloc::List; fn main() -> bool ! Error { var values: List<u32> = []; var index: u32 = 0; loop { values.push(index); index += 1; if index == 20_000 { break; } } Ok(true) }",
+    );
+    let artifact = compile_application_traced(
+        &program,
+        FunctionId(0),
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: Some(1),
+        },
+    )
+    .unwrap();
+    let (mut store, instance) = instantiate(&artifact.bytes);
+    let main = instance
+        .get_typed_func::<(), (i32, i32)>(&store, "main")
+        .unwrap();
+    assert!(main.call(&mut store, ()).is_err());
+    let trap = instance
+        .get_global(&store, memobits_wasm::TRAP_EXPORT)
+        .unwrap();
+    assert_eq!(
+        trap.get(&store).i32().unwrap() & 255,
+        i32::from(memobits_wasm::TrapReason::HeapAllocation.code())
+    );
+    let memory = instance
+        .get_memory(&store, memobits_entry_abi::MEMORY_EXPORT)
+        .unwrap();
+    assert_eq!(memory.data(&store).len(), 2 * 65_536);
+}
+
+#[test]
 fn list_pop_keeps_the_backing_block_when_empty() {
     let program = lower(
         r#"
@@ -112,7 +190,10 @@ fn list_pop_keeps_the_backing_block_when_empty() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(0),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -154,7 +235,10 @@ fn list_clear_retains_backing_storage_for_repeated_refills() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(0),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -225,7 +309,10 @@ fn list_push_grows_and_reuses_aligned_blocks_with_exact_contents() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(1),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let engine = Engine::default();
@@ -329,7 +416,10 @@ fn list_replacement_reuses_blocks_after_empty_and_mixed_moves() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(4),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -381,7 +471,10 @@ fn owned_list_calls_and_returns_reuse_blocks_after_normal_exits() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(3),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -469,6 +562,7 @@ fn utf8_construction_validates_before_growth_and_reuses_storage() {
     );
     let options = CompileOptions {
         stack_size: 120_000,
+        fixed_heap_pages: None,
     };
     let valid = compile_application_traced(&program, FunctionId(0), &options).unwrap();
     let invalid = compile_application_traced(&program, FunctionId(1), &options).unwrap();
@@ -524,7 +618,10 @@ fn utf8_construction_validates_before_growth_and_reuses_storage() {
 #[test]
 fn outcome_cell_and_string_data_follow_the_stack_at_a_page_boundary() {
     let program = lower(r#"fn main() -> u32 ! Error { Ok("é".len()) }"#);
-    let options = CompileOptions { stack_size: 65_520 };
+    let options = CompileOptions {
+        stack_size: 65_520,
+        fixed_heap_pages: None,
+    };
     let artifact = compile_application_traced(&program, FunctionId(0), &options).unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
     let main = instance
@@ -556,8 +653,15 @@ fn static_regions_report_page_limit_failures_before_emission() {
         .contains("String literals exceed the supported Wasm memory size"));
 
     let program = lower("fn main() -> u32 ! Error { Ok(1) }");
-    let error = compile_application_traced(&program, FunctionId(0), &CompileOptions { stack_size })
-        .unwrap_err();
+    let error = compile_application_traced(
+        &program,
+        FunctionId(0),
+        &CompileOptions {
+            stack_size,
+            fixed_heap_pages: None,
+        },
+    )
+    .unwrap_err();
     assert!(error[0]
         .message
         .contains("application entry result exceeds the supported memory size"));
@@ -619,7 +723,10 @@ fn owned_concat_reuses_memory_after_continue_break_and_return() {
         }}
     "#
     ));
-    let options = CompileOptions { stack_size: 4096 };
+    let options = CompileOptions {
+        stack_size: 4096,
+        fixed_heap_pages: None,
+    };
     let artifact = compile_application_traced(&program, FunctionId(4), &options).unwrap();
     let engine = Engine::default();
     let module = Module::new(&engine, &artifact.bytes).unwrap();
@@ -704,7 +811,10 @@ fn concat_reuses_a_non_head_block_without_losing_its_capacity() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(0),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -763,7 +873,10 @@ fn temporary_string_arguments_reuse_blocks_after_call_and_early_exit() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(5),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -813,7 +926,10 @@ fn immediate_string_reads_reuse_memory_after_read_and_early_exit() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(2),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -861,7 +977,10 @@ fn repeated_list_discard_reuses_storage_in_one_instance() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(1),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -928,7 +1047,10 @@ fn temporary_list_reads_reuse_storage_across_normal_and_early_exits() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(2),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1010,7 +1132,10 @@ fn temporary_list_arguments_reuse_storage_across_normal_and_early_exits() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(6),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1058,7 +1183,10 @@ fn repeated_string_discard_reuses_one_block() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(1),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1124,7 +1252,10 @@ fn immediate_heap_result_matches_reuse_the_arm_allocation() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(3),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1172,7 +1303,10 @@ fn share_string_replacement_and_push_str_reuse_caller_blocks() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(3),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1216,7 +1350,10 @@ fn mutable_string_replacement_reuses_blocks_after_mixed_moves() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(0),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);
@@ -1370,7 +1507,10 @@ fn list_iteration_reuses_temporary_storage_after_each_exit() {
     let artifact = compile_application_traced(
         &program,
         FunctionId(2),
-        &CompileOptions { stack_size: 4096 },
+        &CompileOptions {
+            stack_size: 4096,
+            fixed_heap_pages: None,
+        },
     )
     .unwrap();
     let (mut store, instance) = instantiate(&artifact.bytes);

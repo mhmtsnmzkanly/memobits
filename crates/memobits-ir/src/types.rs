@@ -225,6 +225,12 @@ pub(crate) fn is_numeric(ty: &Type) -> bool {
     )
 }
 
+impl Primitive {
+    pub fn integer_kind(self) -> Option<memobits_core::IntKind> {
+        memobits_core::IntKind::from_name(primitive_name(self))
+    }
+}
+
 pub(crate) fn primitive_name(primitive: Primitive) -> &'static str {
     match primitive {
         Primitive::I8 => "i8",

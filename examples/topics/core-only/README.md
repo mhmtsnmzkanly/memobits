@@ -1,9 +1,8 @@
 # Core-only project
 
-A small program that uses only the **core** layer: `[build] alloc = false` in
-`project.toml` removes the guest allocator and the heap from the build. The
-artifact has no allocator functions and its memory cannot grow past its
-initial size.
+This program uses arrays and static strings. It needs no allocator. The
+manifest disables memory growth. For a program that uses a reusable List
+pool with the same setting, see [fixed-list](../fixed-list/README.md).
 
 | Module | Shows | Result | Tests |
 |---|---|---|---|
@@ -11,9 +10,8 @@ initial size.
 | `src/text.mb` | read-only `string` operations on literals (`len`, `byte_at`, `starts_with`, `ends_with`, `find`, `split_next`, local and returned `view`) | 6 | 4 |
 | `src/main.mb` | an enum and `match`, and `main` adding the three results | 57911 | 1 |
 
-With `alloc = false`, these are compile errors that name the setting: `use alloc::List;` (and any other
-`alloc` import), `concat`, `push_str` and `to_utf8_string` (TE033 for the string operations, ME012 for the
-import). String literals and read-only string operations keep working.
+With `alloc = false`, `concat`, `push_str` and `to_utf8_string` still
+require an allocation-enabled build. Read-only string operations work.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/core-only/project.toml

@@ -2,6 +2,17 @@
 
 use crate::Type;
 
+/// Canonical source path of the built-in List capacity constructor.
+pub const LIST_WITH_CAPACITY_PATH: &[&str] = &["List", "with_capacity"];
+
+pub fn is_list_with_capacity_path(path: &[String]) -> bool {
+    path.len() == LIST_WITH_CAPACITY_PATH.len()
+        && path
+            .iter()
+            .zip(LIST_WITH_CAPACITY_PATH)
+            .all(|(segment, expected)| segment == expected)
+}
+
 #[derive(Clone, Copy)]
 pub enum ParameterKind {
     Type,
@@ -112,9 +123,8 @@ pub fn by_id(id: TemplateId) -> &'static Template {
 }
 
 pub fn lookup(path: &[String]) -> Option<&'static Template> {
-    // Only the applied spellings `array<T, N>` and `List<T>` (which also
-    // needs `use alloc::List;`) are built in.
-    // Bare names can still refer to a user-defined type or import.
+    // Applied `List<T>` is a core template, but bare `List` remains available
+    // as a nominal type name. `Box<T>` remains an imported alloc type.
     lookup_applied(path)
         .filter(|template| !matches!(template.id, TemplateId::List | TemplateId::Box))
 }
@@ -124,14 +134,14 @@ pub fn lookup_applied(path: &[String]) -> Option<&'static Template> {
         // A bare `Box` is rewritten to `alloc::Box` right after parsing when the
         // module imports it, so the bare spelling is never the template.
         [name] if name != "Box" => name,
-        // `List<T>` and `Box<T>` live in the Rust-owned virtual module `alloc`.
+        // Keep the qualified spelling for Core Lists and imported boxes.
         [module, name] if module == ALLOC_MODULE && (name == "List" || name == "Box") => name,
         _ => return None,
     };
     TEMPLATES.iter().find(|template| template.name == name)
 }
 
-/// Name of the Rust-owned virtual module that exports `List`.
+/// Virtual module for Box and legacy List imports.
 pub const ALLOC_MODULE: &str = "alloc";
 
 pub fn lookup_type(ty: &Type) -> Option<&'static Template> {

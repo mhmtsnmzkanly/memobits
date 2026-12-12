@@ -1,17 +1,15 @@
 use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
-use alloc::List;
 use alloc::Box;
 
-// `List<T>` is a library type in the compiler-provided `alloc` module, so it
-// must be imported with `use alloc::List;`. Without the import, `List` is an
-// unknown type. `use alloc;` also admits the qualified spelling
-// `alloc::List<T>`. A project that sets `[build] alloc = false` has no `alloc`
-// module and no heap at all (see examples/topics/core-only).
+// List is a Core type. Legacy imports and the qualified spelling below
+// still work. See examples/topics/fixed-list for an alloc = false build.
+// The fixed pool can run out. reserve() may trap if it cannot fit the block.
+// Check capacity before push() to avoid requesting more storage.
 //
-// `Box<T>` lives in the same module (`use alloc::Box;`): a single-owner heap
-// box. `Box(value)` moves a value into it, `unbox(b)` moves it back out, and
+// Box still requires use alloc::Box and an allocation-enabled build.
+// `Box(value)` moves a value into it, `unbox(b)` moves it back out, and
 // the box and everything it owns are released exactly once. See
 // `boxes_hold_recursive_types` below and examples/apps/tree.
 
@@ -1029,4 +1027,19 @@ test fn mutate_temporary_lists() {
     let word := match temporary_mutable_words().pop() { Some(value) => value, None => "" };
     assert(first + last == 42u32);
     assert(word.len() == 3u32);
+}
+
+test fn list_pushes_within_reserved_capacity() {
+    var numbers: List<u32> = List::with_capacity(100);
+    let reserved := numbers.capacity();
+    assert(reserved >= 100);
+    loop {
+        if numbers.len() == numbers.capacity() { break; }
+        if numbers.len() == 100 { break; }
+        let next := numbers.len() + 1;
+        numbers.push(next);
+    }
+    assert(numbers.len() == 100);
+    assert(numbers.capacity() == reserved);
+    assert(numbers[99] == 100);
 }

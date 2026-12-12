@@ -79,9 +79,10 @@ pub struct Build {
     /// Size of the stack in bytes. Kept signed so a negative value reaches
     /// validation with a clear message; see [`Manifest::stack_size`].
     pub stack_size: Option<i64>,
-    /// Whether the guest allocator and heap are part of the build (the
-    /// `alloc` layer). Omitted means enabled; see [`Manifest::alloc`].
+    /// Allow guest memory growth and allocation-gated APIs. Enabled by default.
     pub alloc: Option<bool>,
+    /// Additional 64 KiB pages for fixed-mode modules with heap operations.
+    pub fixed_heap_pages: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -181,7 +182,23 @@ impl Manifest {
     pub fn alloc(&self) -> bool {
         self.build.alloc.unwrap_or(true)
     }
+    /// Fixed pool size, separate from the stack and static data.
+    pub fn fixed_heap_pages(&self) -> u32 {
+        self.build.fixed_heap_pages.unwrap_or(1)
+    }
     pub fn validate(&self) -> Result<(), Error> {
+        if let Some(pages) = self.build.fixed_heap_pages {
+            if self.alloc() {
+                return Err(Error::Build(
+                    "build.fixed_heap_pages requires alloc = false".into(),
+                ));
+            }
+            if !(1..=65_534).contains(&pages) {
+                return Err(Error::Build(
+                    "build.fixed_heap_pages must be between 1 and 65534".into(),
+                ));
+            }
+        }
         if let Some(size) = self.build.stack_size {
             let range = format!("{MIN_STACK_SIZE} to {MAX_STACK_SIZE}");
             if size <= 0 {

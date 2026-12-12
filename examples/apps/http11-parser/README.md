@@ -37,11 +37,11 @@ checked by the parser; the loop reads whatever bytes follow the head.
 
 The design note sketched `parse_request(raw: borrow string)` and
 `header_value(...) -> (borrow string)? from raw`, a `List<HeaderSpan>`, and
-`HttpError` as a plain enum. Under `[build] alloc = false` these are not
-available:
+`HttpError` as a plain enum. The implementation keeps its original
+fixed-size storage under `[build] alloc = false`.
 
-- A `List` needs `use alloc::List;`, which is rejected under `alloc = false`.
-  Headers are stored in a fixed `array<HeaderSpan, 16>` instead.
+- Headers use `array<HeaderSpan, 16>`. Core Lists also work with fixed
+  memory, but this example needs no allocator or reusable pool.
 - A `string` cannot be built from runtime bytes without the alloc layer, so the
   parser takes `borrow array<u8, 512>` plus a length. `header_value` returns a
   `ByteSpan` (`start`, `len`) instead of a borrowed string view. The test reads

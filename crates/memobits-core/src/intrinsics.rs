@@ -1,7 +1,7 @@
 //! Canonical compiler intrinsic identities, contracts, and lookup helpers.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum IntrinsicId {
+pub enum IntrinsicId {
     Assert,
     Drop,
     Replace,
@@ -11,9 +11,8 @@ pub(crate) enum IntrinsicId {
     CharFromU32,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IntrinsicSpec {
+pub struct IntrinsicSpec {
     pub id: IntrinsicId,
     pub name: &'static str,
     pub min_arity: usize,
@@ -22,8 +21,9 @@ pub(crate) struct IntrinsicSpec {
     pub may_trap: bool,
 }
 
-#[allow(dead_code)]
-pub(crate) const INTRINSICS: &[IntrinsicSpec] = &[
+pub const BUILTIN_ASSOCIATED_FUNCTIONS: &[(&str, &str)] = &[("char", "from_u32")];
+
+pub const INTRINSICS: &[IntrinsicSpec] = &[
     IntrinsicSpec {
         id: IntrinsicId::Assert,
         name: "assert",
@@ -82,27 +82,46 @@ pub(crate) const INTRINSICS: &[IntrinsicSpec] = &[
     },
 ];
 
-#[allow(dead_code)]
-pub(crate) fn spec(id: IntrinsicId) -> &'static IntrinsicSpec {
+pub fn spec(id: IntrinsicId) -> &'static IntrinsicSpec {
     &INTRINSICS[id as usize]
 }
 
-pub(crate) fn lookup_unqualified(name: &str) -> Option<IntrinsicId> {
-    match name {
-        "assert" => Some(IntrinsicId::Assert),
-        "drop" => Some(IntrinsicId::Drop),
-        "replace" => Some(IntrinsicId::Replace),
-        "swap" => Some(IntrinsicId::Swap),
-        "unbox" => Some(IntrinsicId::Unbox),
-        _ => None,
-    }
+pub fn lookup_unqualified(name: &str) -> Option<IntrinsicId> {
+    INTRINSICS
+        .iter()
+        .find(|entry| {
+            entry.name == name
+                && !matches!(entry.id, IntrinsicId::BoxNew | IntrinsicId::CharFromU32)
+        })
+        .map(|entry| entry.id)
 }
 
-pub(crate) fn lookup_associated(ty: &str, name: &str) -> Option<IntrinsicId> {
-    match (ty, name) {
-        ("char", "from_u32") => Some(IntrinsicId::CharFromU32),
-        _ => None,
-    }
+pub fn lookup_associated(ty: &str, name: &str) -> Option<IntrinsicId> {
+    INTRINSICS
+        .iter()
+        .find(|entry| entry.name.split_once("::") == Some((ty, name)))
+        .map(|entry| entry.id)
+}
+
+/// Emit a validity predicate over an already evaluated operand. The caller
+/// owns the option tag and payload layout. Reading the same local twice
+/// must never re-evaluate the source expression.
+#[cfg(feature = "wasm-encoder")]
+pub fn emit_char_validity(
+    body: &mut wasm_encoder::Function,
+    mut read: impl FnMut(&mut wasm_encoder::Function) -> Result<(), String>,
+) -> Result<(), String> {
+    use wasm_encoder::Instruction as I;
+    read(body)?;
+    body.instruction(&I::I32Const(0x10FFFF));
+    body.instruction(&I::I32LeU);
+    read(body)?;
+    body.instruction(&I::I32Const(0xD800));
+    body.instruction(&I::I32Sub);
+    body.instruction(&I::I32Const(0x800));
+    body.instruction(&I::I32GeU);
+    body.instruction(&I::I32And);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -132,7 +151,12 @@ mod tests {
         assert_eq!(lookup_unqualified("Box"), None);
         assert_eq!(lookup_unqualified("user_fn"), None);
 
-        for (ty, name) in memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS {
+        for entry in INTRINSICS {
+            if let Some(path) = entry.name.split_once("::") {
+                assert!(BUILTIN_ASSOCIATED_FUNCTIONS.contains(&path));
+            }
+        }
+        for (ty, name) in BUILTIN_ASSOCIATED_FUNCTIONS {
             assert!(lookup_associated(ty, name).is_some());
         }
     }

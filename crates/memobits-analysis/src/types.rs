@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use memobits_core::string::StringMethod as StrOp;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
     Access as IrAccess, FunctionId, LocalId, Primitive, Signature, Type as IrType, TypeId,
@@ -23,7 +24,7 @@ mod arrays;
 mod facts;
 mod generics;
 mod interfaces;
-mod intrinsics;
+use memobits_core::intrinsics;
 mod lists;
 mod model;
 mod operations;
@@ -150,47 +151,6 @@ const I32: Ty = Ty::Primitive("i32");
 const F64: Ty = Ty::Primitive("f64");
 const U8: Ty = Ty::Primitive("u8");
 const U32: Ty = Ty::Primitive("u32");
-
-/// The integer method names (see `integer_method`).
-pub(crate) fn is_integer_method(name: &str) -> bool {
-    matches!(
-        name,
-        "bit_and"
-            | "bit_xor"
-            | "bit_or"
-            | "wrapping_add"
-            | "wrapping_sub"
-            | "wrapping_mul"
-            | "wrapping_neg"
-            | "wrapping_shl"
-            | "wrapping_shr"
-            | "saturating_add"
-            | "saturating_sub"
-            | "saturating_mul"
-            | "checked_add"
-            | "checked_sub"
-            | "checked_mul"
-            | "checked_div"
-            | "checked_rem"
-            | "checked_neg"
-            | "checked_shl"
-            | "checked_shr"
-            | "overflowing_add"
-            | "overflowing_sub"
-            | "overflowing_mul"
-            | "overflowing_neg"
-            | "pow"
-            | "abs"
-            | "rotate_left"
-            | "rotate_right"
-            | "count_ones"
-            | "count_zeros"
-            | "leading_zeros"
-            | "trailing_zeros"
-            | "leading_ones"
-            | "trailing_ones"
-    )
-}
 
 fn target_name(ty: &Ty) -> Option<&'static str> {
     match ty {
@@ -2777,7 +2737,9 @@ impl Checker {
             facts.next_expr += 1;
             id
         });
-        let ty = self.expr_impl(expr, expected, id);
+        let mut core_method = None;
+        let mut string_method = None;
+        let ty = self.expr_impl(expr, expected, id, &mut core_method, &mut string_method);
         if let Some(facts) = self.facts.as_mut() {
             let depth = box_depth(&ty);
             if depth > 0 {
@@ -2786,6 +2748,8 @@ impl Checker {
         }
         if let Some((facts, id)) = self.facts.as_mut().zip(id) {
             facts.expressions.push(ExpressionFact {
+                core_method,
+                string_method,
                 id,
                 span: expr.span,
                 ty: if matches!(ty, Ty::Function(..))
@@ -3211,6 +3175,7 @@ impl Checker {
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
                     char_from_u32: Vec::new(),
+                    list_with_capacity: Vec::new(),
                     enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
@@ -3408,13 +3373,21 @@ impl Checker {
         path: &[String],
         arguments: &[Expr],
     ) -> Ty {
-        // The only entry is `char::from_u32(u32) -> char?`.
-        debug_assert_eq!(path, ["char", "from_u32"]);
-        if arguments.len() != 1 {
+        let spec = intrinsics::spec(IntrinsicId::CharFromU32);
+        debug_assert_eq!(
+            intrinsics::lookup_associated(&path[0], &path[1]),
+            Some(spec.id)
+        );
+        if !(spec.min_arity..=spec.max_arity).contains(&arguments.len()) {
             self.error(
                 10,
                 expr.span,
-                format!("char::from_u32 takes 1 argument, found {}", arguments.len()),
+                format!(
+                    "{} takes {} argument, found {}",
+                    spec.name,
+                    spec.min_arity,
+                    arguments.len()
+                ),
             );
             for argument in arguments {
                 self.expr(argument, None);
@@ -4091,17 +4064,15 @@ impl Checker {
         &mut self,
         expression: &Expr,
         base: &Expr,
-        method: &str,
+        (method, op): (&str, StrOp),
+        selected: &mut Option<StrOp>,
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
     ) -> Ty {
-        if method == "concat" {
-            self.require_alloc(expression.span, "String concat()");
+        if op.requires_alloc() {
+            self.require_alloc(expression.span, &format!("String {method}()"));
         }
-        if method == "slice" {
-            self.require_alloc(expression.span, "String slice()");
-        }
-        if method == "view"
+        if op == StrOp::View
             && !place_root(base).is_some_and(
                 |path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()),
             )
@@ -4114,13 +4085,14 @@ impl Checker {
         }
         self.allow_array_value(base);
         let previous = self.concat_destination;
-        if method != "concat" {
+        if op != StrOp::Concat {
             self.concat_destination = Some(base as *const Expr as usize);
         }
-        let receiver = receiver_hint
-            .unwrap_or_else(|| self.builtin_receiver(base, method != "concat" && method != "view"));
+        let receiver = receiver_hint.unwrap_or_else(|| {
+            self.builtin_receiver(base, op != StrOp::Concat && op != StrOp::View)
+        });
         self.concat_destination = previous;
-        if matches!(receiver, Ty::List(_)) && method == "len" {
+        if matches!(receiver, Ty::List(_)) && op == StrOp::Len {
             if !self.list_read_receiver(base) {
                 self.error(
                     17,
@@ -4134,8 +4106,9 @@ impl Checker {
             }
             return Ty::Primitive("u32");
         }
+        *selected = Some(op);
         let offset_type = Ty::Primitive("u32");
-        if method == "concat"
+        if op == StrOp::Concat
             && self.concat_destination != Some(expression as *const Expr as usize)
             && !self.share_field_assignment
         {
@@ -4145,18 +4118,10 @@ impl Checker {
                 "concat requires a whole String local, a direct String field initializer or assignment on a local struct, a standalone statement, an immediate read-only method, or an owned or explicit borrow String argument to a direct internal call",
             );
         }
-        let expected = match method {
-            "len" => 0,
-            "slice" | "split_next" | "view" => 2,
-            _ => 1,
-        };
+        let expected = op.arity();
         let mut diverges = receiver == Ty::Never;
         for (index, argument) in arguments.iter().enumerate() {
-            let argument_type = if matches!(
-                method,
-                "concat" | "starts_with" | "ends_with" | "find" | "split_next"
-            ) && index == 0
-            {
+            let argument_type = if op.accepts_string() && index == 0 {
                 self.allow_array_value(argument);
                 &Ty::String
             } else {
@@ -4164,7 +4129,7 @@ impl Checker {
             };
             let want = (index < expected).then_some(argument_type);
             let previous_concat = self.concat_destination;
-            if matches!(method, "starts_with" | "ends_with" | "find" | "split_next") && index == 0 {
+            if op.searches() && index == 0 {
                 self.concat_destination = Some(argument as *const Expr as usize);
             }
             let actual = read_type(self.expr(argument, want));
@@ -4184,14 +4149,14 @@ impl Checker {
         }
         match receiver {
             Ty::String if diverges => Ty::Never,
-            Ty::String if method == "is_char_boundary" => BOOL,
-            Ty::String if matches!(method, "starts_with" | "ends_with") => BOOL,
-            Ty::String if method == "find" => self.table.instantiate_enum(
+            Ty::String if op == StrOp::Boundary => BOOL,
+            Ty::String if matches!(op, StrOp::StartsWith | StrOp::EndsWith) => BOOL,
+            Ty::String if op == StrOp::Find => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
                 expression.span,
             ),
-            Ty::String if method == "split_next" => {
+            Ty::String if op == StrOp::SplitNext => {
                 let tuple = match self.table.instantiate_tuple(
                     vec![(None, U32), (None, U32), (None, BOOL)],
                     expression.span,
@@ -4208,8 +4173,8 @@ impl Checker {
                     expression.span,
                 )
             }
-            Ty::String if method == "concat" => Ty::String,
-            Ty::String if method == "view" => {
+            Ty::String if op == StrOp::Concat => Ty::String,
+            Ty::String if op == StrOp::View => {
                 let reference = Ty::Reference {
                     access: IrAccess::Borrow,
                     inner: Box::new(Ty::String),
@@ -4221,12 +4186,12 @@ impl Checker {
                     expression.span,
                 )
             }
-            Ty::String if method == "slice" => self.table.instantiate_enum(
+            Ty::String if op == StrOp::Slice => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::String)],
                 expression.span,
             ),
-            Ty::String if method == "next_scalar" => {
+            Ty::String if op == StrOp::NextScalar => {
                 let tuple = match self
                     .table
                     .instantiate_tuple(vec![(None, U32), (None, U32)], expression.span)
@@ -4243,13 +4208,15 @@ impl Checker {
                     expression.span,
                 )
             }
-            Ty::String if matches!(method, "byte_at" | "scalar_at") => self.table.instantiate_enum(
-                registry::by_id(registry::TemplateId::Option),
-                vec![ResolvedArgument::Type(Ty::Primitive(
-                    if method == "byte_at" { "u8" } else { "u32" },
-                ))],
-                expression.span,
-            ),
+            Ty::String if matches!(op, StrOp::ByteAt | StrOp::ScalarAt) => {
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(Ty::Primitive(
+                        if op == StrOp::ByteAt { "u8" } else { "u32" },
+                    ))],
+                    expression.span,
+                )
+            }
             Ty::String => offset_type,
             ty @ (Ty::Error | Ty::Never) => ty,
             _ => {
@@ -4267,39 +4234,32 @@ impl Checker {
     /// methods. Binary arithmetic takes the receiver type; shifts take `u32`.
     fn integer_method(
         &mut self,
+        method: memobits_core::Method,
         expr: &Expr,
         base: &Expr,
         name: &str,
         arguments: &[Expr],
         expected: Option<&Ty>,
     ) -> Ty {
-        let unary = matches!(
-            name,
-            "wrapping_neg"
-                | "checked_neg"
-                | "overflowing_neg"
-                | "abs"
-                | "count_ones"
-                | "count_zeros"
-                | "leading_zeros"
-                | "trailing_zeros"
-                | "leading_ones"
-                | "trailing_ones"
-        );
-        let shift = name.ends_with("_shl") || name.ends_with("_shr");
-        if arguments.len() != usize::from(!unary) {
+        use memobits_core::{Output, Scalar};
+        let signature = method.signature();
+        if signature.requires_allocation {
+            self.require_alloc(expr.span, name);
+        }
+        let arity = signature.arity();
+        if arguments.len() != arity {
             self.error(
                 10,
                 expr.span,
                 format!(
                     "{name}() expects {} argument{}",
-                    usize::from(!unary),
-                    if unary { "s" } else { "" }
+                    arity,
+                    if arity == 1 { "" } else { "s" }
                 ),
             );
             return Ty::Error;
         }
-        let hint = if name.starts_with("checked_") || name.starts_with("overflowing_") {
+        let hint = if !matches!(signature.result, Output::Scalar(_)) {
             None
         } else {
             expected.filter(|ty| integer(ty))
@@ -4318,48 +4278,43 @@ impl Checker {
             }
             return Ty::Error;
         }
-        if name == "abs" && !matches!(receiver, Ty::Primitive("i8" | "i16" | "i32" | "i64")) {
-            self.error(7, base.span, "abs() requires a signed integer receiver");
+        if signature.signed_only && !matches!(receiver, Ty::Primitive("i8" | "i16" | "i32" | "i64"))
+        {
+            self.error(
+                7,
+                base.span,
+                format!("{name}() requires a signed integer receiver"),
+            );
             return Ty::Error;
         }
         if let Some(argument) = arguments.first() {
-            let want = if shift || name == "pow" || name.starts_with("rotate_") {
-                U32
-            } else {
-                receiver.clone()
+            let want = match signature.parameter.expect("arity checked above") {
+                Scalar::U32 => U32,
+                Scalar::Receiver => receiver.clone(),
             };
             let actual = read_type(self.expr(argument, Some(&want)));
             self.ensure(&actual, &want, argument.span);
         }
-        if name.starts_with("checked_") {
-            self.table.instantiate_enum(
+        match signature.result {
+            Output::OptionalReceiver => self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(receiver)],
                 expr.span,
-            )
-        } else if name.starts_with("overflowing_") {
-            match self
-                .table
-                .instantiate_tuple(vec![(None, receiver), (None, BOOL)], expr.span)
-            {
-                Ok(tuple) => tuple,
-                Err(failure) => {
-                    self.error(failure.code, failure.span, failure.message);
-                    Ty::Error
+            ),
+            Output::ReceiverWithOverflow => {
+                match self
+                    .table
+                    .instantiate_tuple(vec![(None, receiver), (None, BOOL)], expr.span)
+                {
+                    Ok(tuple) => tuple,
+                    Err(failure) => {
+                        self.error(failure.code, failure.span, failure.message);
+                        Ty::Error
+                    }
                 }
             }
-        } else if matches!(
-            name,
-            "count_ones"
-                | "count_zeros"
-                | "leading_zeros"
-                | "trailing_zeros"
-                | "leading_ones"
-                | "trailing_ones"
-        ) {
-            U32
-        } else {
-            receiver
+            Output::Scalar(Scalar::U32) => U32,
+            Output::Scalar(Scalar::Receiver) => receiver,
         }
     }
 
@@ -7529,7 +7484,14 @@ impl Checker {
             None => MatchPattern::Wildcard,
         }
     }
-    fn expr_impl(&mut self, expr: &Expr, expected: Option<&Ty>, id: Option<ExprId>) -> Ty {
+    fn expr_impl(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Ty>,
+        id: Option<ExprId>,
+        core_method: &mut Option<memobits_core::Method>,
+        string_method: &mut Option<StrOp>,
+    ) -> Ty {
         match &expr.kind {
             ExprKind::Call {
                 callee,
@@ -9028,6 +8990,48 @@ impl Checker {
                     {
                         return self.builtin_associated_call(expr, id, path, arguments);
                     }
+                    if memobits_syntax::templates::is_list_with_capacity_path(path)
+                        && self.lookup("List").is_none()
+                        && self
+                            .imports
+                            .get("List")
+                            .is_none_or(|path| path == "alloc::List")
+                        && !self.functions.contains_key("List")
+                    {
+                        let Some(Ty::List(element)) = expected else {
+                            for argument in arguments {
+                                self.expr(argument, None);
+                            }
+                            self.error(
+                                7,
+                                expr.span,
+                                "List::with_capacity needs an expected List<T> type; annotate the destination",
+                            );
+                            return Ty::Error;
+                        };
+                        if arguments.len() != 1 {
+                            self.error(10, expr.span, "with_capacity() expects one capacity");
+                            for argument in arguments {
+                                self.expr(argument, None);
+                            }
+                            return Ty::Error;
+                        }
+                        let expected_capacity = Ty::Primitive("u32");
+                        let capacity =
+                            read_type(self.expr(&arguments[0], Some(&expected_capacity)));
+                        self.ensure(&capacity, &expected_capacity, arguments[0].span);
+                        let ty = if capacity == Ty::Never {
+                            Ty::Never
+                        } else {
+                            Ty::List(element.clone())
+                        };
+                        if ty != Ty::Error {
+                            if let (Some(facts), Some(expression)) = (self.facts.as_mut(), id) {
+                                facts.list_with_capacity.push(expression);
+                            }
+                        }
+                        return ty;
+                    }
                     if path.as_slice() == ["Box"]
                         && self.lookup("Box").is_none()
                         && !self.functions.contains_key("Box")
@@ -9055,12 +9059,14 @@ impl Checker {
                         let source = self.expr(base, None);
                         return self.cast_u8_to_u32(source, expr.span);
                     }
-                    if is_integer_method(name)
-                        && !self.extension_candidates.iter().any(|candidate| {
+                    if let Some(method) = memobits_core::CoreRegistry::resolve(name) {
+                        if !self.extension_candidates.iter().any(|candidate| {
                             candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        })
-                    {
-                        return self.integer_method(expr, base, name, arguments, expected);
+                        }) {
+                            *core_method = Some(method);
+                            return self
+                                .integer_method(method, expr, base, name, arguments, expected);
+                        }
                     }
                     let access = match name.as_str() {
                         "borrow" => Some(IrAccess::Borrow),
@@ -9109,54 +9115,50 @@ impl Checker {
                     if name == "push_str" {
                         return self.string_push_str(expr, base, arguments);
                     }
-                    if matches!(
-                        name.as_str(),
-                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
-                    ) {
-                        let local_type = match &base.kind {
-                            ExprKind::Path(path) if path.len() == 1 => self
-                                .lookup(&path[0])
-                                .map(|binding| peel_boxes(read_type(binding.ty.clone())).0),
-                            _ => None,
-                        };
-                        let has_string_extension =
-                            self.extension_candidates.iter().any(|candidate| {
-                                candidate.interface.is_none()
-                                    && candidate.target == Ty::String
-                                    && candidate.methods.contains_key(name)
-                            });
-                        if !has_string_extension
-                            && local_type.as_ref().is_none_or(|ty| *ty == Ty::String)
-                        {
-                            let previous = self.concat_destination;
-                            self.concat_destination = Some(base.as_ref() as *const Expr as usize);
-                            self.allow_array_value(base);
-                            let receiver = self.builtin_receiver(base, name != "view");
-                            self.concat_destination = previous;
-                            if receiver == Ty::String {
-                                return self.string_read(
-                                    expr,
-                                    base,
-                                    name,
-                                    arguments,
-                                    Some(receiver),
-                                );
+                    if let Some(op) = StrOp::resolve(name) {
+                        if op.searches() || op == StrOp::View {
+                            let local_type = match &base.kind {
+                                ExprKind::Path(path) if path.len() == 1 => self
+                                    .lookup(&path[0])
+                                    .map(|binding| peel_boxes(read_type(binding.ty.clone())).0),
+                                _ => None,
+                            };
+                            let has_string_extension =
+                                self.extension_candidates.iter().any(|candidate| {
+                                    candidate.interface.is_none()
+                                        && candidate.target == Ty::String
+                                        && candidate.methods.contains_key(name)
+                                });
+                            if !has_string_extension
+                                && local_type.as_ref().is_none_or(|ty| *ty == Ty::String)
+                            {
+                                let previous = self.concat_destination;
+                                self.concat_destination =
+                                    Some(base.as_ref() as *const Expr as usize);
+                                self.allow_array_value(base);
+                                let receiver = self.builtin_receiver(base, name != "view");
+                                self.concat_destination = previous;
+                                if receiver == Ty::String {
+                                    return self.string_read(
+                                        expr,
+                                        base,
+                                        (name, op),
+                                        string_method,
+                                        arguments,
+                                        Some(receiver),
+                                    );
+                                }
                             }
+                        } else if !user_receiver {
+                            return self.string_read(
+                                expr,
+                                base,
+                                (name, op),
+                                string_method,
+                                arguments,
+                                None,
+                            );
                         }
-                    }
-                    if !user_receiver
-                        && matches!(
-                            name.as_str(),
-                            "len"
-                                | "is_char_boundary"
-                                | "byte_at"
-                                | "scalar_at"
-                                | "next_scalar"
-                                | "slice"
-                                | "concat"
-                        )
-                    {
-                        return self.string_read(expr, base, name, arguments, None);
                     }
                     if self.extension_candidates.iter().any(|candidate| {
                         candidate.interface.is_none() && candidate.methods.contains_key(name)
@@ -10020,6 +10022,7 @@ fn check_standalone_once(
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
                     char_from_u32: Vec::new(),
+                    list_with_capacity: Vec::new(),
                     enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
@@ -10691,6 +10694,7 @@ fn check_resolved_mode_once(
                             explicit_drops: Vec::new(),
                             explicit_asserts: Vec::new(),
                             char_from_u32: Vec::new(),
+                            list_with_capacity: Vec::new(),
                             enum_equalities: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
@@ -10821,6 +10825,7 @@ fn check_resolved_mode_once(
                             explicit_drops: Vec::new(),
                             explicit_asserts: Vec::new(),
                             char_from_u32: Vec::new(),
+                            list_with_capacity: Vec::new(),
                             enum_equalities: Vec::new(),
                             explicit_replaces: Vec::new(),
                             explicit_swaps: Vec::new(),
@@ -10981,6 +10986,7 @@ fn check_resolved_mode_once(
                     explicit_drops: Vec::new(),
                     explicit_asserts: Vec::new(),
                     char_from_u32: Vec::new(),
+                    list_with_capacity: Vec::new(),
                     enum_equalities: Vec::new(),
                     explicit_replaces: Vec::new(),
                     explicit_swaps: Vec::new(),
@@ -11166,6 +11172,7 @@ fn check_resolved_mode_once(
                         explicit_drops: Vec::new(),
                         explicit_asserts: Vec::new(),
                         char_from_u32: Vec::new(),
+                        list_with_capacity: Vec::new(),
                         enum_equalities: Vec::new(),
                         explicit_replaces: Vec::new(),
                         explicit_swaps: Vec::new(),

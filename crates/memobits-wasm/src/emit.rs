@@ -1227,66 +1227,25 @@ pub(super) fn emit_unary(
             numerics::emit_complement(body, input, *kind)?;
         }
         (UnaryOp::Absolute, Type::Primitive(kind)) => {
-            let (minimum, wide) = match kind {
-                Primitive::I8 => (i8::MIN as i64, false),
-                Primitive::I16 => (i16::MIN as i64, false),
-                Primitive::I32 => (i32::MIN as i64, false),
-                Primitive::I64 => (i64::MIN, true),
-                _ => return Err("absolute value requires a signed integer".into()),
-            };
-            body.instruction(&WasmInstruction::LocalGet(input));
-            if wide {
-                body.instruction(&WasmInstruction::I64Const(minimum));
-            } else {
-                body.instruction(&WasmInstruction::I32Const(minimum as i32));
-            }
-            body.instruction(if wide {
-                &WasmInstruction::I64Eq
-            } else {
-                &WasmInstruction::I32Eq
-            });
-            trap_if(body, site, TrapReason::Negate);
-            body.instruction(&WasmInstruction::LocalGet(input));
-            if wide {
-                body.instruction(&WasmInstruction::I64Const(0));
-            } else {
-                body.instruction(&WasmInstruction::I32Const(0));
-            }
-            body.instruction(if wide {
-                &WasmInstruction::I64LtS
-            } else {
-                &WasmInstruction::I32LtS
-            });
-            if wide {
-                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I64)));
-            } else {
-                body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
-            }
-            if wide {
-                body.instruction(&WasmInstruction::I64Const(0));
-            } else {
-                body.instruction(&WasmInstruction::I32Const(0));
-            }
-            body.instruction(&WasmInstruction::LocalGet(input));
-            body.instruction(if wide {
-                &WasmInstruction::I64Sub
-            } else {
-                &WasmInstruction::I32Sub
-            });
-            body.instruction(&WasmInstruction::Else);
-            body.instruction(&WasmInstruction::LocalGet(input));
-            body.instruction(&WasmInstruction::End);
+            memobits_core::arithmetic::emit_absolute(
+                memobits_core::EmitContext {
+                    body,
+                    kind: kind.integer_kind().ok_or("expected an integer")?,
+                    receiver: input,
+                    argument: None,
+                },
+                |body| trap_if(body, site, TrapReason::Negate),
+            )?;
         }
-        (
-            UnaryOp::CountOnes
-            | UnaryOp::CountZeros
-            | UnaryOp::LeadingZeros
-            | UnaryOp::TrailingZeros
-            | UnaryOp::LeadingOnes
-            | UnaryOp::TrailingOnes,
-            Type::Primitive(kind),
-        ) => {
-            emit_integer_bit_count(body, op, input, *kind)?;
+        (UnaryOp::Core(operation), Type::Primitive(kind)) => {
+            operation.emit(memobits_core::EmitContext {
+                body,
+                kind: kind
+                    .integer_kind()
+                    .ok_or("Core method requires an integer")?,
+                receiver: input,
+                argument: None,
+            })?;
         }
         (UnaryOp::Negate, Type::Primitive(Primitive::F32)) => {
             body.instruction(&WasmInstruction::LocalGet(input));
@@ -1327,103 +1286,6 @@ pub(super) fn emit_unary(
     };
     body.instruction(&WasmInstruction::LocalSet(output));
     Ok(())
-}
-
-pub(super) fn emit_bit_pattern(
-    body: &mut WasmFunction,
-    input: u32,
-    kind: Primitive,
-    invert: bool,
-) -> Result<(), String> {
-    let bits = integer_bit_width(kind)?;
-    body.instruction(&WasmInstruction::LocalGet(input));
-    if bits < 32 {
-        let mask = (1u32 << bits) - 1;
-        body.instruction(&WasmInstruction::I32Const(mask as i32));
-        body.instruction(&WasmInstruction::I32And);
-        if invert {
-            body.instruction(&WasmInstruction::I32Const(mask as i32));
-            body.instruction(&WasmInstruction::I32Xor);
-        }
-    } else if invert {
-        if bits == 64 {
-            body.instruction(&WasmInstruction::I64Const(-1));
-            body.instruction(&WasmInstruction::I64Xor);
-        } else {
-            body.instruction(&WasmInstruction::I32Const(-1));
-            body.instruction(&WasmInstruction::I32Xor);
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn emit_integer_bit_count(
-    body: &mut WasmFunction,
-    op: UnaryOp,
-    input: u32,
-    primitive: Primitive,
-) -> Result<(), String> {
-    let bits = integer_bit_width(primitive)?;
-    let inverted = matches!(op, UnaryOp::LeadingOnes | UnaryOp::TrailingOnes);
-    if op == UnaryOp::CountZeros {
-        body.instruction(&WasmInstruction::I32Const(bits as i32));
-        emit_bit_pattern(body, input, primitive, false)?;
-        if bits == 64 {
-            body.instruction(&WasmInstruction::I64Popcnt);
-            body.instruction(&WasmInstruction::I32WrapI64);
-        } else {
-            body.instruction(&WasmInstruction::I32Popcnt);
-        }
-        body.instruction(&WasmInstruction::I32Sub);
-    } else if op == UnaryOp::CountOnes {
-        emit_bit_pattern(body, input, primitive, false)?;
-        if bits == 64 {
-            body.instruction(&WasmInstruction::I64Popcnt);
-            body.instruction(&WasmInstruction::I32WrapI64);
-        } else {
-            body.instruction(&WasmInstruction::I32Popcnt);
-        }
-    } else if matches!(op, UnaryOp::LeadingZeros | UnaryOp::LeadingOnes) {
-        emit_bit_pattern(body, input, primitive, inverted)?;
-        if bits == 64 {
-            body.instruction(&WasmInstruction::I64Clz);
-            body.instruction(&WasmInstruction::I32WrapI64);
-        } else {
-            body.instruction(&WasmInstruction::I32Clz);
-            if bits < 32 {
-                body.instruction(&WasmInstruction::I32Const((32 - bits) as i32));
-                body.instruction(&WasmInstruction::I32Sub);
-            }
-        }
-    } else if bits < 32 {
-        emit_bit_pattern(body, input, primitive, inverted)?;
-        body.instruction(&WasmInstruction::I32Eqz);
-        body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
-        body.instruction(&WasmInstruction::I32Const(bits as i32));
-        body.instruction(&WasmInstruction::Else);
-        emit_bit_pattern(body, input, primitive, inverted)?;
-        body.instruction(&WasmInstruction::I32Ctz);
-        body.instruction(&WasmInstruction::End);
-    } else {
-        emit_bit_pattern(body, input, primitive, inverted)?;
-        if bits == 64 {
-            body.instruction(&WasmInstruction::I64Ctz);
-            body.instruction(&WasmInstruction::I32WrapI64);
-        } else {
-            body.instruction(&WasmInstruction::I32Ctz);
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn integer_bit_width(primitive: Primitive) -> Result<u32, String> {
-    match primitive {
-        Primitive::I8 | Primitive::U8 => Ok(8),
-        Primitive::I16 | Primitive::U16 => Ok(16),
-        Primitive::I32 | Primitive::U32 => Ok(32),
-        Primitive::I64 | Primitive::U64 => Ok(64),
-        _ => Err("bit counts require an integer type".into()),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1683,54 +1545,25 @@ pub(super) fn emit_narrow_integer(
         return Ok(());
     }
 
-    let signed = matches!(kind, Primitive::I8 | Primitive::I16 | Primitive::I32);
-    body.instruction(&WasmInstruction::LocalGet(left));
-    body.instruction(if signed {
-        &WasmInstruction::I64ExtendI32S
-    } else {
-        &WasmInstruction::I64ExtendI32U
-    });
-    body.instruction(&WasmInstruction::LocalGet(right));
-    body.instruction(if signed {
-        &WasmInstruction::I64ExtendI32S
-    } else {
-        &WasmInstruction::I64ExtendI32U
-    });
-    body.instruction(match op {
-        BinaryOp::Add => &WasmInstruction::I64Add,
-        BinaryOp::Subtract => &WasmInstruction::I64Sub,
-        BinaryOp::Multiply => &WasmInstruction::I64Mul,
+    use memobits_core::Math;
+    let arithmetic = match op {
+        BinaryOp::Add => Math::Add,
+        BinaryOp::Subtract => Math::Sub,
+        BinaryOp::Multiply => Math::Mul,
         _ => return Err("unsupported narrow integer operation".into()),
-    });
-    body.instruction(&WasmInstruction::LocalSet(scratch));
-
-    let (min, max) = match kind {
-        Primitive::I8 => (Some(i8::MIN as i64), Some(i8::MAX as i64)),
-        Primitive::I16 => (Some(i16::MIN as i64), Some(i16::MAX as i64)),
-        Primitive::I32 => (Some(i32::MIN as i64), Some(i32::MAX as i64)),
-        Primitive::U8 => (None, Some(u8::MAX as i64)),
-        Primitive::U16 => (None, Some(u16::MAX as i64)),
-        Primitive::U32 => (None, Some(u32::MAX as i64)),
-        _ => return Err("non-narrow type reached narrow integer emission".into()),
     };
-    if let Some(min) = min {
-        body.instruction(&WasmInstruction::LocalGet(scratch));
-        body.instruction(&WasmInstruction::I64Const(min));
-        body.instruction(&WasmInstruction::I64LtS);
-        trap_if(body, site, arithmetic_reason(op));
-    }
-    if let Some(max) = max {
-        body.instruction(&WasmInstruction::LocalGet(scratch));
-        body.instruction(&WasmInstruction::I64Const(max));
-        body.instruction(if signed {
-            &WasmInstruction::I64GtS
-        } else {
-            &WasmInstruction::I64GtU
-        });
-        trap_if(body, site, arithmetic_reason(op));
-    }
-    body.instruction(&WasmInstruction::LocalGet(scratch));
-    body.instruction(&WasmInstruction::I32WrapI64);
+    let kind = kind.integer_kind().ok_or("expected an integer operand")?;
+    memobits_core::arithmetic::emit_narrow(
+        memobits_core::EmitContext {
+            body,
+            kind,
+            receiver: left,
+            argument: Some(right),
+        },
+        arithmetic,
+        scratch,
+        |body| trap_if(body, site, arithmetic_reason(op)),
+    )?;
     body.instruction(&WasmInstruction::LocalSet(output));
     Ok(())
 }
@@ -2848,23 +2681,7 @@ pub(super) fn compile_instruction(
             };
             let (width, _) = aggregate_layout(&layout.structs, &element)?;
             emit_operand(body, function, param_count, source, layout, frame)?;
-            if width == 0 {
-                list_descriptor::load_length(body);
-            } else {
-                list_descriptor::load_allocation(body);
-                body.instructions()
-                    .local_tee(cleanup_base)
-                    .i32_eqz()
-                    .if_(BlockType::Result(ValType::I32))
-                    .i32_const(0)
-                    .else_()
-                    .local_get(cleanup_base);
-                string_heap::load_capacity(body);
-                body.instructions()
-                    .i32_const(width as i32)
-                    .i32_div_u()
-                    .end();
-            }
+            list_descriptor::capacity(body, width, cleanup_base, string_heap::load_capacity);
             body.instructions()
                 .local_set(output.ok_or("List capacity lacks an output")?);
         }
@@ -3445,17 +3262,10 @@ pub(super) fn compile_instruction(
             let value = instruction.output.ok_or("char::from_u32 lacks an output")?;
             let (tag, payload) = scalar_option_offsets(layout, function, value)?;
             let frame = frame.ok_or("char::from_u32 requires a frame")?;
-            // Valid: at most 0x10FFFF and outside the surrogate range 0xD800..=0xDFFF.
             emit_address(body, frame, tag);
-            emit_operand(body, function, param_count, operand, layout, Some(frame))?;
-            body.instruction(&WasmInstruction::I32Const(0x10FFFF));
-            body.instruction(&WasmInstruction::I32LeU);
-            emit_operand(body, function, param_count, operand, layout, Some(frame))?;
-            body.instruction(&WasmInstruction::I32Const(0xD800));
-            body.instruction(&WasmInstruction::I32Sub);
-            body.instruction(&WasmInstruction::I32Const(0x800));
-            body.instruction(&WasmInstruction::I32GeU);
-            body.instruction(&WasmInstruction::I32And);
+            memobits_core::intrinsics::emit_char_validity(body, |body| {
+                emit_operand(body, function, param_count, operand, layout, Some(frame))
+            })?;
             body.instruction(&WasmInstruction::If(BlockType::Result(ValType::I32)));
             emit_address(body, frame, payload);
             emit_operand(body, function, param_count, operand, layout, Some(frame))?;

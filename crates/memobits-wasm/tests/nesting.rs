@@ -201,6 +201,7 @@ fn nested_frames_over_the_configured_stack_are_diagnostics() {
     let exports = BTreeMap::from([("main".to_string(), memobits_ir::FunctionId(0))]);
     let small = memobits_wasm::CompileOptions {
         stack_size: 32 * 1024,
+        fixed_heap_pages: None,
     };
     let errors = memobits_wasm::compile_with(&program, &exports, &small).unwrap_err();
     assert!(
@@ -210,6 +211,7 @@ fn nested_frames_over_the_configured_stack_are_diagnostics() {
     );
     let large = memobits_wasm::CompileOptions {
         stack_size: 256 * 1024,
+        fixed_heap_pages: None,
     };
     assert!(memobits_wasm::compile_with(&program, &exports, &large).is_ok());
     // Overflowing the 32-bit address space is a layout diagnostic, not a wrap.

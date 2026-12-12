@@ -110,6 +110,48 @@ fn symbol_import_loads_a_module_without_activating_it_as_an_extension_edge() {
 }
 
 #[test]
+fn list_is_a_core_type_and_legacy_alloc_imports_resolve_in_both_alloc_modes() {
+    let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }");
+    for alloc_enabled in [true, false] {
+        fs::write(
+            f.0.join("project.toml"),
+            format!("[package]\nname='test'\nentry='main::main'\n[build]\nalloc={alloc_enabled}\n"),
+        )
+        .unwrap();
+        for source in [
+            "fn main() { let values: List<u32> = []; }",
+            "use alloc::List; fn main() { let values: List<u32> = []; }",
+            "use alloc; fn main() { let values: alloc::List<u32> = []; }",
+        ] {
+            fs::write(f.0.join("src/main.mb"), source).unwrap();
+            let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+            assert!(
+                result.diagnostics.is_empty(),
+                "alloc={alloc_enabled}, {source}: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+
+    for source in [
+        "use alloc::Box; fn main() { let value: Box<u32> = Box(1); }",
+        "use alloc; fn main() { let value: alloc::Box<u32> = alloc::Box(1); }",
+    ] {
+        fs::write(f.0.join("src/main.mb"), source).unwrap();
+        let result = resolve(&Project::load(&f.0, None).unwrap(), Target::Application);
+        assert!(
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code.to_string() == "ME012"
+                    && diagnostic.message.contains("Box is unavailable")
+                    && diagnostic.message.contains("alloc = false")
+            }),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn interface_signatures_extension_types_and_bodies_participate_in_resolution() {
     let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }");
     fs::write(

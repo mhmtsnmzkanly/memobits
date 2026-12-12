@@ -58,12 +58,11 @@ or indexed element out of its parent. For supported places, use
 supported, and equal runtime indices make `swap` a no-op.
 
 ```text
-use alloc::List;
+// Core List works with either alloc setting.
 fn count() -> u32 {
-    var items: List<u32> = [];
+    var items: List<u32> = List::with_capacity(8);
     items.push(42);
-    items.reserve(8);
-    items.capacity() // available capacity
+    items.capacity() // total slots including occupied ones
 }
 fn unwrap(value: i32?) -> i32 {
     match value { Some(n) => n, None => 0 }

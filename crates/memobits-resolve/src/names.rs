@@ -124,6 +124,7 @@ pub(crate) fn check(
         alloc_module_imported,
         types,
         imports,
+        local_globals: globals.clone(),
         variants,
         aliases,
         generic_types: Vec::new(),
@@ -420,12 +421,13 @@ fn collect_anonymous_enum_variants(ty: &Type, variants: &mut BTreeMap<String, BT
 }
 
 struct Checker<'a> {
-    /// `[build] alloc`; only changes the wording of the missing-import note.
+    /// Whether `[build] alloc` enables compiler-known Box types.
     alloc_enabled: bool,
-    /// The module contains `use alloc;`, which permits `alloc::List<T>`.
+    /// The module contains `use alloc;`, which permits `alloc::Box<T>`.
     alloc_module_imported: bool,
     types: BTreeSet<String>,
     imports: BTreeMap<String, String>,
+    local_globals: BTreeSet<String>,
     variants: BTreeMap<String, BTreeSet<String>>,
     /// Local `type Name = path;` aliases, followed when a variant path starts
     /// with an alias name.
@@ -516,18 +518,25 @@ impl Checker<'_> {
         }
         if let Some(template) = templates::lookup_type(ty) {
             let alloc_type = match template.id {
-                templates::TemplateId::List => Some("List"),
                 templates::TemplateId::Box => Some("Box"),
                 _ => None,
             };
-            if let Some(type_name) =
-                alloc_type.filter(|name| !self.alloc_type_is_imported(ty, name))
+            if let Some(type_name) = alloc_type
+                .filter(|name| !self.alloc_enabled || !self.alloc_type_is_imported(ty, name))
             {
-                let note = if self.alloc_enabled {
-                    format!("add `use alloc::{type_name};` to use {type_name}")
-                } else {
-                    format!("{type_name} is part of the alloc layer, which `[build] alloc = false` disables")
-                };
+                if !self.alloc_enabled {
+                    let mut d = Diagnostic::new(
+                        DiagnosticCode::new(Category::Module, 12).unwrap(),
+                        Severity::Error,
+                        format!(
+                            "{type_name} is unavailable: the project sets `[build] alloc = false`"
+                        ),
+                    );
+                    d.span = Some(ty.span);
+                    self.diagnostics.push(d);
+                    return;
+                }
+                let note = format!("add `use alloc::{type_name};` to use {type_name}");
                 let mut d = Diagnostic::new(
                     DiagnosticCode::new(Category::Name, 3).unwrap(),
                     Severity::Error,
@@ -620,6 +629,17 @@ impl Checker<'_> {
         if full.len() == 2 && self.associated.contains(&full.join("::")) {
             return;
         }
+        if templates::is_list_with_capacity_path(&full)
+            && !self.variants.contains_key(&full[0])
+            && !self.aliases.contains_key(&full[0])
+            && (!self.local_globals.contains(&full[0])
+                || self
+                    .imports
+                    .get(&full[0])
+                    .is_some_and(|path| path == "alloc::List"))
+        {
+            return;
+        }
         if full.len() == 2
             && !self.imports.contains_key(&full[0])
             && memobits_syntax::BUILTIN_ASSOCIATED_FUNCTIONS
@@ -650,8 +670,7 @@ impl Checker<'_> {
             self.qualified.push((expanded, span, Requires::Any));
         }
     }
-    /// `List<T>` needs `use alloc::List;` (any alias-free symbol import or the
-    /// prelude) or `use alloc;` with the path `alloc::List<T>`.
+    /// `Box<T>` needs `use alloc::Box;` (or `use alloc;` with `alloc::Box<T>`).
     fn alloc_type_is_imported(&self, ty: &Type, type_name: &str) -> bool {
         match ty.path.as_slice() {
             [name] => self

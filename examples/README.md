@@ -52,6 +52,7 @@ the final line each example prints.
 | [guide](guide/README.md) | Whole language, one module per topic | `Result: Ok(i32(42))` |
 | [basics](topics/basics/README.md) | Arithmetic, loops and `string` basics as modules of one project | `Result: Ok(i32(462))` |
 | [arrays](topics/arrays/README.md) | Fixed arrays: locals, calls, results, nested arrays | `Result: Ok(i32(493))` |
+| [fixed-list](topics/fixed-list/README.md) | 100 guarded pushes in fixed memory | `Result: i32(100)` |
 | [core-only](topics/core-only/README.md) | `[build] alloc = false`: a program with no allocator or heap (arrays, literals, `match`) | `Result: Ok(i32(57911))` |
 | [component](topics/component/README.md) | Import-free scalar WebAssembly Component | `Result: i32(42)` |
 | [enums](topics/enums/README.md) | Variants, `match`, exhaustiveness, aliases, state machine | `Result: Ok(i32(1094300))` |

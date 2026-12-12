@@ -18,40 +18,23 @@ enum Value {
 }
 
 fn integer_type(ty: &Type) -> Option<(i128, i128)> {
-    let Type::Primitive(primitive) = ty else {
-        return None;
-    };
-    Some(match primitive {
-        Primitive::I8 => (i8::MIN as i128, i8::MAX as i128),
-        Primitive::I16 => (i16::MIN as i128, i16::MAX as i128),
-        Primitive::I32 => (i32::MIN as i128, i32::MAX as i128),
-        Primitive::I64 => (i64::MIN as i128, i64::MAX as i128),
-        Primitive::U8 => (0, u8::MAX as i128),
-        Primitive::U16 => (0, u16::MAX as i128),
-        Primitive::U32 => (0, u32::MAX as i128),
-        Primitive::U64 => (0, u64::MAX as i128),
-        _ => return None,
-    })
+    let kind = int_kind(ty)?;
+    Some((kind.min(), kind.max()))
 }
 
 pub(crate) fn int_kind(ty: &Type) -> Option<IntKind> {
     let Type::Primitive(primitive) = ty else {
         return None;
     };
-    IntKind::from_name(match primitive {
-        Primitive::I8 => "i8",
-        Primitive::I16 => "i16",
-        Primitive::I32 => "i32",
-        Primitive::I64 => "i64",
-        Primitive::U8 => "u8",
-        Primitive::U16 => "u16",
-        Primitive::U32 => "u32",
-        Primitive::U64 => "u64",
-        _ => return None,
-    })
+    primitive.integer_kind()
 }
 
-fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
+struct StaticFact {
+    ty: Option<Type>,
+    method: Option<memobits_core::Method>,
+}
+
+fn evaluate(expr: &Expr, types: &HashMap<usize, StaticFact>) -> Value {
     match &expr.kind {
         ExprKind::Number(raw) if !raw.is_float() => raw
             .replace('_', "")
@@ -75,7 +58,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
         ExprKind::Unary { operator, operand } if operator == "+" || operator == "-" => {
             let Some(ty) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(Option::as_ref)
+                .and_then(|fact| fact.ty.as_ref())
             else {
                 return Value::Unknown;
             };
@@ -116,7 +99,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
         ExprKind::Unary { operator, operand } if operator == "~" => {
             let Some(kind) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(Option::as_ref)
+                .and_then(|fact| fact.ty.as_ref())
                 .and_then(int_kind)
             else {
                 return Value::Unknown;
@@ -169,7 +152,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
                     if matches!(target_name, "f32" | "f64") {
                         let number = match types
                             .get(&(source_expr.as_ref() as *const Expr as usize))
-                            .and_then(Option::as_ref)
+                            .and_then(|fact| fact.ty.as_ref())
                         {
                             Some(Type::Primitive(Primitive::I8)) => (value as i8) as f64,
                             Some(Type::Primitive(Primitive::I16)) => (value as i16) as f64,
@@ -211,106 +194,41 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
         ExprKind::Call {
             callee, arguments, ..
         } => {
-            let ExprKind::Field { base, name } = &callee.kind else {
+            let ExprKind::Field { base, .. } = &callee.kind else {
                 return Value::Unknown;
             };
-            let Some(kind) = types
+            if let Some(op) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(Option::as_ref)
-                .and_then(int_kind)
-            else {
-                // `checked_*` results are options; they never fold.
-                return Value::Unknown;
-            };
-            let name = name.as_str();
-            let arity = usize::from(!matches!(
-                name,
-                "wrapping_neg"
-                    | "abs"
-                    | "count_ones"
-                    | "count_zeros"
-                    | "leading_zeros"
-                    | "trailing_zeros"
-                    | "leading_ones"
-                    | "trailing_ones"
-            ));
-            if arguments.len() != arity {
-                return Value::Unknown;
-            }
-            let Value::Integer(left) = evaluate(base, types) else {
-                return Value::Unknown;
-            };
-            if name == "wrapping_neg" {
-                return Value::Integer(numeric::wrapping_neg(kind, left));
-            }
-            if name == "abs" {
-                return numeric::checked_abs(kind, left)
-                    .map(Value::Integer)
-                    .unwrap_or(Value::Overflow);
-            }
-            if matches!(name, "rotate_left" | "rotate_right") {
-                if arguments.len() != 1 {
+                .and_then(|fact| fact.method)
+            {
+                if arguments.len() != op.signature().arity() {
                     return Value::Unknown;
                 }
-                let Value::Integer(count) = evaluate(&arguments[0], types) else {
+                let Some(receiver) = types
+                    .get(&(base.as_ref() as *const Expr as usize))
+                    .and_then(|fact| fact.ty.as_ref())
+                    .and_then(int_kind)
+                else {
                     return Value::Unknown;
                 };
-                return Value::Integer(numeric::rotate(
-                    kind,
-                    left,
-                    count as u32,
-                    name == "rotate_left",
-                ));
-            }
-            if matches!(
-                name,
-                "count_ones"
-                    | "count_zeros"
-                    | "leading_zeros"
-                    | "trailing_zeros"
-                    | "leading_ones"
-                    | "trailing_ones"
-            ) {
-                if !arguments.is_empty() {
-                    return Value::Unknown;
-                }
-                return Value::Integer(i128::from(numeric::bit_count(kind, left, name)));
-            }
-            if name == "pow" {
-                if arguments.len() != 1 {
-                    return Value::Unknown;
-                }
-                let Value::Integer(exponent) = evaluate(&arguments[0], types) else {
+                let Value::Integer(value) = evaluate(base, types) else {
                     return Value::Unknown;
                 };
-                return numeric::checked_pow(kind, left, exponent as u32)
-                    .map(Value::Integer)
-                    .unwrap_or(Value::Overflow);
+                let arg = if let Some(arg) = arguments.first() {
+                    let Value::Integer(n) = evaluate(arg, types) else {
+                        return Value::Unknown;
+                    };
+                    Some(n)
+                } else {
+                    None
+                };
+                return match op.fold(receiver, value, arg) {
+                    memobits_core::Fold::Integer(n) => Value::Integer(n),
+                    memobits_core::Fold::Overflow => Value::Overflow,
+                    memobits_core::Fold::Unknown => Value::Unknown,
+                };
             }
-            let Value::Integer(right) = evaluate(&arguments[0], types) else {
-                return Value::Unknown;
-            };
-            let arith = |name: &str| match name.rsplit('_').next() {
-                Some("add") => Some(Arith::Add),
-                Some("sub") => Some(Arith::Sub),
-                Some("mul") => Some(Arith::Mul),
-                _ => None,
-            };
-            Value::Integer(match name {
-                "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
-                    numeric::wrapping(kind, arith(name).expect("arith"), left, right)
-                }
-                "saturating_add" | "saturating_sub" | "saturating_mul" => {
-                    numeric::saturating(kind, arith(name).expect("arith"), left, right)
-                }
-                "wrapping_shl" | "wrapping_shr" => {
-                    numeric::wrapping_shift(kind, name == "wrapping_shl", left, right as u128)
-                }
-                "bit_and" => numeric::bitwise('&', left, right),
-                "bit_xor" => numeric::bitwise('^', left, right),
-                "bit_or" => numeric::bitwise('|', left, right),
-                _ => return Value::Unknown,
-            })
+            Value::Unknown
         }
         ExprKind::Binary {
             operator,
@@ -323,7 +241,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
         {
             let Some(kind) = types
                 .get(&(expr as *const Expr as usize))
-                .and_then(Option::as_ref)
+                .and_then(|fact| fact.ty.as_ref())
                 .and_then(int_kind)
             else {
                 return Value::Unknown;
@@ -370,11 +288,7 @@ fn evaluate(expr: &Expr, types: &HashMap<usize, Option<Type>>) -> Value {
     }
 }
 
-fn check_expr(
-    expr: &Expr,
-    types: &HashMap<usize, Option<Type>>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::TypedNumber { .. }
@@ -472,7 +386,7 @@ fn check_expr(
 
 fn check_block(
     block: &Block,
-    types: &HashMap<usize, Option<Type>>,
+    types: &HashMap<usize, StaticFact>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for statement in &block.statements {
@@ -595,7 +509,15 @@ pub(crate) fn check_module(module: &Module, facts: &[FunctionFacts]) -> Vec<Diag
                 let types = facts
                     .expressions
                     .iter()
-                    .map(|fact| (fact.node_addr, fact.ty.clone()))
+                    .map(|fact| {
+                        (
+                            fact.node_addr,
+                            StaticFact {
+                                ty: fact.ty.clone(),
+                                method: fact.core_method,
+                            },
+                        )
+                    })
                     .collect::<HashMap<_, _>>();
                 if let Some(default) = default_result {
                     check_expr(default, &types, &mut diagnostics);
@@ -623,7 +545,7 @@ mod tests {
         }
     }
 
-    fn widened_sum(right: &str) -> (Box<Expr>, HashMap<usize, Option<IrType>>) {
+    fn widened_sum(right: &str) -> (Box<Expr>, HashMap<usize, super::StaticFact>) {
         let cast = Expr {
             span: span(),
             kind: ExprKind::Cast {
@@ -651,7 +573,10 @@ mod tests {
         });
         let types = HashMap::from([(
             &*sum as *const Expr as usize,
-            Some(IrType::Primitive(Primitive::U32)),
+            super::StaticFact {
+                ty: Some(IrType::Primitive(Primitive::U32)),
+                method: None,
+            },
         )]);
         (sum, types)
     }

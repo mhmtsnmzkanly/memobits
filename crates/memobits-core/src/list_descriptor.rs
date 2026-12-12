@@ -1,61 +1,60 @@
-//! Private Wasm32 descriptor for whole List owners.
+//! Wasm32 List descriptors count elements. The backend supplies the heap ABI.
+use super::descriptor::{field, ADDRESS_OFFSET as DATA_OFFSET, ALLOCATION_OFFSET, LENGTH_OFFSET};
+pub use super::descriptor::{
+    load_address, load_allocation, load_length, store_address, store_length, ALIGN, SIZE,
+};
+use wasm_encoder::{BlockType, Function, ValType};
 
-use super::{memory, memory_arg, string_heap, Primitive};
-use wasm_encoder::{BlockType, Function, Instruction, MemArg, ValType};
+/// Module-specific function indices and allocator layout, resolved at compile time.
+#[derive(Clone, Copy)]
+pub struct Heap {
+    pub reserve: u32,
+    pub release: u32,
+    pub header_bytes: i32,
+    pub max_memory_bytes: i64,
+    pub load_capacity: fn(&mut Function),
+}
 
-pub(super) const ALIGN: u32 = 4;
-// Reserve a data address, element count, and allocation handle.
-pub(super) const SIZE: u32 = 12;
-const DATA_OFFSET: u64 = 0;
-const LENGTH_OFFSET: u64 = 4;
-const ALLOCATION_OFFSET: u64 = 8;
+/// Consume a descriptor address and leave the element capacity on the stack.
+pub fn capacity(body: &mut Function, width: u32, scratch: u32, load_capacity: fn(&mut Function)) {
+    if width == 0 {
+        load_length(body);
+        return;
+    }
+    load_allocation(body);
+    body.instructions()
+        .local_tee(scratch)
+        .i32_eqz()
+        .if_(BlockType::Result(ValType::I32))
+        .i32_const(0)
+        .else_()
+        .local_get(scratch);
+    load_capacity(body);
+    body.instructions()
+        .i32_const(width as i32)
+        .i32_div_u()
+        .end();
+}
 
-pub(super) fn initialize_empty(body: &mut Function) {
+pub fn initialize_empty(body: &mut Function) {
     body.instructions()
         .i32_const(0)
         .i32_const(SIZE as i32)
         .memory_fill(0);
 }
 
-pub(super) fn load_address(body: &mut Function) {
-    body.instruction(&Instruction::I32Load(field(DATA_OFFSET)));
-}
-
-pub(super) fn store_address(body: &mut Function) {
-    body.instruction(&Instruction::I32Store(field(DATA_OFFSET)));
-}
-
-pub(super) fn load_length(body: &mut Function) {
-    body.instruction(&Instruction::I32Load(field(LENGTH_OFFSET)));
-}
-
-pub(super) fn store_length(body: &mut Function) {
-    body.instruction(&Instruction::I32Store(field(LENGTH_OFFSET)));
-}
-
-pub(super) fn load_allocation(body: &mut Function) {
-    body.instruction(&Instruction::I32Load(field(ALLOCATION_OFFSET)));
-}
-
 /// Zero the whole descriptor at the address on the stack. Used after a move or
 /// a release so a later visit of the slot sees an empty List and never walks
 /// elements that now belong to another owner or were already released.
-pub(super) fn clear(body: &mut Function) {
+pub fn clear(body: &mut Function) {
     initialize_empty(body);
-}
-
-fn field(offset: u64) -> MemArg {
-    MemArg {
-        offset,
-        ..memory_arg(Primitive::U32)
-    }
 }
 
 /// Grow the list by one uninitialized element slot and return its address, or
 /// zero when the reservation fails (the old owner is left intact). Growth moves
 /// the existing elements bitwise into the new block and releases only the old
 /// block, never the elements it held. The caller initializes the slot.
-pub(super) fn append(reserve: u32, release: u32) -> Function {
+pub fn append(heap: Heap) -> Function {
     const OWNER: u32 = 0;
     const WIDTH: u32 = 1;
     const LENGTH: u32 = 2;
@@ -65,8 +64,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
     const USED: u32 = 6;
     const REQUIRED: u32 = 7;
     const WIDE: u32 = 8;
-    const MAX_BYTES: i64 =
-        (memory::MAX_PAGES * memory::PAGE_BYTES) as i64 - string_heap::HEADER_BYTES as i64;
+    let max_bytes = heap.max_memory_bytes - i64::from(heap.header_bytes);
 
     let mut body = Function::new([(6, ValType::I32), (1, ValType::I64)]);
     body.instructions().local_get(OWNER);
@@ -80,7 +78,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
         .i64_extend_i32_u()
         .i64_mul()
         .local_tee(WIDE)
-        .i64_const(MAX_BYTES)
+        .i64_const(max_bytes)
         .i64_gt_u();
     failure_if(&mut body);
     body.instructions()
@@ -100,7 +98,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
         .i32_const(0)
         .else_()
         .local_get(OLD);
-    string_heap::load_capacity(&mut body);
+    (heap.load_capacity)(&mut body);
     body.instructions()
         .end()
         .local_get(REQUIRED)
@@ -116,19 +114,19 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
         .i64_const(2)
         .i64_mul()
         .local_tee(WIDE)
-        .i64_const(MAX_BYTES)
+        .i64_const(max_bytes)
         .i64_le_u()
         .if_(BlockType::Empty)
         .local_get(WIDE)
         .i32_wrap_i64()
-        .call(reserve)
+        .call(heap.reserve)
         .local_set(BLOCK)
         .end()
         .local_get(BLOCK)
         .i32_eqz()
         .if_(BlockType::Empty)
         .local_get(REQUIRED)
-        .call(reserve)
+        .call(heap.reserve)
         .local_set(BLOCK)
         .end()
         .local_get(BLOCK)
@@ -138,7 +136,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
         .local_get(USED)
         .if_(BlockType::Empty)
         .local_get(BLOCK)
-        .i32_const(string_heap::HEADER_BYTES)
+        .i32_const(heap.header_bytes)
         .i32_add()
         .local_get(OWNER)
         .i32_load(field(DATA_OFFSET))
@@ -149,7 +147,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
 
     body.instructions()
         .local_get(BLOCK)
-        .i32_const(string_heap::HEADER_BYTES)
+        .i32_const(heap.header_bytes)
         .i32_add()
         .local_set(DATA);
     body.instructions()
@@ -169,7 +167,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
         .i32_ne()
         .if_(BlockType::Empty)
         .local_get(OLD)
-        .call(release)
+        .call(heap.release)
         .end()
         .local_get(DATA)
         .local_get(USED)
@@ -178,7 +176,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
     body
 }
 
-pub(super) fn reserve(reserve: u32, release: u32) -> Function {
+pub fn reserve(heap: Heap) -> Function {
     const OWNER: u32 = 0;
     const WIDTH: u32 = 1;
     const ADDITIONAL: u32 = 2;
@@ -189,8 +187,7 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
     const USED: u32 = 7;
     const REQUIRED: u32 = 8;
     const WIDE: u32 = 9;
-    const MAX_BYTES: i64 =
-        (memory::MAX_PAGES * memory::PAGE_BYTES) as i64 - string_heap::HEADER_BYTES as i64;
+    let max_bytes = heap.max_memory_bytes - i64::from(heap.header_bytes);
 
     let mut body = Function::new([(6, ValType::I32), (1, ValType::I64)]);
     body.instructions()
@@ -212,7 +209,7 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
         .i64_extend_i32_u()
         .i64_mul()
         .local_tee(WIDE)
-        .i64_const(MAX_BYTES)
+        .i64_const(max_bytes)
         .i64_gt_u();
     failure_if(&mut body);
     body.instructions()
@@ -237,7 +234,7 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
         .i32_const(0)
         .else_()
         .local_get(OLD);
-    string_heap::load_capacity(&mut body);
+    (heap.load_capacity)(&mut body);
     body.instructions()
         .end()
         .local_get(REQUIRED)
@@ -248,13 +245,13 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
         .end();
     body.instructions()
         .local_get(REQUIRED)
-        .call(reserve)
+        .call(heap.reserve)
         .local_tee(BLOCK)
         .i32_eqz();
     failure_if(&mut body);
     body.instructions()
         .local_get(BLOCK)
-        .i32_const(string_heap::HEADER_BYTES)
+        .i32_const(heap.header_bytes)
         .i32_add()
         .local_set(DATA)
         .local_get(USED)
@@ -279,7 +276,7 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
         .i32_ne()
         .if_(BlockType::Empty)
         .local_get(OLD)
-        .call(release)
+        .call(heap.release)
         .end()
         .end()
         .i32_const(1)
@@ -287,7 +284,7 @@ pub(super) fn reserve(reserve: u32, release: u32) -> Function {
     body
 }
 
-pub(super) fn shrink(reserve: u32, release: u32) -> Function {
+pub fn shrink(heap: Heap) -> Function {
     const OWNER: u32 = 0;
     const WIDTH: u32 = 1;
     const LENGTH: u32 = 2;
@@ -319,7 +316,7 @@ pub(super) fn shrink(reserve: u32, release: u32) -> Function {
         .i32_const(0)
         .i32_store(field(ALLOCATION_OFFSET))
         .local_get(OLD)
-        .call(release)
+        .call(heap.release)
         .i32_const(1)
         .return_()
         .end()
@@ -328,7 +325,7 @@ pub(super) fn shrink(reserve: u32, release: u32) -> Function {
         .i32_mul()
         .local_tee(REQUIRED)
         .local_get(OLD);
-    string_heap::load_capacity(&mut body);
+    (heap.load_capacity)(&mut body);
     body.instructions()
         .i32_ge_u()
         .if_(BlockType::Empty)
@@ -336,7 +333,7 @@ pub(super) fn shrink(reserve: u32, release: u32) -> Function {
         .return_()
         .end()
         .local_get(REQUIRED)
-        .call(reserve)
+        .call(heap.reserve)
         .local_tee(BLOCK)
         .i32_eqz();
     failure_if(&mut body);
@@ -346,7 +343,7 @@ pub(super) fn shrink(reserve: u32, release: u32) -> Function {
         .i32_ne()
         .if_(BlockType::Empty)
         .local_get(BLOCK)
-        .i32_const(string_heap::HEADER_BYTES)
+        .i32_const(heap.header_bytes)
         .i32_add()
         .local_tee(DATA)
         .local_get(OWNER)
@@ -360,7 +357,7 @@ pub(super) fn shrink(reserve: u32, release: u32) -> Function {
         .local_get(BLOCK)
         .i32_store(field(ALLOCATION_OFFSET))
         .local_get(OLD)
-        .call(release)
+        .call(heap.release)
         .end()
         .i32_const(1)
         .end();

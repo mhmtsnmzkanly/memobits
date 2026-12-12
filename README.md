@@ -16,6 +16,7 @@ subset is small and the output ABI is not stable.
 | `memobits-analysis` | Type and control-flow analysis, lowering to IR |
 | `memobits-ir` | Typed control-flow IR and validation |
 | `memobits-ownership` | Move, borrow, and share checking |
+| `memobits-core` | Integer and String methods, built-in contracts, constant evaluation and Wasm helpers for numbers, strings and lists |
 | `memobits-wasm` | Wasm emission |
 | `memobits-entry-abi` | Private metadata format for Wasm outcome entries |
 | `memobits-runtime` | Wasm execution host |
@@ -88,6 +89,7 @@ project from source and as standalone Wasm and compares the output to it. See
 | [guide](examples/guide/README.md) | Whole language, one module per topic | `cargo run -p memobits-cli -- run --project examples/guide/project.toml` | `Result: Ok(i32(42))` |
 | [basics](examples/topics/basics/README.md) | Arithmetic, loops and `string` basics as modules of one project | `cargo run -p memobits-cli -- run --project examples/topics/basics/project.toml` | `Result: Ok(i32(462))` |
 | [arrays](examples/topics/arrays/README.md) | Fixed arrays: locals, calls, results, nested arrays | `cargo run -p memobits-cli -- run --project examples/topics/arrays/project.toml` | `Result: Ok(i32(493))` |
+| [fixed-list](examples/topics/fixed-list/README.md) | 100 guarded pushes in fixed memory | `cargo run -p memobits-cli -- run --project examples/topics/fixed-list/project.toml` | `Result: i32(100)` |
 | [core-only](examples/topics/core-only/README.md) | `[build] alloc = false`, literals, arrays, `match`, and core string operations | `cargo run -p memobits-cli -- run --project examples/topics/core-only/project.toml` | `Result: Ok(i32(57911))` |
 | [component](examples/topics/component/README.md) | Import-free scalar WebAssembly Component | `cargo run -p memobits-cli -- run --project examples/topics/component/project.toml` | `Result: i32(42)` |
 | [enums](examples/topics/enums/README.md) | Variants, `match`, exhaustiveness, aliases, state machine | `cargo run -p memobits-cli -- run --project examples/topics/enums/project.toml` | `Result: Ok(i32(1094300))` |

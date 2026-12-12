@@ -1,0 +1,37 @@
+# Lists in fixed memory
+
+This example reserves room for 100 numbers and simulates 120 available inputs.
+It stops before the next push would exceed either the logical limit or the
+reserved capacity. A shorter input produces a shorter list.
+
+`List<T>` needs no import. The [manifest](project.toml) disables Wasm memory
+growth and gives the guest a reusable pool of one 64 KiB page in addition to
+the stack and static data. The pool is shared across live allocations.
+`List<T>::with_capacity(100)` requests **at least** 100 slots for an empty
+List. It can trap if storage is exhausted. The capacity check only prevents
+growth after a successful reservation. Use an array when the length itself is
+fixed.
+
+Run from the repository root.
+
+```sh
+cargo run -p memobits-cli -- run --project examples/topics/fixed-list/project.toml
+cargo run -p memobits-cli -- build --project examples/topics/fixed-list/project.toml
+cargo run -p memobits-cli -- run examples/topics/fixed-list/target/memobits/app.wasm
+```
+
+## Tests
+
+```sh
+cargo run -p memobits-cli -- test --project examples/topics/fixed-list/project.toml
+```
+
+```text
+test result: ok. 2 passed; 0 failed; 0 filtered out
+```
+
+## Expected output
+
+```text
+Result: i32(100)
+```

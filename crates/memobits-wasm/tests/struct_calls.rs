@@ -77,6 +77,7 @@ fn owned_string_tuple_calls_reuse_heap_under_a_memory_cap() {
         &exports,
         &memobits_wasm::CompileOptions {
             stack_size: 16 * 1024,
+            fixed_heap_pages: None,
         },
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));

@@ -5,7 +5,6 @@
 // supported by library Component exports. Their WIT canonical adapters copy
 // owned values and reclaim them after each call; see examples/topics/component.
 use alloc::Box;
-use alloc::List;
 type TextRecord { text: string, tag: u32 }
 // Inline anonymous enum declarations keep their nominal identity by source
 // site; unit and payload variants can be selected by an expected type.

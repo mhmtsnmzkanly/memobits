@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 pub(super) fn backend_options(project: &Project) -> memobits_wasm::CompileOptions {
     memobits_wasm::CompileOptions {
         stack_size: project.manifest.stack_size(),
+        fixed_heap_pages: (!project.manifest.alloc()).then(|| project.manifest.fixed_heap_pages()),
     }
 }
 
@@ -638,6 +639,10 @@ fn build_test_exports(
 /// artifact. Returns the Wasm bytes and the number of tests it exports.
 pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<u8>, usize)> {
     let project = &compilation.project;
+    super::artifacts::validate_fixed_dependencies(
+        !project.manifest.alloc(),
+        &compilation.binary_artifacts,
+    )?;
     let resolution = resolve_packages(compilation, Target::Test);
     print_warnings(&resolution.warnings, &resolution);
     if !resolution.diagnostics.is_empty() {

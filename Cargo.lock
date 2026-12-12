@@ -482,6 +482,7 @@ dependencies = [
 name = "memobits-analysis"
 version = "0.1.0"
 dependencies = [
+ "memobits-core",
  "memobits-diagnostics",
  "memobits-ir",
  "memobits-ownership",
@@ -519,6 +520,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "memobits-core"
+version = "0.1.0"
+dependencies = [
+ "wasm-encoder 0.263.0",
+]
+
+[[package]]
 name = "memobits-diagnostics"
 version = "0.1.0"
 
@@ -530,6 +538,7 @@ version = "0.1.0"
 name = "memobits-ir"
 version = "0.1.0"
 dependencies = [
+ "memobits-core",
  "memobits-diagnostics",
 ]
 
@@ -589,6 +598,7 @@ dependencies = [
 name = "memobits-syntax"
 version = "0.1.0"
 dependencies = [
+ "memobits-core",
  "memobits-diagnostics",
 ]
 
@@ -597,6 +607,7 @@ name = "memobits-wasm"
 version = "0.1.0"
 dependencies = [
  "memobits-analysis",
+ "memobits-core",
  "memobits-diagnostics",
  "memobits-entry-abi",
  "memobits-ir",

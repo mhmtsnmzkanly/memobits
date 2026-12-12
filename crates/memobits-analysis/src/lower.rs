@@ -1,6 +1,7 @@
 //! Lower a successfully checked standalone primitive module to control-flow IR.
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use memobits_core::string::StringMethod as StrOp;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
     Access, ArrayInit, BinaryOp, Block as IrBlock, BlockId, CanonicalFunction, CanonicalType,
@@ -898,13 +899,14 @@ struct Builder<'a> {
     facts: &'a FunctionFacts,
     types: &'a [TypeFact],
     expression_ids: HashMap<usize, ExprId>,
-    expressions: HashMap<ExprId, Option<Type>>,
+    expressions: HashMap<ExprId, &'a crate::types::ExpressionFact>,
     paths: HashMap<ExprId, PathTarget>,
     variants: HashMap<ExprId, VariantUse>,
     explicit_drops: HashSet<ExprId>,
     explicit_asserts: HashSet<ExprId>,
     enum_equalities: HashSet<ExprId>,
     char_from_u32: HashSet<ExprId>,
+    list_with_capacity: HashSet<ExprId>,
     explicit_replaces: HashSet<ExprId>,
     explicit_swaps: HashSet<ExprId>,
     self_field_extractions: HashSet<ExprId>,
@@ -1068,11 +1070,7 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|f| (f.node_addr, f.id))
             .collect();
-        let expressions = facts
-            .expressions
-            .iter()
-            .map(|f| (f.id, f.ty.clone()))
-            .collect();
+        let expressions = facts.expressions.iter().map(|f| (f.id, f)).collect();
         let paths = facts
             .path_uses
             .iter()
@@ -1145,6 +1143,7 @@ impl<'a> Builder<'a> {
             explicit_asserts: facts.explicit_asserts.iter().copied().collect(),
             enum_equalities: facts.enum_equalities.iter().copied().collect(),
             char_from_u32: facts.char_from_u32.iter().copied().collect(),
+            list_with_capacity: facts.list_with_capacity.iter().copied().collect(),
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
             explicit_swaps: facts.explicit_swaps.iter().copied().collect(),
             self_field_extractions: facts.self_field_extractions.iter().copied().collect(),
@@ -1192,7 +1191,7 @@ impl<'a> Builder<'a> {
         self.expression_ids[&(expr as *const Expr as usize)]
     }
     fn ty(&self, expr: &Expr) -> Option<Type> {
-        self.expressions[&self.id(expr)].clone()
+        self.expressions[&self.id(expr)].ty.clone()
     }
     fn path(&self, expr: &Expr) -> PathTarget {
         self.paths[&self.id(expr)]
@@ -2241,14 +2240,14 @@ impl<'a> Builder<'a> {
         expr: &Expr,
         base: &Expr,
         method: &str,
+        string: Option<StrOp>,
         arguments: &[Expr],
     ) -> Option<Operand> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let search = matches!(method, "contains" | "index_of");
-            let string_search =
-                matches!(method, "starts_with" | "ends_with" | "find" | "split_next");
-            if method == "view" {
+            let string_search = string.is_some_and(StrOp::searches);
+            if string == Some(StrOp::View) {
                 // Keep the source loan attached to the named receiver. The IR
                 // instruction records the root provenance and owns the clipped
                 // descriptor for the duration of the current frame.
@@ -2284,7 +2283,7 @@ impl<'a> Builder<'a> {
             };
             let instruction = if string_search {
                 let needle = self.lower_read_receiver(&arguments[0])?;
-                let start = if method == "split_next" {
+                let start = if string == Some(StrOp::SplitNext) {
                     let value = self.lower_expr(&arguments[1])?;
                     let value = self.scalar(value)?;
                     Some(read(self.owned(value)?))
@@ -2295,11 +2294,12 @@ impl<'a> Builder<'a> {
                     source: read(receiver),
                     needle: read(needle),
                     start,
-                    mode: match method {
-                        "starts_with" => StringSearchMode::Prefix,
-                        "ends_with" => StringSearchMode::Suffix,
-                        "split_next" => StringSearchMode::SplitNext,
-                        _ => StringSearchMode::Find,
+                    mode: match string {
+                        Some(StrOp::StartsWith) => StringSearchMode::Prefix,
+                        Some(StrOp::EndsWith) => StringSearchMode::Suffix,
+                        Some(StrOp::SplitNext) => StringSearchMode::SplitNext,
+                        Some(StrOp::Find) => StringSearchMode::Find,
+                        _ => unreachable!("validated String search"),
                     },
                 }
             } else if search {
@@ -2309,18 +2309,13 @@ impl<'a> Builder<'a> {
                     source: read(receiver),
                     value: read(self.scalar(value)?),
                 }
+            } else if string == Some(StrOp::Len) {
+                InstructionKind::StringLen {
+                    source: read(receiver),
+                }
             } else if method == "len" {
-                let receiver_type = self.operand_type(receiver);
-                if matches!(receiver_type, Some(Type::List(_)))
-                    || matches!(receiver_type, Some(Type::Reference { inner, .. }) if matches!(*inner, Type::List(_)))
-                {
-                    InstructionKind::ListLen {
-                        source: read(receiver),
-                    }
-                } else {
-                    InstructionKind::StringLen {
-                        source: read(receiver),
-                    }
+                InstructionKind::ListLen {
+                    source: read(receiver),
                 }
             } else if method == "get" {
                 let receiver = if matches!(receiver.source, Source::Local(_)) {
@@ -2345,7 +2340,7 @@ impl<'a> Builder<'a> {
                     source: read(receiver),
                     index: read(self.scalar(index)?),
                 }
-            } else if method == "slice" {
+            } else if string == Some(StrOp::Slice) {
                 let source = read(self.borrow(receiver, Access::Borrow)?);
                 let start = self.lower_expr(&arguments[0])?;
                 let start = self.scalar(start)?;
@@ -2358,11 +2353,14 @@ impl<'a> Builder<'a> {
                 let source = read(self.borrow(receiver, Access::Borrow)?);
                 let offset = self.lower_expr(&arguments[0])?;
                 let offset = read(self.scalar(offset)?);
-                match method {
-                    "byte_at" => InstructionKind::StringByteAt { source, offset },
-                    "scalar_at" => InstructionKind::StringScalarAt { source, offset },
-                    "next_scalar" => InstructionKind::StringNextScalar { source, offset },
-                    _ => InstructionKind::StringIsCharBoundary { source, offset },
+                match string {
+                    Some(StrOp::ByteAt) => InstructionKind::StringByteAt { source, offset },
+                    Some(StrOp::ScalarAt) => InstructionKind::StringScalarAt { source, offset },
+                    Some(StrOp::NextScalar) => InstructionKind::StringNextScalar { source, offset },
+                    Some(StrOp::Boundary) => {
+                        InstructionKind::StringIsCharBoundary { source, offset }
+                    }
+                    _ => unreachable!("validated String offset operation"),
                 }
             };
             self.emit(expr.span, instruction, self.ty(expr))
@@ -4265,13 +4263,27 @@ impl<'a> Builder<'a> {
         Some(())
     }
 
+    fn lower_scalar_unary(&mut self, expr: &Expr, base: &Expr, op: UnaryOp) -> Option<Operand> {
+        let value = self.lower_expr(base)?;
+        let value = self.scalar(value)?;
+        self.emit(
+            expr.span,
+            InstructionKind::Unary {
+                op,
+                operand: read(value),
+            },
+            self.ty(expr),
+        )
+    }
+
     fn lower_overflowing_method(
         &mut self,
         expr: &Expr,
         base: &Expr,
-        name: &str,
+        operation: memobits_core::Overflow,
         arguments: &[Expr],
     ) -> Option<Operand> {
+        use memobits_core::Overflow;
         let Type::Struct(tuple_id) = self.ty(expr)? else {
             return None;
         };
@@ -4287,15 +4299,19 @@ impl<'a> Builder<'a> {
             int_ty,
             Type::Primitive(Primitive::I8 | Primitive::I16 | Primitive::I32 | Primitive::I64)
         );
-        let (op, left, right) = if name == "overflowing_neg" {
+        let (op, left, right) = if operation == Overflow::Neg {
             let left = self.capture(left)?;
             let zero = self.constant(expr.span, Constant::Integer("0".into()), int_ty.clone())?;
-            (BinaryOp::WrappingSubtract, zero, left)
+            (
+                BinaryOp::Core(memobits_core::CoreOperation::WRAPPING_SUB),
+                zero,
+                left,
+            )
         } else {
-            let op = match name {
-                "overflowing_add" => BinaryOp::WrappingAdd,
-                "overflowing_mul" => BinaryOp::WrappingMultiply,
-                _ => BinaryOp::WrappingSubtract,
+            let op = match operation {
+                Overflow::Add => BinaryOp::Core(memobits_core::CoreOperation::WRAPPING_ADD),
+                Overflow::Mul => BinaryOp::Core(memobits_core::CoreOperation::WRAPPING_MUL),
+                _ => BinaryOp::Core(memobits_core::CoreOperation::WRAPPING_SUB),
             };
             let left = self.capture(left)?;
             let right = self.lower_expr(arguments.first()?)?;
@@ -4312,7 +4328,7 @@ impl<'a> Builder<'a> {
             Some(int_ty.clone()),
         )?;
 
-        let overflow = if name == "overflowing_neg" {
+        let overflow = if operation == Overflow::Neg {
             if signed {
                 let minimum = match int_ty {
                     Type::Primitive(Primitive::I8) => "-128",
@@ -4344,7 +4360,7 @@ impl<'a> Builder<'a> {
                     Some(Type::Primitive(Primitive::Bool)),
                 )?
             }
-        } else if name == "overflowing_mul" {
+        } else if operation == Overflow::Mul {
             self.emit(
                 expr.span,
                 InstructionKind::Binary {
@@ -4358,9 +4374,9 @@ impl<'a> Builder<'a> {
             let lhs_xor = self.emit(
                 expr.span,
                 InstructionKind::Binary {
-                    op: BinaryOp::BitwiseXor,
+                    op: BinaryOp::Core(memobits_core::CoreOperation::BIT_XOR),
                     left: read(left),
-                    right: read(if name == "overflowing_add" {
+                    right: read(if operation == Overflow::Add {
                         result
                     } else {
                         right
@@ -4371,8 +4387,8 @@ impl<'a> Builder<'a> {
             let rhs_xor = self.emit(
                 expr.span,
                 InstructionKind::Binary {
-                    op: BinaryOp::BitwiseXor,
-                    left: read(if name == "overflowing_add" {
+                    op: BinaryOp::Core(memobits_core::CoreOperation::BIT_XOR),
+                    left: read(if operation == Overflow::Add {
                         right
                     } else {
                         left
@@ -4384,7 +4400,7 @@ impl<'a> Builder<'a> {
             let sign_bits = self.emit(
                 expr.span,
                 InstructionKind::Binary {
-                    op: BinaryOp::BitwiseAnd,
+                    op: BinaryOp::Core(memobits_core::CoreOperation::BIT_AND),
                     left: read(lhs_xor),
                     right: read(rhs_xor),
                 },
@@ -4400,7 +4416,7 @@ impl<'a> Builder<'a> {
                 },
                 Some(Type::Primitive(Primitive::Bool)),
             )?
-        } else if name == "overflowing_add" {
+        } else if operation == Overflow::Add {
             self.emit(
                 expr.span,
                 InstructionKind::Binary {
@@ -4429,28 +4445,6 @@ impl<'a> Builder<'a> {
                 fields: vec![consume(result), consume(overflow)],
             },
             Some(Type::Struct(tuple_id)),
-        )
-    }
-
-    fn lower_power_method(
-        &mut self,
-        expr: &Expr,
-        base: &Expr,
-        arguments: &[Expr],
-    ) -> Option<Operand> {
-        let left = self.lower_expr(base)?;
-        let left = self.scalar(left)?;
-        let left = self.capture(left)?;
-        let right = self.lower_expr(arguments.first()?)?;
-        let right = self.scalar(right)?;
-        self.emit(
-            expr.span,
-            InstructionKind::Binary {
-                op: BinaryOp::Power,
-                left: read(left),
-                right: read(right),
-            },
-            self.ty(expr),
         )
     }
 
@@ -4782,6 +4776,27 @@ impl<'a> Builder<'a> {
             ExprKind::Call { arguments, .. } if self.variants.contains_key(&self.id(expr)) => {
                 self.lower_variant(expr, arguments)
             }
+            ExprKind::Call { arguments, .. }
+                if self.list_with_capacity.contains(&self.id(expr)) =>
+            {
+                let additional = self.lower_expr(&arguments[0])?;
+                let additional = self.scalar(additional)?;
+                let list_ty = self.ty(expr)?;
+                let empty =
+                    self.emit(expr.span, InstructionKind::EmptyList, Some(list_ty.clone()))?;
+                let list = self.hidden_local("List capacity constructor", list_ty, expr.span);
+                self.function.locals[list.0 as usize].mutable = true;
+                self.initialize_local(list, consume(empty), expr.span);
+                self.emit(
+                    expr.span,
+                    InstructionKind::ListReserve {
+                        target: list,
+                        additional: read(additional),
+                    },
+                    None,
+                );
+                Some(consume(op(Source::Local(list), expr.span)))
+            }
             ExprKind::Call { arguments, .. } if self.char_from_u32.contains(&self.id(expr)) => {
                 let value = self.lower_expr(&arguments[0])?;
                 let value = self.scalar(value)?;
@@ -4853,56 +4868,30 @@ impl<'a> Builder<'a> {
                             self.ty(expr),
                         );
                     }
-                    if matches!(
-                        name.as_str(),
-                        "overflowing_add"
-                            | "overflowing_sub"
-                            | "overflowing_mul"
-                            | "overflowing_neg"
-                    ) {
-                        return self.lower_overflowing_method(expr, base, name, arguments);
-                    }
-                    if name == "pow" {
-                        return self.lower_power_method(expr, base, arguments);
-                    }
-                    if name == "abs" {
-                        let value = self.lower_expr(base)?;
-                        let value = self.scalar(value)?;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::Unary {
-                                op: UnaryOp::Absolute,
-                                operand: read(value),
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    let count_op = match name.as_str() {
-                        "count_ones" => Some(UnaryOp::CountOnes),
-                        "count_zeros" => Some(UnaryOp::CountZeros),
-                        "leading_zeros" => Some(UnaryOp::LeadingZeros),
-                        "trailing_zeros" => Some(UnaryOp::TrailingZeros),
-                        "leading_ones" => Some(UnaryOp::LeadingOnes),
-                        "trailing_ones" => Some(UnaryOp::TrailingOnes),
-                        _ => None,
-                    };
-                    if let Some(op) = count_op {
-                        let value = self.lower_expr(base)?;
-                        let value = self.scalar(value)?;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::Unary {
-                                op,
-                                operand: read(value),
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    if let Some(op) = integer_method_op(name) {
+                    if let Some(method) = self.expressions[&self.id(expr)].core_method {
+                        use memobits_core::Method::*;
+                        let op = match method {
+                            Overflowing(op) => {
+                                return self.lower_overflowing_method(expr, base, op, arguments)
+                            }
+                            Power => BinaryOp::Power,
+                            Absolute => {
+                                return self.lower_scalar_unary(expr, base, UnaryOp::Absolute)
+                            }
+                            Inline(op) if op.arity() == 0 => {
+                                return self.lower_scalar_unary(expr, base, UnaryOp::Core(op))
+                            }
+                            Inline(op) => BinaryOp::Core(op),
+                            Saturating(op) => BinaryOp::Saturating(op),
+                            Checked(op) => BinaryOp::Checked(op),
+                            CheckedNeg => BinaryOp::Checked(memobits_core::CheckedOp::Math(
+                                memobits_core::Math::Sub,
+                            )),
+                        };
                         let left = self.lower_expr(base)?;
                         let left = self.scalar(left)?;
                         let (left, right) = if arguments.is_empty() {
-                            // `wrapping_neg` and `checked_neg` compute `0 - value`.
+                            // Checked negation computes `0 - value`.
                             let ty = self.operand_type(left)?;
                             let zero =
                                 self.constant(expr.span, Constant::Integer("0".into()), ty)?;
@@ -5113,41 +5102,11 @@ impl<'a> Builder<'a> {
                     if name == "push_str" {
                         return self.lower_string_push_str(expr, base, &arguments[0]);
                     }
-                    if matches!(
-                        name.as_str(),
-                        "len"
-                            | "get"
-                            | "contains"
-                            | "index_of"
-                            | "is_char_boundary"
-                            | "byte_at"
-                            | "scalar_at"
-                            | "next_scalar"
-                            | "slice"
-                    ) {
-                        return self.lower_collection_read(expr, base, name, arguments);
-                    }
-                    let mut string_receiver = if matches!(
-                        name.as_str(),
-                        "starts_with" | "ends_with" | "find" | "split_next" | "view"
-                    ) {
-                        self.ty(base)
-                    } else {
-                        None
-                    };
-                    while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
-                        string_receiver
+                    let string = self.expressions[&self.id(expr)].string_method;
+                    if string.is_some_and(|op| op != StrOp::Concat)
+                        || matches!(name.as_str(), "len" | "get" | "contains" | "index_of")
                     {
-                        string_receiver = Some(*inner);
-                    }
-                    let string_receiver = matches!(string_receiver, Some(Type::String));
-                    if string_receiver
-                        && matches!(
-                            name.as_str(),
-                            "starts_with" | "ends_with" | "find" | "split_next" | "view"
-                        )
-                    {
-                        return self.lower_collection_read(expr, base, name, arguments);
+                        return self.lower_collection_read(expr, base, name, string, arguments);
                     }
                     // Any other name is a call through a function-valued field.
                     let access = match name.as_str() {
@@ -5598,32 +5557,4 @@ fn access_mode(access: Access) -> UseMode {
         Access::Borrow => UseMode::Borrow,
         Access::Share => UseMode::Share,
     }
-}
-
-/// The IR operation behind an integer method (`bit_*`, `wrapping_*`,
-/// `saturating_*`, `checked_*`).
-fn integer_method_op(name: &str) -> Option<BinaryOp> {
-    Some(match name {
-        "bit_and" => BinaryOp::BitwiseAnd,
-        "bit_xor" => BinaryOp::BitwiseXor,
-        "bit_or" => BinaryOp::BitwiseOr,
-        "wrapping_add" => BinaryOp::WrappingAdd,
-        "wrapping_sub" | "wrapping_neg" => BinaryOp::WrappingSubtract,
-        "wrapping_mul" => BinaryOp::WrappingMultiply,
-        "wrapping_shl" => BinaryOp::WrappingShiftLeft,
-        "wrapping_shr" => BinaryOp::WrappingShiftRight,
-        "rotate_left" => BinaryOp::RotateLeft,
-        "rotate_right" => BinaryOp::RotateRight,
-        "saturating_add" => BinaryOp::SaturatingAdd,
-        "saturating_sub" => BinaryOp::SaturatingSubtract,
-        "saturating_mul" => BinaryOp::SaturatingMultiply,
-        "checked_add" => BinaryOp::CheckedAdd,
-        "checked_sub" | "checked_neg" => BinaryOp::CheckedSubtract,
-        "checked_mul" => BinaryOp::CheckedMultiply,
-        "checked_div" => BinaryOp::CheckedDivide,
-        "checked_rem" => BinaryOp::CheckedRemainder,
-        "checked_shl" => BinaryOp::CheckedShiftLeft,
-        "checked_shr" => BinaryOp::CheckedShiftRight,
-        _ => return None,
-    })
 }

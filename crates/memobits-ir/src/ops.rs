@@ -1,4 +1,5 @@
 use crate::ids::{FunctionId, LocalId, ValueId};
+use memobits_core::CoreOperation;
 use memobits_diagnostics::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,12 +46,7 @@ pub enum UnaryOp {
     Complement,
     /// Absolute value of a signed integer, trapping for the minimum value.
     Absolute,
-    CountOnes,
-    CountZeros,
-    LeadingZeros,
-    TrailingZeros,
-    LeadingOnes,
-    TrailingOnes,
+    Core(CoreOperation),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,37 +54,15 @@ pub enum BinaryOp {
     Add,
     Subtract,
     Multiply,
-    WrappingAdd,
-    WrappingMultiply,
-    /// Modular subtraction at the operand width.
-    WrappingSubtract,
-    /// Left shift with the count masked to the operand width.
-    WrappingShiftLeft,
-    /// Right shift with the count masked to the operand width.
-    WrappingShiftRight,
     /// Addition that clamps to the operand type's minimum or maximum.
-    SaturatingAdd,
-    SaturatingSubtract,
-    SaturatingMultiply,
-    /// Checked operations produce the scalar option `T?` (`None` on overflow,
-    /// division by zero, or a shift count at or above the width).
-    CheckedAdd,
-    CheckedSubtract,
-    CheckedMultiply,
-    CheckedDivide,
-    CheckedRemainder,
-    CheckedShiftLeft,
-    CheckedShiftRight,
+    Saturating(memobits_core::Math),
+    /// Produce a scalar option, including None on invalid shifts or overflow.
+    Checked(memobits_core::CheckedOp),
     /// Whether a wrapping integer multiplication overflows its operand type.
     MultiplyOverflowed,
     /// Integer exponentiation by a `u32` exponent, trapping on overflow.
     Power,
-    /// Rotate an integer left or right by a `u32` count modulo its width.
-    RotateLeft,
-    RotateRight,
-    BitwiseAnd,
-    BitwiseXor,
-    BitwiseOr,
+    Core(CoreOperation),
     ShiftLeft,
     ShiftRight,
     Divide,

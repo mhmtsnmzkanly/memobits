@@ -145,7 +145,7 @@ have page-reuse coverage.
 ## Progression to arbitrary ownership
 
 1. The lexical consumer now uses the
-   [shared descriptor layout](../../crates/memobits-wasm/src/string_descriptor.rs)
+   [shared descriptor layout](../../crates/memobits-core/src/descriptor.rs)
    to locate an allocation record and reuse freed blocks. Tests cover a
    larger block reused for a smaller request, then reused at full size.
 2. Local moves now transfer the release obligation with the descriptor.

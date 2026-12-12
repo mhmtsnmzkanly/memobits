@@ -1,6 +1,5 @@
 use text::{byte_is, byte_length};
 use collections::make_words;
-use alloc::List;
 use alloc::Box;
 
 // `drop` consumes a whole named owner (`string`, `List<T>`, `Box<T>`, or any

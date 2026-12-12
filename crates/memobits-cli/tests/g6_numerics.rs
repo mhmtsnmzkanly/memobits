@@ -942,6 +942,16 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "rotate_right() requires an integer receiver",
         ),
         (
+            "fn main() -> i32 { let a: u8 = 1; let c := a.rotate_left(); 0 }",
+            "TE010",
+            "rotate_left() expects 1 argument",
+        ),
+        (
+            "fn main() -> i32 { let a: u8 = 1; let c: u32 = a.rotate_right(1); 0 }",
+            "TE002",
+            "expected u32, found u8",
+        ),
+        (
             "fn main() -> i32 { let a: f64 = 1.0; let c := a.count_ones(); 0 }",
             "TE007",
             "count_ones() requires an integer receiver",
@@ -950,6 +960,11 @@ fn numeric_apis_reject_mismatched_and_non_integer_operands() {
             "fn main() -> i32 { let a: u8 = 1; let c := a.leading_zeros(1); 0 }",
             "TE010",
             "leading_zeros() expects 0 arguments",
+        ),
+        (
+            "fn main() -> i32 { let a: u8 = 1; let c: u8 = a.count_zeros(); 0 }",
+            "TE002",
+            "expected u8, found u32",
         ),
         (
             "fn main() -> i32 { let a: i8 = 1; let b: u8 = 1; let c := a.checked_add(b); 0 }",
@@ -1438,6 +1453,40 @@ fn main() -> i32 {
 }
 
 #[test]
+fn integer_bit_methods_evaluate_operands_once_in_source_order() {
+    let source = r#"
+fn receiver(trace: share u32) -> u8 {
+    trace = trace * 10 + 1;
+    129
+}
+
+fn count(trace: share u32) -> u32 {
+    trace = trace * 10 + 2;
+    1
+}
+
+test fn operand_order() {
+    var trace: u32 = 0;
+    let rotated: u8 = receiver(trace.share()).rotate_right(count(trace.share()));
+    let ones: u32 = receiver(trace.share()).count_ones();
+    assert(rotated == 192);
+    assert(ones == 2);
+    assert(trace == 121);
+}
+
+fn main() -> i32 { 42 }
+"#;
+    let f = make_fixture(source);
+    let report = f.run(&["test"]);
+    let stdout = text(&report.stdout);
+    assert!(
+        report.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}{}",
+        text(&report.stderr)
+    );
+}
+
+#[test]
 fn untyped_literal_operands_take_their_context_type() {
     let source = include_str!("fixtures/g6_numerics/literal_context_types.mb");
     let f = make_fixture(source);
@@ -1462,4 +1511,13 @@ fn nominal_operator_dispatch_is_unchanged() {
         "{stdout}{}",
         text(&report.stderr)
     );
+}
+
+#[test]
+fn static_bit_counts_use_receiver_width_before_division_checks() {
+    accepts("fn main() -> u32 { 24u32 / (31u32 - (1u8).leading_zeros()) }");
+    for (ty, width) in [("u8", 8), ("i16", 16), ("u32", 32), ("i64", 64)] {
+        let source = format!("fn main() -> u32 {{ 1u32 / ({width}u32 - (0{ty}).count_zeros()) }}");
+        rejects(&source, "LE002");
+    }
 }

@@ -451,7 +451,7 @@ fn list_index_out_of_bounds_traps_in_source_and_wasm() {
 }
 
 #[test]
-fn string_lists_need_the_alloc_layer() {
+fn lists_of_static_strings_work_in_fixed_memory() {
     let f = Fixture::new("memobits-e1b-lists");
     f.write(
         "project.toml",
@@ -461,11 +461,9 @@ fn string_lists_need_the_alloc_layer() {
         "src/main.mb",
         include_str!("fixtures/e1b_lists/allocation_disabled.mb"),
     );
-    let check = f.run(&["check"]);
-    assert!(!check.status.success());
-    let stderr = String::from_utf8_lossy(&check.stderr);
-    assert!(stderr.contains("ME012"), "{stderr}");
-    assert!(stderr.contains("[build] alloc"), "{stderr}");
+    let run = f.run(&["run"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: u32(1)\n");
 }
 
 #[test]

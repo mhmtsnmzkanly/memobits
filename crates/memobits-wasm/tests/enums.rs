@@ -165,6 +165,7 @@ fn an_enum_frame_over_the_configured_stack_is_a_diagnostic() {
     let exports = exports_of(&program, &["main"]);
     let options = CompileOptions {
         stack_size: 32 * 1024,
+        fixed_heap_pages: None,
     };
     let errors = compile_with(&program, &exports, &options).unwrap_err();
     assert!(

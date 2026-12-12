@@ -1,4 +1,7 @@
-use super::artifacts::{include_external_dependency_closures, write_build_artifact_set_atomically};
+use super::artifacts::{
+    include_external_dependency_closures, validate_fixed_dependencies,
+    write_build_artifact_set_atomically,
+};
 use super::compiler::{backend_options, build_exports, compile_with_locations, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
@@ -20,6 +23,12 @@ pub(super) struct ExternalSourceBuilds {
     active: Vec<PathBuf>,
     visited: Vec<PathBuf>,
     next_artifact: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoryPolicy {
+    Growable,
+    Fixed(u32),
 }
 
 impl ExternalSourceBuilds {
@@ -46,7 +55,7 @@ impl ExternalSourceBuilds {
             visited: Vec::new(),
             next_artifact: 0,
         };
-        builds.visit_project(root)?;
+        builds.visit_project(root, None)?;
         Ok(builds)
     }
 
@@ -54,7 +63,12 @@ impl ExternalSourceBuilds {
         self.artifacts.clone()
     }
 
-    fn visit_project(&mut self, project: &Project) -> CliResult<()> {
+    fn visit_project(
+        &mut self,
+        project: &Project,
+        inherited_policy: Option<MemoryPolicy>,
+    ) -> CliResult<()> {
+        let policy = memory_policy_for_project(project, inherited_policy)?;
         let manifest = project.manifest_path.clone();
         if self.active.contains(&manifest) {
             return Err(CliError::export(format!(
@@ -73,10 +87,10 @@ impl ExternalSourceBuilds {
             }
             let child_path = directory.join(&dependency.src);
             let child = load_source_project(&child_path).map_err(project_error)?;
-            self.visit_project(&child)?;
+            self.visit_project(&child, Some(policy))?;
             let child_manifest = child.manifest_path.clone();
             if dependency.external && !self.artifacts.contains_key(&child_manifest) {
-                let built = self.build_package(child, alias)?;
+                let built = self.build_package(child, alias, Some(policy))?;
                 self.artifacts.insert(child_manifest, built);
             }
         }
@@ -87,9 +101,21 @@ impl ExternalSourceBuilds {
 
     fn build_package(
         &mut self,
-        project: Project,
+        mut project: Project,
         dependency_alias: &str,
+        inherited_policy: Option<MemoryPolicy>,
     ) -> CliResult<ExternalSourceArtifact> {
+        let policy = memory_policy_for_project(&project, inherited_policy)?;
+        match policy {
+            MemoryPolicy::Growable => {
+                project.manifest.build.alloc = Some(true);
+                project.manifest.build.fixed_heap_pages = None;
+            }
+            MemoryPolicy::Fixed(pages) => {
+                project.manifest.build.alloc = Some(false);
+                project.manifest.build.fixed_heap_pages = Some(pages);
+            }
+        }
         let graph = PackageGraph::load_with_source_overrides_and_external_artifacts(
             project,
             self.source_overrides.clone(),
@@ -98,6 +124,10 @@ impl ExternalSourceBuilds {
         .map_err(project_error)?;
         let mut compilation = graph.compilation();
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
+        validate_fixed_dependencies(
+            matches!(policy, MemoryPolicy::Fixed(_)),
+            &compilation.binary_artifacts,
+        )?;
         let project = &compilation.project;
         let resolution = resolve_packages(&compilation, Target::Library);
         print_warnings(&resolution.warnings, &resolution);
@@ -111,14 +141,9 @@ impl ExternalSourceBuilds {
         )
         .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
         let exports = build_exports(project, &resolution, &program, true)?;
-        let mut bytes = compile_with_locations(
-            &program,
-            &exports,
-            &backend_options(project),
-            &resolution,
-            true,
-            false,
-        )?;
+        let options = backend_options(project);
+        let mut bytes =
+            compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
         for dependency in compilation
             .binary_artifacts
             .iter()
@@ -159,6 +184,45 @@ impl ExternalSourceBuilds {
             bytes,
         })
     }
+}
+
+fn memory_policy_for_project(
+    project: &Project,
+    inherited_policy: Option<MemoryPolicy>,
+) -> CliResult<MemoryPolicy> {
+    if let Some(policy) = inherited_policy {
+        let parent_alloc = matches!(policy, MemoryPolicy::Growable);
+        if project
+            .manifest
+            .build
+            .alloc
+            .is_some_and(|child_alloc| child_alloc != parent_alloc)
+        {
+            return Err(CliError::export(format!(
+                "source package '{}' has a build.alloc setting that conflicts with its parent's memory policy",
+                project.manifest.package.name
+            )));
+        }
+        if let MemoryPolicy::Fixed(pages) = policy {
+            if project
+                .manifest
+                .build
+                .fixed_heap_pages
+                .is_some_and(|configured| configured != pages)
+            {
+                return Err(CliError::export(format!(
+                    "source package '{}' configures a different build.fixed_heap_pages value than its fixed-memory parent",
+                    project.manifest.package.name
+                )));
+            }
+        }
+        return Ok(policy);
+    }
+    Ok(if project.manifest.alloc() {
+        MemoryPolicy::Growable
+    } else {
+        MemoryPolicy::Fixed(project.manifest.fixed_heap_pages())
+    })
 }
 
 impl Drop for ExternalSourceBuilds {

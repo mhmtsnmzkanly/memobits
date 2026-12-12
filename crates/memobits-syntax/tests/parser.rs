@@ -783,6 +783,23 @@ fn nested_generic_closers_remain_separate_from_right_shift_tokens() {
 }
 
 #[test]
+fn applied_list_template_is_core_without_reserving_the_bare_nominal_name() {
+    use memobits_syntax::templates::{self, TemplateId};
+
+    let list = vec!["List".to_owned()];
+    let qualified_list = vec!["alloc".to_owned(), "List".to_owned()];
+    assert_eq!(
+        templates::lookup_applied(&list).map(|template| template.id),
+        Some(TemplateId::List)
+    );
+    assert_eq!(
+        templates::lookup_applied(&qualified_list).map(|template| template.id),
+        Some(TemplateId::List)
+    );
+    assert!(templates::lookup(&list).is_none());
+}
+
+#[test]
 fn indexing_chains_with_calls_fields_and_unary_precedence() {
     let parsed = parse(SourceId(0), "fn f() { -a[1 + 2].b()[0] * 3 }");
     assert!(parsed.diagnostics.is_empty());

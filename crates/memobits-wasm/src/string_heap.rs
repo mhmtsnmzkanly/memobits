@@ -104,7 +104,7 @@ fn bitmap_arg() -> MemArg {
 /// changing the heap cursor or free lists. Small requests round up to a size
 /// class and pop the smallest non-empty class that fits; large requests search
 /// the exact-size list first-fit.
-pub(super) fn reserve(table: u32) -> Function {
+pub(super) fn reserve(table: u32, fixed: bool) -> Function {
     // Locals: 0 len, 1 block, 2 previous, 3 pages, 4 end (i64), 5 size,
     // 6 class, 7 shift (reused as the class-head slot address).
     let mut body = Function::new([(3, ValType::I32), (1, ValType::I64), (3, ValType::I32)]);
@@ -139,7 +139,7 @@ pub(super) fn reserve(table: u32) -> Function {
         .local_get(BLOCK)
         .i32_eqz()
         .if_(BlockType::Empty);
-    extend_heap(&mut body);
+    extend_heap(&mut body, fixed);
     body.instruction(&I::Else);
     unlink_block(&mut body);
     body.instruction(&I::End);
@@ -168,7 +168,7 @@ pub(super) fn reserve(table: u32) -> Function {
         .else_()
         .local_get(SIZE)
         .local_set(LEN);
-    extend_heap(&mut body);
+    extend_heap(&mut body, fixed);
     body.instructions()
         .end()
         .else_()
@@ -431,7 +431,7 @@ pub(super) fn append(reserve: u32, release: u32) -> Function {
     body
 }
 
-fn extend_heap(body: &mut Function) {
+fn extend_heap(body: &mut Function, fixed: bool) {
     // Calculate the aligned exclusive end in i64, including the block header.
     body.instructions()
         .global_get(CURSOR_GLOBAL)
@@ -460,16 +460,21 @@ fn extend_heap(body: &mut Function) {
         .i32_wrap_i64()
         .local_tee(PAGES)
         .memory_size(0)
-        .i32_gt_u()
-        .if_(BlockType::Empty)
-        .local_get(PAGES)
-        .memory_size(0)
-        .i32_sub()
-        .memory_grow(0)
-        .i32_const(-1)
-        .i32_eq();
-    failure_if(body);
-    body.instruction(&I::End);
+        .i32_gt_u();
+    if fixed {
+        failure_if(body);
+    } else {
+        body.instructions()
+            .if_(BlockType::Empty)
+            .local_get(PAGES)
+            .memory_size(0)
+            .i32_sub()
+            .memory_grow(0)
+            .i32_const(-1)
+            .i32_eq();
+        failure_if(body);
+        body.instruction(&I::End);
+    }
 
     // Only publish the new extent after all checks, including memory.grow.
     body.instructions()

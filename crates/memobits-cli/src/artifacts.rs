@@ -471,6 +471,83 @@ pub(super) fn include_external_dependency_closures(
     Ok(())
 }
 
+/// Ensure a fixed-memory project does not link a binary package that can grow
+/// its own memory. Inspect embedded dependencies recursively as package
+/// artifacts may carry bundled modules in custom sections.
+pub(super) fn validate_fixed_dependencies(
+    fixed_memory: bool,
+    artifacts: &[BinaryPackageArtifact],
+) -> CliResult<()> {
+    if !fixed_memory {
+        return Ok(());
+    }
+    for artifact in artifacts {
+        if let Some(module) = find_growable_package(&artifact.wasm_module, &artifact.bytes)? {
+            return Err(CliError::export(format!(
+                "build.alloc = false cannot use binary dependency '{}' because package '{}' declares growable memory or contains memory.grow; rebuild that package with allocation growth disabled",
+                artifact.dependency_alias, module
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn find_growable_package(module: &str, wasm: &[u8]) -> CliResult<Option<String>> {
+    use std::borrow::Cow;
+
+    let mut pending = vec![(module.to_owned(), Cow::Borrowed(wasm))];
+    while let Some((module, wasm)) = pending.pop() {
+        if module_can_grow(wasm.as_ref())? {
+            return Ok(Some(module));
+        }
+        let bundled = memobits_package_abi::bundled_dependencies(wasm.as_ref())
+            .map_err(|error| CliError::export(error.to_string()))?;
+        pending.extend(
+            bundled
+                .into_iter()
+                .map(|dependency| (dependency.module, Cow::Owned(dependency.wasm))),
+        );
+    }
+    Ok(None)
+}
+
+fn module_can_grow(wasm: &[u8]) -> CliResult<bool> {
+    let mut can_grow = false;
+    for payload in wasmparser::Parser::new(0).parse_all(wasm) {
+        match payload.map_err(|error| CliError::export(error.to_string()))? {
+            wasmparser::Payload::ImportSection(imports) => {
+                for import in imports.into_imports() {
+                    if let wasmparser::TypeRef::Memory(memory) = import
+                        .map_err(|error| CliError::export(error.to_string()))?
+                        .ty
+                    {
+                        can_grow |= memory.maximum != Some(memory.initial);
+                    }
+                }
+            }
+            wasmparser::Payload::MemorySection(memories) => {
+                for memory in memories {
+                    let memory = memory.map_err(|error| CliError::export(error.to_string()))?;
+                    can_grow |= memory.maximum != Some(memory.initial);
+                }
+            }
+            wasmparser::Payload::CodeSectionEntry(body) => {
+                let mut operators = body
+                    .get_operators_reader()
+                    .map_err(|error| CliError::export(error.to_string()))?;
+                while !operators.eof() {
+                    let operator = operators
+                        .read()
+                        .map_err(|error| CliError::export(error.to_string()))?;
+                    can_grow |= matches!(operator, wasmparser::Operator::MemoryGrow { .. });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(can_grow)
+}
+
 fn dependency_directory(artifact_path: &Path) -> PathBuf {
     let mut name = artifact_path
         .file_name()

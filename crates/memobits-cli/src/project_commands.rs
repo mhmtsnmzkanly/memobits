@@ -1,7 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, set_flag, take_project, take_value};
 use super::artifacts::{
     default_build_output, default_test_output, include_external_dependency_closures,
-    write_atomically, write_build_artifact_set_atomically,
+    validate_fixed_dependencies, write_atomically, write_build_artifact_set_atomically,
 };
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, package_interface,
@@ -140,6 +140,7 @@ pub(super) fn project_command(
     }
     if command == "build" || command == "check" {
         include_external_dependency_closures(&mut compilation.binary_artifacts)?;
+        validate_fixed_dependencies(!project.manifest.alloc(), &compilation.binary_artifacts)?;
     }
     if command == "resolve"
         || command == "analyze-project"

@@ -8,6 +8,22 @@ use crate::types::{
 };
 use crate::validate::{operand_type, push};
 
+fn valid_core(
+    op: memobits_core::CoreOperation,
+    receiver: &Type,
+    argument: Option<&Type>,
+    output: &Type,
+) -> bool {
+    let u32_ty = Type::Primitive(Primitive::U32);
+    let resolve = |scalar| match scalar {
+        memobits_core::Scalar::U32 => &u32_ty,
+        memobits_core::Scalar::Receiver => receiver,
+    };
+    is_integer(receiver)
+        && op.parameter().map(resolve) == argument
+        && resolve(op.result()) == output
+}
+
 pub(super) fn validate(
     program: &Program,
     function: &Function,
@@ -230,14 +246,7 @@ pub(super) fn validate(
                     UnaryOp::Plus | UnaryOp::Negate => is_numeric(&input) && output == &input,
                     UnaryOp::Complement => is_integer(&input) && output == &input,
                     UnaryOp::Absolute => is_signed_integer(&input) && output == &input,
-                    UnaryOp::CountOnes
-                    | UnaryOp::CountZeros
-                    | UnaryOp::LeadingZeros
-                    | UnaryOp::TrailingZeros
-                    | UnaryOp::LeadingOnes
-                    | UnaryOp::TrailingOnes => {
-                        is_integer(&input) && output == &Type::Primitive(Primitive::U32)
-                    }
+                    UnaryOp::Core(op) => valid_core(*op, &input, None, output),
                 };
                 if !okay {
                     push(
@@ -313,40 +322,24 @@ pub(super) fn validate(
                     BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply | BinaryOp::Divide => {
                         both && is_numeric(&lhs) && output == &lhs
                     }
-                    BinaryOp::WrappingAdd
-                    | BinaryOp::WrappingMultiply
-                    | BinaryOp::WrappingSubtract
-                    | BinaryOp::SaturatingAdd
-                    | BinaryOp::SaturatingSubtract
-                    | BinaryOp::SaturatingMultiply
-                    | BinaryOp::BitwiseAnd
-                    | BinaryOp::BitwiseXor
-                    | BinaryOp::BitwiseOr => both && is_integer(&lhs) && output == &lhs,
-                    BinaryOp::ShiftLeft
-                    | BinaryOp::ShiftRight
-                    | BinaryOp::WrappingShiftLeft
-                    | BinaryOp::WrappingShiftRight => {
+                    BinaryOp::Saturating(_) => both && is_integer(&lhs) && output == &lhs,
+                    BinaryOp::ShiftLeft | BinaryOp::ShiftRight => {
                         is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
                     }
-                    BinaryOp::CheckedShiftLeft | BinaryOp::CheckedShiftRight => {
-                        is_integer(&lhs)
-                            && rhs == Type::Primitive(Primitive::U32)
+                    BinaryOp::Checked(checked) => {
+                        let valid_argument = match checked.parameter() {
+                            memobits_core::Scalar::Receiver => both,
+                            memobits_core::Scalar::U32 => rhs == Type::Primitive(Primitive::U32),
+                        };
+                        valid_argument
+                            && is_integer(&lhs)
                             && is_checked_option(program, &lhs, output)
-                    }
-                    BinaryOp::CheckedAdd
-                    | BinaryOp::CheckedSubtract
-                    | BinaryOp::CheckedMultiply
-                    | BinaryOp::CheckedDivide
-                    | BinaryOp::CheckedRemainder => {
-                        both && is_integer(&lhs) && is_checked_option(program, &lhs, output)
                     }
                     BinaryOp::MultiplyOverflowed => both && is_integer(&lhs) && output == &bool_ty,
                     BinaryOp::Power => {
                         is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
                     }
-                    BinaryOp::RotateLeft | BinaryOp::RotateRight => {
-                        is_integer(&lhs) && rhs == Type::Primitive(Primitive::U32) && output == &lhs
-                    }
+                    BinaryOp::Core(op) => valid_core(*op, &lhs, Some(&rhs), output),
                     BinaryOp::Remainder => both && is_integer(&lhs) && output == &lhs,
                     BinaryOp::Less
                     | BinaryOp::LessEqual
@@ -441,4 +434,31 @@ fn is_checked_option(program: &Program, lhs: &Type, output: &Type) -> bool {
         .types
         .get(id.0 as usize)
         .is_some_and(|ty| ty.is_scalar_option(&name, *payload))
+}
+
+#[cfg(test)]
+mod core_tests {
+    use super::*;
+    use memobits_core::{CoreRegistry, Method};
+
+    #[test]
+    fn reject_malformed_core_shapes_before_emission() {
+        let i8_ty = Type::Primitive(Primitive::I8);
+        let u32_ty = Type::Primitive(Primitive::U32);
+        let bad = Type::Primitive(Primitive::F32);
+        let inline = |name| match CoreRegistry::resolve(name) {
+            Some(Method::Inline(op)) => op,
+            _ => panic!("expected inline operation"),
+        };
+        let count = inline("leading_zeros");
+        let rotate = inline("rotate_left");
+        assert!(valid_core(count, &i8_ty, None, &u32_ty));
+        assert!(!valid_core(count, &bad, None, &u32_ty));
+        assert!(!valid_core(count, &i8_ty, None, &i8_ty));
+        assert!(!valid_core(count, &i8_ty, Some(&u32_ty), &u32_ty));
+        assert!(valid_core(rotate, &i8_ty, Some(&u32_ty), &i8_ty));
+        assert!(!valid_core(rotate, &i8_ty, None, &i8_ty));
+        assert!(!valid_core(rotate, &i8_ty, Some(&i8_ty), &i8_ty));
+        assert!(!valid_core(rotate, &i8_ty, Some(&u32_ty), &u32_ty));
+    }
 }

@@ -1,5 +1,4 @@
 use aggregates;
-use alloc::List;
 use collections;
 use collections::{Scale, Shelf, Weighed};
 

@@ -1,4 +1,4 @@
-//! The alloc layer: `use alloc::List;` and `[build] alloc = true|false`.
+//! Core Lists, legacy imports and fixed or growable guest memory.
 
 mod common;
 #[path = "common/project.rs"]
@@ -70,6 +70,7 @@ const LIST_BODY: &str = include_str!("fixtures/alloc_layer/list_body.mb");
 #[test]
 fn list_imports_work_in_every_form() {
     for (label, source) in [
+        ("bare", LIST_BODY.to_owned()),
         ("direct", format!("use alloc::List;\n{LIST_BODY}")),
         ("grouped", format!("use alloc::{{List}};\n{LIST_BODY}")),
         (
@@ -81,7 +82,7 @@ fn list_imports_work_in_every_form() {
             ),
         ),
     ] {
-        for build in ["", "alloc = true"] {
+        for build in ["", "alloc = true", "alloc = false"] {
             let project = make_fixture(build, &source);
             let run = project.run(&["run"]);
             succeeds(&run);
@@ -92,43 +93,119 @@ fn list_imports_work_in_every_form() {
 }
 
 #[test]
-fn list_without_an_import_is_an_unknown_type_with_a_note() {
+fn fixed_pool_works_in_source_standalone_tests_and_components() {
+    let source = include_str!("../../../examples/topics/fixed-list/src/main.mb");
+    let project = make_fixture("alloc = false", source);
+    let bytes = project.artifact("list.wasm");
+    let fixed = shape(&bytes);
+    let (pages, max) = fixed.memory.unwrap();
+    assert_eq!(max, Some(pages));
+    assert!(!fixed.grows);
+    for args in [&["run"][..], &["run", "list.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(100)\n");
+    }
+    succeeds(&project.run(&["build", "--tests", "--output", "checks.wasm"]));
+    let checks = shape(&fs::read(project.0.join("checks.wasm")).unwrap());
+    assert!(!checks.grows);
+    let (initial, maximum) = checks.memory.unwrap();
+    assert_eq!(maximum, Some(initial));
+    let tests = project.run(&["test"]);
+    succeeds(&tests);
+    assert!(stdout(&tests).contains("2 passed; 0 failed"));
+    succeeds(&project.run(&["build", "--component", "--output", "component.wasm"]));
+    let component = shape(&fs::read(project.0.join("component.wasm")).unwrap());
+    assert!(!component.grows);
+    assert_eq!(component.memory, fixed.memory);
+    #[cfg(feature = "wasmtime")]
+    for file in ["list.wasm", "component.wasm"] {
+        let run = project.run(&["exec", file]);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(100)\n");
+    }
+    project.set_build("alloc = false\nfixed_heap_pages = 2");
+    let larger = shape(&project.artifact("two.wasm"));
+    assert_eq!(larger.memory, Some((pages + 1, Some(pages + 1))));
+    assert!(!larger.grows);
+    project.set_build("alloc = true");
+    let growable = shape(&project.artifact("grow.wasm"));
+    assert!(growable.grows);
+    assert_eq!(growable.memory.unwrap().0 + 1, pages);
+}
+
+#[test]
+fn fixed_pool_exhaustion_traps_and_more_pages_allow_the_same_request() {
+    let source = r#"fn main() -> u32 {
+        var bytes: List<u8> = [];
+        bytes.reserve(65536);
+        bytes.push(1);
+        bytes.len()
+    }"#;
+    let project = make_fixture("alloc = false", source);
+    // Beyond 64 KiB, large blocks use exact sizes. The 8-byte header
+    // and payload exactly fill two pages. One extra byte must fail.
+    let two = "alloc = false\nfixed_heap_pages = 2";
+    let fits = make_fixture(two, &source.replace("65536", "131064"));
+    succeeds(&fits.run(&["run"]));
+    let over = make_fixture(two, &source.replace("65536", "131065"));
+    assert!(stderr(&over.run(&["run"])).contains("guest heap allocation failed"));
+    // The block header also needs space.
+    project.artifact("full.wasm");
+    for args in [&["run"][..], &["run", "full.wasm"]] {
+        let output = project.run(args);
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("guest heap allocation failed"),
+            "{output:?}"
+        );
+    }
+    for setting in ["alloc = false\nfixed_heap_pages = 2", "alloc = true"] {
+        project.set_build(setting);
+        let run = project.run(&["run"]);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: u32(1)\n");
+    }
+}
+
+#[test]
+fn fixed_pool_reuses_released_nested_lists() {
+    let project = make_fixture(
+        "alloc = false",
+        r#"
+        fn batch() -> u32 {
+            var outer: List<List<u8>> = [];
+            var inner: List<u8> = [];
+            inner.reserve(8192);
+            inner.push(42);
+            outer.push(inner);
+            outer[0].len()
+        }
+        fn main() -> u32 {
+            var count := 0u32;
+            loop {
+                if count == 200 { break; }
+                count += batch();
+            }
+            count
+        }
+    "#,
+    );
+    let run = project.run(&["run"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: u32(200)\n");
+}
+
+#[test]
+fn fixed_pool_rejects_box_even_through_module_import() {
     for source in [
-        LIST_BODY.to_owned(),
-        // `use alloc::List;` of another symbol or the module path alone is not enough.
-        format!("use alloc;\n{LIST_BODY}"),
-        LIST_BODY.replace("List<u8>", "alloc::List<u8>"),
+        "use alloc::Box; fn main() -> i32 { 1 }",
+        "use alloc; fn main() -> i32 { let x: alloc::Box<i32> = alloc::Box(1); 1 }",
     ] {
-        let project = make_fixture("", &source);
-        for command in ["check", "build", "run"] {
-            let text = fails_with(&project.run(&[command]), "NE003");
-            assert!(text.contains("unknown type 'List'"), "{text}");
-            assert!(
-                text.contains("note: add `use alloc::List;` to use List"),
-                "{text}"
-            );
-        }
+        let output = make_fixture("alloc = false", source).run(&["check"]);
+        assert!(!output.status.success());
+        assert!(stderr(&output).contains("alloc = false"), "{output:?}");
     }
-}
-
-#[test]
-fn alloc_false_rejects_alloc_imports_naming_the_setting() {
-    for import in ["use alloc::List;", "use alloc::{List};", "use alloc;"] {
-        let source = format!("{import}\nfn main() -> i32 {{ 1 }}");
-        let project = make_fixture("alloc = false", &source);
-        for command in ["check", "build", "run", "test"] {
-            let text = fails_with(&project.run(&[command]), "ME012");
-            assert!(text.contains("`[build] alloc = false`"), "{import}: {text}");
-        }
-    }
-}
-
-#[test]
-fn alloc_false_list_without_an_import_names_the_setting_in_the_note() {
-    let project = make_fixture("alloc = false", LIST_BODY);
-    let text = fails_with(&project.run(&["check"]), "NE003");
-    assert!(text.contains("`[build] alloc = false`"), "{text}");
-    assert!(!text.contains("add `use alloc::List;`"), "{text}");
 }
 
 #[test]

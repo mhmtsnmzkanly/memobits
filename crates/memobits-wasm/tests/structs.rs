@@ -225,6 +225,7 @@ fn a_struct_larger_than_the_frame_cap_is_a_backend_diagnostic() {
     let exports = BTreeMap::from([("main".to_string(), memobits_ir::FunctionId(0))]);
     let options = memobits_wasm::CompileOptions {
         stack_size: 32 * 1024,
+        fixed_heap_pages: None,
     };
     let errors = memobits_wasm::compile_with(&program, &exports, &options).unwrap_err();
     assert!(

@@ -543,10 +543,13 @@ fn resolve_with_packages(
             ));
             continue;
         };
-        if module == templates::ALLOC_MODULE && !project.manifest.alloc() {
+        if module == templates::ALLOC_MODULE
+            && !project.manifest.alloc()
+            && reference.path.rsplit("::").next() == Some("Box")
+        {
             result.diagnostics.push(error(
                 12,
-                "module 'alloc' is unavailable: the project sets `[build] alloc = false`".into(),
+                "Box is unavailable: the project sets `[build] alloc = false`".into(),
                 reference.span,
             ));
             continue;

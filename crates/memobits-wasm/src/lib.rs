@@ -40,7 +40,7 @@ mod float_format;
 mod function_values;
 mod interpolation;
 mod layout;
-mod list_descriptor;
+use memobits_core::list_descriptor;
 mod memory;
 use entry_adapter::{
     component_outcome_has_string_error, outcome_entry, EntryAdapter, LibraryAdapter,
@@ -48,7 +48,7 @@ use entry_adapter::{
 mod numerics;
 mod operations;
 mod recursive;
-mod string_descriptor;
+use memobits_core::string_descriptor;
 mod string_heap;
 mod utf8;
 mod validation;
@@ -119,12 +119,16 @@ pub const RESERVED_BYTES: u32 = 16;
 pub struct CompileOptions {
     /// Stack size in bytes; a non-zero multiple of 16 that fits a 32-bit memory.
     pub stack_size: u32,
+    /// Fixed number of heap pages reserved above static data. `None` keeps the
+    /// growable heap used by the raw backend APIs.
+    pub fixed_heap_pages: Option<u32>,
 }
 
 impl Default for CompileOptions {
     fn default() -> Self {
         Self {
             stack_size: DEFAULT_STACK_SIZE,
+            fixed_heap_pages: None,
         }
     }
 }
@@ -776,6 +780,7 @@ fn compile_target(
         &heap_strings,
         component_abi,
         package_abi,
+        options.fixed_heap_pages,
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
     .map_err(|message| vec![diagnostic(message, None)])

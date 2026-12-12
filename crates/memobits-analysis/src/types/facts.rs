@@ -17,6 +17,9 @@ pub struct ExprId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpressionFact {
     pub id: ExprId,
+    /// Set only when resolution selected the compiler-owned integer method.
+    pub(crate) core_method: Option<memobits_core::Method>,
+    pub(crate) string_method: Option<memobits_core::string::StringMethod>,
     pub span: Span,
     pub ty: Option<IrType>,
     /// Used only while lowering the same borrowed syntax tree.
@@ -306,6 +309,8 @@ pub struct FunctionFacts {
     pub explicit_asserts: Vec<ExprId>,
     /// `char::from_u32(value)` calls.
     pub char_from_u32: Vec<ExprId>,
+    /// Built-in `List::with_capacity(value)` calls selected by type checking.
+    pub list_with_capacity: Vec<ExprId>,
     /// `==` / `!=` on a payload-free enum: compared by tag.
     pub enum_equalities: Vec<ExprId>,
     pub explicit_replaces: Vec<ExprId>,

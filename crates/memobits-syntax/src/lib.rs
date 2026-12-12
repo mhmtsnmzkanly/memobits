@@ -7,7 +7,7 @@ pub use literals::NumberLiteral;
 /// Associated functions of built-in types, called `Type::name(...)`. A built-in
 /// type has no declaration to extend, so the compiler provides these itself;
 /// resolution accepts the path and the type checker types the call.
-pub const BUILTIN_ASSOCIATED_FUNCTIONS: &[(&str, &str)] = &[("char", "from_u32")];
+pub use memobits_core::intrinsics::BUILTIN_ASSOCIATED_FUNCTIONS;
 
 mod associated;
 mod ast;

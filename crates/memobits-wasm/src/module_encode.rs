@@ -11,6 +11,7 @@ pub(super) fn encode(
     heap_strings: &[memobits_ir::HeapStrings],
     component_abi: bool,
     package_abi: bool,
+    fixed_heap_pages: Option<u32>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let structs = struct_layouts(&program.types)?;
     let sizes = program
@@ -34,6 +35,7 @@ pub(super) fn encode(
         calls,
         heap_strings,
         package_abi,
+        fixed_heap_pages,
     )
 }
 
@@ -69,6 +71,7 @@ pub(super) fn encode_frames(
         &[],
         &program.heap_strings(),
         false,
+        None,
     )
     .map(|(bytes, _)| bytes)
 }
@@ -137,6 +140,7 @@ pub(super) fn encode_frames_traced(
     calls: &[HashMap<u32, memobits_ir::Signature>],
     heap_strings: &[memobits_ir::HeapStrings],
     package_abi: bool,
+    fixed_heap_pages: Option<u32>,
 ) -> Result<(Vec<u8>, Vec<Span>), String> {
     let mut reachable = BTreeSet::new();
     let mut pending = exports.values().copied().collect::<Vec<_>>();
@@ -863,18 +867,28 @@ pub(super) fn encode_frames_traced(
     if let Some(copy) = heap_copy_index {
         code.function(&string_heap::copy_ranges(copy + 2));
         code.function(&string_heap::releaser(heap_table));
-        code.function(&string_heap::reserve(heap_table));
+        code.function(&string_heap::reserve(
+            heap_table,
+            fixed_heap_pages.is_some(),
+        ));
+        let list_heap = list_descriptor::Heap {
+            reserve: copy + 2,
+            release: copy + 1,
+            header_bytes: string_heap::HEADER_BYTES,
+            max_memory_bytes: (memory::MAX_PAGES * memory::PAGE_BYTES) as i64,
+            load_capacity: string_heap::load_capacity,
+        };
         if has_list_push {
-            code.function(&list_descriptor::append(copy + 2, copy + 1));
+            code.function(&list_descriptor::append(list_heap));
         }
         if has_string_append {
             code.function(&string_heap::append(copy + 2, copy + 1));
         }
         if has_list_reserve {
-            code.function(&list_descriptor::reserve(copy + 2, copy + 1));
+            code.function(&list_descriptor::reserve(list_heap));
         }
         if has_list_shrink {
-            code.function(&list_descriptor::shrink(copy + 2, copy + 1));
+            code.function(&list_descriptor::shrink(list_heap));
         }
     }
     if utf8.is_some() {
@@ -1054,15 +1068,31 @@ pub(super) fn encode_frames_traced(
         || strings.start.is_some()
         || console_write_str
         || console_read_line;
+    let static_pages = static_layout.pages();
+    let memory_pages = if heap_copy_index.is_some() {
+        if let Some(heap_pages) = fixed_heap_pages {
+            if heap_pages == 0 {
+                return Err("fixed heap capacity must reserve at least one 64 KiB page when the program allocates".into());
+            }
+            static_pages
+                .checked_add(u64::from(heap_pages))
+                .filter(|pages| *pages <= memory::MAX_PAGES)
+                .ok_or("fixed heap capacity exceeds the supported Wasm memory size")?
+        } else {
+            memory::MAX_PAGES
+        }
+    } else {
+        static_pages
+    };
     if has_memory {
-        let pages = static_layout.pages();
+        let initial_pages = if fixed_heap_pages.is_some() {
+            memory_pages
+        } else {
+            static_pages
+        };
         memories.memory(MemoryType {
-            minimum: pages,
-            maximum: Some(if heap_copy_index.is_some() {
-                memory::MAX_PAGES
-            } else {
-                pages
-            }),
+            minimum: initial_pages,
+            maximum: Some(memory_pages),
             memory64: false,
             shared: false,
             page_size_log2: None,
@@ -1099,8 +1129,12 @@ pub(super) fn encode_frames_traced(
     if heap_copy_index.is_some() {
         // Concat always has a String frame cell and an allocation trap site.
         debug_assert!(has_frames && has_traps);
-        let heap_start = align_up(static_layout.end(), string_heap::BLOCK_ALIGN)
-            .ok_or("heap start exceeds Wasm32 address space")?;
+        let heap_start = if fixed_heap_pages.is_some() {
+            (static_pages * memory::PAGE_BYTES) as u32
+        } else {
+            align_up(static_layout.end(), string_heap::BLOCK_ALIGN)
+                .ok_or("heap start exceeds Wasm32 address space")?
+        };
         let heap_global = GlobalType {
             val_type: ValType::I32,
             mutable: true,

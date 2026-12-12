@@ -1,0 +1,30 @@
+// Reserve once. A logical limit of 100 still applies if the allocator
+// returns a larger block. The capacity guard prevents a growth request.
+fn collect(limit: u32) -> List<u32> {
+    var numbers: List<u32> = List::with_capacity(100);
+    loop {
+        if numbers.len() == limit { break; }
+        if numbers.len() == 100 { break; }
+        if numbers.len() == numbers.capacity() { break; }
+        let next := numbers.len() + 1;
+        numbers.push(next);
+    }
+    numbers
+}
+
+fn main() -> i32 {
+    let numbers := collect(120);
+    numbers.len() as i32
+}
+
+test fn stops_before_growth() {
+    let numbers := collect(120);
+    assert(numbers.len() == 100);
+    assert(numbers[99] == 100);
+}
+
+test fn accepts_short_input() {
+    let numbers := collect(3);
+    assert(numbers.len() == 3);
+    assert(numbers[2] == 3);
+}

@@ -10,8 +10,8 @@ was sufficient in the stress-test programs.
 
 The accepted [platform layers and memory model](../language/decisions.md) and
 ENG-03 in the [feature inventory](../language/feature-inventory.md) distinguish
-core, alloc and platform. `[build] alloc = false` disables guest allocation
-support in the admitted core-only programs. Enabling alloc does not itself
+core, alloc and platform. `[build] alloc = false` disables guest memory growth.
+Core Lists can reuse storage in an optional fixed pool. Enabling alloc does not itself
 require an allocator in an artifact that never allocates. The current
 allocation-layer regression tests inspect helper functions, memory.grow and
 fixed memory limits. ABI-generated copies and host allocations are distinct;

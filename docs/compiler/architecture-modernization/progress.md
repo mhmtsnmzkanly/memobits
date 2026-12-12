@@ -1410,3 +1410,158 @@ default and nested speculative inference is bounded.
 OWN-08 String follow-up: a direct `share string` parameter can be replaced
 with an owned internal call result, including when the share is forwarded.
 The RHS is staged before replacement; capped-memory tests cover caller cleanup.
+
+### Core pilot — in progress (base 65ca865)
+
+See [goal](CORE_GOAL.md) and [inventory](core-inventory.md). Six integer
+bit-count methods shared duplicated name lists across typing, constant
+evaluation and lowering. The new Rust core package owns lookup, folding and
+optional emission. IR validation remains independent. No source API changes.
+Local checks passed with cargo build --offline -p memobits-cli,
+cargo test --offline -p memobits-core --all-features (1), cargo test --offline
+-p memobits-cli --test g6_numerics (25), and the guide (284 tests, source and
+standalone run/exec returned Ok(42)). Both pilot binaries matched the recorded
+baseline byte for byte (82 and 426 bytes). Full corpus and CI remain pending.
+Next review checked i32 addition and expand the inventory. Platform namespaces
+are proposed only.
+
+### 2026-12-12 — Core integer migration and intrinsic contracts
+
+Local working tree based on `65ca865`, Rust and Cargo 1.98.1. See the
+[inventory](core-inventory.md) and [extension contract](../../../crates/memobits-core/README.md).
+The two pilots now use the Core path. Analysis resolves 34 integer methods
+once. Seventeen use inline typed IR operations, with dedicated paths for
+traps, scratch locals and aggregate results. Core owns seven built-in
+contracts and the Unicode scalar predicate. Rust consumers matching the
+old IR variants must update their matches.
+
+Static evaluation of bit counts now uses the receiver width. Using the
+u32 result width for a u8 input previously caused a false division-by-zero
+diagnostic. The guide now has 285 tests. No new source syntax or grants.
+
+Local verification (Cargo commands used `--locked --offline`):
+
+- `cargo check --workspace --all-targets` and
+  `cargo check -p memobits-cli --no-default-features` passed.
+- `cargo test -p memobits-core` passed six tests with default features
+  and six with `--all-features`.
+- `cargo clippy --workspace --all-targets` passed with existing single-element
+  loop warnings in f04_temporary_fields and d2_owned_struct_transport.
+- An intermediate `cargo test --workspace --no-fail-fast` passed 2,061
+  tests but failed rustdoc compilation for analysis and resolve (E0463).
+  `cargo test --workspace --doc` passed on the final sources. The entire
+  intermediate run is not counted as a green final workspace run.
+- `cargo test -p memobits-core --all-features -p memobits-ir -p memobits-syntax -p memobits-analysis -p memobits-wasm --no-fail-fast`
+  passed 747 tests on final sources.
+- `cargo test -p memobits-cli --test f1_followups --test fw03_followups`
+  passed 22 tests.
+- `cargo test -p memobits-cli --test g6_numerics --test trap_reports_cli --test examples_documented --no-fail-fast`
+  passed 37 tests. Both pilot binaries matched their original bytes
+  (426 and 82), including import sections. The guide produced 3,694 bytes
+  for standalone Wasm and 4,060 bytes for the component.
+- `bash .github/scripts/cli-smoke.sh debug default` passed. The guide's
+  source, standalone run and exec, and component exec returned Ok(42).
+  `mb test --project examples/guide/project.toml` passed 285 tests.
+- Before the String migration, `cargo test -p memobits-cli --no-default-features --test g6_numerics --test trap_reports_cli --test f1_followups --test fw03_followups`
+  passed 55 tests. The light CLI smoke test passed 285 guide checks and
+  rejected exec as expected. The default build was restored.
+
+### 2026-12-12 — Core String contracts and Wasm32 descriptor
+
+Local changes on the same base. The [String inventory](core-inventory.md)
+records method selection, allocation and lifetime boundaries. The shared
+descriptor moved from the backend into Core with the same wire layout.
+The position of the allocation header and the byte length of non-ASCII
+literals now have explicit regression coverage. No source API changes.
+
+- `cargo test --offline --locked -p memobits-cli --test cli --test f04_temporary_fields --test h4_box --test fw07_memory_stability --no-fail-fast`
+  passed 462 tests including borrowed receivers, temporary cleanup, List
+  access, boxed values and memory stability.
+- `cargo test --locked --offline -p memobits-core --all-features -p memobits-analysis -p memobits-wasm -p memobits-ownership --no-fail-fast`
+  passed 601 tests. Core alone passed seven tests without the Wasm feature.
+  The CLI String subset passed 52 tests. The guide passed 285 tests.
+  Both the standalone guide and its component matched their pre-String
+  migration binaries byte for byte. The two integer pilots also matched.
+
+### 2026-12-12 — Shared descriptor and List storage migration
+
+Local changes on base `65ca865`. The [List inventory](core-inventory.md)
+records the heap boundary. Core now emits List capacity, slot append,
+reserve and shrink. The backend passes allocator metadata and function
+indices and selects the helpers used in a module. Source imports and
+allocation permissions remain unchanged.
+
+- Six local programs using empty lists, push, reserve, shrink and combined
+  operations matched the pre-migration Wasm byte for byte (554, 1,610,
+  1,581, 1,533, 2,329 and 2,137 bytes). They produced 7, 10, 23, 7, 11
+  and 11 respectively, including seven bytes from the UTF-8 literal.
+- `cargo test --locked --offline -p memobits-cli --test e1b_lists --test alloc_layer --test fw07_memory_stability --test cli --no-fail-fast`
+  passed 429 tests. The guide passed 285 tests and returned Ok(42)
+  from source, standalone Wasm run/exec and component exec. Both guide
+  artifacts and the two integer pilots matched the earlier binaries.
+- `cargo test --offline --locked -p memobits-core --all-features -p memobits-wasm --no-fail-fast`
+  passed 216 tests. Nine Core tests passed again after the descriptor
+  test adjustment. Workspace Clippy reported the same two existing warnings.
+  Formatting, local documentation links and diff whitespace checks passed.
+  No remote CI run. Next, inventory fixed-memory storage and growth checks
+  before changing the source-level List contract.
+
+### 2026-12-12 — MEM-01 fixed-memory List slice
+
+Local working tree based on `65ca865`. See the
+[language decision](../../language/decisions.md#fixed-memory-and-core-lists-2026-12-12),
+[manifest reference](../../language/builtins-and-stdlib.md) and
+[fixed List example](../../../examples/topics/fixed-list/README.md).
+`List<T>` resolves without an import. Legacy imports and a non-generic
+user type named List remain valid. Fixed builds emit no memory.grow and
+set the maximum to the initial page count. Modules with allocator helpers
+reserve a reusable pool of one 64 KiB page by default. This changes the
+old allocator-free guarantee. The compiler sizes stack and static regions
+and adds configured pool pages. It does not infer a maximum for every loop.
+The build rejects conflicting explicit source policies and growable binary
+dependencies. The limit applies to each module independently.
+
+Local checks used Cargo with `--locked --offline`:
+
+- `cargo test -p memobits-project` passed 18 tests.
+- `cargo test -p memobits-resolve --test roots -p memobits-analysis --test types -p memobits-syntax --test parser` passed 123 tests.
+- `cargo test -p memobits-wasm --test stack` passed all 40 tests.
+- `cargo test -p memobits-cli --test examples_documented` passed all four
+  checks, including example formatting, source and standalone output.
+- `mb test --project examples/guide/project.toml` passed 286 tests.
+  The guide returned Ok(42) from source, standalone run/exec and component
+  exec. The fixed-list example returned 100 and passed both tests. The
+  allocator-free core-only example returned Ok(57911) and passed six tests.
+
+- `cargo test -p memobits-cli --test alloc_layer --test e1b_lists --test h4_box --test host_capability_cli --test fw07_memory_stability --test cli`
+  passed 475 tests. The final `fixed_memory_packages` target passed six
+  tests including a UTF-8 binary round trip and nested bundle rejection.
+- Workspace Clippy passed with the two existing single-element loop
+  warnings. Formatting and whitespace checks passed.
+
+Remaining MEM-01 work includes fallible insertion and automatic storage
+bounds. Box, heap-producing String operations and capturing owned closures
+retain their existing gates. No platform changes or remote CI run.
+
+### 2026-12-12 — List capacity constructor follow-up
+
+Added `List::with_capacity(n)` using the existing empty-List and checked
+`ListReserve` path. The constructor relies on an expected `List<T>` type,
+reserves storage before returning its local owner, and reports missing type
+context, wrong arity and non-`u32` capacity arguments. Updated the runnable
+guide and fixed-memory example; fixed-memory builds still use their explicit
+pool ceiling and do not gain `memory.grow`.
+
+- `cargo test --offline --locked -j2 -p memobits-analysis --test types` passed
+  all 30 tests, including constructor negative cases.
+- `cargo test --offline --locked -j2 -p memobits-cli --test alloc_layer fixed_pool_works_in_source_standalone_tests_and_components`
+  passed; source and standalone fixed-memory runs returned `i32(100)`.
+- `mb test --project examples/topics/fixed-list/project.toml` passed 2 tests;
+  `mb test --project examples/guide/project.toml` passed 286 tests.
+- Guide source and standalone Wasm returned `Ok(i32(42))`; fixed-list source
+  and standalone Wasm returned `i32(100)`. `cargo fmt --all -- --check` passed.
+
+Associated construction currently requires contextual type inference, for
+example `var xs: List<i32> = List::with_capacity(100);`. No automatic sizing
+for dynamic loops is inferred; fixed pool exhaustion remains a checked guest
+trap.

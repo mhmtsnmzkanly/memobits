@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+memobits-core = { path = "../memobits-core", features = ["wasm-encoder"] }
 memobits-entry-abi = { path = "../memobits-entry-abi" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
 memobits-ir = { path = "../memobits-ir" }

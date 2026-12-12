@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+memobits-core = { path = "../memobits-core" }
 memobits-diagnostics = { path = "../memobits-diagnostics" }
 memobits-syntax = { path = "../memobits-syntax" }
 memobits-project = { path = "../memobits-project" }

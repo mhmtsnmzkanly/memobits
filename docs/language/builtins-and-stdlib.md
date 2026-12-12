@@ -13,7 +13,7 @@ Conventions used in the tables below:
   or owned `self` (moves the receiver). Non-receiver parameters are owned unless
   marked `borrow` or `share`.
 - **Layer** indicates whether the operation works with `[build] alloc = false`
-  (`core`) or requires the heap allocator (`alloc`; rejected with `TE033` or
+  (`core`) or requires allocation-enabled builds (`alloc`; rejected with `TE033` or
   `ME012` when `alloc = false`).
 
 ## Built-in free functions and ownership conversions
@@ -100,31 +100,35 @@ produces an `Err(Utf8Error)`.
 
 ## Collections: `List<T>` and `array<T, N>`
 
-### `List<T>` (`use alloc::List;`)
+### `List<T>` (Core)
 
-`List<T>` lives in the virtual `alloc` module (`use alloc::List;`, or
-`use alloc;` with `alloc::List<T>`). Absent imports fail with `NE003`;
-`[build] alloc = false` fails with `ME012`. An empty literal `[]` allocates no
+Use `List<T>` directly. Existing imports such as `use alloc::List;` and
+`use alloc;` with `alloc::List<T>` remain compatible. In fixed memory,
+`reserve` and growth can trap if the pool cannot supply a block. Check
+`xs.len() < xs.capacity()` before pushing to avoid growth after reserving
+space. See [fixed-list](../../examples/topics/fixed-list/README.md).
+An empty literal `[]` allocates no
 heap block until elements are added. `List<T>` has no `is_empty()` method — use
 `xs.len() == 0`.
 
 | Operation / Method | Mode | Layer | Behavior and rules |
 | --- | --- | --- | --- |
-| `[]` / `[a, b, c]` | — | `alloc` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
-| `len() -> u32` | `borrow self` | `alloc` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct call results. |
-| `capacity() -> u32` | `borrow self` | `alloc` | Current element capacity. Supported for a local List and places rooted in a local; does not consume or mutate the List. |
-| `reserve(additional: u32) -> Unit` | `share self` | `alloc` | Ensures capacity for at least `len() + additional` elements; does not change length or shrink existing capacity. |
-| `shrink() -> Unit` | `share self` | `alloc` | Releases unused capacity while retaining elements. An empty List releases its backing allocation and has capacity `0`. |
-| `get(index: u32) -> T?` | `borrow self` | `alloc` | **Primitive elements only** (`TE022` for non-copyable elements; use `xs[i]` in place or `pop()`/`remove()`). Returns `None` when `index >= len()`. |
-| `contains(value: T) -> bool` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
-| `index_of(value: T) -> u32?` | `borrow self` | `alloc` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
-| `push(value: T) -> Unit` | `share self` | `alloc` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`) or an owned temporary List call result. |
-| `pop() -> T?` | `share self` | `alloc` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
-| `insert(index: u32, value: T) -> Unit` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
-| `remove(index: u32) -> T` | `share self` | `alloc` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
-| `clear() -> Unit` | `share self` | `alloc` | Releases all elements and sets length to `0`, retaining capacity. |
-| `xs[i]` / `xs[i] = v` | — | `alloc` | Bounds-checked `u32` indexing (`RE007` if `i >= len()`). Primitives copy on read; non-copyable elements are places (`borrow`/`share`/projections/`match`/`replace`/`swap`; moving out directly is `TE022`; overwriting releases the previous owner). |
-| `loop x in xs` | `borrow` | `alloc` | Binds immutable copies for primitive elements and immutable `borrow T` loans for non-copyable elements. Active loan blocks mutation/moves of `xs` (`BE005`). |
+| `[]` / `[a, b, c]` | — | `core` | Contextual construction when `List<T>` is expected; elements evaluate in written order and owners move in. |
+| `List::with_capacity(n)` | — | `core` | Constructs an empty List with capacity for at least `n` elements. The result needs an expected `List<T>` type (usually an annotated binding); allocation failure traps and leaves no partially initialized List. |
+| `len() -> u32` | `borrow self` | `core` | Number of elements. Works on locals, references, field/element places, `Box<List<T>>`, and direct call results. |
+| `capacity() -> u32` | `borrow self` | `core` | Current element capacity. Supported for a local List and places rooted in a local; does not consume or mutate the List. |
+| `reserve(additional: u32) -> Unit` | `share self` | `core` | Ensures capacity for at least `len() + additional` elements; does not change length or shrink existing capacity. |
+| `shrink() -> Unit` | `share self` | `core` | Releases unused capacity while retaining elements. An empty List releases its backing allocation and has capacity `0`. |
+| `get(index: u32) -> T?` | `borrow self` | `core` | **Primitive elements only** (`TE022` for non-copyable elements; use `xs[i]` in place or `pop()`/`remove()`). Returns `None` when `index >= len()`. |
+| `contains(value: T) -> bool` | `borrow self` | `core` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
+| `index_of(value: T) -> u32?` | `borrow self` | `core` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
+| `push(value: T) -> Unit` | `share self` | `core` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`) or an owned temporary List call result. |
+| `pop() -> T?` | `share self` | `core` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
+| `insert(index: u32, value: T) -> Unit` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
+| `remove(index: u32) -> T` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
+| `clear() -> Unit` | `share self` | `core` | Releases all elements and sets length to `0`, retaining capacity. |
+| `xs[i]` / `xs[i] = v` | — | `core` | Bounds-checked `u32` indexing (`RE007` if `i >= len()`). Primitives copy on read; non-copyable elements are places (`borrow`/`share`/projections/`match`/`replace`/`swap`; moving out directly is `TE022`; overwriting releases the previous owner). |
+| `loop x in xs` | `borrow` | `core` | Binds immutable copies for primitive elements and immutable `borrow T` loans for non-copyable elements. Active loan blocks mutation/moves of `xs` (`BE005`). |
 
 ### `array<T, N>` (`core`)
 
@@ -285,11 +289,23 @@ Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
 - `[build]`:
   - `stack_size`: bytes, default `1048576` (1 MiB), valid range `4096..=268435456`,
     must be a multiple of `16` (`PE007` otherwise).
-  - `alloc`: boolean, default `true`. Setting `alloc = false` produces a
-    core-only module with no allocator and no `memory.grow` (`ME012` on `alloc`
-    imports, `TE033` on heap-allocating operations).
+  - `alloc` defaults to `true`. With `false`, generated Wasm memory has equal
+    initial and maximum sizes and no `memory.grow`. List blocks can be
+    allocated and reused within that memory. Box, owned closures with
+    captures and heap-producing string operations still require `true`.
+  - `fixed_heap_pages` applies only with `alloc = false`. It defaults to
+    one 64 KiB page. The range is 1–65,534, subject to a total limit of
+    65,535 pages including the stack and static data. Modules without
+    allocator helpers do not reserve this pool. Block headers, size-class rounding, alignment
+    and temporary storage during resizing count toward the budget.
 - `[host]`: `profile = "cli"` and `[[host.imports]]` entries (`module`, `name`,
   `params`, `result`).
+
+Source dependencies inherit the root memory policy. Conflicting explicit
+settings are rejected. A fixed build rejects binary dependencies with a
+growable memory declaration or a `memory.grow` instruction, including
+embedded packages. A separately instantiated module has its own memory.
+The page count is per module, not a process-wide host limit.
 
 ### Supported CLI console capabilities (`memobits:console`)
 
@@ -390,7 +406,7 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 | `NE` | Name | Name resolution errors (`NE003` unknown name / missing `alloc` import, `NE004` unknown local variant, `NE006` duplicate variant). |
 | `TE` | Type | Type checking, arity (`TE010`), mutability (`TE004`), cast/operator (`TE007`), out-of-range literal/index (`TE008`), pattern errors (`TE030`–`TE032`), partial-move/extract (`TE022`), `alloc = false` heap operation (`TE033`), removed spelling (`TE001`). |
 | `BE` | Borrow | Ownership and loan errors (`BE001` use after move/drop, `BE005` overlapping live loan or non-disjoint `swap`). |
-| `ME` | Module | Module import, visibility (`ME007`), missing export (`ME006`), or `alloc` import under `alloc = false` (`ME012`). |
+| `ME` | Module | Module import, visibility (`ME007`), missing export (`ME006`), or a disabled `Box` import under `alloc = false` (`ME012`). |
 | `LE` | StaticOperation | Compile-time evaluation and backend limits (`LE001` overflow, `LE002` division/rem by zero, `LE003` shift count, `LE004` const cycle, `LE005` non-const initializer, `LE006` const array/depth limit, `LE900` backend layout/frame/gate limit). |
 | `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[build]` setting, `PE008` `mb fmt` self-check). |
 | `RE` | Runtime | Wasm runtime failures (`RE001` invalid Wasm, `RE002` unsupported host import, `RE003` instantiation, `RE004` missing export, `RE005` signature, `RE006` fuel exhausted, `RE007` guest trap such as overflow/bounds/`assert`, `RE008` stack overflow, `RE009` invalid outcome entry adapter). |

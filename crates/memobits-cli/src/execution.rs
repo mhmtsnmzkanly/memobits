@@ -1,6 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, take_project, take_value, FuelArgs};
 use super::artifacts::{
     include_external_dependency_closures, load_external_dependencies, read_bytes,
+    validate_fixed_dependencies,
 };
 use super::compiler::{backend_options, build_exports, compile_with_locations};
 use super::diagnostics::{print_warnings, project_error, runtime_error, source_error};
@@ -180,6 +181,10 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
     super::lockfile::validate(&graph, locked)?;
     let mut compilation = graph.compilation();
     include_external_dependency_closures(&mut compilation.binary_artifacts)?;
+    validate_fixed_dependencies(
+        !compilation.project.manifest.alloc(),
+        &compilation.binary_artifacts,
+    )?;
     let project = &compilation.project;
     let resolution = resolve_packages(&compilation, Target::Application);
     print_warnings(&resolution.warnings, &resolution);
