@@ -64,7 +64,7 @@ Per-slice implementation records split out of the accepted decisions (`language/
   memory to the static page count plus n when the heap is used. The heap
   begins at the next page boundary. Fixed reservation checks the aligned
   block end before advancing the cursor. The free list remains reusable.
-- `Box` imports and heap-producing string operations retain their gates.
+- Core boxes and owned String operations can use the fixed pool.
   [Fixed List](../../examples/topics/fixed-list/README.md) demonstrates
   the capacity check. [Core-only](../../examples/topics/core-only/README.md)
   remains allocator-free because its code needs no heap.
@@ -220,8 +220,9 @@ Facts about the shipped behavior; no new decisions.
   supports them with Rust's `Display` text, see "Shipped F3 details".
   Every other type (structs, enums, tuples, arrays, `List`, optionals,
   functions) is TE017 "cannot interpolate a value of type 'T'". The result
-  type is `string`. Under `[build] alloc = false` an interpolating literal is
-  TE033 naming the setting.
+  type is `string`. Under `[build] alloc = false`, an interpolating literal
+  uses the configured fixed heap pool and traps on exhaustion without growing
+  memory.
 - Formatting: integers are decimal with `-` for negatives (signed values from
   `i8` to `i64` and unsigned values to `u64` are exact, including the
   minimum and maximum); `bool` is `true` / `false`; `char` is its UTF-8
@@ -1219,9 +1220,9 @@ Facts about the shipped owned (escaping) closures; the Stage 4 decision is uncha
   `Plain` variant and one variant per closure literal whose payload is the captured
   values. `ClosureOwned { function, env, enum_ty, variant, mutating }` builds the
   callable word from the box; calls read field 0 in place. The environment is a
-  heap block (alloc layer): `[build] alloc = false` rejects an owned closure with
-  captures with TE033 naming the setting; plain and non-capturing function values and
-  H2 closures still need no heap. The table thunk adds the variant field offsets to the
+  heap block. With `[build] alloc = false`, it uses the bounded reusable pool
+  and traps on exhaustion; plain and non-capturing function values and H2
+  closures still need no heap. The table thunk adds the variant field offsets to the
   environment pointer; release is the ordinary type-directed release of the enum.
   Exported/entry signatures cannot contain function values (LE900).
 - **Loans.** A second-class closure stored in a wrapper local (an owned function type
@@ -1258,8 +1259,9 @@ as written.
   pointer, no heap); releasing such a value is the ordinary empty-box check.
   `fn(...)` and `var fn(...)` of one signature share the wrapper and the environment
   enum (`var` is checker-only), so `fn` to `var fn` needs no conversion code. Plain
-  function values need no allocator code beyond the empty-box release; `[build] alloc =
-  false` still rejects a closure with captures (TE033).
+  function values need no allocator code beyond the empty-box release. With
+  `[build] alloc = false`, closure environments use the bounded pool and trap
+  on exhaustion.
 - **Ownership.** Function values are move-only owners everywhere: `let g := f;` moves
   `f`, passing to an owned parameter or storing twice is BE001, a field or element is
   read only in place (`holder.run(x)`, `list[i](x)`, `loop f in array` binds a borrow)

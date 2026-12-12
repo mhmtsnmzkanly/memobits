@@ -1605,6 +1605,27 @@ recovered payload, and allocate again after cleanup.
   application runs returned `Ok(i32(42))` and `i32(100)`.
 - `cargo fmt --all -- --check` and `git diff --check` passed.
 
+### 2026-12-12 — Fixed-memory String interpolation
+
+Runtime interpolation now uses the bounded reusable guest heap when
+`[build] alloc = false`; placeholder-free literals remain static and
+compile-time constants still fold. Exhaustion traps at runtime, while fixed
+modules omit `memory.grow`. Formatting rules and the default growable build are
+unchanged. The old TE033 diagnostic for interpolation in fixed-memory builds
+was replaced with positive execution coverage; the unsupported-type diagnostic
+remains.
+
+- Added fixed-pool interpolation coverage to alloc-layer, G4 and F3 suites:
+  source and standalone runs, signed alignment, f32 precision, 4,096-result
+  cleanup/reuse, a one-page exhaustion trap, and checks for no `memory.grow`.
+- Added four one-fact `assert` checks to the guide and updated its expected
+  summary to 291 tests. Updated the platform decision, API reference, feature
+  inventory, implementation/runtime inventories, Core String inventory and
+  Core-only example wording.
+- `cargo test --offline --locked -j2 -p memobits-cli --test g4_interpolation --test f3_floats --test alloc_layer --no-fail-fast` passed all 52 tests (22 G4, 10 F3, 20 alloc-layer), including fixed-pool formatting parity, exact f32 precision, exhaustion, temporary cleanup/reuse and no-growth checks.
+- `mb test --project examples/guide/project.toml` passed 291 tests. Guide source and standalone Wasm returned `Ok(i32(42))`; the documented-example integration passed all 4 checks, including formatting and source/artifact output.
+- `cargo fmt --all -- --check` and `git diff --check` passed.
+
 ### 2026-12-12 — Fixed heap sizing from known List capacities
 
 When `[build] alloc = false` omits `fixed_heap_pages`, the CLI now estimates a
@@ -1658,3 +1679,72 @@ never raised automatically.
   tests and resolver roots 34 tests passed. The guide passed 289 tests and its
   source run returned `Ok(i32(42))`. Standalone Wasm returned the same result.
   All four documented-example checks passed.
+
+### 2026-12-12 — Fixed-memory String operations
+
+With `[build] alloc = false`, `concat`, `push_str`, `slice`, and
+`to_utf8_string` now use the bounded reusable guest heap pool. They trap when
+an allocation cannot fit, and fixed modules still omit `memory.grow`.
+`alloc = true` behavior and the interpolation and capturing-closure
+allocation gates are unchanged. Updated the allocation-effect name in the Core
+String registry and revised the language decision, built-in reference,
+feature inventory, runtime inventory, Core migration inventory, and runnable
+examples. The Core-only sample's existing no-heap behavior is unchanged.
+
+- `cargo test --offline --locked -j2 -p memobits-core --test registry_contract`
+  passed 4 tests.
+- `cargo test --offline --locked -j2 -p memobits-cli --test alloc_layer`
+  passed 20 tests, including all four fixed-memory String operations, a
+  one-page exhaustion trap, 500 iterations of temporary allocation/release
+  and pool reuse, no `memory.grow`, and successful `mb test` execution.
+- Existing String and host regressions passed: CLI 383 tests and host capability
+  17 tests. Guide tests passed 290 checks; source and standalone Wasm returned
+  `Ok(i32(42))`. The documented-example integration passed all 4 checks,
+  including source/standalone behavior and example formatting.
+- `cargo fmt --all -- --check` and `git diff --check` passed.
+
+The automatic pool estimate includes known UTF-8 sizes for concatenation,
+append, validated literal slice boundaries and bounded byte-array conversions.
+Local facts stop at block boundaries. Dynamic sizes still use the fallback.
+The Wasm library passed 26 tests and the CLI targets fixed_string_sizes and
+fixed_memory_packages passed three and six tests respectively.
+
+### 2026-12-12 — Fixed-memory owned closure environments
+
+Owned closures with move captures now allocate their environment from the
+configured reusable pool with `[build] alloc = false`. Empty function values
+and non-escaping H2 closures keep their existing allocation-free paths;
+borrowed captures remain rejected. The existing Wasm environment is a Box of
+the closure's signature-specific enum. Its `ListPush` is already visible to
+the fixed heap estimator as one Box payload request, including the capture
+layout. A large-array capture regression proves automatic sizing counts this
+environment once; an explicit one-page pool refuses the same request.
+
+- Updated the former H5 TE033 negative test to source/standalone positive
+  fixed-memory execution. Added 4,096-round cleanup/reuse and retained-closure
+  exhaustion tests; both assert that fixed Wasm contains no `memory.grow`.
+- Added a 70,000-byte capture estimator regression comparing automatic sizing
+  with an explicit one-page refusal, plus a one-assert guide test. The guide
+  count is 292. Updated the ownership decision, feature/runtime inventories,
+  implementation notes, CLI guide and function guide.
+- `cargo test --offline --locked -j2 -p memobits-cli --test h1_function_values --test h2_closures --test h5b_function_ownership --test h5_owned_closures --test alloc_layer --no-fail-fast` passed: H1 18, H2 28, H5b 11, H5 17 and alloc-layer 21 tests (95 total).
+- The subsequent local workspace run passed 2,096 tests, including the
+  documented examples. All 292 guide tests passed, source and standalone
+  returned `Ok(i32(42))`, and formatting and whitespace checks passed.
+
+### 2026-12-13 — Fixed pool sizing for known String lengths
+
+On the working tree based on 1a22a2a, copying a 70,000-byte literal with
+`text.slice(0, text.len())` failed with RE007 under `alloc = false`.
+The estimator now forwards known byte lengths to integer operands. Slice
+bounds still require known UTF-8 boundaries. Dynamic lengths retain the
+existing fallback.
+
+- The regression runs both source and standalone Wasm, returns 70000 and
+  checks equal memory limits and absence of `memory.grow`.
+- `cargo test --locked -j2 -p memobits-cli --test fixed_string_sizes --test f04_temporary_fields --test d2_owned_struct_transport --test fixed_memory_packages` passed 42 tests.
+- `mb test --project examples/guide/project.toml` passed 293 tests. Guide
+  source, standalone Wasm (3,694 bytes) and component (4,060 bytes) returned
+  `Ok(i32(42))`. The standalone size is unchanged from the previous check.
+  Guide formatting, Rust formatting and whitespace checks passed.
+- `cargo clippy --locked --workspace --all-targets -j2 -- -D warnings` passed.

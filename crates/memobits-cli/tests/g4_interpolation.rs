@@ -91,6 +91,23 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
     assert_eq!(memory.maximum, Some(u64::from(maximum)));
 }
 
+fn has_memory_grow(bytes: &[u8]) -> bool {
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+            let mut reader = body.get_operators_reader().unwrap();
+            while !reader.eof() {
+                if matches!(
+                    reader.read().unwrap(),
+                    wasmparser::Operator::MemoryGrow { .. }
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn project(f: &Fixture, build: &str, source: &str) {
     let build = if build.is_empty() {
         String::new()
@@ -453,21 +470,50 @@ fn a_literal_without_placeholders_stays_a_static_literal() {
 }
 
 #[test]
-fn interpolation_needs_the_alloc_layer() {
+fn interpolation_uses_fixed_pool_without_memory_growth() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = false",
-        "fn main() -> i32 { let n: i32 = 1; let s := \"n={n}\"; s.len() as i32 }\n",
+        "alloc = false\nfixed_heap_pages = 1",
+        "fn main() -> i32 { let n: i32 = -7; let f: f64 = 1.25; let yes := true; let text := \"n={n:>4}|f={f:.2}|{yes}\"; if text.len() == 18 && text.starts_with(\"n=  -7|f=1.25|true\") { 42 } else { 0 } }\n",
     );
-    for command in ["check", "build", "run"] {
-        let out = f.run(&[command]);
-        assert!(!out.status.success(), "{command}: {out:?}");
-        let text = String::from_utf8_lossy(&out.stderr);
-        assert!(text.contains("error[TE033]"), "{command}: {text}");
-        assert!(text.contains("string interpolation"), "{command}: {text}");
-        assert!(text.contains("[build] alloc = false"), "{command}: {text}");
-    }
+    run_source_and_wasm(&f, OK);
+    let wasm = fs::read(f.0.join("g4.wasm")).unwrap();
+    assert!(
+        !has_memory_grow(&wasm),
+        "fixed interpolation must not emit memory.grow"
+    );
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
+}
+
+#[test]
+fn fixed_memory_interpolation_releases_and_reuses_temporary_results() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    project(
+        &f,
+        "alloc = false\nfixed_heap_pages = 1",
+        "fn main() -> u32 { var total: u32 = 0; loop i in 0..4096 { let text := \"{i:>16}\"; total += text.len(); } total }\n",
+    );
+    let source = f.run(&["run", "--no-fuel-limit"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(65536)\n");
+    let wasm_path = build_wasm(&f, "g4-fixed-reuse.wasm");
+    let wasm = fs::read(&wasm_path).unwrap();
+    assert!(
+        !has_memory_grow(&wasm),
+        "fixed interpolation must not emit memory.grow"
+    );
+    let run = f.run(&["run", "g4-fixed-reuse.wasm", "--no-fuel-limit"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"Result: i32(65536)\n");
 }
 
 #[test]
@@ -804,6 +850,40 @@ fn allocation_failure_is_a_controlled_trap() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn fixed_memory_interpolation_traps_on_pool_exhaustion_without_growth() {
+    let f = Fixture::new("memobits-g4-interpolation");
+    project(
+        &f,
+        "alloc = false\nfixed_heap_pages = 1",
+        "fn main() -> u32 { var text := \"0123456789abcdef\"; var i: u32 = 0; loop { if i == 30 { break; } text = \"{text}{text}\"; i += 1; } text.len() }\n",
+    );
+    let wasm_path = build_wasm(&f, "g4-fixed-oom.wasm");
+    let wasm = fs::read(&wasm_path).unwrap();
+    assert!(
+        !has_memory_grow(&wasm),
+        "fixed interpolation must not emit memory.grow"
+    );
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
+    for args in [&["run"][..], &["run", "g4-fixed-oom.wasm"][..]] {
+        let out = f.run(args);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("guest heap allocation failed"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[test]

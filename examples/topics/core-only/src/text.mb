@@ -1,6 +1,6 @@
 // String literals are static data, and read-only operations (`len`,
-// `byte_at`) never allocate. `concat`, `push_str` and `to_utf8_string` do, so
-// they are compile errors in this project.
+// `byte_at`) never allocate. Heap-producing operations can use the fixed
+// reusable pool when this project has an explicit bounded workload.
 fn is_digit(byte: u8?) -> bool {
     match byte {
         Some(value) => value >= 48 && value <= 57,

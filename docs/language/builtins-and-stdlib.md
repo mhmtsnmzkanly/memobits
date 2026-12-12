@@ -12,9 +12,10 @@ Conventions used in the tables below:
 - **Mode** gives the receiver or argument access mode: `borrow self`, `share self`,
   or owned `self` (moves the receiver). Non-receiver parameters are owned unless
   marked `borrow` or `share`.
-- **Layer** indicates whether the operation is available with `[build] alloc = false`
-  (`core`) or requires allocation-enabled builds (`alloc`). Core heap operations
-  still use the configured guest heap and can exhaust a fixed pool.
+- **Layer** indicates whether the operation is available with
+  `[build] alloc = false` (`core`) or requires an allocation-enabled build
+  (`alloc`). Core heap operations use the configured guest heap and can exhaust
+  a fixed pool.
 
 ## Built-in free functions and ownership conversions
 
@@ -64,17 +65,18 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
 | `find(needle: borrow string) -> u32?` | `borrow self` | `core` | Byte offset of the first UTF-8 match, or `None`. Empty needle returns `Some(0)`. |
 | `split_next(delimiter: borrow string, start: u32) -> (u32, u32, bool)?` | `borrow self` | `core` | Steps from byte offset `start`: returns `Some((field_end, next_start, has_next))`, preserving empty fields. Returns `None` if `start` is not a valid scalar boundary (`start > len()` or continuation byte). Empty delimiter returns `(len(), len(), false)`. |
 | `view(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends half-open UTF-8 byte range `[start, end)`. Receiver must be a stable named local or reference (not a temporary). Returns `None` on invalid bounds or non-boundary offsets. Functions may return `(borrow string)? from param`. |
-| `slice(start: u32, end: u32) -> string?` | `borrow self` | `alloc` | Allocates an owned copy of valid half-open UTF-8 byte range `[start, end)`, or returns `None` on invalid bounds or non-boundary offsets. |
-| `concat(suffix: borrow string) -> string` | `borrow self` | `alloc` | Allocates a new owned `string` joining `self` and `suffix`. Result must go to a whole local, struct field initializer/assignment, standalone statement, immediate read-only method, or owned/explicit-borrow direct call argument. Does not forward through `Box`. |
-| `push_str(suffix: borrow string) -> Unit` | `share self` | `alloc` | Appends `suffix` in place with geometric growth. Receiver must be a `var` whole `string` local or direct `share string` parameter (does not forward through `Box`). |
+| `slice(start: u32, end: u32) -> string?` | `borrow self` | `core` | Allocates an owned copy of valid half-open UTF-8 byte range `[start, end)`, or returns `None` on invalid bounds or non-boundary offsets. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
+| `concat(suffix: borrow string) -> string` | `borrow self` | `core` | Allocates a new owned `string` joining `self` and `suffix`. Result must go to a whole local, struct field initializer/assignment, standalone statement, immediate read-only method, or owned/explicit-borrow direct call argument. Does not forward through `Box`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
+| `push_str(suffix: borrow string) -> Unit` | `share self` | `core` | Appends `suffix` in place with geometric growth. Receiver must be a `var` whole `string` local or direct `share string` parameter (does not forward through `Box`). Fixed-memory growth uses the configured pool and traps if a larger block cannot fit. |
 
 ### Scalar iteration and string interpolation
 
 - `loop ch in s` (`core`): iterates Unicode scalars as immutable `ch: char` over
   a named `string` local or `borrow string` parameter, holding a read-only
   borrow for the loop body.
-- String interpolation `"x = {x}"` (`alloc` unless placeholders are all `const`,
-  which folds statically; `{{` and `}}` escape braces): accepts a plain
+- String interpolation `"x = {x}"` (`core`; constant placeholders fold
+  statically, while runtime placeholders allocate from the guest heap; `{{` and
+  `}}` escape braces): accepts a plain
   in-scope identifier of any integer width, `f32`, `f64`, `bool`, `char`, or
   `string` without moving it (`TE017` for other types). Optional format
   specifiers:
@@ -83,6 +85,9 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
   - Integer bases: `{n:b}` (binary), `{n:o}` (octal), `{n:x}` / `{n:X}` (hex),
     with optional `#` prefix (`{n:#x}`, `{n:#08X}`).
   - Float precision (0–1024 digits): `{f:.2}`.
+  With `[build] alloc = false`, runtime interpolation uses the configured fixed
+  heap pool and traps if the formatted result cannot fit. It emits no
+  `memory.grow`.
 
 ### UTF-8 operations on `array<u8, N>`
 
@@ -95,7 +100,7 @@ produces an `Err(Utf8Error)`.
 | --- | --- | --- | --- |
 | `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
 | `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of a `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[build] alloc = false`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
-| `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `alloc` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. |
+| `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `core` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 
 ## Collections: `List<T>` and `array<T, N>`
 
@@ -290,20 +295,19 @@ Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
 - `[build]`:
   - `stack_size`: bytes, default `1048576` (1 MiB), valid range `4096..=268435456`,
     must be a multiple of `16` (`PE007` otherwise).
-  - `alloc` defaults to `true`. With `false`, generated Wasm memory has equal
-    initial and maximum sizes and no `memory.grow`. List blocks can be
-    allocated and reused within that memory. Box, owned closures with
-    captures and heap-producing string operations still require `true`.
-  - `fixed_heap_pages` applies only with `alloc = false`. When omitted, the
-    CLI estimates reachable compile-time-known `List::with_capacity(...)` requests from
-    element layouts and allocator size classes, with a one-page minimum. If
-    no such request is known, it uses one page. This does not predict later
-    pushes, dynamic reservations, loop counts or other allocation patterns.
-    An explicit value is never increased automatically. The valid range is
-    1–65,534, subject to a total limit of 65,535 pages including the stack and
-    static data. Modules without
-    allocator helpers do not reserve this pool. Block headers, size-class rounding, alignment
-    and temporary storage during resizing count toward the budget.
+  - `alloc` defaults to `true`. With `false`, initial and maximum Wasm memory
+    sizes match and generated code contains no `memory.grow`. Lists, boxes
+    and owned strings can reuse space in the fixed pool.
+  - `fixed_heap_pages` applies only with `alloc = false`. An explicit limit
+    is never raised. It must be 1–65,534 pages, with a total limit of
+    65,535 pages including the stack and static data. Each page is 64 KiB.
+    Modules without allocator helpers reserve no pool.
+  - When the limit is omitted, the compiler estimates reachable constant
+    List capacities, Box payloads and known String byte lengths. It includes
+    headers, alignment and allocation size classes, with a one-page minimum
+    when a pool is needed. It counts a construction site once, even inside a
+    loop, and may count both sides of a branch. This estimate cannot guarantee
+    that dynamic allocations will fit.
 - `[host]`: `profile = "cli"` and `[[host.imports]]` entries (`module`, `name`,
   `params`, `result`).
 

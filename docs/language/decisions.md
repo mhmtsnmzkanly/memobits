@@ -626,9 +626,10 @@ Lists. See [fixed memory](#fixed-memory-and-core-lists-2026-12-12).
     `array<T, N>`, `T?`, `T ! E`, tuples, records, enums, interfaces,
     `core::ops`, string literals and read-only string operations.
   - **alloc** — available when the build includes the guest allocator:
-    `List<T>` (imported as `use alloc::List;`, a Rust-owned virtual module like
-    `core::ops`), heap-producing string operations (`concat`, `push_str`,
-    `to_utf8_string`, …) and, later, `Box<T>`.
+    heap-producing String operations and owned containers. With
+    `[build] alloc = false`, `concat`, `push_str`, `slice`, and
+    `to_utf8_string` use the configured fixed heap pool and trap if an
+    allocation cannot fit.
   - **platform** — host capabilities selected by `[host] profile`.
 - `List<T>` is a library type, so it keeps a capitalized name; built-in
   language features are lowercase. Its first implementation stays in the
@@ -681,8 +682,9 @@ within reserved capacity. `try_push(value)` returns `None` when appended and
 `Some(value)` when reservation is refused, preserving both the List and the
 rejected value. Arrays retain their type-level length.
 `alloc = true` remains the default and permits growth within runtime limits.
-Neither setting grants host services. `Box`, owned capturing closures and
-heap-producing string operations retain their allocation gates.
+Neither setting grants host services. `Box` retains its allocation gate.
+String interpolation and owned capturing closures use the fixed pool when
+`alloc = false` and trap if their result or environment cannot fit.
 
 ## Owned elements in collections (2026-11-24, architect, from accepted principles)
 
@@ -750,7 +752,8 @@ and "no implicit partial moves"; no new user-facing principle.
 - **One function type, access modes decide escaping** (reusing the
   language's ownership vocabulary instead of new keywords):
   - an owned `fn(...)` value may be stored, returned and moved; it may only
-    capture by move (owned environment, alloc layer when non-empty);
+    capture by move (owned environment, reusable fixed pool with
+    `[build] alloc = false`);
   - a `borrow fn(...)` parameter receives any function value, including
     closures that capture surrounding variables by read-only borrow; like
     every borrow it is second-class: callable and passable, never stored or

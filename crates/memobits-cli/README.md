@@ -452,19 +452,19 @@ alike; an artifact without the `memobits.traps` section reports the generic trap
 sets the stack used by `mb build` and `mb run`. A function frame larger than the
 stack is an LE900 compile error; exhausting the stack at run time reports RE008.
 
-`[build] alloc = true|false` (default `true`) selects the alloc layer. `List<T>`
-lives in the compiler-provided virtual module `alloc` and must be imported with
-`use alloc::List;` (a direct or grouped symbol import, or `use alloc;` with the
-path `alloc::List<T>`); without the import `List` is an unknown type (NE003) and
-a note names the import. Renaming it (`use alloc::List as X;`) is not supported.
-With `alloc = false` the build is core-only: any `alloc` import is ME012 and
-every heap-producing string operation (`concat`, `push_str`, `to_utf8_string`)
-and every interpolating string literal is TE033, both naming `[build] alloc`; string literals and read-only string
-operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`, `validate_utf8`, `view_str`)
-keep working, and the emitted module contains no allocator function, no
-`memory.grow` and a memory whose maximum equals its minimum. The setting
-applies to `check`, `build`, `run` and `test` and is independent of
-`[host] profile`. See `examples/topics/core-only`.
+`[build] alloc = true|false` (default `true`) selects growable or fixed guest
+memory. `List<T>` is available without an import; existing `use alloc::List;`
+imports remain valid. With `alloc = false`, any `alloc` import is ME012 and
+linear memory cannot grow. Heap-producing String operations (`concat`,
+`push_str`, `slice`, `to_utf8_string`) and runtime string interpolation use the
+configured reusable fixed pool and trap if a request cannot fit. Owned
+closures with captures use the same pool. `Box` remains gated by TE033. String
+literals and read-only string operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`,
+`validate_utf8`, `view_str`) do not allocate; literals without placeholders
+stay static. Fixed-memory modules omit `memory.grow` and set the memory
+maximum to its minimum. The setting applies to `check`, `build`, `run` and `test`
+and is independent of `[host] profile`. See `examples/topics/core-only` and
+`examples/topics/fixed-list`.
 
 ## Formatting
 

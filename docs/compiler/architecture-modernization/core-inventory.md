@@ -45,8 +45,11 @@ and mutation paths stay in analysis.
 The [descriptor](../../../crates/memobits-core/src/string_descriptor.rs)
 defines Wasm32 address, UTF-8 byte length and allocation header fields.
 `StringLen` reads the second field. A literal has a zero allocation header.
-`slice` and `concat` retain their existing allocation checks. The host
-interface and memory limits are unchanged.
+`concat`, `push_str`, `slice`, `to_utf8_string` and runtime string
+interpolation allocate from the guest heap in both memory modes. With
+`[build] alloc = false`, they use the fixed reusable pool and trap on
+exhaustion; they do not emit `memory.grow`. The host interface and memory
+limits are unchanged.
 
 ## List operations
 

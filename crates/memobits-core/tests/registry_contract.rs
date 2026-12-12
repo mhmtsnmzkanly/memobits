@@ -65,7 +65,7 @@ fn folding_checks_the_receiver_and_shift_types() {
 }
 
 #[test]
-fn string_calls_preserve_arity_argument_kind_and_allocation_policy() {
+fn string_calls_preserve_arity_argument_kind_and_allocation_effect() {
     use memobits_core::string::StringMethod::*;
     for (name, op, arity, string_arg, alloc) in [
         ("len", Len, 0, false, false),
@@ -84,7 +84,7 @@ fn string_calls_preserve_arity_argument_kind_and_allocation_policy() {
         assert_eq!(memobits_core::string::StringMethod::resolve(name), Some(op));
         assert_eq!(op.arity(), arity, "{name}");
         assert_eq!(op.accepts_string(), string_arg, "{name}");
-        assert_eq!(op.requires_alloc(), alloc, "{name}");
+        assert_eq!(op.allocates(), alloc, "{name}");
     }
     assert_eq!(memobits_core::string::StringMethod::resolve("get"), None);
 }

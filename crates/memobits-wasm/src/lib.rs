@@ -36,6 +36,7 @@ use emit::*;
 use module_encode::*;
 mod frame_layout;
 use frame_layout::*;
+mod fixed_string_sizes;
 mod float_format;
 mod function_values;
 mod interpolation;
@@ -139,8 +140,8 @@ pub fn static_data_start(stack_size: u32) -> Option<u32> {
     align_up(RESERVED_BYTES.checked_add(stack_size)?, 16)
 }
 
-/// Estimate a fixed heap for statically sized `List::with_capacity` requests
-/// and Box constructions reachable from `exports`. The estimate includes the
+/// Estimate a fixed heap for statically sized List, Box and String allocations
+/// reachable from `exports`. The estimate includes the
 /// allocator's size-class rounding and each block header. It sums requests even
 /// when they occur in exclusive branches, so it may overestimate. Unknown
 /// requests are omitted; callers should retain the one-page minimum fallback.
@@ -210,7 +211,9 @@ pub fn estimate_fixed_heap_pages(
             }
         }
     }
-    if requests.is_empty() {
+    let string_requests =
+        fixed_string_sizes::requests(program, &reachable.iter().copied().collect::<Vec<_>>());
+    if requests.is_empty() && string_requests.is_empty() {
         return Ok(1);
     }
 
@@ -231,6 +234,12 @@ pub fn estimate_fixed_heap_pages(
         let required = u64::from(capacity)
             .checked_mul(u64::from(stride))
             .ok_or_else(|| "known heap request exceeds the supported heap size".to_owned())?;
+        let block = allocator_block_size(required)?;
+        bytes = bytes
+            .checked_add(u64::from(block) + u64::from(string_heap::HEADER_BYTES as u32))
+            .ok_or_else(|| "known heap requests exceed the supported heap size".to_owned())?;
+    }
+    for required in string_requests {
         let block = allocator_block_size(required)?;
         bytes = bytes
             .checked_add(u64::from(block) + u64::from(string_heap::HEADER_BYTES as u32))

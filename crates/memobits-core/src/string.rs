@@ -44,7 +44,7 @@ impl StringMethod {
         }
     }
 
-    pub fn requires_alloc(self) -> bool {
+    pub fn allocates(self) -> bool {
         matches!(self, Self::Slice | Self::Concat)
     }
 

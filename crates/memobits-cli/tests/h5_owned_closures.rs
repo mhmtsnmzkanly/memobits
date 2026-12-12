@@ -85,6 +85,7 @@ fn single(source: &str, tests: usize, expected: i64, label: &str) {
 }
 
 const ITERATIONS: u32 = 4_096;
+const BASE_TEXT: usize = 1_024;
 
 fn read_uleb(bytes: &[u8], cursor: &mut usize) -> u32 {
     let mut value = 0;
@@ -152,6 +153,23 @@ fn cap_memory(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
     }
     let (initial, maximum) = result.expect("Wasm memory section");
     (module, initial, maximum)
+}
+
+fn has_memory_grow(bytes: &[u8]) -> bool {
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() {
+            let mut reader = body.get_operators_reader().unwrap();
+            while !reader.eof() {
+                if matches!(
+                    reader.read().unwrap(),
+                    wasmparser::Operator::MemoryGrow { .. }
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -296,17 +314,25 @@ fn owned_closures_cannot_capture_borrowed_things() {
 }
 
 #[test]
-fn alloc_false_rejects_owned_closures_with_captures_only() {
+fn fixed_memory_accepts_owned_closures_with_captures() {
     let owned =
         "fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }\nfn main() -> i32 { adder(1)(2) }\n";
     let f = fixture_using(owned, "[build]\nalloc = false\n");
-    let output = f.run(&["check"]);
-    let stderr = text(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
+    verify(&f, 0, 3, "fixed-memory capturing closure");
+    let wasm = fs::read(f.0.join("h5.wasm")).unwrap();
     assert!(
-        stderr.contains("TE033") && stderr.contains("alloc = false"),
-        "{stderr}"
+        !has_memory_grow(&wasm),
+        "fixed closure builds must not emit memory.grow"
     );
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
     // A closure without captures and plain functions need no heap.
     let plain = "fn inc(x: i32) -> i32 { x + 1 }\nfn pick() -> fn(i32) -> i32 { fn(x) => x * 2 }\nfn main() -> i32 { pick()(inc(20)) }\n";
     verify(
@@ -315,6 +341,43 @@ fn alloc_false_rejects_owned_closures_with_captures_only() {
         42,
         "plain",
     );
+}
+
+#[test]
+fn fixed_memory_closure_environments_reuse_pool_blocks() {
+    let t = BASE_TEXT as u64;
+    let early = 12 * t + 7;
+    let late = early + t;
+    let rounds = u64::from(ITERATIONS);
+    let expected = (rounds / 2) * early + (rounds / 2) * late;
+    let source = capped_closure_program("", "");
+    let f = fixture_using(&source, "[build]\nalloc = false\nstack_size = 4096\n");
+    let source_run = f.run(&["run", "--no-fuel-limit"]);
+    assert!(source_run.status.success(), "{}", text(&source_run.stderr));
+    assert_eq!(
+        text(&source_run.stdout),
+        format!("Result: u32({expected})\n")
+    );
+    let build = f.run(&["build", "--output", "fixed.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let wasm_path = f.0.join("fixed.wasm");
+    let wasm = fs::read(&wasm_path).unwrap();
+    assert!(
+        !has_memory_grow(&wasm),
+        "fixed closure builds must not emit memory.grow"
+    );
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
+    let run = f.run(&["run", "fixed.wasm", "--no-fuel-limit"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), format!("Result: i32({expected})\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -353,8 +416,6 @@ fn owned_closures_lend_to_borrow_and_share_function_parameters() {
 
 // ---------------------------------------------------------------------------
 // Release: capped memory, deep chains
-
-const BASE_TEXT: usize = 1_024;
 
 fn capped_closure_program(extra: &str, clear: &str) -> String {
     let text = "x".repeat(BASE_TEXT);
@@ -480,6 +541,40 @@ fn mutation_check_keeping_a_closure_per_round_exhausts_the_capped_memory() {
         "{}",
         text(&cleared.stderr)
     );
+}
+
+#[test]
+fn fixed_memory_retained_capturing_closures_exhaust_the_pool_without_growth() {
+    let source = "fn make(value: i32) -> fn() -> i32 { fn() -> i32 => value }\nfn main() -> i32 { var keep: List<fn() -> i32> = []; loop value in 0..10000 { keep.push(make(value)); } keep.len() as i32 }\n";
+    let f = fixture_using(
+        source,
+        "[build]\nalloc = false\nstack_size = 4096\nfixed_heap_pages = 1\n",
+    );
+    let build = f.run(&["build", "--output", "fixed-oom.wasm"]);
+    assert!(build.status.success(), "{}", text(&build.stderr));
+    let wasm = fs::read(f.0.join("fixed-oom.wasm")).unwrap();
+    assert!(
+        !has_memory_grow(&wasm),
+        "fixed closure builds must not emit memory.grow"
+    );
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
+    for args in [&["run"][..], &["run", "fixed-oom.wasm"][..]] {
+        let output = f.run(args);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            text(&output.stderr).contains("guest heap allocation failed"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
 }
 
 #[test]

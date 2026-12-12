@@ -21,7 +21,9 @@ A fixed-size array can contain heap-owning elements, and a string literal
 can use static storage. Allocation is a property of operations and values,
 not just the type name. Read-only string search, length and checked borrowed
 views can be allocation-free in supported forms. Concat, owned slice,
-push_str, List growth and Box construction may allocate.
+`push_str`, runtime interpolation, List growth and Box construction may
+allocate. The string operations can use the bounded pool with
+`[build] alloc = false`; Box remains gated.
 
 ## IDEA-NOTE-M01 — Function-level prohibition
 

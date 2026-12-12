@@ -683,10 +683,9 @@ fn main() -> u32 { width(make().text.borrow()) + width(make().values[0].borrow()
     let wasm = f.run(&["run", "borrow-projection.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
-    for statement in ["let reference := make().text.borrow();"] {
-        f.write("src/main.mb", format!(r#"use alloc::List; type Item {{ text: string, values: List<string> }} fn make() -> Item {{ Item {{ text: "x", values: ["y"] }} }} fn count(v: borrow List<string>) {{}} fn main() {{ {statement} }}"#));
-        assert!(!f.run(&["check"]).status.success(), "{statement}");
-    }
+    let statement = "let reference := make().text.borrow();";
+    f.write("src/main.mb", format!(r#"use alloc::List; type Item {{ text: string, values: List<string> }} fn make() -> Item {{ Item {{ text: "x", values: ["y"] }} }} fn count(v: borrow List<string>) {{}} fn main() {{ {statement} }}"#));
+    assert!(!f.run(&["check"]).status.success(), "{statement}");
 }
 
 #[test]

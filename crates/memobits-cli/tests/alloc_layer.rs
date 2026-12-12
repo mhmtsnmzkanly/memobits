@@ -348,47 +348,122 @@ fn fixed_heap_sizes_a_large_box_payload_and_explicit_one_page_fails() {
 }
 
 #[test]
-fn alloc_false_rejects_every_heap_producing_string_operation() {
-    let cases = [
-        (
-            "concat",
-            "fn main() -> u32 ! Error { let joined := \"ab\".concat(\"cd\"); Ok(joined.len()) }",
-        ),
-        (
-            "push_str",
-            "fn main() -> u32 ! Error { var text := \"ab\"; text.push_str(\"cd\"); Ok(text.len()) }",
-        ),
-        (
-            "to_utf8_string",
-            "fn main() -> u32 ! Error {
-                let bytes: array<u8, 2> = [104, 105];
-                match bytes.to_utf8_string(2) { Ok(text) => Ok(text.len()), Err(_) => Ok(0) }
-            }",
-        ),
-    ];
-    for (operation, source) in cases {
-        // The same source compiles with the default alloc layer.
-        let with_alloc = make_fixture("", source);
-        succeeds(&with_alloc.run(&["check"]));
-        let project = make_fixture("alloc = false", source);
-        for command in ["check", "build", "run"] {
-            let text = fails_with(&project.run(&[command]), "TE033");
-            assert!(text.contains(operation), "{operation}: {text}");
-            assert!(
-                text.contains("`[build] alloc = false`"),
-                "{operation}: {text}"
-            );
+fn fixed_memory_string_heap_operations_run_without_memory_growth() {
+    let source = r#"
+        fn main() -> u32 {
+            let joined := "ab".concat("cd");
+            var pushed := "a";
+            pushed.push_str("é");
+            let sliced := match "AéB".slice(1, 3) { Some(text) => text, None => return 0 };
+            let bytes: array<u8, 2> = [195, 169];
+            let decoded := match bytes.to_utf8_string(2) { Ok(text) => text, Err(_) => return 0 };
+            let count: u32 = joined.len();
+            let formatted := "bytes={count}";
+            joined.len() + pushed.len() + sliced.len() + decoded.len() + formatted.len()
         }
-        // Test functions are checked in the same way.
-        let tested = make_fixture(
-            "alloc = false",
-            &format!(
-                "fn main() -> i32 {{ 1 }}\n{}",
-                source.replace("fn main", "fn helper")
-            ),
-        );
-        fails_with(&tested.run(&["check"]), "TE033");
-    }
+    "#;
+    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", source);
+    let bytes = project.artifact("fixed-strings.wasm");
+    let fixed = shape(&bytes);
+    assert!(
+        !fixed.grows,
+        "fixed String operations must not emit memory.grow"
+    );
+    let (initial, maximum) = fixed
+        .memory
+        .expect("String heap operations use guest memory");
+    assert_eq!(maximum, Some(initial));
+    let run = project.run(&["run", "fixed-strings.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(18)\n");
+}
+
+#[test]
+fn fixed_memory_string_temporaries_release_and_reuse_pool_blocks() {
+    let source = r#"
+        fn main() -> u32 {
+            var total: u32 = 0;
+            loop _ in 0..500 {
+                let joined := "abc".concat("dé");
+                let sliced := match joined.slice(0, 6) { Some(text) => text, None => return 0 };
+                total += sliced.len();
+                let bytes: array<u8, 3> = [65, 195, 169];
+                let decoded := match bytes.to_utf8_string(3) { Ok(text) => text, Err(_) => return 0 };
+                total += decoded.len();
+                var pushed := "a";
+                pushed.push_str("😀");
+                total += pushed.len();
+            }
+            total
+        }
+    "#;
+    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", source);
+    let bytes = project.artifact("reuse-strings.wasm");
+    assert!(
+        !shape(&bytes).grows,
+        "fixed String operations must not emit memory.grow"
+    );
+    let run = project.run(&["run", "reuse-strings.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(7000)\n");
+}
+
+#[test]
+fn fixed_memory_string_allocation_traps_when_pool_is_exhausted() {
+    let suffix = "b".repeat(70_000);
+    let source = format!("fn main() -> u32 {{ \"a\".concat(\"{suffix}\").len() }}");
+    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", &source);
+    let bytes = project.artifact("exhaust-string.wasm");
+    assert!(
+        !shape(&bytes).grows,
+        "fixed String operations must not emit memory.grow"
+    );
+    let failure = project.run(&["run", "exhaust-string.wasm"]);
+    assert!(!failure.status.success(), "{failure:?}");
+    assert!(
+        stderr(&failure).contains("guest heap allocation failed"),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn fixed_heap_estimator_sizes_owned_closure_environments_once() {
+    let source = "fn main() -> i32 { let payload: array<u8, 70000> = [65; 70000]; let read: fn() -> u8 = fn() -> u8 => payload[69999]; (read() as i32) - 65 + 42 }";
+    let project = make_fixture("alloc = false\nstack_size = 524288", source);
+    let automatic = shape(&project.artifact("auto-closure.wasm"));
+    assert!(
+        !automatic.grows,
+        "fixed closure builds must not emit memory.grow"
+    );
+    let (auto_initial, auto_maximum) = automatic
+        .memory
+        .expect("closure environment needs guest memory");
+    assert_eq!(auto_maximum, Some(auto_initial));
+    let auto_run = project.run(&["run", "auto-closure.wasm"]);
+    succeeds(&auto_run);
+    assert_eq!(stdout(&auto_run), "Result: i32(42)\n");
+
+    project.set_build("alloc = false\nstack_size = 524288\nfixed_heap_pages = 1");
+    let one_page = shape(&project.artifact("one-page-closure.wasm"));
+    assert!(
+        !one_page.grows,
+        "fixed closure builds must not emit memory.grow"
+    );
+    let (one_initial, one_maximum) = one_page
+        .memory
+        .expect("closure environment needs guest memory");
+    assert_eq!(one_maximum, Some(one_initial));
+    assert_eq!(
+        auto_initial,
+        one_initial + 1,
+        "one closure environment needs two heap pages and must be counted once"
+    );
+    let refused = project.run(&["run", "one-page-closure.wasm"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        stderr(&refused).contains("guest heap allocation failed"),
+        "{refused:?}"
+    );
 }
 
 const CORE_ONLY: &str = include_str!("fixtures/alloc_layer/core_only.mb");
@@ -498,16 +573,37 @@ fn mb_test_works_in_both_modes() {
         "{}",
         stdout(&report)
     );
-    // The same tests fail to compile when the alloc layer is off.
+    // Heap-producing String methods use the bounded fixed pool when growth is off.
     let off_again = make_fixture(
-        "alloc = false",
+        "alloc = false\nfixed_heap_pages = 1",
         "fn main() -> i32 { 0 }
 test fn concat_len() {
     let joined := \"ab\".concat(\"cd\");
     assert(joined.len() == 4);
+}
+test fn interpolation_len() {
+    let value: i32 = 7;
+    let rendered := \"n={value}\";
+    assert(rendered.len() == 3);
 }",
     );
-    fails_with(&off_again.run(&["test"]), "TE033");
+    let report = off_again.run(&["test"]);
+    succeeds(&report);
+    assert!(
+        stdout(&report).contains("test result: ok. 2 passed; 0 failed; 0 filtered out"),
+        "{}",
+        stdout(&report)
+    );
+    succeeds(&off_again.run(&["build", "--tests", "--output", "fixed-strings-tests.wasm"]));
+    let test_bytes = fs::read(off_again.0.join("fixed-strings-tests.wasm")).unwrap();
+    assert!(!shape(&test_bytes).grows);
+    let artifact_report = off_again.run(&["test", "fixed-strings-tests.wasm"]);
+    succeeds(&artifact_report);
+    assert!(
+        stdout(&artifact_report).contains("test result: ok. 2 passed; 0 failed; 0 filtered out"),
+        "{}",
+        stdout(&artifact_report)
+    );
 }
 
 #[test]

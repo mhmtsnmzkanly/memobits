@@ -10,8 +10,12 @@ pool with the same setting, see [fixed-list](../fixed-list/README.md).
 | `src/text.mb` | read-only `string` operations on literals (`len`, `byte_at`, `starts_with`, `ends_with`, `find`, `split_next`, local and returned `view`) | 6 | 4 |
 | `src/main.mb` | an enum and `match`, and `main` adding the three results | 57911 | 1 |
 
-With `alloc = false`, `concat`, `push_str` and `to_utf8_string` still
-require an allocation-enabled build. Read-only string operations work.
+This example itself needs no heap. With `alloc = false`, `concat`, `push_str`,
+`slice`, `to_utf8_string` and runtime string interpolation can use the
+configured reusable fixed-memory pool; they trap if an allocation cannot fit.
+They do not grow linear memory. See the runnable guide's fixed-memory String
+tests and the fixed-pool CLI regressions for construction, exhaustion and
+cleanup reuse.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/core-only/project.toml

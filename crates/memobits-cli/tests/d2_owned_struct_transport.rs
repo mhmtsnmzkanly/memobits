@@ -429,24 +429,21 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
     let run = f.run(&["run"]);
     assert!(run.status.success(), "{run:?}");
     assert_eq!(run.stdout, b"Result: u32(2)\n");
-    for (source, code, message) in [
-        // `fn main() { make(); }` is accepted since F2: a discarded owner call
-        // result is staged in a hidden local and released (see f2_payloads.rs).
-        // `var x := make(); x = make();` is accepted since F4 (whole-owner
-        // reassignment); see `f4_followups.rs`.
-        // `fn forward() -> Label { make() }` is accepted since F1 (the call
-        // result is staged in a hidden owner); see `f1_followups.rs`.
-        (
-            "fn view(l: borrow Label) -> Label { l } fn main() {}",
-            "TE017",
-            "reference values cannot escape",
-        ),
-    ] {
-        f.write("src/main.mb", format!("{RESULT_HEADER}{source}\n"));
-        let output = f.run(&["build"]);
-        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
-        let diagnostic = String::from_utf8(output.stderr).unwrap();
-        assert!(diagnostic.contains(code), "{source}: {diagnostic}");
-        assert!(diagnostic.contains(message), "{source}: {diagnostic}");
-    }
+    // `fn main() { make(); }` is accepted since F2: a discarded owner call
+    // result is staged in a hidden local and released (see f2_payloads.rs).
+    // `var x := make(); x = make();` is accepted since F4 (whole-owner
+    // reassignment); see `f4_followups.rs`.
+    // `fn forward() -> Label { make() }` is accepted since F1 (the call
+    // result is staged in a hidden owner); see `f1_followups.rs`.
+    let (source, code, message) = (
+        "fn view(l: borrow Label) -> Label { l } fn main() {}",
+        "TE017",
+        "reference values cannot escape",
+    );
+    f.write("src/main.mb", format!("{RESULT_HEADER}{source}\n"));
+    let output = f.run(&["build"]);
+    assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(diagnostic.contains(code), "{source}: {diagnostic}");
+    assert!(diagnostic.contains(message), "{source}: {diagnostic}");
 }

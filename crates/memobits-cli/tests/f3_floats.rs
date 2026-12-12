@@ -630,15 +630,28 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
 }
 
 #[test]
-fn float_placeholders_need_the_alloc_layer_and_other_types_stay_rejected() {
+fn float_placeholders_use_fixed_memory_and_other_types_stay_rejected() {
     let f = Fixture::new("memobits-f3-floats");
-    project(&f, "alloc = false", "fn main() {}\n");
-    rejects(
+    project(
         &f,
-        "fn main() -> u32 {\n    let x: f64 = 1.5;\n    let s := \"{x}\";\n    s.len()\n}\n",
-        "TE033",
-        "alloc",
+        "alloc = false\nfixed_heap_pages = 1",
+        "fn at(text: borrow string, index: u32, expected: u8) -> bool { match text.byte_at(index) { Some(value) => value == expected, None => false } }\nfn main() -> i32 { var total: u32 = 0; loop _ in 0..2048 { let value: f32 = 1.5; let text := \"{value:.2}\"; if text.len() != 4 || !at(text.borrow(), 0, 49) || !at(text.borrow(), 1, 46) || !at(text.borrow(), 2, 53) || !at(text.borrow(), 3, 48) { return 0; } total += text.len(); } if total == 8192 { 42 } else { 0 } }\n",
     );
+    run_source_and_wasm(&f, OK);
+    let wasm = fs::read(f.0.join("f3.wasm")).unwrap();
+    assert!(!has_operator(&wasm, |op| matches!(
+        op,
+        wasmparser::Operator::MemoryGrow { .. }
+    )));
+    let memory = wasmparser::Parser::new(0)
+        .parse_all(&wasm)
+        .find_map(|payload| match payload.unwrap() {
+            wasmparser::Payload::MemorySection(section) => section.into_iter().next(),
+            _ => None,
+        })
+        .expect("Wasm memory section")
+        .unwrap();
+    assert_eq!(memory.maximum, Some(memory.initial));
     // Types other than the supported scalars keep the generic diagnostic,
     // which now names floats among the supported ones.
     let g = Fixture::new("memobits-f3-floats");

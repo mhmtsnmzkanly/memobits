@@ -3011,7 +3011,6 @@ impl Checker {
         };
         let owned_closure = will_own && !plan.is_empty();
         if owned_closure {
-            self.require_alloc(expr.span, "an owned closure with captures");
             if share_effect && !expected_var {
                 let names = plan
                     .iter()
@@ -4047,7 +4046,7 @@ impl Checker {
             if path.len() != 1 || self.lookup(&path[0]).is_none())
     }
 
-    /// TE033: a heap-producing operation needs the alloc layer.
+    /// TE033: a gated operation requires the alloc layer.
     fn require_alloc(&mut self, span: Span, operation: &str) {
         if !self.alloc {
             self.error(
@@ -4069,9 +4068,6 @@ impl Checker {
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
     ) -> Ty {
-        if op.requires_alloc() {
-            self.require_alloc(expression.span, &format!("String {method}()"));
-        }
         if op == StrOp::View
             && !place_root(base).is_some_and(
                 |path| matches!(path.as_slice(), [name] if self.lookup(name).is_some()),
@@ -4369,9 +4365,6 @@ impl Checker {
     }
 
     fn byte_utf8(&mut self, expr: &Expr, base: &Expr, method: &str, arguments: &[Expr]) -> Ty {
-        if method == "to_utf8_string" {
-            self.require_alloc(expr.span, "to_utf8_string()");
-        }
         self.allow_array_value(base);
         let input = read_type(self.expr(base, None));
         let mut diverges = input == Ty::Never;
@@ -4477,7 +4470,6 @@ impl Checker {
     }
 
     fn string_push_str(&mut self, expression: &Expr, base: &Expr, arguments: &[Expr]) -> Ty {
-        self.require_alloc(expression.span, "String push_str()");
         let writable = matches!(&base.kind, ExprKind::Path(path) if path.len() == 1
         && self.lookup(&path[0]).is_some_and(|binding| {
             (binding.mutable && binding.ty == Ty::String)
@@ -7920,7 +7912,6 @@ impl Checker {
             ExprKind::TypedNumber { ty, .. } => self.type_path(ty),
             ExprKind::StringLiteral(_) => Ty::String,
             ExprKind::Interpolation(parts) => {
-                self.require_alloc(expr.span, "string interpolation");
                 for part in parts {
                     let (value, format) = match part {
                         InterpolationPart::Value(value) => (value, None),
