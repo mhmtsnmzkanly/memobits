@@ -534,3 +534,65 @@ fn lsp_document_formatting_returns_edits_and_skips_unchanged() {
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0]["newText"], "fn main() -> i32 { 1 + 2 }\n");
 }
+
+#[test]
+fn lsp_reports_independent_type_and_ownership_errors_together() {
+    let fixture = Fixture::new("memobits-lsp-independent-errors");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='lsp-errors'\nentry='main::main'\n",
+    );
+    let source = r#"fn bad() -> i32 { let n := 1; let f := fn() -> i32 { n }; f(); true }
+fn take(value: string) {}
+fn main() { let value := "hello".concat("!"); take(value); take(value); }
+"#;
+    fixture.write("src/main.mb", source);
+    let uri = path_to_uri(&fixture.0.join("src/main.mb")).unwrap();
+    let mut input = Vec::new();
+    frame(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":path_to_uri(&fixture.0).unwrap()}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"memobits","version":1,"text":source}}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"exit","params":null}),
+        &mut input,
+    );
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    let packets = packets(&output.stdout);
+    let diagnostics = packets
+        .iter()
+        .find(|packet| {
+            packet["method"] == "textDocument/publishDiagnostics" && packet["params"]["uri"] == uri
+        })
+        .unwrap();
+    let codes = diagnostics["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|diagnostic| diagnostic["code"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        codes.iter().any(|code| code.starts_with("TE")),
+        "{diagnostics:#?}"
+    );
+    assert!(codes.contains(&"BE001"), "{diagnostics:#?}");
+    assert_eq!(
+        codes.iter().filter(|code| code.starts_with("TE")).count(),
+        1,
+        "{diagnostics:#?}"
+    );
+    assert!(!fixture.0.join("target").exists());
+}

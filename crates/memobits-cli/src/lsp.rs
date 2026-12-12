@@ -617,11 +617,23 @@ impl Server {
                 project,
                 &resolution,
             ));
-        }
-        if diagnostics.is_empty() {
-            match memobits_analysis::lower_resolved(project, &resolution) {
-                Ok(program) => diagnostics.extend(memobits_ownership::check_ownership(&program)),
-                Err(lowering_diagnostics) => diagnostics.extend(lowering_diagnostics),
+            if diagnostics.is_empty() {
+                match memobits_analysis::lower_resolved(project, &resolution) {
+                    Ok(program) => {
+                        diagnostics.extend(memobits_ownership::check_ownership(&program))
+                    }
+                    Err(lowering_diagnostics) => diagnostics.extend(lowering_diagnostics),
+                }
+            } else if let Err(recovered) = memobits_analysis::lower_resolved_for_check(
+                project,
+                &resolution,
+                memobits_ownership::check_ownership,
+            ) {
+                // Keep the original type diagnostics and add only ownership
+                // findings from validated diagnostic IR, avoiding duplicates.
+                diagnostics.extend(recovered.into_iter().filter(|diagnostic| {
+                    diagnostic.code.category() == memobits_diagnostics::Category::Borrow
+                }));
             }
         }
         let mut by_uri = BTreeMap::<String, Vec<Value>>::new();

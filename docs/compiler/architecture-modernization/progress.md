@@ -1384,3 +1384,8 @@ through the call, and stored or escaping references remain rejected.
 F04 shared String fields: String field addresses may be shared when rooted in
 a compatible mutable or share owner. Heap-write provenance follows forwarded
 shares; bounded tests cover temporary and named owners and conflicting loans.
+
+
+F38 LSP follow-up: editor diagnostics use validated diagnostic IR to add
+independent ownership errors when type errors are confined to supported
+function or method bodies; original type diagnostics are not duplicated.
