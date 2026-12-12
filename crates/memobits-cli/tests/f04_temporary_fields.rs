@@ -726,3 +726,40 @@ fn main() -> u32 { edit(make().share()) + push(values().share()) + push(make().v
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("BE005"));
 }
+
+#[test]
+fn string_fields_share_through_owned_and_forwarded_paths_without_aliasing() {
+    let f = Fixture::new("memobits-f04-string-field-share");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-string-field-share'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        r#"
+type Inner { text: string }
+type Item { inner: Inner }
+fn edit(text: share string) { text = "new".concat("!"); }
+fn forward(item: share Item) { edit(item.inner.text.share()); }
+fn make() -> Item { Item { inner: Inner { text: "old" } } }
+fn main() -> u32 {
+    var item := make();
+    forward(item.share());
+    edit(make().inner.text.share());
+    item.inner.text.len() + 38
+}
+"#,
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "share-string-field.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "share-string-field.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    f.write("src/main.mb", r#"type Item { text: string } fn two(a: share string, b: share string) {} fn main() { var item := Item { text: "x" }; two(item.text.share(), item.text.share()); }"#);
+    let rejected = f.run(&["check"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("BE005"));
+}

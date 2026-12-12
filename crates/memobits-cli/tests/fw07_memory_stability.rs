@@ -853,3 +853,32 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 11) * ITERATIONS,
     );
 }
+
+#[test]
+fn shared_string_fields_release_heap_through_temporary_and_forwarded_owners() {
+    let text = text();
+    let source = format!(
+        r#"type Inner {{ text: string }}
+type Item {{ inner: Inner, other: string }}
+fn edit(text: share string) {{ text = "{text}".concat(""); }}
+fn forward(item: share Item) {{ edit(item.inner.text.share()); }}
+fn make() -> Item {{ Item {{ inner: Inner {{ text: "old" }}, other: "static" }} }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        var item := make();
+        forward(item.share());
+        total += item.inner.text.len();
+        edit(make().inner.text.share());
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "shared-string-field-owners",
+        &source,
+        TEXT_BYTES as u32 * ITERATIONS,
+    );
+}

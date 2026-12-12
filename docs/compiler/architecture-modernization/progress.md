@@ -1380,3 +1380,7 @@ early exits; stored references, indirect calls and escaping views remain gated.
 F04 temporary reference follow-up: directly lent temporary literals and
 branch/block results now include exclusive shares; temporary owners are staged
 through the call, and stored or escaping references remain rejected.
+
+F04 shared String fields: String field addresses may be shared when rooted in
+a compatible mutable or share owner. Heap-write provenance follows forwarded
+shares; bounded tests cover temporary and named owners and conflicting loans.

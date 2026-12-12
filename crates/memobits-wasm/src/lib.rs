@@ -720,11 +720,17 @@ fn compile_target(
                             && !instruction
                                 .output
                                 .is_some_and(|id| swapped_places.contains(&id))
-                            && (*access != memobits_ir::Access::Borrow
-                                || !field_addr_rooted_at_local(function, base.source)) =>
+                            && (!matches!(
+                                access,
+                                memobits_ir::Access::Borrow | memobits_ir::Access::Share
+                            ) || !field_addr_rooted_at_local(
+                                function,
+                                base.source,
+                                *access,
+                            )) =>
                     {
                         errors.push(diagnostic(
-                            "a String struct field can only be read through a borrow of a named local field or replaced directly on a mutable local using a named String, literal, concat, or direct internal String call",
+                            "a String struct field reference must be rooted in a compatible local owner",
                             instruction.span,
                         ));
                     }
@@ -784,40 +790,53 @@ fn host_import(function: &Function) -> Option<(&str, &str)> {
     }
 }
 
-/// String field reads are restricted to addresses reached through a named
-/// local owner. Nested tuple projections produce SSA values between the owner
-/// and the String field, so checking only for a direct local base rejects
-/// `record.values.0` despite the projection still being rooted in `record`.
-fn field_addr_rooted_at_local(function: &Function, source: Source) -> bool {
+/// String field references must stay rooted in an owner with compatible
+/// access, including through nested aggregate projections.
+fn field_addr_rooted_at_local(
+    function: &Function,
+    source: Source,
+    access: memobits_ir::Access,
+) -> bool {
     fn rooted(
         function: &Function,
         source: Source,
+        access: memobits_ir::Access,
         producers: &HashMap<memobits_ir::ValueId, &Instruction>,
         visited: &mut HashSet<memobits_ir::ValueId>,
     ) -> bool {
         match source {
-            Source::Local(local) => function.locals.get(local.0 as usize).is_some(),
+            Source::Local(local) => function.locals.get(local.0 as usize).is_some_and(|value| {
+                access == memobits_ir::Access::Borrow
+                    || value.mutable
+                    || matches!(
+                        &value.ty,
+                        Type::Reference {
+                            access: memobits_ir::Access::Share,
+                            ..
+                        }
+                    )
+            }),
             Source::Value(value) if visited.insert(value) => {
                 let result = producers.get(&value).is_some_and(|instruction| {
                     let (InstructionKind::FieldAddr {
                         base,
-                        access: memobits_ir::Access::Borrow,
+                        access: actual,
                         ..
                     }
                     | InstructionKind::ElementAddr {
                         base,
-                        access: memobits_ir::Access::Borrow,
+                        access: actual,
                         ..
                     }
                     | InstructionKind::VariantAddr {
                         base,
-                        access: memobits_ir::Access::Borrow,
+                        access: actual,
                         ..
                     }) = &instruction.kind
                     else {
                         return false;
                     };
-                    rooted(function, base.source, producers, visited)
+                    *actual == access && rooted(function, base.source, access, producers, visited)
                 });
                 visited.remove(&value);
                 result
@@ -832,7 +851,7 @@ fn field_addr_rooted_at_local(function: &Function, source: Source) -> bool {
         .flat_map(|block| &block.instructions)
         .filter_map(|instruction| instruction.output.map(|output| (output, instruction)))
         .collect();
-    rooted(function, source, &producers, &mut HashSet::new())
+    rooted(function, source, access, &producers, &mut HashSet::new())
 }
 
 fn storage_layout(ty: Primitive) -> Result<(u32, u32), String> {
