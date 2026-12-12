@@ -249,3 +249,83 @@ fn has_memory_grow(bytes: &[u8]) -> bool {
         })
         .any(|operator| matches!(operator, wasmparser::Operator::MemoryGrow { .. }))
 }
+
+#[test]
+fn string_transfer_reports_the_side_that_refused_the_copy() {
+    let fixture = Fixture::new("memobits-fixed-transfer-limits");
+    fixture.write(
+        "codec/src/api.mb",
+        "pub fn echo(value: string) -> string { value }",
+    );
+    // A literal needs no caller heap until the result is copied back.
+    for (callee, caller, bytes, refused) in [
+        (
+            1,
+            2,
+            70_000,
+            Some("callee string argument requested 70000 bytes"),
+        ),
+        (
+            2,
+            1,
+            70_000,
+            Some("caller string result requested 70000 bytes"),
+        ),
+        // The payload and its eight-byte header consume both pages.
+        (
+            2,
+            3,
+            131_064,
+            Some("callee string argument descriptor requested 12 bytes"),
+        ),
+        (2, 2, 70_000, None),
+    ] {
+        let text = "ş".repeat(bytes / 2);
+        fixture.write(
+            "src/main.mb",
+            format!(
+                r#"use codec::echo; fn run() -> u32 {{ let text := echo("{text}"); text.len() }}"#
+            ),
+        );
+        fixture.write(
+            "codec/project.toml",
+            format!("[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages={callee}\n[export]\necho='api::echo'\n"),
+        );
+        fixture.write(
+            "project.toml",
+            format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages={caller}\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\n"),
+        );
+        let library = fixture.run(&[
+            "build",
+            "--lib",
+            "--project",
+            "codec/project.toml",
+            "--output",
+            "codec.wasm",
+        ]);
+        assert!(library.status.success(), "{library:?}");
+        let build = fixture.run(&["build", "--output", "app.wasm"]);
+        assert!(build.status.success(), "{build:?}");
+        for file in ["codec.wasm", "app.wasm"] {
+            assert!(!has_memory_grow(&fs::read(fixture.0.join(file)).unwrap()));
+        }
+        for args in [
+            &["run"][..],
+            &["run", "app.wasm"],
+            #[cfg(feature = "wasmtime")]
+            &["exec", "app.wasm"],
+        ] {
+            let output = fixture.run(args);
+            if let Some(step) = refused {
+                assert!(!output.status.success(), "{args:?}");
+                let error = String::from_utf8_lossy(&output.stderr);
+                assert!(error.contains("RE007"), "{error}");
+                assert!(error.contains(step), "{error}");
+            } else {
+                assert!(output.status.success(), "{output:?}");
+                let ty = if args.len() == 1 { "u32" } else { "i32" };
+                assert_eq!(output.stdout, format!("Result: {ty}({bytes})\n").as_bytes());
+            }
+        }
+    }
+}

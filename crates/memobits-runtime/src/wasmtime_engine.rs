@@ -584,7 +584,12 @@ fn string_package_bridge(
                         ));
                     }
                 };
-                let block = match reserve_package(&mut caller, reserve, 12) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    12,
+                    "callee List argument descriptor",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -687,25 +692,26 @@ fn string_package_bridge(
                         ));
                     }
                 };
-                let block = match reserve_package(&mut caller, reserve, size) {
-                    Ok(block) => block,
-                    Err(error) => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
-                        return Err(error);
-                    }
-                };
+                let block =
+                    match reserve_package(&mut caller, reserve, size, "callee record argument") {
+                        Ok(block) => block,
+                        Err(error) => {
+                            release_pending_list_inputs(
+                                &mut caller,
+                                memory,
+                                release,
+                                &mut temporary_lists,
+                                &package_types,
+                                &package_enums,
+                            )?;
+                            release_pending_string_inputs(
+                                &mut caller,
+                                release,
+                                &temporary_allocations,
+                            )?;
+                            return Err(error);
+                        }
+                    };
                 let pointer = block
                     .checked_add(8)
                     .ok_or_else(|| wasmtime::Error::msg("record address overflow"))?;
@@ -786,7 +792,12 @@ fn string_package_bridge(
                     &package_enums,
                 )
                 .map_err(wasmtime::Error::msg)?;
-                let block = match reserve_package(&mut caller, reserve, size) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    size,
+                    "callee reference argument",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -870,7 +881,12 @@ fn string_package_bridge(
                     &package_enums,
                 )
                 .map_err(wasmtime::Error::msg)?;
-                let block = match reserve_package(&mut caller, reserve, result_size) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    result_size,
+                    "callee result storage",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -943,7 +959,12 @@ fn string_package_bridge(
                         .borrowed_string_array()
                         .map(|(_, _, length)| length.saturating_mul(12))
                         .unwrap_or(12);
-                    let view_block = match reserve_package(&mut caller, reserve, view_size) {
+                    let view_block = match reserve_package(
+                        &mut caller,
+                        reserve,
+                        view_size,
+                        "callee borrowed string view",
+                    ) {
                         Ok(block) => block,
                         Err(error) => {
                             release_package(&mut caller, release, block)?;
@@ -1501,14 +1522,13 @@ fn reserve_package(
     caller: &mut Caller<'_, ()>,
     reserve: Func,
     length: u32,
+    step: &str,
 ) -> wasmtime::Result<u32> {
     let mut result = [Val::I32(0)];
     reserve.call(caller, &[Val::I32(length as i32)], &mut result)?;
     match result[0] {
         Val::I32(pointer) if pointer != 0 => Ok(pointer as u32),
-        _ => Err(wasmtime::Error::msg(
-            "String package memory allocation failed",
-        )),
+        _ => Err(wasmtime::Error::msg(package_allocation_error(step, length))),
     }
 }
 
@@ -1543,7 +1563,12 @@ fn copy_string_into_package(
             read_package_bytes(caller, caller_memory, descriptor.address, descriptor.length)?;
         std::str::from_utf8(&bytes)
             .map_err(|_| wasmtime::Error::msg("String package argument is not valid UTF-8"))?;
-        let data_block = reserve_package(caller, target_reserve, descriptor.length)?;
+        let data_block = reserve_package(
+            caller,
+            target_reserve,
+            descriptor.length,
+            "callee string argument",
+        )?;
         let data_address = data_block
             .checked_add(8)
             .ok_or_else(|| wasmtime::Error::msg("String data address overflow"))?;
@@ -1551,7 +1576,12 @@ fn copy_string_into_package(
             release_package(caller, target_release, data_block)?;
             return Err(wasmtime::Error::msg(error.to_string()));
         }
-        let cell_block = match reserve_package(caller, target_reserve, 12) {
+        let cell_block = match reserve_package(
+            caller,
+            target_reserve,
+            12,
+            "callee string argument descriptor",
+        ) {
             Ok(block) => block,
             Err(error) => {
                 release_package(caller, target_release, data_block)?;
@@ -1601,7 +1631,12 @@ fn copy_string_result_to_caller(
             read_package_bytes(caller, target_memory, descriptor.address, descriptor.length)?;
         std::str::from_utf8(&bytes)
             .map_err(|_| wasmtime::Error::msg("String package result is not valid UTF-8"))?;
-        let output_block = reserve_package(caller, caller_reserve, descriptor.length)?;
+        let output_block = reserve_package(
+            caller,
+            caller_reserve,
+            descriptor.length,
+            "caller string result",
+        )?;
         let output_address = output_block
             .checked_add(8)
             .ok_or_else(|| wasmtime::Error::msg("String result address overflow"))?;
@@ -1653,7 +1688,8 @@ impl memobits_package_abi::GuestMemory for WasmtimePackageAccess<'_, '_> {
     }
 
     fn reserve(&mut self, _memory: Memory, reserve: Func, length: u32) -> Result<u32, String> {
-        reserve_package(self.caller, reserve, length).map_err(|error| error.to_string())
+        reserve_package(self.caller, reserve, length, "nested package value")
+            .map_err(|error| error.to_string())
     }
 
     fn release(&mut self, _memory: Memory, release: Func, block: u32) -> Result<(), String> {

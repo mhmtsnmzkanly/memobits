@@ -28,6 +28,12 @@ mod entry;
 pub use entry::{EntryOutcome, EntrySuccess, ReturnedError, ReturnedErrorField};
 use memobits_entry_abi as entry_abi;
 
+// The byte count is the payload requested by the bridge, before rounding
+// and block headers. Both execution engines report the same transfer step.
+fn package_allocation_error(step: &str, length: u32) -> String {
+    format!("package memory allocation failed: {step} requested {length} bytes")
+}
+
 mod wasmi_bridge;
 use wasmi_bridge::*;
 mod traps;
@@ -946,7 +952,12 @@ fn string_package_bridge(
                         ));
                     }
                 };
-                let block = match reserve_package(&mut caller, reserve, 12) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    12,
+                    "callee List argument descriptor",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -1049,25 +1060,26 @@ fn string_package_bridge(
                         ));
                     }
                 };
-                let block = match reserve_package(&mut caller, reserve, size) {
-                    Ok(block) => block,
-                    Err(error) => {
-                        release_pending_list_inputs(
-                            &mut caller,
-                            memory,
-                            release,
-                            &mut temporary_lists,
-                            &package_types,
-                            &package_enums,
-                        )?;
-                        release_pending_string_inputs(
-                            &mut caller,
-                            release,
-                            &temporary_allocations,
-                        )?;
-                        return Err(error);
-                    }
-                };
+                let block =
+                    match reserve_package(&mut caller, reserve, size, "callee record argument") {
+                        Ok(block) => block,
+                        Err(error) => {
+                            release_pending_list_inputs(
+                                &mut caller,
+                                memory,
+                                release,
+                                &mut temporary_lists,
+                                &package_types,
+                                &package_enums,
+                            )?;
+                            release_pending_string_inputs(
+                                &mut caller,
+                                release,
+                                &temporary_allocations,
+                            )?;
+                            return Err(error);
+                        }
+                    };
                 let pointer = block
                     .checked_add(8)
                     .ok_or_else(|| WasmiError::new("record address overflow"))?;
@@ -1148,7 +1160,12 @@ fn string_package_bridge(
                     &package_enums,
                 )
                 .map_err(WasmiError::new)?;
-                let block = match reserve_package(&mut caller, reserve, size) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    size,
+                    "callee reference argument",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -1232,7 +1249,12 @@ fn string_package_bridge(
                     &package_enums,
                 )
                 .map_err(WasmiError::new)?;
-                let block = match reserve_package(&mut caller, reserve, result_size) {
+                let block = match reserve_package(
+                    &mut caller,
+                    reserve,
+                    result_size,
+                    "callee result storage",
+                ) {
                     Ok(block) => block,
                     Err(error) => {
                         release_pending_list_inputs(
@@ -1303,7 +1325,12 @@ fn string_package_bridge(
                         .borrowed_string_array()
                         .map(|(_, _, length)| length.saturating_mul(12))
                         .unwrap_or(12);
-                    let view_block = match reserve_package(&mut caller, reserve, view_size) {
+                    let view_block = match reserve_package(
+                        &mut caller,
+                        reserve,
+                        view_size,
+                        "callee borrowed string view",
+                    ) {
                         Ok(block) => block,
                         Err(error) => {
                             release_package(&mut caller, release, block)?;

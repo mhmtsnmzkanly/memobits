@@ -466,6 +466,22 @@ maximum to its minimum. The setting applies to `check`, `build`, `run` and `test
 and is independent of `[host] profile`. See `examples/topics/core-only` and
 `examples/topics/fixed-list`.
 
+## Binary package memory limits
+
+An owned string crossing a binary package boundary is copied between
+independent Wasm memories. If a reservation returns zero, `RE007` identifies
+the transfer step and the requested payload size in bytes. For example,
+`callee string argument requested 70000 bytes` points to the receiving
+package, while `caller string result requested 70000 bytes` points to the
+application receiving the return value. A string argument descriptor
+needs a separate 12-byte reservation. The reported count excludes block
+headers, size rounding and other live allocations.
+
+With fixed memory, check `[build] fixed_heap_pages` in the affected
+module's manifest and rebuild it. Increasing the caller's pool cannot
+enlarge an already compiled binary dependency. For nested package values
+the diagnostic reports the reservation size without attributing a side.
+
 ## Formatting
 
 `mb fmt [--check] [--project PATH | FILE...]` rewrites Memobits sources to the

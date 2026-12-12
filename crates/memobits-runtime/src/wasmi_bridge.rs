@@ -90,12 +90,13 @@ pub(super) fn reserve_package(
     caller: &mut Caller<'_, ()>,
     reserve: Func,
     length: u32,
+    step: &str,
 ) -> Result<u32, WasmiError> {
     let mut result = [Val::I32(0)];
     reserve.call(caller, &[Val::I32(length as i32)], &mut result)?;
     match result[0] {
         Val::I32(pointer) if pointer != 0 => Ok(pointer as u32),
-        _ => Err(WasmiError::new("String package memory allocation failed")),
+        _ => Err(WasmiError::new(package_allocation_error(step, length))),
     }
 }
 
@@ -134,7 +135,12 @@ pub(super) fn copy_string_into_package(
             read_package_bytes(caller, caller_memory, descriptor.address, descriptor.length)?;
         std::str::from_utf8(&bytes)
             .map_err(|_| WasmiError::new("String package argument is not valid UTF-8"))?;
-        let data_block = reserve_package(caller, target_reserve, descriptor.length)?;
+        let data_block = reserve_package(
+            caller,
+            target_reserve,
+            descriptor.length,
+            "callee string argument",
+        )?;
         let data_address = data_block
             .checked_add(8)
             .ok_or_else(|| WasmiError::new("String data address overflow"))?;
@@ -142,7 +148,12 @@ pub(super) fn copy_string_into_package(
             release_package(caller, target_release, data_block)?;
             return Err(WasmiError::new(error.to_string()));
         }
-        let cell_block = match reserve_package(caller, target_reserve, 12) {
+        let cell_block = match reserve_package(
+            caller,
+            target_reserve,
+            12,
+            "callee string argument descriptor",
+        ) {
             Ok(block) => block,
             Err(error) => {
                 release_package(caller, target_release, data_block)?;
@@ -192,7 +203,12 @@ pub(super) fn copy_string_result_to_caller(
             read_package_bytes(caller, target_memory, descriptor.address, descriptor.length)?;
         std::str::from_utf8(&bytes)
             .map_err(|_| WasmiError::new("String package result is not valid UTF-8"))?;
-        let output_block = reserve_package(caller, caller_reserve, descriptor.length)?;
+        let output_block = reserve_package(
+            caller,
+            caller_reserve,
+            descriptor.length,
+            "caller string result",
+        )?;
         let output_address = output_block
             .checked_add(8)
             .ok_or_else(|| WasmiError::new("String result address overflow"))?;
@@ -244,7 +260,8 @@ impl memobits_package_abi::GuestMemory for WasmiPackageAccess<'_, '_> {
     }
 
     fn reserve(&mut self, _memory: Memory, reserve: Func, length: u32) -> Result<u32, String> {
-        reserve_package(self.caller, reserve, length).map_err(|error| error.to_string())
+        reserve_package(self.caller, reserve, length, "nested package value")
+            .map_err(|error| error.to_string())
     }
 
     fn release(&mut self, _memory: Memory, release: Func, block: u32) -> Result<(), String> {
