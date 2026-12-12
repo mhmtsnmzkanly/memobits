@@ -1389,3 +1389,7 @@ shares; bounded tests cover temporary and named owners and conflicting loans.
 F38 LSP follow-up: editor diagnostics use validated diagnostic IR to add
 independent ownership errors when type errors are confined to supported
 function or method bodies; original type diagnostics are not duplicated.
+
+F38 pipeline follow-up: project build, run, test and ownership commands now
+use the same validated diagnostic recovery as `mb check`. Valid programs
+still use ordinary lowering; invalid diagnostic IR is never emitted.

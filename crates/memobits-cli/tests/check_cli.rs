@@ -137,12 +137,14 @@ fn main() {
     take(value);
 }"#,
     );
-    let output = f.run(&["check"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let text = String::from_utf8(output.stderr).unwrap();
-    assert!(text.contains("TE"), "{text}");
-    assert!(text.contains("BE001"), "{text}");
-    assert!(!f.0.join("target").exists());
+    for command in ["check", "build", "run", "test", "ownership-project"] {
+        let output = f.run(&[command]);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("TE"), "{command}: {text}");
+        assert!(text.contains("BE001"), "{command}: {text}");
+        assert!(!f.0.join("target").exists());
+    }
 }
 
 #[test]

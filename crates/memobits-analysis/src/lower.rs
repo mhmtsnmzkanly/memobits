@@ -278,8 +278,9 @@ pub fn lower_resolved(
     lower_checked_project(project, resolution, typed, &Default::default())
 }
 
-/// Collect additional diagnostics from validated IR after errors in ordinary
-/// function bodies. The diagnostic program is never returned for execution.
+/// Collect additional diagnostics from validated IR after errors in supported
+/// function or method bodies. The diagnostic program is never returned for
+/// execution; a fully valid program follows ordinary lowering unchanged.
 pub fn lower_resolved_for_check(
     project: &Project,
     resolution: &Resolution,

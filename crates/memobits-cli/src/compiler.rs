@@ -643,8 +643,12 @@ pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program = memobits_analysis::lower_resolved(project, &resolution)
-        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+    let program = memobits_analysis::lower_resolved_for_check(
+        project,
+        &resolution,
+        memobits_ownership::check_ownership,
+    )
+    .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project);
     let bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;

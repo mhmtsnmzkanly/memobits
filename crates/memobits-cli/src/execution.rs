@@ -186,8 +186,12 @@ pub(super) fn run_command(arguments: Vec<OsString>, exec: bool) -> CliResult<Com
     if !resolution.diagnostics.is_empty() {
         return Err(source_error(resolution.diagnostics.clone(), &resolution));
     }
-    let program = memobits_analysis::lower_resolved(project, &resolution)
-        .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
+    let program = memobits_analysis::lower_resolved_for_check(
+        project,
+        &resolution,
+        memobits_ownership::check_ownership,
+    )
+    .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_exports(project, &resolution, &program, false)?;
     let entry = exports["main"];
     let result_type = program.functions[entry.0 as usize]
