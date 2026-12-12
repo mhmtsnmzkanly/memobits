@@ -885,6 +885,22 @@ test fn view_str_rejects_a_start_after_the_end() {
     assert(bytes.view_str(3, 1).is_none());
 }
 
+fn shared_string_replacement() -> string {
+    let result := "new".concat("!");
+    result
+}
+
+fn replace_shared_string(value: share string) {
+    value = shared_string_replacement();
+}
+
+test fn shared_string_accepts_an_owned_call_result() {
+    var text := "old".concat("!");
+    replace_shared_string(text.share());
+    assert(text.len() == 4);
+    assert(text.starts_with("new!"));
+}
+
 test fn view_str_accepts_an_empty_range() {
     var bytes: array<u8, 4> = [65, 66, 67, 68];
     match bytes.view_str(2, 2) {

@@ -351,11 +351,13 @@ or on an earlier normal exit during argument evaluation. Owned String
 parameters can receive those results directly. The callee takes ownership
 when invoked. A direct `share String` parameter can replace a mutable
 caller local passed as `text.share()`. The caller owns the replacement.
+The replacement can be the owned result of an internal function call; a
+direct share parameter can also be forwarded to another internal function.
 `text.push_str(suffix)` borrows a String suffix, appends it to a mutable
 whole local or direct `share String` parameter, and returns unit. It uses
 checked concat followed by replacement.
-Installing heap text through forwarded shares or share aliases, other
-nested heap uses and exported String signatures are gated. An internal
+Some nested heap uses, share aliases, and exported String signatures remain
+gated. An internal
 `String ! E` can return a static String to a consuming match.
 A heap-backed `Ok` is an ordinary owner (F2): it can be matched, bound, passed,
 returned, forwarded, stored in a field, element or tuple, and `try`-ed; an unused

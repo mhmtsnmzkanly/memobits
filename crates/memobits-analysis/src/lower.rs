@@ -2834,6 +2834,12 @@ impl<'a> Builder<'a> {
                         || (self.is_whole_owner_overwrite(target, operator)
                             && matches!(self.path(target), PathTarget::Local(local)
                                 if self.is_parameter_place(local)))
+                        || (operator == "="
+                            && matches!(self.path(target), PathTarget::Local(local)
+                                if self.function.parameter_locals.contains(&local)
+                                    && matches!(&self.function.locals[local.0 as usize].ty,
+                                        Type::Reference { access: Access::Share, inner }
+                                            if **inner == Type::String)))
                         || (matches!(
                             operator.as_str(),
                             "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="

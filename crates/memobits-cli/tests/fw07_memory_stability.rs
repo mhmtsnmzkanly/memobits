@@ -592,6 +592,32 @@ fn main() -> u32 {{
 }
 
 #[test]
+fn forwarded_string_share_call_result_keeps_memory_bounded() {
+    let text = text();
+    let source = format!(
+        r#"fn make() -> string {{ let result := "{text}".concat("!"); result }}
+fn replace(text: share string) {{ text = make(); }}
+fn forward(text: share string) {{ replace(text.share()); }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        var text := "{text}".concat("");
+        forward(text.share());
+        total += text.len();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "forwarded-string-share-call",
+        &source,
+        (TEXT_BYTES as u32 + 1) * ITERATIONS,
+    );
+}
+
+#[test]
 fn default_heap_result_releases_locals_and_results_on_each_exit() {
     let text = text();
     let source = format!(
