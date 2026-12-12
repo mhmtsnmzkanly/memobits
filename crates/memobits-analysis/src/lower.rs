@@ -1671,6 +1671,148 @@ impl<'a> Builder<'a> {
         Some(consume(op(Source::Local(list), expr.span)))
     }
 
+    /// Append a value if the List can reserve one more slot. The value is
+    /// routed through the mutually exclusive success/failure branches so an
+    /// owner is either moved into the List or returned in `Some` exactly once.
+    fn lower_list_try_push(&mut self, expr: &Expr, base: &Expr, value: &Expr) -> Option<Operand> {
+        let scope_start = self.owned_locals.len();
+        let place = self.list_place(base)?;
+        let mut receiver_ty = self.ty(base);
+        while let Some(Type::Reference { inner, .. } | Type::Box(inner)) = receiver_ty {
+            receiver_ty = Some(*inner);
+        }
+        let Some(Type::List(element_ty)) = receiver_ty else {
+            unreachable!("checked List try_push receiver")
+        };
+        let element_ty = *element_ty;
+        let value_operand = self.lower_expr(value)?;
+        let value_operand = self.stage_fresh_call(value_operand, &element_ty, value.span);
+        let value = if element_ty.is_scalar() {
+            let value_operand = self.scalar(value_operand)?;
+            self.owned(value_operand)?
+        } else {
+            self.owned_to(value_operand, &element_ty)?
+        };
+        let target = self.list_target(place, base.span)?;
+        let one = self.constant(
+            expr.span,
+            Constant::Integer("1".into()),
+            Type::Primitive(Primitive::U32),
+        )?;
+        let can_append = self.emit(
+            expr.span,
+            InstructionKind::ListTryReserve {
+                target,
+                additional: read(one),
+            },
+            Some(Type::Primitive(Primitive::Bool)),
+        )?;
+        let Some(Type::Enum(option_id)) = self.ty(expr) else {
+            unreachable!("checked try_push returns an Option")
+        };
+        let option = &self.types[option_id.0 as usize];
+        let some = option
+            .variants
+            .iter()
+            .position(|variant| variant.name == "Some")
+            .expect("Option has Some");
+        let none = option
+            .variants
+            .iter()
+            .position(|variant| variant.name == "None")
+            .expect("Option has None");
+        let result_local = self.hidden_local("try_push result", Type::Enum(option_id), expr.span);
+
+        let success_id = self.new_block();
+        let failure_id = self.new_block();
+        let join_id = self.new_block();
+        let current = self.current.expect("List reservation completed");
+        self.finish(
+            current,
+            TerminatorKind::Branch {
+                condition: read(can_append),
+                then_edge: Edge {
+                    target: success_id,
+                    arguments: Vec::new(),
+                },
+                else_edge: Edge {
+                    target: failure_id,
+                    arguments: Vec::new(),
+                },
+            },
+            Some(expr.span),
+        );
+
+        self.current = Some(success_id);
+        let mut appended_value = value;
+        if element_ty.is_scalar() {
+            appended_value.mode = UseMode::Read;
+        }
+        self.emit(
+            expr.span,
+            InstructionKind::ListPush {
+                target,
+                value: appended_value,
+            },
+            None,
+        );
+        let empty = self.emit(
+            expr.span,
+            InstructionKind::EnumNew {
+                ty: option_id,
+                variant: none as u32,
+                payload: Vec::new(),
+            },
+            Some(Type::Enum(option_id)),
+        )?;
+        self.emit(
+            expr.span,
+            InstructionKind::Assign {
+                target: result_local,
+                value: consume(empty),
+                initialize: true,
+            },
+            None,
+        );
+        self.end_owned_locals(scope_start, expr.span);
+        self.goto(join_id, Vec::new(), expr.span);
+
+        self.current = Some(failure_id);
+        let mut rejected_value = value;
+        rejected_value.mode = UseMode::Consume;
+        let rejected = self.emit(
+            expr.span,
+            InstructionKind::EnumNew {
+                ty: option_id,
+                variant: some as u32,
+                payload: vec![rejected_value],
+            },
+            Some(Type::Enum(option_id)),
+        )?;
+        self.emit(
+            expr.span,
+            InstructionKind::Assign {
+                target: result_local,
+                value: consume(rejected),
+                initialize: true,
+            },
+            None,
+        );
+        self.end_owned_locals(scope_start, expr.span);
+        self.goto(join_id, Vec::new(), expr.span);
+
+        self.owned_locals.truncate(scope_start);
+        if matches!(
+            self.function.locals[result_local.0 as usize].ty,
+            Type::Enum(_)
+        ) && self.is_string_owner_struct(&Type::Enum(option_id))
+        {
+            self.owned_locals.push(result_local);
+        }
+        self.current = Some(join_id);
+        Some(consume(op(Source::Local(result_local), expr.span)))
+    }
+
     /// `unbox(b)`: the box moves into a hidden list that gives its only value
     /// back through `pop`; the emptied block is released with the hidden owner.
     fn lower_unbox(&mut self, expr: &Expr, argument: &Expr) -> Option<Operand> {
@@ -5034,6 +5176,9 @@ impl<'a> Builder<'a> {
                             return Some(consume(op(Source::Local(owner), expr.span)));
                         }
                         return Some(result);
+                    }
+                    if name == "try_push" {
+                        return self.lower_list_try_push(expr, base, &arguments[0]);
                     }
                     if name == "push" {
                         // The place path (indices) is evaluated first, then the

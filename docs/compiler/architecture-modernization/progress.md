@@ -1583,3 +1583,24 @@ live element; the guide checks successful reservation and retained contents.
   `mb test --project examples/guide/project.toml` passed 287 tests.
 - Guide and fixed-list source and standalone Wasm runs returned `Ok(i32(42))`
   and `i32(100)` respectively. Formatting and whitespace checks passed.
+
+### 2026-12-12 — Fallible List push
+
+Added `List.try_push(value) -> T?` as control flow over the checked
+`try_reserve(1)` path and existing `push`. Success appends the value and
+returns `None`; refusal returns `Some(value)` without changing the List. The
+two branches consume an owner value exactly once. Fixed-memory tests fill a
+one-page List to its actual capacity, reject a nested List owner, inspect the
+recovered payload, and allocate again after cleanup.
+
+- `cargo test --offline --locked -j2 -p memobits-analysis --test types list_capacity_reserve_and_shrink_reject_invalid_receivers_and_arguments`
+  passed with `try_push` mutability, element-type and arity checks.
+- `mb test --project examples/topics/fixed-list/project.toml` passed 6 tests;
+  `mb test --project examples/guide/project.toml` passed 288 tests, including
+  a heap String owner on the success path. The standalone guide test artifact
+  also passed all 288 tests.
+- `cargo test --offline --locked -j2 -p memobits-cli --test alloc_layer`
+  passed 12 tests, including fixed-pool checks. The documented example
+  integration passed all 4 tests. Guide and fixed-list source and standalone
+  application runs returned `Ok(i32(42))` and `i32(100)`.
+- `cargo fmt --all -- --check` and `git diff --check` passed.

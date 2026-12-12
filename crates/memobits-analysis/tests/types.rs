@@ -582,6 +582,10 @@ fn list_capacity_reserve_and_shrink_reject_invalid_receivers_and_arguments() {
     assert!(
         codes("fn f() { var xs: List<i32> = []; xs.try_reserve(); }").contains(&"TE010".into())
     );
+    assert!(check("fn f() -> i32? { var xs: List<i32> = []; xs.try_push(7) }").is_empty());
+    assert!(codes("fn f() { let xs: List<i32> = []; xs.try_push(7); }").contains(&"TE017".into()));
+    assert!(!check("fn f() { var xs: List<i32> = []; xs.try_push(true); }").is_empty());
+    assert!(codes("fn f() { var xs: List<i32> = []; xs.try_push(); }").contains(&"TE010".into()));
 }
 
 #[test]

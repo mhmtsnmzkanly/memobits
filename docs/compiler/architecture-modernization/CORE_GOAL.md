@@ -18,7 +18,8 @@ including `List::with_capacity(n)` construction from an expected `List<T>`
 type. The constructor delegates to checked reserve logic and initializes an
 empty owner before reservation, so failure cannot publish a partial List.
 `try_reserve(additional)` reports allocator refusal as `false` while preserving
-the List's prior descriptor and contents.
+the List's prior descriptor and contents. `try_push(value)` uses the same
+reservation path and returns a rejected value in `Some` if capacity is refused.
 The other MEM-01 items and platform namespaces remain planned work.
 
 ## Design direction

@@ -1053,3 +1053,12 @@ test fn list_try_reserve_success_preserves_elements() {
     assert(numbers.capacity() >= 21);
     assert(numbers[0] == 42);
 }
+
+test fn list_try_push_moves_heap_owner_on_success() {
+    let text := "safe".concat(" value");
+    var values: List<string> = [];
+    let outcome := values.try_push(text);
+    assert(outcome.is_none());
+    assert(values.len() == 1);
+    assert(values[0].len() == 10);
+}

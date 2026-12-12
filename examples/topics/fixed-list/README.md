@@ -28,7 +28,7 @@ cargo run -p memobits-cli -- test --project examples/topics/fixed-list/project.t
 ```
 
 ```text
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 6 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

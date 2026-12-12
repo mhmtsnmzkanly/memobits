@@ -175,7 +175,7 @@ impl Checker {
         }
         let expected_arity = match method {
             "pop" | "clear" | "shrink" => 0,
-            "push" | "remove" | "reserve" | "try_reserve" => 1,
+            "push" | "try_push" | "remove" | "reserve" | "try_reserve" => 1,
             "insert" => 2,
             _ => unreachable!("checked list mutation method"),
         };
@@ -187,6 +187,7 @@ impl Checker {
                 "remove" => "remove() expects one index",
                 "reserve" => "reserve() expects one count",
                 "try_reserve" => "try_reserve() expects one count",
+                "try_push" => "try_push() expects one element",
                 "insert" => "insert() expects an index and an element",
                 _ => "push() expects one element",
             };
@@ -247,6 +248,12 @@ impl Checker {
         self.ensure(&value, &element, arguments[0].span);
         if value == Ty::Never {
             Ty::Never
+        } else if method == "try_push" {
+            self.table.instantiate_enum(
+                super::registry::by_id(super::registry::TemplateId::Option),
+                vec![ResolvedArgument::Type(element)],
+                expr.span,
+            )
         } else {
             UNIT
         }

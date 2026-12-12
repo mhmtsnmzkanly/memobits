@@ -48,3 +48,42 @@ test fn try_reserve_failure_preserves_contents_and_capacity() {
     assert(numbers.capacity() == previous_capacity);
     assert(numbers[0] == 42);
 }
+
+test fn try_push_success_appends_and_returns_none() {
+    var numbers: List<u32> = [];
+    let value: u32 = 42;
+    let outcome := numbers.try_push(value);
+    assert(outcome.is_none());
+    assert(numbers.len() == 1);
+    assert(numbers[0] == 42);
+    assert(value == 42);
+}
+
+test fn try_push_exhaustion_returns_the_owned_value_unchanged() {
+    {
+        let rejected: List<u8> = [42];
+        var values: List<List<u8>> = [];
+        values.reserve(3000);
+        let previous_capacity := values.capacity();
+        var index: u32 = 0;
+        loop {
+            if index == previous_capacity { break; }
+            values.push([]);
+            index += 1;
+        }
+        let outcome := values.try_push(rejected);
+        assert(outcome.is_some());
+        assert(values.len() == previous_capacity);
+        assert(values.capacity() == previous_capacity);
+        assert(values[0].len() == 0);
+        assert(values[previous_capacity - 1].len() == 0);
+        let returned := match outcome {
+            Some(value) => value,
+            None => [],
+        };
+        assert(returned.len() == 1);
+        assert(returned[0] == 42);
+    }
+    let followup: List<u8> = [17];
+    assert(followup[0] == 17);
+}

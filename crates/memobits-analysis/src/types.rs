@@ -9108,6 +9108,7 @@ impl Checker {
                         && matches!(
                             name.as_str(),
                             "push"
+                                | "try_push"
                                 | "pop"
                                 | "clear"
                                 | "remove"

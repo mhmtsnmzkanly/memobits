@@ -124,6 +124,7 @@ heap block until elements are added. `List<T>` has no `is_empty()` method — us
 | `contains(value: T) -> bool` | `borrow self` | `core` | **Primitive elements only** (`TE017` otherwise). Float equality follows IEEE `==`. |
 | `index_of(value: T) -> u32?` | `borrow self` | `core` | **Primitive elements only** (`TE017` otherwise). First zero-based match, or `None`. |
 | `push(value: T) -> Unit` | `share self` | `core` | Moves `value` onto the end of a mutable `List<T>` place (`var` local, `share` parameter, mutable field/element/`Box`) or an owned temporary List call result. |
+| `try_push(value: T) -> T?` | `share self` | `core` | Appends and returns `None` on success. If reservation is refused, returns `Some(value)` with the original value and List contents preserved, including for owner elements. |
 | `pop() -> T?` | `share self` | `core` | Removes and returns the last element (`Some(v)` or `None`), retaining capacity. |
 | `insert(index: u32, value: T) -> Unit` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index > len()` before growing; shifts `[index .. len)` right and moves `value` in. |
 | `remove(index: u32) -> T` | `share self` | `core` | Traps `RE007` (`IndexOutOfBounds`) if `index >= len()`; shifts `[index + 1 .. len)` left and returns `T`. |
