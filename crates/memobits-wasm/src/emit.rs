@@ -2199,6 +2199,27 @@ pub(super) fn compile_instruction(
                 TrapReason::HeapAllocation,
             );
         }
+        InstructionKind::ListTryReserve { target, additional } => {
+            let list = match &function.locals[target.0 as usize].ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                owner => owner,
+            };
+            let Type::List(element) = list else {
+                return Err("List try_reserve target is not a List".into());
+            };
+            let (width, _) = aggregate_layout(&layout.structs, element)?;
+            let receiver = Operand {
+                source: Source::Local(*target),
+                mode: memobits_ir::UseMode::Read,
+                span: instruction.span,
+            };
+            emit_operand(body, function, param_count, &receiver, layout, frame)?;
+            body.instruction(&WasmInstruction::I32Const(width as i32));
+            emit_operand(body, function, param_count, additional, layout, frame)?;
+            body.instructions()
+                .call(list_reserve_index.ok_or("missing List reserve helper")?)
+                .local_set(output.ok_or("List try_reserve lacks output")?);
+        }
         InstructionKind::ListShrink { target } => {
             let list = match &function.locals[target.0 as usize].ty {
                 Type::Reference { inner, .. } => inner.as_ref(),

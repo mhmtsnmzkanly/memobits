@@ -1,5 +1,5 @@
 //! Type checking for the supported primitive List surface.
-use super::{is_scalar, read_type, Checker, IrAccess, ResolvedArgument, Ty, UNIT};
+use super::{is_scalar, read_type, Checker, IrAccess, ResolvedArgument, Ty, BOOL, UNIT};
 use memobits_syntax::{Expr, ExprKind};
 
 pub(super) fn temporary_root(expr: &Expr) -> bool {
@@ -175,7 +175,7 @@ impl Checker {
         }
         let expected_arity = match method {
             "pop" | "clear" | "shrink" => 0,
-            "push" | "remove" | "reserve" => 1,
+            "push" | "remove" | "reserve" | "try_reserve" => 1,
             "insert" => 2,
             _ => unreachable!("checked list mutation method"),
         };
@@ -186,6 +186,7 @@ impl Checker {
                 "shrink" => "shrink() takes no arguments",
                 "remove" => "remove() expects one index",
                 "reserve" => "reserve() expects one count",
+                "try_reserve" => "try_reserve() expects one count",
                 "insert" => "insert() expects an index and an element",
                 _ => "push() expects one element",
             };
@@ -202,11 +203,17 @@ impl Checker {
         if matches!(method, "clear" | "shrink") {
             return UNIT;
         }
-        if method == "reserve" {
+        if method == "reserve" || method == "try_reserve" {
             let count_type = Ty::Primitive("u32");
             let count = read_type(self.expr(&arguments[0], Some(&count_type)));
             self.ensure(&count, &count_type, arguments[0].span);
-            return if count == Ty::Never { Ty::Never } else { UNIT };
+            return if count == Ty::Never {
+                Ty::Never
+            } else if method == "try_reserve" {
+                BOOL
+            } else {
+                UNIT
+            };
         }
         if method == "remove" {
             let index_type = Ty::Primitive("u32");

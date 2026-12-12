@@ -603,6 +603,7 @@ pub(super) fn check_instruction(
         | InstructionKind::ListPop { target }
         | InstructionKind::ListClear { target }
         | InstructionKind::ListReserve { target, .. }
+        | InstructionKind::ListTryReserve { target, .. }
         | InstructionKind::ListShrink { target }
         | InstructionKind::ListRemove { target, .. }
         | InstructionKind::ListInsert { target, .. } => {
@@ -622,6 +623,7 @@ pub(super) fn check_instruction(
                         InstructionKind::ListPop { .. } => "pop from",
                         InstructionKind::ListClear { .. } => "clear",
                         InstructionKind::ListReserve { .. } => "reserve on",
+                        InstructionKind::ListTryReserve { .. } => "try_reserve on",
                         InstructionKind::ListShrink { .. } => "shrink",
                         InstructionKind::ListRemove { .. } => "remove from",
                         InstructionKind::ListInsert { .. } => "insert into",

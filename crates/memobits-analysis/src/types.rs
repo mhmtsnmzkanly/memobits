@@ -9107,7 +9107,14 @@ impl Checker {
                     if !user_receiver
                         && matches!(
                             name.as_str(),
-                            "push" | "pop" | "clear" | "remove" | "insert" | "reserve" | "shrink"
+                            "push"
+                                | "pop"
+                                | "clear"
+                                | "remove"
+                                | "insert"
+                                | "reserve"
+                                | "try_reserve"
+                                | "shrink"
                         )
                     {
                         return self.list_mutation(expr, base, name, arguments);

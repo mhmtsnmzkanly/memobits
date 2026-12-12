@@ -459,7 +459,12 @@ pub(super) fn encode_frames_traced(
             .blocks
             .iter()
             .flat_map(|block| &block.instructions)
-            .any(|inst| matches!(inst.kind, InstructionKind::ListReserve { .. }))
+            .any(|inst| {
+                matches!(
+                    inst.kind,
+                    InstructionKind::ListReserve { .. } | InstructionKind::ListTryReserve { .. }
+                )
+            })
     });
     let has_list_shrink = reachable.iter().any(|id| {
         program.functions[*id as usize]

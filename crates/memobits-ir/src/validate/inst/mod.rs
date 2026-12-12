@@ -56,6 +56,7 @@ pub(crate) fn validate_instruction(
         | InstructionKind::EndListLocal { .. }
         | InstructionKind::ListClear { .. }
         | InstructionKind::ListReserve { .. }
+        | InstructionKind::ListTryReserve { .. }
         | InstructionKind::ListShrink { .. }
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListPush { .. }

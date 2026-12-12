@@ -28,3 +28,23 @@ test fn accepts_short_input() {
     assert(numbers.len() == 3);
     assert(numbers[2] == 3);
 }
+
+test fn try_reserve_succeeds_and_keeps_elements() {
+    var numbers: List<u32> = [];
+    numbers.push(42);
+    let succeeded := numbers.try_reserve(20);
+    assert(succeeded);
+    assert(numbers.capacity() >= 21);
+    assert(numbers[0] == 42);
+}
+
+test fn try_reserve_failure_preserves_contents_and_capacity() {
+    var numbers: List<u32> = List::with_capacity(100);
+    numbers.push(42);
+    let previous_capacity := numbers.capacity();
+    let succeeded := numbers.try_reserve(200_000);
+    assert(!succeeded);
+    assert(numbers.len() == 1);
+    assert(numbers.capacity() == previous_capacity);
+    assert(numbers[0] == 42);
+}

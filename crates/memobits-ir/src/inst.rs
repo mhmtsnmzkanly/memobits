@@ -102,6 +102,11 @@ pub enum InstructionKind {
         target: LocalId,
         additional: Operand,
     },
+    /// Try to reserve additional List capacity, returning false without changing the owner on refusal.
+    ListTryReserve {
+        target: LocalId,
+        additional: Operand,
+    },
     ListShrink {
         target: LocalId,
     },
@@ -554,6 +559,13 @@ impl InstructionKind {
                 ..InstructionEffects::PURE
             },
 
+            Self::ListTryReserve { .. } => InstructionEffects {
+                allocates: true,
+                reads_memory: true,
+                writes_memory: true,
+                ..InstructionEffects::PURE
+            },
+
             Self::Store { .. }
             | Self::SwapPlaces { .. }
             | Self::ReplaceStringField { .. }
@@ -674,6 +686,7 @@ impl InstructionKind {
             }
             Self::ListPush { value, .. } => f(value),
             Self::ListReserve { additional, .. } => f(additional),
+            Self::ListTryReserve { additional, .. } => f(additional),
             Self::ListRemove { index, .. } => f(index),
             Self::ListInsert { index, value, .. } => {
                 f(index);

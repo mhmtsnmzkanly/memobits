@@ -671,7 +671,9 @@ remain valid. A plain user-defined type called `List` is still permitted.
 
 `[build] alloc = false` fixes linear memory at instantiation. Modules that
 need the allocator get a reusable pool sized by `fixed_heap_pages` (default
-one 64 KiB page). A failed reservation traps. A List can change length
+one 64 KiB page). `reserve(additional)` traps when the requested capacity
+cannot be supplied; `try_reserve(additional)` instead returns `false` and
+preserves the List's length, capacity, and elements. A List can change length
 within reserved capacity. Arrays retain their type-level length.
 `alloc = true` remains the default and permits growth within runtime limits.
 Neither setting grants host services. `Box`, owned capturing closures and

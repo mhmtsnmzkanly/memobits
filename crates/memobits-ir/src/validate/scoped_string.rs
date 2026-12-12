@@ -164,6 +164,7 @@ pub(super) fn validate(
                 | InstructionKind::ListPop { target }
                 | InstructionKind::ListClear { target }
                 | InstructionKind::ListReserve { target, .. }
+                | InstructionKind::ListTryReserve { target, .. }
                 | InstructionKind::ListShrink { target }
                 | InstructionKind::ListRemove { target, .. }
                 | InstructionKind::ListInsert { target, .. }

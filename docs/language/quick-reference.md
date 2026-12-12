@@ -72,7 +72,8 @@ fn unwrap(value: i32?) -> i32 {
 `pop()` returns an optional value; `insert(i, x)` and `remove(i) -> T` mutate at
 a checked `u32` index (shifting elements and trapping on out-of-range indices).
 `reserve(additional)` grows capacity without changing length; `shrink()` releases
-unused capacity (and releases storage for an empty List).
+unused capacity (and releases storage for an empty List). `try_reserve(additional)`
+returns `false` without changing the List when the allocation cannot be served.
 Test an optional or result without moving it
 with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
 `match`, `try expr else { ... }` or postfix `expr?` (which returns `None` or

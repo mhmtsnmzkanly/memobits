@@ -230,6 +230,7 @@ fn transfer_instruction(
         | InstructionKind::ListPop { target }
         | InstructionKind::ListClear { target }
         | InstructionKind::ListReserve { target, .. }
+        | InstructionKind::ListTryReserve { target, .. }
         | InstructionKind::ListShrink { target }
         | InstructionKind::ListRemove { target, .. }
         | InstructionKind::ListInsert { target, .. } => {
@@ -238,6 +239,9 @@ fn transfer_instruction(
                     transfer_operand(value, state, diagnostics.as_deref_mut(), function);
                 }
                 InstructionKind::ListReserve { additional, .. } => {
+                    transfer_operand(additional, state, diagnostics.as_deref_mut(), function);
+                }
+                InstructionKind::ListTryReserve { additional, .. } => {
                     transfer_operand(additional, state, diagnostics.as_deref_mut(), function);
                 }
                 InstructionKind::ListRemove { index, .. } => {

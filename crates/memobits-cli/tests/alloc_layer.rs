@@ -113,7 +113,7 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
     assert_eq!(maximum, Some(initial));
     let tests = project.run(&["test"]);
     succeeds(&tests);
-    assert!(stdout(&tests).contains("2 passed; 0 failed"));
+    assert!(stdout(&tests).contains("4 passed; 0 failed"));
     succeeds(&project.run(&["build", "--component", "--output", "component.wasm"]));
     let component = shape(&fs::read(project.0.join("component.wasm")).unwrap());
     assert!(!component.grows);

@@ -543,6 +543,7 @@ pub(super) fn unsupported_instruction(instruction: &Instruction) -> Option<Strin
         | InstructionKind::ListPop { .. }
         | InstructionKind::ListClear { .. }
         | InstructionKind::ListReserve { .. }
+        | InstructionKind::ListTryReserve { .. }
         | InstructionKind::ListShrink { .. }
         | InstructionKind::ListRemove { .. }
         | InstructionKind::ListInsert { .. }

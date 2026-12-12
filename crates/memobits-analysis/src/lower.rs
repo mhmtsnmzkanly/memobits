@@ -4994,20 +4994,31 @@ impl<'a> Builder<'a> {
                         self.emit(expr.span, InstructionKind::ListShrink { target }, None);
                         return self.unit(expr.span);
                     }
-                    if name == "reserve" {
+                    if name == "reserve" || name == "try_reserve" {
                         let place = self.list_place(base)?;
                         let additional = self.lower_expr(&arguments[0])?;
                         let additional = self.scalar(additional)?;
                         let target = self.list_target(place, base.span)?;
-                        self.emit(
-                            expr.span,
-                            InstructionKind::ListReserve {
-                                target,
-                                additional: read(additional),
-                            },
-                            None,
-                        );
-                        return self.unit(expr.span);
+                        return if name == "try_reserve" {
+                            self.emit(
+                                expr.span,
+                                InstructionKind::ListTryReserve {
+                                    target,
+                                    additional: read(additional),
+                                },
+                                self.ty(expr),
+                            )
+                        } else {
+                            self.emit(
+                                expr.span,
+                                InstructionKind::ListReserve {
+                                    target,
+                                    additional: read(additional),
+                                },
+                                None,
+                            );
+                            self.unit(expr.span)
+                        };
                     }
                     if name == "pop" {
                         let place = self.list_place(base)?;

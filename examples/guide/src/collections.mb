@@ -1043,3 +1043,13 @@ test fn list_pushes_within_reserved_capacity() {
     assert(numbers.capacity() == reserved);
     assert(numbers[99] == 100);
 }
+
+test fn list_try_reserve_success_preserves_elements() {
+    var numbers: List<u32> = [];
+    numbers.push(42);
+    let succeeded := numbers.try_reserve(20);
+    assert(succeeded);
+    assert(numbers.len() == 1);
+    assert(numbers.capacity() >= 21);
+    assert(numbers[0] == 42);
+}

@@ -1565,3 +1565,21 @@ Associated construction currently requires contextual type inference, for
 example `var xs: List<i32> = List::with_capacity(100);`. No automatic sizing
 for dynamic loops is inferred; fixed pool exhaustion remains a checked guest
 trap.
+
+### 2026-12-12 — Fallible List reservation
+
+Added `List.try_reserve(additional) -> bool` over the existing List reserve
+helper. A refusal returns `false`; the owner descriptor, capacity, length and
+contents are unchanged. Success returns `true`. The fixed-list example
+exercises successful reservation and a one-page exhaustion while retaining a
+live element; the guide checks successful reservation and retained contents.
+
+- `cargo test --offline --locked -j2 -p memobits-analysis --test types list_capacity_reserve_and_shrink_reject_invalid_receivers_and_arguments`
+  passed, including wrong receiver, argument, and arity checks.
+- `cargo test --offline --locked -j2 -p memobits-cli --test alloc_layer fixed_pool_works_in_source_standalone_tests_and_components`
+  passed, including fixed memory checks for application, test artifact and
+  component.
+- `mb test --project examples/topics/fixed-list/project.toml` passed 4 tests;
+  `mb test --project examples/guide/project.toml` passed 287 tests.
+- Guide and fixed-list source and standalone Wasm runs returned `Ok(i32(42))`
+  and `i32(100)` respectively. Formatting and whitespace checks passed.

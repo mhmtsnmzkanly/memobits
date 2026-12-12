@@ -76,6 +76,8 @@ The backend supplies the receiver address before Core emits the field load.
 Strings. Length counts elements. The backend passes a `Heap` value during
 compilation to bind reserve and release functions, the capacity field reader
 and memory layout. Generated code contains direct calls. Append reserves one
-uninitialized slot and leaves element initialization to the caller. A failed
-reservation must preserve the existing owner. Keep the allocator and the
-decision to admit growth separate from element operations.
+uninitialized slot and leaves element initialization to the caller. The shared
+reserve helper reports success as a bool without publishing a replacement
+descriptor on failure; `reserve` turns refusal into a guest trap, while
+`try_reserve` returns it to the caller. Keep the allocator and the decision to
+admit growth separate from element operations.

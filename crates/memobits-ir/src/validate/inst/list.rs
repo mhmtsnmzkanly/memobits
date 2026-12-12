@@ -65,6 +65,21 @@ pub(super) fn validate(
                 );
             }
         }
+        InstructionKind::ListTryReserve { target, additional } => {
+            let count = operand_type(program, function, additional, errors, id, block);
+            if mutable_list_element(function, *target).is_none()
+                || count != Some(Type::Primitive(Primitive::U32))
+                || additional.mode != UseMode::Read
+                || out != Some(&Type::Primitive(Primitive::Bool))
+            {
+                push(
+                    errors,
+                    id,
+                    Some(block),
+                    "List try_reserve requires a mutable owner or share, u32 count, and bool output",
+                );
+            }
+        }
         InstructionKind::ListPop { target } => {
             if !option_matches(
                 program,

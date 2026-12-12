@@ -9,8 +9,9 @@ growth and gives the guest a reusable pool of one 64 KiB page in addition to
 the stack and static data. The pool is shared across live allocations.
 `List<T>::with_capacity(100)` requests **at least** 100 slots for an empty
 List. It can trap if storage is exhausted. The capacity check only prevents
-growth after a successful reservation. Use an array when the length itself is
-fixed.
+growth after a successful reservation. `try_reserve(additional)` returns
+`false` on exhaustion and leaves the List's length, capacity, and contents
+unchanged. Use an array when the length itself is fixed.
 
 Run from the repository root.
 
@@ -27,7 +28,7 @@ cargo run -p memobits-cli -- test --project examples/topics/fixed-list/project.t
 ```
 
 ```text
-test result: ok. 2 passed; 0 failed; 0 filtered out
+test result: ok. 4 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

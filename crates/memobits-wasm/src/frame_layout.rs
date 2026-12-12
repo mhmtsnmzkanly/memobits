@@ -385,6 +385,7 @@ pub(super) fn value_use_counts(function: &Function) -> Vec<u32> {
             match &instruction.kind {
                 InstructionKind::ListPush { value, .. } => count(value),
                 InstructionKind::ListReserve { additional, .. } => count(additional),
+                InstructionKind::ListTryReserve { additional, .. } => count(additional),
                 InstructionKind::ListRemove { index, .. } => count(index),
                 InstructionKind::ListInsert { index, value, .. } => {
                     count(index);

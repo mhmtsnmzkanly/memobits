@@ -17,6 +17,8 @@ descriptor. Core Lists support a reusable fixed pool under `alloc = false`,
 including `List::with_capacity(n)` construction from an expected `List<T>`
 type. The constructor delegates to checked reserve logic and initializes an
 empty owner before reservation, so failure cannot publish a partial List.
+`try_reserve(additional)` reports allocator refusal as `false` while preserving
+the List's prior descriptor and contents.
 The other MEM-01 items and platform namespaces remain planned work.
 
 ## Design direction
