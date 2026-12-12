@@ -842,6 +842,14 @@ type GuideQueue<T> { items: List<T> } extend {
         GuideQueue<T> { items: [] }
     }
 
+    fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    fn try_enqueue(share self, value: T) -> T? {
+        self.items.try_push(value)
+    }
+
     fn len(borrow self) -> u32 {
         self.items.len()
     }
@@ -866,6 +874,19 @@ type GuideQueue<T> { items: List<T> } extend {
 type GuideIntSet { items: List<u32> } extend {
     fn new() -> Self {
         GuideIntSet { items: [] }
+    }
+
+    fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    // Some(false) means duplicate. None means allocation was refused.
+    fn try_insert(share self, value: u32) -> bool? {
+        if self.contains(value) {
+            return Some(false);
+        }
+        let rejected := self.items.try_push(value);
+        if rejected.is_some() { None } else { Some(true) }
     }
 
     fn len(borrow self) -> u32 {
@@ -910,6 +931,26 @@ type GuideMapEntry<V> { pub key: u32, pub value: V }
 type GuideIntMap<V> { entries: List<GuideMapEntry<V>> } extend {
     fn new() -> Self {
         GuideIntMap<V> { entries: [] }
+    }
+
+    fn try_reserve(share self, additional: u32) -> bool {
+        self.entries.try_reserve(additional)
+    }
+
+    // Replacing a key needs no new slot. Reserve before moving a new
+    // value into an entry so the caller can recover it on refusal.
+    fn try_put(share self, key: u32, value: V) -> V? {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return None;
+            }
+        }
+        if !self.entries.try_reserve(1) {
+            return Some(value);
+        }
+        self.entries.push(GuideMapEntry<V> { key: key, value: value });
+        None
     }
 
     fn len(borrow self) -> u32 {
@@ -984,6 +1025,42 @@ test fn library_queue_set_and_map() {
     assert(m.remove(2));
     m.shrink();
     assert(m.len() == 1);
+}
+
+test fn queue_preserves_fifo_after_failed_reservation() {
+    var queue: GuideQueue<string> = GuideQueue::new();
+    assert(queue.try_reserve(2));
+    let first := queue.try_enqueue("ab".concat("c"));
+    assert(first.is_none());
+    let second := queue.try_enqueue("d");
+    assert(second.is_none());
+    assert(!queue.try_reserve(4294967295));
+    assert(queue.len() == 2);
+    match queue.dequeue() { Some(text) => assert(text.len() == 3), None => assert(false) }
+    match queue.dequeue() { Some(text) => assert(text.len() == 1), None => assert(false) }
+}
+
+test fn set_distinguishes_duplicate_from_failed_reservation() {
+    var set := GuideIntSet::new();
+    assert(set.try_reserve(1));
+    match set.try_insert(42) { Some(added) => assert(added), None => assert(false) }
+    assert(!set.try_reserve(4294967295));
+    match set.try_insert(42) { Some(added) => assert(!added), None => assert(false) }
+    assert(set.len() == 1);
+    assert(set.contains(42));
+}
+
+test fn map_replaces_an_existing_key_after_failed_reservation() {
+    var map: GuideIntMap<i32> = GuideIntMap::new();
+    assert(map.try_reserve(1));
+    let first := map.try_put(7, 1);
+    assert(first.is_none());
+    assert(!map.try_reserve(4294967295));
+    assert(map.get_or(7, 0) == 1);
+    let replacement := map.try_put(7, 42);
+    assert(replacement.is_none());
+    assert(map.len() == 1);
+    assert(map.get_or(7, 0) == 42);
 }
 
 // Public generic containers for the cross-module generics example in

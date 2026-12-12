@@ -8,9 +8,10 @@ reserved capacity. A shorter input produces a shorter list.
 growth and gives the guest a reusable pool of one 64 KiB page in addition to
 the stack and static data. The pool is shared across live allocations.
 When `fixed_heap_pages` is omitted, the compiler sizes the pool from reachable,
-statically known `List::with_capacity(...)` requests and reachable Box
-constructions, using payload layouts and allocator size classes. If there are no such requests, it uses one
-page. This estimate may overcount exclusive branches. Later pushes, dynamic reservations, loop
+statically known `List::with_capacity(...)` requests, Box constructions and
+selected String operations, using payload layouts and allocator size classes.
+A full slice of a known-length concatenation or append budgets space for the
+copy as well as the original. If there are no known requests, it uses one page. This estimate may overcount exclusive branches. Later pushes, dynamic reservations, loop
 counts and other allocation patterns are not inferred. Set `fixed_heap_pages`
 to choose an explicit pool size; that value is never increased automatically.
 `List<T>::with_capacity(100)` requests **at least** 100 slots for an empty

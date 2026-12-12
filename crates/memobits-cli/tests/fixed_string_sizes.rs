@@ -71,6 +71,27 @@ fn literal_length_sizes_a_full_utf8_slice() {
 }
 
 #[test]
+fn full_slice_of_a_constructed_string_budgets_both_live_allocations() {
+    let prefix = "ş".repeat(35_000);
+    for setup in [
+        format!(r#"let text := "{prefix}".concat("a");"#),
+        format!(r#"var text := "{prefix}"; text.push_str("a");"#),
+    ] {
+        let project = fixture(&format!(
+            "fn main() -> u32 {{ {setup} match text.slice(0, text.len()) {{ Some(part) => part.len(), None => 0 }} }}"
+        ));
+        let source = project.run(&["run"]);
+        succeeds(&source);
+        assert_eq!(stdout(&source), "Result: u32(70001)\n");
+        let wasm = project.artifact("copy.wasm");
+        assert!(!shape(&wasm).grows);
+        let run = project.run(&["run", "copy.wasm"]);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(70001)\n");
+    }
+}
+
+#[test]
 fn known_push_slice_and_utf8_allocations_fit_automatic_pool() {
     let text = "x".repeat(70_000);
     let push = format!(

@@ -1748,3 +1748,32 @@ existing fallback.
   `Ok(i32(42))`. The standalone size is unchanged from the previous check.
   Guide formatting, Rust formatting and whitespace checks passed.
 - `cargo clippy --locked --workspace --all-targets -j2 -- -D warnings` passed.
+
+### 2026-12-13 — Full String copies and allocation refusal
+
+Base: bc41266, local continuation of 1a22a2a. A 70,001-byte concatenation
+followed by a full slice reproduced RE007. The estimator now counts both
+live allocations for a full slice of a known-length concat or append.
+Partial slices still require evidence of UTF-8 boundaries. No new imports
+or runtime calls are required.
+
+- A growable Wasm test runs the same nested List under one- and four-page
+  host limits. Four calls per limit check refusal, ownership and reuse.
+- The guide's List-backed collections expose fallible reservation and
+  insertion. A one-page test exercises all three in sequence on source and
+  standalone Wasm. Its initial queue request exceeded the reused block;
+  the corrected fixture requests 2,730 slots and passes.
+- Local verification covered 2,100 workspace tests across runs. The run
+  started before the fixture correction passed 2,099 and failed only that
+  fixture. The corrected tree passed 2,098 with two long tests filtered out
+  (`every_example_project_documents_and_matches_its_output` and
+  `formatting_scrambled_examples_preserves_behavior`). Both passed in the
+  overlapping run and neither uses the changed Rust test fixture.
+- Targeted suites: alloc_layer 22, fixed_string_sizes 5, stack 41. Guide:
+  297 tests, source, standalone (3,694 bytes, unchanged) and component
+  (4,060 bytes, unchanged) returned Ok(i32(42)). Fixed-list: 6 tests,
+  source and standalone returned 100. Formatting, documentation links,
+  no-default-features workspace check and strict all-target Clippy passed.
+- Remote CI was not run. Public collection contracts remain undecided.
+  Next: review growth failures at package boundaries and document the
+  key equality and ownership requirements before promoting library examples.

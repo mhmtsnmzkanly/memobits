@@ -624,3 +624,73 @@ fn a_project_module_named_alloc_is_reserved() {
     fs::write(project.0.join("src/alloc.mb"), "pub fn x() -> i32 { 1 }").unwrap();
     fails_with(&project.run(&["check"]), "ME011");
 }
+
+#[test]
+fn guide_collections_recover_rejected_values_in_one_page() {
+    // Exercise the actual guide implementations with a host-independent cap.
+    // Fill the backing lists directly to avoid quadratic duplicate checks.
+    let main = concat!(
+        include_str!("../../../examples/guide/src/collections.mb"),
+        r#"
+fn main() -> i32 {
+    map_rejection_keeps_the_value();
+    queue_rejection_keeps_an_owner();
+    set_rejection_differs_from_duplicate();
+    42
+}
+fn map_rejection_keeps_the_value() {
+    var m: GuideIntMap<i32> = GuideIntMap::new();
+    assert(m.try_reserve(4096));
+    let cap := m.entries.capacity();
+    loop i in 0..cap {
+        m.entries.push(GuideMapEntry<i32> { key: i, value: 1 });
+    }
+    let result := m.try_put(cap, 42);
+    match result { Some(v) => assert(v == 42), None => assert(false) }
+    assert(m.len() == cap);
+    let changed := m.try_put(0, 17);
+    assert(changed.is_none());
+    assert(m.get_or(0, 0) == 17);
+}
+fn queue_rejection_keeps_an_owner() {
+    var q: GuideQueue<string> = GuideQueue::new();
+    // 2730 twelve-byte descriptors fit in the previous 32 KiB block.
+    assert(q.try_reserve(2730));
+    let cap := q.items.capacity();
+    loop i in 0..cap { q.enqueue("x"); }
+    let result := q.try_enqueue("a".concat("bc"));
+    match result { Some(v) => assert(v.len() == 3), None => assert(false) }
+    assert(q.len() == cap);
+}
+fn set_rejection_differs_from_duplicate() {
+    var s := GuideIntSet::new();
+    assert(s.try_reserve(8192));
+    let cap := s.items.capacity();
+    loop i in 0..cap { s.items.push(i); }
+    let result := s.try_insert(cap);
+    assert(result.is_none());
+    match s.try_insert(0) { Some(added) => assert(!added), None => assert(false) }
+    assert(s.len() == cap);
+}
+"#
+    );
+    let project = project_fixture(
+        "memobits-guide-collections",
+        "[package]\nname='limited'\nentry='main::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        &[
+            ("main", main),
+            ("text", include_str!("../../../examples/guide/src/text.mb")),
+            (
+                "numbers",
+                include_str!("../../../examples/guide/src/numbers.mb"),
+            ),
+        ],
+    );
+    let bytes = project.artifact("collections.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "collections.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}

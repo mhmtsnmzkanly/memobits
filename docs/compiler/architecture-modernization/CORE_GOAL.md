@@ -20,7 +20,14 @@ empty owner before reservation, so failure cannot publish a partial List.
 `try_reserve(additional)` reports allocator refusal as `false` while preserving
 the List's prior descriptor and contents. `try_push(value)` uses the same
 reservation path and returns a rejected value in `Some` if capacity is refused.
-The other MEM-01 items and platform namespaces remain planned work.
+Box payloads, owned closure environments and allocating String operations
+also use the fixed pool when growth is disabled. Automatic sizing includes
+reachable known List constructor requests, Box payloads and selected String
+operations. It is not a bound on dynamic allocation or loop counts.
+The [guide collections](../../../examples/guide/src/collections.mb) demonstrate
+fallible operations on List-backed queues, integer sets and integer-keyed maps.
+These are library examples. General key contracts and platform namespaces
+remain open.
 
 ## Design direction
 

@@ -51,6 +51,12 @@ interpolation allocate from the guest heap in both memory modes. With
 exhaustion; they do not emit `memory.grow`. The host interface and memory
 limits are unchanged.
 
+The [fixed pool estimator](../../../crates/memobits-wasm/src/fixed_string_sizes.rs)
+uses UTF-8 byte ranges for known text. For an append or concatenation it
+retains the byte length without materializing the result. Zero and the
+total length are always scalar boundaries, so a full slice adds a separate
+allocation. Interior boundaries on unknown text are not inferred.
+
 ## List operations
 
 The [common descriptor](../../../crates/memobits-core/src/descriptor.rs)
@@ -67,6 +73,25 @@ The allocator, runtime memory limits, element ownership and cleanup remain
 in their existing layers. Core Lists work without imports and retain legacy imports. Fixed-mode
 modules reserve a bounded reusable pool when needed. See the
 [fixed List example](../../../examples/topics/fixed-list/README.md).
+
+## List-backed collection examples
+
+The [guide](../../../examples/guide/src/collections.mb) uses ordinary types
+and methods. These do not introduce compiler primitives or host imports.
+
+| Type | Representation and lookup | Refusal and ownership |
+| --- | --- | --- |
+| `GuideIntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
+| `GuideIntSet` | List of distinct `u32` values, linear comparison | Check for duplicates before trying to append. Refusal is distinct from a duplicate. |
+| `GuideQueue<T>` | List in insertion order, remove at index zero | Forward `try_push` to return an unconsumed owner on refusal. |
+
+The [one-page test](../../../crates/memobits-cli/tests/alloc_layer.rs)
+fills all three collections in sequence, reusing released storage. The
+[host-limit test](../../../crates/memobits-wasm/tests/stack.rs) exercises
+both outcomes of a nested List insertion with the same growable Wasm.
+General key equality, hashing, ordering and reference invalidation remain
+open for a public collection API. The guide's map lookup copies its value
+and does not establish a borrowed lookup contract.
 
 ## Other boundaries
 

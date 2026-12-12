@@ -2025,3 +2025,60 @@ fn string_struct_share_later_argument_exit_reuses_heap() {
         assert_eq!(main.call(&mut store, ()).unwrap(), 1);
     }
 }
+
+#[test]
+fn growable_lists_preserve_owners_when_the_host_denies_growth() {
+    let bytes = build(
+        r#"
+        fn main() -> u32 {
+            var values: List<List<u8>> = [];
+            values.reserve(3000);
+            let cap := values.capacity();
+            loop {
+                if values.len() == cap { break; }
+                values.push([]);
+            }
+            let candidate: List<u8> = [42];
+            let outcome := values.try_push(candidate);
+            match outcome {
+                Some(rejected) => {
+                    assert(values.capacity() == cap);
+                    assert(values.len() == cap);
+                    assert(values[cap - 1].len() == 0);
+                    let reserved := values.try_reserve(100000);
+                    assert(!reserved);
+                    assert(values.capacity() == cap);
+                    assert(values.len() == cap);
+                    assert(rejected[0] == 42);
+                    1
+                }
+                None => {
+                    assert(values.len() == cap + 1);
+                    assert(values[cap][0] == 42);
+                    2
+                }
+            }
+        }
+        "#,
+        4096,
+    )
+    .unwrap();
+    let engine = Engine::default();
+    let module = Module::new(&engine, &bytes).unwrap();
+    // Use the same growable module for both outcomes. Repeated calls check
+    // cleanup of both the rejected owner and the successfully inserted one.
+    for (pages, expected) in [(1, 1), (4, 2)] {
+        let limits = wasmi::StoreLimitsBuilder::new()
+            .memory_size(pages * 65_536)
+            .build();
+        let mut store = Store::new(&engine, limits);
+        store.limiter(|limits| limits);
+        let instance = Linker::new(&engine)
+            .instantiate_and_start(&mut store, &module)
+            .unwrap();
+        let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+        for _ in 0..4 {
+            assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        }
+    }
+}

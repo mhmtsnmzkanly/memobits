@@ -22,6 +22,24 @@ cargo run -p memobits-cli -- build --component --project examples/guide/project.
 cargo run -p memobits-cli -- exec "$artifact_dir/guide-component.wasm"
 ```
 
+## Handling collection allocation failures
+
+The [collection examples](src/collections.mb) use List storage. Call
+`try_reserve(n)` to request room for `n` more elements. If the request fails,
+the collection keeps its contents. The examples use different return values
+to distinguish a refused allocation from an ordinary operation.
+
+| Method | Success | Allocation refused |
+| --- | --- | --- |
+| `GuideQueue.try_enqueue(value)` | `None` | `Some(value)` |
+| `GuideIntSet.try_insert(key)` | `Some(true)` for a new key, `Some(false)` for a duplicate | `None` |
+| `GuideIntMap.try_put(key, value)` | `None` for insertion or replacement | `Some(value)` |
+
+The set and map scan integer keys linearly. Replacing an existing map entry
+needs no additional slot. The queue removes the first element and shifts
+the remaining elements. These types are defined in the guide itself.
+For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
+
 ## Source-level tests
 
 A top-level `test fn name() { ... }` is a test: no parameters, no result, never
@@ -43,7 +61,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 293 passed; 0 failed; 0 filtered out
+test result: ok. 297 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

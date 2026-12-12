@@ -954,3 +954,12 @@ test fn slice_to_literal_length_includes_the_last_scalar() {
         None => assert(false),
     }
 }
+
+// A full slice keeps both UTF-8 boundaries after concatenation.
+test fn full_slice_of_concatenated_text() {
+    let text := "ş".concat("a");
+    match text.slice(0, text.len()) {
+        Some(part) => assert(part.len() == 3),
+        None => assert(false),
+    }
+}

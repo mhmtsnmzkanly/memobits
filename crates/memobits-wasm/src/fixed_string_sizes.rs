@@ -10,7 +10,7 @@ use memobits_ir::{
 struct StringFact<'a> {
     len: u32,
     /// Present only when the exact UTF-8 contents are known.
-    bytes: Option<&'a [u8]>,
+    text: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -142,7 +142,7 @@ fn function_requests(function: &Function) -> Vec<u64> {
                             *target,
                             StringFact {
                                 len: total,
-                                bytes: None,
+                                text: None,
                             },
                         );
                     }
@@ -169,7 +169,7 @@ fn function_requests(function: &Function) -> Vec<u64> {
                             root,
                             StringFact {
                                 len: total,
-                                bytes: None,
+                                text: None,
                             },
                         );
                     } else {
@@ -205,25 +205,20 @@ fn function_requests(function: &Function) -> Vec<u64> {
                     if start > end || end > source_fact.len {
                         continue;
                     }
-                    let Some(bytes) = source_fact.bytes else {
-                        continue;
+                    let slice = match source_fact.text {
+                        Some(text) => {
+                            let Some(slice) = text.get(start as usize..end as usize) else {
+                                continue;
+                            };
+                            string_fact(slice)
+                        }
+                        // Every valid string has boundaries at zero and its
+                        // byte length, even when we only know the length.
+                        None if start == 0 && end == source_fact.len => source_fact,
+                        None => continue,
                     };
-                    let (Some(start_ix), Some(end_ix)) =
-                        (usize::try_from(start).ok(), usize::try_from(end).ok())
-                    else {
-                        continue;
-                    };
-                    let Some(slice) = bytes.get(start_ix..end_ix) else {
-                        continue;
-                    };
-                    let Ok(text) = std::str::from_utf8(bytes) else {
-                        continue;
-                    };
-                    if !text.is_char_boundary(start_ix) || !text.is_char_boundary(end_ix) {
-                        continue;
-                    }
                     requests.push(u64::from(end - start));
-                    strings.insert(value, string_fact_bytes(slice));
+                    strings.insert(value, slice);
                 }
                 InstructionKind::ValidateUtf8 {
                     source,
@@ -252,13 +247,9 @@ fn function_requests(function: &Function) -> Vec<u64> {
 }
 
 fn string_fact(text: &str) -> StringFact<'_> {
-    string_fact_bytes(text.as_bytes())
-}
-
-fn string_fact_bytes(bytes: &[u8]) -> StringFact<'_> {
     StringFact {
-        len: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-        bytes: Some(bytes),
+        len: u32::try_from(text.len()).unwrap_or(u32::MAX),
+        text: Some(text),
     }
 }
 
