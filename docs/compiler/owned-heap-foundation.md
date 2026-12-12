@@ -68,12 +68,11 @@ result. The caller stages the owner during argument evaluation. Invocation
 moves it to the callee. A normal exit before invocation releases it in the
 caller. A whole mutable caller local can be passed as `text.share()` to a
 direct internal `share string` parameter. The callee can replace it with
-concat, a literal, or an owned local. Use a named local for a heap-producing
-call result on the RHS. Replacement reads the RHS before releasing the old
+concat, a literal, an owned local, or an owned result of an internal call. Replacement reads the RHS before releasing the old
 allocation, then moves the new descriptor into the caller's existing slot.
 The caller remains responsible for its eventual cleanup. Simply borrowing
-or sharing that slot leaves its descriptor intact. Installing heap text through
-a forwarded share or stored share alias remains gated. Owner cleanup and
+or sharing that slot leaves its descriptor intact. Installing heap text through a forwarded direct share is supported;
+stored share aliases remain gated. Owner cleanup and
 transport now support many nested combinations, including Lists, Boxes,
 tuples, arrays, and enums. A struct can take ownership of a named
 `array<string, N>` when initializing a field. Its cleanup then releases the
@@ -248,19 +247,12 @@ loan, or a live loan of the consumed RHS. Loans of other fields can remain
 live. A field that acquires heap ownership is included in the struct's
 lexical cleanup, including after a whole-local move.
 
-Wasm gates general block and branch results and indirect calls as String
-field initializers, heap-owning struct temporaries that escape their
-constructor, whole-value replacement of a heap-owning struct, consuming
-field extraction and other field writes on heap-owning structs, aggregate
-nesting, and Error inheritance. Owned arguments, struct returns, exported
-struct reference parameters and storing whole references in local bindings
-are gated. A `borrow`/`share` parameter (or an element or field chain rooted
-at one) forwards whole to an internal helper; installing heap text through
-that forwarded share stays gated by IR validation (TE018). String field
-replacement through a reference or projection chain, indirect calls, and
-general block or branch results as field replacements are gated. Direct
-literal initializers still need to be evaluated in the constructor's
-basic block. See the checked examples in the
+This section records the original field implementation; subsequent work
+admitted additional owner transport, temporary projections, and heap String
+replacement through forwarded shares and supported projection chains.
+Consult the [current limits](../language/known-limits.md) and
+[feature inventory](../language/feature-inventory.md) for the remaining
+boundaries. Stored whole references remain gated. See the checked examples in the
 [runnable language guide](../../examples/guide/src/text.mb).
 
 ### Whole String locals

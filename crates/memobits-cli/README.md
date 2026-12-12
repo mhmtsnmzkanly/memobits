@@ -355,7 +355,7 @@ The replacement can be the owned result of an internal function call; a
 direct share parameter can also be forwarded to another internal function.
 `text.push_str(suffix)` borrows a String suffix, appends it to a mutable
 whole local or direct `share String` parameter, and returns unit. It uses
-checked concat followed by replacement.
+checked capacity growth and reuses available capacity.
 Some nested heap uses, share aliases, and exported String signatures remain
 gated. An internal
 `String ! E` can return a static String to a consuming match.

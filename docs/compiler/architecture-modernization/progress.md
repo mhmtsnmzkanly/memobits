@@ -974,8 +974,8 @@ same i32 frame address and the loan checker already tracks parameter
 reborrows, so such chains are now admitted. The FW-04a guardrails hold:
 aliasing arguments (`f(p, p.borrow())`, `f(xs[i].share(), xs[j].share())`)
 stay BE005, storing a whole reference in a local stays LE900, and installing
-heap text through a forwarded share stays TE018 (IR validation, an
-independent gate). While testing, `clear()` on a `share List<T>` parameter
+heap text through a forwarded share was still TE018 at this checkpoint;
+the OWN-08 follow-up below subsequently removed that gate. While testing, `clear()` on a `share List<T>` parameter
 with heap elements produced invalid Wasm (pre-existing): the cleanup-local
 count did not look through references. A loop forwarding, relabelling and
 clearing heap elements ran 100k and 1M rounds at the same peak memory
@@ -1310,7 +1310,8 @@ then clears the List; alias and loan checks remain independent gates.
 
 F40 follow-up: a later direct call to an unshadowed function with a numeric
 return type can supply context for leading numeric literals in a match.
-Method calls and pattern-bound values remain separate inference cases.
+Method calls and pattern-bound values were separate inference cases at this
+checkpoint; the isolated inference follow-up below addresses them.
 
 
 F40 pattern and method follow-up: leading match literals can use the declared
@@ -1405,3 +1406,7 @@ later match arms are checked against numeric candidates using cloned checker,
 type-table and specialization state. Only an unambiguous type is selected;
 lowering facts remain in source order. Ambiguous untyped arithmetic keeps its
 default and nested speculative inference is bounded.
+
+OWN-08 String follow-up: a direct `share string` parameter can be replaced
+with an owned internal call result, including when the share is forwarded.
+The RHS is staged before replacement; capped-memory tests cover caller cleanup.
