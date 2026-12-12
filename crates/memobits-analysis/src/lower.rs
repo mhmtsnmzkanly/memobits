@@ -292,46 +292,52 @@ pub fn lower_resolved_for_check(
         return lower_checked_project(project, resolution, typed, &Default::default());
     }
 
-    // Recover only when every error belongs to a body with an already checked
-    // signature. Declarations and specialized bodies can affect other functions.
+    // Recover only when every error belongs to a body with a checked
+    // signature. Skip every specialization of an affected source body so
+    // that no invalid typed body is lowered into the diagnostic program.
     let mut skipped = std::collections::HashSet::new();
     for diagnostic in &diagnostics {
         let Some(span) = diagnostic.span else {
             return Err(diagnostics);
         };
-        let Some(fact) = typed.functions.iter().find(|fact| {
-            fact.anonymous.is_none()
-                && fact.specialization_key.is_none()
-                && resolution.modules[&fact.source_module]
-                    .syntax
-                    .items
-                    .iter()
-                    .any(|item| {
-                        let contains = |body: &Block| {
-                            body.span.source == span.source
-                                && body.span.start <= span.start
-                                && span.end <= body.span.end
-                        };
-                        match &item.kind {
-                            ItemKind::Function {
-                                body,
-                                external: false,
-                                ..
-                            } => item.span == fact.span && contains(body),
-                            ItemKind::Extension { methods, .. }
-                            | ItemKind::InherentExtension { methods, .. } => {
-                                methods.iter().any(|method| {
-                                    method.span == fact.span
-                                        && method.body.as_ref().is_some_and(contains)
-                                })
+        let affected: Vec<_> = typed
+            .functions
+            .iter()
+            .filter(|fact| {
+                fact.anonymous.is_none()
+                    && resolution.modules[&fact.source_module]
+                        .syntax
+                        .items
+                        .iter()
+                        .any(|item| {
+                            let contains = |body: &Block| {
+                                body.span.source == span.source
+                                    && body.span.start <= span.start
+                                    && span.end <= body.span.end
+                            };
+                            match &item.kind {
+                                ItemKind::Function {
+                                    body,
+                                    external: false,
+                                    ..
+                                } => item.span == fact.span && contains(body),
+                                ItemKind::Extension { methods, .. }
+                                | ItemKind::InherentExtension { methods, .. } => {
+                                    methods.iter().any(|method| {
+                                        method.span == fact.span
+                                            && method.body.as_ref().is_some_and(contains)
+                                    })
+                                }
+                                _ => false,
                             }
-                            _ => false,
-                        }
-                    })
-        }) else {
+                        })
+            })
+            .map(|fact| fact.id)
+            .collect();
+        if affected.is_empty() {
             return Err(diagnostics);
-        };
-        skipped.insert(fact.id);
+        }
+        skipped.extend(affected);
     }
 
     // Closure bodies are lowered with their enclosing function. When that

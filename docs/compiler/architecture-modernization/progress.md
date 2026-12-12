@@ -1393,3 +1393,8 @@ function or method bodies; original type diagnostics are not duplicated.
 F38 pipeline follow-up: project build, run, test and ownership commands now
 use the same validated diagnostic recovery as `mb check`. Valid programs
 still use ordinary lowering; invalid diagnostic IR is never emitted.
+
+F38 specialization follow-up: body errors in generic functions and methods
+now skip every specialization of the affected source body when constructing
+diagnostic IR. Its validated signatures and IDs remain available to independent
+functions; malformed declarations still stop recovery.

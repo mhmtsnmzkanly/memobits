@@ -235,3 +235,27 @@ fn main() { let text := "a".concat("b"); take(text); take(text); }"#,
     assert!(text.contains("TE"), "{text}");
     assert!(text.contains("BE001"), "{text}");
 }
+
+#[test]
+fn diagnostics_recover_from_generic_function_and_method_body_errors() {
+    for declaration_and_calls in [
+        r#"fn bad<T>(value: T) -> i32 { true } | bad(1); bad(false);"#,
+        r#"type Counter { n: i32 } extend { fn bad<T>(borrow self, value: T) -> i32 { let local := 1; let read := fn() -> i32 { local }; read(); true } } | let counter := Counter { n: 0 }; counter.bad(1); counter.bad(false);"#,
+    ] {
+        let (declarations, calls) = declaration_and_calls.split_once('|').unwrap();
+        let source = format!(
+            r#"{declarations}
+fn take(value: string) {{}}
+fn main() {{ {calls} let value := "hello".concat("!"); take(value); take(value); }}"#
+        );
+        let fixture = fixture(&source);
+        for command in ["check", "build", "run"] {
+            let output = fixture.run(&[command]);
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let text = String::from_utf8(output.stderr).unwrap();
+            assert!(text.contains("TE002"), "{command}: {text}");
+            assert!(text.contains("BE001"), "{command}: {text}");
+            assert!(!fixture.0.join("target").exists());
+        }
+    }
+}
