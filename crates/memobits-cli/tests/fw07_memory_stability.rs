@@ -825,3 +825,31 @@ fn main() -> u32 {{
         (TEXT_BYTES as u32 + 8) * ITERATIONS,
     );
 }
+
+#[test]
+fn shared_temporary_owners_cleanup_after_mutation_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"use alloc::List;
+type Item {{ text: string, values: List<u32> }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn make() -> Item {{ Item {{ text: heap(), values: [1, 2] }} }}
+fn edit(item: share Item, extra: u32) -> u32 {{ item.text = heap(); {TEXT_BYTES} + extra }}
+fn push(values: share List<u32>) -> u32 {{ values.push(3); values.len() }}
+fn early() -> u32 {{ edit(make().share(), {{ return 7; 0 }}) }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += edit(make().share(), 1) + push(make().values.share()) + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded(
+        "shared-temporary-owners",
+        &source,
+        (TEXT_BYTES as u32 + 11) * ITERATIONS,
+    );
+}

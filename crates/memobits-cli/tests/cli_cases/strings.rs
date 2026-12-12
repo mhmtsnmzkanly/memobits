@@ -533,7 +533,6 @@ fn temporary_string_borrows_require_an_explicit_direct_argument() {
             "let indirect := inspect; indirect(make().borrow());",
             "requires a named local",
         ),
-        ("mutate(make().share());", "requires a named local"),
     ] {
         f.write(
             "text.mb",

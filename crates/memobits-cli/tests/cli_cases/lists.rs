@@ -220,11 +220,6 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
             "named local owner",
         ),
         (
-            "inspect(({ make() }).borrow());",
-            "TE017",
-            "named local owner",
-        ),
-        (
             "let indirect := inspect; indirect(make().borrow());",
             "TE017",
             "named local owner",
@@ -234,8 +229,6 @@ fn temporary_list_borrows_require_an_explicit_direct_argument() {
             "TE017",
             "named local owner",
         ),
-        ("mutate(make().share());", "TE017", "named local owner"),
-        ("inspect(make().share());", "TE017", "named local owner"),
         (
             "inspect_words(make().borrow());",
             "TE002",

@@ -233,8 +233,6 @@ fn unsupported_array_call_forms_report_gate_diagnostics() {
         // references to primitive elements
         "fn f(a: share array<i32, 2>) { let r := a[0].share(); }",
         "fn g(x: share i32) {} fn f(a: share array<i32, 2>) { g(a[0].share()); }",
-        // temporaries cannot be borrowed
-        "fn g(a: borrow array<i32, 2>) {} fn f() { g([1, 2].borrow()); }",
         // array references are not values
         "fn f(a: borrow array<i32, 2>) -> i32 { a }",
         "fn f(a: borrow array<i32, 2>) { let b := if true { a } else { a }; }",

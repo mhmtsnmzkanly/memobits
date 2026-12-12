@@ -1021,7 +1021,7 @@ struct Checker {
     concat_destination: Option<usize>,
     share_field_assignment: bool,
     parameter_origins: HashSet<usize>,
-    temporary_borrow_argument: Option<usize>,
+    temporary_reference_argument: Option<usize>,
     /// Field reads that already failed; they are not also reported as extractions.
     failed_fields: HashSet<usize>,
     /// Address of the path expression currently checked as an index or field base.
@@ -3835,7 +3835,7 @@ impl Checker {
             self.allow_array_value(arg);
         }
         let previous_concat = self.concat_destination;
-        let previous_borrow = self.temporary_borrow_argument;
+        let previous_borrow = self.temporary_reference_argument;
         if let Some(parameter) = param.filter(|_| direct) {
             let argument = arg as *const Expr as usize;
             match (&parameter.ty, parameter.access) {
@@ -3848,8 +3848,8 @@ impl Checker {
                     | Ty::Tuple(..)
                     | Ty::Enum(..)
                     | Ty::Array(..),
-                    IrAccess::Borrow,
-                ) => self.temporary_borrow_argument = Some(argument),
+                    IrAccess::Borrow | IrAccess::Share,
+                ) => self.temporary_reference_argument = Some(argument),
                 _ => {}
             }
         }
@@ -3923,7 +3923,7 @@ impl Checker {
             }
         }
         self.concat_destination = previous_concat;
-        self.temporary_borrow_argument = previous_borrow;
+        self.temporary_reference_argument = previous_borrow;
         if let (Some(parameter), true) = (
             function_parameter,
             matches!(&actual, Ty::Function(_, _, true, _))
@@ -4592,6 +4592,25 @@ impl Checker {
                 ),
                 ExprKind::Field { .. } | ExprKind::Index { .. },
             ) if lists::temporary_root(base) => Some(inner),
+            (
+                Some(
+                    inner @ (Ty::String
+                    | Ty::List(_)
+                    | Ty::Box(_)
+                    | Ty::Struct(..)
+                    | Ty::Tuple(..)
+                    | Ty::Enum(..)
+                    | Ty::Array(..)),
+                ),
+                ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Struct { .. }
+                | ExprKind::Tuple(_)
+                | ExprKind::Array(_)
+                | ExprKind::RepeatArray { .. },
+            ) => Some(inner),
+            (Some(inner @ Ty::String), ExprKind::StringLiteral(_)) => Some(inner),
             (Some(inner @ Ty::String), ExprKind::Call { .. } | ExprKind::Interpolation(_)) => {
                 Some(inner)
             }
@@ -4613,8 +4632,8 @@ impl Checker {
             _ => None,
         };
         if let Some(inner) = temporary_inner.filter(|_| {
-            access == IrAccess::Borrow
-                && self.temporary_borrow_argument == Some(expression as *const Expr as usize)
+            matches!(access, IrAccess::Borrow | IrAccess::Share)
+                && self.temporary_reference_argument == Some(expression as *const Expr as usize)
         }) {
             let previous = self.concat_destination;
             if *inner == Ty::String {
@@ -4652,7 +4671,7 @@ impl Checker {
                         17,
                         base.span,
                         format!(
-                            "a temporary borrow argument requires an owned {} call result",
+                            "a temporary reference argument requires an owned {} value",
                             name(inner)
                         ),
                     );
@@ -9635,7 +9654,7 @@ fn check_standalone_once(
         concat_destination: None,
         share_field_assignment: false,
         parameter_origins: HashSet::new(),
-        temporary_borrow_argument: None,
+        temporary_reference_argument: None,
         failed_fields: HashSet::new(),
         index_base: 0,
         module: String::new(),
@@ -11097,7 +11116,7 @@ fn checker() -> Checker {
         concat_destination: None,
         share_field_assignment: false,
         parameter_origins: HashSet::new(),
-        temporary_borrow_argument: None,
+        temporary_reference_argument: None,
         failed_fields: HashSet::new(),
         index_base: 0,
         module: String::new(),

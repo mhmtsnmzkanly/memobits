@@ -228,7 +228,6 @@ fn forms_that_stay_gated_report_te017() {
         // references to primitive elements and to temporaries
         "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].share(); }",
         "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].borrow(); }",
-        "fn g(a: borrow array<i32, 2>) {} fn main() { g([1, 2].borrow()); }",
         // sharing rows needs a mutable owner and cannot come from a borrow
         "fn g(a: share array<i32, 2>) {} fn main() { let m := [[1, 2]]; g(m[0].share()); }",
         "fn g(a: share array<i32, 2>) {} fn f(m: borrow array<array<i32, 2>, 1>) { g(m[0].share()); }",

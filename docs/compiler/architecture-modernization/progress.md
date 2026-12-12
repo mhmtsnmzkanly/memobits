@@ -1372,3 +1372,11 @@ F04 projected temporary borrows: direct internal call arguments can borrow
 fields and elements rooted in a temporary owner. The owner stays alive through
 the call and is cleaned on normal or early exit; storing the borrow and shared
 mutation remain gated.
+
+F04 temporary shares: direct internal calls may exclusively share a temporary
+owner or supported temporary projection. Cleanup occurs after the call and on
+early exits; stored references, indirect calls and escaping views remain gated.
+
+F04 temporary reference follow-up: directly lent temporary literals and
+branch/block results now include exclusive shares; temporary owners are staged
+through the call, and stored or escaping references remain rejected.

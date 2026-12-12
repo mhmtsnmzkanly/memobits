@@ -111,8 +111,8 @@ impl Builder<'_> {
     ) -> Option<Operand> {
         let direct_string = direct && parameter.ty == Type::String;
         let direct_list = direct && matches!(parameter.ty, Type::List(_) | Type::Box(_));
-        let direct_aggregate_borrow = direct
-            && parameter.access == Access::Borrow
+        let direct_aggregate_lend = direct
+            && matches!(parameter.access, Access::Borrow | Access::Share)
             && matches!(
                 parameter.ty,
                 Type::Box(_) | Type::Struct(_) | Type::Enum(_) | Type::Array { .. }
@@ -134,15 +134,25 @@ impl Builder<'_> {
             }
             ExprKind::Call {
                 callee: conversion, ..
-            } if (direct_string || direct_list || direct_aggregate_borrow)
-                && parameter.access == Access::Borrow =>
+            } if (direct_string || direct_list || direct_aggregate_lend)
+                && matches!(parameter.access, Access::Borrow | Access::Share) =>
             {
                 match &conversion.kind {
                     ExprKind::Field { base, name }
-                        if name == "borrow"
+                        if ((name == "borrow" && parameter.access == Access::Borrow)
+                            || name == "share")
                             && matches!(
                                 base.kind,
-                                ExprKind::Call { .. } | ExprKind::Interpolation(_)
+                                ExprKind::Call { .. }
+                                    | ExprKind::Interpolation(_)
+                                    | ExprKind::StringLiteral(_)
+                                    | ExprKind::If { .. }
+                                    | ExprKind::Match { .. }
+                                    | ExprKind::Block(_)
+                                    | ExprKind::Struct { .. }
+                                    | ExprKind::Tuple(_)
+                                    | ExprKind::Array(_)
+                                    | ExprKind::RepeatArray { .. }
                             ) =>
                     {
                         Some(base.as_ref())
@@ -153,13 +163,13 @@ impl Builder<'_> {
             _ => None,
         };
         let value = if let Some(base) = temporary_receiver {
-            if direct_aggregate_borrow {
+            if direct_aggregate_lend {
                 let value = self.lower_expr(base)?;
                 if matches!(value.source, Source::Local(_)) {
                     value
                 } else {
                     let owner = self.hidden_local(
-                        "temporary borrowed argument",
+                        "temporary reference argument",
                         parameter.ty.clone(),
                         base.span,
                     );
@@ -167,7 +177,18 @@ impl Builder<'_> {
                     op(Source::Local(owner), base.span)
                 }
             } else {
-                self.lower_with_temporary_owner(base)?
+                let value = self.lower_with_temporary_owner(base)?;
+                if parameter.access != Access::Owned && !matches!(value.source, Source::Local(_)) {
+                    let owner = self.hidden_local(
+                        "temporary reference argument",
+                        parameter.ty.clone(),
+                        base.span,
+                    );
+                    self.initialize_local(owner, consume(value), base.span);
+                    op(Source::Local(owner), base.span)
+                } else {
+                    value
+                }
             }
         } else {
             self.lower_expr(argument)?

@@ -235,7 +235,6 @@ fn main() -> u32 { tuple_sum(tuple().borrow()) + array_sum(array().borrow()) + s
 
     for body in [
         "let r := make().borrow();",
-        "take(make().share());",
         "inspect({ make().borrow() });",
         "let indirect := inspect; indirect(make().borrow());",
         "inspect(other().borrow());",
@@ -684,11 +683,46 @@ fn main() -> u32 { width(make().text.borrow()) + width(make().values[0].borrow()
     let wasm = f.run(&["run", "borrow-projection.wasm"]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(42)\n");
-    for statement in [
-        "let reference := make().text.borrow();",
-        "count(make().values.share());",
-    ] {
+    for statement in ["let reference := make().text.borrow();"] {
         f.write("src/main.mb", format!(r#"use alloc::List; type Item {{ text: string, values: List<string> }} fn make() -> Item {{ Item {{ text: "x", values: ["y"] }} }} fn count(v: borrow List<string>) {{}} fn main() {{ {statement} }}"#));
         assert!(!f.run(&["check"]).status.success(), "{statement}");
     }
+}
+
+#[test]
+fn share_temporary_owners_and_projections_with_direct_calls() {
+    let f = Fixture::new("memobits-f04-temporary-share");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-temp-share'\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", r#"
+use alloc::List;
+type Item { text: string, values: List<u32> }
+fn make() -> Item { let text := "hello".concat("!"); Item { text: text, values: [1, 2] } }
+fn values() -> List<u32> { [1, 2] }
+fn edit(item: share Item) -> u32 { item.text = "new".concat("!"); 4 }
+fn push(values: share List<u32>) -> u32 { values.push(3); values.len() }
+fn count(item: borrow Item) -> u32 { item.text.len() }
+fn main() -> u32 { edit(make().share()) + push(values().share()) + push(make().values.share()) + count(make().share()) + edit((Item { text: "literal", values: [1] }).share()) + push((if true { values() } else { values() }).share()) + 19 }
+"#);
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(42)\n");
+    let build = f.run(&["build", "--output", "share-temporary.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "share-temporary.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(42)\n");
+    for statement in [
+        "let reference := make().share();",
+        "let callback := edit; callback(make().share());",
+    ] {
+        f.write("src/main.mb", format!(r#"type Item {{ text: string }} fn make() -> Item {{ Item {{ text: "x" }} }} fn edit(item: share Item) -> u32 {{ 1 }} fn main() {{ {statement} }}"#));
+        assert!(!f.run(&["check"]).status.success(), "{statement}");
+    }
+    f.write("src/main.mb", r#"fn make() -> string { let s := "abc".concat(""); s } fn view(s: share string) -> (borrow string)? from s { s.view(0, 1) } fn main() { let result := view(make().share()); match result { None => {}, Some(text) => { text.len(); } } }"#);
+    let error = f.run(&["check"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("BE005"));
 }
