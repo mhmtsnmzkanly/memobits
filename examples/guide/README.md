@@ -35,7 +35,8 @@ to distinguish a refused allocation from an ordinary operation.
 | `GuideIntSet.try_insert(key)` | `Some(true)` for a new key, `Some(false)` for a duplicate | `None` |
 | `GuideIntMap.try_put(key, value)` | `None` for insertion or replacement | `Some(value)` |
 
-The set and map scan integer keys linearly. Replacing an existing map entry
+The set and map scan integer keys linearly. The map accepts owned values
+such as strings. Only `GuideIntMap<i32>` exposes the copying `get_or` helper. Replacing an existing map entry
 needs no additional slot. The queue removes the first element and shifts
 the remaining elements. These types are defined in the guide itself.
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
@@ -61,7 +62,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 297 passed; 0 failed; 0 filtered out
+test result: ok. 298 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

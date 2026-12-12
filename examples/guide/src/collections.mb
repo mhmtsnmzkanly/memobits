@@ -967,15 +967,6 @@ type GuideIntMap<V> { entries: List<GuideMapEntry<V>> } extend {
         self.entries.push(GuideMapEntry<V> { key: key, value: value });
     }
 
-    fn get_or(borrow self, key: u32, fallback: V) -> V {
-        loop i in 0..self.entries.len() {
-            if self.entries[i].key == key {
-                return self.entries[i].value;
-            }
-        }
-        fallback
-    }
-
     fn remove(share self, key: u32) -> bool {
         loop i in 0..self.entries.len() {
             if self.entries[i].key == key {
@@ -989,6 +980,31 @@ type GuideIntMap<V> { entries: List<GuideMapEntry<V>> } extend {
     fn shrink(share self) {
         self.entries.shrink();
     }
+}
+
+// Reading a field by value copies an integer. Keeping this method off
+// the generic type lets the same map store move-only values such as string.
+extend GuideIntMap<i32> {
+    fn get_or(borrow self, key: u32, fallback: i32) -> i32 {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                return self.entries[i].value;
+            }
+        }
+        fallback
+    }
+}
+
+test fn map_replaces_owned_text_without_copying_the_field() {
+    var map: GuideIntMap<string> = GuideIntMap::new();
+    let first := map.try_put(1, "old".concat(" value"));
+    assert(first.is_none());
+    let second := map.try_put(1, "new".concat("!"));
+    assert(second.is_none());
+    assert(map.len() == 1);
+    assert(map.entries[0].value.len() == 4);
+    assert(map.remove(1));
+    assert(map.len() == 0);
 }
 
 test fn library_queue_set_and_map() {

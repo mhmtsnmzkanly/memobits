@@ -1777,3 +1777,26 @@ or runtime calls are required.
 - Remote CI was not run. Public collection contracts remain undecided.
   Next: review growth failures at package boundaries and document the
   key equality and ownership requirements before promoting library examples.
+
+### 2026-12-13 — Package transfer limits and owned map values
+
+Base ccc31c2. The same 70,000-byte echo previously produced the same
+allocation message whether the caller or callee ran out of memory.
+Both engines now identify the failed reservation and payload size on
+a zero return. Tests also cover a 131,064-byte payload leaving no space
+for its descriptor, and a successful two-page round trip. No change to
+the package ABI, growth policy or guest imports.
+
+The guide now limits the copying map lookup to i32 values. The former
+generic method caused TE022 for string values even when unused. The
+one-page regression checks ownership on refusal and repeated replacement.
+See the [Core inventory](core-inventory.md) for deferred L21 decisions.
+
+- Local tests: runtime library with Wasmtime 32, CLI package filter 18,
+  alloc_layer 22, fixed_memory_packages 7 (also 7 without default features).
+- Guide: 298 tests passed. Source, standalone run/exec and component exec
+  returned Ok(i32(42)); standalone 3,694 bytes and component 4,060 bytes,
+  both unchanged. Guide and Rust formatting, whitespace and strict workspace
+  Clippy passed. Full workspace tests and remote CI were not rerun.
+- Next: propagate the transfer direction for nested package values and
+  test allocation refusal during partial aggregate copies.

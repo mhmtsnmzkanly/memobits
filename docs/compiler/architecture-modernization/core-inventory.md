@@ -89,9 +89,23 @@ The [one-page test](../../../crates/memobits-cli/tests/alloc_layer.rs)
 fills all three collections in sequence, reusing released storage. The
 [host-limit test](../../../crates/memobits-wasm/tests/stack.rs) exercises
 both outcomes of a nested List insertion with the same growable Wasm.
-General key equality, hashing, ordering and reference invalidation remain
-open for a public collection API. The guide's map lookup copies its value
-and does not establish a borrowed lookup contract.
+The guide specializes the copying `get_or` helper for `GuideIntMap<i32>`.
+A generic field read by value would reject `GuideIntMap<string>` with TE022
+even when lookup is unused. The one-page test returns rejected owned text
+and replaces a value 4,096 times without reserving another slot.
+
+### Public collection design questions (L21, not adopted)
+
+| Decision | Evidence and proposed acceptance check |
+| --- | --- |
+| Key equality | The guide uses integer equality. For general keys require a stable equivalence relation and test two distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
+| Hashing | Linear search needs no hash. Before adding a hash table, require equal keys to hash alike and test collisions between unequal keys. |
+| Ordering | Queue removal must preserve FIFO. Decide separately whether map and set iteration order survives deletion, reinsertion and growth. |
+| Owned lookup | A copying lookup must be limited to copyable values. A borrowed lookup needs rules that prevent moving, replacing or reallocating the backing entry while the loan is live. |
+| Failure | For a move-only key, specify who gets the incoming key on replacement and on refusal. Test that every rejected owner remains recoverable and every replaced owner is released once. |
+
+The [language candidates](../../ideas/language-candidates.md) keep L21
+deferred. These checks do not introduce type names, methods or syntax in Core.
 
 ## Other boundaries
 

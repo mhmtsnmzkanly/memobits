@@ -634,6 +634,7 @@ fn guide_collections_recover_rejected_values_in_one_page() {
         r#"
 fn main() -> i32 {
     map_rejection_keeps_the_value();
+    map_rejection_returns_owned_text();
     queue_rejection_keeps_an_owner();
     set_rejection_differs_from_duplicate();
     42
@@ -651,6 +652,25 @@ fn map_rejection_keeps_the_value() {
     let changed := m.try_put(0, 17);
     assert(changed.is_none());
     assert(m.get_or(0, 0) == 17);
+}
+fn map_rejection_returns_owned_text() {
+    var map: GuideIntMap<string> = GuideIntMap::new();
+    assert(map.try_reserve(2048));
+    let cap := map.entries.capacity();
+    loop i in 0..cap {
+        map.entries.push(GuideMapEntry<string> { key: i, value: "old" });
+    }
+    let result := map.try_put(cap, "keep".concat(" me"));
+    match result {
+        Some(text) => assert(text.starts_with("keep me")),
+        None => assert(false),
+    }
+    assert(map.len() == cap);
+    loop i in 0..4096 {
+        let changed := map.try_put(0, "new".concat("!"));
+        assert(changed.is_none());
+    }
+    assert(map.entries[0].value.len() == 4);
 }
 fn queue_rejection_keeps_an_owner() {
     var q: GuideQueue<string> = GuideQueue::new();
