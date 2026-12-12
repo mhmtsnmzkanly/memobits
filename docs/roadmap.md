@@ -54,7 +54,7 @@ come before architecture work.
   current CSV host-input path uses a Component `string` parameter; console
   text input offers `read_scalar`, `read_line() -> string?` (alloc layer) and
   alloc-free `read_into` / `read_line_into` buffers read through `view_str`.
-- Deferred language ideas (`after`, `@no_alloc`, Map/Set and others) are
+- Deferred language ideas (`after`, `@no_alloc` and others) are
   tracked in [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07).
 
 ## Known open items
@@ -67,8 +67,8 @@ come before architecture work.
   Completed order (see the [modernization plan](compiler/architecture-modernization/README.md)):
   WP-00 stabilization, then Phase F (FW-00 to FW-07: diagnostics and reference
   documents, small additions, enum and constructor work, ownership fixes,
-  `loop if` and `?`, host and tooling), then the findings review gate DG-1, and
-  only then architecture work that the audit justifies.
+  `loop if` and `?`, host and tooling), then the findings review gate DG-1 and
+  architecture work justified by the audit.
 - Integer APIs include `overflowing_add`, `overflowing_sub`,
   `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
   overflow flag, plus `pow(u32)` with checked overflow and signed-integer
