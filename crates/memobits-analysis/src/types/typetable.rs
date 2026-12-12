@@ -60,6 +60,7 @@ pub(super) struct TypeFailure {
     pub message: String,
 }
 
+#[derive(Clone)]
 enum Def {
     /// A struct or enum, by index in `TypeTable::types`.
     Named(u32),
@@ -93,6 +94,7 @@ enum AliasState {
     Done(Result<Ty, TypeFailure>),
 }
 
+#[derive(Clone)]
 pub(super) struct TypeTable {
     types: Vec<StructInfo>,
     instances: RefCell<Vec<(InstanceKey, Vec<ResolvedArgument>, StructInfo)>>,

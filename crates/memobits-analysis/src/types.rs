@@ -134,7 +134,7 @@ struct GenericEvidence {
     candidate: ExtensionCandidate,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SpecializationRegistry {
     next_id: u32,
     by_key: HashMap<String, FunctionId>,
@@ -1007,6 +1007,7 @@ struct Binding {
     id: Option<LocalId>,
     origin: usize,
 }
+#[derive(Clone)]
 struct Checker {
     /// `[build] alloc`: heap-producing string operations are errors when false.
     alloc: bool,
@@ -1080,6 +1081,7 @@ struct Checker {
     value_call: bool,
     result: Ty,
     result_has_default: bool,
+    match_probe_depth: usize,
 }
 
 /// Where a function literal stands.
@@ -6120,6 +6122,125 @@ impl Checker {
         compatible_literal.then_some(ty)
     }
 
+    /// Probe later arms in isolated checker state. A unique primitive context
+    /// constrains leading untyped literals; ambiguous expressions keep their
+    /// existing default. No probe facts or specializations reach lowering.
+    fn probe_match_numeric_context(
+        &self,
+        arms: &[MatchArm],
+        column: Option<&Ty>,
+        borrowed: bool,
+    ) -> Option<Ty> {
+        if self.match_probe_depth >= 4 {
+            return None;
+        }
+        fn literal(expr: &Expr) -> Option<&memobits_syntax::NumberLiteral> {
+            match &expr.kind {
+                ExprKind::Number(number) => Some(number),
+                ExprKind::Unary { operator, operand } if operator == "-" => literal(operand),
+                ExprKind::Block(block) if block.statements.is_empty() => {
+                    literal(block.tail.as_deref()?)
+                }
+                _ => None,
+            }
+        }
+        fn untyped_arithmetic(expr: &Expr) -> bool {
+            match &expr.kind {
+                ExprKind::Number(number) => number.suffix.is_none(),
+                ExprKind::Unary { operator, operand } if operator == "-" => {
+                    untyped_arithmetic(operand)
+                }
+                ExprKind::Binary {
+                    left,
+                    operator,
+                    right,
+                } if matches!(
+                    operator.as_str(),
+                    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+                ) =>
+                {
+                    untyped_arithmetic(left) && untyped_arithmetic(right)
+                }
+                ExprKind::Block(block) if block.statements.is_empty() => {
+                    block.tail.as_deref().is_some_and(untyped_arithmetic)
+                }
+                ExprKind::If {
+                    then_branch,
+                    else_branch: Some(other),
+                    ..
+                } => {
+                    then_branch.statements.is_empty()
+                        && then_branch.tail.as_deref().is_some_and(untyped_arithmetic)
+                        && untyped_arithmetic(other)
+                }
+                ExprKind::Match { arms, .. } => {
+                    arms.iter().all(|arm| untyped_arithmetic(&arm.body))
+                }
+                _ => false,
+            }
+        }
+        let first = literal(&arms.first()?.body)?;
+        if first.suffix.is_some() {
+            return None;
+        }
+        let column = column?;
+        let candidates: &[&str] = if first.is_float() {
+            &["f32", "f64"]
+        } else {
+            &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+        };
+        for arm in arms.iter().skip(1) {
+            if literal(&arm.body).is_some_and(|number| {
+                number.suffix.is_none() && number.is_float() == first.is_float()
+            }) || untyped_arithmetic(&arm.body)
+            {
+                continue;
+            }
+            let mut accepted = Vec::new();
+            let mut diverges = false;
+            for candidate in candidates {
+                let mut probe = self.clone();
+                probe.match_probe_depth += 1;
+                probe.table = Rc::new((*self.table).clone());
+                probe.specialization_registry = self
+                    .specialization_registry
+                    .as_ref()
+                    .map(|registry| Rc::new(RefCell::new(registry.borrow().clone())));
+                owned_fn::set_table(Rc::clone(&probe.table));
+                let before = probe.diagnostics.len();
+                probe.scopes.push(HashMap::new());
+                let mut tainted = false;
+                probe.check_pattern(
+                    &arm.pattern,
+                    column,
+                    borrowed,
+                    true,
+                    &mut Vec::new(),
+                    &mut tainted,
+                );
+                let expected = Ty::Primitive(candidate);
+                let actual = probe.expr(&arm.body, Some(&expected));
+                let clean = !tainted && probe.diagnostics.len() == before;
+                diverges |= clean && actual == Ty::Never;
+                let good = clean && actual == expected;
+                owned_fn::set_table(Rc::clone(&self.table));
+                if good {
+                    accepted.push(expected);
+                }
+                if accepted.len() > 1 {
+                    break;
+                }
+            }
+            if let [result] = accepted.as_slice() {
+                return Some(result.clone());
+            }
+            if accepted.is_empty() && !diverges {
+                return None;
+            }
+        }
+        None
+    }
+
     fn match_expr(
         &mut self,
         expr: &Expr,
@@ -6269,6 +6390,7 @@ impl Checker {
         let consuming = !borrowed && column.is_some();
         let numeric_context = if expected.is_none() && !is_try {
             self.match_numeric_context(arms, column.as_ref())
+                .or_else(|| self.probe_match_numeric_context(arms, column.as_ref(), borrowed))
         } else {
             None
         };
@@ -9697,6 +9819,7 @@ fn check_standalone_once(
         value_call: false,
         result: UNIT,
         result_has_default: false,
+        match_probe_depth: 0,
     };
     let mut next_function = 0u32;
     for item in &module.items {
@@ -11150,6 +11273,7 @@ fn checker() -> Checker {
         value_call: false,
         result: UNIT,
         result_has_default: false,
+        match_probe_depth: 0,
     }
 }
 

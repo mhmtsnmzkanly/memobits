@@ -1181,6 +1181,7 @@ type MatchMeter { count: u32 } extend {
 type MatchInput [Empty, Text(string), Number(u32), Meter(MatchMeter)]
 
 fn match_count() -> u32 { 7 }
+fn match_tally(calls: share u32) -> u32 { calls += 1; 40 }
 
 // An untyped numeric arm can use the type supplied by a later arm.
 test fn match_literals_use_later_numeric_context() {
@@ -1190,6 +1191,8 @@ test fn match_literals_use_later_numeric_context() {
     let from_call := match false { true => 0, false => match_count() };
     let fraction := match true { true => -0.5, false => 1.0f32 };
     let default_integer := match true { true => 0, false => 1 };
+    var calls: u32 = 0;
+    let expression := match false { true => 0, false => match_tally(calls.share()) + 2 };
     assert(leading == 0u32);
     assert(reversed == 0u32);
     assert(from_call == 7u32);
@@ -1216,4 +1219,6 @@ test fn match_literals_use_later_numeric_context() {
     assert(meter == 9u32);
     assert(fraction == -0.5f32);
     assert(default_integer == 0i32);
+    assert(expression == 42u32);
+    assert(calls == 1);
 }

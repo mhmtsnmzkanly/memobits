@@ -1398,3 +1398,10 @@ F38 specialization follow-up: body errors in generic functions and methods
 now skip every specialization of the affected source body when constructing
 diagnostic IR. Its validated signatures and IDs remain available to independent
 functions; malformed declarations still stop recovery.
+
+
+F40 isolated inference follow-up: when syntactic context is insufficient,
+later match arms are checked against numeric candidates using cloned checker,
+type-table and specialization state. Only an unambiguous type is selected;
+lowering facts remain in source order. Ambiguous untyped arithmetic keeps its
+default and nested speculative inference is bounded.
