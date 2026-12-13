@@ -161,3 +161,76 @@ fn main() -> i32 {
         "create a List with `[]`",
     );
 }
+
+#[test]
+fn removed_alloc_collection_paths_suggest_the_core_spellings() {
+    let fixture = make_fixture();
+    let stderr = fixture.rejects(
+        r#"
+fn queue(value: alloc::Queue<i32>) -> i32 { 0 }
+fn set(value: alloc::IntSet) -> i32 { 0 }
+fn map(value: alloc::IntMap<string>) -> i32 { 0 }
+fn main() -> i32 { 0 }
+"#,
+        "ME006",
+        "use `Queue<T>` without an `alloc` import",
+    );
+    assert!(
+        stderr.contains("use `IntSet` without an `alloc` import"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("use `IntMap<V>` without an `alloc` import"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn integer_collection_migration_hints_require_u32_keys() {
+    let fixture = make_fixture();
+    fixture.rejects(
+        "fn set(value: alloc::Set<u32>) {}\nfn main() -> i32 { 0 }\n",
+        "ME006",
+        "use `IntSet` for `u32` keys",
+    );
+    fixture.rejects(
+        "fn map(value: alloc::Map<u32, string>) {}\nfn main() -> i32 { 0 }\n",
+        "ME006",
+        "use `IntMap<V>` for `u32` keys",
+    );
+
+    let non_u32_set = fixture.rejects(
+        "fn set(value: alloc::Set<i32>) {}\nfn main() -> i32 { 0 }\n",
+        "ME006",
+        "definition 'alloc::Set' does not exist",
+    );
+    assert!(!non_u32_set.contains("IntSet"), "{non_u32_set}");
+    let non_u32_map = fixture.rejects(
+        "fn map(value: alloc::Map<string, i32>) {}\nfn main() -> i32 { 0 }\n",
+        "ME006",
+        "definition 'alloc::Map' does not exist",
+    );
+    assert!(!non_u32_map.contains("IntMap"), "{non_u32_map}");
+
+    let unrelated = fixture.rejects(
+        "fn value(items: alloc::Deque<i32>) {}\nfn main() -> i32 { 0 }\n",
+        "ME006",
+        "definition 'alloc::Deque' does not exist",
+    );
+    assert!(!unrelated.contains("Queue"), "{unrelated}");
+    assert!(!unrelated.contains("IntSet"), "{unrelated}");
+    assert!(!unrelated.contains("IntMap"), "{unrelated}");
+}
+
+#[test]
+fn unrelated_same_name_nominal_mismatch_keeps_its_existing_message() {
+    let fixture = make_fixture();
+    fixture.write("src/left.mb", "pub type Sample { value: i32 }\n");
+    fixture.write("src/right.mb", "pub type Sample { value: i32 }\n");
+    let stderr = fixture.rejects(
+        "use left::Sample as Expected;\nuse right::Sample as Actual;\nfn main() -> i32 { let _: Expected = Actual { value: 1 }; 0 }\n",
+        "TE002",
+        "expected Sample, found Sample",
+    );
+    assert!(!stderr.contains("same displayed name"), "{stderr}");
+}

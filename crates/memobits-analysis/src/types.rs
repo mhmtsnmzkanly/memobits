@@ -13,7 +13,7 @@ use memobits_ir::{
     Access as IrAccess, FunctionId, LocalId, Primitive, Signature, Type as IrType, TypeId,
 };
 use memobits_project::Project;
-use memobits_resolve::Resolution;
+use memobits_resolve::{Resolution, CORE_COLLECTIONS_MODULE};
 use memobits_syntax::{
     Access, Block, Expr, ExprKind, FieldInit, FieldPattern, GenericParameter, GenericParameterKind,
     InterpolationPart, ItemKind, MatchArm, Module, Parameter, Pattern, PatternKind, Statement,
@@ -1699,6 +1699,35 @@ impl Checker {
                 span,
                 format!("expected {}, found {}", name(expected), name(actual)),
             );
+            if name(expected) == name(actual) {
+                let nominal_ids = match (expected, actual) {
+                    (Ty::Struct(expected, _), Ty::Struct(actual, _))
+                    | (Ty::Enum(expected, _), Ty::Enum(actual, _)) => Some((*expected, *actual)),
+                    _ => None,
+                };
+                if let Some((expected_id, actual_id)) = nominal_ids.filter(|(a, b)| a != b) {
+                    let expected_module = self.table.info(expected_id).module;
+                    let actual_module = self.table.info(actual_id).module;
+                    if expected_module != actual_module
+                        && (expected_module == CORE_COLLECTIONS_MODULE
+                            || actual_module == CORE_COLLECTIONS_MODULE)
+                    {
+                        let expected_module = if expected_module == CORE_COLLECTIONS_MODULE {
+                            "Core collections".to_owned()
+                        } else {
+                            expected_module
+                        };
+                        let actual_module = if actual_module == CORE_COLLECTIONS_MODULE {
+                            "Core collections".to_owned()
+                        } else {
+                            actual_module
+                        };
+                        diagnostic.help = Some(format!(
+                            "these nominal types share the same displayed name but come from different modules: expected `{expected_module}`, found `{actual_module}`; use one collection type consistently"
+                        ));
+                    }
+                }
+            }
             if matches!(
                 (actual, expected),
                 (Ty::Function(_, _, true, _), Ty::Function(_, _, false, _))

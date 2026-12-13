@@ -509,6 +509,17 @@ impl Checker<'_> {
             }
             return;
         }
+        if let Some(help) = alloc_integer_collection_help(ty) {
+            let mut diagnostic = Diagnostic::new(
+                DiagnosticCode::new(Category::Module, 6).unwrap(),
+                Severity::Error,
+                format!("definition '{}' does not exist", ty.path.join("::")),
+            );
+            diagnostic.span = Some(ty.span);
+            diagnostic.help = Some(help.to_owned());
+            self.diagnostics.push(diagnostic);
+            return;
+        }
         // Bare `Box<T>` is a Core type unless a local or imported nominal Box
         // shadows it. The qualified `alloc::Box<T>` spelling remains a legacy
         // import path below.
@@ -983,6 +994,19 @@ impl Checker<'_> {
             }
             _ => {}
         }
+    }
+}
+
+fn alloc_integer_collection_help(ty: &Type) -> Option<&'static str> {
+    let is_u32 = |argument: &TypeArgument| matches!(argument, TypeArgument::Type(key) if key.path.as_slice() == ["u32"] && key.arguments.is_empty());
+    match ty.path.as_slice() {
+        [module, name] if module == "alloc" && name == "Set" => (ty.arguments.len() == 1
+            && is_u32(&ty.arguments[0]))
+        .then_some("use `IntSet` for `u32` keys; no import is needed"),
+        [module, name] if module == "alloc" && name == "Map" => (ty.arguments.len() == 2
+            && is_u32(&ty.arguments[0]))
+        .then_some("use `IntMap<V>` for `u32` keys; no import is needed"),
+        _ => None,
     }
 }
 

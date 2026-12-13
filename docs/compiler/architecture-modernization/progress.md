@@ -2173,3 +2173,25 @@ distinct identities. General key equality and hashing are still deferred.
   exec, and component exec returned Ok(i32(42)). Core and component artifacts
   remained byte-identical at 3694 and 4060 bytes. The examples_documented
   suite passed all four checks during development.
+
+### 2026-12-13 — MEM-01 collection migration diagnostics
+
+Following 9e9fe58, invalid alloc collection paths retain ME006 with help for
+bare Queue, IntSet and IntMap. Qualified Set and Map type references get
+integer-specific suggestions only for u32 keys. Valid List and Box imports
+are unchanged. A TE002 mismatch between an embedded collection and a type
+with the same displayed name now identifies both modules. Mixed Queue
+consumers failed as expected in both directions. Using one source in both
+modules returned 42 with either import strategy.
+
+- cargo test --locked -p memobits-cli with --test alloc_layer (30),
+  --test fixed_memory_packages (26) and --test fw03_followups (8) passed
+  with defaults and --no-default-features. Default --test cli passed 383.
+  Resolver tests passed 48 and analysis library tests passed 23.
+- Workspace check, strict Clippy, formatting and the default CLI smoke
+  script passed. The guide passed 301 tests. Core and component Wasm
+  remained byte-identical to b74cffc and component exec returned Ok(i32(42)).
+- The full workspace suite and remote CI have not run on these commits.
+  Next: validate the complete change set and review the remaining generic
+  key design before extending the integer-key APIs. No generic Map or Set
+  contract is implied by this change.

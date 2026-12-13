@@ -626,6 +626,41 @@ fn a_project_module_named_alloc_is_reserved() {
 }
 
 #[test]
+fn mixed_core_and_source_queues_explain_the_nominal_mismatch_both_ways() {
+    let project = collections_consumer("memobits-mixed-queue-identities", "'api::Queue'");
+    project.write(
+        "src/main.mb",
+        r#"use other::{make, take};
+fn run() -> i32 {
+    let from_source: Queue<i32> = make();
+    let from_core: Queue<i32> = Queue::new();
+    take(from_core);
+    from_source.len() as i32
+}"#,
+    );
+    project.write(
+        "src/other.mb",
+        r#"use containers;
+use containers::Queue;
+pub fn make() -> Queue<i32> { Queue::new() }
+pub fn take(queue: Queue<i32>) {}"#,
+    );
+    let output = project.run(&["check"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        stderr.contains("expected Queue<i32>, found Queue<i32>"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Core collections"), "{stderr}");
+    assert!(stderr.contains("containers::api"), "{stderr}");
+    assert!(
+        stderr.matches("same displayed name").count() >= 2,
+        "{stderr}"
+    );
+}
+
+#[test]
 fn library_collections_recover_rejected_values_in_one_page() {
     // Exercise the library implementations with a host-independent cap.
     // Fill the backing lists directly to avoid quadratic duplicate checks.

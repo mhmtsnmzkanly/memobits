@@ -12,7 +12,7 @@ mod extensions;
 mod loader;
 mod names;
 mod symbols;
-use loader::{virtual_source, SourceLoader, CORE_COLLECTIONS_MODULE};
+use loader::{virtual_source, SourceLoader};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
 
 const CORE_COLLECTION_NAMES: [&str; 3] = ["Queue", "IntSet", "IntMap"];
+/// Internal module identity for the compiler-provided collection source.
+pub const CORE_COLLECTIONS_MODULE: &str = "$core_collections";
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
@@ -935,11 +937,22 @@ fn resolve_with_packages(
             (module.clone(), definition_name.to_owned(), None)
         };
         match declaration {
-            None => result.diagnostics.push(error(
-                6,
-                format!("definition '{}::{name}' does not exist", module),
-                reference.span,
-            )),
+            None => {
+                let mut diagnostic = error(
+                    6,
+                    format!("definition '{}::{name}' does not exist", module),
+                    reference.span,
+                );
+                if module == templates::ALLOC_MODULE {
+                    diagnostic.help = match definition_name {
+                        "Queue" => Some("use `Queue<T>` without an `alloc` import".into()),
+                        "IntSet" => Some("use `IntSet` without an `alloc` import".into()),
+                        "IntMap" => Some("use `IntMap<V>` without an `alloc` import".into()),
+                        _ => None,
+                    };
+                }
+                result.diagnostics.push(diagnostic);
+            }
             Some((false, ..))
                 if reference.public && reference.from.as_deref() != Some(&resolved_module) =>
             {

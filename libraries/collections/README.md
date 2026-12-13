@@ -17,6 +17,16 @@ The compiler includes this source. You can use `Queue<T>`, `IntSet` and
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
+When a collection crosses a module boundary, use the same type source on
+both sides. For example, if a function returns a Queue from an explicit
+dependency, import that same Queue in the caller. To switch to the embedded
+type, remove the explicit Queue imports from both modules. The two types
+have distinct identities even when their source code is identical.
+
+Existing `alloc::List` and `alloc::Box` imports remain valid. The `alloc`
+module does not export the collection library. For integer keys use
+`IntSet` or `IntMap<V>` directly.
+
 ## Importing a queue from an explicit source dependency
 
 For a project beside the `libraries` directory, add this dependency to
