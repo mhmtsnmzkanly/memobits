@@ -125,10 +125,11 @@ Sources: [struct checkpoints](../compiler/features/struct-implementation.md), [e
 
 Sources: [fixed arrays](../compiler/features/fixed-array-implementation.md), [Lists](../compiler/features/list-slice.md), [UTF-8 design](../compiler/features/utf8-text-slice.md), [heap allocation](../compiler/owned-heap-foundation.md), historical hashing findings and small ideas (not tracked).
 
-The [collections source package](../../libraries/collections/README.md)
-provides `Queue<T>`, `IntSet` and `IntMap<V>` over Core Lists. Import these
-types explicitly through a bundled source dependency. Set and map keys are
-`u32`. The generic exports cannot cross a separate binary package boundary.
+The compiler embeds the [collections source](../../libraries/collections/README.md).
+Modules can use `Queue<T>`, `IntSet` and `IntMap<V>` directly, as shown in the
+[Core example](../../examples/guide/src/core_collections.mb). Local declarations
+and explicit imports take precedence. Set and map keys are `u32`. The generic
+exports cannot cross a separate binary package boundary.
 The [guide](../../examples/guide/src/collections.mb) exercises capacity,
 fallible insertion and failed reservations. The [allocation tests](../../crates/memobits-cli/tests/alloc_layer.rs)
 check recovery of rejected values under memory pressure.

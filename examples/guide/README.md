@@ -2,7 +2,7 @@
 
 The guide walks through the executable language with small checked examples,
 split into topic modules under [`src/`](src): `numbers`, `text`, `tuples`,
-`aggregates`, `ownership`, `collections`, `enums_outcomes`, `generics`,
+`aggregates`, `ownership`, `collections`, `core_collections`, `enums_outcomes`, `generics`,
 `functions` and `operators`. Each topic documents its feature in comments and
 checks it with `test fn` items that use `assert`. [`src/main.mb`](src/main.mb) holds `main`, a
 small program that combines a few guide features and returns `Ok(42)`. The
@@ -41,6 +41,9 @@ needs no additional slot. The queue removes the first element and shifts
 the remaining elements. The [collections source package](../../libraries/collections/README.md)
 defines the types. Keep the package directory available when building the
 guide. The manifest selects its types and `use containers;` imports methods.
+The compiler also makes these same library types available from Core source
+without a package entry; [`core_collections.mb`](src/core_collections.mb)
+checks that path.
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
 
 ## Source-level tests
@@ -64,7 +67,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 300 passed; 0 failed; 0 filtered out
+test result: ok. 301 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

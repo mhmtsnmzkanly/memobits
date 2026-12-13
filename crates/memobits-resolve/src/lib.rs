@@ -12,7 +12,7 @@ mod extensions;
 mod loader;
 mod names;
 mod symbols;
-use loader::{virtual_source, SourceLoader};
+use loader::{virtual_source, SourceLoader, CORE_COLLECTIONS_MODULE};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
 use memobits_project::{PackageCompilation, Project};
 use memobits_syntax::{
@@ -21,6 +21,8 @@ use memobits_syntax::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
+
+const CORE_COLLECTION_NAMES: [&str; 3] = ["Queue", "IntSet", "IntMap"];
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
@@ -224,6 +226,12 @@ pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     if let Some(name) = path.strip_prefix("core::ops::") {
         return Some(("core::ops".into(), name.into()));
     }
+    if let Some(name) = path
+        .strip_prefix(CORE_COLLECTIONS_MODULE)
+        .and_then(|suffix| suffix.strip_prefix("::"))
+    {
+        return Some((CORE_COLLECTIONS_MODULE.into(), name.into()));
+    }
     // Prefer the longest known module prefix; remaining segments may name an
     // enum variant rather than another module.
     if let Some(module) = project
@@ -249,6 +257,9 @@ pub(crate) fn expand_package_path(
     let joined = path.join("::");
     if joined == "core::ops"
         || joined.starts_with("core::ops::")
+        || joined
+            .strip_prefix(CORE_COLLECTIONS_MODULE)
+            .is_some_and(|suffix| suffix.starts_with("::"))
         || joined == "alloc"
         || joined.starts_with("alloc::")
         || joined.starts_with("self::")
@@ -290,7 +301,7 @@ pub(crate) fn expand_package_path(
     }
 }
 pub(crate) fn is_core_module(name: &str) -> bool {
-    name == "core::ops"
+    name == "core::ops" || name == CORE_COLLECTIONS_MODULE
 }
 pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
     virtual_source(name).is_some() || project.modules.iter().any(|item| item.name == name)
@@ -625,10 +636,27 @@ fn resolve_with_packages(
                 }
             }
         }
-        let module_prelude = packages
-            .and_then(|packages| packages.preludes.get(&module))
-            .unwrap_or(&project.manifest.prelude);
-        for (alias, path) in module_prelude {
+        let mut module_prelude = if module == CORE_COLLECTIONS_MODULE {
+            BTreeMap::new()
+        } else {
+            packages
+                .and_then(|packages| packages.preludes.get(&module))
+                .unwrap_or(&project.manifest.prelude)
+                .clone()
+        };
+        // The compiler-provided collection source is selected on demand through
+        // ordinary type resolution. Keep explicit project aliases and local
+        // declarations authoritative, just like other user-defined names.
+        let mut checker_prelude = module_prelude.clone();
+        for name in CORE_COLLECTION_NAMES {
+            if !names.contains(name) && !checker_prelude.contains_key(name) {
+                checker_prelude.insert(
+                    name.to_owned(),
+                    format!("{CORE_COLLECTIONS_MODULE}::{name}"),
+                );
+            }
+        }
+        for (alias, path) in &module_prelude {
             if !names.insert(alias.clone()) {
                 result.diagnostics.push(error(
                     5,
@@ -661,7 +689,7 @@ fn resolve_with_packages(
                 _ => None,
             })
             .collect();
-        let mut type_imports = module_prelude.clone();
+        let mut type_imports = checker_prelude.clone();
         for item in &parsed.module.items {
             if let ItemKind::Use { path, alias, .. } = &item.kind {
                 let expanded = packages
@@ -805,13 +833,45 @@ fn resolve_with_packages(
         }
         let (diagnostics, qualified) = names::check(
             &parsed.module,
-            module_prelude
+            checker_prelude
                 .iter()
                 .map(|(alias, path)| (alias.clone(), path.clone())),
             is_core_module(&module),
             project.manifest.alloc(),
         );
         result.diagnostics.extend(diagnostics);
+        let mut uses_core_collections = false;
+        for name in CORE_COLLECTION_NAMES {
+            if !names.contains(name)
+                && !module_prelude.contains_key(name)
+                && qualified.iter().any(|(path, _, _)| {
+                    path.strip_prefix(CORE_COLLECTIONS_MODULE)
+                        .and_then(|suffix| suffix.strip_prefix("::"))
+                        .is_some_and(|suffix| {
+                            suffix == name
+                                || suffix
+                                    .strip_prefix(name)
+                                    .is_some_and(|rest| rest.starts_with("::"))
+                        })
+                })
+            {
+                module_prelude.insert(
+                    name.to_owned(),
+                    format!("{CORE_COLLECTIONS_MODULE}::{name}"),
+                );
+                uses_core_collections = true;
+            }
+        }
+        if uses_core_collections {
+            result
+                .module_imports
+                .entry(module.clone())
+                .or_default()
+                .insert(CORE_COLLECTIONS_MODULE.to_owned());
+        }
+        result
+            .module_preludes
+            .insert(module.clone(), module_prelude.clone());
         for (path, span, requires) in qualified {
             let path = packages.map_or(path.clone(), |packages| {
                 expand_package_path(

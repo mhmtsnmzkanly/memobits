@@ -74,10 +74,12 @@ in their existing layers. Core Lists work without imports and retain legacy impo
 modules reserve a bounded reusable pool when needed. See the
 [fixed List example](../../../examples/topics/fixed-list/README.md).
 
-## List-backed collection examples
+## List-backed Core collections
 
-The [guide](../../../examples/guide/src/collections.mb) uses ordinary types
-and methods. These do not introduce compiler primitives or host imports.
+The resolver makes [embedded collection types](../../../examples/guide/src/core_collections.mb)
+available on demand. The [explicit source dependency](../../../examples/guide/src/collections.mb)
+uses the same implementation. Both paths use ordinary type checking and
+method resolution. No extra host imports are required.
 Each type in the [source package](../../../libraries/collections/README.md) delegates `with_capacity(n)` to `List::with_capacity(n)`.
 The resulting collection starts empty with room for at least `n` elements.
 For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
@@ -108,7 +110,7 @@ and replaces a value 4,096 times without reserving another slot.
 | Failure | For a move-only key, specify who gets the incoming key on replacement and on refusal. Test that every rejected owner remains recoverable and every replaced owner is released once. |
 
 The [language candidates](../../ideas/language-candidates.md) keep L21
-deferred. These checks do not introduce type names, methods or syntax in Core.
+deferred for general keys. The integer-key collections use linear scans.
 
 ## Other boundaries
 

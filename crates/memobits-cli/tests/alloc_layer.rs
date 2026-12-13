@@ -758,6 +758,66 @@ fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
 }
 
 #[test]
+fn core_collections_are_available_without_a_manifest_dependency() {
+    let project = make_fixture(
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"type Sample [Empty, Full(IntSet)]
+fn count(items: borrow IntSet) -> u32 { items.len() }
+fn main() -> i32 {
+    var queue: Queue<i32> = Queue::with_capacity(1);
+    queue.enqueue(41);
+    var set: IntSet = IntSet::new();
+    set.insert(1);
+    let sample := Sample::Full(set);
+    var map: IntMap<i32> = IntMap::new();
+    map.put(1, 42);
+    let sample_count := match sample { Empty => 0, Full(items) => count(items.borrow()) };
+    if sample_count == 1 && map.get_or(1, 0) == 42 {
+        match queue.dequeue() { Some(value) => value + 1, None => 0 }
+    } else { 0 }
+}"#,
+    );
+    let bytes = project.artifact("core-collections.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "core-collections.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn a_user_queue_type_shadows_the_implicit_collection() {
+    let project = make_fixture(
+        "",
+        "type Queue { value: i32 }\nfn main() -> i32 { let queue: Queue = Queue { value: 42 }; queue.value }",
+    );
+    let run = project.run(&["run"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+}
+
+#[test]
+fn a_user_core_collections_module_remains_importable() {
+    let project = make_fixture(
+        "",
+        "use core::collections::answer;\nfn main() -> i32 { answer() }",
+    );
+    project.write("src/core/collections.mb", "pub fn answer() -> i32 { 42 }");
+    let run = project.run(&["run"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+}
+
+#[test]
+fn an_unused_collection_spelling_does_not_change_name_resolution() {
+    let project = make_fixture("", "fn main() -> i32 { let Queue := 42; Queue }");
+    let run = project.run(&["run"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+}
+
+#[test]
 fn public_collections_recover_after_fixed_pool_refusal() {
     let project = collections_consumer(
         "memobits-source-collections",

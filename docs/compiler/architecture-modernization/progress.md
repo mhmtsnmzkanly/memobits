@@ -2153,3 +2153,23 @@ imports. Queue, IntSet and IntMap require an explicit source dependency.
 Next: reconcile that scope and migration diagnostics with the accepted
 compatibility rules before closing MEM-01. Remote CI for the bundle has
 not run. The successful main run covers only 1a22a2a.
+
+### 2026-12-13 — MEM-01 embedded collection source
+
+The upstream baseline b74cffc passed Full CI run 49079403542. Its resolver
+reported NE003 and ME003 for a standalone Queue<i32> consumer. The compiler
+now embeds the existing collections source as a private virtual module.
+Name checking selects Queue, IntSet and IntMap on demand. Explicit imports,
+local declarations and user modules at core/collections.mb remain available.
+The public source package is still usable. Keep one import strategy for a
+type crossing module boundaries because explicit and embedded modules have
+distinct identities. General key equality and hashing are still deferred.
+
+- cargo test --locked -p memobits-resolve passed 48 tests. CLI alloc_layer
+  passed 29. Standalone probes returned 42 for a new bare Queue, an IntSet
+  enum payload, a local Queue type, a user core/collections module and a
+  plain application. The last three produced byte-identical Wasm to baseline.
+- The guide gained one test (301 passed). Source, standalone Wasm run and
+  exec, and component exec returned Ok(i32(42)). Core and component artifacts
+  remained byte-identical at 3694 and 4060 bytes. The examples_documented
+  suite passed all four checks during development.

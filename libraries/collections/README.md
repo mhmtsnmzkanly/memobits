@@ -10,7 +10,14 @@ consumer. From the repository root, run
 mb test --project examples/guide/project.toml collections::
 ```
 
-## Importing a queue
+## Using the embedded collections
+
+The compiler includes this source. You can use `Queue<T>`, `IntSet` and
+`IntMap<V>` without adding a dependency or writing a `use` declaration.
+See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
+A local type or explicit import with the same name takes priority.
+
+## Importing a queue from an explicit source dependency
 
 For a project beside the `libraries` directory, add this dependency to
 its project.toml. Adjust the relative path for other locations.

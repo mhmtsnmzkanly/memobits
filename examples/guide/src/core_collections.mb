@@ -1,0 +1,22 @@
+// Queue, IntSet and IntMap are available as Core source types without a
+// dependency declaration. Their implementation comes from the same library
+// source package used by explicit source dependencies.
+test fn core_collections_are_available_without_imports() {
+    var queue: Queue<i32> = Queue::new();
+    queue.enqueue(10);
+    queue.enqueue(20);
+    let first := match queue.dequeue() {
+        Some(value) => value,
+        None => -1,
+    };
+    assert(first == 10);
+    assert(queue.len() == 1);
+
+    var set := IntSet::new();
+    assert(set.insert(42));
+    assert(set.contains(42));
+
+    var map: IntMap<i32> = IntMap::new();
+    map.put(7, 99);
+    assert(map.get_or(7, 0) == 99);
+}
