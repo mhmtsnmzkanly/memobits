@@ -2076,3 +2076,21 @@ the generic exports with PE006. Use bundled source linking.
   Full workspace tests and remote CI for this bundle were not run.
 - Next: check fixed-memory refusal and recovery through the public source
   dependency, without accessing private storage in the consumer.
+
+### 2026-12-13 — Fixed-pool recovery through public collection methods
+
+A separate application imports Queue, IntSet and IntMap from the bundled
+source package. Six live Lists reserve 63 KiB of a one-page pool. All three
+full collections refuse growth without changing length. The application
+recovers both owned strings, frees one slot per collection and retries.
+After the Lists leave scope all three capacities increase. The test checks
+FIFO order, set membership and map key removal without private field access.
+Source, standalone Wasmi and Wasmtime returned 42 without memory.grow.
+
+- From da73570, cargo test --locked -p memobits-cli --test alloc_layer
+  --test fixed_memory_packages passed 24 and 26 tests respectively, both
+  with defaults and with --no-default-features. Workspace formatting and
+  strict Clippy passed. No compiler, library or guide changes. Full workspace
+  tests, the examples corpus and remote CI were not rerun.
+- Next: verify the public collection consumer under host-denied growth
+  with allocation enabled, comparing the same artifact at two host limits.

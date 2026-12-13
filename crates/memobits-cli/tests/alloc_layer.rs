@@ -708,9 +708,8 @@ fn set_rejection_differs_from_duplicate() {
     }
 }
 
-#[test]
-fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
-    let project = Fixture::new("memobits-source-queue");
+fn collections_consumer(name: &str, imports: &str) -> Fixture {
+    let project = Fixture::new(name);
     project.write(
         "lib/project.toml",
         include_str!("../../../libraries/collections/project.toml"),
@@ -721,9 +720,17 @@ fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
     );
     project.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n\
-         [dependencies.containers]\ntype='source'\nsrc='lib'\nimport=['api::Queue']\n",
+        format!(
+            "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n\
+         [dependencies.containers]\ntype='source'\nsrc='lib'\nimport=[{imports}]\n"
+        ),
     );
+    project
+}
+
+#[test]
+fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
+    let project = collections_consumer("memobits-source-queue", "'api::Queue'");
     let source = r#"use containers;
         use containers::Queue;
         fn run() -> i32 {
@@ -744,4 +751,100 @@ fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
         source.replace("queue.enqueue", "queue.items.push"),
     );
     fails_with(&project.run(&["check"]), "TE025");
+}
+
+#[test]
+fn public_collections_recover_after_fixed_pool_refusal() {
+    let project = collections_consumer(
+        "memobits-source-collections",
+        "'api::Queue','api::IntSet','api::IntMap'",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+        use containers::{Queue, IntSet, IntMap};
+
+        fn under_pressure(q: share Queue<string>, s: share IntSet, m: share IntMap<string>) {
+            // Six live blocks occupy 63 KiB. The three collections already
+            // hold 256 bytes each, leaving less than one growth request.
+            let a: List<u8> = List::with_capacity(32768);
+            let b: List<u8> = List::with_capacity(16384);
+            let c: List<u8> = List::with_capacity(8192);
+            let d: List<u8> = List::with_capacity(4096);
+            let e: List<u8> = List::with_capacity(2048);
+            let f: List<u8> = List::with_capacity(1024);
+            let qlen := q.len();
+            let slen := s.len();
+            let mlen := m.len();
+            let queued := q.try_enqueue("queue".concat(" retry"));
+            let mapped := m.try_put(mlen, "map".concat(" retry"));
+            assert(s.try_insert(slen).is_none());
+            assert(q.len() == qlen);
+            assert(m.len() == mlen);
+            assert(s.len() == slen);
+            assert(s.contains(0));
+            assert(!s.contains(slen));
+            match q.dequeue() { Some(v) => assert(v.starts_with("first")), None => assert(false) }
+            match queued {
+                Some(v) => {
+                    assert(v.starts_with("queue retry"));
+                    let retry := q.try_enqueue(v);
+                    assert(retry.is_none());
+                },
+                None => assert(false),
+            }
+            assert(m.remove(0));
+            match mapped {
+                Some(v) => {
+                    assert(v.starts_with("map retry"));
+                    let retry := m.try_put(mlen, v);
+                    assert(retry.is_none());
+                },
+                None => assert(false),
+            }
+            assert(s.remove(0));
+            match s.try_insert(slen) { Some(added) => assert(added), None => assert(false) }
+            assert(s.contains(slen));
+            assert(a.capacity() + b.capacity() + c.capacity() + d.capacity() + e.capacity() + f.capacity() == 64512);
+        }
+
+        fn run() -> i32 {
+            var q: Queue<string> = Queue::with_capacity(16);
+            var s := IntSet::with_capacity(64);
+            var m: IntMap<string> = IntMap::with_capacity(16);
+            let qc := q.capacity();
+            let sc := s.capacity();
+            let mc := m.capacity();
+            q.enqueue("first");
+            loop i in 1..qc { q.enqueue("next"); }
+            loop i in 0..sc { assert(s.insert(i)); }
+            loop i in 0..mc { m.put(i, "old"); }
+            under_pressure(q.share(), s.share(), m.share());
+            assert(q.try_reserve(1));
+            assert(s.try_reserve(1));
+            assert(m.try_reserve(1));
+            assert(q.capacity() > qc);
+            assert(s.capacity() > sc);
+            assert(m.capacity() > mc);
+            loop i in 1..qc {
+                match q.dequeue() { Some(v) => assert(v.starts_with("next")), None => assert(false) }
+            }
+            match q.dequeue() { Some(v) => assert(v.starts_with("queue retry")), None => assert(false) }
+            assert(m.remove(mc));
+            assert(s.contains(sc));
+            42
+        }"#,
+    );
+    let bytes = project.artifact("collections.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [
+        &["run"][..],
+        &["run", "collections.wasm"],
+        #[cfg(feature = "wasmtime")]
+        &["exec", "collections.wasm"],
+    ] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
 }
