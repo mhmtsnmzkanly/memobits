@@ -626,11 +626,11 @@ fn a_project_module_named_alloc_is_reserved() {
 }
 
 #[test]
-fn guide_collections_recover_rejected_values_in_one_page() {
-    // Exercise the actual guide implementations with a host-independent cap.
+fn library_collections_recover_rejected_values_in_one_page() {
+    // Exercise the library implementations with a host-independent cap.
     // Fill the backing lists directly to avoid quadratic duplicate checks.
     let main = concat!(
-        include_str!("../../../examples/guide/src/collections.mb"),
+        include_str!("../../../libraries/collections/src/api.mb"),
         r#"
 fn main() -> i32 {
     map_rejection_keeps_the_value();
@@ -640,11 +640,11 @@ fn main() -> i32 {
     42
 }
 fn map_rejection_keeps_the_value() {
-    var m: GuideIntMap<i32> = GuideIntMap::new();
+    var m: IntMap<i32> = IntMap::new();
     assert(m.try_reserve(4096));
     let cap := m.entries.capacity();
     loop i in 0..cap {
-        m.entries.push(GuideMapEntry<i32> { key: i, value: 1 });
+        m.entries.push(MapEntry<i32> { key: i, value: 1 });
     }
     let result := m.try_put(cap, 42);
     match result { Some(v) => assert(v == 42), None => assert(false) }
@@ -654,11 +654,11 @@ fn map_rejection_keeps_the_value() {
     assert(m.get_or(0, 0) == 17);
 }
 fn map_rejection_returns_owned_text() {
-    var map: GuideIntMap<string> = GuideIntMap::with_capacity(2048);
+    var map: IntMap<string> = IntMap::with_capacity(2048);
     assert(map.entries.capacity() >= 2048);
     let cap := map.entries.capacity();
     loop i in 0..cap {
-        map.entries.push(GuideMapEntry<string> { key: i, value: "old" });
+        map.entries.push(MapEntry<string> { key: i, value: "old" });
     }
     let result := map.try_put(cap, "keep".concat(" me"));
     match result {
@@ -674,7 +674,7 @@ fn map_rejection_returns_owned_text() {
 }
 fn queue_rejection_keeps_an_owner() {
     // 2730 twelve-byte descriptors fit in the previous 32 KiB block.
-    var q: GuideQueue<string> = GuideQueue::with_capacity(2730);
+    var q: Queue<string> = Queue::with_capacity(2730);
     assert(q.items.capacity() >= 2730);
     let cap := q.items.capacity();
     loop i in 0..cap { q.enqueue("x"); }
@@ -683,7 +683,7 @@ fn queue_rejection_keeps_an_owner() {
     assert(q.len() == cap);
 }
 fn set_rejection_differs_from_duplicate() {
-    var s := GuideIntSet::with_capacity(8192);
+    var s := IntSet::with_capacity(8192);
     assert(s.items.capacity() >= 8192);
     let cap := s.items.capacity();
     loop i in 0..cap { s.items.push(i); }
@@ -695,16 +695,9 @@ fn set_rejection_differs_from_duplicate() {
 "#
     );
     let project = project_fixture(
-        "memobits-guide-collections",
+        "memobits-library-collections",
         "[package]\nname='limited'\nentry='main::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
-        &[
-            ("main", main),
-            ("text", include_str!("../../../examples/guide/src/text.mb")),
-            (
-                "numbers",
-                include_str!("../../../examples/guide/src/numbers.mb"),
-            ),
-        ],
+        &[("main", main)],
     );
     let bytes = project.artifact("collections.wasm");
     assert!(!shape(&bytes).grows);
@@ -713,4 +706,42 @@ fn set_rejection_differs_from_duplicate() {
         succeeds(&run);
         assert_eq!(stdout(&run), "Result: i32(42)\n");
     }
+}
+
+#[test]
+fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
+    let project = Fixture::new("memobits-source-queue");
+    project.write(
+        "lib/project.toml",
+        include_str!("../../../libraries/collections/project.toml"),
+    );
+    project.write(
+        "lib/src/api.mb",
+        include_str!("../../../libraries/collections/src/api.mb"),
+    );
+    project.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n\
+         [dependencies.containers]\ntype='source'\nsrc='lib'\nimport=['api::Queue']\n",
+    );
+    let source = r#"use containers;
+        use containers::Queue;
+        fn run() -> i32 {
+            var queue: Queue<i32> = Queue::with_capacity(1);
+            queue.enqueue(42);
+            match queue.dequeue() { Some(value) => value, None => 0 }
+        }"#;
+    project.write("src/main.mb", source);
+    let bytes = project.artifact("queue.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "queue.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+    project.write(
+        "src/main.mb",
+        source.replace("queue.enqueue", "queue.items.push"),
+    );
+    fails_with(&project.run(&["check"]), "TE025");
 }

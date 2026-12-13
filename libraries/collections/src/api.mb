@@ -1,0 +1,184 @@
+pub type Queue<T> { items: List<T> } extend {
+    pub fn new() -> Self {
+        Queue<T> { items: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<T> = List::with_capacity(n);
+        Queue<T> { items: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    pub fn try_enqueue(share self, value: T) -> T? {
+        self.items.try_push(value)
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.items.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    pub fn enqueue(share self, value: T) {
+        self.items.push(value);
+    }
+
+    pub fn dequeue(share self) -> T? {
+        if self.items.len() == 0 {
+            None
+        } else {
+            Some(self.items.remove(0))
+        }
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+}
+
+pub type IntSet { items: List<u32> } extend {
+    pub fn new() -> Self {
+        IntSet { items: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<u32> = List::with_capacity(n);
+        IntSet { items: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    // Some(false) means duplicate. None means allocation was refused.
+    pub fn try_insert(share self, value: u32) -> bool? {
+        if self.contains(value) {
+            return Some(false);
+        }
+        let rejected := self.items.try_push(value);
+        if rejected.is_some() { None } else { Some(true) }
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.items.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    pub fn contains(borrow self, value: u32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn insert(share self, value: u32) -> bool {
+        if self.contains(value) {
+            false
+        } else {
+            self.items.push(value);
+            true
+        }
+    }
+
+    pub fn remove(share self, value: u32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                self.items.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+}
+
+type MapEntry<V> { pub key: u32, pub value: V }
+
+pub type IntMap<V> { entries: List<MapEntry<V>> } extend {
+    pub fn new() -> Self {
+        IntMap<V> { entries: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<MapEntry<V>> = List::with_capacity(n);
+        IntMap<V> { entries: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.entries.try_reserve(additional)
+    }
+
+    // Replacing a key needs no new slot. Reserve before moving a new
+    // value into an entry so the caller can recover it on refusal.
+    pub fn try_put(share self, key: u32, value: V) -> V? {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return None;
+            }
+        }
+        if !self.entries.try_reserve(1) {
+            return Some(value);
+        }
+        self.entries.push(MapEntry<V> { key: key, value: value });
+        None
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.entries.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.entries.len()
+    }
+
+    pub fn put(share self, key: u32, value: V) {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return;
+            }
+        }
+        self.entries.push(MapEntry<V> { key: key, value: value });
+    }
+
+    pub fn remove(share self, key: u32) -> bool {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.entries.shrink();
+    }
+}
+
+// Reading a field by value copies an integer. Keeping this method off
+// the generic type lets the same map store move-only values such as string.
+pub extend IntMap<i32> {
+    pub fn get_or(borrow self, key: u32, fallback: i32) -> i32 {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                return self.entries[i].value;
+            }
+        }
+        fallback
+    }
+}

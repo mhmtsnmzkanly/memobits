@@ -2044,3 +2044,35 @@ claims in the CLI documentation and formatted the prior error message test.
   import paths before moving the examples into a library. Preserve accepted
   legacy List and Box imports. Full workspace tests, light profile, smoke
   scripts and remote CI for the bundle remain unverified in this review.
+
+### 2026-12-13 — MEM-01 reusable collection source package
+
+Starting at bundle tip 13bd0ee, moved the guide implementations into
+[libraries/collections](../../../libraries/collections/README.md).
+Queue<T>, IntSet and IntMap<V> use Core List storage. Import the package
+for methods and select public types through its manifest. IntSet and IntMap
+retain u32 keys. Generic key equality and hashing remain open. No compiler
+built-ins, prelude entries or legacy import changes were introduced.
+
+A separate one-page consumer selects Queue only, runs from source and
+standalone Wasm without memory.grow, and checks TE025 on private storage.
+The exhaustion test includes the library module directly to fill private
+storage efficiently. The guide exercises all three types through the public
+dependency. Binary library validation and external source linking reject
+the generic exports with PE006. Use bundled source linking.
+
+- Default features, rustc 1.98.1: cargo test --locked -p memobits-cli with
+  --test alloc_layer passed 23 tests and --test fixed_memory_packages passed
+  26. Strict workspace Clippy and cargo fmt passed.
+- mb test --project examples/guide/project.toml and the standalone test
+  artifact each passed 300 tests. The collections:: filter passed 41.
+  The README example returned 42. A temporary copy passed mb lock and
+  mb run --locked. Source, standalone run and exec, and component exec
+  returned Ok(i32(42)). Compared to the previous guide, only trap source
+  line numbers changed. Core Wasm remains 3694 bytes and the component
+  remains 4060 bytes with identical imports.
+- The same 23 and 26 tests passed with --no-default-features. Default
+  examples_documented passed all four checks across 73 projects.
+  Full workspace tests and remote CI for this bundle were not run.
+- Next: check fixed-memory refusal and recovery through the public source
+  dependency, without accessing private storage in the consumer.

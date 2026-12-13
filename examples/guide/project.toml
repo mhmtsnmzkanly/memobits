@@ -2,3 +2,8 @@
 name = "language-guide"
 version = "0.1.0"
 entry = "main::main"
+
+[dependencies.containers]
+type = "source"
+src = "../../libraries/collections"
+import = ["api::Queue", "api::IntSet", "api::IntMap"]

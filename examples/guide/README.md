@@ -31,14 +31,16 @@ to distinguish a refused allocation from an ordinary operation.
 
 | Method | Success | Allocation refused |
 | --- | --- | --- |
-| `GuideQueue.try_enqueue(value)` | `None` | `Some(value)` |
-| `GuideIntSet.try_insert(key)` | `Some(true)` for a new key, `Some(false)` for a duplicate | `None` |
-| `GuideIntMap.try_put(key, value)` | `None` for insertion or replacement | `Some(value)` |
+| `Queue.try_enqueue(value)` | `None` | `Some(value)` |
+| `IntSet.try_insert(key)` | `Some(true)` for a new key, `Some(false)` for a duplicate | `None` |
+| `IntMap.try_put(key, value)` | `None` for insertion or replacement | `Some(value)` |
 
 The set and map scan integer keys linearly. The map accepts owned values
-such as strings. Only `GuideIntMap<i32>` exposes the copying `get_or` helper. Replacing an existing map entry
+such as strings. Only `IntMap<i32>` exposes the copying `get_or` helper. Replacing an existing map entry
 needs no additional slot. The queue removes the first element and shifts
-the remaining elements. These types are defined in the guide itself.
+the remaining elements. The [collections source package](../../libraries/collections/README.md)
+defines the types. Keep the package directory available when building the
+guide. The manifest selects its types and `use containers;` imports methods.
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
 
 ## Source-level tests
