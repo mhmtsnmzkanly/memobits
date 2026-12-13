@@ -581,3 +581,129 @@ fn owned_enum_results_release_before_and_after_payload_extraction() {
         }"#,
     );
 }
+
+// An imported result is already allocated when evaluation of the next
+// argument exits. Exercise both ownership transfer and a temporary loan.
+// Twelve leaked copies would exceed a single page even for one exit path.
+fn check_staged_result(ty: &str, definition: &str, value: &str, read: &str) {
+    let api = format!("{definition}\npub fn echo() -> {ty} {{ {value} }}");
+    let imports = if definition.is_empty() {
+        "use codec::echo;".to_owned()
+    } else {
+        format!("use codec::{{echo, {ty}}};")
+    };
+    let main = format!(
+        r#"{imports}
+        fn consume(v: {ty}, n: u32) -> u32 {{
+            let len := {read};
+            len + n
+        }}
+        fn inspect(v: borrow {ty}, n: u32) -> u32 {{
+            let len := {read};
+            len + n
+        }}
+        fn owned(early: bool) -> u32 {{
+            consume(echo(), {{ if early {{ return 42; }} 1 }})
+        }}
+        fn borrowed(early: bool) -> u32 {{
+            inspect(echo().borrow(), {{ if early {{ return 43; }} 2 }})
+        }}
+        fn run() -> u32 {{
+            loop i in 0..12 {{
+                assert(owned(true) == 42);
+                assert(owned(false) == 8195);
+                assert(borrowed(true) == 43);
+                assert(borrowed(false) == 8196);
+                loop j in 0..3 {{
+                    consume(echo(), {{ if j == 0 {{ continue; }} break; 0 }});
+                    assert(false);
+                }}
+                loop j in 0..3 {{
+                    inspect(echo().borrow(), {{ if j == 0 {{ continue; }} break; 0 }});
+                    assert(false);
+                }}
+            }}
+            42
+        }}"#
+    );
+    if definition.is_empty() {
+        let fixture = Fixture::new("memobits-fixed-staged-result");
+        fixture.write(
+            "codec/src/api.mb",
+            api.replace("PAYLOAD", &"ş".repeat(4097)),
+        );
+        fixture.write("src/main.mb", main);
+        check_echo_limits(&fixture, 1, 1, 42, None);
+    } else {
+        check_owned_result(ty, &api, &main);
+    }
+}
+
+#[test]
+fn later_argument_exit_releases_imported_strings() {
+    check_staged_result("string", "", r#""PAYLOAD""#, "v.len()");
+}
+
+#[test]
+fn later_argument_exit_releases_imported_records() {
+    check_staged_result(
+        "Label",
+        "pub type Label { pub text: string }",
+        r#"Label { text: "PAYLOAD" }"#,
+        "v.text.len()",
+    );
+}
+
+#[test]
+fn later_argument_exit_releases_imported_enums() {
+    check_staged_result(
+        "Message",
+        "pub type Message [ Empty, Text(string) ]",
+        r#"Message::Text("PAYLOAD")"#,
+        "match v.borrow() { Message::Text(text) => text.len(), Message::Empty => 0 }",
+    );
+}
+
+#[test]
+fn later_argument_exit_releases_imported_arrays() {
+    check_staged_result("array<string, 2>", "", r#"["PAYLOAD", "ok"]"#, "v[0].len()");
+}
+
+#[test]
+fn later_argument_exit_releases_imported_lists() {
+    check_staged_result("List<string>", "", r#"["PAYLOAD"]"#, "v[0].len()");
+}
+
+#[test]
+fn third_argument_exit_releases_owned_and_borrowed_imports_together() {
+    let fixture = Fixture::new("memobits-staged-mixed-imports");
+    let payload = "ş".repeat(4097);
+    fixture.write(
+        "codec/src/api.mb",
+        format!(
+            r#"pub fn echo(first: bool) -> string {{
+            if first {{ "A{payload}" }} else {{ "B{payload}" }}
+        }}"#
+        ),
+    );
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        fn combine(a: string, b: borrow string, n: u32) -> u32 {
+            assert(a.starts_with("A"));
+            assert(b.starts_with("B"));
+            a.len() + b.len() + n
+        }
+        fn attempt(early: bool) -> u32 {
+            combine(echo(true), echo(false).borrow(), { if early { return 42; } 1 })
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                assert(attempt(true) == 42);
+                assert(attempt(false) == 16391);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}

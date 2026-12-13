@@ -1919,3 +1919,20 @@ both before consuming the enum and after extracting its payload.
   this step. Full workspace tests and remote CI were not run.
 - Next: exercise early exits during later argument evaluation while an
   earlier imported result is still staged for the call.
+
+### 2026-12-13 — Imported temporaries during later argument exits
+
+Added six fixed-memory regression tests. Imported strings, records, enums,
+arrays and Lists are passed by ownership or temporary borrow. Each case
+repeats normal calls and exits via return, continue and break during second
+argument evaluation. A third-argument case keeps two distinct string results
+live together and checks their identities on the normal path. Each module
+has one 64 KiB page. Twelve lost payloads would exceed that budget.
+
+- All 20 fixed package tests passed with default features (source, Wasmi,
+  Wasmtime) and without default features (source and Wasmi). The CLI
+  package filter passed 18 tests. Strict workspace Clippy, formatting and
+  whitespace checks passed. Full workspace tests and remote CI were not run.
+- No new runtime bug reproduced. This step changes tests and this ledger.
+  Next: check propagation of a failed outcome from a later argument with
+  multiple imported temporaries still live.
