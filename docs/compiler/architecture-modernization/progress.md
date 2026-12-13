@@ -1839,3 +1839,43 @@ while still attempting remaining releases.
   not run.
 - Next: measure the host-buffer cost for large primitive arrays and check
   whether a single bulk copy can preserve the same failure guarantees.
+
+### 2026-12-13 — Bounded primitive array transfers
+
+Working tree following 6f883f0. A 1 MiB array of 262,144 u32 values in
+the mock adapter previously made 262,145 reads and 262,144 writes, including
+a full destination snapshot. With direct memory access it uses 128 chunks
+(256 slice accesses) and 8 KiB of stack scratch. These are operation counts,
+not a timing benchmark. Wasmi and Wasmtime opt into the direct path.
+Adapters without direct access retain the rollback path.
+
+Both ranges are checked before writing. Overlapping copies select traversal
+direction from the addresses. Only top-level arrays of primitive elements
+use this path. Owned elements and inline aggregates retain the prior policy.
+No changes to guest layouts, imports, or language syntax.
+
+- Local checks passed: 26 package ABI tests, 18 CLI package tests, 9 fixed
+  package tests, 32 runtime tests and 298 guide tests. Strict workspace Clippy,
+  formatting and whitespace passed. Full workspace tests and remote CI were
+  not run.
+- Next: measure primitive List transfer costs separately. Preserve allocator
+  refusal, ownership and cleanup behavior before reusing the bulk path.
+
+### 2026-12-13 — Bounded primitive List transfers
+
+Working tree following the array optimization. A mock 1 MiB List<u32>
+copy previously performed 262,147 reads and 262,145 writes. The new path
+used three metadata reads, one descriptor write and 256 direct slice
+accesses for 128 chunks. These are adapter operation counts, not timings.
+Only live bytes cross the boundary. The destination still needs one heap
+block. Cleanup skips the element walk for primitive Lists.
+
+- The buffered adapter test fails its second write, verifies reverse cleanup
+  and an unchanged source and destination descriptor, then retries successfully.
+  A separate refusal test checks that no block is published or released.
+  Eight fixed-pool round trips exercised both engines with 4,097 u32 values.
+- Local checks passed: package ABI 29, fixed packages 10, CLI package filter
+  18, runtime with Wasmtime 32, guide 298, strict workspace Clippy, formatting
+  and whitespace. Full workspace tests and remote CI were not run.
+- Next: measure peak temporary memory for owned UTF-8 transfers, preserving
+  character validation across chunk boundaries and rollback on failure.

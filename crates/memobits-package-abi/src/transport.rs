@@ -4,12 +4,25 @@ use crate::layout::{
 };
 use crate::model::{PackageEnum, PackageType, ValueType};
 
+/// Direct linear-memory accessor used for checked primitive array transfers.
+pub type DirectMemory<G> = fn(&mut G, <G as GuestMemory>::Memory) -> &mut [u8];
+
 /// Engine-neutral access to one guest's linear memory and allocator exports.
 /// The package ABI uses this to share validation, deep-copy, and cleanup rules
 /// between Wasmi and Wasmtime.
 pub trait GuestMemory {
     type Memory: Copy;
     type Allocator: Copy;
+
+    /// Optional infallible access for bulk copies. The slice must cover
+    /// data_size(memory) and remain stable between calls without guest code.
+    /// Adapters with fallible access keep the snapshot and rollback path.
+    fn direct_memory(&self) -> Option<DirectMemory<Self>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     fn data_size(&self, memory: Self::Memory) -> usize;
     fn read(&mut self, memory: Self::Memory, address: u32, bytes: &mut [u8]) -> Result<(), String>;
@@ -86,6 +99,44 @@ pub fn copy_owned_value_with_types<G: GuestMemory>(
     )
 }
 
+// Primitive payloads have no descriptors or padding to translate. Only
+// unpublished List blocks may use the fallible path: rollback owns them.
+// Copy backwards for possible overlap, even for aliased handles.
+fn copy_primitive_bytes<G: GuestMemory>(
+    guest: &mut G,
+    source_memory: G::Memory,
+    source: u32,
+    target_memory: G::Memory,
+    target: u32,
+    size: u32,
+    memory: Option<DirectMemory<G>>,
+) -> Result<(), String> {
+    validate_range(guest, source_memory, source, size)?;
+    validate_range(guest, target_memory, target, size)?;
+    let mut scratch = [0u8; 8192];
+    let mut remaining = size as usize;
+    while remaining > 0 {
+        let count = remaining.min(scratch.len());
+        let offset = if target > source {
+            remaining - count
+        } else {
+            size as usize - remaining
+        };
+        let from = source as usize + offset;
+        let to = target as usize + offset;
+        let chunk = &mut scratch[..count];
+        if let Some(memory) = memory {
+            chunk.copy_from_slice(&memory(guest, source_memory)[from..from + count]);
+            memory(guest, target_memory)[to..to + count].copy_from_slice(chunk);
+        } else {
+            guest.read(source_memory, from as u32, chunk)?;
+            guest.write(target_memory, to as u32, chunk)?;
+        }
+        remaining -= count;
+    }
+    Ok(())
+}
+
 pub fn copy_owned_value_with_aggregates<G: GuestMemory>(
     guest: &mut G,
     source_memory: G::Memory,
@@ -98,6 +149,23 @@ pub fn copy_owned_value_with_aggregates<G: GuestMemory>(
     types: &[PackageType],
     enums: &[PackageEnum],
 ) -> Result<(), String> {
+    if let ValueType::Array { element, .. } = ty {
+        if !element.is_owned_aggregate() {
+            if let Some(memory) = guest.direct_memory() {
+                // Keep the same element restrictions as the recursive path.
+                element_stride(element, types, enums)?;
+                return copy_primitive_bytes(
+                    guest,
+                    source_memory,
+                    source,
+                    target_memory,
+                    target,
+                    value_storage_size(ty, types, enums)?,
+                    Some(memory),
+                );
+            }
+        }
+    }
     // Inline fields are written incrementally. Save the outer slot once,
     // including padding and inactive variant bytes. Nested heap blocks are
     // private to this copy until it succeeds, so they need no snapshots.
@@ -245,17 +313,17 @@ pub fn release_owned_value_with_aggregates<G: GuestMemory>(
         }
         ValueType::List(element) => {
             let descriptor = read_list_descriptor(guest, memory, pointer, element, types, enums)?;
-            let stride = element_stride(element, types, enums)?;
-            for index in 0..descriptor.length {
-                let child = descriptor
-                    .address
-                    .checked_add(
-                        index
-                            .checked_mul(stride)
-                            .ok_or("List element offset overflow")?,
-                    )
-                    .ok_or("List element address overflow")?;
-                if element.is_owned_aggregate() {
+            if element.is_owned_aggregate() {
+                let stride = element_stride(element, types, enums)?;
+                for index in 0..descriptor.length {
+                    let child = descriptor
+                        .address
+                        .checked_add(
+                            index
+                                .checked_mul(stride)
+                                .ok_or("List element offset overflow")?,
+                        )
+                        .ok_or("List element address overflow")?;
                     release_value_inner(guest, memory, child, release, element, types, enums)?;
                 }
             }
@@ -648,18 +716,18 @@ fn copy_value_inner<G: GuestMemory>(
             let block = guest.reserve(target_memory, reserve, byte_length)?;
             allocations.push(block);
             let address = block.checked_add(8).ok_or("List data address overflow")?;
-            for index in 0..descriptor.length {
-                let offset = index
-                    .checked_mul(stride)
-                    .ok_or("List element offset overflow")?;
-                let source_element = descriptor
-                    .address
-                    .checked_add(offset)
-                    .ok_or("List source address overflow")?;
-                let target_element = address
-                    .checked_add(offset)
-                    .ok_or("List target address overflow")?;
-                if element.is_owned_aggregate() {
+            if element.is_owned_aggregate() {
+                for index in 0..descriptor.length {
+                    let offset = index
+                        .checked_mul(stride)
+                        .ok_or("List element offset overflow")?;
+                    let source_element = descriptor
+                        .address
+                        .checked_add(offset)
+                        .ok_or("List source address overflow")?;
+                    let target_element = address
+                        .checked_add(offset)
+                        .ok_or("List target address overflow")?;
                     copy_value_inner(
                         guest,
                         source_memory,
@@ -673,11 +741,18 @@ fn copy_value_inner<G: GuestMemory>(
                         enums,
                         allocations,
                     )?;
-                } else {
-                    let mut value = vec![0; stride as usize];
-                    guest.read(source_memory, source_element, &mut value)?;
-                    guest.write(target_memory, target_element, &value)?;
                 }
+            } else {
+                let memory = guest.direct_memory();
+                copy_primitive_bytes(
+                    guest,
+                    source_memory,
+                    descriptor.address,
+                    target_memory,
+                    address,
+                    byte_length,
+                    memory,
+                )?;
             }
             // Publish only after every child succeeds. Rollback frees the
             // list block if any nested allocation or validation fails.

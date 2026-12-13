@@ -243,6 +243,10 @@ impl memobits_package_abi::GuestMemory for WasmiPackageAccess<'_, '_> {
     type Memory = Memory;
     type Allocator = Func;
 
+    fn direct_memory(&self) -> Option<memobits_package_abi::DirectMemory<Self>> {
+        Some(|access, memory| memory.data_mut(&mut *access.caller))
+    }
+
     fn data_size(&self, memory: Memory) -> usize {
         memory.data_size(&*self.caller)
     }

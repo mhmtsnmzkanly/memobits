@@ -23,7 +23,7 @@ pub use transport::{
     rehome_borrowed_string_option, rehome_borrowed_string_option_array,
     rehome_borrowed_string_option_chain, rehome_borrowed_string_record_option_chain,
     release_owned_value, release_owned_value_with_aggregates, release_owned_value_with_types,
-    GuestMemory,
+    DirectMemory, GuestMemory,
 };
 
 #[cfg(test)]

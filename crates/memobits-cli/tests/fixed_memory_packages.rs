@@ -327,6 +327,33 @@ fn nested_list_transfer_reports_direction_after_a_partial_copy() {
     }
 }
 
+#[test]
+fn primitive_array_round_trip_preserves_chunk_boundaries_in_fixed_memory() {
+    let fixture = Fixture::new("memobits-fixed-array-chunks");
+    fixture.write(
+        "codec/src/api.mb",
+        "pub fn echo(data: array<u8, 16387>) -> array<u8, 16387> { data }",
+    );
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        fn run() -> u32 {
+            var data: array<u8, 16387> = [0; 16387];
+            data[0] = 1;
+            data[8191] = 2;
+            data[8192] = 3;
+            data[16383] = 4;
+            data[16384] = 5;
+            data[16386] = 6;
+            let copy := echo(data);
+            assert(copy[0] == 1 && copy[8191] == 2 && copy[8192] == 3);
+            assert(copy[16383] == 4 && copy[16384] == 5 && copy[16386] == 6);
+            16387
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 16_387, None);
+}
+
 fn check_echo_limits(
     fixture: &Fixture,
     callee: u32,
@@ -374,4 +401,31 @@ fn check_echo_limits(
             assert_eq!(output.stdout, format!("Result: {ty}({bytes})\n").as_bytes());
         }
     }
+}
+
+#[test]
+fn primitive_list_round_trip_copies_only_live_elements_and_reuses_storage() {
+    let fixture = Fixture::new("memobits-fixed-list-chunks");
+    fixture.write(
+        "codec/src/api.mb",
+        "pub fn echo(data: List<u32>) -> List<u32> { data }",
+    );
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        fn run() -> u32 {
+            loop round in 0u32..8u32 {
+                var data: List<u32> = List::with_capacity(5000);
+                loop i in 0u32..4097u32 { data.push(i + round); }
+                let copy := echo(data);
+                assert(copy.len() == 4097);
+                assert(copy[0] == round);
+                assert(copy[2047] == 2047 + round);
+                assert(copy[2048] == 2048 + round);
+                assert(copy[4096] == 4096 + round);
+            }
+            16388
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 16_388, None);
 }

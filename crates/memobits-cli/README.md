@@ -486,7 +486,14 @@ For a list, the destination receives the list address and length only after
 all elements have been copied. If a child copy fails, the bridge releases
 the blocks it allocated for the partial copy in reverse order.
 
-For a fixed array, record or enum, the bridge saves the destination bytes
+For primitive List payloads and top-level fixed arrays of primitive elements,
+Wasmi and Wasmtime check both complete memory ranges before writing. They
+copy up to 8 KiB at a time with a fixed scratch buffer and no per-element
+allocation. A List transfers its live elements only. Spare capacity stays
+local to the source. The destination still reserves one block for a nonempty
+List. Lists of owned values retain recursive copying and cleanup.
+
+For other fixed arrays, records and enums, the bridge saves the destination bytes
 before copying fields. On failure it restores those bytes before releasing
 the new blocks. This needs one temporary host buffer the size of the outer
 value, including padding. It does not consume the guest's fixed pool.

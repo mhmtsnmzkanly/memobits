@@ -3,6 +3,11 @@ use crate::codec::{append_custom_section, custom_sections};
 
 #[derive(Default)]
 struct MockAllocator {
+    direct_accesses: usize,
+    buffered: bool,
+    fail_write_number: Option<usize>,
+    reads: usize,
+    writes: usize,
     limit: Option<usize>,
     released: Vec<(usize, u32)>,
     fail_release: Option<u32>,
@@ -20,11 +25,22 @@ impl GuestMemory for Guest {
     type Memory = usize;
     type Allocator = ();
 
+    fn direct_memory(&self) -> Option<DirectMemory<Self>> {
+        if self.1.buffered {
+            return None;
+        }
+        Some(|guest, memory| {
+            guest.1.direct_accesses += 1;
+            &mut guest.0[memory]
+        })
+    }
+
     fn data_size(&self, memory: Self::Memory) -> usize {
         self.0[memory].len()
     }
 
     fn read(&mut self, memory: Self::Memory, address: u32, bytes: &mut [u8]) -> Result<(), String> {
+        self.1.reads += 1;
         let start = address as usize;
         bytes.copy_from_slice(
             self.0[memory]
@@ -35,6 +51,10 @@ impl GuestMemory for Guest {
     }
 
     fn write(&mut self, memory: Self::Memory, address: u32, bytes: &[u8]) -> Result<(), String> {
+        self.1.writes += 1;
+        if self.1.fail_write_number == Some(self.1.writes) {
+            return Err("mock write refused".into());
+        }
         let start = address as usize;
         self.0[memory]
             .get_mut(start..start + bytes.len())
@@ -1313,4 +1333,114 @@ fn rollback_continues_after_a_release_error_and_preserves_the_copy_error() {
     );
     assert_eq!(guest.1.released, [(1, 140), (1, 128)]);
     assert_eq!(&guest.0[1][16..52], &[0x55; 36]);
+}
+
+#[test]
+fn large_primitive_array_copy_uses_bounded_scratch() {
+    let size = 1024 * 1024;
+    let mut guest = Guest::new([(0..size).map(|i| (i % 251) as u8).collect(), vec![0; size]]);
+    let ty = ValueType::Array {
+        element: Box::new(ValueType::U32),
+        length: (size / 4) as u32,
+    };
+    copy_owned_value(&mut guest, 0, 0, 1, (), (), 0, &ty).unwrap();
+    assert_eq!(guest.0[0], guest.0[1]);
+    assert_eq!((guest.1.reads, guest.1.writes), (0, 0));
+    assert_eq!(guest.1.direct_accesses, 2 * (size / 8192));
+}
+
+#[test]
+fn primitive_array_copy_handles_overlap_and_a_short_final_chunk() {
+    let ty = ValueType::Array {
+        element: Box::new(ValueType::U8),
+        length: 16_387,
+    };
+    let initial: Vec<u8> = (0..16_400).map(|i| (i % 251) as u8).collect();
+    for (source, target) in [(0, 5), (5, 0), (3, 3)] {
+        let mut expected = initial.clone();
+        expected.copy_within(source..source + 16_387, target);
+        let mut guest = Guest::new([initial.clone(), vec![]]);
+        copy_owned_value(&mut guest, 0, source as u32, 0, (), (), target as u32, &ty).unwrap();
+        assert_eq!(guest.0[0], expected);
+    }
+}
+
+#[test]
+fn primitive_array_copy_checks_both_ranges_before_the_first_chunk() {
+    let ty = ValueType::Array {
+        element: Box::new(ValueType::U64),
+        length: 2048,
+    };
+    for (source, target) in [(1, 0), (0, 1), (0, u32::MAX)] {
+        let mut guest = Guest::new([vec![7; 16_384], vec![42; 16_384]]);
+        assert!(copy_owned_value(&mut guest, 0, source, 1, (), (), target, &ty).is_err());
+        assert_eq!(guest.1.direct_accesses, 0);
+        assert!(guest.0[1].iter().all(|byte| *byte == 42));
+    }
+}
+
+fn u32_list_guest(count: u32) -> Guest {
+    let size = count * 4;
+    let mut source = vec![0; 40 + size as usize];
+    for (offset, value) in [(16, 40u32), (20, count), (24, 32), (32, size)] {
+        source[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (index, byte) in source[40..].iter_mut().enumerate() {
+        *byte = (index % 251) as u8;
+    }
+    Guest::new([source, vec![0; 128]])
+}
+
+#[test]
+fn primitive_list_bulk_copy_preserves_contents_and_ownership() {
+    let mut guest = u32_list_guest(262_144);
+    // Spare capacity must not cross the package boundary.
+    let live_end = guest.0[0].len();
+    guest.0[0].extend_from_slice(&[0xa5; 64]);
+    guest.0[0][32..36].copy_from_slice(&(1_048_576u32 + 64).to_le_bytes());
+    let ty = ValueType::List(Box::new(ValueType::U32));
+    let original = guest.0[0].clone();
+    copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap();
+    assert_eq!(&guest.0[1][136..], &original[40..live_end]);
+    assert_eq!(
+        (guest.1.reads, guest.1.writes, guest.1.direct_accesses),
+        (3, 1, 256)
+    );
+    release_owned_value(&mut guest, 1, 16, (), &ty).unwrap();
+    assert_eq!(guest.1.released, [(1, 128)]);
+    assert_eq!(&guest.0[1][16..28], &[0; 12]);
+    assert_eq!(guest.0[0], original);
+}
+
+#[test]
+fn primitive_list_buffered_copy_rolls_back_on_a_late_write_failure() {
+    let mut guest = u32_list_guest(4097);
+    guest.1.buffered = true;
+    guest.1.fail_write_number = Some(2);
+    let original = guest.0[0].clone();
+    let ty = ValueType::List(Box::new(ValueType::U32));
+    let error = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap_err();
+    assert_eq!(error, "mock write refused");
+    assert_eq!(guest.1.writes, 2);
+    assert_eq!(guest.1.released, [(1, 128)]);
+    assert_eq!(&guest.0[1][16..28], &[0; 12]);
+    assert_eq!(guest.0[0], original);
+    guest.1.fail_write_number = None;
+    let start = guest.0[1].len() + 8;
+    copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap();
+    assert_eq!(&guest.0[1][start..], &original[40..]);
+    assert_eq!(guest.1.direct_accesses, 0);
+}
+
+#[test]
+fn primitive_list_refusal_never_publishes_or_releases_a_block() {
+    let mut guest = u32_list_guest(4097);
+    guest.1.limit = Some(128);
+    let original = guest.0.clone();
+    let ty = ValueType::List(Box::new(ValueType::U32));
+    let error = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap_err();
+    assert_eq!(error, "mock allocation refused");
+    assert_eq!(guest.0, original);
+    assert!(guest.1.released.is_empty());
+    assert_eq!(guest.1.direct_accesses, 0);
 }
