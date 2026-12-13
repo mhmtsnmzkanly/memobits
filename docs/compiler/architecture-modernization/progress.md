@@ -2000,3 +2000,16 @@ original message each time would exceed one page. No runtime change was needed.
   The CLI package filter passed 18 tests. Strict workspace Clippy and
   formatting passed. Full workspace tests and remote CI were not run.
 - Next: check cleanup when building the replacement itself returns an error.
+
+### 2026-12-13 — Propagate a failure during error replacement
+
+The handler holds the original error and a pending replacement string when
+the code lookup fails. A one-page test keeps the resulting error alive across
+a successful replacement and verifies both codes and the full secondary
+message. Twelve iterations would exhaust the page if either abandoned
+string leaked on every failure. No compiler or runtime changes were needed.
+
+- All 26 fixed package tests passed with and without default features.
+  The CLI package filter passed 18 tests. Strict workspace Clippy and
+  formatting passed. Full workspace tests and remote CI were not run.
+- Next: review remaining package acceptance criteria against the execution plan.

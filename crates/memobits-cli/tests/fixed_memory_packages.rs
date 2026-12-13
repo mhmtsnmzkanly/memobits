@@ -941,3 +941,58 @@ fn replacing_propagated_error_releases_original_and_preserves_new_message() {
     );
     check_echo_limits(&fixture, 1, 1, 42, None);
 }
+
+#[test]
+fn failed_error_replacement_releases_original_and_unfinished_message() {
+    let fixture = mixed_import_fixture("memobits-failed-error-replacement");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        pub type MessageError: Error { pub message: string }
+        fn original() -> u32 ! MessageError {
+            let detail := echo(true);
+            Err(MessageError { code: 61, message: detail })
+        }
+        fn replacement_code(ok: bool) -> u32 ! MessageError {
+            if ok { return Ok(62); }
+            let detail := echo(false);
+            Err(MessageError { code: 63, message: detail })
+        }
+        fn handle(ok: bool) -> u32 ! MessageError {
+            let value := try original() else old {
+                let pending := echo(true);
+                assert(old.code == 61);
+                assert(old.message.starts_with("A"));
+                let code := replacement_code(ok)?;
+                return Err(MessageError { code: code, message: pending });
+            };
+            Ok(value)
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let code := match handle(false) {
+                    Err(e) => {
+                        let replaced := match handle(true) {
+                            Err(r) => {
+                                assert(r.message.starts_with("A"));
+                                assert(r.message.len() == 8195);
+                                r.code
+                            },
+                            Ok(_) => 0,
+                        };
+                        assert(replaced == 62);
+                        assert(e.message.starts_with("B"));
+                        assert(e.message.len() == 8195);
+                        let expected := echo(false);
+                        assert(e.message.starts_with(expected.borrow()));
+                        e.code
+                    },
+                    Ok(_) => 0,
+                };
+                assert(code == 63);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
