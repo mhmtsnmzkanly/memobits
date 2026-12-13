@@ -99,8 +99,65 @@ pub fn copy_owned_value_with_types<G: GuestMemory>(
     )
 }
 
+const TRANSFER_BYTES: usize = 8192;
+
+/// Validate before reserving any destination storage. Direct adapters lend
+/// the existing slice. Buffered adapters reread at most three trailing bytes
+/// when a scalar is split across two chunks.
+pub fn validate_package_utf8<G: GuestMemory>(
+    guest: &mut G,
+    memory: G::Memory,
+    address: u32,
+    length: u32,
+    invalid: &str,
+) -> Result<(), String> {
+    validate_range(guest, memory, address, length)?;
+    if let Some(access) = guest.direct_memory() {
+        let start = address as usize;
+        return std::str::from_utf8(&access(guest, memory)[start..start + length as usize])
+            .map(|_| ())
+            .map_err(|_| invalid.to_owned());
+    }
+    let mut scratch = [0; TRANSFER_BYTES];
+    let mut offset = 0;
+    while offset < length {
+        let remaining = (length - offset) as usize;
+        let count = remaining.min(scratch.len());
+        guest.read(memory, address + offset, &mut scratch[..count])?;
+        let valid = match std::str::from_utf8(&scratch[..count]) {
+            Ok(_) => count,
+            Err(error) if error.error_len().is_none() && count < remaining => error.valid_up_to(),
+            Err(_) => return Err(invalid.to_owned()),
+        };
+        offset += valid as u32;
+    }
+    Ok(())
+}
+
+/// Copy into a fresh, unpublished block. The caller must release the
+/// block on error and keep the source stable across the transfer.
+pub fn copy_package_bytes<G: GuestMemory>(
+    guest: &mut G,
+    source_memory: G::Memory,
+    source: u32,
+    target_memory: G::Memory,
+    target: u32,
+    size: u32,
+) -> Result<(), String> {
+    let memory = guest.direct_memory();
+    copy_primitive_bytes(
+        guest,
+        source_memory,
+        source,
+        target_memory,
+        target,
+        size,
+        memory,
+    )
+}
+
 // Primitive payloads have no descriptors or padding to translate. Only
-// unpublished List blocks may use the fallible path: rollback owns them.
+// unpublished heap blocks may use the fallible path: rollback owns them.
 // Copy backwards for possible overlap, even for aliased handles.
 fn copy_primitive_bytes<G: GuestMemory>(
     guest: &mut G,
@@ -113,7 +170,7 @@ fn copy_primitive_bytes<G: GuestMemory>(
 ) -> Result<(), String> {
     validate_range(guest, source_memory, source, size)?;
     validate_range(guest, target_memory, target, size)?;
-    let mut scratch = [0u8; 8192];
+    let mut scratch = [0u8; TRANSFER_BYTES];
     let mut remaining = size as usize;
     while remaining > 0 {
         let count = remaining.min(scratch.len());
@@ -675,13 +732,24 @@ fn copy_value_inner<G: GuestMemory>(
     match ty {
         ValueType::String => {
             let descriptor = read_owned_descriptor(guest, source_memory, source)?;
-            let mut bytes = zeroed_bytes(descriptor.length)?;
-            guest.read(source_memory, descriptor.address, &mut bytes)?;
-            std::str::from_utf8(&bytes).map_err(|_| "package String is not valid UTF-8")?;
+            validate_package_utf8(
+                guest,
+                source_memory,
+                descriptor.address,
+                descriptor.length,
+                "package String is not valid UTF-8",
+            )?;
             let block = guest.reserve(target_memory, reserve, descriptor.length)?;
             allocations.push(block);
             let address = block.checked_add(8).ok_or("String address overflow")?;
-            guest.write(target_memory, address, &bytes)?;
+            copy_package_bytes(
+                guest,
+                source_memory,
+                descriptor.address,
+                target_memory,
+                address,
+                descriptor.length,
+            )?;
             write_descriptor(
                 guest,
                 target_memory,
@@ -743,15 +811,13 @@ fn copy_value_inner<G: GuestMemory>(
                     )?;
                 }
             } else {
-                let memory = guest.direct_memory();
-                copy_primitive_bytes(
+                copy_package_bytes(
                     guest,
                     source_memory,
                     descriptor.address,
                     target_memory,
                     address,
                     byte_length,
-                    memory,
                 )?;
             }
             // Publish only after every child succeeds. Rollback frees the

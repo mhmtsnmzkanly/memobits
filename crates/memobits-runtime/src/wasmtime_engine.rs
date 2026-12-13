@@ -1503,28 +1503,6 @@ fn validate_string_descriptor(
     Ok(())
 }
 
-fn read_package_bytes(
-    caller: &Caller<'_, ()>,
-    memory: Memory,
-    address: u32,
-    length: u32,
-) -> wasmtime::Result<Vec<u8>> {
-    if length as usize > memory.data_size(caller) {
-        return Err(wasmtime::Error::msg(
-            "String package value exceeds its memory",
-        ));
-    }
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length as usize)
-        .map_err(|error| wasmtime::Error::msg(error.to_string()))?;
-    bytes.resize(length as usize, 0);
-    memory
-        .read(caller, address as usize, &mut bytes)
-        .map_err(|error| wasmtime::Error::msg(error.to_string()))?;
-    Ok(bytes)
-}
-
 fn reserve_package(
     caller: &mut Caller<'_, ()>,
     reserve: Func,
@@ -1566,22 +1544,37 @@ fn copy_string_into_package(
 ) -> wasmtime::Result<(u32, u32, u32)> {
     let descriptor = read_string_descriptor(caller, caller_memory, source_pointer)?;
     let result = (|| {
-        let bytes =
-            read_package_bytes(caller, caller_memory, descriptor.address, descriptor.length)?;
-        std::str::from_utf8(&bytes)
-            .map_err(|_| wasmtime::Error::msg("String package argument is not valid UTF-8"))?;
+        memobits_package_abi::validate_package_utf8(
+            &mut WasmtimePackageAccess { caller },
+            caller_memory,
+            descriptor.address,
+            descriptor.length,
+            "String package argument is not valid UTF-8",
+        )
+        .map_err(wasmtime::Error::msg)?;
         let data_block = reserve_package(
             caller,
             target_reserve,
             descriptor.length,
             "callee string argument",
         )?;
-        let data_address = data_block
-            .checked_add(8)
-            .ok_or_else(|| wasmtime::Error::msg("String data address overflow"))?;
-        if let Err(error) = target_memory.write(&mut *caller, data_address as usize, &bytes) {
+        let data_address = match data_block.checked_add(8) {
+            Some(address) => address,
+            None => {
+                release_package(caller, target_release, data_block)?;
+                return Err(wasmtime::Error::msg("String argument address overflow"));
+            }
+        };
+        if let Err(error) = memobits_package_abi::copy_package_bytes(
+            &mut WasmtimePackageAccess { caller },
+            caller_memory,
+            descriptor.address,
+            target_memory,
+            data_address,
+            descriptor.length,
+        ) {
             release_package(caller, target_release, data_block)?;
-            return Err(wasmtime::Error::msg(error.to_string()));
+            return Err(wasmtime::Error::msg(error));
         }
         let cell_block = match reserve_package(
             caller,
@@ -1595,9 +1588,11 @@ fn copy_string_into_package(
                 return Err(error);
             }
         };
-        let cell = cell_block
-            .checked_add(8)
-            .ok_or_else(|| wasmtime::Error::msg("String descriptor address overflow"))?;
+        let Some(cell) = cell_block.checked_add(8) else {
+            release_package(caller, target_release, cell_block)?;
+            release_package(caller, target_release, data_block)?;
+            return Err(wasmtime::Error::msg("String descriptor address overflow"));
+        };
         let mut data_descriptor = [0u8; 12];
         data_descriptor[0..4].copy_from_slice(&data_address.to_le_bytes());
         data_descriptor[4..8].copy_from_slice(&descriptor.length.to_le_bytes());
@@ -1634,22 +1629,37 @@ fn copy_string_result_to_caller(
         }
     };
     let result = (|| {
-        let bytes =
-            read_package_bytes(caller, target_memory, descriptor.address, descriptor.length)?;
-        std::str::from_utf8(&bytes)
-            .map_err(|_| wasmtime::Error::msg("String package result is not valid UTF-8"))?;
+        memobits_package_abi::validate_package_utf8(
+            &mut WasmtimePackageAccess { caller },
+            target_memory,
+            descriptor.address,
+            descriptor.length,
+            "String package result is not valid UTF-8",
+        )
+        .map_err(wasmtime::Error::msg)?;
         let output_block = reserve_package(
             caller,
             caller_reserve,
             descriptor.length,
             "caller string result",
         )?;
-        let output_address = output_block
-            .checked_add(8)
-            .ok_or_else(|| wasmtime::Error::msg("String result address overflow"))?;
-        if let Err(error) = caller_memory.write(&mut *caller, output_address as usize, &bytes) {
+        let output_address = match output_block.checked_add(8) {
+            Some(address) => address,
+            None => {
+                release_package(caller, caller_release, output_block)?;
+                return Err(wasmtime::Error::msg("String result address overflow"));
+            }
+        };
+        if let Err(error) = memobits_package_abi::copy_package_bytes(
+            &mut WasmtimePackageAccess { caller },
+            target_memory,
+            descriptor.address,
+            caller_memory,
+            output_address,
+            descriptor.length,
+        ) {
             release_package(caller, caller_release, output_block)?;
-            return Err(wasmtime::Error::msg(error.to_string()));
+            return Err(wasmtime::Error::msg(error));
         }
         let mut output_descriptor = [0u8; 12];
         output_descriptor[0..4].copy_from_slice(&output_address.to_le_bytes());

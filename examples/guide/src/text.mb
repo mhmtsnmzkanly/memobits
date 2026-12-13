@@ -716,6 +716,12 @@ fn record_returned_view(text: borrow string) -> ViewRecord from text {
     ViewRecord { view: text.view(0, 2) }
 }
 
+// For owned results, build the codec library first as shown in
+// examples/apps/binary-package/README.md. Each returned string is copied
+// into the caller's memory, even when the codec returns a literal. The copy
+// is released when its owner leaves scope. A fixed pool still needs room
+// for all live copies and their allocation headers.
+//
 // A returned view is tied to a named borrowed input. The caller-owned frame
 // keeps its descriptor alive after the callee returns. Function values and
 // if/match result joins preserve the same source loan. A library Component

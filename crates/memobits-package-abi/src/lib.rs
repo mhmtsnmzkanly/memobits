@@ -19,11 +19,11 @@ pub use model::{
 };
 pub use transport::{
     copy_owned_value, copy_owned_value_with_aggregates, copy_owned_value_with_types,
-    copy_value_with_aggregates, rehome_borrowed_string_enum_option_chain,
+    copy_package_bytes, copy_value_with_aggregates, rehome_borrowed_string_enum_option_chain,
     rehome_borrowed_string_option, rehome_borrowed_string_option_array,
     rehome_borrowed_string_option_chain, rehome_borrowed_string_record_option_chain,
     release_owned_value, release_owned_value_with_aggregates, release_owned_value_with_types,
-    DirectMemory, GuestMemory,
+    validate_package_utf8, DirectMemory, GuestMemory,
 };
 
 #[cfg(test)]

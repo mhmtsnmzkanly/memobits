@@ -7,6 +7,7 @@ struct MockAllocator {
     buffered: bool,
     fail_write_number: Option<usize>,
     reads: usize,
+    largest_io: usize,
     writes: usize,
     limit: Option<usize>,
     released: Vec<(usize, u32)>,
@@ -41,6 +42,7 @@ impl GuestMemory for Guest {
 
     fn read(&mut self, memory: Self::Memory, address: u32, bytes: &mut [u8]) -> Result<(), String> {
         self.1.reads += 1;
+        self.1.largest_io = self.1.largest_io.max(bytes.len());
         let start = address as usize;
         bytes.copy_from_slice(
             self.0[memory]
@@ -52,6 +54,7 @@ impl GuestMemory for Guest {
 
     fn write(&mut self, memory: Self::Memory, address: u32, bytes: &[u8]) -> Result<(), String> {
         self.1.writes += 1;
+        self.1.largest_io = self.1.largest_io.max(bytes.len());
         if self.1.fail_write_number == Some(self.1.writes) {
             return Err("mock write refused".into());
         }
@@ -1443,4 +1446,72 @@ fn primitive_list_refusal_never_publishes_or_releases_a_block() {
     assert_eq!(guest.0, original);
     assert!(guest.1.released.is_empty());
     assert_eq!(guest.1.direct_accesses, 0);
+}
+
+fn utf8_guest(bytes: &[u8], buffered: bool) -> Guest {
+    let mut source = vec![0; 32];
+    source[16..20].copy_from_slice(&32u32.to_le_bytes());
+    source[20..24].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    source.extend_from_slice(bytes);
+    let mut guest = Guest::new([source, vec![0; 128]]);
+    guest.1.buffered = buffered;
+    guest
+}
+
+#[test]
+fn large_utf8_transfer_bounds_temporary_io() {
+    let bytes = "🌍".repeat(262_144);
+    for buffered in [true, false] {
+        let mut guest = utf8_guest(bytes.as_bytes(), buffered);
+        copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ValueType::String).unwrap();
+        assert_eq!(&guest.0[1][136..], bytes.as_bytes());
+        assert_eq!(guest.1.largest_io, if buffered { 8192 } else { 12 });
+    }
+}
+
+#[test]
+fn utf8_transfer_preserves_every_multibyte_split() {
+    for scalar in ["ş", "€", "🌍"] {
+        for split in 1..scalar.len() {
+            let text = format!("{}{scalar}son", "a".repeat(8192 - split));
+            for buffered in [true, false] {
+                let mut guest = utf8_guest(text.as_bytes(), buffered);
+                copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ValueType::String).unwrap();
+                assert_eq!(&guest.0[1][136..], text.as_bytes());
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_near_chunk_boundary_fails_before_reservation() {
+    for suffix in [
+        &[0xf0, 0x9f, 0x8c][..],
+        &[0xf0, 0x9f, 0x41, 0x8d],
+        &[0xff, 0x80],
+    ] {
+        let mut bytes = vec![b'a'; 8191];
+        bytes.extend_from_slice(suffix);
+        for buffered in [true, false] {
+            let mut guest = utf8_guest(&bytes, buffered);
+            guest.1.limit = Some(128);
+            let error =
+                copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ValueType::String).unwrap_err();
+            assert_eq!(error, "package String is not valid UTF-8");
+            assert_eq!(guest.0[1], [0; 128]);
+            assert!(guest.1.released.is_empty());
+        }
+    }
+}
+
+#[test]
+fn failed_utf8_chunk_write_releases_the_new_block() {
+    let text = "ş".repeat(8193);
+    let mut guest = utf8_guest(text.as_bytes(), true);
+    guest.1.fail_write_number = Some(2);
+    let error = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ValueType::String).unwrap_err();
+    assert_eq!(error, "mock write refused");
+    assert_eq!(guest.1.released, [(1, 128)]);
+    assert_eq!(&guest.0[1][16..28], &[0; 12]);
+    assert_eq!(&guest.0[0][32..], text.as_bytes());
 }

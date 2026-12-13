@@ -369,6 +369,10 @@ fn check_echo_limits(
             "project.toml",
             format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages={caller}\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\n"),
         );
+    check_fixed_package(fixture, bytes, refused);
+}
+
+fn check_fixed_package(fixture: &Fixture, expected: usize, refused: Option<&str>) {
     let library = fixture.run(&[
         "build",
         "--lib",
@@ -398,7 +402,10 @@ fn check_echo_limits(
         } else {
             assert!(output.status.success(), "{output:?}");
             let ty = if args.len() == 1 { "u32" } else { "i32" };
-            assert_eq!(output.stdout, format!("Result: {ty}({bytes})\n").as_bytes());
+            assert_eq!(
+                output.stdout,
+                format!("Result: {ty}({expected})\n").as_bytes()
+            );
         }
     }
 }
@@ -428,4 +435,149 @@ fn primitive_list_round_trip_copies_only_live_elements_and_reuses_storage() {
         }"#,
     );
     check_echo_limits(&fixture, 1, 1, 16_388, None);
+}
+
+#[test]
+fn owned_utf8_round_trip_preserves_split_scalars_and_reuses_the_pool() {
+    let fixture = Fixture::new("memobits-fixed-utf8-chunks");
+    fixture.write(
+        "codec/src/api.mb",
+        "pub fn echo(value: string) -> string { value }",
+    );
+    let prefix = "a".repeat(8191);
+    fixture.write(
+        "src/main.mb",
+        format!(
+            r#"use codec::echo;
+        fn run() -> u32 {{
+            loop i in 0..12 {{
+                let value := "{prefix}".concat("🌍ş");
+                let copy := echo(value);
+                assert(copy.len() == 8197);
+                assert(copy.starts_with("{prefix}🌍ş"));
+            }}
+            8197
+        }}"#
+        ),
+    );
+    check_echo_limits(&fixture, 1, 1, 8197, None);
+}
+
+#[test]
+fn imported_array_of_string_literals_releases_caller_copies() {
+    let fixture = Fixture::new("memobits-fixed-utf8-array-result");
+    // The callee's literals have no allocation. Their copies in the caller
+    // do, even though the import has no owned parameters or visible body.
+    let text = "ş".repeat(4097);
+    fixture.write(
+        "codec/src/api.mb",
+        format!(r#"pub fn echo() -> array<string, 2> {{ ["{text}", "end"] }}"#),
+    );
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let pair := echo();
+                assert(pair[0].len() == 8194);
+                assert(pair[1].starts_with("end"));
+            }
+            8194
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 8194, None);
+}
+
+fn check_owned_result(name: &str, api: &str, main: &str) {
+    let fixture = Fixture::new("memobits-fixed-owned-result");
+    fixture.write(
+        "codec/project.toml",
+        format!("[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages=1\n[export]\necho='api::echo'\n{name}='api::{name}'\n"),
+    );
+    fixture.write(
+        "project.toml",
+        format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo','api::{name}']\n"),
+    );
+    // Twelve copies of this payload cannot fit in either one-page pool.
+    fixture.write(
+        "codec/src/api.mb",
+        api.replace("PAYLOAD", &"ş".repeat(4097)),
+    );
+    fixture.write("src/main.mb", main);
+    check_fixed_package(&fixture, 42, None);
+}
+
+#[test]
+fn owned_record_results_release_on_discard_return_and_scope_exit() {
+    check_owned_result(
+        "Label",
+        r#"pub type Label { pub number: u32, pub text: string }
+        pub fn echo() -> Label {
+            Label { number: 42, text: "PAYLOAD".concat("") }
+        }"#,
+        r#"use codec::{echo, Label};
+        fn forward() -> Label { echo() }
+        fn read(early: bool) -> u32 {
+            let label := forward();
+            if early { return label.number; }
+            label.text.len()
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                echo();
+                assert(read(true) == 42);
+                assert(read(false) == 8194);
+                let retained := echo();
+                loop j in 0..3 {
+                    let temporary := echo();
+                    if j == 0 { continue; }
+                    assert(temporary.number == 42);
+                    break;
+                }
+                assert(retained.text.len() == 8194);
+            }
+            42
+        }"#,
+    );
+}
+
+#[test]
+fn owned_enum_results_release_before_and_after_payload_extraction() {
+    check_owned_result(
+        "Message",
+        r#"pub type Message [ Empty, Text(string) ]
+        pub fn echo(empty: bool) -> Message {
+            if empty { Message::Empty } else {
+                let text := "PAYLOAD".concat("");
+                Message::Text(text)
+            }
+        }"#,
+        r#"use codec::{echo, Message};
+        fn forward(empty: bool) -> Message { echo(empty) }
+        fn read(early: bool, empty: bool) -> u32 {
+            let message := forward(empty);
+            if early { return 42; }
+            match message {
+                Message::Text(text) => {
+                    if text.starts_with("ş") { return text.len(); }
+                    1
+                }
+                Message::Empty => 0
+            }
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                echo(false);
+                assert(read(true, false) == 42);
+                assert(read(false, false) == 8194);
+                assert(read(false, true) == 0);
+                loop j in 0..3 {
+                    let pending := echo(false);
+                    if j == 0 { continue; }
+                    break;
+                }
+            }
+            42
+        }"#,
+    );
 }

@@ -486,6 +486,13 @@ For a list, the destination receives the list address and length only after
 all elements have been copied. If a child copy fails, the bridge releases
 the blocks it allocated for the partial copy in reverse order.
 
+Owned strings, including strings inside collections, are validated before
+destination allocation. Wasmi and Wasmtime validate the source bytes in
+place. Buffered adapters reread up to three trailing bytes when a UTF-8
+character crosses a chunk boundary. Copies use an 8 KiB scratch buffer
+regardless of string length. The destination still needs space for the
+entire payload, and the source remains live until copying finishes.
+
 For primitive List payloads and top-level fixed arrays of primitive elements,
 Wasmi and Wasmtime check both complete memory ranges before writing. They
 copy up to 8 KiB at a time with a fixed scratch buffer and no per-element

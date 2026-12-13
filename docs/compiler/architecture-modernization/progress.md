@@ -1879,3 +1879,43 @@ block. Cleanup skips the element walk for primitive Lists.
   and whitespace. Full workspace tests and remote CI were not run.
 - Next: measure peak temporary memory for owned UTF-8 transfers, preserving
   character validation across chunk boundaries and rollback on failure.
+
+### 2026-12-13 — Bounded UTF-8 transfer and imported result cleanup
+
+Working tree following 8667057. A 1 MiB string previously required a
+1 MiB temporary payload read. Direct adapters now validate in place.
+Buffered validation and payload copying each use 8 KiB chunks. The mock
+measures the largest individual I/O request, not process peak memory.
+Tests cover each split of two-, three- and four-byte scalars, invalid and
+truncated input, and release after a second-chunk write failure.
+
+A one-page, 12-round echo exhausted the caller's pool because binary imports
+lack a body from which to infer heap returns. Seed owned package results in
+the IR ownership analysis while preserving borrowed result provenance.
+Repeated string and array-of-literals returns now pass in both engines.
+
+- Local checks passed: package ABI 33, IR 67, runtime 32, CLI package filter
+  18, fixed package tests 12 with and without default features. Strict
+  workspace Clippy, formatting and whitespace passed. Guide 298, source,
+  standalone run/exec (3,694 bytes) and component exec (4,060 bytes) passed.
+  Binary package example returned 42 in source and both artifact engines.
+- Full workspace tests and remote CI were not run. Next: exercise repeated
+  owned record and enum returns and verify cleanup on early exits.
+
+### 2026-12-13 — Record and enum package result lifetimes
+
+Extended fixed-memory package coverage on the working tree after 8667057.
+The caller and callee each have one 64 KiB heap page. Both new tests use
+8,194-byte owned UTF-8 payloads over 12 rounds, so leaking one payload per
+round would exhaust the pool. They cover discarded results, forwarding,
+early returns, continue and break. The record test keeps an outer value
+live across inner calls. The enum test includes empty variants and returns
+both before consuming the enum and after extracting its payload.
+
+- Source, bundled Wasmi and Wasmtime passed. The 14 fixed-memory package
+  tests also passed without default features. The CLI package filter passed
+  18 tests. Strict workspace Clippy, rustfmt and whitespace checks passed.
+- No new runtime defect reproduced. Only tests and this ledger changed in
+  this step. Full workspace tests and remote CI were not run.
+- Next: exercise early exits during later argument evaluation while an
+  earlier imported result is still staged for the call.

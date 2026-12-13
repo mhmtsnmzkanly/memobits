@@ -6,7 +6,7 @@ use crate::ops::{ArrayInit, Constant, Operand, Source, UseMode};
 use crate::owner_model::{owns_list_aggregate, owns_string_aggregate, owns_string_storage};
 use crate::program::{Block, Function, Program};
 use crate::types::{Access, EntryOutcome, Type, TypeDefKind};
-use crate::validate::is_console_read_line;
+use crate::validate::{is_console_read_line, is_host_import};
 use patterns::{
     array_binding, array_move_source, call_binding_result, call_targets, direct_share_owner,
     direct_string_tuple_return, enum_binding, immediate_result_match, is_cleanup,
@@ -121,6 +121,16 @@ impl<'a> HeapStringCollector<'a> {
         // import itself is the source of that heap ownership.
         if is_console_read_line(function) {
             self.pending.push(Slot::ResultReturn(index));
+            self.pending.push(Slot::Return(index));
+        }
+        // A binary import has no return instruction to seed the transfer.
+        // The bridge copies owned results into the caller's heap, even
+        // when the callee returned a literal. Borrowed views stay loans.
+        if is_host_import(function)
+            && function.path.module[1].starts_with("memobits:package:")
+            && function.signature.borrowed_result_source.is_none()
+            && owns_string_storage(self.program, &function.signature.result)
+        {
             self.pending.push(Slot::Return(index));
         }
         for (position, local) in function.parameter_locals.iter().copied().enumerate() {
