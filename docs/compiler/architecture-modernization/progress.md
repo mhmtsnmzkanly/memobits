@@ -1988,3 +1988,15 @@ string retains its prefix and length. No compiler or runtime changes were needed
   The CLI package filter passed 18 tests. Strict workspace Clippy and
   formatting passed. Full workspace tests and remote CI were not run.
 - Next: check cleanup when a handler replaces the error with a new owned message.
+
+### 2026-12-13 — Replace an owned error in a handler
+
+A one-page test creates the replacement before reading the original error,
+then verifies the new code and complete 8195-byte message after another
+allocation. Twelve failures alternate with successful calls. Leaking the
+original message each time would exceed one page. No runtime change was needed.
+
+- All 25 fixed package tests passed with and without default features.
+  The CLI package filter passed 18 tests. Strict workspace Clippy and
+  formatting passed. Full workspace tests and remote CI were not run.
+- Next: check cleanup when building the replacement itself returns an error.

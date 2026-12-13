@@ -888,3 +888,56 @@ fn discarded_propagated_errors_release_imported_messages() {
     );
     check_echo_limits(&fixture, 1, 1, 42, None);
 }
+
+#[test]
+fn replacing_propagated_error_releases_original_and_preserves_new_message() {
+    let fixture = mixed_import_fixture("memobits-replaced-error");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        pub type MessageError: Error { pub message: string }
+        fn checked(ok: bool) -> u32 ! MessageError {
+            if ok { return Ok(42); }
+            let original := echo(true);
+            Err(MessageError { code: 51, message: original })
+        }
+        fn attempt(ok: bool) -> u32 ! MessageError {
+            let value := checked(ok)?;
+            Ok(value)
+        }
+        fn handle(ok: bool) -> u32 ! MessageError {
+            let value := try attempt(ok) else old {
+                let replacement := echo(false);
+                assert(old.code == 51);
+                assert(old.message.starts_with("A"));
+                assert(old.message.len() == 8195);
+                return Err(MessageError { code: 52, message: replacement });
+            };
+            Ok(value)
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let code := match handle(false) {
+                    Err(e) => {
+                        let other := echo(true);
+                        assert(other.starts_with("A"));
+                        assert(e.message.starts_with("B"));
+                        assert(e.message.len() == 8195);
+                        let expected := echo(false);
+                        assert(e.message.starts_with(expected.borrow()));
+                        e.code
+                    },
+                    Ok(_) => 0,
+                };
+                assert(code == 52);
+                let value := match handle(true) {
+                    Ok(n) => n,
+                    Err(_) => 0,
+                };
+                assert(value == 42);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
