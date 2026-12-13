@@ -2126,3 +2126,30 @@ using the version already locked for the runtime. No guest code changed.
   the examples corpus and remote CI were not rerun.
 - Next: run the remaining MEM-01 workspace and smoke verification gates
   before deciding whether to close the package.
+
+### 2026-12-13 — MEM-01 local verification review
+
+The first workspace run at 8aaf8ed passed 2134 tests and exposed two
+guide integration failures. The analysis test now loads the package graph
+and models package identity per module. The formatter test preserves the
+relative path to the collections package in its temporary project tree.
+The feature inventory records the supported source dependency boundary.
+
+Verified locally with rustc 1.98.1 on the corrected tree using two Cargo jobs.
+
+- cargo fmt --all -- --check, cargo check --locked --workspace and
+  cargo clippy --locked --workspace --all-targets -- -D warnings passed.
+- cargo test --locked --workspace --no-fail-fast passed 2136 tests with
+  zero ignored, including both corrected tests and the example corpus.
+- cargo test --locked -p memobits-cli --no-default-features --no-fail-fast
+  passed 1105 tests with zero ignored.
+- cargo build --locked -p memobits-cli and bash .github/scripts/cli-smoke.sh
+  debug default passed. The build with --no-default-features and the debug
+  light smoke script passed. Both ran 300 guide tests. Restored default CLI.
+
+Local verification is green. MEM-01 stays open against the original Core
+migration criterion. List and Box are Core types with supported legacy
+imports. Queue, IntSet and IntMap require an explicit source dependency.
+Next: reconcile that scope and migration diagnostics with the accepted
+compatibility rules before closing MEM-01. Remote CI for the bundle has
+not run. The successful main run covers only 1a22a2a.

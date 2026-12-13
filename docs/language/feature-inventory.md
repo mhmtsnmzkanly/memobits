@@ -125,6 +125,14 @@ Sources: [struct checkpoints](../compiler/features/struct-implementation.md), [e
 
 Sources: [fixed arrays](../compiler/features/fixed-array-implementation.md), [Lists](../compiler/features/list-slice.md), [UTF-8 design](../compiler/features/utf8-text-slice.md), [heap allocation](../compiler/owned-heap-foundation.md), historical hashing findings and small ideas (not tracked).
 
+The [collections source package](../../libraries/collections/README.md)
+provides `Queue<T>`, `IntSet` and `IntMap<V>` over Core Lists. Import these
+types explicitly through a bundled source dependency. Set and map keys are
+`u32`. The generic exports cannot cross a separate binary package boundary.
+The [guide](../../examples/guide/src/collections.mb) exercises capacity,
+fallible insertion and failed reservations. The [allocation tests](../../crates/memobits-cli/tests/alloc_layer.rs)
+check recovery of rejected values under memory pressure.
+
 | ID | Status | Feature and boundary | Dependencies and acceptance |
 | --- | --- | --- | --- |
 | COL-01 | Shipped | Homogeneous `array<T, N>`, inferred nonempty literals and contextual empty literals, fixed lengths, nested supported aggregates, and (E1a) owned elements: `array<string, N>` and arrays of any admitted String-owning struct/enum/tuple, built from named locals, literals and direct call results (staged like tuple elements), moved as owned arguments/results, released on normal and early returns and on whole-array `var` reassignment. `[x; N]` of an owner is TE017 (owners move, never copy). `Bytes` was removed entirely (no alias, no special diagnostic); byte buffers are `array<u8, N>`. `array<T, N>` is the only spelling; `Array<T, N>` fails with TE001 and the `array(T; N)` proposal was withdrawn on 2026-11-23. Repetition evaluates separately in order, zero times at zero length. General constant expressions for lengths and user length generics are outside the shipped slice. | Type table, layout and OWN-01. Verify zero-length and divergent repetition, checked size, each element's evaluation and no implicit aggregate clone. |

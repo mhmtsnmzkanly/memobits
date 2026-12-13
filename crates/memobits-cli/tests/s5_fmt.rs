@@ -281,10 +281,17 @@ fn formatting_scrambled_examples_preserves_behavior() {
     assert!(projects.len() >= 13);
     let fixture = scratch("scrambled");
     let temp = &fixture.0;
+    // Preserve the guide's relative source dependency in the scratch tree.
+    copy_tree(
+        &examples.join("../libraries/collections"),
+        &temp.join("libraries/collections"),
+    );
     let mut failures = Vec::new();
     for project in &projects {
         let name = project.file_name().unwrap().to_str().unwrap();
-        let copy = temp.join(name);
+        let copy = temp
+            .join("examples")
+            .join(project.strip_prefix(&examples).unwrap());
         copy_tree(project, &copy);
         let mut sources = Vec::new();
         mb_files(&copy.join("src"), &mut sources);

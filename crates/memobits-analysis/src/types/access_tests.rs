@@ -109,7 +109,11 @@ fn generic_receiver_specialization_distinguishes_declaring_packages() {
 fn resolver_candidates_keep_package_in_method_lookup() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/guide");
     let project = Project::load(&manifest, None).unwrap();
-    let mut resolution = memobits_resolve::resolve(&project, memobits_resolve::Target::Test);
+    let compilation = memobits_project::PackageGraph::load(project)
+        .unwrap()
+        .compilation();
+    let mut resolution =
+        memobits_resolve::resolve_packages(&compilation, memobits_resolve::Target::Test);
     assert!(
         resolution.diagnostics.is_empty(),
         "{:?}",
@@ -119,7 +123,10 @@ fn resolver_candidates_keep_package_in_method_lookup() {
     for (module, inherent) in [("generics", false), ("functions", true)] {
         let mut results = Vec::new();
         for (package, function) in [("package-a", FunctionId(41)), ("package-b", FunctionId(42))] {
-            resolution.package = package.into();
+            // Model the same module and span in two distinct source packages.
+            resolution
+                .module_packages
+                .insert(module.into(), package.into());
             let declarations: Vec<_> = if inherent {
                 resolution
                     .all_inherent_extension_candidates()
@@ -146,7 +153,8 @@ fn resolver_candidates_keep_package_in_method_lookup() {
             };
             let method = methods[0].name.clone();
             let ids = HashMap::from([((identity.clone(), method.clone()), function)]);
-            let candidates = extension_candidates_for(module, &project, &resolution, &table, &ids);
+            let candidates =
+                extension_candidates_for(module, &compilation.project, &resolution, &table, &ids);
             let found = candidates.iter().find(|c| c.identity == identity).unwrap();
             assert_eq!(found.methods[&method].4, function);
             results.push(found.identity.clone());
