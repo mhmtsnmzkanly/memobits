@@ -1818,3 +1818,24 @@ to the List descriptor, not to arbitrary inline record or array writes.
   copy and a successful transfer via source, Wasmi and Wasmtime. No language
   or binary layout changes. Full workspace tests and remote CI were not run.
 - Next: check partial writes to inline record and array destinations.
+
+### 2026-12-13 — Restore inline destinations after failed package copies
+
+Working tree following 1c4d946. A refused second string allocation left the
+first descriptor in a fixed array pointing at a released block. The bridge
+now validates both outer ranges, saves the destination once for inline
+arrays, records and enums, and restores those bytes before unwinding the
+new allocations. Host scratch space is proportional to the inline size,
+including padding. Nested heap payloads are not snapshotted. A cleanup
+failure preserves the original error and reports the first rollback error
+while still attempting remaining releases.
+
+- Covered allocation refusal and invalid UTF-8 at all three nesting levels,
+  unchanged source and destination bytes, and continued cleanup after a
+  failed release. No guest layout or language change.
+- Local checks passed: package ABI 23, fixed-memory packages 8, CLI package
+  filter 18, runtime with Wasmtime 32, guide 298, strict all-target workspace
+  Clippy, rustfmt and whitespace. Full workspace tests and remote CI were
+  not run.
+- Next: measure the host-buffer cost for large primitive arrays and check
+  whether a single bulk copy can preserve the same failure guarantees.

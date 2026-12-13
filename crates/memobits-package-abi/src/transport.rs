@@ -98,6 +98,24 @@ pub fn copy_owned_value_with_aggregates<G: GuestMemory>(
     types: &[PackageType],
     enums: &[PackageEnum],
 ) -> Result<(), String> {
+    // Inline fields are written incrementally. Save the outer slot once,
+    // including padding and inactive variant bytes. Nested heap blocks are
+    // private to this copy until it succeeds, so they need no snapshots.
+    let previous = match ty {
+        ValueType::Array { .. }
+        | ValueType::Record { .. }
+        | ValueType::Enum { .. }
+        | ValueType::BorrowedStringOptionRecord { .. }
+        | ValueType::BorrowedStringOptionEnum { .. } => {
+            let size = value_storage_size(ty, types, enums)?;
+            validate_range(guest, source_memory, source, size)?;
+            validate_range(guest, target_memory, target, size)?;
+            let mut bytes = zeroed_bytes(size)?;
+            guest.read(target_memory, target, &mut bytes)?;
+            Some(bytes)
+        }
+        _ => None,
+    };
     let mut allocations = Vec::new();
     let result = copy_value_inner(
         guest,
@@ -113,8 +131,16 @@ pub fn copy_owned_value_with_aggregates<G: GuestMemory>(
         &mut allocations,
     );
     if let Err(error) = result {
+        let mut rollback_error = previous
+            .as_deref()
+            .and_then(|bytes| guest.write(target_memory, target, bytes).err());
         for block in allocations.into_iter().rev() {
-            let _ = guest.release(target_memory, target_release, block);
+            if let Err(reason) = guest.release(target_memory, target_release, block) {
+                rollback_error.get_or_insert(reason);
+            }
+        }
+        if let Some(reason) = rollback_error {
+            return Err(format!("{error}; package copy rollback failed: {reason}"));
         }
         return Err(error);
     }

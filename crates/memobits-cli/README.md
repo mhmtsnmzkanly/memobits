@@ -486,6 +486,13 @@ For a list, the destination receives the list address and length only after
 all elements have been copied. If a child copy fails, the bridge releases
 the blocks it allocated for the partial copy in reverse order.
 
+For a fixed array, record or enum, the bridge saves the destination bytes
+before copying fields. On failure it restores those bytes before releasing
+the new blocks. This needs one temporary host buffer the size of the outer
+value, including padding. It does not consume the guest's fixed pool.
+If restoration or release fails, the diagnostic includes the original
+copy error and the first cleanup error. Remaining releases are still attempted.
+
 ## Formatting
 
 `mb fmt [--check] [--project PATH | FILE...]` rewrites Memobits sources to the

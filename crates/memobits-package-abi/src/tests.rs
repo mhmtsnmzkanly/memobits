@@ -5,6 +5,7 @@ use crate::codec::{append_custom_section, custom_sections};
 struct MockAllocator {
     limit: Option<usize>,
     released: Vec<(usize, u32)>,
+    fail_release: Option<u32>,
 }
 
 struct Guest([Vec<u8>; 2], MockAllocator);
@@ -69,6 +70,9 @@ impl GuestMemory for Guest {
         block: u32,
     ) -> Result<(), String> {
         self.1.released.push((memory, block));
+        if self.1.fail_release == Some(block) {
+            return Err("mock release refused".into());
+        }
         Ok(())
     }
 }
@@ -1190,4 +1194,123 @@ fn refused_string_copy_releases_partial_list_without_publishing_it() {
     assert_eq!(guest.1.released, [(1, 160), (1, 128)]);
     assert_eq!(guest.0[0], original);
     assert_eq!(&guest.0[1][16..28], &[0; 12]);
+}
+
+#[test]
+fn failed_inline_copies_restore_fields_elements_and_variant_tags() {
+    let pair = ValueType::Array {
+        element: Box::new(ValueType::String),
+        length: 2,
+    };
+    let record = PackageType {
+        module: "api".into(),
+        name: "Labels".into(),
+        size: 28,
+        align: 4,
+        fields: vec![
+            RecordField {
+                name: "id".into(),
+                public: true,
+                offset: 0,
+                ty: ValueType::U32,
+            },
+            RecordField {
+                name: "names".into(),
+                public: true,
+                offset: 4,
+                ty: pair.clone(),
+            },
+        ],
+    };
+    let labels = ValueType::Record {
+        module: "api".into(),
+        name: "Labels".into(),
+    };
+    let enumeration = PackageEnum {
+        module: "api".into(),
+        name: "Message".into(),
+        size: 32,
+        align: 4,
+        tag_size: 1,
+        variants: vec![
+            PackageEnumVariant {
+                name: "Empty".into(),
+                fields: vec![],
+            },
+            PackageEnumVariant {
+                name: "Data".into(),
+                fields: vec![EnumField {
+                    offset: 4,
+                    ty: labels.clone(),
+                }],
+            },
+        ],
+    };
+    let message = ValueType::Enum {
+        module: "api".into(),
+        name: "Message".into(),
+    };
+    // One layout, entered at three depths. The second string fails after
+    // the first has allocated storage and the preceding fields were copied.
+    for (ty, source) in [(pair, 24), (labels, 20), (message, 16)] {
+        for invalid_utf8 in [false, true] {
+            let mut guest = Guest::new([vec![0; 128], vec![0xa5; 128]]);
+            for (offset, value) in [(16, 1u32), (20, 42), (24, 80), (28, 4), (36, 84), (40, 4)] {
+                guest.0[0][offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            guest.0[0][80..88].copy_from_slice(b"abcdefgh");
+            if invalid_utf8 {
+                guest.0[0][84] = 0xff;
+            } else {
+                guest.1.limit = Some(140);
+            }
+            let original = guest.0[0].clone();
+            let error = copy_owned_value_with_aggregates(
+                &mut guest,
+                0,
+                source,
+                1,
+                (),
+                (),
+                48,
+                &ty,
+                std::slice::from_ref(&record),
+                std::slice::from_ref(&enumeration),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error,
+                if invalid_utf8 {
+                    "package String is not valid UTF-8"
+                } else {
+                    "mock allocation refused"
+                }
+            );
+            assert_eq!(guest.1.released, [(1, 128)]);
+            assert_eq!(guest.0[0], original);
+            assert_eq!(&guest.0[1][..128], &[0xa5; 128], "{ty:?}");
+        }
+    }
+}
+
+#[test]
+fn rollback_continues_after_a_release_error_and_preserves_the_copy_error() {
+    let mut guest = Guest::new([vec![0; 128], vec![0x55; 128]]);
+    for descriptor in [16, 28, 40] {
+        guest.0[0][descriptor..descriptor + 4].copy_from_slice(&80u32.to_le_bytes());
+        guest.0[0][descriptor + 4..descriptor + 8].copy_from_slice(&4u32.to_le_bytes());
+    }
+    let ty = ValueType::Array {
+        element: Box::new(ValueType::String),
+        length: 3,
+    };
+    guest.1.limit = Some(152);
+    guest.1.fail_release = Some(140);
+    let error = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap_err();
+    assert_eq!(
+        error,
+        "mock allocation refused; package copy rollback failed: mock release refused"
+    );
+    assert_eq!(guest.1.released, [(1, 140), (1, 128)]);
+    assert_eq!(&guest.0[1][16..52], &[0x55; 36]);
 }
