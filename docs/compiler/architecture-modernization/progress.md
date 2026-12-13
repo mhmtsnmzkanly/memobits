@@ -1964,3 +1964,15 @@ then restore the success path's scope. The one-page test checks the full
   Strict workspace Clippy and formatting passed. Full workspace tests and
   remote CI were not run.
 - Next: exercise a string-bearing error across multiple propagation frames.
+
+### 2026-12-13 — Owned errors across three propagation frames
+
+Added a one-page package test with a staged owned argument, a temporary
+borrow and an outer local. Each of twelve iterations keeps the error live
+through a second successful call before checking code 37 and all 8195 bytes
+of the imported message. No compiler or runtime change was needed.
+
+- All 23 fixed package tests passed with and without default features.
+  The CLI package filter passed 18 tests. Strict workspace Clippy and
+  formatting passed. Full workspace tests and remote CI were not run.
+- Next: exercise cleanup when a caller discards a propagated owned error.

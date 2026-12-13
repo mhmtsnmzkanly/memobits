@@ -789,3 +789,61 @@ fn third_argument_propagation_preserves_owned_error_message() {
     );
     check_echo_limits(&fixture, 1, 1, 42, None);
 }
+
+#[test]
+fn owned_error_survives_three_propagation_frames_in_fixed_memory() {
+    let fixture = mixed_import_fixture("memobits-nested-error-message");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        pub type MessageError: Error { pub message: string }
+        fn checked(ok: bool) -> u32 ! MessageError {
+            if ok { return Ok(1); }
+            let detail := echo(false);
+            Err(MessageError { code: 37, message: detail })
+        }
+        fn add_owned(text: string, n: u32) -> u32 {
+            assert(text.starts_with("A"));
+            text.len() + n
+        }
+        fn add_borrowed(text: borrow string, n: u32) -> u32 {
+            assert(text.starts_with("A"));
+            text.len() + n
+        }
+        fn inner(ok: bool) -> u32 ! MessageError {
+            let n := add_owned(echo(true), checked(ok)?);
+            Ok(n)
+        }
+        fn middle(ok: bool) -> u32 ! MessageError {
+            let n := add_borrowed(echo(true).borrow(), inner(ok)?);
+            Ok(n)
+        }
+        fn outer(ok: bool) -> u32 ! MessageError {
+            let local := echo(true);
+            let n := middle(ok)?;
+            Ok(local.len() + n)
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let code := match outer(false) {
+                    Err(e) => {
+                        let value := match outer(true) {
+                            Ok(n) => n,
+                            Err(_) => 0,
+                        };
+                        assert(value == 24586);
+                        assert(e.message.starts_with("B"));
+                        let expected := echo(false);
+                        assert(e.message.len() == 8195);
+                        assert(e.message.starts_with(expected.borrow()));
+                        e.code
+                    },
+                    Ok(_) => 0,
+                };
+                assert(code == 37);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
