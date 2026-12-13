@@ -1976,3 +1976,15 @@ of the imported message. No compiler or runtime change was needed.
   The CLI package filter passed 18 tests. Strict workspace Clippy and
   formatting passed. Full workspace tests and remote CI were not run.
 - Next: exercise cleanup when a caller discards a propagated owned error.
+
+### 2026-12-13 — Discarded propagated errors in fixed memory
+
+A one-page test discards 48 imported error messages across standalone try,
+failed assignment, fallback and wildcard match. It also checks that failed
+assignment preserves the target, success updates it and a separate live
+string retains its prefix and length. No compiler or runtime changes were needed.
+
+- All 24 fixed package tests passed with and without default features.
+  The CLI package filter passed 18 tests. Strict workspace Clippy and
+  formatting passed. Full workspace tests and remote CI were not run.
+- Next: check cleanup when a handler replaces the error with a new owned message.

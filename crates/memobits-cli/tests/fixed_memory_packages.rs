@@ -847,3 +847,44 @@ fn owned_error_survives_three_propagation_frames_in_fixed_memory() {
     );
     check_echo_limits(&fixture, 1, 1, 42, None);
 }
+
+#[test]
+fn discarded_propagated_errors_release_imported_messages() {
+    let fixture = mixed_import_fixture("memobits-discarded-error");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        pub type MessageError: Error { pub message: string }
+        fn checked(ok: bool) -> u32 ! MessageError {
+            if ok { return Ok(42); }
+            let detail := echo(false);
+            Err(MessageError { code: 41, message: detail })
+        }
+        fn attempt(ok: bool) -> u32 ! MessageError {
+            let value := checked(ok)?;
+            Ok(value)
+        }
+        fn run() -> u32 {
+            let retained := echo(true);
+            loop i in 0..12 {
+                try attempt(false);
+                var target: u32 = 7;
+                target = try attempt(false);
+                assert(target == 7);
+                target = try attempt(true);
+                assert(target == 42);
+                let fallback := try attempt(false) else { 13 };
+                assert(fallback == 13);
+                let failed := match attempt(false) {
+                    Err(_) => true,
+                    Ok(_) => false,
+                };
+                assert(failed);
+                assert(retained.starts_with("A"));
+                assert(retained.len() == 8195);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
