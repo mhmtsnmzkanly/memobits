@@ -842,6 +842,11 @@ type GuideQueue<T> { items: List<T> } extend {
         GuideQueue<T> { items: [] }
     }
 
+    fn with_capacity(n: u32) -> Self {
+        let storage: List<T> = List::with_capacity(n);
+        GuideQueue<T> { items: storage }
+    }
+
     fn try_reserve(share self, additional: u32) -> bool {
         self.items.try_reserve(additional)
     }
@@ -874,6 +879,11 @@ type GuideQueue<T> { items: List<T> } extend {
 type GuideIntSet { items: List<u32> } extend {
     fn new() -> Self {
         GuideIntSet { items: [] }
+    }
+
+    fn with_capacity(n: u32) -> Self {
+        let storage: List<u32> = List::with_capacity(n);
+        GuideIntSet { items: storage }
     }
 
     fn try_reserve(share self, additional: u32) -> bool {
@@ -931,6 +941,11 @@ type GuideMapEntry<V> { pub key: u32, pub value: V }
 type GuideIntMap<V> { entries: List<GuideMapEntry<V>> } extend {
     fn new() -> Self {
         GuideIntMap<V> { entries: [] }
+    }
+
+    fn with_capacity(n: u32) -> Self {
+        let storage: List<GuideMapEntry<V>> = List::with_capacity(n);
+        GuideIntMap<V> { entries: storage }
     }
 
     fn try_reserve(share self, additional: u32) -> bool {
@@ -1054,6 +1069,25 @@ test fn queue_preserves_fifo_after_failed_reservation() {
     assert(queue.len() == 2);
     match queue.dequeue() { Some(text) => assert(text.len() == 3), None => assert(false) }
     match queue.dequeue() { Some(text) => assert(text.len() == 1), None => assert(false) }
+}
+
+// These constructors belong to the guide types and use Core List storage.
+test fn library_collections_start_empty_with_reserved_capacity() {
+    var queue: GuideQueue<string> = GuideQueue::with_capacity(2);
+    var set := GuideIntSet::with_capacity(2);
+    var map: GuideIntMap<i32> = GuideIntMap::with_capacity(2);
+    assert(queue.len() == 0);
+    assert(set.len() == 0);
+    assert(map.len() == 0);
+    assert(queue.items.capacity() >= 2);
+    assert(set.items.capacity() >= 2);
+    assert(map.entries.capacity() >= 2);
+    let rejected := queue.try_enqueue("a".concat("b"));
+    assert(rejected.is_none());
+    assert(set.try_insert(42).is_some());
+    let unused := map.try_put(7, 42);
+    assert(unused.is_none());
+    assert(map.get_or(7, 0) == 42);
 }
 
 test fn set_distinguishes_duplicate_from_failed_reservation() {

@@ -78,6 +78,9 @@ modules reserve a bounded reusable pool when needed. See the
 
 The [guide](../../../examples/guide/src/collections.mb) uses ordinary types
 and methods. These do not introduce compiler primitives or host imports.
+Each guide type delegates `with_capacity(n)` to `List::with_capacity(n)`.
+The resulting collection starts empty with room for at least `n` elements.
+For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
 
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |

@@ -2013,3 +2013,34 @@ string leaked on every failure. No compiler or runtime changes were needed.
   The CLI package filter passed 18 tests. Strict workspace Clippy and
   formatting passed. Full workspace tests and remote CI were not run.
 - Next: review remaining package acceptance criteria against the execution plan.
+
+### 2026-12-13 — MEM-01 acceptance review and collection capacity
+
+Reviewed bundle tip f5a2f01 on main 1a22a2a with rustc 1.98.1. The remote
+Full CI success covers main only. The fixed-list example guards 100 pushes.
+The allocation tests cover pool exhaustion, nested cleanup, reuse and
+component memory shape. Package tests cover source conflicts, binary echo,
+bundled and external modules. The Wasm stack suite checks denied host growth.
+
+Added with_capacity to the three List-backed guide collections. The one-page
+test now requests storage for 2048 owned map entries, 2730 queue elements
+and 8192 set elements in sequence, checking refusal and reuse. The guide
+checks initial length, capacity and insertion. Corrected stale fixed-memory
+claims in the CLI documentation and formatted the prior error message test.
+
+- Default features: cargo test --locked -p memobits-cli with --test alloc_layer
+  (22 passed) and --test fixed_memory_packages (26 passed). The command
+  cargo test --locked -p memobits-wasm --test stack passed 41 tests.
+- mb test --project examples/guide/project.toml passed 300 tests (was 299).
+  The documented source, standalone run and exec, and component exec returned
+  Ok(i32(42)). Compared with f5a2f01 using the same compiler, the guide core
+  module (3694 bytes) and component (4060 bytes) are byte-identical, including
+  imports. Workspace check, strict Clippy and formatting passed.
+- cargo test --locked -p memobits-cli --test examples_documented initially
+  failed formatting in enums_outcomes.mb. After formatting, all four checks
+  passed across the guide and 72 topic, application and game projects.
+- MEM-01 remains open. Queue, Set and Map are guide examples, not shared
+  Core APIs. Next: inventory reusable collection exports and supported
+  import paths before moving the examples into a library. Preserve accepted
+  legacy List and Box imports. Full workspace tests, light profile, smoke
+  scripts and remote CI for the bundle remain unverified in this review.

@@ -179,7 +179,7 @@ test fn propagate_owned_error_message() {
             assert(error.message.len() == 9);
             assert(error.message.starts_with("bad token"));
             error.code
-        },
+        }
         Ok(_) => 0,
     };
     assert(code == 31);

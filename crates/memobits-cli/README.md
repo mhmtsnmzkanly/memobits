@@ -115,8 +115,8 @@ no exponent, `3` for 3.0, `-0`, `NaN`, `inf`, `-inf`; the formatter is in the
 artifact only when a float placeholder is reachable) and every other
 type TE017 "cannot interpolate a value of type". An interpolating literal is an
 owned heap `string` built with one length pass and one allocation, valid in
-any position that accepts a String value; under `[build] alloc = false` it is
-TE033. A literal without placeholders stays a static literal.
+any position that accepts a String value. Under `[build] alloc = false` it uses
+the fixed pool. A literal without placeholders stays a static literal.
 Module constants: `const NAME: T = expr;` and `pub const NAME: T = expr;` at module
 level. `T` is required (SE002 without it) and must be an integer type, `f32`, `f64`,
 `bool`, `char` or `string` (TE017). The value is computed at compile time from
@@ -210,8 +210,9 @@ value is expected (function result, annotated `let`/`var`, struct field, enum pa
 tuple/array/List element, `T?`, owned argument) captures by move into a heap environment
 owned by the value (`fn make_adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }`);
 primitives are copied, a String/List/Box/struct moves (the variable is BE001 afterwards),
-a `borrow`/`share` parameter or a second-class closure cannot be captured (TE017), and
-`[build] alloc = false` rejects it (TE033). The value owns its environment: moving,
+a `borrow`/`share` parameter or a second-class closure cannot be captured (TE017).
+With `[build] alloc = false`, the environment uses
+the fixed pool. The value owns its environment: moving,
 storing, returning, `replace` and scope end release it once; copying a closure with an
 environment is rejected (BE001; `List::get`/a field read are TE022: call in place with
 `xs[i](x)`). Every function value (H5b) is a move-only owner with a nullable environment,
@@ -453,13 +454,15 @@ sets the stack used by `mb build` and `mb run`. A function frame larger than the
 stack is an LE900 compile error; exhausting the stack at run time reports RE008.
 
 `[build] alloc = true|false` (default `true`) selects growable or fixed guest
-memory. `List<T>` is available without an import; existing `use alloc::List;`
-imports remain valid. With `alloc = false`, any `alloc` import is ME012 and
-linear memory cannot grow. Heap-producing String operations (`concat`,
-`push_str`, `slice`, `to_utf8_string`) and runtime string interpolation use the
-configured reusable fixed pool and trap if a request cannot fit. Owned
-closures with captures use the same pool. `Box` remains gated by TE033. String
-literals and read-only string operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`,
+memory. Core provides `List<T>` and `Box<T>` without imports. Existing
+`use alloc::List;` and `use alloc::Box;` imports work in both modes.
+With `alloc = false`, List storage, Box payloads, captured closure environments,
+heap-producing String operations (`concat`, `push_str`, `slice`, `to_utf8_string`)
+and runtime interpolation share a reusable pool. Set `fixed_heap_pages` to
+choose its size in 64 KiB pages. If omitted, the compiler estimates known
+requests. Dynamic allocations can still exhaust the pool. Infallible requests
+trap on exhaustion. Use `try_reserve` or `try_push` to handle List refusal.
+String literals and read-only string operations (`len`, `byte_at`, `scalar_at`, `is_char_boundary`,
 `validate_utf8`, `view_str`) do not allocate; literals without placeholders
 stay static. Fixed-memory modules omit `memory.grow` and set the memory
 maximum to its minimum. The setting applies to `check`, `build`, `run` and `test`

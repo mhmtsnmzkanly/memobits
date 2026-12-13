@@ -654,8 +654,8 @@ fn map_rejection_keeps_the_value() {
     assert(m.get_or(0, 0) == 17);
 }
 fn map_rejection_returns_owned_text() {
-    var map: GuideIntMap<string> = GuideIntMap::new();
-    assert(map.try_reserve(2048));
+    var map: GuideIntMap<string> = GuideIntMap::with_capacity(2048);
+    assert(map.entries.capacity() >= 2048);
     let cap := map.entries.capacity();
     loop i in 0..cap {
         map.entries.push(GuideMapEntry<string> { key: i, value: "old" });
@@ -673,9 +673,9 @@ fn map_rejection_returns_owned_text() {
     assert(map.entries[0].value.len() == 4);
 }
 fn queue_rejection_keeps_an_owner() {
-    var q: GuideQueue<string> = GuideQueue::new();
     // 2730 twelve-byte descriptors fit in the previous 32 KiB block.
-    assert(q.try_reserve(2730));
+    var q: GuideQueue<string> = GuideQueue::with_capacity(2730);
+    assert(q.items.capacity() >= 2730);
     let cap := q.items.capacity();
     loop i in 0..cap { q.enqueue("x"); }
     let result := q.try_enqueue("a".concat("bc"));
@@ -683,8 +683,8 @@ fn queue_rejection_keeps_an_owner() {
     assert(q.len() == cap);
 }
 fn set_rejection_differs_from_duplicate() {
-    var s := GuideIntSet::new();
-    assert(s.try_reserve(8192));
+    var s := GuideIntSet::with_capacity(8192);
+    assert(s.items.capacity() >= 8192);
     let cap := s.items.capacity();
     loop i in 0..cap { s.items.push(i); }
     let result := s.try_insert(cap);
