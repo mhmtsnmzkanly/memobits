@@ -1936,3 +1936,31 @@ has one 64 KiB page. Twelve lost payloads would exceed that budget.
 - No new runtime bug reproduced. This step changes tests and this ledger.
   Next: check propagation of a failed outcome from a later argument with
   multiple imported temporaries still live.
+
+### 2026-12-13 — Result propagation during third argument evaluation
+
+Reused the one-page mixed import fixture to exercise an owned string and
+a temporary borrow while the third argument evaluates `checked(ok)?`.
+Twelve iterations alternate propagation of error code 17 with successful
+calls that verify both string identities and the result 16391. No leak
+was observed under this workload. No compiler or runtime changes were needed.
+
+- All 21 fixed package tests passed with and without default features.
+  The CLI package filter passed 18 tests. Formatting and strict workspace
+  Clippy passed. Full workspace tests and remote CI were not run.
+- Next: propagate an error carrying an owned string and verify that cleanup
+  preserves the payload for the caller.
+
+### 2026-12-13 — Preserve owned error messages through postfix propagation
+
+Postfix propagation failed IR validation (TE018) when the error owned a
+string. Bind the extracted error to a scoped owner before rebuilding Err,
+then restore the success path's scope. The one-page test checks the full
+8195-byte imported message after further allocations over twelve iterations.
+
+- Passed 22 fixed package tests with and without default features, 18 CLI
+  package tests, 23 analysis unit tests and 299 guide tests. Source, core
+  Wasm (run and exec) and component execution all returned Ok(i32(42)).
+  Strict workspace Clippy and formatting passed. Full workspace tests and
+  remote CI were not run.
+- Next: exercise a string-bearing error across multiple propagation frames.

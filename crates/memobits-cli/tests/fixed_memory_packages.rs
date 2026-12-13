@@ -674,9 +674,8 @@ fn later_argument_exit_releases_imported_lists() {
     check_staged_result("List<string>", "", r#"["PAYLOAD"]"#, "v[0].len()");
 }
 
-#[test]
-fn third_argument_exit_releases_owned_and_borrowed_imports_together() {
-    let fixture = Fixture::new("memobits-staged-mixed-imports");
+fn mixed_import_fixture(name: &str) -> Fixture {
+    let fixture = Fixture::new(name);
     let payload = "ş".repeat(4097);
     fixture.write(
         "codec/src/api.mb",
@@ -686,6 +685,12 @@ fn third_argument_exit_releases_owned_and_borrowed_imports_together() {
         }}"#
         ),
     );
+    fixture
+}
+
+#[test]
+fn third_argument_exit_releases_owned_and_borrowed_imports_together() {
+    let fixture = mixed_import_fixture("memobits-staged-mixed-imports");
     fixture.write(
         "src/main.mb",
         r#"use codec::echo;
@@ -701,6 +706,83 @@ fn third_argument_exit_releases_owned_and_borrowed_imports_together() {
             loop i in 0..12 {
                 assert(attempt(true) == 42);
                 assert(attempt(false) == 16391);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
+
+#[test]
+fn third_argument_propagation_releases_owned_and_borrowed_imports() {
+    let fixture = mixed_import_fixture("memobits-staged-result-propagation");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        fn checked(ok: bool) -> u32 ! Error {
+            if !ok { return Err(Error { code: 17 }); }
+            Ok(1)
+        }
+        fn combine(a: string, b: borrow string, n: u32) -> u32 {
+            assert(a.starts_with("A"));
+            assert(b.starts_with("B"));
+            assert(n == 1);
+            a.len() + b.len() + n
+        }
+        fn attempt(ok: bool) -> u32 ! Error {
+            Ok(combine(echo(true), echo(false).borrow(), checked(ok)?))
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let code := match attempt(false) {
+                    Err(e) => e.code,
+                    Ok(_) => 0,
+                };
+                assert(code == 17);
+                let value := match attempt(true) {
+                    Ok(v) => v,
+                    Err(_) => 0,
+                };
+                assert(value == 16391);
+            }
+            42
+        }"#,
+    );
+    check_echo_limits(&fixture, 1, 1, 42, None);
+}
+
+#[test]
+fn third_argument_propagation_preserves_owned_error_message() {
+    let fixture = mixed_import_fixture("memobits-staged-error-message");
+    fixture.write(
+        "src/main.mb",
+        r#"use codec::echo;
+        pub type MessageError: Error { pub message: string }
+        fn checked() -> u32 ! MessageError {
+            let detail := echo(false);
+            Err(MessageError { code: 31, message: detail })
+        }
+        fn combine(a: string, b: borrow string, n: u32) -> u32 {
+            a.len() + b.len() + n
+        }
+        fn attempt() -> u32 ! MessageError {
+            let value := combine(echo(true), echo(false).borrow(), checked()?);
+            Ok(value)
+        }
+        fn run() -> u32 {
+            loop i in 0..12 {
+                let code := match attempt() {
+                    Err(e) => {
+                        let other := echo(true);
+                        assert(other.starts_with("A"));
+                        let expected := echo(false);
+                        assert(e.message.len() == 8195);
+                        assert(e.message.starts_with(expected.borrow()));
+                        e.code
+                    },
+                    Ok(_) => 0,
+                };
+                assert(code == 31);
             }
             42
         }"#,

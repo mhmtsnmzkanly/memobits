@@ -4048,6 +4048,7 @@ impl<'a> Builder<'a> {
         let Type::Enum(ret_enum_id) = self.function.signature.result.as_ref().clone() else {
             unreachable!("checked propagate return type")
         };
+        let error_scope = self.owned_locals.len();
         let err_payload = match err_payload_ty {
             Some(err_ty) => {
                 let extracted = self.emit(
@@ -4057,9 +4058,17 @@ impl<'a> Builder<'a> {
                         variant: 1,
                         field: 0,
                     },
-                    Some(err_ty),
+                    Some(err_ty.clone()),
                 )?;
-                vec![consume(extracted)]
+                // Give the extracted owner a destination before rebuilding Err.
+                if self.is_string_owner_struct(&err_ty) {
+                    let owner = self.hidden_local("propagated error", err_ty, span);
+                    self.bind_local(owner, consume(extracted), span);
+                    self.owned_locals.push(owner);
+                    vec![consume(op(Source::Local(owner), span))]
+                } else {
+                    vec![consume(extracted)]
+                }
             }
             None => Vec::new(),
         };
@@ -4073,6 +4082,7 @@ impl<'a> Builder<'a> {
             Some(Type::Enum(ret_enum_id)),
         )?;
         self.return_from_body(Some(consume(ret_val)), span);
+        self.owned_locals.truncate(error_scope);
 
         self.current = Some(ok_block);
         match ok_payload_ty {

@@ -161,6 +161,30 @@ fn checked_length(text: borrow string) -> u32 ! MessageError {
     Ok(text.len())
 }
 
+fn fail_with_detail() -> u32 ! MessageError {
+    let detail := "bad ".concat("token");
+    let error := message_error(detail);
+    Err(error)
+}
+
+fn propagate_detail() -> u32 ! MessageError {
+    let length := fail_with_detail()?;
+    Ok(length)
+}
+
+// The caller owns the message after ? returns the error.
+test fn propagate_owned_error_message() {
+    let code := match propagate_detail() {
+        Err(error) => {
+            assert(error.message.len() == 9);
+            assert(error.message.starts_with("bad token"));
+            error.code
+        },
+        Ok(_) => 0,
+    };
+    assert(code == 31);
+}
+
 test fn derived_error_with_string_message() {
     let detail := "bad ".concat("token");
     let built := message_error(detail);
