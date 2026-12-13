@@ -709,6 +709,10 @@ fn set_rejection_differs_from_duplicate() {
 }
 
 fn collections_consumer(name: &str, imports: &str) -> Fixture {
+    collections_with_build(name, imports, "alloc=false\nfixed_heap_pages=1")
+}
+
+fn collections_with_build(name: &str, imports: &str, build: &str) -> Fixture {
     let project = Fixture::new(name);
     project.write(
         "lib/project.toml",
@@ -721,7 +725,7 @@ fn collections_consumer(name: &str, imports: &str) -> Fixture {
     project.write(
         "project.toml",
         format!(
-            "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n\
+            "[package]\nname='app'\nentry='main::run'\n[build]\n{build}\n\
          [dependencies.containers]\ntype='source'\nsrc='lib'\nimport=[{imports}]\n"
         ),
     );
@@ -846,5 +850,98 @@ fn public_collections_recover_after_fixed_pool_refusal() {
         let run = project.run(args);
         succeeds(&run);
         assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn public_collections_handle_host_growth_limits() {
+    let project = collections_with_build(
+        "memobits-source-collections-growth",
+        "'api::Queue','api::IntSet','api::IntMap'",
+        "alloc=true\nstack_size=10240",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+        use containers::{Queue, IntSet, IntMap};
+
+        fn run() -> i32 {
+            // Keep 40 KiB live beside the 10 KiB stack. After filling all
+            // three collections, even the smallest growth needs another page.
+            let a: List<u8> = List::with_capacity(32768);
+            let b: List<u8> = List::with_capacity(8192);
+            var q: Queue<string> = Queue::with_capacity(256);
+            var s := IntSet::with_capacity(1024);
+            var m: IntMap<string> = IntMap::with_capacity(256);
+            let qc := q.capacity();
+            let sc := s.capacity();
+            let mc := m.capacity();
+            loop i in 0..qc { q.enqueue("old"); }
+            loop i in 0..sc { assert(s.insert(i)); }
+            loop i in 0..mc { m.put(i, "old"); }
+
+            let queued := q.try_enqueue("queue".concat(" value"));
+            let inserted := s.try_insert(sc);
+            let mapped := m.try_put(mc, "map".concat(" value"));
+            assert(a.capacity() + b.capacity() == 40960);
+            assert(s.contains(0));
+            match queued {
+                Some(text) => {
+                    assert(text.starts_with("queue value"));
+                    assert(q.len() == qc);
+                    assert(q.capacity() == qc);
+                    assert(s.len() == sc);
+                    assert(s.capacity() == sc);
+                    assert(inserted.is_none());
+                    assert(!s.contains(sc));
+                    assert(m.len() == mc);
+                    assert(m.capacity() == mc);
+                    match mapped {
+                        Some(value) => assert(value.starts_with("map value")),
+                        None => assert(false),
+                    }
+                    assert(m.remove(0));
+                    match q.dequeue() { Some(v) => assert(v.starts_with("old")), None => assert(false) }
+                    1
+                },
+                None => {
+                    assert(q.len() == qc + 1);
+                    assert(s.len() == sc + 1);
+                    match inserted { Some(added) => assert(added), None => assert(false) }
+                    assert(s.contains(sc));
+                    assert(mapped.is_none());
+                    assert(m.len() == mc + 1);
+                    assert(m.remove(mc));
+                    loop i in 0..qc {
+                        match q.dequeue() { Some(v) => assert(v.starts_with("old")), None => assert(false) }
+                    }
+                    match q.dequeue() { Some(v) => assert(v.starts_with("queue value")), None => assert(false) }
+                    2
+                },
+            }
+        }"#,
+    );
+    let bytes = project.artifact("growable.wasm");
+    let layout = shape(&bytes);
+    assert!(layout.grows);
+    assert_eq!(layout.memory.unwrap().0, 1);
+    let engine = wasmtime::Engine::default();
+    let module = wasmtime::Module::new(&engine, &bytes).unwrap();
+    for (pages, expected) in [(1, 1), (2, 2)] {
+        let limits = wasmtime::StoreLimitsBuilder::new()
+            .memory_size(pages * 65_536)
+            .build();
+        let mut store = wasmtime::Store::new(&engine, limits);
+        store.limiter(|limits| limits);
+        let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+        let run = instance
+            .get_typed_func::<(), i32>(&mut store, "main")
+            .unwrap();
+        for i in 0..4 {
+            let result = run
+                .call(&mut store, ())
+                .unwrap_or_else(|error| panic!("host limit {pages} page(s), call {i}: {error:?}"));
+            assert_eq!(result, expected, "host limit {pages} page(s), call {i}");
+        }
     }
 }

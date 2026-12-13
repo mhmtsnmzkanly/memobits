@@ -2094,3 +2094,20 @@ Source, standalone Wasmi and Wasmtime returned 42 without memory.grow.
   tests, the examples corpus and remote CI were not rerun.
 - Next: verify the public collection consumer under host-denied growth
   with allocation enabled, comparing the same artifact at two host limits.
+
+### 2026-12-13 — Host growth limits for the collection source package
+
+Built one growable consumer and ran it four times per Wasmtime instance.
+At a one-page host limit all three collections refused insertion, retained
+length and capacity, and returned rejected queue and map strings. At two
+pages all three grew. The test checks queue order, set membership and map
+removal. An initial 8 KiB stack left room for the queue alone to grow.
+The final 10 KiB stack makes all three operations require additional memory.
+
+- From f7747e3, cargo test --locked -p memobits-cli --test alloc_layer
+  --test fixed_memory_packages passed 25 and 26 tests with defaults and
+  with --no-default-features. The host limit test uses the Wasmtime dev
+  dependency in both builds. Strict workspace Clippy and formatting passed.
+  No compiler or library changes. Full workspace tests, example corpus and
+  remote CI were not rerun.
+- Next: verify equivalent guest behavior under Wasmi host limits.
