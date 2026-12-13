@@ -927,9 +927,12 @@ fn public_collections_handle_host_growth_limits() {
     assert_eq!(layout.memory.unwrap().0, 1);
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::new(&engine, &bytes).unwrap();
+    let interpreter = wasmi::Engine::default();
+    let interpreted = wasmi::Module::new(&interpreter, &bytes).unwrap();
     for (pages, expected) in [(1, 1), (2, 2)] {
+        let limit = pages * 65_536;
         let limits = wasmtime::StoreLimitsBuilder::new()
-            .memory_size(pages * 65_536)
+            .memory_size(limit)
             .build();
         let mut store = wasmtime::Store::new(&engine, limits);
         store.limiter(|limits| limits);
@@ -937,11 +940,29 @@ fn public_collections_handle_host_growth_limits() {
         let run = instance
             .get_typed_func::<(), i32>(&mut store, "main")
             .unwrap();
+
+        let limits = wasmi::StoreLimitsBuilder::new().memory_size(limit).build();
+        let mut interpreted_store = wasmi::Store::new(&interpreter, limits);
+        interpreted_store.limiter(|limits| limits);
+        let interpreted_instance = wasmi::Linker::new(&interpreter)
+            .instantiate_and_start(&mut interpreted_store, &interpreted)
+            .unwrap();
+        let interpret = interpreted_instance
+            .get_typed_func::<(), i32>(&interpreted_store, "main")
+            .unwrap();
+
         for i in 0..4 {
-            let result = run
+            let native = run
                 .call(&mut store, ())
-                .unwrap_or_else(|error| panic!("host limit {pages} page(s), call {i}: {error:?}"));
-            assert_eq!(result, expected, "host limit {pages} page(s), call {i}");
+                .unwrap_or_else(|error| panic!("Wasmtime, {pages} page(s), call {i}: {error:?}"));
+            let guest = interpret
+                .call(&mut interpreted_store, ())
+                .unwrap_or_else(|error| panic!("Wasmi, {pages} page(s), call {i}: {error:?}"));
+            assert_eq!(
+                (native, guest),
+                (expected, expected),
+                "(Wasmtime, Wasmi), {pages} page(s), call {i}"
+            );
         }
     }
 }

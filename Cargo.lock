@@ -514,6 +514,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "wasm-encoder 0.263.0",
+ "wasmi",
  "wasmparser 0.263.0",
  "wasmtime",
  "wit-parser",

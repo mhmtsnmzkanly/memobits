@@ -2111,3 +2111,18 @@ The final 10 KiB stack makes all three operations require additional memory.
   No compiler or library changes. Full workspace tests, example corpus and
   remote CI were not rerun.
 - Next: verify equivalent guest behavior under Wasmi host limits.
+
+### 2026-12-13 — Wasmi and Wasmtime collection growth parity
+
+The CLI test now loads the same growable artifact in both engines. Four
+calls per instance verified refusal at 64 KiB and successful growth at
+128 KiB for Queue, IntSet and IntMap. Wasmi is a direct CLI dev dependency
+using the version already locked for the runtime. No guest code changed.
+
+- From a573f18, cargo test --locked -p memobits-cli --test alloc_layer
+  --test fixed_memory_packages passed 25 and 26 tests with defaults and
+  with --no-default-features. Both engines ran in each configuration.
+  Workspace formatting and strict Clippy passed. Full workspace tests,
+  the examples corpus and remote CI were not rerun.
+- Next: run the remaining MEM-01 workspace and smoke verification gates
+  before deciding whether to close the package.
