@@ -644,6 +644,7 @@ fn string_package_bridge(
                         &package_types,
                         &package_enums,
                     )
+                    .map_err(|error| format!("callee argument copy: {error}"))
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
@@ -731,6 +732,7 @@ fn string_package_bridge(
                         &package_types,
                         &package_enums,
                     )
+                    .map_err(|error| format!("callee argument copy: {error}"))
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
@@ -835,6 +837,7 @@ fn string_package_bridge(
                         &package_types,
                         &package_enums,
                     )
+                    .map_err(|error| format!("callee argument copy: {error}"))
                 };
                 if let Err(error) = copied {
                     release_package(&mut caller, release, block)?;
@@ -1082,6 +1085,7 @@ fn string_package_bridge(
                                 &package_types,
                                 &package_enums,
                             )
+                            .map_err(|error| format!("caller result copy: {error}"))
                         };
                         let cleanup = {
                             let mut access = WasmtimePackageAccess {
@@ -1142,6 +1146,7 @@ fn string_package_bridge(
                                 &package_types,
                                 &package_enums,
                             )
+                            .map_err(|error| format!("caller result copy: {error}"))
                         };
                         let rehomed = if copied.is_ok() {
                             let mut access = WasmtimePackageAccess {
@@ -1236,6 +1241,7 @@ fn string_package_bridge(
                                 &package_types,
                                 &package_enums,
                             )
+                            .map_err(|error| format!("caller result copy: {error}"))
                         };
                         let rehomed = if copied.is_ok() {
                             let mut access = WasmtimePackageAccess {
@@ -1359,6 +1365,7 @@ fn string_package_bridge(
                                 &package_types,
                                 &package_enums,
                             )
+                            .map_err(|error| format!("caller result copy: {error}"))
                         };
                         let cleanup = {
                             let mut access = WasmtimePackageAccess {

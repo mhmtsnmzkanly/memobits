@@ -1800,3 +1800,21 @@ See the [Core inventory](core-inventory.md) for deferred L21 decisions.
   Clippy passed. Full workspace tests and remote CI were not rerun.
 - Next: propagate the transfer direction for nested package values and
   test allocation refusal during partial aggregate copies.
+
+### 2026-12-13 — Nested package transfer failures
+
+Working tree following 7baea40. Both engines now distinguish argument
+copies into the callee from result copies back to the caller. A two-element
+List test reproduced a stale destination descriptor after allocation of
+the second string failed. List copies now publish the descriptor only after
+all children succeed. The regression checks reverse release order, unchanged
+source bytes and an untouched destination descriptor. This guarantee applies
+to the List descriptor, not to arbitrary inline record or array writes.
+
+- Local suites passed: package ABI 21, fixed memory packages 8 with and
+  without default features, CLI package filter 18, runtime with Wasmtime
+  32 and guide 298. Strict workspace Clippy, rustfmt and whitespace passed.
+- The nested list test covers both directions of a refused 70,000-byte
+  copy and a successful transfer via source, Wasmi and Wasmtime. No language
+  or binary layout changes. Full workspace tests and remote CI were not run.
+- Next: check partial writes to inline record and array destinations.

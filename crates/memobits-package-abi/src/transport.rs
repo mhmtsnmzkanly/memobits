@@ -622,16 +622,6 @@ fn copy_value_inner<G: GuestMemory>(
             let block = guest.reserve(target_memory, reserve, byte_length)?;
             allocations.push(block);
             let address = block.checked_add(8).ok_or("List data address overflow")?;
-            write_descriptor(
-                guest,
-                target_memory,
-                target,
-                OwnedDescriptor {
-                    address,
-                    length: descriptor.length,
-                    allocation: block,
-                },
-            )?;
             for index in 0..descriptor.length {
                 let offset = index
                     .checked_mul(stride)
@@ -663,7 +653,18 @@ fn copy_value_inner<G: GuestMemory>(
                     guest.write(target_memory, target_element, &value)?;
                 }
             }
-            Ok(())
+            // Publish only after every child succeeds. Rollback frees the
+            // list block if any nested allocation or validation fails.
+            write_descriptor(
+                guest,
+                target_memory,
+                target,
+                OwnedDescriptor {
+                    address,
+                    length: descriptor.length,
+                    allocation: block,
+                },
+            )
         }
         ValueType::Array { element, length } => {
             let stride = element_stride(element, types, enums)?;

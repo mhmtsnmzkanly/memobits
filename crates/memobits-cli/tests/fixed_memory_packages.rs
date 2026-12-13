@@ -287,45 +287,91 @@ fn string_transfer_reports_the_side_that_refused_the_copy() {
                 r#"use codec::echo; fn run() -> u32 {{ let text := echo("{text}"); text.len() }}"#
             ),
         );
-        fixture.write(
+        check_echo_limits(&fixture, callee, caller, bytes, refused);
+    }
+}
+
+#[test]
+fn nested_list_transfer_reports_direction_after_a_partial_copy() {
+    let fixture = Fixture::new("memobits-nested-transfer-limits");
+    fixture.write(
+        "codec/src/api.mb",
+        "pub fn echo(rows: List<List<string>>) -> List<List<string>> { rows }",
+    );
+    // The first element fits. The second literal only needs heap space
+    // when the bridge copies it to the other module and back.
+    let text = "ş".repeat(35_000);
+    fixture.write(
+        "src/main.mb",
+        format!(
+            r#"use codec::echo;
+            fn run() -> u32 {{
+                let rows: List<List<string>> = [["first", "{text}"]];
+                let copied := echo(rows);
+                assert(copied[0][0].starts_with("first"));
+                copied[0][1].len()
+            }}"#
+        ),
+    );
+    for (callee, caller, direction) in [
+        (1, 2, Some("callee argument copy")),
+        (2, 1, Some("caller result copy")),
+        (2, 2, None),
+    ] {
+        let error = direction.map(|step| {
+            format!(
+            "{step}: package memory allocation failed: nested package value requested 70000 bytes"
+        )
+        });
+        check_echo_limits(&fixture, callee, caller, 70_000, error.as_deref());
+    }
+}
+
+fn check_echo_limits(
+    fixture: &Fixture,
+    callee: u32,
+    caller: u32,
+    bytes: usize,
+    refused: Option<&str>,
+) {
+    fixture.write(
             "codec/project.toml",
             format!("[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages={callee}\n[export]\necho='api::echo'\n"),
         );
-        fixture.write(
+    fixture.write(
             "project.toml",
             format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages={caller}\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\n"),
         );
-        let library = fixture.run(&[
-            "build",
-            "--lib",
-            "--project",
-            "codec/project.toml",
-            "--output",
-            "codec.wasm",
-        ]);
-        assert!(library.status.success(), "{library:?}");
-        let build = fixture.run(&["build", "--output", "app.wasm"]);
-        assert!(build.status.success(), "{build:?}");
-        for file in ["codec.wasm", "app.wasm"] {
-            assert!(!has_memory_grow(&fs::read(fixture.0.join(file)).unwrap()));
-        }
-        for args in [
-            &["run"][..],
-            &["run", "app.wasm"],
-            #[cfg(feature = "wasmtime")]
-            &["exec", "app.wasm"],
-        ] {
-            let output = fixture.run(args);
-            if let Some(step) = refused {
-                assert!(!output.status.success(), "{args:?}");
-                let error = String::from_utf8_lossy(&output.stderr);
-                assert!(error.contains("RE007"), "{error}");
-                assert!(error.contains(step), "{error}");
-            } else {
-                assert!(output.status.success(), "{output:?}");
-                let ty = if args.len() == 1 { "u32" } else { "i32" };
-                assert_eq!(output.stdout, format!("Result: {ty}({bytes})\n").as_bytes());
-            }
+    let library = fixture.run(&[
+        "build",
+        "--lib",
+        "--project",
+        "codec/project.toml",
+        "--output",
+        "codec.wasm",
+    ]);
+    assert!(library.status.success(), "{library:?}");
+    let build = fixture.run(&["build", "--output", "app.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    for file in ["codec.wasm", "app.wasm"] {
+        assert!(!has_memory_grow(&fs::read(fixture.0.join(file)).unwrap()));
+    }
+    for args in [
+        &["run"][..],
+        &["run", "app.wasm"],
+        #[cfg(feature = "wasmtime")]
+        &["exec", "app.wasm"],
+    ] {
+        let output = fixture.run(args);
+        if let Some(step) = refused {
+            assert!(!output.status.success(), "{args:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("RE007"), "{error}");
+            assert!(error.contains(step), "{error}");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            let ty = if args.len() == 1 { "u32" } else { "i32" };
+            assert_eq!(output.stdout, format!("Result: {ty}({bytes})\n").as_bytes());
         }
     }
 }

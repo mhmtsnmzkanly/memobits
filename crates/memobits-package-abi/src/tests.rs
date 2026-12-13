@@ -1,7 +1,19 @@
 use super::*;
 use crate::codec::{append_custom_section, custom_sections};
 
-struct Guest([Vec<u8>; 2]);
+#[derive(Default)]
+struct MockAllocator {
+    limit: Option<usize>,
+    released: Vec<(usize, u32)>,
+}
+
+struct Guest([Vec<u8>; 2], MockAllocator);
+
+impl Guest {
+    fn new(memories: [Vec<u8>; 2]) -> Self {
+        Self(memories, MockAllocator::default())
+    }
+}
 
 impl GuestMemory for Guest {
     type Memory = usize;
@@ -37,6 +49,13 @@ impl GuestMemory for Guest {
         length: u32,
     ) -> Result<u32, String> {
         let bytes = &mut self.0[memory];
+        if self
+            .1
+            .limit
+            .is_some_and(|limit| bytes.len() + length as usize + 8 > limit)
+        {
+            return Err("mock allocation refused".into());
+        }
         let block = u32::try_from(bytes.len()).map_err(|_| "mock memory too large")?;
         bytes.resize(bytes.len() + length as usize + 8, 0);
         bytes[block as usize..block as usize + 4].copy_from_slice(&length.to_le_bytes());
@@ -45,17 +64,18 @@ impl GuestMemory for Guest {
 
     fn release(
         &mut self,
-        _memory: Self::Memory,
+        memory: Self::Memory,
         _release: Self::Allocator,
-        _block: u32,
+        block: u32,
     ) -> Result<(), String> {
+        self.1.released.push((memory, block));
         Ok(())
     }
 }
 
 #[test]
 fn borrowed_string_option_rehomes_its_view_into_the_callers_source() {
-    let mut guest = Guest([vec![0; 128], vec![0; 128]]);
+    let mut guest = Guest::new([vec![0; 128], vec![0; 128]]);
     let put_u32 = |memory: &mut [u8], address: usize, value: u32| {
         memory[address..address + 4].copy_from_slice(&value.to_le_bytes());
     };
@@ -99,7 +119,7 @@ fn borrowed_string_option_rehomes_its_view_into_the_callers_source() {
 
 #[test]
 fn nested_borrowed_string_option_rehomes_each_option_tag() {
-    let mut guest = Guest([vec![0; 128], vec![0; 128]]);
+    let mut guest = Guest::new([vec![0; 128], vec![0; 128]]);
     let put_u32 = |memory: &mut [u8], address: usize, value: u32| {
         memory[address..address + 4].copy_from_slice(&value.to_le_bytes());
     };
@@ -744,7 +764,7 @@ fn fixed_array_signatures_require_v7_and_copy_canonical_inline_values() {
     )
     .is_err());
 
-    let mut guest = Guest([vec![0; 256], vec![0; 256]]);
+    let mut guest = Guest::new([vec![0; 256], vec![0; 256]]);
     guest.0[0][32..44].copy_from_slice(
         &[7i32, -2, 42]
             .into_iter()
@@ -783,7 +803,7 @@ fn record_copy_and_cleanup_transfer_nested_string_ownership() {
         module: "api".into(),
         name: "Label".into(),
     };
-    let mut guest = Guest([vec![0; 1024], vec![0; 1024]]);
+    let mut guest = Guest::new([vec![0; 1024], vec![0; 1024]]);
     guest.0[0][64..68].copy_from_slice(&42i32.to_le_bytes());
     guest.0[0][68..72].copy_from_slice(&24u32.to_le_bytes());
     guest.0[0][72..76].copy_from_slice(&3u32.to_le_bytes());
@@ -922,7 +942,7 @@ fn enum_copy_and_cleanup_touch_only_the_active_variant_payload() {
         module: "api".into(),
         name: "Message".into(),
     };
-    let mut guest = Guest([vec![0; 1024], vec![0; 1024]]);
+    let mut guest = Guest::new([vec![0; 1024], vec![0; 1024]]);
     guest.0[0][64] = 1;
     guest.0[0][68..72].copy_from_slice(&24u32.to_le_bytes());
     guest.0[0][72..76].copy_from_slice(&3u32.to_le_bytes());
@@ -1141,4 +1161,33 @@ fn bundled_dependencies_round_trip_and_reject_duplicate_modules() {
         custom_sections(&bundled, BUNDLED_DEPENDENCY_SECTION).unwrap()[0],
     );
     assert!(bundled_dependencies(&duplicated).is_err());
+}
+
+#[test]
+fn refused_string_copy_releases_partial_list_without_publishing_it() {
+    let mut guest = Guest::new([vec![0; 128], vec![0; 128]]);
+    let source = &mut guest.0[0];
+    // A two-element list at 40 with its allocation header at 32.
+    for (offset, value) in [
+        (16, 40u32),
+        (20, 2),
+        (24, 32),
+        (32, 24),
+        (40, 80),
+        (44, 4),
+        (52, 84),
+        (56, 4),
+    ] {
+        source[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    source[80..88].copy_from_slice(b"abcdefgh");
+    let original = source.clone();
+    let ty = ValueType::List(Box::new(ValueType::String));
+    // Allow the list block and the first string, then refuse the second.
+    guest.1.limit = Some(128 + 32 + 12);
+    let error = copy_owned_value(&mut guest, 0, 16, 1, (), (), 16, &ty).unwrap_err();
+    assert_eq!(error, "mock allocation refused");
+    assert_eq!(guest.1.released, [(1, 160), (1, 128)]);
+    assert_eq!(guest.0[0], original);
+    assert_eq!(&guest.0[1][16..28], &[0; 12]);
 }

@@ -479,8 +479,12 @@ headers, size rounding and other live allocations.
 
 With fixed memory, check `[build] fixed_heap_pages` in the affected
 module's manifest and rebuild it. Increasing the caller's pool cannot
-enlarge an already compiled binary dependency. For nested package values
-the diagnostic reports the reservation size without attributing a side.
+enlarge an already compiled binary dependency. For nested values, `callee
+argument copy` identifies a failure while copying inputs into the package.
+`caller result copy` identifies a failure while copying the return value back.
+For a list, the destination receives the list address and length only after
+all elements have been copied. If a child copy fails, the bridge releases
+the blocks it allocated for the partial copy in reverse order.
 
 ## Formatting
 
