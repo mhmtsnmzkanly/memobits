@@ -1,4 +1,4 @@
-// Interactive minesweeper over the CLI console host profile.
+// Interactive minesweeper rendered in place with colored cells via shared::ui.
 use games::minesweeper::board::{
     GameGrid,
     SIDE,
@@ -16,12 +16,11 @@ use shared::console::{
     TAB,
     read_scalar,
     to_lower_ascii,
-    write_line,
-    write_scalar,
-    write_text,
 };
 
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
 type Num {
     value: i32,
@@ -68,38 +67,79 @@ fn discard_line(ended: u32) {
     }
 }
 
-fn draw(grid: borrow GameGrid) {
-    loop y in 0..SIDE {
-        loop x in 0..SIDE {
-            let index := y * SIDE + x;
-            if !grid.cells[index].is_revealed {
-                if grid.cells[index].is_flagged { write_scalar(70); } else { write_scalar(35); }
-            } else if grid.cells[index].is_mine {
-                write_scalar(42);
-            } else if grid.cells[index].neighbor_mines == 0 {
-                write_scalar(46);
-            } else {
-                write_scalar(48 + grid.cells[index].neighbor_mines as u32);
-            }
-            write_scalar(SPACE);
-        }
-        write_scalar(NEWLINE);
+fn count_color(count: u8) -> Color {
+    if count == 1 {
+        Color::BrightBlue
+    } else if count == 2 {
+        Color::BrightGreen
+    } else if count == 3 {
+        Color::BrightRed
+    } else {
+        Color::BrightMagenta
     }
 }
 
-pub fn run() -> SessionOutcome {
+fn draw(ui: share Ui, grid: borrow GameGrid) {
+    ui.clear_back();
+    ui.draw_text(3, 0, "0 1 2 3 4 5 6 7", Color::BrightCyan, Color::Default, true);
+    ui.draw_box(2, 1, 17, 10, Color::Blue);
+    loop y in 0..SIDE {
+        let row_u := y as u32;
+        ui.set_cell(0, row_u + 2, 48 + row_u, Color::BrightCyan, Color::Default, true);
+        loop x in 0..SIDE {
+            let col_u := x as u32;
+            let index := y * SIDE + x;
+            let sx := 3 + col_u * 2;
+            let sy := row_u + 2;
+            if !grid.cells[index].is_revealed {
+                if grid.cells[index].is_flagged {
+                    ui.set_cell(sx, sy, 70, Color::BrightYellow, Color::Default, true);
+                } else {
+                    ui.set_cell(sx, sy, 35, Color::BrightBlack, Color::Default, false);
+                }
+            } else if grid.cells[index].is_mine {
+                ui.set_cell(sx, sy, 42, Color::BrightRed, Color::Default, true);
+            } else if grid.cells[index].neighbor_mines == 0 {
+                ui.set_cell(sx, sy, 46, Color::Default, Color::Default, false);
+            } else {
+                let n := grid.cells[index].neighbor_mines;
+                ui.set_cell(sx, sy, 48 + n as u32, count_color(n), Color::Default, true);
+            }
+        }
+    }
+    ui.present();
+}
+
+pub fn run(ui: share Ui) -> SessionOutcome {
     var grid := new_game();
-    write_line("Minesweeper (8x8): r x y = reveal, f x y = flag, q = menu.");
-    draw(grid.borrow());
+    ui.banner("=== MINESWEEPER (8x8) ===", "r x y = reveal  |  f x y = flag  |  q = menu");
+    ui.init_grid(19, 11, 4, 1);
+
+    var err_msg: string = "";
+    var lost := false;
+
     loop {
-        write_text("Command (r/f x y, or q): ");
+        draw(ui, grid.borrow());
+        if lost {
+            ui.error("Boom! You hit a mine.");
+            return SessionOutcome::Completed;
+        }
+        if is_cleared(grid.borrow()) {
+            ui.success("You cleared the minefield!");
+            return SessionOutcome::Completed;
+        }
+        if err_msg.len() > 0 {
+            ui.warn(err_msg.borrow());
+            err_msg = "";
+        }
+        ui.prompt("Command (r/f x y, or q = menu): ");
         let command := read_command();
         if command == EOF_SCALAR {
             return SessionOutcome::EndOfInput;
         }
         if command == 113 {
             discard_line(0);
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         let first := read_number();
@@ -112,22 +152,14 @@ pub fn run() -> SessionOutcome {
         let y := second.value;
         if (command == 114 || command == 102) && x >= 0 && y >= 0 && inside(x, y) {
             if command == 114 {
-                let alive := reveal(grid.share(), x, y);
-                draw(grid.borrow());
-                if !alive {
-                    write_line("Boom! You hit a mine.");
-                    return SessionOutcome::Completed;
+                if !reveal(grid.share(), x, y) {
+                    lost = true;
                 }
             } else {
                 toggle_flag(grid.share(), x, y);
-                draw(grid.borrow());
-            }
-            if is_cleared(grid.borrow()) {
-                write_line("You cleared the minefield!");
-                return SessionOutcome::Completed;
             }
         } else {
-            write_line("Invalid command. Use: r x y, f x y, or q.");
+            err_msg = "Invalid command. Use: r x y, f x y, or q.";
         }
     }
 }

@@ -1,4 +1,4 @@
-// Interactive roguelike over standard input and output.
+// Interactive roguelike rendered in place with colored entities via shared::ui.
 use games::roguelike::dungeon::{
     Dungeon,
     SIZE,
@@ -9,61 +9,75 @@ use games::roguelike::dungeon::{
     starting_dungeon,
 };
 
-use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::console::EOF_SCALAR;
 use shared::input::read_command_scalar;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn glyph(dungeon: borrow Dungeon, x: i32, y: i32) -> u32 {
+fn draw_cell(ui: share Ui, dungeon: borrow Dungeon, x: i32, y: i32) {
+    let sx := 1 + (x as u32);
+    let sy := 1 + (y as u32);
     if dungeon.player.x == x && dungeon.player.y == y {
-        return 64; // '@'
+        ui.set_cell(sx, sy, 64, Color::BrightCyan, Color::Default, true); // '@'
+        return;
     }
     match dungeon.tiles[cell_index(x, y)] {
-        Tile::Floor => 46, // '.'
-        Tile::Wall => 35, // '#'
-        Tile::Gold => 36, // '$'
-        Tile::Monster => 77, // 'M'
+        Tile::Floor => ui.set_cell(sx, sy, 46, Color::Default, Color::Default, false),
+        Tile::Wall => ui.set_cell(sx, sy, 35, Color::BrightBlack, Color::Default, false),
+        Tile::Gold => ui.set_cell(sx, sy, 36, Color::BrightYellow, Color::Default, true),
+        Tile::Monster => ui.set_cell(sx, sy, 77, Color::BrightRed, Color::Default, true),
     }
 }
 
-fn render(dungeon: borrow Dungeon) {
+fn render(ui: share Ui, dungeon: borrow Dungeon) {
+    ui.clear_back();
+    ui.draw_box(0, 0, 12, 12, Color::BrightBlack);
     loop y in 0..SIZE {
         loop x in 0..SIZE {
-            write_scalar(glyph(dungeon, x, y));
+            draw_cell(ui, dungeon, x, y);
         }
-        write_scalar(NEWLINE);
     }
+    ui.draw_text(14, 1, "HP:", Color::BrightCyan, Color::Default, true);
+    let hp_color := if dungeon.player.hp <= 1 { Color::BrightRed } else { Color::BrightGreen };
+    ui.draw_u32(18, 1, dungeon.player.hp as u32, hp_color, Color::Default, true);
+    ui.draw_text(14, 3, "Gold:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(20, 3, dungeon.player.gold as u32, Color::BrightYellow, Color::Default, true);
+    ui.draw_text(14, 5, "@ = You", Color::BrightCyan, Color::Default, false);
+    ui.draw_text(14, 6, "$ = Gold", Color::BrightYellow, Color::Default, false);
+    ui.draw_text(14, 7, "M = Monster", Color::BrightRed, Color::Default, false);
+    ui.present();
 }
 
-fn put_status(dungeon: borrow Dungeon) {
-    write_text("HP: ");
-    write_u32(dungeon.player.hp as u32);
-    write_text("  Gold: ");
-    write_u32(dungeon.player.gold as u32);
-    write_line("");
-}
-
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var dungeon := starting_dungeon();
-    write_line("Roguelike: collect the gold ($) and avoid the monsters (M).");
-    render(dungeon.borrow());
-    put_status(dungeon.borrow());
+    ui.banner("=== ROGUELIKE ===", "Collect gold ($) and avoid monsters (M)  |  w/a/s/d, q = menu");
+    ui.init_grid(26, 12, 4, 1);
+
+    var notice: string = "";
+
     loop {
+        render(ui, dungeon.borrow());
+        if notice.len() > 0 {
+            ui.warn(notice.borrow());
+            notice = "";
+        }
         if remaining_gold(dungeon.borrow()) == 0 {
-            write_line("You collected all the gold.");
+            ui.success("You collected all the gold.");
             return SessionOutcome::Completed;
         }
         if dungeon.player.hp <= 0 {
-            write_line("You died.");
+            ui.error("You died.");
             return SessionOutcome::Completed;
         }
-        write_text("Move (w/a/s/d, q = menu): ");
+        ui.prompt("Move (w/a/s/d, q = menu): ");
         let command := read_command_scalar();
         if command == EOF_SCALAR {
-            write_line("\nStopped.");
+            ui.info("\nStopped.");
             return SessionOutcome::EndOfInput;
         }
         if command == 113 {
-            write_line("\nReturning to menu.");
+            ui.info("\nReturning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         var dx := 0;
@@ -73,15 +87,12 @@ pub fn run() -> SessionOutcome {
         if command == 97 { dx = -1; }
         if command == 100 { dx = 1; }
         if dx == 0 && dy == 0 {
-            write_line("Use w, a, s, d or q.");
+            notice = "Use w, a, s, d or q.";
             continue;
         }
         if !move_player(dungeon.share(), dx, dy) {
-            write_line("Blocked.");
+            notice = "Blocked.";
             continue;
         }
-        write_line("");
-        render(dungeon.borrow());
-        put_status(dungeon.borrow());
     }
 }

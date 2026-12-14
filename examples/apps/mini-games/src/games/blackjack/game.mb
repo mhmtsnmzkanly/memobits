@@ -1,43 +1,71 @@
-// Interactive Blackjack against the dealer.
+// Interactive Blackjack rendered in place with colored hands via shared::ui.
 use games::blackjack::deck::new_shuffled_deck;
 use games::blackjack::rules::{hand_value, is_bust, settle};
-use shared::console::{EOF_SCALAR, write_line, write_text, write_u32};
+use shared::console::EOF_SCALAR;
 use shared::input::read_first_non_blank_lower;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn write_rank(rank: u8) {
+fn draw_rank(ui: share Ui, x: u32, y: u32, rank: u8, fg: Color) -> u32 {
     if rank == 1 {
-        write_text("A");
+        ui.set_cell(x, y, 65, fg, Color::Default, true);
+        x + 1
     } else if rank == 11 {
-        write_text("J");
+        ui.set_cell(x, y, 74, fg, Color::Default, true);
+        x + 1
     } else if rank == 12 {
-        write_text("Q");
+        ui.set_cell(x, y, 81, fg, Color::Default, true);
+        x + 1
     } else if rank == 13 {
-        write_text("K");
+        ui.set_cell(x, y, 75, fg, Color::Default, true);
+        x + 1
+    } else if rank == 10 {
+        ui.draw_text(x, y, "10", fg, Color::Default, true);
+        x + 2
     } else {
-        write_u32(rank as u32);
+        ui.set_cell(x, y, 48 + rank as u32, fg, Color::Default, true);
+        x + 1
     }
 }
 
-fn write_hand(label: borrow string, hand: borrow List<u8>, hide_first: bool) {
-    write_text(label);
-    write_text(": ");
+fn draw_hand(
+    ui: share Ui,
+    y: u32,
+    label: borrow string,
+    hand: borrow List<u8>,
+    hide_first: bool,
+    fg: Color,
+) {
+    ui.draw_text(2, y, label, Color::BrightCyan, Color::Default, true);
+    var col: u32 = 11;
     loop i in 0..hand.len() {
         if i > 0 {
-            write_text(" ");
+            col += 1;
         }
         if hide_first && i == 0 {
-            write_text("??");
+            ui.draw_text(col, y, "??", Color::BrightBlack, Color::Default, false);
+            col += 2;
         } else {
-            write_rank(hand[i]);
+            col = draw_rank(ui, col, y, hand[i], fg);
         }
     }
     if !hide_first {
-        write_text(" (total ");
-        write_u32(hand_value(hand));
-        write_text(")");
+        ui.draw_text(col + 1, y, "(total ", Color::BrightBlack, Color::Default, false);
+        let total := hand_value(hand);
+        let tcol := if total > 21 { Color::BrightRed } else { Color::BrightYellow };
+        ui.draw_u32(col + 8, y, total, tcol, Color::Default, true);
+        let shift: u32 = if total >= 10 { 2 } else { 1 };
+        ui.set_cell(col + 8 + shift, y, 41, Color::BrightBlack, Color::Default, false);
     }
-    write_line("");
+}
+
+fn render(ui: share Ui, player: borrow List<u8>, dealer: borrow List<u8>, hide_dealer: bool) {
+    ui.clear_back();
+    ui.draw_box(0, 0, 44, 5, Color::Blue);
+    draw_hand(ui, 1, "Player:", player, false, Color::BrightGreen);
+    draw_hand(ui, 3, "Dealer:", dealer, hide_dealer, Color::BrightYellow);
+    ui.present();
 }
 
 fn draw_into(deck: share List<u8>, hand: share List<u8>) {
@@ -47,7 +75,7 @@ fn draw_into(deck: share List<u8>, hand: share List<u8>) {
     }
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var deck := new_shuffled_deck(0x2545_F491);
     var player: List<u8> = [];
     var dealer: List<u8> = [];
@@ -56,20 +84,28 @@ pub fn run() -> SessionOutcome {
     draw_into(deck.share(), player.share());
     draw_into(deck.share(), dealer.share());
 
+    ui.banner("=== BLACKJACK ===", "Reach 21 without busting  |  h = hit, s = stand, q = menu");
+    ui.init_grid(44, 5, 4, 1);
+
+    var err_msg: string = "";
+
     loop {
-        write_hand("Player", player.borrow(), false);
-        write_hand("Dealer", dealer.borrow(), true);
+        render(ui, player.borrow(), dealer.borrow(), true);
         if is_bust(player.borrow()) {
             break;
         }
-        write_text("Action (h = hit, s = stand, q = menu): ");
+        if err_msg.len() > 0 {
+            ui.warn(err_msg.borrow());
+            err_msg = "";
+        }
+        ui.prompt("Action (h = hit, s = stand, q = menu): ");
         let action := read_first_non_blank_lower();
         if action == EOF_SCALAR {
-            write_line("\nInput ended before the round finished.");
+            ui.info("\nInput ended before the round finished.");
             return SessionOutcome::EndOfInput;
         }
         if action == 113 {
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         if action == 104 {
@@ -77,7 +113,7 @@ pub fn run() -> SessionOutcome {
         } else if action == 115 {
             break;
         } else {
-            write_line("Please enter h, s, or q.");
+            err_msg = "Please enter h, s, or q.";
         }
     }
 
@@ -90,15 +126,14 @@ pub fn run() -> SessionOutcome {
         }
     }
 
-    write_hand("Player", player.borrow(), false);
-    write_hand("Dealer", dealer.borrow(), false);
+    render(ui, player.borrow(), dealer.borrow(), false);
     let outcome := settle(player.borrow(), dealer.borrow());
     if outcome == 2 {
-        write_line("You win!");
+        ui.success("You win!");
     } else if outcome == 1 {
-        write_line("Push.");
+        ui.warn("Push.");
     } else {
-        write_line("Dealer wins.");
+        ui.error("Dealer wins.");
     }
     SessionOutcome::Completed
 }

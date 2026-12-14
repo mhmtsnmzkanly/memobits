@@ -1,4 +1,4 @@
-// Interactive Snake: steer with w/a/s/d, q returns to menu.
+// Interactive Snake rendered in place with colored entities via shared::ui.
 use games::snake::rules::{
     Direction,
     HEIGHT,
@@ -9,49 +9,68 @@ use games::snake::rules::{
     step_snake,
 };
 
-use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::console::{EOF_SCALAR, write_u32};
 use shared::input::read_command_scalar;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn draw(game: borrow SnakeGame) {
+fn draw(ui: share Ui, game: borrow SnakeGame) {
+    ui.clear_back();
+    ui.draw_box(0, 0, (WIDTH as u32) + 2, (HEIGHT as u32) + 2, Color::Blue);
     let count := game.body.len();
     let head_x := game.body[count - 1].x;
     let head_y := game.body[count - 1].y;
     loop y in 0..HEIGHT {
         loop x in 0..WIDTH {
+            let sx := 1 + (x as u32);
+            let sy := 1 + (y as u32);
             if head_x == x && head_y == y {
-                write_scalar(0x40);
+                ui.set_cell(sx, sy, 0x40, Color::BrightGreen, Color::Default, true);
             } else if on_body(game.body.borrow(), x, y) {
-                write_scalar(0x6F);
+                ui.set_cell(sx, sy, 0x6F, Color::Green, Color::Default, false);
             } else if game.food_x == x && game.food_y == y {
-                write_scalar(0x2A);
+                ui.set_cell(sx, sy, 0x2A, Color::BrightRed, Color::Default, true);
             } else {
-                write_scalar(0x2E);
+                ui.set_cell(sx, sy, 0x2E, Color::BrightBlack, Color::Default, false);
             }
         }
-        write_scalar(NEWLINE);
     }
+    ui.draw_text(12, 1, "Score:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(19, 1, game.score, Color::BrightYellow, Color::Default, true);
+    ui.draw_text(12, 3, "@ = Head", Color::BrightGreen, Color::Default, false);
+    ui.draw_text(12, 4, "* = Food", Color::BrightRed, Color::Default, false);
+    ui.present();
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var game := new_game();
-    write_line("Snake: steer with w/a/s/d, q = menu.");
-    draw(game.borrow());
+    ui.banner("=== SNAKE ===", "Steer with w/a/s/d  |  q = menu");
+    ui.init_grid(22, 8, 4, 1);
+
     loop {
-        write_text("Direction (w/a/s/d, q = menu): ");
+        draw(ui, game.borrow());
+        if game.game_over {
+            ui.error("Game over.");
+            ui.write_styled("Score: ", Color::BrightYellow, true);
+            write_u32(game.score);
+            ui.info("");
+            return SessionOutcome::Completed;
+        }
+        ui.prompt("Direction (w/a/s/d, q = menu): ");
         let key := read_command_scalar();
         if key == EOF_SCALAR {
-            write_line("\nInput closed.");
-            write_text("Score: ");
+            ui.info("\nInput closed.");
+            ui.write_styled("Score: ", Color::BrightYellow, true);
             write_u32(game.score);
-            write_scalar(NEWLINE);
+            ui.info("");
             return SessionOutcome::EndOfInput;
         }
         if key == 0x71 {
-            write_line("\nReturning to menu.");
-            write_text("Score: ");
+            ui.info("\nReturning to menu.");
+            ui.write_styled("Score: ", Color::BrightYellow, true);
             write_u32(game.score);
-            write_scalar(NEWLINE);
+            ui.info("");
             return SessionOutcome::ReturnedToMenu;
         }
         let steer := match key {
@@ -62,13 +81,5 @@ pub fn run() -> SessionOutcome {
             _ => continue,
         };
         let _ate := step_snake(game.share(), steer);
-        draw(game.borrow());
-        if game.game_over {
-            write_line("Game over.");
-            write_text("Score: ");
-            write_u32(game.score);
-            write_scalar(NEWLINE);
-            return SessionOutcome::Completed;
-        }
     }
 }

@@ -1,26 +1,16 @@
-// Interactive Wordle: read guesses from standard input, one per line.
+// Interactive Wordle rendered in place with colored letter feedback via shared::ui.
 use games::wordle::rules::{GuessResult, all_exact, evaluate_guess, parse_guess};
-use shared::console::{NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::console::write_scalar;
 use shared::input::{is_quit_line, read_line_scalars};
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
 const MAX_ATTEMPTS: u32 = 6;
 
-fn write_feedback(guess: borrow array<u32, 5>, result: borrow array<GuessResult, 5>) {
-    write_text("  ");
-    loop i in 0..5 {
-        write_scalar(guess[i]);
-        write_scalar(SPACE);
-    }
-    write_text("-> ");
-    loop i in 0..5 {
-        match result[i] {
-            GuessResult::Exact => write_scalar(71),
-            GuessResult::Present => write_scalar(89),
-            GuessResult::Absent => write_scalar(45),
-        }
-    }
-    write_scalar(NEWLINE);
+type WordRow {
+    word: array<u32, 5>,
+    result: array<GuessResult, 5>,
 }
 
 fn copy_prefix_16(line: borrow List<u32>) -> array<u32, 16> {
@@ -32,41 +22,89 @@ fn copy_prefix_16(line: borrow List<u32>) -> array<u32, 16> {
     buf
 }
 
-pub fn run() -> SessionOutcome {
+fn render_board(ui: share Ui, rows: borrow List<WordRow>) {
+    ui.clear_back();
+    ui.draw_box(0, 0, 22, 8, Color::Blue);
+    loop r in 0u32..6u32 {
+        let sy := 1 + r;
+        if r < rows.len() {
+            loop c in 0u32..5u32 {
+                let sx := 2 + c * 2;
+                let ch := rows[r].word[c];
+                match rows[r].result[c] {
+                    GuessResult::Exact => ui
+                        .set_cell(sx, sy, ch, Color::BrightGreen, Color::Default, true),
+                    GuessResult::Present => ui
+                        .set_cell(sx, sy, ch, Color::BrightYellow, Color::Default, true),
+                    GuessResult::Absent => ui
+                        .set_cell(sx, sy, ch, Color::BrightBlack, Color::Default, false),
+                }
+            }
+            ui.draw_text(13, sy, "->", Color::BrightBlack, Color::Default, false);
+            loop c in 0u32..5u32 {
+                let fx := 16 + c;
+                match rows[r].result[c] {
+                    GuessResult::Exact => ui
+                        .set_cell(fx, sy, 71, Color::BrightGreen, Color::Default, true),
+                    GuessResult::Present => ui
+                        .set_cell(fx, sy, 89, Color::BrightYellow, Color::Default, true),
+                    GuessResult::Absent => ui
+                        .set_cell(fx, sy, 45, Color::BrightBlack, Color::Default, false),
+                }
+            }
+        } else {
+            ui.draw_text(2, sy, "_ _ _ _ _", Color::BrightBlack, Color::Default, false);
+        }
+    }
+    ui.present();
+}
+
+pub fn run(ui: share Ui) -> SessionOutcome {
     let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
-    var attempts_left: u32 = MAX_ATTEMPTS;
-    write_line("Wordle: guess the 5-letter word in 6 attempts (q = menu).");
+    var rows: List<WordRow> = [];
+    var won := false;
+    var err_msg: string = "";
+
+    ui.banner("=== WORDLE ===", "Guess the 5-letter word in 6 attempts  |  q = menu");
+    ui.init_grid(22, 8, 4, 1);
+
     loop {
-        write_text("Enter 5-letter guess (or q): ");
+        render_board(ui, rows.borrow());
+        if won {
+            ui.write_styled("WIN in ", Color::BrightGreen, true);
+            write_scalar(48 + rows.len());
+            ui.success(" attempt(s).");
+            return SessionOutcome::Completed;
+        }
+        if rows.len() == MAX_ATTEMPTS {
+            ui.error("LOSS: the word was CRANE.");
+            return SessionOutcome::Completed;
+        }
+        if err_msg.len() > 0 {
+            ui.warn(err_msg.borrow());
+            err_msg = "";
+        }
+        ui.prompt("Enter 5-letter guess (or q = menu): ");
         var line: List<u32> = [];
         if !read_line_scalars(line.share()) {
-            write_line("\nEOF: game stopped.");
+            ui.info("\nEOF: game stopped.");
             return SessionOutcome::EndOfInput;
         }
         if is_quit_line(line.borrow()) {
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         let buf := copy_prefix_16(line.borrow());
         match parse_guess(buf.borrow(), line.len()) {
             Some(guess) => {
                 let result := evaluate_guess(target.borrow(), guess.borrow());
-                write_feedback(guess.borrow(), result.borrow());
                 if all_exact(result.borrow()) {
-                    write_text("WIN in ");
-                    let used := MAX_ATTEMPTS - attempts_left + 1;
-                    write_scalar(48 + used);
-                    write_line(" attempt(s).");
-                    return SessionOutcome::Completed;
+                    won = true;
                 }
-                attempts_left -= 1;
-                if attempts_left == 0 {
-                    write_line("LOSS: the word was CRANE.");
-                    return SessionOutcome::Completed;
-                }
+                rows.push(WordRow { word: guess, result: result });
             }
             None => {
-                write_line("Invalid guess: enter exactly 5 letters A-Z, or q.");
+                err_msg = "Invalid guess: enter exactly 5 letters A-Z, or q.";
             }
         }
     }

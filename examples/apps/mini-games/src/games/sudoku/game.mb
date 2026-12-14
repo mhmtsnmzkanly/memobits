@@ -1,4 +1,4 @@
-// Interactive Sudoku over standard input and output.
+// Interactive Sudoku rendered in place with colored locked/user digits via shared::ui.
 use games::sudoku::board::{
     BOX,
     SIZE,
@@ -11,35 +11,44 @@ use games::sudoku::board::{
     validate_board,
 };
 
-use shared::console::{NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::console::write_scalar;
 use shared::input::read_line_scalars;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
 fn write_digit(value: u32) {
     write_scalar(value + 0x30);
 }
 
-fn write_board(board: borrow SudokuBoard) {
+fn draw_board(ui: share Ui, board: borrow SudokuBoard, initial: borrow SudokuBoard) {
+    ui.clear_back();
+    var sy: u32 = 0;
     loop row in 0..SIZE {
         if row == BOX || row == BOX * 2 {
-            write_line("------+-------+------");
+            ui.draw_text(0, sy, "------+-------+------", Color::BrightBlack, Color::Default, false);
+            sy += 1;
         }
+        var sx: u32 = 0;
         loop col in 0..SIZE {
             if col == BOX || col == BOX * 2 {
-                write_text("| ");
+                ui.set_cell(sx, sy, 124, Color::BrightBlack, Color::Default, false); // '|'
+                sx += 2;
             }
-            let value := board.cells[cell_index(row, col)];
+            let idx := cell_index(row, col);
+            let value := board.cells[idx];
             if value == 0 {
-                write_scalar(46); // '.'
+                ui.set_cell(sx, sy, 46, Color::BrightBlack, Color::Default, false);
+            } else if initial.cells[idx] != 0 {
+                ui.set_cell(sx, sy, 48 + value as u32, Color::BrightWhite, Color::Default, true);
             } else {
-                write_digit(value as u32);
+                ui.set_cell(sx, sy, 48 + value as u32, Color::BrightCyan, Color::Default, true);
             }
-            if col + 1 < SIZE {
-                write_scalar(SPACE);
-            }
+            sx += 2;
         }
-        write_scalar(NEWLINE);
+        sy += 1;
     }
+    ui.present();
 }
 
 fn parse_line(line: borrow List<u32>, fields: share array<u32, 3>) -> u32 {
@@ -65,54 +74,80 @@ fn parse_line(line: borrow List<u32>, fields: share array<u32, 3>) -> u32 {
     }
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
+    let initial := new_board();
     var board := new_board();
-    write_line("Sudoku: enter `row col value` (0-8, 0-8, 0-9; 0 clears).");
-    write_line("Type h for a hint or q to return to menu.");
+    ui
+        .banner(
+        "=== SUDOKU (9x9) ===",
+        "`row col value` (0-8, 0-8, 0-9; 0 clears)  |  h = hint  |  q = menu",
+    );
+    ui.init_grid(21, 11, 4, 1);
+
+    var msg: string = "";
+    var msg_is_err := false;
+    var hint_idx: u32 = 999;
+    var hint_val: u32 = 0;
+
     loop {
-        write_board(board.borrow());
+        draw_board(ui, board.borrow(), initial.borrow());
+        if hint_idx < 81 {
+            ui.write_styled("Hint: row ", Color::BrightYellow, true);
+            write_digit(hint_idx / SIZE);
+            ui.write_styled(", col ", Color::BrightYellow, true);
+            write_digit(hint_idx % SIZE);
+            ui.write_styled(" can only be ", Color::BrightYellow, true);
+            write_digit(hint_val);
+            ui.warn(".");
+            hint_idx = 999;
+        } else if msg.len() > 0 {
+            if msg_is_err {
+                ui.warn(msg.borrow());
+            } else {
+                ui.success(msg.borrow());
+            }
+            msg = "";
+        }
         if is_full(board.borrow()) {
             if validate_board(board.borrow()) {
-                write_line("Solved! The board is valid.");
+                ui.success("Solved! The board is valid.");
             } else {
-                write_line("The board is full but invalid.");
+                ui.error("The board is full but invalid.");
             }
             return SessionOutcome::Completed;
         }
-        write_text("Enter row, col, value (or h/q): ");
+        ui.prompt("Enter row, col, value (or h/q): ");
         var line: List<u32> = [];
         if !read_line_scalars(line.share()) {
-            write_line("\nInput ended.");
+            ui.info("\nInput ended.");
             return SessionOutcome::EndOfInput;
         }
         var fields: array<u32, 3> = [0; 3];
         let command := parse_line(line.borrow(), fields.share());
         if command == 3 {
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         } else if command == 2 {
             let hint := find_hint(board.borrow());
             if hint.found {
-                let index := hint.index;
-                write_text("Hint: row ");
-                write_digit(index / SIZE);
-                write_text(", col ");
-                write_digit(index % SIZE);
-                write_text(" can only be ");
-                write_digit(hint.value as u32);
-                write_line(".");
+                hint_idx = hint.index;
+                hint_val = hint.value as u32;
             } else {
-                write_line("No single-candidate hint available.");
+                msg = "No single-candidate hint available.";
+                msg_is_err = true;
             }
         } else if command == 1 {
             let placed := set_cell(board.share(), fields[0], fields[1], fields[2] as u8);
             if placed {
-                write_line("Placed.");
+                msg = "Placed.";
+                msg_is_err = false;
             } else {
-                write_line("Rejected: locked, out of range, or conflicting digit.");
+                msg = "Rejected: locked, out of range, or conflicting digit.";
+                msg_is_err = true;
             }
         } else {
-            write_line("Unrecognized input.");
+            msg = "Unrecognized input.";
+            msg_is_err = true;
         }
     }
 }

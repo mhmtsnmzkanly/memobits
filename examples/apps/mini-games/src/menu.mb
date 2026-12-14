@@ -15,6 +15,8 @@ use games::wordle::game as wordle;
 use shared::console::{to_lower_ascii, write_line, write_text};
 use shared::input::{is_quit_line, parse_u32_scalars, read_non_blank_line};
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
 pub type GameId [
     Battleship,
@@ -80,81 +82,120 @@ pub fn parse_menu_action(line: borrow List<u32>) -> MenuAction? {
     }
 }
 
-pub fn render_menu() {
+fn menu_entry(ui: borrow Ui, num: borrow string, name: borrow string, desc: borrow string) {
+    ui.write_styled(num, Color::BrightCyan, true);
+    write_text(" ");
+    ui.write_styled(name, Color::BrightWhite, true);
+    ui.write_styled(desc, Color::BrightBlack, false);
     write_line("");
-    write_line("=== MEMOBITS MINI GAMES ===");
-    write_line(" 1. Battleship   (10x10 fleet vs hunting AI)");
-    write_line(" 2. Blackjack    (21 vs dealer, seeded deck)");
-    write_line(" 3. Connect-4    (vs depth-4 minimax AI)");
-    write_line(" 4. 2048         (4x4 sliding tile puzzle)");
-    write_line(" 5. Hangman      (word guessing)");
-    write_line(" 6. Mastermind   (4-color code breaking)");
-    write_line(" 7. Minesweeper  (8x8 minefield)");
-    write_line(" 8. Roguelike    (10x10 dungeon crawl)");
-    write_line(" 9. Snake        (8x6 arena)");
-    write_line("10. Sokoban      (8x8 box-pushing puzzle)");
-    write_line("11. Sudoku       (9x9 number puzzle)");
-    write_line("12. Tetris       (falling block puzzle)");
-    write_line("13. Wordle       (5-letter word puzzle)");
-    write_line(" h. Help / Controls");
-    write_line(" q. Exit");
 }
 
-pub fn render_help() {
+pub fn render_menu(ui: borrow Ui) {
+    ui.banner("=== MEMOBITS MINI GAMES ===", "13 classic console games in one terminal suite");
     write_line("");
-    write_line("--- Mini Games Help ---");
-    write_line("Enter 1-13 to launch a game, h for help, or q / 0 to exit.");
+    menu_entry(ui, " 1.", "Battleship   ", "(10x10 fleet vs hunting AI)");
+    menu_entry(ui, " 2.", "Blackjack    ", "(21 vs dealer, seeded deck)");
+    menu_entry(ui, " 3.", "Connect-4    ", "(vs depth-4 minimax AI)");
+    menu_entry(ui, " 4.", "2048         ", "(4x4 sliding tile puzzle)");
+    menu_entry(ui, " 5.", "Hangman      ", "(word guessing)");
+    menu_entry(ui, " 6.", "Mastermind   ", "(4-color code breaking)");
+    menu_entry(ui, " 7.", "Minesweeper  ", "(8x8 minefield)");
+    menu_entry(ui, " 8.", "Roguelike    ", "(10x10 dungeon crawl)");
+    menu_entry(ui, " 9.", "Snake        ", "(8x6 arena)");
+    menu_entry(ui, "10.", "Sokoban      ", "(8x8 box-pushing puzzle)");
+    menu_entry(ui, "11.", "Sudoku       ", "(9x9 number puzzle)");
+    menu_entry(ui, "12.", "Tetris       ", "(falling block puzzle)");
+    menu_entry(ui, "13.", "Wordle       ", "(5-letter word puzzle)");
+    write_line("");
+    ui.write_styled(" h.", Color::BrightYellow, true);
+    write_line(" Help / Controls");
+    ui.write_styled(" q.", Color::BrightRed, true);
+    write_line(" Exit");
+}
+
+pub fn render_help(ui: borrow Ui) {
+    ui.banner("--- Mini Games Help ---", "Controls and return-to-menu guide");
+    write_line("");
+    ui.info("Enter 1-13 to launch a game, h for help, or q / 0 to exit.");
     write_line("Return to this menu at any time during a game:");
-    write_line("  * Hangman: enter 0");
-    write_line("  * All other games: enter q");
-    write_line("Each game starts with a fresh board/state on every launch.");
+    ui.write_styled("  * Hangman: ", Color::BrightYellow, true);
+    write_line("enter 0");
+    ui.write_styled("  * All other games: ", Color::BrightCyan, true);
+    write_line("enter q");
+    ui
+        .line_styled(
+        "Each game starts with a fresh board/state on every launch.",
+        Color::BrightBlack,
+        false,
+    );
 }
 
-pub fn launch_game(id: GameId) -> SessionOutcome {
+pub fn launch_game(id: GameId, ui: share Ui) -> SessionOutcome {
     match id {
-        GameId::Battleship => battleship::run(),
-        GameId::Blackjack => blackjack::run(),
-        GameId::Connect4 => connect4::run(),
-        GameId::Game2048 => game2048::run(),
-        GameId::Hangman => hangman::run(),
-        GameId::Mastermind => mastermind::run(),
-        GameId::Minesweeper => minesweeper::run(),
-        GameId::Roguelike => roguelike::run(),
-        GameId::Snake => snake::run(),
-        GameId::Sokoban => sokoban::run(),
-        GameId::Sudoku => sudoku::run(),
-        GameId::Tetris => tetris::run(),
-        GameId::Wordle => wordle::run(),
+        GameId::Battleship => battleship::run(ui),
+        GameId::Blackjack => blackjack::run(ui),
+        GameId::Connect4 => connect4::run(ui),
+        GameId::Game2048 => game2048::run(ui),
+        GameId::Hangman => hangman::run(ui),
+        GameId::Mastermind => mastermind::run(ui),
+        GameId::Minesweeper => minesweeper::run(ui),
+        GameId::Roguelike => roguelike::run(ui),
+        GameId::Snake => snake::run(ui),
+        GameId::Sokoban => sokoban::run(ui),
+        GameId::Sudoku => sudoku::run(ui),
+        GameId::Tetris => tetris::run(ui),
+        GameId::Wordle => wordle::run(ui),
     }
 }
 
 pub fn run_app() -> i32 {
+    var ui := Ui::ansi();
     var line: List<u32> = [];
+    var notice: string = "";
+    var notice_is_err := false;
     loop {
-        render_menu();
-        write_text("Select a game (1-13, h = help, q = exit): ");
+        render_menu(ui.borrow());
+        if notice.len() > 0 {
+            if notice_is_err {
+                ui.error(notice.borrow());
+            } else {
+                ui.info(notice.borrow());
+            }
+            notice = "";
+        }
+        ui.prompt("Select a game (1-13, h = help, q = exit): ");
         if !read_non_blank_line(line.share()) {
-            write_line("\nGoodbye!");
+            write_line("");
+            ui.info("Goodbye!");
             return 0;
         }
         match parse_menu_action(line.borrow()) {
             Some(MenuAction::Launch(id)) => {
-                let outcome := launch_game(id);
+                let outcome := launch_game(id, ui.share());
                 match outcome {
                     SessionOutcome::EndOfInput => {
-                        write_line("Goodbye!");
+                        ui.info("Goodbye!");
                         return 0;
                     }
                     _ => {}
                 }
             }
-            Some(MenuAction::Help) => render_help(),
+            Some(MenuAction::Help) => {
+                render_help(ui.borrow());
+                ui.prompt("Press Enter to return to menu...");
+                if !read_non_blank_line(line.share()) {
+                    write_line("");
+                    ui.info("Goodbye!");
+                    return 0;
+                }
+            }
             Some(MenuAction::Exit) => {
-                write_line("Goodbye!");
+                ui.info("Goodbye!");
                 return 0;
             }
             None => {
-                write_line("Invalid selection. Enter 1-13, h for help, or q to exit.");
+                notice = "Invalid selection. Enter 1-13, h for help, or q to exit.";
+                notice_is_err = true;
             }
         }
     }

@@ -1,4 +1,4 @@
-// Interactive step-based Tetris over standard input and output.
+// Interactive step-based Tetris rendered in place via shared::ui.
 use games::tetris::rules::{
     BOARD_H,
     BOARD_W,
@@ -13,68 +13,82 @@ use games::tetris::rules::{
     soft_drop,
 };
 
-use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::console::{EOF_SCALAR, write_u32};
 use shared::input::read_command_scalar;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn render(game: borrow TetrisGame) {
+fn render(ui: share Ui, game: borrow TetrisGame) {
+    ui.clear_back();
+    ui.draw_box(0, 0, (BOARD_W as u32) + 2, (BOARD_H as u32) + 2, Color::Blue);
     loop y in 0..BOARD_H {
-        write_scalar(124);
         loop x in 0..BOARD_W {
+            let sx := 1 + (x as u32);
+            let sy := 1 + (y as u32);
             if cell_is_filled(game, x, y) {
-                write_scalar(35);
+                ui.set_cell(sx, sy, 35, Color::BrightCyan, Color::Default, true);
             } else {
-                write_scalar(46);
+                ui.set_cell(sx, sy, 46, Color::BrightBlack, Color::Default, false);
             }
         }
-        write_scalar(124);
-        write_scalar(NEWLINE);
     }
-    write_text("Score: ");
-    write_u32(game.score);
-    write_scalar(NEWLINE);
+    ui.draw_text(14, 1, "Score:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(21, 1, game.score, Color::BrightYellow, Color::Default, true);
+    ui.draw_text(14, 3, "a/d: Move", Color::Default, Color::Default, false);
+    ui.draw_text(14, 4, "r: Rotate", Color::Default, Color::Default, false);
+    ui.draw_text(14, 5, "s: Drop", Color::Default, Color::Default, false);
+    ui.present();
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var game := new_game();
-    write_line("Tetris: a/d move, r rotate, s step down, q = menu.");
+    ui.banner("=== TETRIS ===", "a/d = move  |  r = rotate  |  s = drop  |  q = menu");
+    ui.init_grid(26, 18, 4, 1);
+
+    var notice: string = "";
+
     loop {
-        render(game.borrow());
+        render(ui, game.borrow());
+        if notice.len() > 0 {
+            ui.warn(notice.borrow());
+            notice = "";
+        }
         if is_game_over(game.borrow()) {
-            write_line("Game over.");
-            write_text("Final score: ");
+            ui.error("Game over.");
+            ui.write_styled("Final score: ", Color::BrightYellow, true);
             write_u32(game.score);
-            write_line("");
+            ui.info("");
             return SessionOutcome::Completed;
         }
-        write_text("Action (a/d/s/r/q): ");
+        ui.prompt("Action (a/d/s/r/q): ");
         let command := read_command_scalar();
         if command == EOF_SCALAR {
-            write_line("\nInput ended before the game finished.");
-            write_text("Final score: ");
+            ui.info("\nInput ended before the game finished.");
+            ui.write_styled("Final score: ", Color::BrightYellow, true);
             write_u32(game.score);
-            write_line("");
+            ui.info("");
             return SessionOutcome::EndOfInput;
         }
         if command == 113 {
-            write_line("\nReturning to menu.");
-            write_text("Final score: ");
+            ui.info("\nReturning to menu.");
+            ui.write_styled("Final score: ", Color::BrightYellow, true);
             write_u32(game.score);
-            write_line("");
+            ui.info("");
             return SessionOutcome::ReturnedToMenu;
         }
         if command == 97 {
-            if !move_piece_left(game.share()) { write_line("Blocked."); }
+            if !move_piece_left(game.share()) { notice = "Blocked."; }
         } else if command == 100 {
-            if !move_piece_right(game.share()) { write_line("Blocked."); }
+            if !move_piece_right(game.share()) { notice = "Blocked."; }
         } else if command == 114 {
-            if !rotate_piece(game.share()) { write_line("Blocked."); }
+            if !rotate_piece(game.share()) { notice = "Blocked."; }
         } else if command == 115 {
             if !soft_drop(game.share()) {
                 drop_piece(game.share());
             }
         } else {
-            write_line("Use a, d, s, r or q.");
+            notice = "Use a, d, s, r or q.";
         }
     }
 }

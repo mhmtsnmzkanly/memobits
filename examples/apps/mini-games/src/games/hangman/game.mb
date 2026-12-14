@@ -1,4 +1,4 @@
-// Interactive hangman over standard input and output.
+// Interactive hangman rendered in place with colored gallows via shared::ui.
 use games::hangman::rules::{
     HangmanGame,
     guess_letter,
@@ -8,76 +8,97 @@ use games::hangman::rules::{
     new_game,
 };
 
-use shared::console::{EOF_SCALAR, NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::console::EOF_SCALAR;
 use shared::input::read_first_non_blank_lower;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn gallows_art(misses: u32) -> string {
-    if misses == 0 {
-        "  +---+\n  |   |\n      |\n      |\n      |\n=========\n"
-    } else if misses == 1 {
-        "  +---+\n  |   |\n  O   |\n      |\n      |\n=========\n"
-    } else if misses == 2 {
-        "  +---+\n  |   |\n  O   |\n  |   |\n      |\n=========\n"
-    } else if misses == 3 {
-        "  +---+\n  |   |\n  O   |\n /|   |\n      |\n=========\n"
-    } else if misses == 4 {
-        "  +---+\n  |   |\n  O   |\n /|\\  |\n      |\n=========\n"
-    } else if misses == 5 {
-        "  +---+\n  |   |\n  O   |\n /|\\  |\n /    |\n=========\n"
-    } else {
-        "  +---+\n  |   |\n  O   |\n /|\\  |\n / \\  |\n=========\n"
-    }
-}
+fn draw(ui: share Ui, game: borrow HangmanGame) {
+    ui.clear_back();
+    let misses := game.max_mistakes - game.mistakes_left;
+    ui.draw_text(0, 0, "  +---+", Color::BrightBlack, Color::Default, false);
+    ui.draw_text(0, 1, "  |   |", Color::BrightBlack, Color::Default, false);
+    ui.draw_text(0, 2, "      |", Color::BrightBlack, Color::Default, false);
+    ui.draw_text(0, 3, "      |", Color::BrightBlack, Color::Default, false);
+    ui.draw_text(0, 4, "      |", Color::BrightBlack, Color::Default, false);
+    ui.draw_text(0, 5, "=========", Color::BrightBlack, Color::Default, false);
 
-fn draw(game: borrow HangmanGame) {
-    let art := gallows_art(game.max_mistakes - game.mistakes_left);
-    write_text(art.borrow());
+    if misses >= 1 { ui.set_cell(2, 2, 79, Color::BrightRed, Color::Default, true); } // 'O'
+    if misses >= 2 { ui.set_cell(2, 3, 124, Color::BrightRed, Color::Default, true); } // '|'
+    if misses >= 3 { ui.set_cell(1, 3, 47, Color::BrightRed, Color::Default, true); } // '/'
+    if misses >= 4 { ui.set_cell(3, 3, 92, Color::BrightRed, Color::Default, true); } // '\'
+    if misses >= 5 { ui.set_cell(1, 4, 47, Color::BrightRed, Color::Default, true); } // '/'
+    if misses >= 6 { ui.set_cell(3, 4, 92, Color::BrightRed, Color::Default, true); } // '\'
+
+    ui.draw_text(12, 1, "Word:", Color::BrightCyan, Color::Default, true);
     loop i in 0..game.secret_word.len() {
+        let sx := 12 + i * 2;
         if game.guessed_mask[i] {
-            write_scalar(game.secret_word[i]);
+            ui.set_cell(sx, 2, game.secret_word[i], Color::BrightGreen, Color::Default, true);
         } else {
-            write_scalar(95); // '_'
+            ui.set_cell(sx, 2, 95, Color::BrightBlack, Color::Default, false);
         }
-        write_scalar(SPACE);
     }
-    write_scalar(NEWLINE);
+    ui.draw_text(12, 4, "Mistakes left:", Color::BrightCyan, Color::Default, false);
+    let mcol := if game.mistakes_left <= 2 { Color::BrightRed } else { Color::BrightYellow };
+    ui.draw_u32(27, 4, game.mistakes_left, mcol, Color::Default, true);
+    ui.present();
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var game := new_game();
+    ui.banner("=== HANGMAN ===", "Guess the word letter by letter (a-z)  |  0 = menu");
+    ui.init_grid(30, 6, 4, 1);
+
+    var msg: string = "";
+    var msg_kind: u32 = 0; // 0 = none, 1 = good, 2 = bad, 3 = warn
+
     loop {
-        draw(game.borrow());
+        draw(ui, game.borrow());
+        if msg_kind == 1 {
+            ui.success(msg.borrow());
+        } else if msg_kind == 2 {
+            ui.error(msg.borrow());
+        } else if msg_kind == 3 {
+            ui.warn(msg.borrow());
+        }
+        msg_kind = 0;
+
         if is_game_won(game.borrow()) {
-            write_line("You won!");
+            ui.success("You won!");
             return SessionOutcome::Completed;
         }
         if is_game_lost(game.borrow()) {
-            write_line("You lost. The word was memobits.");
+            ui.error("You lost. The word was memobits.");
             return SessionOutcome::Completed;
         }
-        write_text("Guess a letter (a-z, 0 = menu): ");
+        ui.prompt("Guess a letter (a-z, 0 = menu): ");
         let guess := read_first_non_blank_lower();
         if guess == EOF_SCALAR {
-            write_line("\nInput ended before the game finished.");
+            ui.info("\nInput ended before the game finished.");
             return SessionOutcome::EndOfInput;
         }
         if guess == 48 {
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         if guess < 97 || guess > 122 {
-            write_line("Please enter a letter from a to z, or 0 for menu.");
+            msg = "Please enter a letter from a to z, or 0 for menu.";
+            msg_kind = 3;
             continue;
         }
         if has_tried(game.borrow(), guess) {
-            write_line("You already tried that letter.");
+            msg = "You already tried that letter.";
+            msg_kind = 3;
             continue;
         }
         if guess_letter(game.share(), guess) {
-            write_line("Good guess!");
+            msg = "Good guess!";
+            msg_kind = 1;
         } else {
-            write_line("Wrong guess.");
+            msg = "Wrong guess.";
+            msg_kind = 2;
         }
     }
 }

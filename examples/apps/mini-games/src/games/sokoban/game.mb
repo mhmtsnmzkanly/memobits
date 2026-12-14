@@ -1,4 +1,4 @@
-// Interactive console front end for Sokoban.
+// Interactive Sokoban rendered in place with colored tiles via shared::ui.
 use games::sokoban::rules::{
     Level,
     SIZE,
@@ -9,50 +9,68 @@ use games::sokoban::rules::{
     starting_level,
 };
 
-use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::console::{EOF_SCALAR, write_u32};
 use shared::input::read_command_scalar;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn glyph(level: borrow Level, index: i32) -> u32 {
-    match level.grid[index] {
-        Tile::Wall => 35,
-        Tile::Empty => 32,
-        Tile::Box => 36,
-        Tile::Goal => 46,
-        Tile::BoxOnGoal => 42,
-        Tile::Player => 64,
-        Tile::PlayerOnGoal => 43,
+fn draw_tile(ui: share Ui, level: borrow Level, x: i32, y: i32) {
+    let sx := x as u32;
+    let sy := y as u32;
+    match level.grid[cell_index(x, y)] {
+        Tile::Wall => ui.set_cell(sx, sy, 35, Color::BrightBlack, Color::Default, false),
+        Tile::Empty => ui.set_cell(sx, sy, 32, Color::Default, Color::Default, false),
+        Tile::Box => ui.set_cell(sx, sy, 36, Color::BrightYellow, Color::Default, true),
+        Tile::Goal => ui.set_cell(sx, sy, 46, Color::BrightCyan, Color::Default, true),
+        Tile::BoxOnGoal => ui.set_cell(sx, sy, 42, Color::BrightGreen, Color::Default, true),
+        Tile::Player => ui.set_cell(sx, sy, 64, Color::BrightMagenta, Color::Default, true),
+        Tile::PlayerOnGoal => ui.set_cell(sx, sy, 43, Color::BrightMagenta, Color::Default, true),
     }
 }
 
-fn render(level: borrow Level) {
+fn render(ui: share Ui, level: borrow Level) {
+    ui.clear_back();
     loop y in 0..SIZE {
         loop x in 0..SIZE {
-            write_scalar(glyph(level, cell_index(x, y)));
+            draw_tile(ui, level, x, y);
         }
-        write_scalar(NEWLINE);
     }
+    ui.draw_text(10, 1, "Moves:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(17, 1, level.moves, Color::BrightYellow, Color::Default, true);
+    ui.draw_text(10, 3, "$ = Box", Color::BrightYellow, Color::Default, false);
+    ui.draw_text(10, 4, ". = Goal", Color::BrightCyan, Color::Default, false);
+    ui.draw_text(10, 5, "* = Done", Color::BrightGreen, Color::Default, false);
+    ui.present();
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var level := starting_level();
-    write_line("Sokoban: push both boxes ($) onto the goals (.).");
-    render(level.borrow());
+    ui.banner("=== SOKOBAN ===", "Push both boxes ($) onto the goals (.)  |  w/a/s/d, q = menu");
+    ui.init_grid(22, 8, 4, 1);
+
+    var notice: string = "";
+
     loop {
+        render(ui, level.borrow());
+        if notice.len() > 0 {
+            ui.warn(notice.borrow());
+            notice = "";
+        }
         if check_victory(level.borrow()) {
-            write_text("Solved in ");
+            ui.write_styled("Solved in ", Color::BrightGreen, true);
             write_u32(level.moves);
-            write_line(" moves.");
+            ui.success(" moves.");
             return SessionOutcome::Completed;
         }
-        write_text("Move (w/a/s/d, q = menu): ");
+        ui.prompt("Move (w/a/s/d, q = menu): ");
         let command := read_command_scalar();
         if command == EOF_SCALAR {
-            write_line("\nStopped.");
+            ui.info("\nStopped.");
             return SessionOutcome::EndOfInput;
         }
         if command == 113 {
-            write_line("\nReturning to menu.");
+            ui.info("\nReturning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         var dx := 0;
@@ -62,14 +80,12 @@ pub fn run() -> SessionOutcome {
         if command == 97 { dx = -1; }
         if command == 100 { dx = 1; }
         if dx == 0 && dy == 0 {
-            write_line("Use w, a, s, d or q.");
+            notice = "Use w, a, s, d or q.";
             continue;
         }
         if !move_sokoban(level.share(), dx, dy) {
-            write_line("Blocked.");
+            notice = "Blocked.";
             continue;
         }
-        write_line("");
-        render(level.borrow());
     }
 }

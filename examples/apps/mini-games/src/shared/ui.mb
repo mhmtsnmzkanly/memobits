@@ -1,0 +1,442 @@
+// Shared terminal UI type supporting ANSI colors, styles, cursor control,
+// and frame-buffer diffing so game maps update in place instead of scrolling.
+use shared::console::{NEWLINE, SPACE, write_scalar, write_text, write_u32};
+
+const ESC: u32 = 27;
+
+pub type Color [
+    Default,
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+]
+
+pub type Cell {
+    pub ch: u32,
+    pub fg: Color,
+    pub bg: Color,
+    pub bold: bool,
+}
+
+fn blank_cell() -> Cell {
+    Cell { ch: SPACE, fg: Color::Default, bg: Color::Default, bold: false }
+}
+
+fn copy_cell(c: borrow Cell) -> Cell {
+    Cell { ch: c.ch, fg: c.fg, bg: c.bg, bold: c.bold }
+}
+
+fn cells_equal(a: borrow Cell, b: borrow Cell) -> bool {
+    a.ch == b.ch && a.fg == b.fg && a.bg == b.bg && a.bold == b.bold
+}
+
+fn fg_code(color: Color) -> u32 {
+    match color {
+        Color::Default => 39,
+        Color::Black => 30,
+        Color::Red => 31,
+        Color::Green => 32,
+        Color::Yellow => 33,
+        Color::Blue => 34,
+        Color::Magenta => 35,
+        Color::Cyan => 36,
+        Color::White => 37,
+        Color::BrightBlack => 90,
+        Color::BrightRed => 91,
+        Color::BrightGreen => 92,
+        Color::BrightYellow => 93,
+        Color::BrightBlue => 94,
+        Color::BrightMagenta => 95,
+        Color::BrightCyan => 96,
+        Color::BrightWhite => 97,
+    }
+}
+
+fn bg_code(color: Color) -> u32 {
+    match color {
+        Color::Default => 49,
+        Color::Black => 40,
+        Color::Red => 41,
+        Color::Green => 42,
+        Color::Yellow => 43,
+        Color::Blue => 44,
+        Color::Magenta => 45,
+        Color::Cyan => 46,
+        Color::White => 47,
+        Color::BrightBlack => 100,
+        Color::BrightRed => 101,
+        Color::BrightGreen => 102,
+        Color::BrightYellow => 103,
+        Color::BrightBlue => 104,
+        Color::BrightMagenta => 105,
+        Color::BrightCyan => 106,
+        Color::BrightWhite => 107,
+    }
+}
+
+fn write_csi() {
+    write_scalar(ESC);
+    write_scalar(91); // '['
+}
+
+pub type Ui {
+    pub ansi: bool,
+    pub width: u32,
+    pub height: u32,
+    pub origin_row: u32,
+    pub origin_col: u32,
+    front: List<Cell>,
+    back: List<Cell>,
+    pub has_front: bool,
+    pub diff_updates: u32,
+}
+
+pub extend Ui {
+    pub fn ansi() -> Ui {
+        Ui {
+            ansi: true,
+            width: 0,
+            height: 0,
+            origin_row: 1,
+            origin_col: 1,
+            front: [],
+            back: [],
+            has_front: false,
+            diff_updates: 0,
+        }
+    }
+
+    pub fn plain() -> Ui {
+        Ui {
+            ansi: false,
+            width: 0,
+            height: 0,
+            origin_row: 1,
+            origin_col: 1,
+            front: [],
+            back: [],
+            has_front: false,
+            diff_updates: 0,
+        }
+    }
+
+    pub fn reset_style(borrow self) {
+        if !self.ansi {
+            return;
+        }
+        write_csi();
+        write_scalar(48); // '0'
+        write_scalar(109); // 'm'
+    }
+
+    pub fn set_style(borrow self, fg: Color, bg: Color, bold: bool) {
+        if !self.ansi {
+            return;
+        }
+        write_csi();
+        if bold {
+            write_text("1;");
+        } else {
+            write_text("0;");
+        }
+        write_u32(fg_code(fg));
+        if bg != Color::Default {
+            write_scalar(59); // ';'
+            write_u32(bg_code(bg));
+        }
+        write_scalar(109); // 'm'
+    }
+
+    pub fn clear_screen(borrow self) {
+        if !self.ansi {
+            return;
+        }
+        write_csi();
+        write_text("2J");
+        write_csi();
+        write_scalar(72); // 'H'
+    }
+
+    pub fn move_to(borrow self, row: u32, col: u32) {
+        if !self.ansi {
+            return;
+        }
+        write_csi();
+        write_u32(row);
+        write_scalar(59); // ';'
+        write_u32(col);
+        write_scalar(72); // 'H'
+    }
+
+    pub fn clear_to_end(borrow self) {
+        if !self.ansi {
+            return;
+        }
+        write_csi();
+        write_text("0J");
+    }
+
+    pub fn write_styled(borrow self, text: borrow string, fg: Color, bold: bool) {
+        if self.ansi {
+            self.set_style(fg, Color::Default, bold);
+        }
+        write_text(text);
+        if self.ansi {
+            self.reset_style();
+        }
+    }
+
+    pub fn line_styled(borrow self, text: borrow string, fg: Color, bold: bool) {
+        self.write_styled(text, fg, bold);
+        write_scalar(NEWLINE);
+    }
+
+    pub fn banner(borrow self, title: borrow string, subtitle: borrow string) {
+        self.clear_screen();
+        self.line_styled(title, Color::BrightCyan, true);
+        if subtitle.len() > 0 {
+            self.line_styled(subtitle, Color::BrightBlack, false);
+        }
+    }
+
+    pub fn success(borrow self, text: borrow string) {
+        self.line_styled(text, Color::BrightGreen, true);
+    }
+
+    pub fn warn(borrow self, text: borrow string) {
+        self.line_styled(text, Color::BrightYellow, false);
+    }
+
+    pub fn error(borrow self, text: borrow string) {
+        self.line_styled(text, Color::BrightRed, true);
+    }
+
+    pub fn info(borrow self, text: borrow string) {
+        self.line_styled(text, Color::Cyan, false);
+    }
+
+    pub fn prompt(borrow self, text: borrow string) {
+        self.write_styled(text, Color::BrightWhite, true);
+    }
+
+    // Configures a `width x height` frame buffer anchored at 1-based `(origin_row, origin_col)`.
+    pub fn init_grid(share self, width: u32, height: u32, origin_row: u32, origin_col: u32) {
+        self.width = width;
+        self.height = height;
+        self.origin_row = origin_row;
+        self.origin_col = origin_col;
+        self.front.clear();
+        self.back.clear();
+        self.has_front = false;
+        self.diff_updates = 0;
+        let total := width * height;
+        loop _ in 0..total {
+            self.front.push(blank_cell());
+            self.back.push(blank_cell());
+        }
+    }
+
+    pub fn clear_back(share self) {
+        loop i in 0..self.back.len() {
+            self.back[i] = blank_cell();
+        }
+    }
+
+    pub fn set_cell(share self, x: u32, y: u32, ch: u32, fg: Color, bg: Color, bold: bool) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let idx := y * self.width + x;
+        self.back[idx] = Cell { ch: ch, fg: fg, bg: bg, bold: bold };
+    }
+
+    pub fn draw_text(
+        share self,
+        x: u32,
+        y: u32,
+        text: borrow string,
+        fg: Color,
+        bg: Color,
+        bold: bool,
+    ) {
+        var col := x;
+        loop scalar in text {
+            if col >= self.width {
+                return;
+            }
+            self.set_cell(col, y, scalar as u32, fg, bg, bold);
+            col += 1;
+        }
+    }
+
+    pub fn draw_u32(share self, x: u32, y: u32, value: u32, fg: Color, bg: Color, bold: bool) {
+        var digits: List<u32> = [];
+        var n := value;
+        if n == 0 {
+            digits.push(48);
+        } else {
+            loop {
+                if n == 0 {
+                    break;
+                }
+                digits.push(48 + n % 10);
+                n /= 10;
+            }
+        }
+        var col := x;
+        var i := digits.len();
+        loop {
+            if i == 0 || col >= self.width {
+                break;
+            }
+            i -= 1;
+            self.set_cell(col, y, digits[i], fg, bg, bold);
+            col += 1;
+        }
+    }
+
+    pub fn draw_box(share self, x: u32, y: u32, w: u32, h: u32, fg: Color) {
+        if w < 2 || h < 2 {
+            return;
+        }
+        let x2 := x + w - 1;
+        let y2 := y + h - 1;
+        self.set_cell(x, y, 43, fg, Color::Default, false); // '+'
+        self.set_cell(x2, y, 43, fg, Color::Default, false);
+        self.set_cell(x, y2, 43, fg, Color::Default, false);
+        self.set_cell(x2, y2, 43, fg, Color::Default, false);
+        loop col in (x + 1)..x2 {
+            self.set_cell(col, y, 45, fg, Color::Default, false); // '-'
+            self.set_cell(col, y2, 45, fg, Color::Default, false);
+        }
+        loop row in (y + 1)..y2 {
+            self.set_cell(x, row, 124, fg, Color::Default, false); // '|'
+            self.set_cell(x2, row, 124, fg, Color::Default, false);
+        }
+    }
+
+    pub fn pending_diffs(borrow self) -> u32 {
+        if !self.has_front {
+            return self.back.len();
+        }
+        var count: u32 = 0;
+        loop i in 0..self.back.len() {
+            if !cells_equal(self.back[i].borrow(), self.front[i].borrow()) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    // Presents `back` to the terminal. After the first frame, only cells that
+    // changed since `front` are rewritten in place via cursor positioning.
+    pub fn present(share self) {
+        var updates: u32 = 0;
+        if !self.ansi {
+            loop y in 0..self.height {
+                loop x in 0..self.width {
+                    let idx := y * self.width + x;
+                    write_scalar(self.back[idx].ch);
+                    self.front[idx] = copy_cell(self.back[idx].borrow());
+                    updates += 1;
+                }
+                write_scalar(NEWLINE);
+            }
+            self.has_front = true;
+            self.diff_updates = updates;
+            return;
+        }
+
+        var last_fg := Color::Default;
+        var last_bg := Color::Default;
+        var last_bold := false;
+        var style_active := false;
+
+        if !self.has_front {
+            loop y in 0..self.height {
+                self.move_to(self.origin_row + y, self.origin_col);
+                loop x in 0..self.width {
+                    let idx := y * self.width + x;
+                    let fg := self.back[idx].fg;
+                    let bg := self.back[idx].bg;
+                    let bold := self.back[idx].bold;
+                    if !style_active || fg != last_fg || bg != last_bg || bold != last_bold {
+                        self.set_style(fg, bg, bold);
+                        last_fg = fg;
+                        last_bg = bg;
+                        last_bold = bold;
+                        style_active = true;
+                    }
+                    write_scalar(self.back[idx].ch);
+                    self.front[idx] = copy_cell(self.back[idx].borrow());
+                    updates += 1;
+                }
+            }
+            self.has_front = true;
+        } else {
+            var cursor_y: u32 = self.height + 1;
+            var cursor_x: u32 = self.width + 1;
+            loop y in 0..self.height {
+                loop x in 0..self.width {
+                    let idx := y * self.width + x;
+                    if !cells_equal(self.back[idx].borrow(), self.front[idx].borrow()) {
+                        if cursor_y != y || cursor_x != x {
+                            self.move_to(self.origin_row + y, self.origin_col + x);
+                        }
+                        let fg := self.back[idx].fg;
+                        let bg := self.back[idx].bg;
+                        let bold := self.back[idx].bold;
+                        if !style_active || fg != last_fg || bg != last_bg || bold != last_bold {
+                            self.set_style(fg, bg, bold);
+                            last_fg = fg;
+                            last_bg = bg;
+                            last_bold = bold;
+                            style_active = true;
+                        }
+                        write_scalar(self.back[idx].ch);
+                        self.front[idx] = copy_cell(self.back[idx].borrow());
+                        cursor_y = y;
+                        cursor_x = x + 1;
+                        updates += 1;
+                    }
+                }
+            }
+        }
+
+        if style_active {
+            self.reset_style();
+        }
+        self.move_to(self.origin_row + self.height + 1, 1);
+        self.clear_to_end();
+        self.diff_updates = updates;
+    }
+}
+
+test fn test_ui_diff_only_updates_changed_cells() {
+    var ui := Ui::ansi();
+    ui.init_grid(4, 2, 1, 1);
+    ui.draw_text(0, 0, "ABCD", Color::Green, Color::Default, true);
+    assert(ui.pending_diffs() == 8);
+    ui.has_front = true;
+    // Sync front to back without console output, then verify diff count.
+    loop i in 0..ui.back.len() {
+        ui.front[i] = copy_cell(ui.back[i].borrow());
+    }
+    assert(ui.pending_diffs() == 0);
+
+    ui.set_cell(2, 1, 88, Color::Red, Color::Default, true);
+    assert(ui.pending_diffs() == 1);
+}

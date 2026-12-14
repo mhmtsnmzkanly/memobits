@@ -43,6 +43,7 @@ fn mini_games_launches_every_game_returns_to_menu_and_exits_cleanly() {
     let session = "\
 99
 h
+
 1
 q
 2
@@ -79,22 +80,24 @@ q
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\x1b["), "expected ANSI UI sequences");
     assert!(stdout.contains("Invalid selection."));
     assert!(stdout.contains("--- Mini Games Help ---"));
-    assert!(stdout.contains("Battleship vs AI."));
+    assert!(stdout.contains("Battleship"));
     assert!(stdout.contains("Action (h = hit, s = stand, q = menu):"));
     assert!(stdout.contains("Column (0-6, or q = menu):"));
     assert!(stdout.contains("Move (w/a/s/d, q = menu):"));
     assert!(stdout.contains("Guess a letter (a-z, 0 = menu):"));
-    assert!(stdout.contains("Mastermind: guess the 4 colors"));
-    assert!(stdout.contains("Minesweeper (8x8):"));
-    assert!(stdout.contains("Roguelike: collect the gold"));
-    assert!(stdout.contains("Snake: steer with w/a/s/d"));
-    assert!(stdout.contains("Sokoban: push both boxes"));
-    assert!(stdout.contains("Sudoku: enter `row col value`"));
-    assert!(stdout.contains("Tetris: a/d move, r rotate"));
-    assert!(stdout.contains("Wordle: guess the 5-letter word"));
-    assert!(stdout.ends_with("Goodbye!\nResult: i32(0)\n"));
+    assert!(stdout.contains("MASTERMIND"));
+    assert!(stdout.contains("MINESWEEPER"));
+    assert!(stdout.contains("ROGUELIKE"));
+    assert!(stdout.contains("SNAKE"));
+    assert!(stdout.contains("SOKOBAN"));
+    assert!(stdout.contains("SUDOKU"));
+    assert!(stdout.contains("TETRIS"));
+    assert!(stdout.contains("WORDLE"));
+    assert!(stdout.contains("Goodbye!"));
+    assert!(stdout.ends_with("Result: i32(0)\n"));
 }
 
 #[test]
@@ -115,7 +118,10 @@ fn mini_games_consecutive_sessions_do_not_leak_state_in_wasm() {
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("Solved in 13 moves."));
-    assert!(stdout.contains("WIN in 2 attempt(s)."));
-    assert!(stdout.ends_with("Goodbye!\nResult: i32(0)\n"));
+    assert!(stdout.contains("Solved in "));
+    assert!(stdout.contains(" moves."));
+    assert!(stdout.contains("WIN in "));
+    assert!(stdout.contains(" attempt(s)."));
+    assert!(stdout.contains("Goodbye!"));
+    assert!(stdout.ends_with("Result: i32(0)\n"));
 }

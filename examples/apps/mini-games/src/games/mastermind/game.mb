@@ -1,12 +1,9 @@
-// Interactive Mastermind with a fixed secret code.
-use games::mastermind::rules::{ColorCode, color_from_scalar, score_guess};
-use shared::console::{EOF_SCALAR, write_line, write_scalar, write_text};
+// Interactive Mastermind rendered in place with colored pegs via shared::ui.
+use games::mastermind::rules::{ColorCode, Feedback, color_from_scalar, score_guess};
 use shared::input::{is_quit_line, read_non_blank_line};
 use shared::rng::SessionOutcome;
-
-fn write_digit(value: u8) {
-    write_scalar((value as u32) + 0x30);
-}
+use shared::ui;
+use shared::ui::{Color, Ui};
 
 fn secret_code() -> ColorCode {
     [2, 4, 1, 6]
@@ -26,41 +23,105 @@ fn parse_guess_line(line: borrow List<u32>, guess: share ColorCode) -> bool {
     count == 4
 }
 
-pub fn run() -> SessionOutcome {
+fn peg_color(peg: u8) -> Color {
+    if peg == 1 {
+        Color::BrightRed
+    } else if peg == 2 {
+        Color::BrightGreen
+    } else if peg == 3 {
+        Color::BrightYellow
+    } else if peg == 4 {
+        Color::BrightBlue
+    } else if peg == 5 {
+        Color::BrightMagenta
+    } else {
+        Color::BrightCyan
+    }
+}
+
+fn render_board(ui: share Ui, history: borrow List<ColorCode>, scores: borrow List<Feedback>) {
+    ui.clear_back();
+    ui.draw_box(0, 0, 34, 12, Color::Blue);
+    loop row in 0u32..10u32 {
+        let sy := 1 + row;
+        ui.draw_u32(2, sy, row + 1, Color::BrightBlack, Color::Default, false);
+        ui.set_cell(4, sy, 46, Color::BrightBlack, Color::Default, false);
+        if row < history.len() {
+            loop c in 0u32..4u32 {
+                let peg := history[row][c];
+                ui.set_cell(6 + c * 2, sy, 48 + peg as u32, peg_color(peg), Color::Default, true);
+            }
+            ui.draw_text(16, sy, "B:", Color::BrightGreen, Color::Default, true);
+            ui
+                .set_cell(
+                18,
+                sy,
+                48 + scores[row].bulls as u32,
+                Color::BrightGreen,
+                Color::Default,
+                true,
+            );
+            ui.draw_text(21, sy, "C:", Color::BrightYellow, Color::Default, true);
+            ui
+                .set_cell(
+                23,
+                sy,
+                48 + scores[row].cows as u32,
+                Color::BrightYellow,
+                Color::Default,
+                true,
+            );
+        } else {
+            ui.draw_text(6, sy, ". . . .", Color::BrightBlack, Color::Default, false);
+        }
+    }
+    ui.present();
+}
+
+pub fn run(ui: share Ui) -> SessionOutcome {
     let secret := secret_code();
-    let max_tries: i32 = 10;
-    var tries: i32 = 0;
-    write_line("Mastermind: guess the 4 colors (1-6). You have 10 tries (q = menu).");
+    var history: List<ColorCode> = [];
+    var scores: List<Feedback> = [];
+    var err_msg: string = "";
+    var solved := false;
+
+    ui.banner("=== MASTERMIND ===", "Guess 4 colors (1-6) in 10 tries  |  q = menu");
+    ui.init_grid(34, 12, 4, 1);
+
     loop {
-        if tries == max_tries {
-            write_line("Out of tries.");
+        render_board(ui, history.borrow(), scores.borrow());
+        if solved {
+            ui.success("Solved!");
             return SessionOutcome::Completed;
         }
-        write_text("Enter 4 colors (1-6, or q = menu): ");
+        if history.len() == 10 {
+            ui.error("Out of tries.");
+            return SessionOutcome::Completed;
+        }
+        if err_msg.len() > 0 {
+            ui.warn(err_msg.borrow());
+            err_msg = "";
+        }
+        ui.prompt("Enter 4 colors (1-6, or q = menu): ");
         var line: List<u32> = [];
         if !read_non_blank_line(line.share()) {
-            write_line("\nInput ended.");
+            ui.info("\nInput ended.");
             return SessionOutcome::EndOfInput;
         }
         if is_quit_line(line.borrow()) {
-            write_line("Returning to menu.");
+            ui.info("Returning to menu.");
             return SessionOutcome::ReturnedToMenu;
         }
         var guess: ColorCode = [0; 4];
         if !parse_guess_line(line.borrow(), guess.share()) {
-            write_line("Enter exactly 4 digits from 1 to 6, or q.");
+            err_msg = "Enter exactly 4 digits from 1 to 6, or q.";
             continue;
         }
-        tries += 1;
         let feedback := score_guess(secret.borrow(), guess.borrow());
-        write_text("Bulls (exact match): ");
-        write_digit(feedback.bulls);
-        write_text(", Cows (color match): ");
-        write_digit(feedback.cows);
-        write_line("");
         if feedback.bulls == 4 {
-            write_line("Solved!");
-            return SessionOutcome::Completed;
+            solved = true;
         }
+        history.push(guess);
+        scores.push(feedback);
     }
 }

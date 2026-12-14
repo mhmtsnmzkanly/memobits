@@ -1,61 +1,96 @@
-// Interactive 2048 on standard input and output.
+// Interactive 2048 rendered in place with colored tiles via shared::ui.
 use games::game2048::logic::{Grid2048, apply_move, new_grid, spawn_random_tile};
-use shared::console::{EOF_SCALAR, NEWLINE, SPACE, write_line, write_scalar, write_text, write_u32};
+use shared::console::{EOF_SCALAR, write_u32};
 use shared::input::read_command_scalar;
 use shared::rng::SessionOutcome;
+use shared::ui;
+use shared::ui::{Color, Ui};
 
-fn write_board(grid: borrow Grid2048) {
-    loop r in 0..4 {
-        loop c in 0..4 {
-            let value := grid.tiles[r * 4 + c];
-            if value == 0 {
-                write_scalar(46);
-            } else {
-                write_u32(value);
-            }
-            write_scalar(SPACE);
-        }
-        write_scalar(NEWLINE);
+fn tile_color(value: u32) -> Color {
+    if value == 0 {
+        Color::BrightBlack
+    } else if value == 2 {
+        Color::White
+    } else if value == 4 {
+        Color::BrightWhite
+    } else if value == 8 {
+        Color::Yellow
+    } else if value == 16 {
+        Color::BrightYellow
+    } else if value == 32 {
+        Color::Red
+    } else if value == 64 {
+        Color::BrightRed
+    } else if value == 128 || value == 256 {
+        Color::BrightMagenta
+    } else {
+        Color::BrightCyan
     }
-    write_text("Score: ");
-    write_u32(grid.score);
-    write_scalar(NEWLINE);
+}
+
+fn write_board(ui: share Ui, grid: borrow Grid2048, moves: u32) {
+    ui.clear_back();
+    ui.draw_box(0, 0, 26, 6, Color::Cyan);
+    loop r in 0u32..4u32 {
+        loop c in 0u32..4u32 {
+            let value := grid.tiles[r * 4 + c];
+            let x := 2 + c * 6;
+            let y := 1 + r;
+            if value == 0 {
+                ui.set_cell(x, y, 46, Color::BrightBlack, Color::Default, false);
+            } else {
+                ui.draw_u32(x, y, value, tile_color(value), Color::Default, value >= 8);
+            }
+        }
+    }
+    ui.draw_text(0, 6, "Score:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(7, 6, grid.score, Color::BrightYellow, Color::Default, true);
+    ui.draw_text(14, 6, "Moves:", Color::BrightCyan, Color::Default, true);
+    ui.draw_u32(21, 6, moves, Color::BrightWhite, Color::Default, false);
+    ui.present();
 }
 
 fn is_move_key(key: u32) -> bool {
     key == 119 || key == 97 || key == 115 || key == 100
 }
 
-pub fn run() -> SessionOutcome {
+pub fn run(ui: share Ui) -> SessionOutcome {
     var grid := new_grid(2048);
     let _first := spawn_random_tile(grid.share());
     let _second := spawn_random_tile(grid.share());
     var moves: u32 = 0;
-    write_board(grid.borrow());
-    write_text("Move (w/a/s/d, q = menu): ");
+    var notice: string = "";
+
+    ui.banner("=== 2048 ===", "Slide with w/a/s/d  |  q = menu");
+    ui.init_grid(26, 7, 4, 1);
+
     loop {
+        write_board(ui, grid.borrow(), moves);
+        if notice.len() > 0 {
+            ui.warn(notice.borrow());
+            notice = "";
+        }
+        ui.prompt("Move (w/a/s/d, q = menu): ");
         let key := read_command_scalar();
         if key == EOF_SCALAR {
-            write_text("\nGame over. Moves: ");
+            ui.write_styled("\nGame over. Moves: ", Color::BrightYellow, true);
             write_u32(moves);
-            write_scalar(NEWLINE);
+            ui.info("");
             return SessionOutcome::EndOfInput;
         }
         if key == 113 {
-            write_text("\nGame over. Moves: ");
+            ui.write_styled("\nGame over. Moves: ", Color::BrightYellow, true);
             write_u32(moves);
-            write_scalar(NEWLINE);
+            ui.info("");
             return SessionOutcome::ReturnedToMenu;
         }
         if is_move_key(key) {
             if apply_move(grid.share(), key) {
                 let _spawn := spawn_random_tile(grid.share());
                 moves += 1;
-                write_board(grid.borrow());
             } else {
-                write_line("No tile moved.");
+                notice = "No tile moved.";
             }
-            write_text("Move (w/a/s/d, q = menu): ");
         }
     }
 }
