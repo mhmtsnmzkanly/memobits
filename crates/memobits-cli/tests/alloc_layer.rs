@@ -849,6 +849,33 @@ fn main() -> i32 {
 }
 
 #[test]
+fn outcome_predicates_release_owned_temporary_receivers_once() {
+    let project = make_fixture(
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"fn item(value: string) -> string? { Some(value) }
+fn main() -> i32 {
+    var map: Map<string, i32> = Map::with_capacity(1);
+    loop index in 0..128 {
+        let key := "a".concat("");
+        assert(map.try_put(key, index as i32).is_none());
+    }
+    loop index in 0..8192 {
+        let key := "some".concat(" text");
+        assert(item(key).is_some());
+    }
+    if map.get_or("a".borrow(), -1) == 127 { 42 } else { 0 }
+}"#,
+    );
+    let bytes = project.artifact("outcome-predicate-temporaries.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "outcome-predicate-temporaries.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn string_key_collections_return_owned_keys_after_fixed_pool_refusal() {
     let project = make_fixture(
         "alloc = false\nfixed_heap_pages = 1",

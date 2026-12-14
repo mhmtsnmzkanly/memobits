@@ -2216,3 +2216,21 @@ modules returned 42 with either import strategy.
   pressure drops, with previous entries intact. Workspace check, formatting,
   Clippy and targeted resolver, analysis and CLI tests passed. The complete
   workspace suite and remote CI were not run for this slice.
+
+### 2026-12-14 — MEM-01 temporary outcome cleanup
+
+- Resolved the TE018 follow-up above. Initializing a hidden owner already
+  registers its cleanup. Reading the variant tag registered the owner again,
+  which generated a second scope exit. The lowering now relies on the
+  initializer alone. IR validation is unchanged.
+- Compared chained and named results with literal, concatenated and
+  interpolated keys, both inside and outside loops. Four of twelve cases
+  previously failed and all twelve now return 42.
+- Ran the original refusal and retry case, 8,192 owned `Some` checks and
+  4,096 pairs of `is_ok` and `is_err` checks on owned success values.
+  Each one-page project returned 42 from source and standalone Wasm.
+- Added explicit source import coverage and repeated replacement and
+  duplicate insertion checks to the fixed-pool collection tests.
+- Verification passed for analysis, IR and ownership, 450 targeted CLI
+  tests, 303 guide tests, workspace check, Clippy and formatting.
+  The remaining workspace tests and remote CI were not run.

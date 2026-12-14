@@ -2192,13 +2192,8 @@ impl<'a> Builder<'a> {
                 if matches!(ty, Type::Reference { .. }) {
                     self.borrow(value, Access::Borrow)?
                 } else {
-                    let needs_exit = is_string_owner_aggregate_type(self.types, &ty);
                     let owner = self.hidden_local("temporary outcome", ty, base.span);
                     self.initialize_local(owner, consume(value), base.span);
-                    if needs_exit {
-                        // A scalar option owns nothing, so it has no scope exit.
-                        self.owned_locals.push(owner);
-                    }
                     self.borrow(op(Source::Local(owner), base.span), Access::Borrow)?
                 }
             };
