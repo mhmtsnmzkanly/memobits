@@ -1,0 +1,61 @@
+// Shared console I/O helpers built on the root CLI host wrappers.
+use main::{host_read_scalar, host_write_scalar};
+
+pub const EOF_SCALAR: u32 = 0x11_0000;
+pub const NEWLINE: u32 = 10;
+pub const CARRIAGE_RETURN: u32 = 13;
+pub const SPACE: u32 = 32;
+pub const TAB: u32 = 9;
+
+pub fn read_scalar() -> u32 {
+    host_read_scalar()
+}
+
+pub fn write_scalar(value: u32) {
+    host_write_scalar(value);
+}
+
+pub fn write_text(text: borrow string) {
+    loop scalar in text {
+        host_write_scalar(scalar as u32);
+    }
+}
+
+pub fn write_line(text: borrow string) {
+    write_text(text);
+    host_write_scalar(NEWLINE);
+}
+
+pub fn write_u32(value: u32) {
+    if value >= 10 {
+        write_u32(value / 10);
+    }
+    host_write_scalar(48 + value % 10);
+}
+
+pub fn write_i32(value: i32) {
+    if value < 0 {
+        host_write_scalar(45);
+        // Handle i32::MIN safely by converting via i64.
+        let abs := (0i64 - (value as i64)) as u32;
+        write_u32(abs);
+    } else {
+        write_u32(value as u32);
+    }
+}
+
+pub fn is_horizontal_blank(scalar: u32) -> bool {
+    scalar == SPACE || scalar == TAB || scalar == CARRIAGE_RETURN
+}
+
+pub fn is_whitespace(scalar: u32) -> bool {
+    is_horizontal_blank(scalar) || scalar == NEWLINE
+}
+
+pub fn to_lower_ascii(scalar: u32) -> u32 {
+    if scalar >= 65 && scalar <= 90 { scalar + 32 } else { scalar }
+}
+
+pub fn to_upper_ascii(scalar: u32) -> u32 {
+    if scalar >= 97 && scalar <= 122 { scalar - 32 } else { scalar }
+}

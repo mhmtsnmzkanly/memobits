@@ -1,0 +1,118 @@
+// Interactive Sudoku over standard input and output.
+use games::sudoku::board::{
+    BOX,
+    SIZE,
+    SudokuBoard,
+    cell_index,
+    find_hint,
+    is_full,
+    new_board,
+    set_cell,
+    validate_board,
+};
+
+use shared::console::{NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::input::read_line_scalars;
+use shared::rng::SessionOutcome;
+
+fn write_digit(value: u32) {
+    write_scalar(value + 0x30);
+}
+
+fn write_board(board: borrow SudokuBoard) {
+    loop row in 0..SIZE {
+        if row == BOX || row == BOX * 2 {
+            write_line("------+-------+------");
+        }
+        loop col in 0..SIZE {
+            if col == BOX || col == BOX * 2 {
+                write_text("| ");
+            }
+            let value := board.cells[cell_index(row, col)];
+            if value == 0 {
+                write_scalar(46); // '.'
+            } else {
+                write_digit(value as u32);
+            }
+            if col + 1 < SIZE {
+                write_scalar(SPACE);
+            }
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+fn parse_line(line: borrow List<u32>, fields: share array<u32, 3>) -> u32 {
+    var first: u32 = 0;
+    var count: u32 = 0;
+    loop value in line {
+        if first == 0 && value != 32 && value != 13 && value != 9 {
+            first = value;
+        }
+        if value >= 48 && value <= 57 && count < 3 {
+            fields[count] = value - 48;
+            count += 1;
+        }
+    }
+    if first == 104 || first == 72 {
+        2
+    } else if first == 113 || first == 81 {
+        3
+    } else if count == 3 {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn run() -> SessionOutcome {
+    var board := new_board();
+    write_line("Sudoku: enter `row col value` (0-8, 0-8, 0-9; 0 clears).");
+    write_line("Type h for a hint or q to return to menu.");
+    loop {
+        write_board(board.borrow());
+        if is_full(board.borrow()) {
+            if validate_board(board.borrow()) {
+                write_line("Solved! The board is valid.");
+            } else {
+                write_line("The board is full but invalid.");
+            }
+            return SessionOutcome::Completed;
+        }
+        write_text("Enter row, col, value (or h/q): ");
+        var line: List<u32> = [];
+        if !read_line_scalars(line.share()) {
+            write_line("\nInput ended.");
+            return SessionOutcome::EndOfInput;
+        }
+        var fields: array<u32, 3> = [0; 3];
+        let command := parse_line(line.borrow(), fields.share());
+        if command == 3 {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        } else if command == 2 {
+            let hint := find_hint(board.borrow());
+            if hint.found {
+                let index := hint.index;
+                write_text("Hint: row ");
+                write_digit(index / SIZE);
+                write_text(", col ");
+                write_digit(index % SIZE);
+                write_text(" can only be ");
+                write_digit(hint.value as u32);
+                write_line(".");
+            } else {
+                write_line("No single-candidate hint available.");
+            }
+        } else if command == 1 {
+            let placed := set_cell(board.share(), fields[0], fields[1], fields[2] as u8);
+            if placed {
+                write_line("Placed.");
+            } else {
+                write_line("Rejected: locked, out of range, or conflicting digit.");
+            }
+        } else {
+            write_line("Unrecognized input.");
+        }
+    }
+}

@@ -1,0 +1,104 @@
+// Interactive Blackjack against the dealer.
+use games::blackjack::deck::new_shuffled_deck;
+use games::blackjack::rules::{hand_value, is_bust, settle};
+use shared::console::{EOF_SCALAR, write_line, write_text, write_u32};
+use shared::input::read_first_non_blank_lower;
+use shared::rng::SessionOutcome;
+
+fn write_rank(rank: u8) {
+    if rank == 1 {
+        write_text("A");
+    } else if rank == 11 {
+        write_text("J");
+    } else if rank == 12 {
+        write_text("Q");
+    } else if rank == 13 {
+        write_text("K");
+    } else {
+        write_u32(rank as u32);
+    }
+}
+
+fn write_hand(label: borrow string, hand: borrow List<u8>, hide_first: bool) {
+    write_text(label);
+    write_text(": ");
+    loop i in 0..hand.len() {
+        if i > 0 {
+            write_text(" ");
+        }
+        if hide_first && i == 0 {
+            write_text("??");
+        } else {
+            write_rank(hand[i]);
+        }
+    }
+    if !hide_first {
+        write_text(" (total ");
+        write_u32(hand_value(hand));
+        write_text(")");
+    }
+    write_line("");
+}
+
+fn draw_into(deck: share List<u8>, hand: share List<u8>) {
+    match deck.pop() {
+        Some(card) => hand.push(card),
+        None => {}
+    }
+}
+
+pub fn run() -> SessionOutcome {
+    var deck := new_shuffled_deck(0x2545_F491);
+    var player: List<u8> = [];
+    var dealer: List<u8> = [];
+    draw_into(deck.share(), player.share());
+    draw_into(deck.share(), dealer.share());
+    draw_into(deck.share(), player.share());
+    draw_into(deck.share(), dealer.share());
+
+    loop {
+        write_hand("Player", player.borrow(), false);
+        write_hand("Dealer", dealer.borrow(), true);
+        if is_bust(player.borrow()) {
+            break;
+        }
+        write_text("Action (h = hit, s = stand, q = menu): ");
+        let action := read_first_non_blank_lower();
+        if action == EOF_SCALAR {
+            write_line("\nInput ended before the round finished.");
+            return SessionOutcome::EndOfInput;
+        }
+        if action == 113 {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        if action == 104 {
+            draw_into(deck.share(), player.share());
+        } else if action == 115 {
+            break;
+        } else {
+            write_line("Please enter h, s, or q.");
+        }
+    }
+
+    if !is_bust(player.borrow()) {
+        loop {
+            if hand_value(dealer.borrow()) >= 17 {
+                break;
+            }
+            draw_into(deck.share(), dealer.share());
+        }
+    }
+
+    write_hand("Player", player.borrow(), false);
+    write_hand("Dealer", dealer.borrow(), false);
+    let outcome := settle(player.borrow(), dealer.borrow());
+    if outcome == 2 {
+        write_line("You win!");
+    } else if outcome == 1 {
+        write_line("Push.");
+    } else {
+        write_line("Dealer wins.");
+    }
+    SessionOutcome::Completed
+}

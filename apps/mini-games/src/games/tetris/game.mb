@@ -1,0 +1,80 @@
+// Interactive step-based Tetris over standard input and output.
+use games::tetris::rules::{
+    BOARD_H,
+    BOARD_W,
+    TetrisGame,
+    cell_is_filled,
+    drop_piece,
+    is_game_over,
+    move_piece_left,
+    move_piece_right,
+    new_game,
+    rotate_piece,
+    soft_drop,
+};
+
+use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::input::read_command_scalar;
+use shared::rng::SessionOutcome;
+
+fn render(game: borrow TetrisGame) {
+    loop y in 0..BOARD_H {
+        write_scalar(124);
+        loop x in 0..BOARD_W {
+            if cell_is_filled(game, x, y) {
+                write_scalar(35);
+            } else {
+                write_scalar(46);
+            }
+        }
+        write_scalar(124);
+        write_scalar(NEWLINE);
+    }
+    write_text("Score: ");
+    write_u32(game.score);
+    write_scalar(NEWLINE);
+}
+
+pub fn run() -> SessionOutcome {
+    var game := new_game();
+    write_line("Tetris: a/d move, r rotate, s step down, q = menu.");
+    loop {
+        render(game.borrow());
+        if is_game_over(game.borrow()) {
+            write_line("Game over.");
+            write_text("Final score: ");
+            write_u32(game.score);
+            write_line("");
+            return SessionOutcome::Completed;
+        }
+        write_text("Action (a/d/s/r/q): ");
+        let command := read_command_scalar();
+        if command == EOF_SCALAR {
+            write_line("\nInput ended before the game finished.");
+            write_text("Final score: ");
+            write_u32(game.score);
+            write_line("");
+            return SessionOutcome::EndOfInput;
+        }
+        if command == 113 {
+            write_line("\nReturning to menu.");
+            write_text("Final score: ");
+            write_u32(game.score);
+            write_line("");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        if command == 97 {
+            if !move_piece_left(game.share()) { write_line("Blocked."); }
+        } else if command == 100 {
+            if !move_piece_right(game.share()) { write_line("Blocked."); }
+        } else if command == 114 {
+            if !rotate_piece(game.share()) { write_line("Blocked."); }
+        } else if command == 115 {
+            if !soft_drop(game.share()) {
+                drop_piece(game.share());
+            }
+        } else {
+            write_line("Use a, d, s, r or q.");
+        }
+    }
+}

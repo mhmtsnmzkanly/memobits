@@ -1,0 +1,197 @@
+// Central game-selection menu, help screen, and explicit module dispatch.
+use games::battleship::game as battleship;
+use games::blackjack::game as blackjack;
+use games::connect4::game as connect4;
+use games::game2048::game as game2048;
+use games::hangman::game as hangman;
+use games::mastermind::game as mastermind;
+use games::minesweeper::game as minesweeper;
+use games::roguelike::game as roguelike;
+use games::snake::game as snake;
+use games::sokoban::game as sokoban;
+use games::sudoku::game as sudoku;
+use games::tetris::game as tetris;
+use games::wordle::game as wordle;
+use shared::console::{to_lower_ascii, write_line, write_text};
+use shared::input::{is_quit_line, parse_u32_scalars, read_non_blank_line};
+use shared::rng::SessionOutcome;
+
+pub type GameId [
+    Battleship,
+    Blackjack,
+    Connect4,
+    Game2048,
+    Hangman,
+    Mastermind,
+    Minesweeper,
+    Roguelike,
+    Snake,
+    Sokoban,
+    Sudoku,
+    Tetris,
+    Wordle,
+]
+
+pub type MenuAction [Launch(GameId), Help, Exit]
+
+pub fn game_from_number(num: u32) -> GameId? {
+    match num {
+        1 => Some(GameId::Battleship),
+        2 => Some(GameId::Blackjack),
+        3 => Some(GameId::Connect4),
+        4 => Some(GameId::Game2048),
+        5 => Some(GameId::Hangman),
+        6 => Some(GameId::Mastermind),
+        7 => Some(GameId::Minesweeper),
+        8 => Some(GameId::Roguelike),
+        9 => Some(GameId::Snake),
+        10 => Some(GameId::Sokoban),
+        11 => Some(GameId::Sudoku),
+        12 => Some(GameId::Tetris),
+        13 => Some(GameId::Wordle),
+        _ => None,
+    }
+}
+
+pub fn parse_menu_action(line: borrow List<u32>) -> MenuAction? {
+    if line.len() == 0 {
+        return None;
+    }
+    if is_quit_line(line) {
+        return Some(MenuAction::Exit);
+    }
+    if line.len() == 1 {
+        let ch := to_lower_ascii(line[0]);
+        if ch == 104 || ch == 63 {
+            // 'h' or '?'
+            return Some(MenuAction::Help);
+        }
+        if ch == 48 {
+            // '0'
+            return Some(MenuAction::Exit);
+        }
+    }
+    match parse_u32_scalars(line) {
+        Some(num) => match game_from_number(num) {
+            Some(id) => Some(MenuAction::Launch(id)),
+            None => None,
+        }
+        None => None,
+    }
+}
+
+pub fn render_menu() {
+    write_line("");
+    write_line("=== MEMOBITS MINI GAMES ===");
+    write_line(" 1. Battleship   (10x10 fleet vs hunting AI)");
+    write_line(" 2. Blackjack    (21 vs dealer, seeded deck)");
+    write_line(" 3. Connect-4    (vs depth-4 minimax AI)");
+    write_line(" 4. 2048         (4x4 sliding tile puzzle)");
+    write_line(" 5. Hangman      (word guessing)");
+    write_line(" 6. Mastermind   (4-color code breaking)");
+    write_line(" 7. Minesweeper  (8x8 minefield)");
+    write_line(" 8. Roguelike    (10x10 dungeon crawl)");
+    write_line(" 9. Snake        (8x6 arena)");
+    write_line("10. Sokoban      (8x8 box-pushing puzzle)");
+    write_line("11. Sudoku       (9x9 number puzzle)");
+    write_line("12. Tetris       (falling block puzzle)");
+    write_line("13. Wordle       (5-letter word puzzle)");
+    write_line(" h. Help / Controls");
+    write_line(" q. Exit");
+}
+
+pub fn render_help() {
+    write_line("");
+    write_line("--- Mini Games Help ---");
+    write_line("Enter 1-13 to launch a game, h for help, or q / 0 to exit.");
+    write_line("Return to this menu at any time during a game:");
+    write_line("  * Hangman: enter 0");
+    write_line("  * All other games: enter q");
+    write_line("Each game starts with a fresh board/state on every launch.");
+}
+
+pub fn launch_game(id: GameId) -> SessionOutcome {
+    match id {
+        GameId::Battleship => battleship::run(),
+        GameId::Blackjack => blackjack::run(),
+        GameId::Connect4 => connect4::run(),
+        GameId::Game2048 => game2048::run(),
+        GameId::Hangman => hangman::run(),
+        GameId::Mastermind => mastermind::run(),
+        GameId::Minesweeper => minesweeper::run(),
+        GameId::Roguelike => roguelike::run(),
+        GameId::Snake => snake::run(),
+        GameId::Sokoban => sokoban::run(),
+        GameId::Sudoku => sudoku::run(),
+        GameId::Tetris => tetris::run(),
+        GameId::Wordle => wordle::run(),
+    }
+}
+
+pub fn run_app() -> i32 {
+    var line: List<u32> = [];
+    loop {
+        render_menu();
+        write_text("Select a game (1-13, h = help, q = exit): ");
+        if !read_non_blank_line(line.share()) {
+            write_line("\nGoodbye!");
+            return 0;
+        }
+        match parse_menu_action(line.borrow()) {
+            Some(MenuAction::Launch(id)) => {
+                let outcome := launch_game(id);
+                match outcome {
+                    SessionOutcome::EndOfInput => {
+                        write_line("Goodbye!");
+                        return 0;
+                    }
+                    _ => {}
+                }
+            }
+            Some(MenuAction::Help) => render_help(),
+            Some(MenuAction::Exit) => {
+                write_line("Goodbye!");
+                return 0;
+            }
+            None => {
+                write_line("Invalid selection. Enter 1-13, h for help, or q to exit.");
+            }
+        }
+    }
+}
+
+test fn test_menu_parses_all_games_help_and_exit() {
+    // 1..9
+    var one: List<u32> = [49];
+    assert(match parse_menu_action(one.borrow()) {
+        Some(MenuAction::Launch(GameId::Battleship)) => true,
+        _ => false,
+    });
+    // 13 -> Wordle
+    var thirteen: List<u32> = [49, 51];
+    assert(match parse_menu_action(thirteen.borrow()) {
+        Some(MenuAction::Launch(GameId::Wordle)) => true,
+        _ => false,
+    });
+    // Out of range: 0 -> Exit, 14 -> None
+    var zero: List<u32> = [48];
+    assert(match parse_menu_action(zero.borrow()) {
+        Some(MenuAction::Exit) => true,
+        _ => false,
+    });
+    var fourteen: List<u32> = [49, 52];
+    assert(parse_menu_action(fourteen.borrow()).is_none());
+    // Help and quit
+    var help: List<u32> = [104];
+    assert(match parse_menu_action(help.borrow()) {
+        Some(MenuAction::Help) => true,
+        _ => false,
+    });
+    var quit: List<u32> = [81];
+    assert(match parse_menu_action(quit.borrow()) {
+        Some(MenuAction::Exit) => true,
+        _ => false,
+    });
+    var empty: List<u32> = [];
+    assert(parse_menu_action(empty.borrow()).is_none());
+}

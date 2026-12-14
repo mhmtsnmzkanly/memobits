@@ -1,0 +1,85 @@
+// Interactive Connect-4 against a minimax computer player.
+use games::connect4::board::{
+    Board,
+    COLUMNS,
+    COMPUTER,
+    HUMAN,
+    ROWS,
+    board_full,
+    cell_scalar_at,
+    column_full,
+    drop_piece,
+    has_four,
+    new_board,
+};
+
+use games::connect4::minimax::find_best_move;
+use shared::console::{EOF_SCALAR, NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::input::read_first_non_blank_lower;
+use shared::rng::SessionOutcome;
+
+fn draw(game: borrow Board) {
+    loop row in 0..ROWS {
+        loop col in 0..COLUMNS {
+            let index := (ROWS - 1 - row) * COLUMNS + col;
+            if col > 0 {
+                write_scalar(SPACE);
+            }
+            write_scalar(cell_scalar_at(game, index));
+        }
+        write_scalar(NEWLINE);
+    }
+    write_line("0 1 2 3 4 5 6");
+}
+
+pub fn run() -> SessionOutcome {
+    var game := new_board();
+    loop {
+        draw(game.borrow());
+        write_text("Column (0-6, or q = menu): ");
+        let choice := read_first_non_blank_lower();
+        if choice == EOF_SCALAR {
+            write_line("\nInput ended before the game finished.");
+            return SessionOutcome::EndOfInput;
+        }
+        if choice == 113 {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        if choice < 48 || choice > 54 {
+            write_line("Please enter a column from 0 to 6, or q.");
+            continue;
+        }
+        let col := choice - 48;
+        if column_full(game.borrow(), col) {
+            write_line("That column is full.");
+            continue;
+        }
+        let _human := drop_piece(game.share(), col, HUMAN);
+        if has_four(game.borrow(), HUMAN) {
+            draw(game.borrow());
+            write_line("You win!");
+            return SessionOutcome::Completed;
+        }
+        if board_full(game.borrow()) {
+            draw(game.borrow());
+            write_line("It is a draw.");
+            return SessionOutcome::Completed;
+        }
+        let ai_col := find_best_move(game.share());
+        let _ai := drop_piece(game.share(), ai_col, COMPUTER);
+        write_text("Computer plays column ");
+        write_scalar(48 + ai_col);
+        write_line(".");
+        if has_four(game.borrow(), COMPUTER) {
+            draw(game.borrow());
+            write_line("The computer wins.");
+            return SessionOutcome::Completed;
+        }
+        if board_full(game.borrow()) {
+            draw(game.borrow());
+            write_line("It is a draw.");
+            return SessionOutcome::Completed;
+        }
+    }
+}

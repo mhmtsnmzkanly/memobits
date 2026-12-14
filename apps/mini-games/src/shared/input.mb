@@ -1,0 +1,126 @@
+// Shared input parsing and line-reading helpers.
+use shared::console::{
+    CARRIAGE_RETURN,
+    EOF_SCALAR,
+    NEWLINE,
+    is_horizontal_blank,
+    read_scalar,
+    to_lower_ascii,
+};
+
+// Reads one line of scalars (excluding CR and LF) into `line`.
+// Returns false if EOF arrives before any scalar of the line is read.
+pub fn read_line_scalars(line: share List<u32>) -> bool {
+    line.clear();
+    var seen := false;
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR {
+            return seen;
+        }
+        if value == NEWLINE {
+            return true;
+        }
+        seen = true;
+        if value != CARRIAGE_RETURN {
+            line.push(value);
+        }
+    }
+}
+
+// Reads one line and stores only non-blank scalars into `line`.
+// Returns false if EOF arrives before any scalar of the line is read.
+pub fn read_non_blank_line(line: share List<u32>) -> bool {
+    line.clear();
+    var seen := false;
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR {
+            return seen;
+        }
+        if value == NEWLINE {
+            return true;
+        }
+        seen = true;
+        if !is_horizontal_blank(value) {
+            line.push(value);
+        }
+    }
+}
+
+// Reads one line and returns its first non-blank scalar lowercased.
+// Returns NEWLINE for a blank line, or EOF_SCALAR at EOF with no input.
+pub fn read_first_non_blank_lower() -> u32 {
+    var choice: u32 = NEWLINE;
+    var found := false;
+    loop {
+        let value := read_scalar();
+        if value == EOF_SCALAR {
+            return if found { to_lower_ascii(choice) } else { EOF_SCALAR };
+        }
+        if value == NEWLINE {
+            break;
+        }
+        if !found && !is_horizontal_blank(value) {
+            choice = value;
+            found = true;
+        }
+    }
+    if found { to_lower_ascii(choice) } else { NEWLINE }
+}
+
+// Returns the next scalar that is not a newline or carriage return, or EOF_SCALAR.
+pub fn read_command_scalar() -> u32 {
+    loop {
+        let value := read_scalar();
+        if value != NEWLINE && value != CARRIAGE_RETURN {
+            return value;
+        }
+    }
+}
+
+// Parses an unsigned decimal integer from a slice of scalars.
+pub fn parse_u32_scalars(scalars: borrow List<u32>) -> u32? {
+    if scalars.len() == 0 {
+        return None;
+    }
+    var acc: u32 = 0;
+    loop value in scalars {
+        if value < 48 || value > 57 {
+            return None;
+        }
+        let digit := value - 48;
+        let shifted := match acc.checked_mul(10) {
+            Some(v) => v,
+            None => return None,
+        };
+        acc = match shifted.checked_add(digit) {
+            Some(v) => v,
+            None => return None,
+        };
+    }
+    Some(acc)
+}
+
+// True when `line` is a single 'q' or 'Q' scalar.
+pub fn is_quit_line(line: borrow List<u32>) -> bool {
+    line.len() == 1 && to_lower_ascii(line[0]) == 113
+}
+
+test fn test_parse_u32_scalars() {
+    var valid: List<u32> = [49, 51]; // "13"
+    assert(match parse_u32_scalars(valid.borrow()) { Some(13) => true, _ => false });
+    var empty: List<u32> = [];
+    assert(parse_u32_scalars(empty.borrow()).is_none());
+    var bad: List<u32> = [49, 97]; // "1a"
+    assert(parse_u32_scalars(bad.borrow()).is_none());
+}
+
+test fn test_is_quit_line() {
+    var q_lower: List<u32> = [113];
+    var q_upper: List<u32> = [81];
+    var other: List<u32> = [113, 113];
+    assert(is_quit_line(q_lower.borrow()));
+    assert(is_quit_line(q_upper.borrow()));
+    assert(!is_quit_line(other.borrow()));
+}

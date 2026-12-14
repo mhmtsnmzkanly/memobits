@@ -1,0 +1,182 @@
+// Minesweeper rules on a fixed 8 by 8 board. Cells are indexed as y * 8 + x.
+// The mine layout is fixed so that every run and every test is deterministic.
+
+pub const SIDE: i32 = 8;
+const CELL_COUNT: i32 = 64;
+const MINE_COUNT: i32 = 10;
+
+pub type CellState {
+    pub is_mine: bool,
+    pub is_revealed: bool,
+    pub is_flagged: bool,
+    pub neighbor_mines: u8,
+}
+
+pub type GameGrid {
+    pub cells: array<CellState, 64>,
+}
+
+pub fn inside(x: i32, y: i32) -> bool {
+    0 <= x && x < SIDE && 0 <= y && y < SIDE
+}
+
+pub fn new_game() -> GameGrid {
+    var grid := GameGrid {
+        cells: [
+            CellState {
+                is_mine: false,
+                is_revealed: false,
+                is_flagged: false,
+                neighbor_mines: 0,
+            }; 64
+        ],
+    };
+    // Mine i sits at (xs[i], ys[i]); the arrays are built here because
+    // const arrays are not supported.
+    let xs: array<i32, 10> = [1, 4, 6, 0, 3, 7, 2, 5, 1, 6];
+    let ys: array<i32, 10> = [0, 1, 2, 3, 3, 4, 5, 6, 7, 7];
+    var mine := 0;
+    loop {
+        if mine == MINE_COUNT { break; }
+        let index := ys[mine] * SIDE + xs[mine];
+        grid.cells[index].is_mine = true;
+        mine += 1;
+    }
+    var index := 0;
+    loop {
+        if index == CELL_COUNT { break; }
+        let x := index % SIDE;
+        let y := index / SIDE;
+        grid.cells[index].neighbor_mines = count_neighbor_mines(grid.borrow(), x, y);
+        index += 1;
+    }
+    grid
+}
+
+// Counts mines among the up to eight cells around (x, y).
+pub fn count_neighbor_mines(grid: borrow GameGrid, x: i32, y: i32) -> u8 {
+    var total: u8 = 0;
+    loop dy in -1..=1 {
+        loop dx in -1..=1 {
+            let nx := x + dx;
+            let ny := y + dy;
+            if (dx != 0 || dy != 0) && inside(nx, ny) {
+                if grid.cells[ny * SIDE + nx].is_mine {
+                    total += 1;
+                }
+            }
+        }
+    }
+    total
+}
+
+// Reveals (x, y) and, for a zero-count cell, opens its neighbors recursively.
+// Returns false when the cell holds a mine (the game is lost).
+pub fn reveal(grid: share GameGrid, x: i32, y: i32) -> bool {
+    if !inside(x, y) { return true; }
+    let index := y * SIDE + x;
+    if grid.cells[index].is_mine {
+        grid.cells[index].is_revealed = true;
+        return false;
+    }
+    flood_fill(grid.share(), x, y);
+    true
+}
+
+fn flood_fill(grid: share GameGrid, x: i32, y: i32) {
+    if !inside(x, y) { return; }
+    let index := y * SIDE + x;
+    if grid.cells[index].is_revealed || grid.cells[index].is_flagged || grid.cells[index].is_mine {
+        return;
+    }
+    grid.cells[index].is_revealed = true;
+    if grid.cells[index].neighbor_mines != 0 { return; }
+    loop dy in -1..=1 {
+        loop dx in -1..=1 {
+            flood_fill(grid.share(), x + dx, y + dy);
+        }
+    }
+}
+
+// Flags or unflags an unrevealed cell. Revealed cells are left unchanged.
+pub fn toggle_flag(grid: share GameGrid, x: i32, y: i32) {
+    if !inside(x, y) { return; }
+    let index := y * SIDE + x;
+    if !grid.cells[index].is_revealed {
+        grid.cells[index].is_flagged = !grid.cells[index].is_flagged;
+    }
+}
+
+// True when every non-mine cell has been revealed.
+pub fn is_cleared(grid: borrow GameGrid) -> bool {
+    var index := 0;
+    loop {
+        if index == CELL_COUNT { break; }
+        if !grid.cells[index].is_mine && !grid.cells[index].is_revealed {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+pub fn revealed_count(grid: borrow GameGrid) -> i32 {
+    var total := 0;
+    var index := 0;
+    loop {
+        if index == CELL_COUNT { break; }
+        if grid.cells[index].is_revealed { total += 1; }
+        index += 1;
+    }
+    total
+}
+
+fn neighbor_count_at(grid: borrow GameGrid, x: i32, y: i32) -> u8 {
+    grid.cells[y * SIDE + x].neighbor_mines
+}
+
+fn revealed_at(grid: borrow GameGrid, x: i32, y: i32) -> bool {
+    grid.cells[y * SIDE + x].is_revealed
+}
+
+fn mine_at(grid: borrow GameGrid, x: i32, y: i32) -> bool {
+    grid.cells[y * SIDE + x].is_mine
+}
+
+test fn test_neighbor_count() {
+    let grid := new_game();
+    assert(neighbor_count_at(grid.borrow(), 0, 0) == 1);
+    assert(neighbor_count_at(grid.borrow(), 5, 1) == 2);
+    assert(neighbor_count_at(grid.borrow(), 3, 2) == 2);
+    assert(neighbor_count_at(grid.borrow(), 6, 0) == 0);
+    assert(mine_at(grid.borrow(), 1, 0));
+    assert(!mine_at(grid.borrow(), 0, 0));
+}
+
+test fn test_flood_fill_zero() {
+    var grid := new_game();
+    assert(reveal(grid.share(), 7, 0));
+    // The zero cells (6, 0) and (7, 0) open their neighbors, and nothing else.
+    assert(revealed_count(grid.borrow()) == 6);
+    assert(revealed_at(grid.borrow(), 5, 0));
+    assert(revealed_at(grid.borrow(), 7, 1));
+    assert(!revealed_at(grid.borrow(), 4, 0));
+    assert(!revealed_at(grid.borrow(), 0, 0));
+}
+
+test fn test_mine_hit_loses() {
+    var grid := new_game();
+    assert(!reveal(grid.share(), 1, 0));
+    assert(revealed_at(grid.borrow(), 1, 0));
+    assert(revealed_count(grid.borrow()) == 1);
+}
+
+test fn test_flag_stops_flood_fill() {
+    var grid := new_game();
+    toggle_flag(grid.share(), 6, 1);
+    assert(reveal(grid.share(), 7, 0));
+    assert(!revealed_at(grid.borrow(), 6, 1));
+    assert(revealed_at(grid.borrow(), 7, 1));
+    toggle_flag(grid.share(), 6, 1);
+    assert(!grid.cells[1 * SIDE + 6].is_flagged);
+}

@@ -1,0 +1,289 @@
+// Step-based Tetris rules on a 10 x 20 board stored row-major in a fixed
+// array. Cell (x, y) has index y * 10 + x; an empty cell holds 0 and a locked
+// cell holds 1. Each piece is a 4 x 4 bit mask with bit y * 4 + x. Rotation
+// is applied to the mask, so each of the seven pieces needs one base mask.
+
+pub const BOARD_W: i32 = 10;
+pub const BOARD_H: i32 = 20;
+pub const PIECE_COUNT: u32 = 7;
+
+pub type TetrisGame {
+    pub board: array<u8, 200>,
+    pub kind: u32,
+    pub rot: u32,
+    pub cx: i32,
+    pub cy: i32,
+    pub score: u32,
+    pub spawned: u32,
+    pub finished: bool,
+}
+
+// Base 4 x 4 masks for rotation 0: 0 = I, 1 = O, 2 = T, 3 = S, 4 = Z, 5 = J,
+// 6 = L. The pieces are listed in this order by `spawn_piece`.
+pub fn base_mask(kind: u32) -> u32 {
+    if kind == 0 {
+        0x00F0
+    } else if kind == 1 {
+        0x0660
+    } else if kind == 2 {
+        0x0072
+    } else if kind == 3 {
+        0x0036
+    } else if kind == 4 {
+        0x0063
+    } else if kind == 5 {
+        0x0071
+    } else {
+        0x0074
+    }
+}
+
+// Rotates a 4 x 4 mask a quarter turn clockwise: the bit at (x, y) moves to
+// (3 - y, x), which is index x * 4 + (3 - y).
+pub fn rotate_mask(mask: u32) -> u32 {
+    var out: u32 = 0;
+    loop y in 0..4 {
+        loop x in 0..4 {
+            let index := (y * 4 + x) as u32;
+            if ((mask >> index) & 1) == 1 {
+                let target := (x * 4 + (3 - y)) as u32;
+                out = out | (1 << target);
+            }
+        }
+    }
+    out
+}
+
+// The mask of a piece after `rot` quarter turns.
+pub fn piece_mask(kind: u32, rot: u32) -> u32 {
+    var mask := base_mask(kind);
+    loop _ in 0..rot {
+        mask = rotate_mask(mask);
+    }
+    mask
+}
+
+// True when the mask has a block at the local position (x, y) in 0..4.
+pub fn bit_set(mask: u32, x: i32, y: i32) -> bool {
+    if x < 0 || x > 3 || y < 0 || y > 3 {
+        return false;
+    }
+    let index := (y * 4 + x) as u32;
+    ((mask >> index) & 1) == 1
+}
+
+// True when every block of the piece is inside the board and on an empty
+// cell. Blocks above the top edge (negative row) are allowed while spawning.
+pub fn fits(game: borrow TetrisGame, kind: u32, rot: u32, cx: i32, cy: i32) -> bool {
+    let mask := piece_mask(kind, rot);
+    loop y in 0..4 {
+        loop x in 0..4 {
+            if bit_set(mask, x, y) {
+                let bx := cx + x;
+                let by := cy + y;
+                if bx < 0 || bx >= BOARD_W || by >= BOARD_H {
+                    return false;
+                }
+                if by >= 0 && game.board[by * BOARD_W + bx] != 0 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+// Puts the next piece at the top middle. The piece kind cycles through the
+// seven shapes in order. The game ends when the new piece does not fit.
+pub fn spawn_piece(game: share TetrisGame) {
+    let kind := game.spawned % PIECE_COUNT;
+    game.spawned += 1;
+    game.kind = kind;
+    game.rot = 0;
+    game.cx = 3;
+    game.cy = 0;
+    if !fits(game.borrow(), kind, 0, 3, 0) {
+        game.finished = true;
+    }
+}
+
+// Builds a game with an empty board and the first piece already spawned.
+pub fn new_game() -> TetrisGame {
+    var game := TetrisGame {
+        board: [0; 200],
+        kind: 0,
+        rot: 0,
+        cx: 3,
+        cy: 0,
+        score: 0,
+        spawned: 0,
+        finished: false,
+    };
+    spawn_piece(game.share());
+    game
+}
+
+// Moves the piece to (cx, cy) with rotation rot when that fits. Returns false
+// and leaves the piece unchanged when the position is blocked.
+fn try_place(game: share TetrisGame, rot: u32, cx: i32, cy: i32) -> bool {
+    if !fits(game.borrow(), game.kind, rot, cx, cy) {
+        return false;
+    }
+    game.rot = rot;
+    game.cx = cx;
+    game.cy = cy;
+    true
+}
+
+// Steps the piece one column left. Returns false at the wall or a block.
+pub fn move_piece_left(game: share TetrisGame) -> bool {
+    let rot := game.rot;
+    let cx := game.cx - 1;
+    let cy := game.cy;
+    try_place(game.share(), rot, cx, cy)
+}
+
+// Steps the piece one column right. Returns false at the wall or a block.
+pub fn move_piece_right(game: share TetrisGame) -> bool {
+    let rot := game.rot;
+    let cx := game.cx + 1;
+    let cy := game.cy;
+    try_place(game.share(), rot, cx, cy)
+}
+
+// Turns the piece a quarter turn clockwise when the result fits.
+pub fn rotate_piece(game: share TetrisGame) -> bool {
+    let rot := (game.rot + 1) % 4;
+    let cx := game.cx;
+    let cy := game.cy;
+    try_place(game.share(), rot, cx, cy)
+}
+
+// Steps the piece one row down. Returns false when it lands on something.
+pub fn soft_drop(game: share TetrisGame) -> bool {
+    let rot := game.rot;
+    let cx := game.cx;
+    let cy := game.cy + 1;
+    try_place(game.share(), rot, cx, cy)
+}
+
+// Writes the piece into the board as locked cells.
+fn stamp_piece(game: share TetrisGame) {
+    let mask := piece_mask(game.kind, game.rot);
+    let cx := game.cx;
+    let cy := game.cy;
+    loop y in 0..4 {
+        loop x in 0..4 {
+            if bit_set(mask, x, y) {
+                let by := cy + y;
+                let bx := cx + x;
+                if by >= 0 {
+                    game.board[by * BOARD_W + bx] = 1;
+                }
+            }
+        }
+    }
+}
+
+// True when every cell of row y is locked.
+pub fn row_full(game: borrow TetrisGame, y: i32) -> bool {
+    loop x in 0..BOARD_W {
+        if game.board[y * BOARD_W + x] == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+// Moves rows 0 .. y - 1 down by one and empties row 0.
+fn shift_rows_down(game: share TetrisGame, y: i32) {
+    var row := y;
+    loop {
+        if row == 0 {
+            break;
+        }
+        loop x in 0..BOARD_W {
+            let value := game.board[(row - 1) * BOARD_W + x];
+            game.board[row * BOARD_W + x] = value;
+        }
+        row -= 1;
+    }
+    loop x in 0..BOARD_W {
+        game.board[x] = 0;
+    }
+}
+
+// Removes every full row and returns how many rows were removed. A shifted
+// row can be full too, so the same row index is checked again after a clear.
+pub fn clear_lines(game: share TetrisGame) -> u32 {
+    var cleared: u32 = 0;
+    var y: i32 = BOARD_H - 1;
+    loop {
+        if y < 0 {
+            break;
+        }
+        if row_full(game.borrow(), y) {
+            shift_rows_down(game.share(), y);
+            cleared += 1;
+        } else {
+            y -= 1;
+        }
+    }
+    cleared
+}
+
+// Locks the piece, clears full rows, adds 100 points per cleared row and
+// spawns the next piece.
+pub fn drop_piece(game: share TetrisGame) {
+    stamp_piece(game.share());
+    let cleared := clear_lines(game.share());
+    game.score += cleared * 100;
+    spawn_piece(game.share());
+}
+
+// True when a cell is locked or covered by the falling piece.
+pub fn cell_is_filled(game: borrow TetrisGame, x: i32, y: i32) -> bool {
+    if game.board[y * BOARD_W + x] != 0 {
+        return true;
+    }
+    let mask := piece_mask(game.kind, game.rot);
+    bit_set(mask, x - game.cx, y - game.cy)
+}
+
+pub fn is_game_over(game: borrow TetrisGame) -> bool {
+    game.finished
+}
+
+test fn test_line_clearing() {
+    var game := new_game();
+    loop x in 0..BOARD_W {
+        game.board[(BOARD_H - 1) * BOARD_W + x] = 1;
+    }
+    game.board[(BOARD_H - 2) * BOARD_W] = 1;
+    let cleared := clear_lines(game.share());
+    assert(cleared == 1);
+    assert(game.board[(BOARD_H - 1) * BOARD_W] == 1);
+    assert(game.board[(BOARD_H - 1) * BOARD_W + 1] == 0);
+    assert(game.board[(BOARD_H - 2) * BOARD_W] == 0);
+}
+
+test fn test_piece_boundary() {
+    var game := new_game();
+    loop _ in 0..12 {
+        let _moved := move_piece_left(game.share());
+    }
+    assert(game.cx == 0);
+    assert(!move_piece_left(game.share()));
+    assert(game.cx == 0);
+    loop _ in 0..12 {
+        let _moved := move_piece_right(game.share());
+    }
+    assert(game.cx == 6);
+    assert(!move_piece_right(game.share()));
+    assert(game.cx == 6);
+}
+
+test fn test_rotation_mask() {
+    assert(rotate_mask(0x00F0) == 0x4444);
+    assert(rotate_mask(0x4444) == 0x0F00);
+}

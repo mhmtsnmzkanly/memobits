@@ -1,0 +1,61 @@
+// Interactive 2048 on standard input and output.
+use games::game2048::logic::{Grid2048, apply_move, new_grid, spawn_random_tile};
+use shared::console::{EOF_SCALAR, NEWLINE, SPACE, write_line, write_scalar, write_text, write_u32};
+use shared::input::read_command_scalar;
+use shared::rng::SessionOutcome;
+
+fn write_board(grid: borrow Grid2048) {
+    loop r in 0..4 {
+        loop c in 0..4 {
+            let value := grid.tiles[r * 4 + c];
+            if value == 0 {
+                write_scalar(46);
+            } else {
+                write_u32(value);
+            }
+            write_scalar(SPACE);
+        }
+        write_scalar(NEWLINE);
+    }
+    write_text("Score: ");
+    write_u32(grid.score);
+    write_scalar(NEWLINE);
+}
+
+fn is_move_key(key: u32) -> bool {
+    key == 119 || key == 97 || key == 115 || key == 100
+}
+
+pub fn run() -> SessionOutcome {
+    var grid := new_grid(2048);
+    let _first := spawn_random_tile(grid.share());
+    let _second := spawn_random_tile(grid.share());
+    var moves: u32 = 0;
+    write_board(grid.borrow());
+    write_text("Move (w/a/s/d, q = menu): ");
+    loop {
+        let key := read_command_scalar();
+        if key == EOF_SCALAR {
+            write_text("\nGame over. Moves: ");
+            write_u32(moves);
+            write_scalar(NEWLINE);
+            return SessionOutcome::EndOfInput;
+        }
+        if key == 113 {
+            write_text("\nGame over. Moves: ");
+            write_u32(moves);
+            write_scalar(NEWLINE);
+            return SessionOutcome::ReturnedToMenu;
+        }
+        if is_move_key(key) {
+            if apply_move(grid.share(), key) {
+                let _spawn := spawn_random_tile(grid.share());
+                moves += 1;
+                write_board(grid.borrow());
+            } else {
+                write_line("No tile moved.");
+            }
+            write_text("Move (w/a/s/d, q = menu): ");
+        }
+    }
+}

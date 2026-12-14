@@ -1,0 +1,228 @@
+// Sudoku rules: a 9x9 board stored as 81 cells in row-major order.
+// A cell value of 0 means empty; 1 through 9 are digits. Cells filled by the
+// puzzle are locked and can never be changed by a move.
+
+use alloc;
+
+pub const SIZE: u32 = 9;
+pub const BOX: u32 = 3;
+pub const CELLS: u32 = 81;
+
+pub type SudokuBoard {
+    pub cells: array<u8, 81>,
+    pub locked: array<bool, 81>,
+}
+
+// A single-candidate hint: an empty cell whose only legal digit is `value`.
+pub type Hint {
+    pub found: bool,
+    pub index: u32,
+    pub value: u8,
+}
+
+// The puzzle as 81 characters, row by row. '0' marks an empty cell.
+pub fn puzzle_text() -> string {
+    "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
+}
+
+// The unique solution of puzzle_text(), used to check a complete board.
+pub fn solution_text() -> string {
+    "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
+}
+
+// Returns the row-major index of a cell.
+pub fn cell_index(row: u32, col: u32) -> u32 {
+    row * SIZE + col
+}
+
+// True when the row and column both lie on the board.
+pub fn in_range(row: u32, col: u32) -> bool {
+    row < SIZE && col < SIZE
+}
+
+// Returns an all-empty, unlocked board.
+pub fn empty_board() -> SudokuBoard {
+    var cells: array<u8, 81> = [0; 81];
+    var locked: array<bool, 81> = [false; 81];
+    SudokuBoard { cells: cells, locked: locked }
+}
+
+// Builds a board from 81 digit characters. Non-zero digits become locked
+// cells; any other character leaves its cell empty.
+pub fn board_from_text(text: string) -> SudokuBoard {
+    var board := empty_board();
+    loop index in 0..CELLS {
+        match text.byte_at(index) {
+            Some(byte) => {
+                if byte >= 49 && byte <= 57 {
+                    board.cells[index] = byte - 48;
+                    board.locked[index] = true;
+                }
+            }
+            None => {}
+        }
+    }
+    board
+}
+
+// Builds the playable board for the fixed puzzle.
+pub fn new_board() -> SudokuBoard {
+    board_from_text(puzzle_text())
+}
+
+// Returns the digit stored in a cell (0 when empty).
+pub fn cell_value(board: borrow SudokuBoard, index: u32) -> u8 {
+    board.cells[index]
+}
+
+// True when the cell was filled by the puzzle.
+pub fn is_locked(board: borrow SudokuBoard, index: u32) -> bool {
+    board.locked[index]
+}
+
+// True when `value` already appears in a peer of (row, col): the same row,
+// the same column, or the same 3x3 box. The cell itself is not a peer.
+pub fn conflicts(board: borrow SudokuBoard, row: u32, col: u32, value: u8) -> bool {
+    var found := false;
+    let box_row := row / BOX * BOX;
+    let box_col := col / BOX * BOX;
+    loop i in 0..SIZE {
+        if i != col && board.cells[cell_index(row, i)] == value {
+            found = true;
+        }
+        if i != row && board.cells[cell_index(i, col)] == value {
+            found = true;
+        }
+    }
+    loop r in 0..BOX {
+        loop c in 0..BOX {
+            let peer_row := box_row + r;
+            let peer_col := box_col + c;
+            if (peer_row != row || peer_col != col)
+                && board
+                .cells[cell_index(peer_row, peer_col)] == value {
+                found = true;
+            }
+        }
+    }
+    found
+}
+
+// Places a digit 1 through 9 in an unlocked cell that breaks no rule, or
+// clears an unlocked cell with 0. Returns false and leaves the board
+// unchanged when the cell is off the board, locked, or the digit conflicts.
+pub fn set_cell(board: share SudokuBoard, row: u32, col: u32, value: u8) -> bool {
+    if !in_range(row, col) {
+        return false;
+    }
+    let index := cell_index(row, col);
+    if board.locked[index] {
+        return false;
+    }
+    if value == 0 {
+        board.cells[index] = 0;
+        return true;
+    }
+    if value > 9 || conflicts(board.borrow(), row, col, value) {
+        return false;
+    }
+    board.cells[index] = value;
+    true
+}
+
+// True when no cell is empty.
+pub fn is_full(board: borrow SudokuBoard) -> bool {
+    var full := true;
+    loop index in 0..CELLS {
+        if board.cells[index] == 0 {
+            full = false;
+        }
+    }
+    full
+}
+
+// True when every cell holds a digit 1 through 9 and no peer repeats one.
+pub fn validate_board(board: borrow SudokuBoard) -> bool {
+    var valid := true;
+    loop index in 0..CELLS {
+        let row := index / SIZE;
+        let col := index % SIZE;
+        let value := board.cells[index];
+        if value == 0 || value > 9 || conflicts(board, row, col, value) {
+            valid = false;
+        }
+    }
+    valid
+}
+
+// Returns the single digit that may go in an empty cell, or 0 when no digit
+// or several digits fit.
+fn sole_candidate(board: borrow SudokuBoard, row: u32, col: u32) -> u8 {
+    var found: u8 = 0;
+    var count: u32 = 0;
+    loop digit in 1..10 {
+        let value := digit as u8;
+        if !conflicts(board, row, col, value) {
+            count += 1;
+            found = value;
+        }
+    }
+    if count == 1 {
+        found
+    } else {
+        0
+    }
+}
+
+// Finds the first empty cell that has exactly one legal digit.
+pub fn find_hint(board: borrow SudokuBoard) -> Hint {
+    var hint := Hint { found: false, index: 0, value: 0 };
+    loop index in 0..CELLS {
+        if !hint.found && board.cells[index] == 0 {
+            let value := sole_candidate(board, index / SIZE, index % SIZE);
+            if value != 0 {
+                hint = Hint { found: true, index: index, value: value };
+            }
+        }
+    }
+    hint
+}
+
+test fn test_row_col_validation() {
+    var board := new_board();
+    // Row 0 already holds 5.
+    assert(!set_cell(board.share(), 0, 2, 5));
+    // Column 3 already holds 4 in row 7.
+    assert(!set_cell(board.share(), 0, 3, 4));
+    // The 3x3 box already holds 9 in row 2.
+    assert(!set_cell(board.share(), 0, 2, 9));
+    // 4 fits: it is absent from row 0, column 2 and the top-left box.
+    assert(set_cell(board.share(), 0, 2, 4));
+    assert(cell_value(board.borrow(), 2) == 4);
+}
+
+test fn test_validate_board_detects_repeats() {
+    var solved := board_from_text(solution_text());
+    assert(validate_board(solved.borrow()));
+    // A second 5 in row 0 makes the board invalid.
+    solved.cells[2] = 5;
+    assert(!validate_board(solved.borrow()));
+}
+
+test fn test_locked_cells() {
+    var board := new_board();
+    assert(is_locked(board.borrow(), 0));
+    assert(!set_cell(board.share(), 0, 0, 1));
+    assert(!set_cell(board.share(), 0, 0, 0));
+    assert(cell_value(board.borrow(), 0) == 5);
+}
+
+test fn test_hint_finds_sole_candidate() {
+    var board := board_from_text(solution_text());
+    board.cells[2] = 0;
+    board.locked[2] = false;
+    let hint := find_hint(board.borrow());
+    assert(hint.found);
+    assert(hint.index == 2);
+    assert(hint.value == 4);
+}

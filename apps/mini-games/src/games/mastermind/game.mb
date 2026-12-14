@@ -1,0 +1,66 @@
+// Interactive Mastermind with a fixed secret code.
+use games::mastermind::rules::{ColorCode, color_from_scalar, score_guess};
+use shared::console::{EOF_SCALAR, write_line, write_scalar, write_text};
+use shared::input::{is_quit_line, read_non_blank_line};
+use shared::rng::SessionOutcome;
+
+fn write_digit(value: u8) {
+    write_scalar((value as u32) + 0x30);
+}
+
+fn secret_code() -> ColorCode {
+    [2, 4, 1, 6]
+}
+
+fn parse_guess_line(line: borrow List<u32>, guess: share ColorCode) -> bool {
+    var count: u32 = 0;
+    loop value in line {
+        let color := color_from_scalar(value);
+        if color != 0 {
+            if count < 4 {
+                guess[count] = color;
+            }
+            count += 1;
+        }
+    }
+    count == 4
+}
+
+pub fn run() -> SessionOutcome {
+    let secret := secret_code();
+    let max_tries: i32 = 10;
+    var tries: i32 = 0;
+    write_line("Mastermind: guess the 4 colors (1-6). You have 10 tries (q = menu).");
+    loop {
+        if tries == max_tries {
+            write_line("Out of tries.");
+            return SessionOutcome::Completed;
+        }
+        write_text("Enter 4 colors (1-6, or q = menu): ");
+        var line: List<u32> = [];
+        if !read_non_blank_line(line.share()) {
+            write_line("\nInput ended.");
+            return SessionOutcome::EndOfInput;
+        }
+        if is_quit_line(line.borrow()) {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        var guess: ColorCode = [0; 4];
+        if !parse_guess_line(line.borrow(), guess.share()) {
+            write_line("Enter exactly 4 digits from 1 to 6, or q.");
+            continue;
+        }
+        tries += 1;
+        let feedback := score_guess(secret.borrow(), guess.borrow());
+        write_text("Bulls (exact match): ");
+        write_digit(feedback.bulls);
+        write_text(", Cows (color match): ");
+        write_digit(feedback.cows);
+        write_line("");
+        if feedback.bulls == 4 {
+            write_line("Solved!");
+            return SessionOutcome::Completed;
+        }
+    }
+}

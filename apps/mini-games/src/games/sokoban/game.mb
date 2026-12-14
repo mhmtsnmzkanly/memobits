@@ -1,0 +1,75 @@
+// Interactive console front end for Sokoban.
+use games::sokoban::rules::{
+    Level,
+    SIZE,
+    Tile,
+    cell_index,
+    check_victory,
+    move_sokoban,
+    starting_level,
+};
+
+use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::input::read_command_scalar;
+use shared::rng::SessionOutcome;
+
+fn glyph(level: borrow Level, index: i32) -> u32 {
+    match level.grid[index] {
+        Tile::Wall => 35,
+        Tile::Empty => 32,
+        Tile::Box => 36,
+        Tile::Goal => 46,
+        Tile::BoxOnGoal => 42,
+        Tile::Player => 64,
+        Tile::PlayerOnGoal => 43,
+    }
+}
+
+fn render(level: borrow Level) {
+    loop y in 0..SIZE {
+        loop x in 0..SIZE {
+            write_scalar(glyph(level, cell_index(x, y)));
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+pub fn run() -> SessionOutcome {
+    var level := starting_level();
+    write_line("Sokoban: push both boxes ($) onto the goals (.).");
+    render(level.borrow());
+    loop {
+        if check_victory(level.borrow()) {
+            write_text("Solved in ");
+            write_u32(level.moves);
+            write_line(" moves.");
+            return SessionOutcome::Completed;
+        }
+        write_text("Move (w/a/s/d, q = menu): ");
+        let command := read_command_scalar();
+        if command == EOF_SCALAR {
+            write_line("\nStopped.");
+            return SessionOutcome::EndOfInput;
+        }
+        if command == 113 {
+            write_line("\nReturning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        var dx := 0;
+        var dy := 0;
+        if command == 119 { dy = -1; }
+        if command == 115 { dy = 1; }
+        if command == 97 { dx = -1; }
+        if command == 100 { dx = 1; }
+        if dx == 0 && dy == 0 {
+            write_line("Use w, a, s, d or q.");
+            continue;
+        }
+        if !move_sokoban(level.share(), dx, dy) {
+            write_line("Blocked.");
+            continue;
+        }
+        write_line("");
+        render(level.borrow());
+    }
+}

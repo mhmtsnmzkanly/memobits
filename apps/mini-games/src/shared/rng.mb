@@ -1,0 +1,19 @@
+// Shared deterministic PRNG and session outcome types.
+
+pub type SessionOutcome [ReturnedToMenu, Completed, EndOfInput]
+
+pub fn xorshift32_next(state: u32) -> u32 {
+    var next: u32 = if state == 0 { 0x9E37_79B9u32 } else { state };
+    next = next ^ (next << 13);
+    next = next ^ (next >> 17);
+    next = next ^ (next << 5);
+    next
+}
+
+test fn test_xorshift32_is_deterministic_and_nonzero() {
+    let a := xorshift32_next(0);
+    let b := xorshift32_next(0);
+    assert(a == b);
+    assert(a != 0);
+    assert(xorshift32_next(a) != a);
+}

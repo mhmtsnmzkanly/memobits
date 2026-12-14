@@ -1,0 +1,73 @@
+// Interactive Wordle: read guesses from standard input, one per line.
+use games::wordle::rules::{GuessResult, all_exact, evaluate_guess, parse_guess};
+use shared::console::{NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::input::{is_quit_line, read_line_scalars};
+use shared::rng::SessionOutcome;
+
+const MAX_ATTEMPTS: u32 = 6;
+
+fn write_feedback(guess: borrow array<u32, 5>, result: borrow array<GuessResult, 5>) {
+    write_text("  ");
+    loop i in 0..5 {
+        write_scalar(guess[i]);
+        write_scalar(SPACE);
+    }
+    write_text("-> ");
+    loop i in 0..5 {
+        match result[i] {
+            GuessResult::Exact => write_scalar(71),
+            GuessResult::Present => write_scalar(89),
+            GuessResult::Absent => write_scalar(45),
+        }
+    }
+    write_scalar(NEWLINE);
+}
+
+fn copy_prefix_16(line: borrow List<u32>) -> array<u32, 16> {
+    var buf: array<u32, 16> = [0; 16];
+    let limit := if line.len() < 16 { line.len() } else { 16 };
+    loop i in 0..limit {
+        buf[i] = line[i];
+    }
+    buf
+}
+
+pub fn run() -> SessionOutcome {
+    let target: array<u32, 5> = [67, 82, 65, 78, 69]; // CRANE
+    var attempts_left: u32 = MAX_ATTEMPTS;
+    write_line("Wordle: guess the 5-letter word in 6 attempts (q = menu).");
+    loop {
+        write_text("Enter 5-letter guess (or q): ");
+        var line: List<u32> = [];
+        if !read_line_scalars(line.share()) {
+            write_line("\nEOF: game stopped.");
+            return SessionOutcome::EndOfInput;
+        }
+        if is_quit_line(line.borrow()) {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        let buf := copy_prefix_16(line.borrow());
+        match parse_guess(buf.borrow(), line.len()) {
+            Some(guess) => {
+                let result := evaluate_guess(target.borrow(), guess.borrow());
+                write_feedback(guess.borrow(), result.borrow());
+                if all_exact(result.borrow()) {
+                    write_text("WIN in ");
+                    let used := MAX_ATTEMPTS - attempts_left + 1;
+                    write_scalar(48 + used);
+                    write_line(" attempt(s).");
+                    return SessionOutcome::Completed;
+                }
+                attempts_left -= 1;
+                if attempts_left == 0 {
+                    write_line("LOSS: the word was CRANE.");
+                    return SessionOutcome::Completed;
+                }
+            }
+            None => {
+                write_line("Invalid guess: enter exactly 5 letters A-Z, or q.");
+            }
+        }
+    }
+}

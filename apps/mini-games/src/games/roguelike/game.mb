@@ -1,0 +1,87 @@
+// Interactive roguelike over standard input and output.
+use games::roguelike::dungeon::{
+    Dungeon,
+    SIZE,
+    Tile,
+    cell_index,
+    move_player,
+    remaining_gold,
+    starting_dungeon,
+};
+
+use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::input::read_command_scalar;
+use shared::rng::SessionOutcome;
+
+fn glyph(dungeon: borrow Dungeon, x: i32, y: i32) -> u32 {
+    if dungeon.player.x == x && dungeon.player.y == y {
+        return 64; // '@'
+    }
+    match dungeon.tiles[cell_index(x, y)] {
+        Tile::Floor => 46, // '.'
+        Tile::Wall => 35, // '#'
+        Tile::Gold => 36, // '$'
+        Tile::Monster => 77, // 'M'
+    }
+}
+
+fn render(dungeon: borrow Dungeon) {
+    loop y in 0..SIZE {
+        loop x in 0..SIZE {
+            write_scalar(glyph(dungeon, x, y));
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+fn put_status(dungeon: borrow Dungeon) {
+    write_text("HP: ");
+    write_u32(dungeon.player.hp as u32);
+    write_text("  Gold: ");
+    write_u32(dungeon.player.gold as u32);
+    write_line("");
+}
+
+pub fn run() -> SessionOutcome {
+    var dungeon := starting_dungeon();
+    write_line("Roguelike: collect the gold ($) and avoid the monsters (M).");
+    render(dungeon.borrow());
+    put_status(dungeon.borrow());
+    loop {
+        if remaining_gold(dungeon.borrow()) == 0 {
+            write_line("You collected all the gold.");
+            return SessionOutcome::Completed;
+        }
+        if dungeon.player.hp <= 0 {
+            write_line("You died.");
+            return SessionOutcome::Completed;
+        }
+        write_text("Move (w/a/s/d, q = menu): ");
+        let command := read_command_scalar();
+        if command == EOF_SCALAR {
+            write_line("\nStopped.");
+            return SessionOutcome::EndOfInput;
+        }
+        if command == 113 {
+            write_line("\nReturning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        var dx := 0;
+        var dy := 0;
+        if command == 119 { dy = -1; }
+        if command == 115 { dy = 1; }
+        if command == 97 { dx = -1; }
+        if command == 100 { dx = 1; }
+        if dx == 0 && dy == 0 {
+            write_line("Use w, a, s, d or q.");
+            continue;
+        }
+        if !move_player(dungeon.share(), dx, dy) {
+            write_line("Blocked.");
+            continue;
+        }
+        write_line("");
+        render(dungeon.borrow());
+        put_status(dungeon.borrow());
+    }
+}

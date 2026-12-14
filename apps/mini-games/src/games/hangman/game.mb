@@ -1,0 +1,83 @@
+// Interactive hangman over standard input and output.
+use games::hangman::rules::{
+    HangmanGame,
+    guess_letter,
+    has_tried,
+    is_game_lost,
+    is_game_won,
+    new_game,
+};
+
+use shared::console::{EOF_SCALAR, NEWLINE, SPACE, write_line, write_scalar, write_text};
+use shared::input::read_first_non_blank_lower;
+use shared::rng::SessionOutcome;
+
+fn gallows_art(misses: u32) -> string {
+    if misses == 0 {
+        "  +---+\n  |   |\n      |\n      |\n      |\n=========\n"
+    } else if misses == 1 {
+        "  +---+\n  |   |\n  O   |\n      |\n      |\n=========\n"
+    } else if misses == 2 {
+        "  +---+\n  |   |\n  O   |\n  |   |\n      |\n=========\n"
+    } else if misses == 3 {
+        "  +---+\n  |   |\n  O   |\n /|   |\n      |\n=========\n"
+    } else if misses == 4 {
+        "  +---+\n  |   |\n  O   |\n /|\\  |\n      |\n=========\n"
+    } else if misses == 5 {
+        "  +---+\n  |   |\n  O   |\n /|\\  |\n /    |\n=========\n"
+    } else {
+        "  +---+\n  |   |\n  O   |\n /|\\  |\n / \\  |\n=========\n"
+    }
+}
+
+fn draw(game: borrow HangmanGame) {
+    let art := gallows_art(game.max_mistakes - game.mistakes_left);
+    write_text(art.borrow());
+    loop i in 0..game.secret_word.len() {
+        if game.guessed_mask[i] {
+            write_scalar(game.secret_word[i]);
+        } else {
+            write_scalar(95); // '_'
+        }
+        write_scalar(SPACE);
+    }
+    write_scalar(NEWLINE);
+}
+
+pub fn run() -> SessionOutcome {
+    var game := new_game();
+    loop {
+        draw(game.borrow());
+        if is_game_won(game.borrow()) {
+            write_line("You won!");
+            return SessionOutcome::Completed;
+        }
+        if is_game_lost(game.borrow()) {
+            write_line("You lost. The word was memobits.");
+            return SessionOutcome::Completed;
+        }
+        write_text("Guess a letter (a-z, 0 = menu): ");
+        let guess := read_first_non_blank_lower();
+        if guess == EOF_SCALAR {
+            write_line("\nInput ended before the game finished.");
+            return SessionOutcome::EndOfInput;
+        }
+        if guess == 48 {
+            write_line("Returning to menu.");
+            return SessionOutcome::ReturnedToMenu;
+        }
+        if guess < 97 || guess > 122 {
+            write_line("Please enter a letter from a to z, or 0 for menu.");
+            continue;
+        }
+        if has_tried(game.borrow(), guess) {
+            write_line("You already tried that letter.");
+            continue;
+        }
+        if guess_letter(game.share(), guess) {
+            write_line("Good guess!");
+        } else {
+            write_line("Wrong guess.");
+        }
+    }
+}

@@ -1,0 +1,74 @@
+// Interactive Snake: steer with w/a/s/d, q returns to menu.
+use games::snake::rules::{
+    Direction,
+    HEIGHT,
+    SnakeGame,
+    WIDTH,
+    new_game,
+    on_body,
+    step_snake,
+};
+
+use shared::console::{EOF_SCALAR, NEWLINE, write_line, write_scalar, write_text, write_u32};
+use shared::input::read_command_scalar;
+use shared::rng::SessionOutcome;
+
+fn draw(game: borrow SnakeGame) {
+    let count := game.body.len();
+    let head_x := game.body[count - 1].x;
+    let head_y := game.body[count - 1].y;
+    loop y in 0..HEIGHT {
+        loop x in 0..WIDTH {
+            if head_x == x && head_y == y {
+                write_scalar(0x40);
+            } else if on_body(game.body.borrow(), x, y) {
+                write_scalar(0x6F);
+            } else if game.food_x == x && game.food_y == y {
+                write_scalar(0x2A);
+            } else {
+                write_scalar(0x2E);
+            }
+        }
+        write_scalar(NEWLINE);
+    }
+}
+
+pub fn run() -> SessionOutcome {
+    var game := new_game();
+    write_line("Snake: steer with w/a/s/d, q = menu.");
+    draw(game.borrow());
+    loop {
+        write_text("Direction (w/a/s/d, q = menu): ");
+        let key := read_command_scalar();
+        if key == EOF_SCALAR {
+            write_line("\nInput closed.");
+            write_text("Score: ");
+            write_u32(game.score);
+            write_scalar(NEWLINE);
+            return SessionOutcome::EndOfInput;
+        }
+        if key == 0x71 {
+            write_line("\nReturning to menu.");
+            write_text("Score: ");
+            write_u32(game.score);
+            write_scalar(NEWLINE);
+            return SessionOutcome::ReturnedToMenu;
+        }
+        let steer := match key {
+            0x77 => Direction::Up,
+            0x73 => Direction::Down,
+            0x61 => Direction::Left,
+            0x64 => Direction::Right,
+            _ => continue,
+        };
+        let _ate := step_snake(game.share(), steer);
+        draw(game.borrow());
+        if game.game_over {
+            write_line("Game over.");
+            write_text("Score: ");
+            write_u32(game.score);
+            write_scalar(NEWLINE);
+            return SessionOutcome::Completed;
+        }
+    }
+}
