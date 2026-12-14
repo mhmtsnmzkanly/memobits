@@ -25,7 +25,7 @@ Read before modifying code:
 - [Repository guidance](../../../AGENTS.md).
 - [Current compiler architecture](../architecture.md).
 - [Accepted language decisions](../../language/decisions.md) and [feature inventory](../../language/feature-inventory.md).
-- [Roadmap](../../roadmap.md) and [remaining work](../../roadmap.md).
+- [Roadmap](../../roadmap.md) and [agent handoff and remaining work](HANDOFF.md).
 - [Typed IR](../typed-ir.md), [ownership validation](../ownership-validation.md),
   [interface architecture](../../ideas/interface-architecture.md), [Wasm backend](../wasm-backend.md).
 - [Component contract](../../language/component-model-contract.md),

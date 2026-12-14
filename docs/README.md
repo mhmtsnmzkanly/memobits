@@ -16,6 +16,7 @@ docs/
 
 | I want to ... | Read |
 | --- | --- |
+| resume Memobits development | [Agent handoff and remaining work](compiler/architecture-modernization/HANDOFF.md) |
 | learn the language by running code | the runnable [guide](../examples/guide/README.md) and the [examples catalog](../examples/README.md) |
 | look up common syntax and current restrictions | [quick reference](language/quick-reference.md), [known limits](language/known-limits.md) |
 | look up built-in functions, methods, `core::ops`, host I/O, and diagnostic prefixes | [builtins-and-stdlib.md](language/builtins-and-stdlib.md) |
