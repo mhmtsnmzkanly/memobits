@@ -8,32 +8,40 @@
 |---|---|
 | Repository | `https://github.com/mhmtsnmzkanly/memobits` |
 | Branch inspected | `main` (`origin/HEAD`) |
-| Commit inspected | `d65becd0030aa9d5496d42dfc2ccd1320c481a0f` |
+| Commit inspected | `b03eec0d1a6194eaaabcaf185dc3f28e4abf38b9` |
 | Commit date | 2026-12-14 |
 | Memobits language version | No independent language version is declared in the inspected source. |
-| CLI crate version | `0.1.0` (`memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
+| CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
 | Verified date | 2026-12-14 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
 ## Contents
 
-1. [How to use this class](#how-to-use-this-class)
-2. [Maturity and evidence](#maturity-and-evidence)
-3. [Memobits mental model](#memobits-mental-model)
-4. [Project and command-line workflow](#project-and-command-line-workflow)
-5. [Language fundamentals](#language-fundamentals)
-6. [Types, functions, and abstraction](#types-functions-and-abstraction)
-7. [Ownership, borrowing, and memory](#ownership-borrowing-and-memory)
-8. [Errors and outcomes](#errors-and-outcomes)
-9. [Core and standard library reference](#core-and-standard-library-reference)
-10. [Modules, packages, and host capabilities](#modules-packages-and-host-capabilities)
-11. [Diagnostics, limits, and debugging](#diagnostics-limits-and-debugging)
-12. [Small working patterns](#small-working-patterns)
-13. [Complete application: terminal task list](#complete-application-terminal-task-list)
-14. [How an AI Agent Should Develop Applications in Memobits](#how-an-ai-agent-should-develop-applications-in-memobits)
-15. [Validation ledger and known gaps](#validation-ledger-and-known-gaps)
-16. [Maintenance and source map](#maintenance-and-source-map)
+Part I — Building Applications with Memobits
+
+- [How to use this class](#how-to-use-this-class)
+- [Maturity and evidence](#maturity-and-evidence)
+- [Memobits mental model](#memobits-mental-model)
+- [Project and command-line workflow](#project-and-command-line-workflow)
+- [Language fundamentals](#language-fundamentals)
+- [Types, functions, and abstraction](#types-functions-and-abstraction)
+- [Ownership, borrowing, and memory](#ownership-borrowing-and-memory)
+- [Errors and outcomes](#errors-and-outcomes)
+- [Core and standard library reference](#core-and-standard-library-reference)
+- [Modules, packages, and host capabilities](#modules-packages-and-host-capabilities)
+- [Diagnostics, limits, and debugging](#diagnostics-limits-and-debugging)
+- [Small working patterns](#small-working-patterns)
+- [Complete application: terminal task list](#complete-application-terminal-task-list)
+- [How an AI Agent Should Develop Applications in Memobits](#how-an-ai-agent-should-develop-applications-in-memobits)
+- [Validation ledger and known gaps](#validation-ledger-and-known-gaps)
+
+Part II — Developing Memobits Itself
+
+- [Contributor onboarding](#contributor-onboarding)
+- [Maintenance and source map](#maintenance-and-source-map)
+
+## Part I — Building Applications with Memobits
 
 ## How to use this class
 
@@ -67,7 +75,8 @@ At this revision, ordinary functions, modules, records, enums, arrays, outcomes,
 | Fixed-memory profile | `Partial` | Growth is disabled and pool reuse is implemented, but estimates do not guarantee dynamic allocation fits. |
 | CLI host profile / console | `Partial` | Only the typed `memobits:console` operations listed below are end-to-end supported; Component parity is narrower. |
 | LSP | `Partial` | Diagnostics/navigation/completion are bounded; rename, formatting, semantic tokens and full workspace resolution are not provided. |
-| Source dependency graph / bundled collections | `Stable` for local source use | The included collection package uses linear scans and specialized key/value shapes. |
+| Source dependency graph | `Stable` for local source use | Local source dependencies have a constrained manifest and package identity model. |
+| Embedded Core collections and `libraries/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; `KeyIdentity`, `KeySet`, and `KeyMap` are explicit source-package imports. Similar API purpose does not make their type identities interchangeable. |
 | Binary package ABI and Component Model exports | `Experimental` | Private/versioned adapters cover explicitly listed shapes; not a stable general external ABI. |
 | Web/browser, filesystem, network, arbitrary WASI, native execution | `Unsupported` | No end-to-end host/runtime integration is shipped in the inspected repository. |
 | `use alloc::List` / `use alloc::Box` spellings | `Deprecated` compatibility | List and Box are Core; prefer direct unqualified Core types. |
@@ -223,7 +232,7 @@ Use `let x := expr;` for inference, `let x: T = expr;` for an explicit immutable
 
 ### Functions, parameters, and control flow
 
-Function declaration is `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-> R` for Unit. An owned parameter takes an aggregate; `borrow T` reads through a loan; `share T` mutates through an exclusive loan. Internal named functions and methods can use tail results. `if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds are evaluated once, left to right, before iteration; bounds share an integer type. Break/continue must be in a loop (`SE002` otherwise).
+Function declaration is `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-> R` for Unit. An owned parameter takes an aggregate; `borrow T` reads through a loan; `share T` mutates through an exclusive loan. Internal named functions and methods can use tail results. `if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds are evaluated once, left to right, before iteration; bounds share an integer type. `break` outside a loop reports `TE020`; `continue` outside a loop reports `TE021`.
 
 `match value { Pattern => expr, ... }` handles enums, outcomes, structs and supported primitive literals. Use a wildcard/binding when needed. Boolean matches must cover both values; other infinite literal domains need `_` or a binding. Guards (`pattern if condition => ...`) are checked but guarded arms do not establish exhaustiveness. Assignment inside a match arm needs a block. Pattern match is not an unrestricted destructuring/move facility: respect the ownership rules below.
 
@@ -257,7 +266,7 @@ fn first_or<T>(values: array<T, 2>, fallback: T) -> T where T: CopyLike {
 }
 ```
 
-This is an **Illustrative** shape only: there is no built-in `CopyLike` interface; define and implement the bound before using such code. A verified guide pattern uses `fn identity<T>(value: T) -> T { value }`; const generic arrays such as `array<T, N>` and `[value; N]` are supported for copyable `value`. Generic specializations are resolved at use sites and capped at 256; unresolved inference, missing/ambiguous bound evidence, and the cap produce `TE002`/`TE007`. Specify `f::<T, 4>(...)` where explicit type and const arguments are needed. Bounds on a generic type are declared on that type; associated type projections `T::Name` and nested projections are supported within bounded generic uses.
+This is an **Illustrative** shape only: there is no built-in `CopyLike` interface; define and implement the bound before using such code. A verified guide pattern uses `fn identity<T>(value: T) -> T { value }`; const generic arrays such as `array<T, N>` and `[value; N]` are supported for copyable `value`. Generic specializations are resolved at use sites and capped at 256; unresolved inference, missing/ambiguous bound evidence, and the cap produce `TE002`/`TE007`. Explicit arguments use Memobits syntax `f<T, 4>(...)`, without Rust-style `::<`. The argument list supplies type and const arguments in declaration order. Bounds on a generic type are declared on that type; associated type projections `T::Name` and nested projections are supported within bounded generic uses.
 
 Interfaces declare method requirements and associated types; `extend Type of Interface { ... }` supplies evidence. Inherent methods use `extend Type { ... }`; `Self` means the extended instantiated type inside an extension. `fn new(...) -> Self` without a receiver is an associated function, called `Type::new(...)`; it is not a method. An interface method requires a receiver. The built-in `core::ops` interfaces support operator overloads on nominal user types (table below). Primitive operators keep built-in behavior; `&&`, `||`, assignment `=`, and complement `~` are not overloadable. Methods and interface implementations are visibility/scope sensitive. Directly import the module that defines a public extension to activate it; a selective symbol import does not do so.
 
@@ -406,16 +415,78 @@ Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and pre
 
 Numeric method inventory: bitwise helpers; checked/wrapping/saturating/overflowing arithmetic; checked shifts; rotations; bit counts; power; signed absolute value. Exact methods and behavior are in [Numeric operations and casts](#numeric-operations-and-casts). Prefer these built-ins to hand-written overflow logic.
 
-### Embedded `containers` source package
+### Embedded Core collections and external `containers`
 
-This is bundled library source, not an intrinsic hash-based standard library. The `libraries/collections` package provides types whose current operations scan linearly. It depends on Core List. `use containers;` activates public extensions; selective imports select names but module import also makes package extensions available. The sample project manifest is:
+Memobits has two collection mechanisms. The compiler embeds the Core collection
+module as `$core_collections`; `Queue`, `IntSet`, `IntMap`, `Map`, and `Set`
+are available without declaring a dependency or writing a `use` statement.
+They are convenient built-in source types, not names imported from the
+`containers` package. A minimal Core example is:
+
+```memobits
+test fn embedded_core_collections() {
+    var queue: Queue<i32> = Queue::new();
+    queue.enqueue(7);
+    let first := match queue.dequeue() {
+        Some(value) => value,
+        None => -1,
+    };
+    assert(first == 7);
+
+    var ids := IntSet::new();
+    assert(ids.insert(7));
+    assert(ids.contains(7));
+}
+```
+
+The external source package at `libraries/collections` provides the
+`KeyIdentity`, `KeySet<T>`, and `KeyMap<K,V>` abstractions for records keyed by
+a stable `u32` identity. These require a local source dependency and explicit
+named imports. The `import` list selects package exports; `use containers;`
+also makes public extensions from the module available to method resolution.
+For an application directory whose sibling `libraries` directory contains
+this repository's package, the manifest and source begin as follows:
 
 ```toml
 [dependencies.containers]
 type = "source"
-src = "../../libraries/collections"
-import = ["api::Queue", "api::IntSet", "api::IntMap", "api::KeyIdentity", "api::KeySet", "api::KeyMap"]
+src = "../libraries/collections"
+import = ["api::KeyIdentity", "api::KeySet", "api::KeyMap"]
 ```
+
+```memobits
+use containers;
+use containers::{KeyIdentity, KeySet, KeyMap};
+
+type User { id: u32, revision: u32 }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+fn main() -> i32 {
+    var users: KeySet<User> = KeySet::new();
+    assert(users.insert(User { id: 7, revision: 1 }));
+    assert(!users.insert(User { id: 7, revision: 2 }));
+    var by_user: KeyMap<User, i32> = KeyMap::new();
+    by_user.put(User { id: 7, revision: 2 }, 42);
+    let query := User { id: 7, revision: 0 };
+    let taken := by_user.take(query.borrow());
+    assert(taken.is_some());
+    42
+}
+```
+
+The embedded and package-loaded versions of similarly named collections have
+distinct module/type identities. Do not pass a `Queue`, `Map`, or other type
+from one mechanism across a module boundary that expects the other. Keep the
+same type source on both sides of an API. `libraries/collections/README.md`
+and the guide's `core_collections` and `collections` test modules describe the
+current package's linear-scan behavior and specialized key/value shapes.
+
+The external package also contains compatibility copies of some embedded
+collection source. The embedded collection names below do not need package
+imports; choose the external package copy only when the consuming graph
+intentionally imports that package's type identity.
 
 | Type | Available shape and important API |
 |---|---|
@@ -454,7 +525,39 @@ Root-level `extern fn` declarations are required for CLI console imports. A chil
 
 ### Source and binary dependencies
 
-`[dependencies.NAME] type = "source"` selects a local source package directory, optional `import` list selects exported items, and optional package identity/version fields follow the manifest schema. Binary dependencies select Wasm package exports and are bounded by exact ABI metadata, signatures, hashes and ownership adapters. The dependency resolver validates package graphs, selected exports and cycles; `mb lock` records deterministic source/binary graph material, and `--locked` requires/checks it. Source packages compile into the root module/artifact; binary packages can be embedded or external sidecars. These package interfaces are `Experimental`; do not infer that every public language type is exportable or that arbitrary host ABI linking exists.
+Each `[dependencies.NAME]` table accepts exactly `type`, `src`, `import`, and
+`external`; unknown fields are rejected. `type`, `src`, and `import` are
+required. `type` is `"source"` or `"binary"`; `src` identifies the local
+source package directory or binary artifact. `import` is a required array of
+selected exports. Use `import = []` to import every public export. `external`
+is optional and defaults to `false`. The dependency table does not accept
+package identity or version fields. A minimal source dependency is:
+
+```toml
+[dependencies.containers]
+type = "source"
+src = "../libraries/collections"
+import = ["api::KeyIdentity", "api::KeySet"]
+```
+
+For all public exports, use `import = []` explicitly. Binary dependencies
+select Wasm package exports and are bounded by exact ABI metadata, signatures,
+hashes and ownership adapters. The dependency resolver validates package
+graphs, selected exports and cycles; `mb lock` records deterministic
+source/binary graph material, and `--locked` requires/checks it. Source
+packages compile into the root module/artifact; binary packages can be
+embedded or external sidecars. These package interfaces are `Experimental`;
+do not infer that every public language type is exportable or that arbitrary
+host ABI linking exists.
+
+The empty-import form is still an explicit required field:
+
+```toml
+[dependencies.some_package]
+type = "source"
+src = "../some-package"
+import = []
+```
 
 The private package ABI and Component ABI are versioned implementation formats, not stable public compatibility promises. Supported package boundary types include bounded scalars, outcomes, owned String/List, nominal records/enums, arrays, and some borrowed String optional results. Shape/depth/visibility/parameter-count restrictions apply. Library exports must be explicitly listed in `[export]`; `pub` alone does not export a function. At most 16 flattened canonical parameters are accepted for supported library Component exports. Do not expose closures, Box, lexical references, generics as polymorphic ABI or unsupported aggregate layouts. Verify boundary behavior using Component/package integration tests and the matching runtime.
 
@@ -487,21 +590,34 @@ Diagnostics use category codes, English message, file/line/column and source car
 | Code / family | What it commonly means | Supported correction |
 |---|---|---|
 | `SE002` | Invalid grammar/declaration form: wrong borrow/share placement, invalid enum declaration punctuation, unsupported context. | Use `x: borrow T`/`x: share T`; `type State [A, B]`; inspect parse location. |
+| `NE001`–`NE006` | Name binding failures such as unknown/duplicate locals or parameters, unknown names/types, unknown enum variants, and duplicate record fields/variants. | Check spelling, declaration order, scope, type names, and the enum/record declaration. |
+| `ME005`–`ME010` | Module graph, import, visibility, qualified-name, or cross-module declaration errors. `ME006`/`ME007` distinguish missing and private qualified items in tested cases; `ME008` includes invalid module-only imports. | Check the module path, direct dependency/import edge, selected export, and `pub` visibility. A `use package;` does not select every package export into the local name scope. |
 | `TE001` | Removed/unknown type spelling (`String`, `Option`, etc.). | Use `string`, `T?`, `T ! E`, `T ?! E`, `char`, `array<T,N>`. |
 | `TE002` | Type mismatch or insufficient generic inference. | Add a type annotation or numeric suffix; fix branch/initializer types. |
 | `TE004` | Assignment/call requires mutable binding/place. | Use `var` or a `share` parameter; call mutating closure only through mutable slot. |
 | `TE007` | Unsupported operator/bound/method, missing generic evidence, invalid projection. | Import/implement correct interface; avoid unsupported type/method combination. |
 | `TE008` | Out-of-range literal, array index, or constant size. | Correct bound and use the exact integer type. |
 | `TE017` | Unsupported type or operation shape (often aggregate copy, bad List method element type, closure escape, invalid numeric operation). | Read the stated restriction; use in-place projection, List indexing/replace/pop or named function. |
+| `TE020` / `TE021` | `break` / `continue` used outside a loop. | Put the control transfer inside a supported loop; these are type-analysis diagnostics, not `SE002`. |
 | `TE022` | Move-out of non-copyable field/List/array element or read path requires place. | Borrow/read in place; use `replace`, `pop`, `remove`, or `unbox` when taking ownership. |
 | `TE026` | Infinite-size recursive inline type. | Insert Box indirection at recursive edge. |
 | `TE029` / `TE030` / `TE031` | `try` operand/pattern/exhaustiveness problem. | Use matching outcome; use `try ... else`; cover missing patterns. |
 | `BE001` | Use after move or invalid ownership transfer/capture. | Pass borrow/share; reconstruct a needed value or consume once. |
 | `BE005` | Overlapping live loans or mutation while a read loan is live. | Shorten loan lifetime; move mutation after last read; use supported swap for two indexed places. |
 | `LE001`–`LE006` | Constant arithmetic/shift/cycle/nonconstant/array const limit. | Correct operation/range, remove cycle, use permitted static expression. |
-| `RE007` | Runtime trap (assert, bounds, checked arithmetic, invalid host or allocation); message may identify reason. | Guard bounds/overflow, handle returned `None`/`Err`, manage pool capacity. `try` cannot catch it. |
 | `LE900` | Backend/export representation gate. | Change target boundary shape or keep it internal; do not bypass backend validation. |
 | `PE001`–`PE008` | Project, manifest, usage, target, build-setting or formatter project errors. | Correct path/manifest/command. `PE007` stack/build settings; `PE008` formatter could not safely rewrite. |
+| `RE001`–`RE009` | Runtime/engine and entry adapter failures: Wasm validation, unsupported import, instantiation, missing export, signature mismatch, fuel exhaustion, guest trap, stack overflow, and entry ABI adaptation, respectively. | Correct the artifact/import/export contract, raise or remove the fuel limit when appropriate, and investigate the trap reason. `try` handles outcome values; it cannot catch traps. |
+| `BE001`, `BE005` and other `BE*` | Ownership and loan diagnostics, including use after move and conflicting live access. | Keep ownership transfers explicit; shorten loans or use supported mutation operations. See [Ownership, borrowing, and memory](#ownership-borrowing-and-memory). |
+| Other `SE*`, `TE*`, `BE*`, `NE*`, `ME*`, `LE*`, `PE*`, `RE*` | The prefix identifies syntax, type, borrow, name, module, static-operation, project, or runtime category. The diagnostics crate accepts three-digit codes from 001–999, but that does not mean every number in every group is emitted. | Read the diagnostic message/span and the owning stage. Search the exact code in source/tests before relying on a guessed description. |
+
+There is no separate `Native` or `Memory` diagnostic prefix in the current
+diagnostic category registry. Backend representation failures use `LE900`;
+ownership/loan rules use `BE*`; guest execution failures use `RE*` (including
+trap/allocation failures as `RE007` and stack overflow as `RE008`). Do not
+infer a native execution backend: the shipped execution paths are WebAssembly.
+`MW` is reserved for migration warnings by the diagnostic registry, not a
+runtime or memory-error family.
 
 Practical isolation: save a minimal project manifest and only the failing module; run `mb syntax`, `mb resolve`, `mb analyze-project`, `mb ownership-project`, and finally `mb check` as appropriate. For build/runtime issues, use a separate output path and run `mb build`, then `mb run artifact.wasm`; compare with `mb exec` only after Wasmi behavior is established. Include compiler commit, exact command, manifest, smallest source reproducer, full diagnostic and expected result in a defect report. Do not disable ownership/backend validation or replace a rejected feature with unsafe raw Wasm assumptions.
 
@@ -806,31 +922,197 @@ Type `add Write the launch notes`, `list`, `done`, `list`, `quit`. The interacti
 
 ### Claims validated by maintained repository evidence
 
-The shipped guide contains 307 test assertions/groups at this inspected revision and its documented commands cover source run, standalone core Wasm, Wasmtime exec, Component build/exec, tests, collections, ownership, generics, closures, outcomes, text and modules. The CLI, API tables, component contract, dependency contract and limits were reconciled against their current source and test references. That is evidence in the repository; it is not a claim that those 307 tests were re-run as part of preparing this document.
+The shipped guide currently reports 307 tests. In this revision pass,
+`mb test --project examples/guide/project.toml` reran all 307 successfully.
+The CLI, API tables, Component contract, dependency contract, diagnostics,
+and limits were reconciled against implementation and maintained tests.
 
 ### Examples in this document
 
-The language patterns under [Small working patterns](#small-working-patterns) are adapted to verified guide constructs. The generic `first_or` fragment is explicitly illustrative because its bound is intentionally undefined. The complete terminal task list is a proposed assembled project; this document does not claim it was compiled/executed unless the validation status is updated below by the author completing validation.
+The generic `first_or` fragment is explicitly illustrative because its bound
+is intentionally undefined. The embedded collections, external `containers`
+package, small patterns, CLI output, and complete task-list source were
+checked in isolated temporary projects as summarized below.
 
-| Item | Status at authoring |
+| Item | Verified result in this revision |
 |---|---|
-| Existing guide source tests | Executed: `mb test --project examples/guide/project.toml`; 307 passed. |
-| Binding/control-flow fundamentals | Temporary fixture checked, ran and passed 1 test. |
-| Point/outcome, List/UTF-8, generic/closure patterns | Combined temporary fixture checked and run; 3 tests passed. |
-| Complete task-list application | Temporary project: `mb check` passed, 2 tests passed, source interaction passed, standalone artifact built and ran with same interaction, Wasmtime `exec` opened with project manifest. |
-| Guide source and standalone Wasm runs | Executed: source, Wasmi core artifact, Wasmtime core artifact and Wasmtime Component each printed `Result: Ok(i32(42))`. |
-| Component matrix and package ABI claims | Reconciled against current contracts and maintained tests; no claim that every listed shape was independently exercised here. |
+| Guide source project | `mb test`: 307 passed; `mb check`, `mb fmt --check`, and source run passed. |
+| Guide test artifact | `mb build --tests` succeeded; standalone `mb test FILE.wasm`: 307 passed. |
+| Guide application artifacts | Core Wasm built; standalone `mb run` and `mb exec` each printed `Result: Ok(i32(42))`. |
+| `small_patterns` | `mb check`, `mb fmt --check`, `mb test` passed; 3 tests; source returned `Result: i32(42)`. |
+| `cli_interaction` | `mb check`, `mb fmt --check`, `mb test` passed; source printed `Hello from Memobits` and returned `Result: i32(0)`. |
+| Embedded Core collections | Minimal Core `Queue`/`IntSet` example checked and its test passed (1 test). An `import = []` source dependency manifest was parsed and checked. |
+| External `containers` example | `KeyIdentity`, `KeySet`, and `KeyMap` manifest/import/code checked; source run returned `Result: i32(42)`. |
+| Complete task-list application | `mb check`, `mb fmt --check`, and 2 tests passed. Source `mb run`, standalone `mb run`, and `mb exec` handled the documented stdin session and displayed the completed task. |
+| Components and all ABI shapes | Existing contract and integration tests reviewed; no claim that every documented boundary shape was independently executed in this pass. |
 
-The independently run test fixtures above account for 313 passing tests across the guide and temporary examples. `markdownlint-cli2` reported zero issues with MD013 (line length), MD060 (table alignment) and MD004 (unordered marker style) disabled because the long reference tables and mixed Markdown syntax intentionally use those styles; all remaining default rules passed.
+The guide and independently tested Memobits projects account for 313 passing
+tests (307 guide + 3 small-pattern + 1 Core-collections + 2 task-list tests).
+The CLI interaction and external package example were compiled and run but
+contain no `test fn` assertions. `markdownlint-cli2` v0.24.2 reported zero
+issues with MD013 (line length), MD060 (table alignment), and MD004
+(unordered marker style) disabled for this reference's existing formatting.
+The document's 23 fenced blocks were balanced and all relative inline-link
+targets existed. `git diff --check` passed.
 
-### Unresolved discrepancies or gaps
+### Known limits and unverified behavior
 
-* CLI crate version is `0.1.0`, but there is no CLI version-print command and no declared independent language version.
-* `mb --version` was invoked and returns `PE004` unknown command at this revision.
-* Older feature inventory text states numeric suffixes are absent; current quick reference, guide tests and compiler baseline support suffixes. The current implementation/test evidence wins.
-* A public “standard library” is not one uniform Rust-like module: Core operations include built-ins, `core::ops` provides operator interfaces, and Queue/Map/Set are an embedded source package with specialized/linear behavior.
-* There is no shipped general-purpose web/browser, filesystem, network, or WASI API. A successful WebAssembly build does not add these capabilities.
-* Full compiler soundness/completeness across every higher-order, generic, ownership, and backend shape is not established by the ownership subcommands or `check` alone.
+* CLI crate version is `0.1.0`, but no independent language version is declared and `mb --version` is unsupported (`PE004`).
+* Numeric literal suffixes are supported (`LANG-13`, `TYPE-01` in the current feature inventory) and exercised by guide tests.
+* “Core” is not one conventional standard-library module: core intrinsics, `core::ops`, compiler-embedded collections, and the external source collection package have distinct availability and type identities.
+* No general web/browser, filesystem, network, arbitrary WASI, or native execution host is shipped. WebAssembly generation alone does not provide these capabilities.
+* This revision did not run the entire Cargo workspace suite or every Component/package ABI shape. Compiler `check`, selected crate tests, and successful examples do not establish behavior for every higher-order, generic, ownership, host, or backend combination.
+
+## Part II — Developing Memobits Itself
+
+### Contributor onboarding
+
+This part is for contributors changing the compiler, runtime, CLI, package
+system, standard library, or language behavior. It describes the current
+implementation and points to verified repository entry points. Read the root
+[`AGENTS.md`](../../AGENTS.md) before changing code; repository-specific
+instructions take precedence over this overview.
+
+### Repository orientation
+
+The Cargo workspace is declared in the root `Cargo.toml`; active Rust crates
+are under `crates/`, the source collection package is under
+`libraries/collections/`, runnable Memobits projects are under `examples/`,
+and user-facing/architectural documentation is under `docs/`.
+
+| Responsibility | Main implementation location |
+|---|---|
+| Lexing, parsing, AST, formatting syntax | `crates/memobits-syntax/` |
+| Shared diagnostic categories/codes and rendering data | `crates/memobits-diagnostics/` |
+| Project manifests, source discovery, host declarations | `crates/memobits-project/` |
+| Module graph, imports, visibility, name resolution | `crates/memobits-resolve/` |
+| Type checking, generic/interface selection, constants, lowering | `crates/memobits-analysis/` |
+| Core intrinsic registries and code-generation helpers | `crates/memobits-core/` |
+| Typed control-flow IR and validation | `crates/memobits-ir/` |
+| Move/loan validation | `crates/memobits-ownership/` |
+| Wasm memory, layout, allocator, and code generation | `crates/memobits-wasm/` |
+| Entry and package boundary metadata | `crates/memobits-entry-abi/`, `crates/memobits-package-abi/` |
+| Wasmi/Wasmtime engines, host bridges, traps | `crates/memobits-runtime/` |
+| CLI orchestration, `mb` commands, LSP, Component adapter | `crates/memobits-cli/` |
+| Embedded collection source | `crates/memobits-resolve/` templates and `libraries/collections/` |
+
+### Compiler architecture and behavior tracing
+
+The current architecture guide is
+[`docs/compiler/architecture.md`](../compiler/architecture.md); its
+“Where to implement a feature” table maps common change types to implementation
+boundaries. The current source-to-execution path is:
+
+1. `memobits-project` loads `project.toml`, project settings, dependencies,
+   source modules, exports, and declared host capabilities.
+2. `memobits-syntax` tokenizes and parses each source file into a spanned AST.
+3. `memobits-resolve` creates the module graph and resolves names, imports,
+   visibility, package identity, and embedded modules such as `$core_collections`.
+4. `memobits-analysis` checks types, control flow, generic/interface evidence,
+   and constant expressions. It records selected semantic facts and lowers
+   checked source to `memobits-ir::Program`.
+5. `memobits-ir` validates typed blocks, instructions, and control-flow
+   invariants. `memobits-ownership` independently checks moves, loans, and
+   cleanup obligations.
+6. `memobits-wasm` lays out guest memory and emits Core Wasm plus entry
+   metadata. The CLI may then encode a bounded Component adapter.
+7. `memobits-runtime` validates/instantiates artifacts and supplies configured
+   imports: Wasmi backs source `mb run` and `mb test`; Wasmtime backs `mb exec`
+   when that feature is enabled.
+
+These are current boundaries, not a guarantee that every subsystem owns all
+related policy. For example, the Core registry, analysis typing/lowering, and
+Wasm emission cooperate for intrinsics; host capability declarations are
+validated in project/CLI layers and implemented by runtime engines. Trace a
+reported behavior across each boundary rather than fixing it in the first
+file whose name sounds relevant.
+
+### Runtime, diagnostics, and debugging
+
+The guest allocator and trap protocol live in `memobits-wasm`; runtime engine
+bridges are in `memobits-runtime/src/wasmi_bridge.rs` and
+`wasmtime_engine.rs`, with trap mapping in `traps.rs`. CLI source runners and
+standalone artifact runners adapt errors into diagnostics in
+`memobits-cli/src/errors.rs` and `diagnostics.rs`. Runtime codes `RE001`–`RE009`
+are defined at this mapping boundary. Guest traps such as checked arithmetic,
+assertion, bounds, and allocation failures are reported as `RE007`; stack
+overflow maps to `RE008`. There is no native execution backend or separate
+native/memory diagnostic family in the current category registry.
+
+For a reported defect, record the exact command, manifest, source, expected
+behavior, actual output, and commit. Reduce it to the smallest reproducer, then
+locate the first stage whose output diverges: parse (`mb syntax`), graph/name
+resolution (`mb resolve`), types (`mb analyze`/`mb analyze-project`), loans
+(`mb ownership`/`mb ownership-project`), full compile (`mb check`), emitted
+artifact (`mb build`), or engine execution (`mb run`/`mb exec`). Preserve the
+first diagnostic and source span; later diagnostics may be consequences.
+Inspect the diagnostic definition and its regression test before changing a
+code or message. Do not turn an internal compiler failure into a user
+diagnostic or bypass IR/ownership checks.
+
+### Tests, examples, and developer workflow
+
+Tests are spread across crate unit tests, crate integration tests under each
+`crates/<crate>/tests/`, CLI integration tests, and complete runnable projects
+under `examples/`. `crates/memobits-cli/tests/examples_documented.rs` is a
+golden/parity test: it reads each example README's expected output and test
+summary, then compares source and standalone Wasm execution. Update those
+expected blocks whenever example behavior intentionally changes.
+
+For a language feature, root `AGENTS.md` requires a guide regression under the
+matching `examples/guide/src/` topic module as a `test fn` with `assert` (one
+assert per fact); keep `examples/guide/src/main.mb` small and returning
+`Ok(42)`. Features requiring multiple modules or CLI setup should point to an
+existing runnable example and explain the setup/current limits in guide
+comments. Update the test count in `examples/guide/README.md`, run the guide
+tests, and verify the documented source and standalone Wasm paths. This is a
+repository requirement for language changes, not a request to modify examples
+when only revising this document.
+
+Start with the smallest relevant checks and expand based on touched
+boundaries. From the repository root, common commands are:
+
+```sh
+cargo fmt --all -- --check
+cargo test --offline -p memobits-syntax
+cargo test --offline -p memobits-analysis
+mb test --project examples/guide/project.toml
+mb fmt --check --project examples/guide/project.toml
+mb build --tests --project examples/guide/project.toml --output /tmp/guide-tests.wasm
+mb test /tmp/guide-tests.wasm
+```
+
+Use the crate matching the change first; parser changes need syntax tests,
+type/lowering changes need analysis tests, ownership changes need ownership
+tests, backend/runtime changes need their boundary tests, and CLI command
+changes need CLI integration tests. Then run the relevant end-to-end example
+or `cargo test --offline --workspace` when the change crosses multiple crates
+or CI requires the full suite. Run `mb run --project ...`, standalone
+`mb run artifact.wasm`, and `mb exec artifact.wasm` only for the execution
+paths relevant to the feature. `mb fmt --check` verifies Memobits formatting;
+`cargo fmt --all -- --check` verifies Rust formatting. Do not substitute one
+for the other or describe selected-crate testing as whole-workspace validation.
+
+CI tiers and routing are documented in [`.github/CI.md`](../../.github/CI.md).
+Inspect `.github/workflows/` and `.github/scripts/cli-smoke.sh` for the actual
+workflow details when changing CI/build behavior. Full CI has Linux, Windows,
+and macOS coverage and the full compiler/example gates; the guide's test
+requirements are defined by `AGENTS.md`, not inferred from a passing local
+subset.
+
+### Current implementation versus architectural plans
+
+[`docs/compiler/architecture-modernization/README.md`](../compiler/architecture-modernization/README.md)
+is an execution plan, not evidence that its proposed architecture exists.
+Its `progress.md` ledger, `HANDOFF.md`, and `CORE_GOAL.md` record sequencing,
+current handoff, and constraints for that program. Read them for a compiler
+modernization task together with the root `AGENTS.md`, current architecture,
+accepted language decisions, and package-specific verification gates. The
+plan explicitly distinguishes shipped behavior from future work; never teach
+planned registries, optimization passes, layered libraries, or new host
+features as current capabilities unless implementation and tests confirm
+them. The current architecture guide remains the source map for shipped
+boundaries.
 
 ## Maintenance and source map
 
@@ -854,12 +1136,13 @@ The following references are for maintenance/traceability; an agent learning the
 | Ownership, loans, move errors | `crates/memobits-ownership/`; ownership integration tests and `examples/guide/src/ownership.mb`. |
 | Typed IR and lowering | `crates/memobits-ir/`, `crates/memobits-analysis/src/lower.rs`; IR validation tests. |
 | Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/wasm-backend.md`, backend tests, artifact tests. |
-| Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and emitters; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
+| Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and codegen helpers; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
 | Source collections | `libraries/collections/src/api.mb`, `libraries/collections/project.toml`, guide collection tests. |
 | CLI, build/test/run/fmt/lock/LSP | `crates/memobits-cli/src/main.rs`, `project_commands.rs`, `execution.rs`, `testing.rs`, `formatting.rs`, `lsp.rs`; CLI integration tests and README. |
 | Wasmi/Wasmtime and traps | `crates/memobits-runtime/`, `crates/memobits-cli/src/execution.rs`; runtime integration tests. |
 | CLI host capabilities | `memobits-cli` host binding and `memobits-runtime` host modules; `examples/topics/host-capability/`, fixed-buffer example and host tests. |
 | Dependencies and private ABI | `crates/memobits-project/`, `crates/memobits-package-abi/`, CLI artifacts/resolver; `docs/language/package-dependencies.md`; package examples/tests. |
+| Entry ABI | `crates/memobits-entry-abi/`; CLI entry adapters and `RE009` tests. |
 | Component boundary | `crates/memobits-cli/src/component.rs`, entry/package ABI metadata and tests; `docs/language/component-model-contract.md`; `examples/topics/component/`. |
 | Tests and formatting rules | CLI `testing.rs`/`formatting.rs`; `examples/guide/README.md`, `docs/language/formatting.md`, guide topic test modules. |
 
