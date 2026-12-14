@@ -20,3 +20,32 @@ test fn core_collections_are_available_without_imports() {
     map.put(7, 99);
     assert(map.get_or(7, 0) == 99);
 }
+
+test fn string_key_map_uses_exact_utf8_equality_and_replaces_values() {
+    var map: Map<string, i32> = Map::new();
+    let inserted := map.try_put("é".concat(""), 10);
+    assert(inserted.is_none());
+    let replaced := map.try_put("é".concat(""), 42);
+    assert(replaced.is_none());
+    assert(map.len() == 1);
+    assert(map.contains("é".borrow()));
+    assert(map.get_or("é".borrow(), 0) == 42);
+    assert(map.get_or("é".borrow(), -1) == -1);
+    assert(map.remove("é".borrow()));
+    assert(map.len() == 0);
+}
+
+test fn string_set_reports_duplicates_and_uses_exact_utf8_equality() {
+    var set: Set<string> = Set::new();
+    let (inserted, rejected) := set.try_insert("🌍".concat(""));
+    assert(inserted);
+    assert(rejected.is_none());
+    let (duplicate, duplicate_value) := set.try_insert("🌍".concat(""));
+    assert(!duplicate);
+    assert(duplicate_value.is_none());
+    assert(set.len() == 1);
+    assert(set.contains("🌍".borrow()));
+    assert(!set.contains("🌎".borrow()));
+    assert(set.remove("🌍".borrow()));
+    assert(set.len() == 0);
+}

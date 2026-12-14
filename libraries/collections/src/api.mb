@@ -182,3 +182,166 @@ pub extend IntMap<i32> {
         fallback
     }
 }
+
+// Memobits strings are UTF-8 byte sequences. Equal byte lengths plus an exact
+// prefix comparison checks the full stored sequence without normalization.
+fn same_string_bytes(left: borrow string, right: borrow string) -> bool {
+    left.len() == right.len() && left.starts_with(right)
+}
+
+type StringMapEntry<K, V> { key: K, value: V }
+
+pub type Map<K, V> { entries: List<StringMapEntry<K, V>> }
+
+// This slice deliberately supports string keys and i32 values only. Other
+// generic arguments have no constructors or collection operations yet.
+pub extend Map<string, i32> {
+    pub fn new() -> Self {
+        Map<string, i32> { entries: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<StringMapEntry<string, i32>> = List::with_capacity(n);
+        Map<string, i32> { entries: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.entries.try_reserve(additional)
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.entries.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.entries.len()
+    }
+
+    pub fn contains(borrow self, key: borrow string) -> bool {
+        loop i in 0..self.entries.len() {
+            if same_string_bytes(self.entries[i].key.borrow(), key) {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Replacement consumes and releases the incoming equal key. Insertion
+    // refusal returns the unconsumed key so callers can recover it.
+    pub fn try_put(share self, key: string, value: i32) -> string? {
+        loop i in 0..self.entries.len() {
+            if same_string_bytes(self.entries[i].key.borrow(), key.borrow()) {
+                self.entries[i].value = value;
+                return None;
+            }
+        }
+        if !self.entries.try_reserve(1) {
+            return Some(key);
+        }
+        self.entries.push(StringMapEntry<string, i32> { key: key, value: value });
+        None
+    }
+
+    pub fn put(share self, key: string, value: i32) {
+        loop i in 0..self.entries.len() {
+            if same_string_bytes(self.entries[i].key.borrow(), key.borrow()) {
+                self.entries[i].value = value;
+                return;
+            }
+        }
+        self.entries.push(StringMapEntry<string, i32> { key: key, value: value });
+    }
+
+    pub fn get_or(borrow self, key: borrow string, fallback: i32) -> i32 {
+        loop i in 0..self.entries.len() {
+            if same_string_bytes(self.entries[i].key.borrow(), key) {
+                return self.entries[i].value;
+            }
+        }
+        fallback
+    }
+
+    pub fn remove(share self, key: borrow string) -> bool {
+        loop i in 0..self.entries.len() {
+            if same_string_bytes(self.entries[i].key.borrow(), key) {
+                self.entries.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.entries.shrink();
+    }
+}
+
+pub type Set<T> { items: List<T> }
+
+pub extend Set<string> {
+    pub fn new() -> Self {
+        Set<string> { items: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<string> = List::with_capacity(n);
+        Set<string> { items: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.items.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    pub fn contains(borrow self, value: borrow string) -> bool {
+        loop i in 0..self.items.len() {
+            if same_string_bytes(self.items[i].borrow(), value) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn insert(share self, value: string) -> bool {
+        if self.contains(value.borrow()) {
+            false
+        } else {
+            self.items.push(value);
+            true
+        }
+    }
+
+    // The result is (inserted, rejected value): (true, None) is a new value,
+    // (false, None) is a duplicate, and (false, Some(value)) is allocation
+    // refusal with ownership returned to the caller.
+    pub fn try_insert(share self, value: string) -> (bool, string?) {
+        if self.contains(value.borrow()) {
+            return (false, None);
+        }
+        match self.items.try_push(value) {
+            Some(rejected) => (false, Some(rejected)),
+            None => (true, None),
+        }
+    }
+
+    pub fn remove(share self, value: borrow string) -> bool {
+        loop i in 0..self.items.len() {
+            if same_string_bytes(self.items[i].borrow(), value) {
+                self.items.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+}

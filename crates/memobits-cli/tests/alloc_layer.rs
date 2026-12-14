@@ -822,6 +822,74 @@ fn main() -> i32 {
 }
 
 #[test]
+fn string_key_collections_return_owned_keys_after_fixed_pool_refusal() {
+    let project = make_fixture(
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"fn refuse_growth(
+    size: u32,
+    map: share Map<string, i32>,
+    set: share Set<string>,
+    map_key: string,
+    set_value: string,
+) -> (string?, (bool, string?)) {
+    if size == 0 {
+        (map.try_put(map_key, 99), set.try_insert(set_value))
+    } else {
+        var block: List<u8> = [];
+        block.try_reserve(size);
+        let capacity := block.capacity();
+        let result := refuse_growth(size / 2, map.share(), set.share(), map_key, set_value);
+        assert(block.capacity() == capacity);
+        result
+    }
+}
+
+fn main() -> i32 {
+    var map: Map<string, i32> = Map::with_capacity(8);
+    var set: Set<string> = Set::with_capacity(8);
+    loop index in 0..8 {
+        let map_key := "map{index}";
+        map.put(map_key, index as i32);
+        let set_value := "set{index}";
+        assert(set.insert(set_value));
+    }
+    let (map_result, set_result) := refuse_growth(
+        32768, map.share(), set.share(), "map rejected".concat(""), "set rejected".concat("")
+    );
+    let map_key := match map_result {
+        Some(key) => key,
+        None => { assert(false); "" },
+    };
+    let (inserted, set_value) := set_result;
+    assert(!inserted);
+    let set_value := match set_value {
+        Some(value) => value,
+        None => { assert(false); "" },
+    };
+    assert(map.len() == 8);
+    assert(set.len() == 8);
+    assert(map.get_or("map0".borrow(), -1) == 0);
+    assert(set.contains("set0".borrow()));
+    let map_retry := map.try_put(map_key, 99);
+    assert(map_retry.is_none());
+    let (retried, returned) := set.try_insert(set_value);
+    assert(retried);
+    assert(returned.is_none());
+    assert(map.get_or("map rejected".borrow(), -1) == 99);
+    assert(set.contains("set rejected".borrow()));
+    42
+}"#,
+    );
+    let bytes = project.artifact("string-collections.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "string-collections.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn a_user_queue_type_shadows_the_implicit_collection() {
     let project = make_fixture(
         "",

@@ -2195,3 +2195,24 @@ modules returned 42 with either import strategy.
   Next: validate the complete change set and review the remaining generic
   key design before extending the integer-key APIs. No generic Map or Set
   contract is implied by this change.
+
+### 2026-12-14 — MEM-01 exact text keys
+
+- Added source methods for `Map<string, i32>` and `Set<string>`. Searches
+  borrow the key and compare complete UTF-8 byte sequences. These methods
+  do not establish general equality, hashing or iteration contracts.
+- Tested separate equal strings, Unicode distinctions, replacement, duplicate
+  insertion and removal. A separate local check covered empty keys and
+  prefix keys with both implicit and explicit imports.
+- The guide passed 303 tests, the documented example suite passed and
+  CLI smoke returned Ok(i32(42)). The guide module and component stayed at
+  3,694 and 4,060 bytes with two and three byte differences respectively.
+  Rebuilding the previous guide and source dependency with the new
+  compiler reproduced both previous artifacts byte for byte.
+- Follow up on TE018 when chaining `assert(map.try_put(key, n).is_none())`
+  in the fixed-pool fixture. Binding the optional result to a local before
+  testing it avoids the scope validation error. The compiler issue remains open.
+- The one-page regression verified that rejected keys can be retried after
+  pressure drops, with previous entries intact. Workspace check, formatting,
+  Clippy and targeted resolver, analysis and CLI tests passed. The complete
+  workspace suite and remote CI were not run for this slice.

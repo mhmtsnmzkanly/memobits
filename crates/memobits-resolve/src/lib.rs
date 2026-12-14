@@ -22,7 +22,7 @@ use memobits_syntax::{
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
 
-const CORE_COLLECTION_NAMES: [&str; 3] = ["Queue", "IntSet", "IntMap"];
+const CORE_COLLECTION_NAMES: [&str; 5] = ["Queue", "IntSet", "IntMap", "Map", "Set"];
 /// Internal module identity for the compiler-provided collection source.
 pub const CORE_COLLECTIONS_MODULE: &str = "$core_collections";
 

@@ -87,11 +87,13 @@ For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
+| `Map<string, i32>` | Linear search with a borrowed string | Replace only the integer on a match. Return the incoming key on reserve refusal. |
+| `Set<string>` | Linear search with a borrowed string | A duplicate consumes the incoming string. Only refusal returns it to the caller. |
 | `IntSet` | List of distinct `u32` values, linear comparison | Check for duplicates before trying to append. Refusal is distinct from a duplicate. |
 | `Queue<T>` | List in insertion order, remove at index zero | Forward `try_push` to return an unconsumed owner on refusal. |
 
 The [one-page test](../../../crates/memobits-cli/tests/alloc_layer.rs)
-fills all three collections in sequence, reusing released storage. The
+fills the queue and both integer collections in sequence, reusing released storage. The
 [host-limit test](../../../crates/memobits-wasm/tests/stack.rs) exercises
 both outcomes of a nested List insertion with the same growable Wasm.
 The package specializes the copying `get_or` helper for `IntMap<i32>`.
@@ -103,14 +105,14 @@ and replaces a value 4,096 times without reserving another slot.
 
 | Decision | Evidence and proposed acceptance check |
 | --- | --- |
-| Key equality | The package uses integer equality. For general keys require a stable equivalence relation and test two distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
+| Key equality | The package compares integers by value and strings by exact UTF-8 bytes. For general keys require a stable equivalence relation and test two distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
 | Hashing | Linear search needs no hash. Before adding a hash table, require equal keys to hash alike and test collisions between unequal keys. |
 | Ordering | Queue removal must preserve FIFO. Decide separately whether map and set iteration order survives deletion, reinsertion and growth. |
 | Owned lookup | A copying lookup must be limited to copyable values. A borrowed lookup needs rules that prevent moving, replacing or reallocating the backing entry while the loan is live. |
 | Failure | For a move-only key, specify who gets the incoming key on replacement and on refusal. Test that every rejected owner remains recoverable and every replaced owner is released once. |
 
 The [language candidates](../../ideas/language-candidates.md) keep L21
-deferred for general keys. The integer-key collections use linear scans.
+deferred for general keys. Both integer and text keys use linear scans.
 
 ## Other boundaries
 

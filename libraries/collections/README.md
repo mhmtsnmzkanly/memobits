@@ -1,6 +1,6 @@
 # List-backed collections
 
-This local source package exports `Queue<T>`, `IntSet` and `IntMap<V>`.
+This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set` and `Map`.
 It uses Core List storage in the consuming application's allocation mode.
 The [guide manifest](../../examples/guide/project.toml) and
 [collection tests](../../examples/guide/src/collections.mb) are a runnable
@@ -12,8 +12,8 @@ mb test --project examples/guide/project.toml collections::
 
 ## Using the embedded collections
 
-The compiler includes this source. You can use `Queue<T>`, `IntSet` and
-`IntMap<V>` without adding a dependency or writing a `use` declaration.
+The compiler includes this source. You can use these collections without
+adding a dependency or writing a `use` declaration.
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
@@ -26,6 +26,29 @@ have distinct identities even when their source code is identical.
 Existing `alloc::List` and `alloc::Box` imports remain valid. The `alloc`
 module does not export the collection library. For integer keys use
 `IntSet` or `IntMap<V>` directly.
+
+## Choosing text keys
+
+Use `Set<string>` for membership and `Map<string, i32>` for integer values.
+These are the only supported text specializations. Both scan entries in
+order and compare UTF-8 bytes. Equal lengths and a matching prefix mean
+the whole key matches, even when the two strings have separate storage.
+For example, `a` and `ab` are different keys. The single code point U+00E9
+and the sequence U+0065 U+0301 are also different keys. The collections
+perform no Unicode normalization or case folding.
+
+```mb
+var counts: Map<string, i32> = Map::new();
+counts.put("ab", 40);
+counts.put("a", 2);
+assert(counts.get_or("a".borrow(), 0) == 2);
+```
+
+Lookup and removal borrow the search key. Insertion consumes the incoming
+string. A duplicate keeps the stored string and releases the incoming one.
+For an explicit source dependency, list `"api::Map"` and `"api::Set"` in
+`import`, then write both `use containers;` for methods and
+`use containers::{Map, Set};` for the types.
 
 ## Importing a queue from an explicit source dependency
 
@@ -70,3 +93,8 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
 - `IntMap<V>` scans u32 keys. `try_put` returns `None` on insertion or
   replacement and `Some(value)` on refusal. Only `IntMap<i32>` exposes
   copying lookup with `get_or`.
+- `Map<string, i32>.try_put` returns `None` after insertion or replacement.
+  Allocation refusal returns `Some(key)`. The caller can reuse the original
+  integer because `i32` values are copied.
+- `Set<string>.try_insert` returns `(true, None)` on insertion,
+  `(false, None)` on a duplicate and `(false, Some(value))` on refusal.
