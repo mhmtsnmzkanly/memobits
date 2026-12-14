@@ -1,5 +1,5 @@
 // Shared terminal UI type supporting ANSI colors, styles, cursor control,
-// and frame-buffer diffing so game maps update in place instead of scrolling.
+// explicit plain-text mode, and frame-buffer diffing so game maps update in place.
 use shared::console::{NEWLINE, SPACE, write_scalar, write_text, write_u32};
 
 const ESC: u32 = 27;
@@ -87,6 +87,59 @@ fn bg_code(color: Color) -> u32 {
     }
 }
 
+fn push_text(out: share List<u32>, text: borrow string) {
+    loop scalar in text {
+        out.push(scalar as u32);
+    }
+}
+
+fn push_u32(out: share List<u32>, value: u32) {
+    if value >= 10 {
+        push_u32(out, value / 10);
+    }
+    out.push(48 + value % 10);
+}
+
+fn push_csi(out: share List<u32>) {
+    out.push(ESC);
+    out.push(91); // '['
+}
+
+fn push_reset_style(out: share List<u32>) {
+    push_csi(out);
+    out.push(48); // '0'
+    out.push(109); // 'm'
+}
+
+fn push_style(out: share List<u32>, fg: Color, bg: Color, bold: bool) {
+    push_csi(out);
+    // Always reset prior attributes (`0;`) so a non-Default background cannot leak.
+    if bold {
+        push_text(out, "0;1;");
+    } else {
+        push_text(out, "0;");
+    }
+    push_u32(out, fg_code(fg));
+    if bg != Color::Default {
+        out.push(59); // ';'
+        push_u32(out, bg_code(bg));
+    }
+    out.push(109); // 'm'
+}
+
+fn push_move_to(out: share List<u32>, row: u32, col: u32) {
+    push_csi(out);
+    push_u32(out, row);
+    out.push(59); // ';'
+    push_u32(out, col);
+    out.push(72); // 'H'
+}
+
+fn push_clear_to_end(out: share List<u32>) {
+    push_csi(out);
+    push_text(out, "0J");
+}
+
 fn write_csi() {
     write_scalar(ESC);
     write_scalar(91); // '['
@@ -133,6 +186,11 @@ pub extend Ui {
         }
     }
 
+    pub fn set_ansi(share self, enabled: bool) {
+        self.ansi = enabled;
+        self.has_front = false;
+    }
+
     pub fn reset_style(borrow self) {
         if !self.ansi {
             return;
@@ -148,7 +206,7 @@ pub extend Ui {
         }
         write_csi();
         if bold {
-            write_text("1;");
+            write_text("0;1;");
         } else {
             write_text("0;");
         }
@@ -174,10 +232,12 @@ pub extend Ui {
         if !self.ansi {
             return;
         }
+        let safe_row := if row == 0 { 1u32 } else { row };
+        let safe_col := if col == 0 { 1u32 } else { col };
         write_csi();
-        write_u32(row);
+        write_u32(safe_row);
         write_scalar(59); // ';'
-        write_u32(col);
+        write_u32(safe_col);
         write_scalar(72); // 'H'
     }
 
@@ -233,16 +293,25 @@ pub extend Ui {
     }
 
     // Configures a `width x height` frame buffer anchored at 1-based `(origin_row, origin_col)`.
+    // Zero or overflowing dimensions produce an empty (0x0) grid that safely no-ops on present.
     pub fn init_grid(share self, width: u32, height: u32, origin_row: u32, origin_col: u32) {
-        self.width = width;
-        self.height = height;
-        self.origin_row = origin_row;
-        self.origin_col = origin_col;
         self.front.clear();
         self.back.clear();
         self.has_front = false;
         self.diff_updates = 0;
-        let total := width * height;
+        self.origin_row = if origin_row == 0 { 1u32 } else { origin_row };
+        self.origin_col = if origin_col == 0 { 1u32 } else { origin_col };
+        let total := match width.checked_mul(height) {
+            Some(n) => n,
+            None => 0,
+        };
+        if total == 0 {
+            self.width = 0;
+            self.height = 0;
+            return;
+        }
+        self.width = width;
+        self.height = height;
         loop _ in 0..total {
             self.front.push(blank_cell());
             self.back.push(blank_cell());
@@ -272,6 +341,9 @@ pub extend Ui {
         bg: Color,
         bold: bool,
     ) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
         var col := x;
         loop scalar in text {
             if col >= self.width {
@@ -283,6 +355,9 @@ pub extend Ui {
     }
 
     pub fn draw_u32(share self, x: u32, y: u32, value: u32, fg: Color, bg: Color, bold: bool) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
         var digits: List<u32> = [];
         var n := value;
         if n == 0 {
@@ -312,8 +387,14 @@ pub extend Ui {
         if w < 2 || h < 2 {
             return;
         }
-        let x2 := x + w - 1;
-        let y2 := y + h - 1;
+        let x2 := match x.checked_add(w - 1) {
+            Some(v) => v,
+            None => return,
+        };
+        let y2 := match y.checked_add(h - 1) {
+            Some(v) => v,
+            None => return,
+        };
         self.set_cell(x, y, 43, fg, Color::Default, false); // '+'
         self.set_cell(x2, y, 43, fg, Color::Default, false);
         self.set_cell(x, y2, 43, fg, Color::Default, false);
@@ -341,23 +422,28 @@ pub extend Ui {
         count
     }
 
-    // Presents `back` to the terminal. After the first frame, only cells that
-    // changed since `front` are rewritten in place via cursor positioning.
-    pub fn present(share self) {
+    // Renders `back` into `out` as a pure scalar sequence and syncs `front`.
+    // Returns the number of updated cells.
+    pub fn render_frame(share self, out: share List<u32>) -> u32 {
+        out.clear();
+        if self.width == 0 || self.height == 0 {
+            self.diff_updates = 0;
+            return 0;
+        }
         var updates: u32 = 0;
         if !self.ansi {
             loop y in 0..self.height {
                 loop x in 0..self.width {
                     let idx := y * self.width + x;
-                    write_scalar(self.back[idx].ch);
+                    out.push(self.back[idx].ch);
                     self.front[idx] = copy_cell(self.back[idx].borrow());
                     updates += 1;
                 }
-                write_scalar(NEWLINE);
+                out.push(NEWLINE);
             }
             self.has_front = true;
             self.diff_updates = updates;
-            return;
+            return updates;
         }
 
         var last_fg := Color::Default;
@@ -367,20 +453,20 @@ pub extend Ui {
 
         if !self.has_front {
             loop y in 0..self.height {
-                self.move_to(self.origin_row + y, self.origin_col);
+                push_move_to(out, self.origin_row + y, self.origin_col);
                 loop x in 0..self.width {
                     let idx := y * self.width + x;
                     let fg := self.back[idx].fg;
                     let bg := self.back[idx].bg;
                     let bold := self.back[idx].bold;
                     if !style_active || fg != last_fg || bg != last_bg || bold != last_bold {
-                        self.set_style(fg, bg, bold);
+                        push_style(out, fg, bg, bold);
                         last_fg = fg;
                         last_bg = bg;
                         last_bold = bold;
                         style_active = true;
                     }
-                    write_scalar(self.back[idx].ch);
+                    out.push(self.back[idx].ch);
                     self.front[idx] = copy_cell(self.back[idx].borrow());
                     updates += 1;
                 }
@@ -394,19 +480,19 @@ pub extend Ui {
                     let idx := y * self.width + x;
                     if !cells_equal(self.back[idx].borrow(), self.front[idx].borrow()) {
                         if cursor_y != y || cursor_x != x {
-                            self.move_to(self.origin_row + y, self.origin_col + x);
+                            push_move_to(out, self.origin_row + y, self.origin_col + x);
                         }
                         let fg := self.back[idx].fg;
                         let bg := self.back[idx].bg;
                         let bold := self.back[idx].bold;
                         if !style_active || fg != last_fg || bg != last_bg || bold != last_bold {
-                            self.set_style(fg, bg, bold);
+                            push_style(out, fg, bg, bold);
                             last_fg = fg;
                             last_bg = bg;
                             last_bold = bold;
                             style_active = true;
                         }
-                        write_scalar(self.back[idx].ch);
+                        out.push(self.back[idx].ch);
                         self.front[idx] = copy_cell(self.back[idx].borrow());
                         cursor_y = y;
                         cursor_x = x + 1;
@@ -417,26 +503,211 @@ pub extend Ui {
         }
 
         if style_active {
-            self.reset_style();
+            push_reset_style(out);
         }
-        self.move_to(self.origin_row + self.height + 1, 1);
-        self.clear_to_end();
+        push_move_to(out, self.origin_row + self.height + 1, 1);
+        push_clear_to_end(out);
         self.diff_updates = updates;
+        updates
+    }
+
+    // Presents `back` to the terminal via `write_scalar`.
+    pub fn present(share self) {
+        var buf: List<u32> = [];
+        let _ := self.render_frame(buf.share());
+        loop scalar in buf {
+            write_scalar(scalar);
+        }
     }
 }
 
-test fn test_ui_diff_only_updates_changed_cells() {
-    var ui := Ui::ansi();
-    ui.init_grid(4, 2, 1, 1);
-    ui.draw_text(0, 0, "ABCD", Color::Green, Color::Default, true);
-    assert(ui.pending_diffs() == 8);
-    ui.has_front = true;
-    // Sync front to back without console output, then verify diff count.
-    loop i in 0..ui.back.len() {
-        ui.front[i] = copy_cell(ui.back[i].borrow());
+fn contains_seq(haystack: borrow List<u32>, needle: borrow string) -> bool {
+    var pat: List<u32> = [];
+    loop scalar in needle {
+        pat.push(scalar as u32);
     }
-    assert(ui.pending_diffs() == 0);
+    if pat.len() == 0 {
+        return true;
+    }
+    if haystack.len() < pat.len() {
+        return false;
+    }
+    let limit := haystack.len() - pat.len() + 1;
+    loop i in 0u32..limit {
+        var matched := true;
+        loop j in 0u32..pat.len() {
+            if haystack[i + j] != pat[j] {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return true;
+        }
+    }
+    false
+}
 
-    ui.set_cell(2, 1, 88, Color::Red, Color::Default, true);
-    assert(ui.pending_diffs() == 1);
+fn contains_csi_seq(haystack: borrow List<u32>, body: borrow string) -> bool {
+    var pat: List<u32> = [ESC, 91];
+    loop scalar in body {
+        pat.push(scalar as u32);
+    }
+    if haystack.len() < pat.len() {
+        return false;
+    }
+    let limit := haystack.len() - pat.len() + 1;
+    loop i in 0u32..limit {
+        var matched := true;
+        loop j in 0u32..pat.len() {
+            if haystack[i + j] != pat[j] {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return true;
+        }
+    }
+    false
+}
+
+fn count_char(haystack: borrow List<u32>, target: u32) -> u32 {
+    var count: u32 = 0;
+    loop v in haystack {
+        if v == target {
+            count += 1;
+        }
+    }
+    count
+}
+
+test fn test_initial_and_unchanged_frame_rendering() {
+    var ui := Ui::ansi();
+    ui.init_grid(3, 2, 4, 2);
+    ui.draw_text(0, 0, "ABC", Color::Green, Color::Default, true);
+    var out: List<u32> = [];
+    let first := ui.render_frame(out.share());
+    assert(first == 6);
+    assert(ui.has_front);
+    assert(contains_csi_seq(out.borrow(), "4;2H"));
+    assert(contains_csi_seq(out.borrow(), "5;2H"));
+    assert(contains_csi_seq(out.borrow(), "0;1;32m"));
+    assert(contains_seq(out.borrow(), "ABC"));
+    assert(contains_csi_seq(out.borrow(), "0m"));
+    assert(contains_csi_seq(out.borrow(), "7;1H"));
+    assert(contains_csi_seq(out.borrow(), "0J"));
+
+    // Unchanged second frame: 0 cell updates, no style SGR emitted.
+    let second := ui.render_frame(out.share());
+    assert(second == 0);
+    assert(!contains_csi_seq(out.borrow(), "0;1;32m"));
+    assert(contains_csi_seq(out.borrow(), "7;1H"));
+}
+
+test fn test_single_adjacent_and_non_adjacent_cell_updates() {
+    var ui := Ui::ansi();
+    ui.init_grid(5, 2, 1, 1);
+    var out: List<u32> = [];
+    let _ := ui.render_frame(out.share());
+
+    // Single cell at (2, 1) -> terminal row 2, col 3.
+    ui.set_cell(2, 1, 88, Color::Red, Color::Default, false);
+    assert(ui.render_frame(out.share()) == 1);
+    assert(contains_csi_seq(out.borrow(), "2;3H"));
+    assert(contains_csi_seq(out.borrow(), "0;31m"));
+    assert(contains_seq(out.borrow(), "X"));
+
+    // Adjacent cells (0, 0) and (1, 0): only ONE move_to (1;1H), NOT (1;2H).
+    ui.set_cell(0, 0, 65, Color::Yellow, Color::Default, false);
+    ui.set_cell(1, 0, 66, Color::Yellow, Color::Default, false);
+    assert(ui.render_frame(out.share()) == 2);
+    assert(contains_csi_seq(out.borrow(), "1;1H"));
+    assert(!contains_csi_seq(out.borrow(), "1;2H"));
+    assert(contains_seq(out.borrow(), "AB"));
+
+    // Non-adjacent cells (0, 1) and (4, 1): BOTH move_to sequences emitted.
+    ui.set_cell(0, 1, 80, Color::Cyan, Color::Default, false);
+    ui.set_cell(4, 1, 81, Color::Cyan, Color::Default, false);
+    assert(ui.render_frame(out.share()) == 2);
+    assert(contains_csi_seq(out.borrow(), "2;1H"));
+    assert(contains_csi_seq(out.borrow(), "2;5H"));
+}
+
+test fn test_fg_bg_and_bold_style_changes() {
+    var ui := Ui::ansi();
+    ui.init_grid(2, 1, 1, 1);
+    ui.set_cell(0, 0, 65, Color::White, Color::Red, true);
+    ui.set_cell(1, 0, 66, Color::Green, Color::Default, true);
+    var out: List<u32> = [];
+    assert(ui.render_frame(out.share()) == 2);
+    // Cell 0 has bold white on red: 0;1;37;41m.
+    assert(contains_csi_seq(out.borrow(), "0;1;37;41m"));
+    // Cell 1 resets prior bg via 0;1;32m so Red background does not leak.
+    assert(contains_csi_seq(out.borrow(), "0;1;32m"));
+
+    // Changing only fg, bg, or bold on same char triggers an update.
+    ui.set_cell(0, 0, 65, Color::Blue, Color::Red, true);
+    assert(ui.render_frame(out.share()) == 1);
+    ui.set_cell(0, 0, 65, Color::Blue, Color::Black, true);
+    assert(ui.render_frame(out.share()) == 1);
+    ui.set_cell(0, 0, 65, Color::Blue, Color::Black, false);
+    assert(ui.render_frame(out.share()) == 1);
+    assert(contains_csi_seq(out.borrow(), "0;34;40m"));
+}
+
+test fn test_clear_back_and_shorter_content_overwrite() {
+    var ui := Ui::ansi();
+    ui.init_grid(6, 1, 1, 1);
+    ui.draw_text(0, 0, "HELLO!", Color::White, Color::Default, false);
+    var out: List<u32> = [];
+    assert(ui.render_frame(out.share()) == 6);
+
+    // Replace with shorter text after clear_back: 'H' is unchanged, 'E' -> 'I',
+    // and trailing 4 cells become spaces (5 diffs total).
+    ui.clear_back();
+    ui.draw_text(0, 0, "HI", Color::White, Color::Default, false);
+    assert(ui.pending_diffs() == 5);
+    assert(ui.render_frame(out.share()) == 5);
+    assert(contains_seq(out.borrow(), "I"));
+    assert(contains_csi_seq(out.borrow(), "0;39m"));
+    assert(contains_seq(out.borrow(), "    "));
+}
+
+test fn test_reinit_grid_and_invalid_dimensions() {
+    var ui := Ui::ansi();
+    ui.init_grid(5, 3, 2, 2);
+    var out: List<u32> = [];
+    assert(ui.render_frame(out.share()) == 15);
+    assert(ui.has_front);
+
+    // Reinitialize with different dimensions: resets has_front and buffer size.
+    ui.init_grid(2, 2, 0, 0);
+    assert(!ui.has_front);
+    assert(ui.origin_row == 1);
+    assert(ui.origin_col == 1);
+    assert(ui.render_frame(out.share()) == 4);
+
+    // Zero or overflowing dimensions safely produce empty 0x0 grid.
+    ui.init_grid(0, 5, 1, 1);
+    assert(ui.width == 0);
+    assert(ui.height == 0);
+    assert(ui.render_frame(out.share()) == 0);
+    assert(out.len() == 0);
+
+    ui.init_grid(0xFFFF_FFFFu32, 2, 1, 1);
+    assert(ui.width == 0);
+    assert(ui.height == 0);
+    assert(ui.render_frame(out.share()) == 0);
+}
+
+test fn test_plain_rendering_emits_no_ansi_escapes() {
+    var ui := Ui::plain();
+    ui.init_grid(4, 2, 4, 1);
+    ui.draw_text(0, 0, "TEST", Color::BrightRed, Color::Blue, true);
+    ui.draw_u32(0, 1, 42, Color::Green, Color::Default, false);
+    var out: List<u32> = [];
+    assert(ui.render_frame(out.share()) == 8);
+    assert(count_char(out.borrow(), ESC) == 0);
+    assert(contains_seq(out.borrow(), "TEST\n42  \n"));
 }

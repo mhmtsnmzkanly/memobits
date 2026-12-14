@@ -34,7 +34,7 @@ pub type GameId [
     Wordle,
 ]
 
-pub type MenuAction [Launch(GameId), Help, Exit]
+pub type MenuAction [Launch(GameId), Help, ToggleMode, Exit]
 
 pub fn game_from_number(num: u32) -> GameId? {
     match num {
@@ -67,6 +67,10 @@ pub fn parse_menu_action(line: borrow List<u32>) -> MenuAction? {
         if ch == 104 || ch == 63 {
             // 'h' or '?'
             return Some(MenuAction::Help);
+        }
+        if ch == 112 {
+            // 'p'
+            return Some(MenuAction::ToggleMode);
         }
         if ch == 48 {
             // '0'
@@ -109,6 +113,12 @@ pub fn render_menu(ui: borrow Ui) {
     write_line("");
     ui.write_styled(" h.", Color::BrightYellow, true);
     write_line(" Help / Controls");
+    ui.write_styled(" p.", Color::BrightMagenta, true);
+    if ui.ansi {
+        write_line(" Plain text mode (currently ANSI color)");
+    } else {
+        write_line(" ANSI color mode (currently Plain text)");
+    }
     ui.write_styled(" q.", Color::BrightRed, true);
     write_line(" Exit");
 }
@@ -116,7 +126,7 @@ pub fn render_menu(ui: borrow Ui) {
 pub fn render_help(ui: borrow Ui) {
     ui.banner("--- Mini Games Help ---", "Controls and return-to-menu guide");
     write_line("");
-    ui.info("Enter 1-13 to launch a game, h for help, or q / 0 to exit.");
+    ui.info("Enter 1-13 to launch a game, h for help, p for ANSI/Plain mode, or q / 0 to exit.");
     write_line("Return to this menu at any time during a game:");
     ui.write_styled("  * Hangman: ", Color::BrightYellow, true);
     write_line("enter 0");
@@ -163,7 +173,7 @@ pub fn run_app() -> i32 {
             }
             notice = "";
         }
-        ui.prompt("Select a game (1-13, h = help, q = exit): ");
+        ui.prompt("Select a game (1-13, h = help, p = mode, q = exit): ");
         if !read_non_blank_line(line.share()) {
             write_line("");
             ui.info("Goodbye!");
@@ -189,12 +199,20 @@ pub fn run_app() -> i32 {
                     return 0;
                 }
             }
+            Some(MenuAction::ToggleMode) => {
+                let next_ansi := !ui.ansi;
+                ui.set_ansi(next_ansi);
+                notice = if ui.ansi { "Switched to ANSI color mode." } else {
+                    "Switched to Plain text mode."
+                };
+                notice_is_err = false;
+            }
             Some(MenuAction::Exit) => {
                 ui.info("Goodbye!");
                 return 0;
             }
             None => {
-                notice = "Invalid selection. Enter 1-13, h for help, or q to exit.";
+                notice = "Invalid selection. Enter 1-13, h for help, p for mode, or q to exit.";
                 notice_is_err = true;
             }
         }
@@ -226,6 +244,11 @@ test fn test_menu_parses_all_games_help_and_exit() {
     var help: List<u32> = [104];
     assert(match parse_menu_action(help.borrow()) {
         Some(MenuAction::Help) => true,
+        _ => false,
+    });
+    var mode_toggle: List<u32> = [112];
+    assert(match parse_menu_action(mode_toggle.borrow()) {
+        Some(MenuAction::ToggleMode) => true,
         _ => false,
     });
     var quit: List<u32> = [81];

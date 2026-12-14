@@ -37,6 +37,24 @@ fn manifest_path() -> String {
         .to_string()
 }
 
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 #[test]
 fn mini_games_launches_every_game_returns_to_menu_and_exits_cleanly() {
     let manifest = manifest_path();
@@ -79,29 +97,29 @@ q
         "unexpected stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("\x1b["), "expected ANSI UI sequences");
-    assert!(stdout.contains("Invalid selection."));
-    assert!(stdout.contains("--- Mini Games Help ---"));
-    assert!(stdout.contains("Battleship"));
-    assert!(stdout.contains("Action (h = hit, s = stand, q = menu):"));
-    assert!(stdout.contains("Column (0-6, or q = menu):"));
-    assert!(stdout.contains("Move (w/a/s/d, q = menu):"));
-    assert!(stdout.contains("Guess a letter (a-z, 0 = menu):"));
-    assert!(stdout.contains("MASTERMIND"));
-    assert!(stdout.contains("MINESWEEPER"));
-    assert!(stdout.contains("ROGUELIKE"));
-    assert!(stdout.contains("SNAKE"));
-    assert!(stdout.contains("SOKOBAN"));
-    assert!(stdout.contains("SUDOKU"));
-    assert!(stdout.contains("TETRIS"));
-    assert!(stdout.contains("WORDLE"));
-    assert!(stdout.contains("Goodbye!"));
-    assert!(stdout.ends_with("Result: i32(0)\n"));
+    let raw = String::from_utf8(output.stdout).unwrap();
+    assert!(raw.contains("\x1b["), "expected ANSI UI sequences");
+    let plain = strip_ansi(&raw);
+    assert!(plain.contains("Invalid selection. Enter 1-13, h for help, p for mode, or q to exit."));
+    assert!(plain.contains("--- Mini Games Help ---"));
+    assert!(plain.contains("=== BATTLESHIP ==="));
+    assert!(plain.contains("=== BLACKJACK ==="));
+    assert!(plain.contains("=== CONNECT-4 ==="));
+    assert!(plain.contains("=== 2048 ==="));
+    assert!(plain.contains("=== HANGMAN ==="));
+    assert!(plain.contains("=== MASTERMIND ==="));
+    assert!(plain.contains("=== MINESWEEPER (8x8) ==="));
+    assert!(plain.contains("=== ROGUELIKE ==="));
+    assert!(plain.contains("=== SNAKE ==="));
+    assert!(plain.contains("=== SOKOBAN ==="));
+    assert!(plain.contains("=== SUDOKU (9x9) ==="));
+    assert!(plain.contains("=== TETRIS ==="));
+    assert!(plain.contains("=== WORDLE ==="));
+    assert!(plain.ends_with("Goodbye!\nResult: i32(0)\n"));
 }
 
 #[test]
-fn mini_games_consecutive_sessions_do_not_leak_state_in_wasm() {
+fn mini_games_deterministic_completions_and_state_isolation_in_wasm() {
     let manifest = manifest_path();
     let fixture = Fixture::new("mini-games-wasm");
     let wasm = fixture.0.join("mini-games.wasm");
@@ -110,18 +128,47 @@ fn mini_games_consecutive_sessions_do_not_leak_state_in_wasm() {
     let build = mb(&["build", "--project", &manifest, "--output", wasm_arg]);
     assert!(build.status.success(), "{build:?}");
 
-    // Play Sokoban partway (`d`), quit to menu (`q`), launch Sokoban again and
-    // solve it from the fresh initial state (`dssasdwwdwdss`), then solve Wordle
-    // (`trace\ncrane`) and exit (`q`).
-    let session = "10\nd\nq\n10\ndssasdwwdwdss\n13\ntrace\ncrane\nq\n";
+    // 1. Play Sokoban partway (`d`), quit (`q`), then relaunch Sokoban and solve
+    //    it from a clean initial state (`dssasdwwdwdss`).
+    // 2. Return to menu, launch Mastermind (`6`) and solve (`2416`).
+    // 3. Return to menu, launch Wordle (`13`) and solve (`trace\ncrane`).
+    // 4. Exit cleanly (`q`).
+    let session = "10\nd\nq\n10\ndssasdwwdwdss\n6\n2416\n13\ntrace\ncrane\nq\n";
     let output = run_with_stdin(&["run", wasm_arg, "--project", &manifest], session);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("Solved in "));
-    assert!(stdout.contains(" moves."));
-    assert!(stdout.contains("WIN in "));
-    assert!(stdout.contains(" attempt(s)."));
-    assert!(stdout.contains("Goodbye!"));
-    assert!(stdout.ends_with("Result: i32(0)\n"));
+    let plain = strip_ansi(&String::from_utf8(output.stdout).unwrap());
+
+    assert!(plain.contains("Solved in 13 moves."), "{plain}");
+    assert!(plain.contains("B:4") && plain.contains("C:0"), "{plain}");
+    assert!(plain.contains("Solved!"), "{plain}");
+    assert!(plain.contains("WIN in 2 attempt(s)."), "{plain}");
+    assert!(plain.ends_with("Goodbye!\nResult: i32(0)\n"));
+}
+
+#[test]
+fn mini_games_plain_mode_and_eof_handling() {
+    let manifest = manifest_path();
+
+    // Explicit Plain mode (`p`) emits zero ANSI escape sequences afterwards.
+    let output = run_with_stdin(&["run", "--project", &manifest], "p\n6\n2416\nq\n");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let raw = String::from_utf8(output.stdout).unwrap();
+    let marker = "Switched to Plain text mode.";
+    let idx = raw.find(marker).expect("plain mode confirmation missing");
+    let after_switch = &raw[idx..];
+    assert!(
+        !after_switch.contains('\x1b'),
+        "unexpected ANSI escape in plain mode:\n{after_switch}"
+    );
+    assert!(after_switch.contains("Solved!"));
+    assert!(after_switch.ends_with("Goodbye!\nResult: i32(0)\n"));
+
+    // Empty stdin triggers clean EOF exit.
+    let eof_out = run_with_stdin(&["run", "--project", &manifest], "");
+    assert!(eof_out.status.success(), "{eof_out:?}");
+    assert!(eof_out.stderr.is_empty());
+    let eof_plain = strip_ansi(&String::from_utf8(eof_out.stdout).unwrap());
+    assert!(eof_plain.ends_with("Goodbye!\nResult: i32(0)\n"));
 }
