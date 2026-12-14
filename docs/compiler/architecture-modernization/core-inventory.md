@@ -87,6 +87,7 @@ For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
+| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs and borrow the query | Keep the original key on replacement. Refusal returns both incoming owners. `take` removes and returns the stored pair. |
 | `KeySet<T>` (source dependency) | Compare stable `u32` identifiers from `KeyIdentity` | Duplicate insertion retains the first record. Refusal returns the incoming record. |
 | `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
 | `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |

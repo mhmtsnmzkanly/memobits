@@ -6,4 +6,4 @@ entry = "main::main"
 [dependencies.containers]
 type = "source"
 src = "../../libraries/collections"
-import = ["api::Queue", "api::IntSet", "api::IntMap", "api::KeyIdentity", "api::KeySet"]
+import = ["api::Queue", "api::IntSet", "api::IntMap", "api::KeyIdentity", "api::KeySet", "api::KeyMap"]

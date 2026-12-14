@@ -131,10 +131,11 @@ Modules can use `Queue<T>`, `IntSet`, `IntMap<V>`, `Set<string>`,
 [Core example](../../examples/guide/src/core_collections.mb). Local declarations
 and explicit imports take precedence. `IntSet` and `IntMap<V>` use `u32` keys.
 The two text specializations compare exact UTF-8 bytes. An explicit source
-dependency also provides `KeySet<T>` for records implementing `KeyIdentity`.
+dependency also provides `KeySet<T>` and `KeyMap<K, V>` for records
+implementing `KeyIdentity`.
 The returned `u32` is the entire key. Unrelated records with the same ID
-count as duplicates. Generic exports cannot cross a separate binary
-package boundary.
+count as duplicates in a set and update the same value in a map.
+Generic exports cannot cross a separate binary package boundary.
 The [guide](../../examples/guide/src/collections.mb) exercises capacity,
 fallible insertion and failed reservations. The [allocation tests](../../crates/memobits-cli/tests/alloc_layer.rs)
 check recovery of rejected values under memory pressure.

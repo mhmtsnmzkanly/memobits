@@ -532,3 +532,108 @@ pub type KeySet<T> where T: KeyIdentity { items: List<T> } extend {
         self.items.shrink();
     }
 }
+
+pub type KeyMap<K, V> where K: KeyIdentity { entries: List<(K, V)> } extend {
+    pub fn new() -> Self {
+        KeyMap<K, V> { entries: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<(K, V)> = List::with_capacity(n);
+        KeyMap<K, V> { entries: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.entries.try_reserve(additional)
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.entries.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.entries.len()
+    }
+
+    pub fn contains(borrow self, key: borrow K) -> bool {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Keep the first key object on replacement; only its mapped value changes.
+    // If reserving a new entry fails, return both incoming owners to the caller.
+    pub fn try_put(share self, key: K, value: V) -> (K, V)? {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                self.entries[i].1 = value;
+                return None;
+            }
+        }
+        if !self.entries.try_reserve(1) {
+            return Some((key, value));
+        }
+        self.entries.push((key, value));
+        None
+    }
+
+    pub fn put(share self, key: K, value: V) {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                self.entries[i].1 = value;
+                return;
+            }
+        }
+        self.entries.push((key, value));
+    }
+
+    // Retry an owned pair returned by try_put. If an equal key appeared in
+    // the meantime, return the pair intact for the caller to handle.
+    pub fn try_insert_entry(share self, pending: (K, V)?) -> (K, V)? {
+        match pending {
+            Some(pair) => {
+                let identity := pair.0.key_id() of KeyIdentity;
+                loop i in 0..self.entries.len() {
+                    if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                        return Some(pair);
+                    }
+                }
+                self.entries.try_push(pair)
+            }
+            None => None,
+        }
+    }
+
+    // Transfer the stored key and value out together because this generic map
+    // cannot return a reference whose lifetime is tied to the map borrow.
+    pub fn take(share self, key: borrow K) -> (K, V)? {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                return Some(self.entries.remove(i));
+            }
+        }
+        None
+    }
+
+    pub fn remove(share self, key: borrow K) -> bool {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                self.entries.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.entries.shrink();
+    }
+}

@@ -820,6 +820,89 @@ fn run() -> i32 {
 }
 
 #[test]
+fn key_map_returns_both_owned_values_when_fixed_pool_growth_is_refused() {
+    let project = collections_consumer(
+        "memobits-source-key-map-refusal",
+        "'api::KeyIdentity','api::KeyMap'",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+use containers::{KeyIdentity, KeyMap};
+
+type User { id: u32, name: string }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+fn pressure(
+    n: u32,
+    map: share KeyMap<User, string>,
+    key: User,
+    value: string,
+) -> (User, string)? {
+    if n == 0 {
+        map.try_put(key, value)
+    } else {
+        var block: List<u8> = [];
+        block.try_reserve(n);
+        let before := block.capacity();
+        let result := pressure(n / 2, map.share(), key, value);
+        assert(before == block.capacity());
+        result
+    }
+}
+
+fn run() -> i32 {
+    var users: KeyMap<User, string> = KeyMap::with_capacity(8);
+    loop i in 0..8 {
+        let user := User { id: i as u32, name: "kept".concat("") };
+        users.put(user, "old".concat(""));
+    }
+    loop i in 0..4096 {
+        let replacement := User { id: 0, name: "replacement".concat("") };
+        let result := users.try_put(replacement, "updated".concat(""));
+        assert(result.is_none());
+    }
+
+    let extra := User { id: 99, name: "retry".concat("") };
+    let rejected := pressure(32768, users.share(), extra, "value".concat(""));
+    assert(users.len() == 8);
+    let retry := users.try_insert_entry(rejected);
+    assert(retry.is_none());
+
+    let query := User { id: 99, name: "query".concat("") };
+    assert(users.contains(query.borrow()));
+    match users.take(query.borrow()) {
+        Some(entry) => {
+            assert(entry.0.id == 99 && entry.0.name.starts_with("retry"));
+            assert(entry.1.starts_with("value"));
+        },
+        None => assert(false),
+    }
+
+    let original := User { id: 0, name: "lookup".concat("") };
+    match users.take(original.borrow()) {
+        Some(entry) => {
+            assert(entry.0.name.starts_with("kept"));
+            assert(entry.1.starts_with("updated"));
+        },
+        None => assert(false),
+    }
+    assert(original.name.starts_with("lookup"));
+    42
+}"#,
+    );
+    let bytes = project.artifact("key-map-refusal.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "key-map-refusal.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn core_collections_are_available_without_a_manifest_dependency() {
     let project = make_fixture(
         "alloc = false\nfixed_heap_pages = 1",

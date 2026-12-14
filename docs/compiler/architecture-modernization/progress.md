@@ -2269,3 +2269,21 @@ modules returned 42 with either import strategy.
 - Passed 306 guide tests, 840 targeted Rust tests, CLI smoke, workspace
   check, formatting and Clippy. The full workspace suite and remote CI
   were not run for this slice.
+
+### 2026-12-14 — MEM-01 record keys with mapped values
+
+- Explicit source consumers can import `KeyMap<K, V>` with `KeyIdentity`.
+  Equal IDs retain the first key and replace the value. A borrowed query
+  supports membership, removal and `take`. Reading the pair through
+  `take` removes it. Non-removing value lookup remains open.
+- `try_put` returns both incoming owners on refusal. `try_insert_entry`
+  accepts the entire optional pair, preserving it on another refusal or a
+  conflicting insertion. This avoids splitting tuples with nested owned
+  records, which is still restricted by TE017.
+- Independent one-page tests covered 4,096 replacements, refusal and retry,
+  conflict protection, and the original key paired with the latest value.
+  Both projects and the documented example returned 42 from source and
+  standalone Wasm.
+- Passed 307 guide tests, 841 targeted Rust tests, workspace check,
+  formatting and Clippy. Guide component execution returned Ok(i32(42)).
+  The full workspace suite and remote CI were not run for this slice.

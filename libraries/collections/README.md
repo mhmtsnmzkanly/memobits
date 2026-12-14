@@ -1,7 +1,7 @@
 # List-backed collections
 
 This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
-`Map`, `KeyIdentity` and `KeySet<T>`.
+`Map`, `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`.
 It uses Core List storage in the consuming application's allocation mode.
 The [guide manifest](../../examples/guide/project.toml) and
 [collection tests](../../examples/guide/src/collections.mb) are a runnable
@@ -14,8 +14,8 @@ mb test --project examples/guide/project.toml collections::
 ## Using the embedded collections
 
 The compiler makes `Queue`, `IntSet`, `IntMap`, `Set` and `Map` available
-without a dependency or a `use` declaration. Import `KeyIdentity` and
-`KeySet` through an explicit source dependency.
+without a dependency or a `use` declaration. Import `KeyIdentity`,
+`KeySet` and `KeyMap` through an explicit source dependency.
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
@@ -112,6 +112,55 @@ first record when identities match and releases the duplicate. Use
 `try_insert` to distinguish a duplicate from a storage refusal. It returns
 `(true, None)` on insertion, `(false, None)` for a duplicate, and
 `(false, Some(record))` on refusal so the caller can retry.
+
+## Mapping a record to a value
+
+Use `KeyMap<K, V>` when a record implementing `KeyIdentity` identifies a
+separate value. Add `"api::KeyMap"` to the import list above. In this
+example the revision changes, but the user ID stays the same.
+
+```mb
+use containers;
+use containers::{KeyIdentity, KeyMap};
+
+type User { id: u32, revision: u32 }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+fn main() -> i32 {
+    var scores: KeyMap<User, i32> = KeyMap::new();
+    scores.put(User { id: 7, revision: 1 }, 10);
+    scores.put(User { id: 7, revision: 2 }, 42);
+    let query := User { id: 7, revision: 3 };
+    match scores.take(query.borrow()) {
+        Some(entry) => {
+            let (original, score) := entry;
+            assert(original.revision == 1);
+            score
+        },
+        None => 0,
+    }
+}
+```
+
+- `contains` checks membership without changing the map. `remove` discards
+  the stored pair and reports whether it was present.
+- `take` removes and returns the stored pair. A missing ID returns `None`.
+  All three operations borrow the query. There is no non-removing value
+  lookup in this API.
+- `try_put` returns `None` after insertion or replacement. An existing ID
+  keeps its original key and needs no extra slot. If storage for a new
+  entry is refused, the map stays unchanged and the caller gets
+  `Some((key, value))` to retry.
+- Pass that result directly to `try_insert_entry` to retry without splitting
+  an owned pair. It returns the pair unchanged if storage is still full or
+  another entry now has the same ID. Success returns `None`. Passing
+  `None` does nothing and returns `None`.
+
+For keys containing owned strings, read the fields through `entry.0` and
+`entry.1` inside the `Some` branch. Destructuring a tuple containing such
+a record into separate owners is currently unsupported.
 
 ## Importing a queue from an explicit source dependency
 

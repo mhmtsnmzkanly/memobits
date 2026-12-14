@@ -2,7 +2,7 @@ use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
 use containers;
-use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet};
+use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet, KeyMap};
 
 type KeyedNote { id: u32, note: string }
 
@@ -34,6 +34,39 @@ test fn key_set_uses_user_identity_projection() {
     assert(query.note.len() == 5);
     assert(!notes.contains(query.borrow()));
     assert(!notes.remove(query.borrow()));
+}
+
+test fn key_map_replaces_values_and_takes_owned_entries() {
+    var notes: KeyMap<KeyedNote, string> = KeyMap::new();
+
+    let first := KeyedNote { id: 7, note: "first key".concat("") };
+    let inserted := notes.try_put(first, "original value".concat(""));
+    assert(inserted.is_none());
+
+    let duplicate := KeyedNote { id: 7, note: "second key".concat("") };
+    let replaced := notes.try_put(duplicate, "replacement value".concat(""));
+    assert(replaced.is_none());
+    assert(notes.len() == 1);
+
+    let query := KeyedNote { id: 7, note: "query".concat("") };
+    assert(notes.contains(query.borrow()));
+    match notes.take(query.borrow()) {
+        Some(entry) => {
+            assert(entry.0.note.starts_with("first key"));
+            assert(entry.1.starts_with("replacement value"));
+        }
+        None => assert(false),
+    }
+    assert(query.note.len() == 5);
+    assert(!notes.contains(query.borrow()));
+
+    var counts: KeyMap<KeyedNote, i32> = KeyMap::new();
+    let count_key := KeyedNote { id: 9, note: "count".concat("") };
+    assert(counts.try_put(count_key, 42).is_none());
+    let count_query := KeyedNote { id: 9, note: "lookup".concat("") };
+    assert(counts.contains(count_query.borrow()));
+    assert(counts.remove(count_query.borrow()));
+    assert(!counts.remove(count_query.borrow()));
 }
 
 // List is a Core type. Legacy imports and the qualified spelling below
