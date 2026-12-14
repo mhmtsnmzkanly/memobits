@@ -1,6 +1,5 @@
 // Pairwise fixed-point gravitational solver, integrators, and invariants.
 
-use alloc::List;
 use body;
 use self::body::{Body, Integrator, SimConfig, SimError};
 use fp;

@@ -1,6 +1,5 @@
 // Deterministic initial conditions, orbital presets, and PRNG perturbation.
 
-use alloc::List;
 use body;
 use self::body::{Body, BodyKind, Integrator, SimConfig};
 use fp;

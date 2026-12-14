@@ -1,6 +1,5 @@
 // Formatting helpers for matrices and vectors.
 
-use alloc::List;
 use matrix;
 use self::matrix::Matrix;
 

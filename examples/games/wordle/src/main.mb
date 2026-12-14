@@ -12,16 +12,8 @@ const LINE_CAPACITY: u32 = 16;
 
 // Writes an ASCII string one scalar at a time.
 fn write_text(value: string) {
-    let end := value.len();
-    var offset: u32 = 0;
-    loop {
-        if offset == end { break; }
-        let scalar := match value.scalar_at(offset) {
-            Some(decoded) => decoded,
-            None => { return; }
-        };
-        write_scalar(scalar);
-        offset += 1;
+    loop scalar in value {
+        write_scalar(scalar as u32);
     }
 }
 

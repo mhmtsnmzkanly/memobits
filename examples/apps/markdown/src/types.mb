@@ -1,5 +1,3 @@
-use alloc::{Box, List};
-
 pub type MdErrorKind [
     EmptyInput,
     InvalidHeadingLevel,

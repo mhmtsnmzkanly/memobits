@@ -14,9 +14,6 @@ use self::ai::{
     take_shot,
 };
 
-use alloc;
-use alloc::List;
-
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
 
@@ -162,12 +159,11 @@ fn main() -> i32 {
         }
         let idx := match parse_coordinate(line.borrow()) {
             Some(coord) => coord.row * 10 + coord.col,
-            None => 100,
+            None => {
+                write_text("Enter a cell from A1 to J10.\n");
+                continue;
+            }
         };
-        if idx == 100 {
-            write_text("Enter a cell from A1 to J10.\n");
-            continue;
-        }
         if !is_unknown_at(my_shots.borrow(), idx) {
             write_text("You already fired there.\n");
             continue;
@@ -217,8 +213,8 @@ test fn test_coordinate_rejects_bad_input() {
     var off_board: List<u32> = [];
     off_board.push(75);
     off_board.push(49);
-    assert(match parse_coordinate(off_board.borrow()) { Some(_) => false, None => true });
+    assert(parse_coordinate(off_board.borrow()).is_none());
     var no_digits: List<u32> = [];
     no_digits.push(65);
-    assert(match parse_coordinate(no_digits.borrow()) { Some(_) => false, None => true });
+    assert(parse_coordinate(no_digits.borrow()).is_none());
 }

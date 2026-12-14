@@ -2,9 +2,6 @@
 // Randomness comes from a fixed-seed xorshift32 generator, so every run with
 // the same target produces the same generations.
 
-use alloc;
-use alloc::List;
-
 // Genes are printable ASCII bytes (32 through 126).
 pub const GENE_MIN: u32 = 32;
 pub const GENE_COUNT: u32 = 95;

@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub type ErrKind [
     TruncatedVarint,
     VarintOverflow,

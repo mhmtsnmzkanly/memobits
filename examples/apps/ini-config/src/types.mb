@@ -1,5 +1,3 @@
-use alloc::{Box, List};
-
 // Syntax and schema validation error categories for INI documents.
 pub type IniErrorKind [
     UnterminatedSection,

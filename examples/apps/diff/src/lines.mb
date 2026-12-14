@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub fn clone_str(s: borrow string) -> string {
     match s.slice(0u32, s.len()) {
         Some(copy) => copy,

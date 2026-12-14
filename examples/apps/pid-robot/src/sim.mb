@@ -1,7 +1,5 @@
 // Track builder, differential-drive kinematics, and closed-loop simulation runner.
 
-use alloc::Box;
-use alloc::List;
 use math;
 use pid;
 use sensors;

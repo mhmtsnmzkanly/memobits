@@ -3,7 +3,6 @@
 // smallest rank is served first. The bound sits on the type, so each
 // `Heap<Job>` picks the `Ranked` implementation visible where it is named,
 // and the methods forward it to the generic sift helpers.
-use alloc::List;
 
 pub interface Ranked { fn rank(borrow self) -> i64; }
 

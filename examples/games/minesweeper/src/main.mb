@@ -73,12 +73,8 @@ fn discard_line(ended: u32) {
 
 // Prints one cell as a single character followed by a space.
 fn draw(grid: borrow GameGrid) {
-    var y := 0;
-    loop {
-        if y == SIDE { break; }
-        var x := 0;
-        loop {
-            if x == SIDE { break; }
+    loop y in 0..SIDE {
+        loop x in 0..SIDE {
             let index := y * SIDE + x;
             if !grid.cells[index].is_revealed {
                 if grid.cells[index].is_flagged { write_scalar(70); } else { write_scalar(35); }
@@ -90,10 +86,8 @@ fn draw(grid: borrow GameGrid) {
                 write_scalar(48 + grid.cells[index].neighbor_mines as u32);
             }
             write_scalar(SPACE);
-            x += 1;
         }
         write_scalar(NEWLINE);
-        y += 1;
     }
 }
 

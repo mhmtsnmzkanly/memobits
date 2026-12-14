@@ -1,6 +1,5 @@
 // Entry point: compares clean vs noisy PID line-following and plots lateral error.
 
-use alloc::List;
 use math;
 use sim;
 use types;

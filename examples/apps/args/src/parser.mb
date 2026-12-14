@@ -1,6 +1,5 @@
 // Getopt-style long and short option parser, query helpers, and argv transforms.
 
-use alloc::List;
 use text;
 use types;
 

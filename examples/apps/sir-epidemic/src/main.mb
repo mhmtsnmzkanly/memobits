@@ -1,6 +1,5 @@
 // SIR/SEIR epidemic benchmark runner.
 
-use alloc::{Box, List};
 use analysis;
 use analysis::{Scenario, Summary, format_scenario_report, summarize};
 use model;

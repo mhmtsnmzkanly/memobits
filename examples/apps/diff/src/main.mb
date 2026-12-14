@@ -1,4 +1,3 @@
-use alloc::List;
 use lcs;
 use lines;
 use model;

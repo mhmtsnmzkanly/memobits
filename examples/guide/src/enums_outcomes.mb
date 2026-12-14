@@ -1,5 +1,4 @@
 use collections::{Row, total};
-use alloc::{Box, List};
 use aggregates::ExportedStage as RemoteStage;
 
 type Signal [Start, Stop] extend {

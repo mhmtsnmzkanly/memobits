@@ -1,6 +1,5 @@
 // Demonstration and verification of partial-pivoting LU decomposition.
 
-use alloc::List;
 use matrix;
 use self::matrix::{Matrix, abs_f64, from_values, identity};
 use lu;

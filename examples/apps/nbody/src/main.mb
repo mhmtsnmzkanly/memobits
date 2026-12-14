@@ -1,6 +1,5 @@
 // Fixed-point N-body gravitational simulation driver.
 
-use alloc::{Box, List};
 use body;
 use self::body::{Body, SnapshotNode};
 use fp;

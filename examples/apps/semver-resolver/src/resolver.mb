@@ -1,7 +1,5 @@
 // Iterative backtracking SemVer dependency resolver with conflict tracking.
 
-use alloc::Box;
-use alloc::List;
 use semver;
 use self::semver::{Ordering, SemVerErrKind, SemVerError};
 use range;

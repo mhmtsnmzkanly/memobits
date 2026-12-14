@@ -1,4 +1,3 @@
-use alloc::List;
 use bigint;
 use self::bigint::{BigInt, CalcError};
 use math;

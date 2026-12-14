@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub type AccountKind [Asset, Liability, Equity, Revenue, Expense]
 pub type Side [Debit, Credit]
 pub type EntryStatus [Posted, Voided]

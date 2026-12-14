@@ -1,5 +1,3 @@
-use alloc::Box;
-
 // Four incoming approaches at the intersection.
 // Lane indices: 0=N_Thru, 1=N_Left, 2=S_Thru, 3=S_Left,
 //               4=E_Thru, 5=E_Left, 6=W_Thru, 7=W_Left.

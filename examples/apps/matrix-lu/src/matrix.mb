@@ -1,7 +1,5 @@
 // Dense row-major f64 matrix representation and basic algebra helpers.
 
-use alloc::List;
-
 pub type MatrixError: Error {
     pub row: u32,
     pub col: u32,

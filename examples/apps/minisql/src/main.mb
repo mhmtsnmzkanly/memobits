@@ -9,8 +9,6 @@ use table;
 use self::table::{Row, Table, new_table, insert_row, select_all, select_where};
 use parser;
 use self::parser::{Statement, tokenize, parse_statement};
-use alloc;
-use alloc::List;
 
 extern fn read_line() -> string?;
 extern fn write_scalar(value: u32);

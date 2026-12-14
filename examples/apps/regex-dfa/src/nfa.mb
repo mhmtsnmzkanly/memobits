@@ -4,8 +4,6 @@
 // (from, symbol, to) of one List<u32>. Symbols 0..25 are the letters a..z and
 // EPSILON_SYMBOL marks an epsilon edge. States are numbered from 0 in creation
 // order.
-use alloc;
-use alloc::List;
 use regex;
 
 pub const EPSILON_SYMBOL: u32 = 26;

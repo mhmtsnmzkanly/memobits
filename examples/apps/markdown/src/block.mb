@@ -1,5 +1,3 @@
-use alloc::List;
-
 use text::{
     byte_or_zero,
     count_run,

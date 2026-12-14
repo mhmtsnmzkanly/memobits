@@ -1,7 +1,6 @@
 // Fourth-order Runge-Kutta (RK4) ODE solver for Kermack-McKendrick SIR
 // and SEIR compartmental systems.
 
-use alloc::List;
 use model;
 
 use model::{

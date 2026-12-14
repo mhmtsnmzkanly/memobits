@@ -1,4 +1,3 @@
-use alloc::List;
 use rng;
 use types;
 

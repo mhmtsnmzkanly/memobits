@@ -1,5 +1,3 @@
-use alloc::Box;
-use alloc::List;
 use glob;
 use tree;
 use types;

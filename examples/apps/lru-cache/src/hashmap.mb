@@ -1,6 +1,5 @@
 // Generic separate-chaining hash map with dynamic rehashing and slot reuse.
 
-use alloc::List;
 use buckets;
 use hash;
 

@@ -1,6 +1,5 @@
 // Demo CLI driver for the getopt-style argument parser.
 
-use alloc::List;
 use parser;
 use text;
 use types;

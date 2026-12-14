@@ -1,7 +1,6 @@
 // Generic O(1) LRU cache combining separate-chaining buckets and an
 // arena-indexed doubly-linked list.
 
-use alloc::List;
 use buckets;
 use hash;
 

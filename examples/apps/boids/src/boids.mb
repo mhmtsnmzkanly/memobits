@@ -7,9 +7,6 @@
 // Positions wrap around the grid edges (a torus). Distances are measured on
 // the plane, so boids on opposite edges do not see each other.
 
-use alloc;
-use alloc::List;
-
 // Default grid size used by `main`; a `Flock` carries its own size.
 pub const WIDTH: i32 = 40;
 pub const HEIGHT: i32 = 16;

@@ -1,7 +1,5 @@
 // Body records, simulation configuration, error types, and snapshot history.
 
-use alloc::Box;
-use alloc::List;
 use fp;
 use self::fp::Vec3;
 

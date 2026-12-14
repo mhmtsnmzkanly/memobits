@@ -3,8 +3,6 @@
 // Keywords and column names are matched case-insensitively. Numbers are
 // unsigned decimal integers of at most nine digits.
 
-use alloc;
-use alloc::List;
 use table;
 use self::table::{Row, Filter, COL_ID, COL_AGE, COL_SCORE, OP_EQ, OP_LT, OP_GT};
 

@@ -12,8 +12,6 @@ use btree;
 use tx;
 use self::btree::new_tree;
 use self::tx::{new_manager, tx_begin, tx_put, tx_remove, tx_commit, tx_rollback};
-use alloc;
-use alloc::List;
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);

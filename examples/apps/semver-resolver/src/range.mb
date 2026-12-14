@@ -1,6 +1,5 @@
 // SemVer constraint parser and matcher (^, ~, =, <, <=, >, >=, *, ||).
 
-use alloc::List;
 use semver;
 use self::semver::{Ordering, SemVerErrKind, SemVerError, Version};
 

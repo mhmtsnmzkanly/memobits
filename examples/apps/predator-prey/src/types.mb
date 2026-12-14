@@ -1,5 +1,3 @@
-use alloc::Box;
-
 pub const WIDTH: i32 = 16;
 pub const HEIGHT: i32 = 10;
 pub const CELLS: u32 = 160u32;

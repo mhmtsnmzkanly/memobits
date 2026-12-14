@@ -1,6 +1,5 @@
 // ASCII orbital projection and telemetry formatting.
 
-use alloc::List;
 use body;
 use self::body::Body;
 use fp;

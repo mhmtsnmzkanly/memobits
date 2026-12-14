@@ -1,9 +1,6 @@
 // Blackjack rules that do not depend on terminal I/O.
 // Hands are lists of ranks as produced by deck.mb.
 
-use alloc;
-use alloc::List;
-
 // Scores a hand. Aces count as 1, or as 11 when that does not bust the hand.
 pub fn hand_value(hand: borrow List<u8>) -> u32 {
     var total: u32 = 0;

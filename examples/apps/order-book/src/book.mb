@@ -1,7 +1,6 @@
 // Price-time priority matching engine backed by sorted bid/ask Lists.
 // `bids` is sorted best-first (highest price, then lowest seq); `asks` is lowest price, then lowest seq.
 
-use alloc::List;
 use types;
 use types::{BookError, Fill, Order, OrderAck, OrderStatus, OrderType, Side};
 

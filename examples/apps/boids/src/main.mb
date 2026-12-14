@@ -1,6 +1,5 @@
 // Interactive boids flocking simulation over standard input and output.
 // Enter a number of steps, press enter for one step, or type q to quit.
-use alloc;
 use boids;
 use self::boids::{Flock, WIDTH, HEIGHT, new_flock, update_boids};
 

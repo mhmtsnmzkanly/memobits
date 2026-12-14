@@ -1,4 +1,3 @@
-use alloc::{Box, List};
 use parser::{parse_ini_into, str_eq};
 
 use types::{

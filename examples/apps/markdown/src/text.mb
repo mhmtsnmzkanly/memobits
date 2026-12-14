@@ -1,5 +1,3 @@
-use alloc::List;
-
 // ASCII punctuation characters that may be backslash-escaped in Markdown.
 const ESCAPABLE_BYTES: array<u8, 21> = [
     92u8,

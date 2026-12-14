@@ -97,11 +97,8 @@ pub fn move_sokoban(level: share Level, dx: i32, dy: i32) -> bool {
 
 // The puzzle is solved when no box remains outside a goal.
 pub fn check_victory(level: borrow Level) -> bool {
-    var index := 0;
-    loop {
-        if index == SIZE * SIZE { break; }
+    loop index in 0..SIZE * SIZE {
         if has_box(level, index) { return false; }
-        index += 1;
     }
     true
 }
@@ -185,15 +182,12 @@ pub fn starting_level() -> Level {
 // An 8 x 8 room with a solid border and empty interior, for focused tests.
 fn empty_room() -> Level {
     var level := Level { grid: [Tile::Empty; 64], px: 0, py: 0, moves: 0 };
-    var index := 0;
-    loop {
-        if index == SIZE * SIZE { break; }
+    loop index in 0..SIZE * SIZE {
         let x := index % SIZE;
         let y := index / SIZE;
         if x == 0 || x == SIZE - 1 || y == 0 || y == SIZE - 1 {
             level.grid[index] = Tile::Wall;
         }
-        index += 1;
     }
     level
 }

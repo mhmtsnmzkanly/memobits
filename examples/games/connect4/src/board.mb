@@ -56,16 +56,16 @@ pub fn new_board() -> Board {
     Board { cells: cells }
 }
 
-// Drops `player` into `col`. Returns the landing row, or -1 when the column is full.
-pub fn drop_piece(board: share Board, col: u32, player: u32) -> i32 {
+// Drops `player` into `col`. Returns the landing row, or None when the column is full.
+pub fn drop_piece(board: share Board, col: u32, player: u32) -> u32? {
     loop row in 0..ROWS {
         let index := row * COLUMNS + col;
         if holds(board.borrow(), index, EMPTY) {
             board.cells[index] = cell_of(player);
-            return row as i32;
+            return Some(row);
         }
     }
-    -1
+    None
 }
 
 // Removes the top piece of `col`. Used by the search to undo a drop.
@@ -158,8 +158,8 @@ test fn test_winning_detection() {
 
 test fn test_drop_and_undo() {
     var board := new_board();
-    assert(drop_piece(board.share(), 3, HUMAN) == 0);
-    assert(drop_piece(board.share(), 3, COMPUTER) == 1);
+    assert(match drop_piece(board.share(), 3, HUMAN) { Some(0) => true, _ => false });
+    assert(match drop_piece(board.share(), 3, COMPUTER) { Some(1) => true, _ => false });
     undo_drop(board.share(), 3);
     assert(holds(board.borrow(), 10, EMPTY));
     assert(holds(board.borrow(), 3, HUMAN));

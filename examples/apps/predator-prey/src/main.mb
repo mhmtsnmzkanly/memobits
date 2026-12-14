@@ -1,4 +1,3 @@
-use alloc::{Box, List};
 use render;
 use rng;
 use types;

@@ -3,9 +3,6 @@
 // rest from the first), and / (integer division of the first operand by each
 // following one).
 
-use alloc;
-use alloc::List;
-use alloc::Box;
 use parser;
 use self::parser::{Cursor, Expr, parse_expr};
 

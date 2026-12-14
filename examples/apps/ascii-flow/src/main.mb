@@ -1,8 +1,6 @@
 // Interactive ASCII flowchart renderer over standard input and output.
 // Each input line is parsed as Mermaid-like text and the whole graph is
 // redrawn. read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
-use alloc;
-use alloc::List;
 use flow;
 use self::flow::{empty_graph, parse_mermaid_line, render_ascii_box, matches_text};
 

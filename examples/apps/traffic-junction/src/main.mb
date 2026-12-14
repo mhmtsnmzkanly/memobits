@@ -1,4 +1,3 @@
-use alloc::{Box, List};
 use controller;
 use junction;
 use junction::JunctionMetrics;

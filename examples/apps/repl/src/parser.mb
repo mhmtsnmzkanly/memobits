@@ -2,10 +2,6 @@
 // Source text is a List<u32> of Unicode scalars. Atoms are 32-bit signed
 // integers; a list is "(op arg ...)" where op is a single scalar.
 
-use alloc;
-use alloc::List;
-use alloc::Box;
-
 // A parsed expression. A call holds its operands in a boxed list of boxed
 // children, so the type refers to itself only through Box.
 pub type Expr [Int(i32), Call(u32, Box<List<Box<Expr>>>)]

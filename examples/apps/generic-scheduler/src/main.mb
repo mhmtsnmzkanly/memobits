@@ -2,7 +2,6 @@
 // generic containers: a `Heap<Job>` ready queue ordered by priority, a
 // `Heap<Finish>` event queue ordered by time, a `Ring<i64, 3>` moving window,
 // and the generic `fold`, `map`, `count_where` and `sort_by_rank` helpers.
-use alloc::List;
 use algo;
 use heap;
 use ring;

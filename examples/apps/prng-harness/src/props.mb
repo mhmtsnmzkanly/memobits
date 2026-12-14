@@ -1,4 +1,3 @@
-use alloc::List;
 use rng;
 
 // Property-style harness: run `prop` on `cases` generated inputs and

@@ -1,6 +1,5 @@
 // 5-channel IR reflectance sensor array, weighted centroid estimator, and median filter.
 
-use alloc::List;
 use math;
 use types;
 use self::math::{Prng, clamp_f64, sin_f64};

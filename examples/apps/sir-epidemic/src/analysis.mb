@@ -1,6 +1,5 @@
 // Trajectory analysis, peak detection, closure predicates, and ASCII report formatting.
 
-use alloc::{Box, List};
 use model;
 
 use model::{

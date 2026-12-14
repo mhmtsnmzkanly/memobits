@@ -1,4 +1,3 @@
-use alloc::List;
 use block::{count_blocks_where, insert_title_if_missing, parse_blocks, remove_thematic_breaks};
 use html::{collect_stats, convert_markdown, render_blocks};
 use types::{Block, RenderOptions, default_options, error_label};

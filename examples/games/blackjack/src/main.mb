@@ -6,8 +6,6 @@ use deck;
 use blackjack;
 use self::deck::{new_shuffled_deck};
 use self::blackjack::{hand_value, is_bust, settle};
-use alloc;
-use alloc::List;
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);

@@ -5,8 +5,6 @@
 // NFA set is an ordinary state, so every symbol has a target. Accepting flags
 // are one 0/1 slot per state. State 0 is the start state in both the subset
 // DFA and the minimized DFA.
-use alloc;
-use alloc::List;
 use regex;
 use nfa;
 

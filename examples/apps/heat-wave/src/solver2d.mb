@@ -1,5 +1,4 @@
 // 2D finite-difference solvers for the heat and wave equations with dynamic HeatSources.
-use alloc::List;
 use model;
 
 use model::{

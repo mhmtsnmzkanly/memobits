@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub type OpKind [Keep, Insert, Delete]
 
 pub const OP_PREFIXES: array<char, 3> = [' ', '+', '-'];

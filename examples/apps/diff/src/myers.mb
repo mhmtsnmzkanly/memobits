@@ -1,4 +1,3 @@
-use alloc::List;
 use lines;
 use model::DiffOp;
 use model::OpKind;

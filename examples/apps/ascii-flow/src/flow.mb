@@ -6,9 +6,6 @@
 //   A[Start]                    a standalone node definition
 //   A[Start] --> B[Process]     a node pair joined by one edge
 
-use alloc;
-use alloc::List;
-
 pub type Node {
     pub id: List<u32>,
     pub label: List<u32>,

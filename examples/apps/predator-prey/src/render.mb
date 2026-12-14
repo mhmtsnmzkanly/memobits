@@ -1,4 +1,3 @@
-use alloc::List;
 use types;
 use self::types::{Agent, GrassTile, HEIGHT, TickStats, WIDTH};
 

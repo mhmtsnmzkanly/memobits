@@ -3,9 +3,6 @@
 // read_scalar can be compared directly. The secret word is fixed so that the
 // game is deterministic and easy to test.
 
-use alloc;
-use alloc::List;
-
 pub type HangmanGame {
     pub secret_word: List<u32>,
     pub guessed_mask: List<bool>,
@@ -41,13 +38,7 @@ pub fn new_game() -> HangmanGame {
 
 // Returns true when the letter was already guessed (hit or miss).
 pub fn has_tried(game: borrow HangmanGame, letter: u32) -> bool {
-    var found := false;
-    loop value in game.tried {
-        if value == letter {
-            found = true;
-        }
-    }
-    found
+    game.tried.contains(letter)
 }
 
 // Reveals every position holding `letter`. Returns true on a hit. A miss

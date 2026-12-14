@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub const BASE: u32 = 1_000_000_000_u32;
 
 pub type Sign [Zero, Positive, Negative]

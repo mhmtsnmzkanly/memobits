@@ -1,6 +1,5 @@
 // Book analytics, L2 level aggregation, closures, and structural invariant verification.
 
-use alloc::List;
 use book::{OrderBook, new_book, submit_order};
 use types::{Fill, Order, OrderType, PriceLevel, Side, has_higher_priority, same_side};
 

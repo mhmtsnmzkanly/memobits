@@ -1,4 +1,3 @@
-use alloc::List;
 use block::parse_blocks;
 use inline::{count_inlines_where, parse_inlines, render_inlines};
 use text::escape_html;

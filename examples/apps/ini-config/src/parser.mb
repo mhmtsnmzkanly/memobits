@@ -1,4 +1,3 @@
-use alloc::List;
 use types::{IniEntry, IniError, IniErrorKind, IniSection, fail};
 
 // Escape sequences inside double-quoted INI values: \", \\, \n, \r, \t.

@@ -1,9 +1,6 @@
 // In-memory table storage and filtering for the mini SQL REPL.
 // Rows are kept in insertion order in a single List<Row>.
 
-use alloc;
-use alloc::List;
-
 // One record. Every column is an unsigned integer.
 pub type Row {
     pub id: u32,

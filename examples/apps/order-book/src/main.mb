@@ -1,4 +1,3 @@
-use alloc::List;
 use analytics;
 use book;
 use types::{OrderAck, OrderType, PriceLevel, Side, status_label};

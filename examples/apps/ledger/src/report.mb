@@ -1,4 +1,3 @@
-use alloc::Box;
 use types;
 
 use types::{

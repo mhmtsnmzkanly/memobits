@@ -1,5 +1,3 @@
-use alloc::List;
-
 // Histogram over [lo, hi) with equal-width bins.
 pub type Histogram { pub bins: List<u32>, pub lo: f64, pub hi: f64 }
 

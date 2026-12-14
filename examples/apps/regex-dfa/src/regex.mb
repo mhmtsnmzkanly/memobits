@@ -5,8 +5,6 @@
 // occupies four slots of one List<u32>: kind, left child, right child and
 // value. Children are node indices; unused slots are 0. The arena keeps the
 // parser, the Thompson construction and the tests on plain indexing.
-use alloc;
-use alloc::List;
 
 pub const NODE_LITERAL: u32 = 0;
 pub const NODE_CONCAT: u32 = 1;

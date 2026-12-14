@@ -1,5 +1,3 @@
-use alloc::List;
-
 // Lexicographic UTF-8 comparison: -1 if a < b, 0 if a == b, 1 if a > b.
 pub fn str_cmp(a: borrow string, b: borrow string) -> i32 {
     let na := a.len();

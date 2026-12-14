@@ -1,5 +1,3 @@
-use alloc::Box;
-
 // A binary search tree. A node owns its children through `Box`, the only way
 // a type can contain itself.
 pub type Tree [Leaf, Node(Box<Tree>, i32, Box<Tree>)]

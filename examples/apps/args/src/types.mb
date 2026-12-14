@@ -1,7 +1,5 @@
 // Core option specification, parsed result, and error types for the getopt-style parser.
 
-use alloc::List;
-
 pub type ArgRequirement [
     NoArg,
     RequiredArg,

@@ -3,8 +3,6 @@
 // Read-only chain traversal and statistics accept borrowed `buckets` and
 // `nexts` vectors; single-vector mutation helpers keep field shares disjoint.
 
-use alloc::List;
-
 pub const NONE_SLOT: u32 = 0xFFFF_FFFF_u32;
 pub const NOT_FOUND: u32 = 0xFFFF_FFFE_u32;
 

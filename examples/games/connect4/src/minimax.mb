@@ -26,12 +26,12 @@ pub fn minimax(board: share Board, depth: u32, is_maximizing: bool) -> i32 {
         return WIN_SCORE + depth as i32;
     }
     if has_four(board.borrow(), HUMAN) {
-        return 0 - WIN_SCORE - depth as i32;
+        return -WIN_SCORE - depth as i32;
     }
     if depth == 0 || board_full(board.borrow()) {
         return 0;
     }
-    var best: i32 = if is_maximizing { 0 - WIN_SCORE * 2 } else { WIN_SCORE * 2 };
+    var best: i32 = if is_maximizing { -WIN_SCORE * 2 } else { WIN_SCORE * 2 };
     let who := if is_maximizing { COMPUTER } else { HUMAN };
     loop col in 0..COLUMNS {
         if !column_full(board.borrow(), col) {
@@ -54,7 +54,7 @@ pub fn minimax(board: share Board, depth: u32, is_maximizing: bool) -> i32 {
 pub fn find_best_move(board: share Board) -> u32 {
     let order: array<u32, 7> = [3, 2, 4, 1, 5, 0, 6];
     var best_col: u32 = 3;
-    var best_score: i32 = 0 - WIN_SCORE * 2;
+    var best_score: i32 = -WIN_SCORE * 2;
     loop k in 0..COLUMNS {
         let col := order[k];
         if !column_full(board.borrow(), col) {

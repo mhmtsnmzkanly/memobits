@@ -13,9 +13,6 @@
 // Callers use the `Tree` methods (`tree.insert(k, v)`, `tree.search(k)`);
 // the private `*_in` helpers below work on the arena list itself.
 
-use alloc;
-use alloc::List;
-
 // Maximum keys in a node once it has been split back down.
 pub const CAP: u32 = 4;
 // Slots per node. A node briefly holds CAP + 1 keys and CAP + 2 children

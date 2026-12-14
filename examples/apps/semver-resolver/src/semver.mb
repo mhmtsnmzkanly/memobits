@@ -1,7 +1,5 @@
 // SemVer 2.0.0 version representation, parser, formatter, and precedence rules.
 
-use alloc::List;
-
 pub type SemVerErrKind [
     Empty,
     BadDigit,

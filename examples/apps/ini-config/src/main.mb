@@ -1,4 +1,3 @@
-use alloc::{Box, List};
 use parser::parse_ini_into;
 use types::{ConfigLayer, FieldKind, FieldRule, IniDoc, IniError, IniSection, format_error};
 

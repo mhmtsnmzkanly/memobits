@@ -1,7 +1,6 @@
 // Generic list algorithms: higher-order `fold`, `map` and `count_where` over
 // plain element types, and a stable `sort_by_rank` that works for any `Ranked`
 // element, owned ones included.
-use alloc::List;
 use heap;
 use self::heap::{Ranked, exchange};
 

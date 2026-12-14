@@ -3,8 +3,6 @@
 // concatenation) and reports the AST, NFA, DFA and minimized DFA sizes.
 // "text: <word>" matches the word against the last compiled pattern and
 // prints MATCH or NO MATCH. End of input stops the session.
-use alloc;
-use alloc::List;
 use regex;
 use dfa;
 use self::dfa::Compiled;

@@ -1,5 +1,4 @@
 // 1D finite-difference solvers for the heat (FTCS) and wave (leapfrog) equations.
-use alloc::List;
 use model;
 use model::{Boundary, ProbeSample, SolverError, approx_eq, ERR_INVALID_GRID};
 

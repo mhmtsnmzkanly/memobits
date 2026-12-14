@@ -1,8 +1,6 @@
 // Interactive Mini LISP REPL over standard input and output.
 // Each line is parsed and evaluated: "mlisp> " prompts, "=> N" shows the
 // result, and "exit" or end of input stops the session.
-use alloc;
-use alloc::List;
 use parser;
 use self::parser::{Cursor, parse_expr};
 use eval;

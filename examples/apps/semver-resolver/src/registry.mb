@@ -1,6 +1,5 @@
 // Package registry storing packages, SemVer releases, and parsed dependency specs.
 
-use alloc::List;
 use semver;
 use self::semver::{Ordering, SemVerErrKind, SemVerError};
 use range;

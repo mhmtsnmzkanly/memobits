@@ -1,6 +1,5 @@
 // Partial-pivoting Doolittle LU decomposition, determinant, linear solve, and inverse.
 
-use alloc::{Box, List};
 use matrix;
 use self::matrix::{Matrix, MatrixError, abs_f64, approx_eq, from_values, identity, zeros};
 

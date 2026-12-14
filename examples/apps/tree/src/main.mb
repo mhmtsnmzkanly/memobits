@@ -1,5 +1,4 @@
 use tree;
-use alloc::Box;
 
 // The root sits behind a box too: fields, methods and `match` see through it.
 type Holder { root: Box<tree::Tree>, count: i32 }

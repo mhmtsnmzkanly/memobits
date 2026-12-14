@@ -97,8 +97,7 @@ fn unknown_neighbour(hits: borrow Shots, idx: u32) -> u32? {
 // neighbour, that neighbour is chosen. Otherwise the first unshot cell in
 // row-major order is chosen. The game ends before every cell is shot.
 pub fn ai_next_shot(hits: borrow Shots) -> u32 {
-    loop i in 0..100 {
-        let idx := i as u32;
+    loop idx in 0u32..100u32 {
         if is_hit_at(hits, idx) {
             match unknown_neighbour(hits, idx) {
                 Some(next) => return next,
@@ -106,8 +105,7 @@ pub fn ai_next_shot(hits: borrow Shots) -> u32 {
             }
         }
     }
-    loop i in 0..100 {
-        let idx := i as u32;
+    loop idx in 0u32..100u32 {
         if is_unknown_at(hits, idx) {
             return idx;
         }

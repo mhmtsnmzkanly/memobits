@@ -1,6 +1,5 @@
 // Core types, boundary conditions, stability checks, and lookup constants
 // for 1D/2D finite-difference heat and wave solvers.
-use alloc::Box;
 
 pub const ERR_INVALID_GRID: u32 = 1u32;
 pub const ERR_INVALID_STEP: u32 = 2u32;

@@ -1,5 +1,4 @@
 // Entry point running deterministic 1D/2D heat diffusion and wave propagation scenarios.
-use alloc::Box;
 use model;
 
 use model::{

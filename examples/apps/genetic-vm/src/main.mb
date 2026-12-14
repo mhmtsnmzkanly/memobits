@@ -3,8 +3,6 @@
 // strings evolves toward it. Every improvement of the best individual is
 // printed, and the run stops when the target is reached or the generation
 // limit is hit. End of input before a target uses a default target.
-use alloc;
-use alloc::List;
 use evolver;
 
 use self::evolver::{

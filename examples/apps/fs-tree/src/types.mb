@@ -1,5 +1,3 @@
-use alloc::List;
-
 pub type NodeKind [File, Dir, Symlink]
 
 pub type FsErrorKind [

@@ -2,8 +2,6 @@
 // tail (element 0) to head (last element). A move appends the new head when the
 // snake eats; otherwise the tail segment is dropped. Walls and body cells end the game.
 
-use alloc::List;
-
 pub const WIDTH: i32 = 8;
 pub const HEIGHT: i32 = 6;
 
@@ -137,24 +135,7 @@ pub fn step_snake(game: share SnakeGame, new_dir: Direction) -> bool {
         game.food_x = cell.x;
         game.food_y = cell.y;
     } else {
-        // List cannot drop its first element and swap cannot take two dynamic
-        // indices of one list, so rebuild the body with pop and push: move every
-        // segment into `spare` (head first), drop the old tail from its end, and
-        // push the survivors back in tail-first order before the new head.
-        var spare: List<Point> = [];
-        loop {
-            match game.body.pop() {
-                Some(segment) => spare.push(segment),
-                None => break,
-            }
-        }
-        let _ := spare.pop();
-        loop {
-            match spare.pop() {
-                Some(segment) => game.body.push(segment),
-                None => break,
-            }
-        }
+        let _ := game.body.remove(0);
         game.body.push(next);
     }
     ate

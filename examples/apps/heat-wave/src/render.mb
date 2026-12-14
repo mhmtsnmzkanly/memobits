@@ -1,5 +1,4 @@
 // ASCII formatting helpers for 1D profiles, 2D heatmaps/wavefields, and probe summaries.
-use alloc::List;
 use model;
 use model::{HEAT_RAMP, ProbeSample, WAVE_RAMP, fabs};
 

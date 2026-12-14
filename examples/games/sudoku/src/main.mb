@@ -2,8 +2,6 @@
 // Each line is `row col value` with 0-based row and column (0-8) and a value
 // of 0-9 (0 clears an unlocked cell). Enter `h` for a hint or `q` to quit.
 // read_scalar returns 0x110000 at end of input; write_scalar writes one scalar.
-use alloc;
-use alloc::List;
 
 use self::sudoku::{
     SudokuBoard,

@@ -28,15 +28,12 @@ pub fn cell_index(x: i32, y: i32) -> i32 {
 // two monsters. The player starts at (1, 1).
 pub fn starting_dungeon() -> Dungeon {
     var tiles := [Tile::Floor; 100];
-    var index := 0;
-    loop {
-        if index == SIZE * SIZE { break; }
+    loop index in 0..SIZE * SIZE {
         let x := index % SIZE;
         let y := index / SIZE;
         if x == 0 || x == SIZE - 1 || y == 0 || y == SIZE - 1 {
             tiles[index] = Tile::Wall;
         }
-        index += 1;
     }
     tiles[cell_index(4, 4)] = Tile::Wall;
     tiles[cell_index(2, 1)] = Tile::Gold;

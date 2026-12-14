@@ -61,6 +61,7 @@ the final line each example prints.
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
 | [numeric](topics/numeric/README.md) | Minimal project with a library `[export]` | `Result: Ok(i32(42))` |
 | [structs](topics/structs/README.md) | Constructors, `share`/`borrow` parameters, nesting, disjoint loans | `Result: Ok(i32(63))` |
+| [binary-package](apps/binary-package/README.md) | Binary Wasm library dependency (`codec` + `app`) with cross-memory string and record transfer | `Result: i32(42)` |
 
 ### Text, parsing and formats
 

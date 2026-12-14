@@ -3,8 +3,6 @@
 // replays the log newest first. COMMIT discards the log. Writes outside a
 // transaction are applied immediately and are not logged.
 
-use alloc;
-use alloc::List;
 use btree;
 use self::btree::{Tree, new_tree};
 
