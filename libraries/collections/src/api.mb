@@ -189,22 +189,9 @@ fn same_string_bytes(left: borrow string, right: borrow string) -> bool {
     left.len() == right.len() && left.starts_with(right)
 }
 
-type StringMapEntry<K, V> { key: K, value: V }
+type KeyValueEntry<K, V> { key: K, value: V }
 
-pub type Map<K, V> { entries: List<StringMapEntry<K, V>> }
-
-// This slice deliberately supports string keys and i32 values only. Other
-// generic arguments have no constructors or collection operations yet.
-pub extend Map<string, i32> {
-    pub fn new() -> Self {
-        Map<string, i32> { entries: [] }
-    }
-
-    pub fn with_capacity(n: u32) -> Self {
-        let storage: List<StringMapEntry<string, i32>> = List::with_capacity(n);
-        Map<string, i32> { entries: storage }
-    }
-
+pub type Map<K, V> { entries: List<KeyValueEntry<K, V>> } extend {
     pub fn try_reserve(share self, additional: u32) -> bool {
         self.entries.try_reserve(additional)
     }
@@ -215,6 +202,22 @@ pub extend Map<string, i32> {
 
     pub fn len(borrow self) -> u32 {
         self.entries.len()
+    }
+
+    pub fn shrink(share self) {
+        self.entries.shrink();
+    }
+}
+
+// Text keys are supported only with i32 values in this API slice.
+pub extend Map<string, i32> {
+    pub fn new() -> Self {
+        Map<string, i32> { entries: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<KeyValueEntry<string, i32>> = List::with_capacity(n);
+        Map<string, i32> { entries: storage }
     }
 
     pub fn contains(borrow self, key: borrow string) -> bool {
@@ -238,7 +241,7 @@ pub extend Map<string, i32> {
         if !self.entries.try_reserve(1) {
             return Some(key);
         }
-        self.entries.push(StringMapEntry<string, i32> { key: key, value: value });
+        self.entries.push(KeyValueEntry<string, i32> { key: key, value: value });
         None
     }
 
@@ -249,7 +252,7 @@ pub extend Map<string, i32> {
                 return;
             }
         }
-        self.entries.push(StringMapEntry<string, i32> { key: key, value: value });
+        self.entries.push(KeyValueEntry<string, i32> { key: key, value: value });
     }
 
     pub fn get_or(borrow self, key: borrow string, fallback: i32) -> i32 {
@@ -270,24 +273,75 @@ pub extend Map<string, i32> {
         }
         false
     }
+}
 
-    pub fn shrink(share self) {
-        self.entries.shrink();
+// This concrete specialization supports signed integer keys and values.
+// It shares the generic entry representation with the string-key variant.
+pub extend Map<i32, i32> {
+    pub fn new_i32() -> Self {
+        Map<i32, i32> { entries: [] }
+    }
+
+    pub fn with_capacity_i32(n: u32) -> Self {
+        let storage: List<KeyValueEntry<i32, i32>> = List::with_capacity(n);
+        Map<i32, i32> { entries: storage }
+    }
+
+    pub fn contains(borrow self, key: i32) -> bool {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Replacement needs no new slot. On insertion refusal, return the value.
+    pub fn try_put(share self, key: i32, value: i32) -> i32? {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return None;
+            }
+        }
+        if !self.entries.try_reserve(1) {
+            return Some(value);
+        }
+        self.entries.push(KeyValueEntry<i32, i32> { key: key, value: value });
+        None
+    }
+
+    pub fn put(share self, key: i32, value: i32) {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries[i].value = value;
+                return;
+            }
+        }
+        self.entries.push(KeyValueEntry<i32, i32> { key: key, value: value });
+    }
+
+    pub fn get_or(borrow self, key: i32, fallback: i32) -> i32 {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                return self.entries[i].value;
+            }
+        }
+        fallback
+    }
+
+    pub fn remove(share self, key: i32) -> bool {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].key == key {
+                self.entries.remove(i);
+                return true;
+            }
+        }
+        false
     }
 }
 
-pub type Set<T> { items: List<T> }
-
-pub extend Set<string> {
-    pub fn new() -> Self {
-        Set<string> { items: [] }
-    }
-
-    pub fn with_capacity(n: u32) -> Self {
-        let storage: List<string> = List::with_capacity(n);
-        Set<string> { items: storage }
-    }
-
+pub type Set<T> { items: List<T> } extend {
     pub fn try_reserve(share self, additional: u32) -> bool {
         self.items.try_reserve(additional)
     }
@@ -298,6 +352,21 @@ pub extend Set<string> {
 
     pub fn len(borrow self) -> u32 {
         self.items.len()
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+}
+
+pub extend Set<string> {
+    pub fn new() -> Self {
+        Set<string> { items: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<string> = List::with_capacity(n);
+        Set<string> { items: storage }
     }
 
     pub fn contains(borrow self, value: borrow string) -> bool {
@@ -340,8 +409,54 @@ pub extend Set<string> {
         }
         false
     }
+}
 
-    pub fn shrink(share self) {
-        self.items.shrink();
+// Signed integer keys are a separate concrete specialization from Set<string>
+// and IntSet, whose public key type remains u32.
+pub extend Set<i32> {
+    pub fn new_i32() -> Self {
+        Set<i32> { items: [] }
+    }
+
+    pub fn with_capacity_i32(n: u32) -> Self {
+        let storage: List<i32> = List::with_capacity(n);
+        Set<i32> { items: storage }
+    }
+
+    pub fn contains(borrow self, value: i32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Some(false) means duplicate. None means allocation was refused.
+    pub fn try_insert(share self, value: i32) -> bool? {
+        if self.contains(value) {
+            return Some(false);
+        }
+        let rejected := self.items.try_push(value);
+        if rejected.is_some() { None } else { Some(true) }
+    }
+
+    pub fn insert(share self, value: i32) -> bool {
+        if self.contains(value) {
+            false
+        } else {
+            self.items.push(value);
+            true
+        }
+    }
+
+    pub fn remove(share self, value: i32) -> bool {
+        loop i in 0..self.items.len() {
+            if self.items[i] == value {
+                self.items.remove(i);
+                return true;
+            }
+        }
+        false
     }
 }

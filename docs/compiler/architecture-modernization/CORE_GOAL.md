@@ -27,8 +27,8 @@ operations. It is not a bound on dynamic allocation or loop counts.
 The [guide collections](../../../examples/guide/src/collections.mb) demonstrate
 fallible operations on List-backed queues, integer sets and integer-keyed maps.
 The compiler embeds the same source for direct use of `Queue<T>`, `IntSet`,
-`IntMap<V>`, `Set<string>` and `Map<string, i32>` without a dependency
-declaration. See the
+`IntMap<V>`, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
+`Map<i32, i32>` without a dependency declaration. See the
 [Core examples](../../../examples/guide/src/core_collections.mb).
 Existing List and Box imports stay valid. General key contracts and
 platform namespaces remain open.

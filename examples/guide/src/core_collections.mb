@@ -49,3 +49,45 @@ test fn string_set_reports_duplicates_and_uses_exact_utf8_equality() {
     assert(set.remove("🌍".borrow()));
     assert(set.len() == 0);
 }
+
+test fn inferred_text_collection_constructors_remain_available() {
+    var map := Map::new();
+    map.put("a", 42);
+    var set := Set::new();
+    assert(set.insert("a".concat("")));
+    assert(map.get_or("a".borrow(), 0) == 42);
+    assert(set.contains("a".borrow()));
+}
+
+test fn signed_integer_keys_dispatch_alongside_string_keys() {
+    var integer_map: Map<i32, i32> = Map::new_i32();
+    let inserted := integer_map.try_put(-7, 10);
+    assert(inserted.is_none());
+    let replaced := integer_map.try_put(-7, 42);
+    assert(replaced.is_none());
+    integer_map.put(7, -42);
+    assert(integer_map.len() == 2);
+    assert(integer_map.contains(-7));
+    assert(integer_map.get_or(-7, 0) == 42);
+    assert(integer_map.get_or(7, 0) == -42);
+    assert(integer_map.get_or(0, -1) == -1);
+    assert(integer_map.remove(-7));
+    assert(!integer_map.remove(-7));
+
+    var integer_set: Set<i32> = Set::new_i32();
+    match integer_set.try_insert(-1) {
+        Some(inserted) => assert(inserted),
+        None => assert(false),
+    }
+    match integer_set.try_insert(-1) {
+        Some(inserted) => assert(!inserted),
+        None => assert(false),
+    }
+    assert(integer_set.insert(1));
+    assert(!integer_set.insert(1));
+    assert(integer_set.len() == 2);
+    assert(integer_set.contains(-1));
+    assert(!integer_set.contains(0));
+    assert(integer_set.remove(-1));
+    assert(!integer_set.remove(-1));
+}

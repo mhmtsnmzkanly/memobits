@@ -24,8 +24,28 @@ type, remove the explicit Queue imports from both modules. The two types
 have distinct identities even when their source code is identical.
 
 Existing `alloc::List` and `alloc::Box` imports remain valid. The `alloc`
-module does not export the collection library. For integer keys use
+module does not export the collection library. For unsigned `u32` keys use
 `IntSet` or `IntMap<V>` directly.
+
+## Choosing signed integer keys
+
+Use `Set<i32>` and `Map<i32, i32>` when keys can be negative. Both compare
+keys as signed integers. Updating a key keeps the number of entries unchanged.
+
+```mb
+var values := Map::new_i32();
+var keys := Set::new_i32();
+values.put(-7, 42);
+assert(keys.insert(-7));
+assert(!keys.contains(7));
+assert(values.get_or(-7, 0) == 42);
+```
+
+Use `with_capacity_i32(n)` to reserve storage at construction. The distinct
+constructor names keep `Map::new()` and `Set::new()` available for text keys
+without requiring a type annotation. After construction, signed maps and
+sets use the same insertion and refusal results as `IntMap<i32>` and
+`IntSet`, respectively.
 
 ## Choosing text keys
 

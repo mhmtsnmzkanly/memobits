@@ -126,8 +126,8 @@ Sources: [struct checkpoints](../compiler/features/struct-implementation.md), [e
 Sources: [fixed arrays](../compiler/features/fixed-array-implementation.md), [Lists](../compiler/features/list-slice.md), [UTF-8 design](../compiler/features/utf8-text-slice.md), [heap allocation](../compiler/owned-heap-foundation.md), historical hashing findings and small ideas (not tracked).
 
 The compiler embeds the [collections source](../../libraries/collections/README.md).
-Modules can use `Queue<T>`, `IntSet`, `IntMap<V>`, `Set<string>` and
-`Map<string, i32>` directly, as shown in the
+Modules can use `Queue<T>`, `IntSet`, `IntMap<V>`, `Set<string>`,
+`Map<string, i32>`, `Set<i32>` and `Map<i32, i32>` directly, as shown in the
 [Core example](../../examples/guide/src/core_collections.mb). Local declarations
 and explicit imports take precedence. `IntSet` and `IntMap<V>` use `u32` keys.
 The two text specializations compare exact UTF-8 bytes. The generic

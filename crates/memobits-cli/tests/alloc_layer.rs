@@ -876,6 +876,54 @@ fn main() -> i32 {
 }
 
 #[test]
+fn signed_key_collections_preserve_refusals_in_a_fixed_pool() {
+    let project = make_fixture(
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"fn fill(n: u32, map: share Map<i32, i32>, set: share Set<i32>) -> bool {
+    if n == 0 {
+        let rejected := map.try_put(-999, 42);
+        let refused := set.try_insert(-999);
+        let replacement := map.try_put(-1, 42);
+        let duplicate := set.try_insert(-1);
+        let correct := match rejected { Some(value) => value == 42, None => false };
+        let unchanged := match duplicate { Some(value) => !value, None => false };
+        correct && unchanged && replacement.is_none() && refused.is_none()
+    } else {
+        var block: List<u8> = [];
+        block.try_reserve(n);
+        let before := block.capacity();
+        let success := fill(n / 2, map.share(), set.share());
+        assert(before == block.capacity());
+        success
+    }
+}
+
+fn main() -> i32 {
+    var map := Map::with_capacity_i32(8);
+    var set := Set::with_capacity_i32(8);
+    loop i in 0..8 {
+        let key := -1 - (i as i32);
+        map.put(key, 0);
+        assert(set.insert(key));
+    }
+    assert(fill(32768, map.share(), set.share()));
+    assert(map.len() == 8 && set.len() == 8);
+    assert(!set.contains(-999) && !map.contains(-999));
+    assert(set.insert(-999));
+    map.put(-999, 1);
+    map.get_or(-1, 0)
+}"#,
+    );
+    let bytes = project.artifact("signed-key-refusal.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "signed-key-refusal.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn string_key_collections_return_owned_keys_after_fixed_pool_refusal() {
     let project = make_fixture(
         "alloc = false\nfixed_heap_pages = 1",

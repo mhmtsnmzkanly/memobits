@@ -2234,3 +2234,21 @@ modules returned 42 with either import strategy.
 - Verification passed for analysis, IR and ownership, 450 targeted CLI
   tests, 303 guide tests, workspace check, Clippy and formatting.
   The remaining workspace tests and remote CI were not run.
+
+### 2026-12-14 — MEM-01 signed integer keys
+
+- Added `Map<i32, i32>` and `Set<i32>` with signed equality. Storage queries,
+  reservation and shrinking are shared with the text versions. Search still
+  scans the list. No hash function or user-defined key contract is required.
+- Constructors named `new` on both concrete extensions conflicted during
+  name resolution. A generic constructor required type annotations for
+  existing text callers. The signed forms therefore use `new_i32` and
+  `with_capacity_i32`. Existing unannotated text calls remain covered.
+- Local probes combined text keys with both signed limits and zero using
+  embedded collections and explicit source imports. Under one-page memory
+  pressure a new insertion failed, replacement and duplicate detection still
+  worked, and the new key could be inserted after releasing the pressure.
+  Source and standalone Wasm returned 42 for each probe.
+- Passed 305 guide tests, 822 targeted Rust tests, CLI smoke, workspace
+  check, formatting and Clippy. The complete workspace suite and remote
+  CI were not run for this slice.
