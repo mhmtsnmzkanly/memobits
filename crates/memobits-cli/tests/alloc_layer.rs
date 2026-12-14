@@ -793,6 +793,33 @@ fn source_dependency_exposes_queue_methods_and_keeps_storage_private() {
 }
 
 #[test]
+fn source_dependency_exports_string_key_collections() {
+    let project = collections_consumer(
+        "memobits-source-string-collections",
+        "'api::Map','api::Set'",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+use containers::{Map, Set};
+fn run() -> i32 {
+    var map: Map<string, i32> = Map::new();
+    let replaced := map.try_put("é".concat(""), 42);
+    var set: Set<string> = Set::new();
+    let added := set.insert("🌍".concat(""));
+    if replaced.is_none() && added && map.get_or("é".borrow(), 0) == 42 && set.contains("🌍".borrow()) { 42 } else { 0 }
+}"#,
+    );
+    let bytes = project.artifact("string-collections-dependency.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "string-collections-dependency.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+}
+
+#[test]
 fn core_collections_are_available_without_a_manifest_dependency() {
     let project = make_fixture(
         "alloc = false\nfixed_heap_pages = 1",
@@ -853,6 +880,15 @@ fn main() -> i32 {
         let set_value := "set{index}";
         assert(set.insert(set_value));
     }
+    loop index in 0..64 {
+        let same_key := "map0".concat("");
+        let replacement := map.try_put(same_key, index as i32);
+        assert(replacement.is_none());
+        let duplicate := "set0".concat("");
+        let (inserted, rejected) := set.try_insert(duplicate);
+        assert(!inserted);
+        assert(rejected.is_none());
+    }
     let (map_result, set_result) := refuse_growth(
         32768, map.share(), set.share(), "map rejected".concat(""), "set rejected".concat("")
     );
@@ -868,7 +904,7 @@ fn main() -> i32 {
     };
     assert(map.len() == 8);
     assert(set.len() == 8);
-    assert(map.get_or("map0".borrow(), -1) == 0);
+    assert(map.get_or("map0".borrow(), -1) == 63);
     assert(set.contains("set0".borrow()));
     let map_retry := map.try_put(map_key, 99);
     assert(map_retry.is_none());
