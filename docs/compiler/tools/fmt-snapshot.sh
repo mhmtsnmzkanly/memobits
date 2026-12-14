@@ -6,7 +6,7 @@ set -u
 out=$1
 mkdir -p "$out"
 mb=target/debug/mb
-for manifest in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml examples/games/*/project.toml; do
+for manifest in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml; do
   name=$(echo "$manifest" | sed 's|/project.toml||; s|/|__|g')
   for cmd in check test run; do
     $mb $cmd --project "$manifest" >"$out/$name.$cmd.out" 2>"$out/$name.$cmd.err"

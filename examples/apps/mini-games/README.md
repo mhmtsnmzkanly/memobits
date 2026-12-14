@@ -7,15 +7,15 @@ A unified CLI console application hosting all 13 interactive Memobits mini games
 From the repository root:
 
 ```sh
-cargo run -p memobits-cli -- run --project apps/mini-games/project.toml
-cargo run -p memobits-cli -- build --project apps/mini-games/project.toml
-cargo run -p memobits-cli -- run apps/mini-games/target/memobits/app.wasm --project apps/mini-games/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/mini-games/project.toml
+cargo run -p memobits-cli -- build --project examples/apps/mini-games/project.toml
+cargo run -p memobits-cli -- run examples/apps/mini-games/target/memobits/app.wasm --project examples/apps/mini-games/project.toml
 ```
 
 Or using a prebuilt `target/debug/mb` binary:
 
 ```sh
-target/debug/mb run --project apps/mini-games/project.toml
+target/debug/mb run --project examples/apps/mini-games/project.toml
 ```
 
 ## Selecting games and returning to the menu
@@ -54,7 +54,7 @@ During any game:
 ## Module organization
 
 ```text
-apps/mini-games/
+examples/apps/mini-games/
 ├── project.toml
 ├── README.md
 └── src/
@@ -85,14 +85,14 @@ apps/mini-games/
 1. Create a module directory under `src/games/<name>/` with pure logic and a `game.mb` exposing `pub fn run() -> SessionOutcome` (using `shared::console`, `shared::input`, and `shared::rng::SessionOutcome`).
 2. Add a variant to `GameId` in `src/menu.mb`, wire it into `game_from_number`, `render_menu`, and `launch_game`.
 3. Add `test fn` unit tests for the new game's rules and update `test_menu_parses_all_games_help_and_exit` in `src/menu.mb`.
-4. Run `mb fmt --project apps/mini-games/project.toml`, `mb check --project apps/mini-games/project.toml`, and `mb test --project apps/mini-games/project.toml`.
+4. Run `mb fmt --project examples/apps/mini-games/project.toml`, `mb check --project examples/apps/mini-games/project.toml`, and `mb test --project examples/apps/mini-games/project.toml`.
 
 ## Tests
 
 Run all unit tests (game rules, AI, menu parsing, and shared utilities):
 
 ```sh
-cargo run -p memobits-cli -- test --project apps/mini-games/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/mini-games/project.toml
 ```
 
 ```text

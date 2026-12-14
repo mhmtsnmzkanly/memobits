@@ -1,4 +1,4 @@
-//! End-to-end integration tests for `apps/mini-games`.
+//! End-to-end integration tests for `examples/apps/mini-games`.
 #[path = "common/command.rs"]
 mod command_support;
 #[allow(dead_code)]
@@ -31,7 +31,7 @@ fn run_with_stdin(args: &[&str], stdin_data: &str) -> Output {
 
 fn manifest_path() -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/mini-games/project.toml")
+        .join("../../examples/apps/mini-games/project.toml")
         .to_str()
         .unwrap()
         .to_string()

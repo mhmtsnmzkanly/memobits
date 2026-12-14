@@ -21,7 +21,7 @@ cap() { # name, args...
   local n=$1; shift
   "$@" >"$OUT/$n.stdout" 2>"$OUT/$n.stderr"; echo $? >"$OUT/$n.exit"
 }
-for p in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml examples/games/*/project.toml; do
+for p in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml; do
   d=$(echo "$(dirname "$p")" | tr / _)
   cap "$d.check" $MB check --project "$p"
   cap "$d.run" $MB run --project "$p"

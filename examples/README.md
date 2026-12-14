@@ -10,9 +10,9 @@ examples/
   guide/      the runnable language guide, one project split into topic modules
   topics/     small projects that each teach one area
   apps/       larger programs built from several features
-  games/      interactive console games for the CLI host profile
   analysis/   single-file inputs for the analyze and ownership commands
 ```
+(All 13 interactive console games now live in [`examples/apps/mini-games/`](apps/mini-games/README.md).)
 
 ## Start here
 
@@ -30,8 +30,8 @@ A suggested reading path, from the language itself to larger programs:
    undo-log transaction manager.
 6. [heat-wave](apps/heat-wave/README.md): numeric solvers, closures and a
    `Box<T>?` history chain.
-7. [snake](games/snake/README.md): an interactive console game on the CLI
-   host.
+7. [mini-games](apps/mini-games/README.md): unified CLI application hosting
+   all 13 interactive console games behind a central menu.
 
 ## Catalog
 
@@ -137,23 +137,15 @@ the final line each example prints.
 
 ### Games
 
-| Example | What it shows | Result line |
-|---|---|---|
-| [battleship](games/battleship/README.md) | Battleship against a hunting AI, with coordinate parsing (interactive) | `Result: i32(0)` |
-| [blackjack](games/blackjack/README.md) | Blackjack against the dealer, soft aces and a seeded shuffle (interactive) | `Result: i32(0)` |
-| [connect4](games/connect4/README.md) | Connect-4 against a depth-4 minimax computer (interactive) | `Result: i32(0)` |
-| [game2048](games/game2048/README.md) | 2048 where every direction reuses one `slide_left` through rotation (interactive) | `Result: Ok(i32(0))` |
-| [hangman](games/hangman/README.md) | ASCII hangman with a fixed word and EOF handling (interactive) | `Result: i32(0)` |
-| [mastermind](games/mastermind/README.md) | Mastermind with bulls-and-cows scoring over `array<u8, 4>` (interactive) | `Result: i32(0)` |
-| [minesweeper](games/minesweeper/README.md) | 8x8 minesweeper with reveal, flag and flood fill (interactive) | `Result: i32(0)` |
-| [roguelike](games/roguelike/README.md) | Console dungeon crawl on a fixed 10x10 map (interactive) | `Result: i32(0)` |
-| [snake](games/snake/README.md) | Turn-based Snake on a `List<Point>` body (interactive) | `Result: i32(0)` |
-| [sokoban](games/sokoban/README.md) | Sokoban box pushing on an 8x8 grid (interactive) | `Result: i32(0)` |
-| [sudoku](games/sudoku/README.md) | 9x9 Sudoku with row, column and box validation and a hint command (interactive) | `Result: i32(0)` |
-| [tetris](games/tetris/README.md) | Step-based Tetris with bit-mask pieces and line clearing (interactive) | `Result: i32(0)` |
-| [wordle](games/wordle/README.md) | Wordle with two-pass duplicate-aware scoring (interactive) | `Result: i32(0)` |
+All 13 interactive console games (Battleship, Blackjack, Connect-4, 2048,
+Hangman, Mastermind, Minesweeper, Roguelike, Snake, Sokoban, Sudoku, Tetris,
+and Wordle) are consolidated into a single runnable CLI application:
 
-`host-capability` and every interactive example in `apps/` and `games/` need the
+| Application | What it shows | Result line |
+|---|---|---|
+| [mini-games](apps/mini-games/README.md) | Unified 13-game console suite with central menu, shared utilities, and per-game modules (interactive) | `Result: i32(0)` |
+
+`host-capability`, [mini-games](apps/mini-games/README.md), and every interactive example in `apps/` need the
 CLI host profile declared in their manifests; the others run with the default
 profile. Running a built `.wasm` of an interactive example also needs
 `--project`, as its README notes.
@@ -161,7 +153,7 @@ profile. Running a built `.wasm` of an interactive example also needs
 ## How examples are verified
 
 `crates/memobits-cli/tests/examples_documented.rs` discovers every
-`project.toml` under `guide/`, `topics/*/`, `apps/*/` and `games/*/`. For each project it
+`project.toml` under `guide/`, `topics/*/` and `apps/*/`. For each project it
 runs `mb check`, `mb build`, a source `mb run` and a standalone Wasm `mb run`,
 requires empty stderr, and compares both stdout streams to the first ```` ```text ````
 block after `## Expected output` in the project README. A project whose README

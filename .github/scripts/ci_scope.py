@@ -86,7 +86,7 @@ def classify(paths, manifests, has_dependencies=False):
             }:
                 # Exercise the selected-example runner on its own changes.
                 selected.update(root for root in manifests if root in {
-                    "examples/guide", "examples/games/snake"
+                    "examples/guide", "examples/apps/repl"
                 })
     if all_examples or (selected and has_dependencies):
         selected = set(manifests)
