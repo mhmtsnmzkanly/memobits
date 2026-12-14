@@ -2287,3 +2287,17 @@ modules returned 42 with either import strategy.
 - Passed 307 guide tests, 841 targeted Rust tests, workspace check,
   formatting and Clippy. Guide component execution returned Ok(i32(42)).
   The full workspace suite and remote CI were not run for this slice.
+
+### 2026-12-14 — Development handoff and status reconciliation
+
+- [Handoff](HANDOFF.md) at 1d23fe3 records the eight implementation commits
+  through d8c8df4, bundle recovery, the first KeyMap read task, follow-up
+  criteria and decision gates. The roadmap, Core plan, inventory and known
+  limits now point to the same state. No language or runtime changes.
+- Imported the incremental bundle into a local base clone and built the CLI
+  from a detached review worktree using the existing Cargo build cache.
+  The KeyMap guide test and fixed-pool ownership regression passed. All
+  307 guide tests passed. Source, standalone Wasm (3,700 bytes, run and
+  exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
+- The full workspace, light build and remote CI remain unverified for this
+  handoff. Start with a non-removing KeyMap read as described in the handoff.

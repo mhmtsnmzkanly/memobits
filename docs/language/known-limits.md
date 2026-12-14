@@ -16,7 +16,7 @@ on current main.
 | --- | --- |
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
 | SE002 on enum syntax | Write `type State [Ready, Done]` without a declaration semicolon; not pub enum. |
-| Missing names / extensions | Import each required type or qualified module; direct module imports activate its public extensions. Selective imports do not. Use pub fields for cross-module access. |
+| Missing names / extensions | Import required types or qualified modules; direct module imports activate their public extensions, while selective imports do not. Queue, IntSet, IntMap, Map and Set are available from the embedded Core source when unshadowed. KeyIdentity, KeySet and KeyMap require an explicit collections source dependency. Use pub fields for cross-module access. |
 | List or Box storage | `List<T>` and `Box<T>` are in Core. Fixed mode uses a reusable bounded pool; known reachable `with_capacity` and Box requests are estimated when `fixed_heap_pages` is omitted. Later growth or unknown allocations can still exhaust it. |
 | Wrong error type | `T ! E` requires Error or an Error-derived type; a plain enum is not sufficient. See outcome rules in decisions. |
 | TE017 on call arguments | Use explicit borrow/share conversions where needed. Bind temporary aggregate values first when the current borrowing/receiver gate requires a named place; direct call-result borrows are supported for Strings, Lists, Boxes, arrays, structs, tuples and enums. |
@@ -27,6 +27,7 @@ on current main.
 | Match syntax | Assignment needs a block arm; inspect enum variants with match. Payload-free enums are automatically `Copy` and `PartialEq`; payload enums need an explicit visible `PartialEq` implementation where admitted. |
 | Formatting and artifacts | Use fmt then fmt --check. Normalization alone is not a bug. Ordinary build excludes tests; use build --tests. Host imports require the matching project manifest on artifact execution. |
 | Bounds on a generic type's parameter | Declare them on the type (`type Heap<T> where T: Ranked { ... } extend { ... }`); each instantiation selects the implementation visible where it is named, so a private `extend Job of Ranked` in the using module works. A `where T: Ranked` on a method that bounds the type's own `T` is resolved in the declaring module instead, and a caller's private implementation is not found (TE007). |
+| User-defined collection keys | The explicit collections source package provides `KeyIdentity.key_id(borrow self) -> u32`, `KeySet<T>` and `KeyMap<K,V>`. Equal IDs define identity; this is not general equality or hashing. `KeyMap.take` removes and returns the stored pair. A non-removing value read is still open; see the [collection handoff](../compiler/architecture-modernization/HANDOFF.md). |
 | Console imports in modules | `extern fn` declarations must live in the root module. Other modules call root wrappers (`pub fn put(v: u32) { write_scalar(v); }`, then `use main::put;`); a circular `use` between the root and a child module is accepted. |
 | Reassigning `Box<T>?` and `try` results | `head = f(head)` on a mutable `Box<T>?` and destructuring a heap-owning struct returned by `try ... else` are supported. The FW-07 bounded-memory regressions cover both forms. |
 

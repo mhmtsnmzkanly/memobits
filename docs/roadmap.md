@@ -1,6 +1,6 @@
 # Memobits roadmap and status
 
-Status updated: 2026-12-11. This page answers three questions: what is
+Status updated: 2026-12-14. This page answers three questions: what is
 happening now, what comes next, and what is deliberately later. Binding
 language rules live in [language/decisions.md](language/decisions.md); the
 feature catalog is [language/feature-inventory.md](language/feature-inventory.md).
@@ -19,10 +19,11 @@ interfaces, not stable cross-language ABIs (see the
 
 The work follows the [modernization plan](compiler/architecture-modernization/README.md);
 the [progress ledger](compiler/architecture-modernization/progress.md) is the
-source of truth for package status. Problems found by the stress-test programs
-come before architecture work.
+source of truth for package status. The [collection handoff](compiler/architecture-modernization/HANDOFF.md)
+records the current MEM-01 implementation and the next collection task.
+Problems found by the stress-test programs come before architecture work.
 
-| Package | State (2026-12-11) |
+| Package | State (2026-12-14) |
 | --- | --- |
 | WP-00 stabilize main | Merged |
 | FW-00 regression baseline | Verified |
@@ -35,18 +36,23 @@ come before architecture work.
 | FW-06 host and tooling | Verified locally: TOOL-04, TOOL-06, TOOL-07 and stdin extensions (see progress ledger) |
 | FW-07 stress-test fixes | Verified locally, partial; remaining findings are recorded in the progress ledger |
 | WP-07b library additions | Verified locally: `List::capacity`, `reserve`, `shrink`, and Queue/Set/Map |
+| MEM-01 collection slices | Verified locally: implicit Core Queue/IntSet/IntMap and concrete integer/text Map/Set; source KeyIdentity/KeySet/KeyMap. Full acceptance remains open; see the handoff. |
 | DG-1 / Phase 1–4 | DG-1 and Phase 1–4 work packages verified locally; Phase 5–6 deferred behind DG-2 |
 
 ## Next
 
-1. Investigate the remaining F04 temporary receiver restrictions and define
+1. Reproduce the guide baseline and prototype a non-removing read for KeyMap;
+   keep this bounded by its ownership and invalidation rules in the
+   [collection handoff](compiler/architecture-modernization/HANDOFF.md).
+2. Investigate the remaining F04 temporary receiver restrictions and define
    safe owner lifetimes for any supported extension.
-2. Review the remaining findings and deferred work in the
+3. Review the remaining findings and deferred work in the
    [progress ledger](compiler/architecture-modernization/progress.md).
 
 ## Later or conditional
 
-- Architecture phases 1–4: only if DG-1 justifies them.
+- Further architecture work remains conditional on the relevant owner decision;
+  Phase 1–4 work packages are recorded as locally verified above.
 - Optimization (phase 5) and standard-library layering (phase 6): deferred
   behind DG-2, an owner decision.
 - Stage 5 S5-2c host capabilities: choose from concrete applications; file
@@ -86,6 +92,10 @@ come before architecture work.
 - Additional WIT host capabilities and broader Component Model support remain
   open beyond the shipped scalar, string, list, record, enum, array and outcome
   slices.
+- MEM-01 is partially implemented. Core collections and explicit source-package
+  KeyIdentity, KeySet and KeyMap are available, but the original cross-boundary
+  allocation and ownership acceptance criteria remain to be verified. L21's
+  user key identity projection does not establish general equality or hashing.
 
 ## Decisions and verification that apply across slices
 

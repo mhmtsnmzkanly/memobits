@@ -3,6 +3,9 @@
 This inventory tracks the integer, String and List migrations and the next boundaries.
 The [Core contract](../../../crates/memobits-core/README.md) describes how to
 extend it. The [goal](CORE_GOAL.md) lists planned work.
+For the Dec 14 implementation state and next KeyMap task, see the
+[collection handoff](HANDOFF.md). The rows below describe verified API slices,
+not closure of the full MEM-01 acceptance contract.
 
 ## Current integer path
 
@@ -87,8 +90,8 @@ For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
-| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs and borrow the query | Keep the original key on replacement. Refusal returns both incoming owners. `take` removes and returns the stored pair. |
-| `KeySet<T>` (source dependency) | Compare stable `u32` identifiers from `KeyIdentity` | Duplicate insertion retains the first record. Refusal returns the incoming record. |
+| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. A non-removing value read is still open. |
+| `KeySet<T>` (source dependency) | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
 | `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
 | `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |
 | `Map<string, i32>` | Linear search with a borrowed string | Replace only the integer on a match. Return the incoming key on reserve refusal. |
@@ -105,18 +108,19 @@ A generic field read by value would reject `IntMap<string>` with TE022
 even when lookup is unused. The one-page test returns rejected owned text
 and replaces a value 4,096 times without reserving another slot.
 
-### Public collection design questions (L21, not adopted)
+### Public collection design questions (L21, partially addressed)
 
 | Decision | Evidence and proposed acceptance check |
 | --- | --- |
-| Key equality | The package compares integers by value and strings by exact UTF-8 bytes. For general keys require a stable equivalence relation and test two distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
+| Key equality | Verified collections compare integer keys by value and string keys by exact UTF-8 bytes. `KeyIdentity` opts user types into identity by a stable `u32` projection; this does not provide general `PartialEq` semantics. Any broader equality contract needs a stable equivalence relation and tests with distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
 | Hashing | Linear search needs no hash. Before adding a hash table, require equal keys to hash alike and test collisions between unequal keys. |
 | Ordering | Queue removal must preserve FIFO. Decide separately whether map and set iteration order survives deletion, reinsertion and growth. |
-| Owned lookup | A copying lookup must be limited to copyable values. A borrowed lookup needs rules that prevent moving, replacing or reallocating the backing entry while the loan is live. |
-| Failure | For a move-only key, specify who gets the incoming key on replacement and on refusal. Test that every rejected owner remains recoverable and every replaced owner is released once. |
+| Owned lookup | Current `KeyMap` supports borrowed membership/removal and `take`, which removes the entry. A non-removing value read still needs a safe access/lifetime contract; copying lookup must be limited to copyable values. |
+| Failure | `KeyMap.try_put` returns both incoming owners on reserve refusal; `try_insert_entry` can retry the pair. Test that rejected owners remain recoverable and replacements release the incoming duplicate key and old value once. |
 
-The [language candidates](../../ideas/language-candidates.md) keep L21
-deferred for general keys. Both integer and text keys use linear scans.
+L21 remains deferred for general equality, hashing and ordering. Its explicit
+`u32` identity-projection slice is implemented in the source package. All
+current map and set variants use linear scans.
 
 ## Other boundaries
 

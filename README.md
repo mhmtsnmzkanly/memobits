@@ -140,6 +140,14 @@ building and its current limits are demonstrated by the [component example](exam
   [Fixed array iteration](docs/compiler/features/fixed-array-implementation.md#fixed-array-iteration)
   · [List iteration](docs/compiler/features/list-slice.md#list-iteration)
   · [Runnable language guide](examples/guide/src/collections.mb)
+- List-backed `Queue`, `IntSet`, `IntMap`, and the concrete integer/text
+  `Map` and `Set` variants are available from embedded Core source. Custom
+  struct keys use the explicit collections package's `KeyIdentity` projection
+  with `KeySet` or `KeyMap`; identity is
+  the stable `u32` returned by `key_id`, not general equality or hashing.
+  `KeyMap.take` removes an entry while returning it; a non-removing value read
+  is still under design. See the [collections package](libraries/collections/README.md)
+  and [current handoff](docs/compiler/architecture-modernization/HANDOFF.md).
 - `drop(value)` consumes a whole named owned `string`, `List<u8>`, or
   `List<u32>` local or parameter and releases any heap storage it owns.
   Any live borrow or share prevents the drop. The binding is unavailable on

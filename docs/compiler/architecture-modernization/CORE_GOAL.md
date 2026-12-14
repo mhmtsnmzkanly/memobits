@@ -1,10 +1,12 @@
 # Core and platform implementation goal
 
-This document records a proposed direction and work queue. It does not declare
-any proposal shipped. Start from the [execution plan](README.md), [progress
-ledger](progress.md), accepted language decisions, feature inventory, and the
-package-specific verification gates. Preserve unrelated work and existing
-language behavior unless a separately approved feature package changes it.
+This document records the proposed architecture and work queue; the full
+architecture proposal is not shipped. Verified implementation slices are
+listed below and in the [handoff](HANDOFF.md). Start from the
+[execution plan](README.md), [progress ledger](progress.md), accepted language
+decisions, feature inventory, and package-specific verification gates.
+Preserve unrelated work and existing language behavior unless a separately
+approved feature package changes it.
 
 ## Implemented scope
 
@@ -30,8 +32,14 @@ The compiler embeds the same source for direct use of `Queue<T>`, `IntSet`,
 `IntMap<V>`, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
 `Map<i32, i32>` without a dependency declaration. See the
 [Core examples](../../../examples/guide/src/core_collections.mb).
-Existing List and Box imports stay valid. General key contracts and
-platform namespaces remain open.
+Existing List and Box imports stay valid. The explicit collections source
+package also exports `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`. A custom
+key opts in with a stable `key_id() -> u32` projection; this is identity by
+that integer, not general equality or hashing. `KeyMap.take` transfers and
+removes an entry; a safe non-removing read remains the next collection task.
+MEM-01 is only partially verified: consult the
+[2026-12-14 handoff](HANDOFF.md) for tested scope and remaining acceptance
+checks. Platform namespaces remain open.
 
 ## Design direction
 
@@ -98,6 +106,9 @@ available in Core; owned growth requires allocation. Keep fixed
    bundled, external and component boundaries. With growth enabled respect
    host limits and test failed growth. Reproduce binary echo of an owned
    string and conflicting source package settings before changing policy.
+   This acceptance contract remains open: the fixed pool and listed Core/source
+   collection slices are implemented, with remaining evidence tracked in the
+   [handoff](HANDOFF.md).
 5. **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
    checked numeric operations, conversions, comparisons, UTF-8 and character
    operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
@@ -123,14 +134,14 @@ semantic parity, Wasm size and import deltas, open risks, and the next
 unfinished package. Keep deferred decisions explicit. Never infer a release,
 merge, or completed migration from this document.
 
-## Status: proposed, not shipped
+## Status: architecture proposed; implementation slices verified
 
-The repository has existing primitive operations, string operations, compiler
-intrinsics, Wasm emission, and host/runtime integration. Their exact paths and
-tests are being inventoried under CORE-01; this existing implementation is not
-evidence that the proposed `std::cli` / `std::web` organization or capability
-grant model has shipped. No migration completion or new platform namespace is
-claimed here.
+The Core and platform reorganization and capability-grant model remain
+proposals. Individual slices such as fixed-pool allocation and source-backed
+collections are implemented and tested, but they do not establish completion
+of the broader MEM-01 acceptance contract or the proposed `std::cli` / `std::web`
+organization. See the [current handoff](HANDOFF.md) and
+[progress ledger](progress.md) for the verified state and open work.
 
 
 ## Pilot baseline
