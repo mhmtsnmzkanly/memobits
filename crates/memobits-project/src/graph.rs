@@ -915,7 +915,7 @@ fn validate_public_export(
     };
     let name = &target[module.name.len() + 2..];
     if name.contains("::") || name.is_empty() {
-        return Err("only top-level function and type exports are supported".into());
+        return Err("only top-level function, type and interface exports are supported".into());
     }
     let text = if let Some(text) = source_overrides.get(&module.path) {
         text.clone()
@@ -929,14 +929,17 @@ fn validate_public_export(
     }
     let declaration = parsed.module.items.iter().find(|item| match &item.kind {
         memobits_syntax::ItemKind::Function { name: found, .. }
-        | memobits_syntax::ItemKind::Type { name: found, .. } => found == name,
+        | memobits_syntax::ItemKind::Type { name: found, .. }
+        | memobits_syntax::ItemKind::Interface { name: found, .. } => found == name,
         _ => false,
     });
     match declaration.map(|item| &item.kind) {
         Some(memobits_syntax::ItemKind::Function { public: true, .. })
-        | Some(memobits_syntax::ItemKind::Type { public: true, .. }) => Ok(()),
+        | Some(memobits_syntax::ItemKind::Type { public: true, .. })
+        | Some(memobits_syntax::ItemKind::Interface { public: true, .. }) => Ok(()),
         Some(memobits_syntax::ItemKind::Function { .. })
-        | Some(memobits_syntax::ItemKind::Type { .. }) => Err("declaration is private".into()),
-        _ => Err("target is not a public function or type".into()),
+        | Some(memobits_syntax::ItemKind::Type { .. })
+        | Some(memobits_syntax::ItemKind::Interface { .. }) => Err("declaration is private".into()),
+        _ => Err("target is not a public function, type or interface".into()),
     }
 }

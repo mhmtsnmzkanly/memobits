@@ -384,7 +384,7 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
 }
 
 #[test]
-fn source_dependencies_require_selected_exports_to_be_public_functions_or_types() {
+fn source_dependencies_require_selected_exports_to_be_public_functions_types_or_interfaces() {
     let temp = TempDir::new();
     let dependency = temp.project("dep", "dep", "[export]\nThing='api::Thing'\n");
     fs::write(dependency.join("src/api.mb"), "type Thing = i32;\n").unwrap();
@@ -398,9 +398,26 @@ fn source_dependencies_require_selected_exports_to_be_public_functions_or_types(
 
     fs::write(dependency.join("src/api.mb"), "pub const Thing: i32 = 1;\n").unwrap();
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
-    assert!(error.to_string().contains("not a public function or type"));
+    assert!(error
+        .to_string()
+        .contains("not a public function, type or interface"));
 
     fs::write(dependency.join("src/api.mb"), "pub type Thing = i32;\n").unwrap();
+    assert!(PackageGraph::load(Project::load(&root, None).unwrap()).is_ok());
+
+    fs::write(
+        dependency.join("src/api.mb"),
+        "interface Thing { fn key_id(borrow self) -> u32; }\n",
+    )
+    .unwrap();
+    let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("declaration is private"));
+
+    fs::write(
+        dependency.join("src/api.mb"),
+        "pub interface Thing { fn key_id(borrow self) -> u32; }\n",
+    )
+    .unwrap();
     assert!(PackageGraph::load(Project::load(&root, None).unwrap()).is_ok());
 }
 

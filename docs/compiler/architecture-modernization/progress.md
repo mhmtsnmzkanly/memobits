@@ -2252,3 +2252,20 @@ modules returned 42 with either import strategy.
 - Passed 305 guide tests, 822 targeted Rust tests, CLI smoke, workspace
   check, formatting and Clippy. The complete workspace suite and remote
   CI were not run for this slice.
+
+### 2026-12-14 — MEM-01 record identity in source packages
+
+- Source export validation accepts public top-level interfaces. A consumer
+  can implement the imported `KeyIdentity` on its own type and use
+  `KeySet<T>`. No implicit names or binary package support were added.
+- The caller supplies the entire identity as a stable `u32`. Equality
+  compares those numbers only. Arbitrary pairwise equality, hashing and
+  custom map keys remain open.
+- Independent source and Wasm probes used IDs zero and 4294967295, 4,096
+  duplicate records with owned text, and one-page refusal followed by
+  reinsertion of the returned record. The documented example returned 42.
+  A private interface was rejected with PE003 and a missing implementation
+  with TE007.
+- Passed 306 guide tests, 840 targeted Rust tests, CLI smoke, workspace
+  check, formatting and Clippy. The full workspace suite and remote CI
+  were not run for this slice.

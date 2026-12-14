@@ -1,6 +1,7 @@
 # List-backed collections
 
-This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set` and `Map`.
+This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
+`Map`, `KeyIdentity` and `KeySet<T>`.
 It uses Core List storage in the consuming application's allocation mode.
 The [guide manifest](../../examples/guide/project.toml) and
 [collection tests](../../examples/guide/src/collections.mb) are a runnable
@@ -12,8 +13,9 @@ mb test --project examples/guide/project.toml collections::
 
 ## Using the embedded collections
 
-The compiler includes this source. You can use these collections without
-adding a dependency or writing a `use` declaration.
+The compiler makes `Queue`, `IntSet`, `IntMap`, `Set` and `Map` available
+without a dependency or a `use` declaration. Import `KeyIdentity` and
+`KeySet` through an explicit source dependency.
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
@@ -69,6 +71,47 @@ string. A duplicate keeps the stored string and releases the incoming one.
 For an explicit source dependency, list `"api::Map"` and `"api::Set"` in
 `import`, then write both `use containers;` for methods and
 `use containers::{Map, Set};` for the types.
+
+## Identifying records by a stable number
+
+Choose `KeySet<T>` when each record already has a stable, unique `u32`
+identifier. Two records with the same identifier represent one member,
+even when their other fields differ. Two different identifiers remain
+distinct even when their display names match. The set scans the identifiers
+linearly. Never use a hash that can collide as the identifier, since the
+set does no further comparison.
+
+For a project beside `libraries`, add the following to its manifest.
+
+```toml
+[dependencies.containers]
+type = "source"
+src = "../libraries/collections"
+import = ["api::KeyIdentity", "api::KeySet"]
+```
+
+```mb
+use containers;
+use containers::{KeyIdentity, KeySet};
+
+type User { id: u32, revision: u32 }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+fn main() -> i32 {
+    var users: KeySet<User> = KeySet::new();
+    assert(users.insert(User { id: 7, revision: 1 }));
+    assert(!users.insert(User { id: 7, revision: 2 }));
+    42
+}
+```
+
+Both `contains` and `remove` borrow the query record. Insertion keeps the
+first record when identities match and releases the duplicate. Use
+`try_insert` to distinguish a duplicate from a storage refusal. It returns
+`(true, None)` on insertion, `(false, None)` for a duplicate, and
+`(false, Some(record))` on refusal so the caller can retry.
 
 ## Importing a queue from an explicit source dependency
 

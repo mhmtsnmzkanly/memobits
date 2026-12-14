@@ -460,3 +460,75 @@ pub extend Set<i32> {
         false
     }
 }
+
+// Implementors opt in by providing a stable identity projection. The returned
+// integer is compared by value; it is not used as a hash.
+pub interface KeyIdentity {
+    fn key_id(borrow self) -> u32;
+}
+
+pub type KeySet<T> where T: KeyIdentity { items: List<T> } extend {
+    pub fn new() -> Self {
+        KeySet<T> { items: [] }
+    }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<T> = List::with_capacity(n);
+        KeySet<T> { items: storage }
+    }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    pub fn capacity(borrow self) -> u32 {
+        self.items.capacity()
+    }
+
+    pub fn len(borrow self) -> u32 {
+        self.items.len()
+    }
+
+    pub fn contains(borrow self, key: borrow T) -> bool {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.items.len() {
+            if (self.items[i].key_id() of KeyIdentity) == identity {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn try_insert(share self, value: T) -> (bool, T?) {
+        if self.contains(value.borrow()) {
+            return (false, None);
+        }
+        match self.items.try_push(value) {
+            Some(rejected) => (false, Some(rejected)),
+            None => (true, None),
+        }
+    }
+
+    pub fn insert(share self, value: T) -> bool {
+        if self.contains(value.borrow()) {
+            return false;
+        }
+        self.items.push(value);
+        true
+    }
+
+    pub fn remove(share self, key: borrow T) -> bool {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.items.len() {
+            if (self.items[i].key_id() of KeyIdentity) == identity {
+                self.items.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+}

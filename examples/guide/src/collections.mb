@@ -2,7 +2,39 @@ use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
 use containers;
-use containers::{Queue, IntSet, IntMap};
+use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet};
+
+type KeyedNote { id: u32, note: string }
+
+extend KeyedNote of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+test fn key_set_uses_user_identity_projection() {
+    var notes: KeySet<KeyedNote> = KeySet::new();
+
+    let first := KeyedNote { id: 7, note: "first".concat("") };
+    let (inserted, rejected) := notes.try_insert(first);
+    assert(inserted);
+    assert(rejected.is_none());
+
+    // A different object and owned note with the same ID is a duplicate.
+    let duplicate := KeyedNote { id: 7, note: "duplicate".concat("") };
+    let (inserted, rejected) := notes.try_insert(duplicate);
+    assert(!inserted);
+    assert(rejected.is_none());
+
+    let different := KeyedNote { id: 8, note: "different".concat("") };
+    assert(notes.insert(different));
+    assert(notes.len() == 2);
+
+    let query := KeyedNote { id: 7, note: "query".concat("") };
+    assert(notes.contains(query.borrow()));
+    assert(notes.remove(query.borrow()));
+    assert(query.note.len() == 5);
+    assert(!notes.contains(query.borrow()));
+    assert(!notes.remove(query.borrow()));
+}
 
 // List is a Core type. Legacy imports and the qualified spelling below
 // still work. See examples/topics/fixed-list for an alloc = false build.
