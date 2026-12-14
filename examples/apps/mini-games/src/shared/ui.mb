@@ -189,6 +189,11 @@ pub extend Ui {
     pub fn set_ansi(share self, enabled: bool) {
         self.ansi = enabled;
         self.has_front = false;
+        self.diff_updates = 0;
+        self.front.clear();
+        self.back.clear();
+        self.width = 0;
+        self.height = 0;
     }
 
     pub fn reset_style(borrow self) {

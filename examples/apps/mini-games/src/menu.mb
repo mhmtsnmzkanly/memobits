@@ -34,7 +34,7 @@ pub type GameId [
     Wordle,
 ]
 
-pub type MenuAction [Launch(GameId), Help, ToggleMode, Exit]
+pub type MenuAction [Launch(GameId), Help, EnableAnsi, EnablePlain, Exit]
 
 pub fn game_from_number(num: u32) -> GameId? {
     match num {
@@ -68,9 +68,13 @@ pub fn parse_menu_action(line: borrow List<u32>) -> MenuAction? {
             // 'h' or '?'
             return Some(MenuAction::Help);
         }
+        if ch == 97 {
+            // 'a'
+            return Some(MenuAction::EnableAnsi);
+        }
         if ch == 112 {
             // 'p'
-            return Some(MenuAction::ToggleMode);
+            return Some(MenuAction::EnablePlain);
         }
         if ch == 48 {
             // '0'
@@ -113,11 +117,17 @@ pub fn render_menu(ui: borrow Ui) {
     write_line("");
     ui.write_styled(" h.", Color::BrightYellow, true);
     write_line(" Help / Controls");
-    ui.write_styled(" p.", Color::BrightMagenta, true);
+    ui.write_styled(" a.", Color::BrightGreen, true);
     if ui.ansi {
-        write_line(" Plain text mode (currently ANSI color)");
+        write_line(" Enable ANSI color mode (active)");
     } else {
-        write_line(" ANSI color mode (currently Plain text)");
+        write_line(" Enable ANSI color mode");
+    }
+    ui.write_styled(" p.", Color::BrightMagenta, true);
+    if !ui.ansi {
+        write_line(" Enable Plain text mode (active)");
+    } else {
+        write_line(" Enable Plain text mode");
     }
     ui.write_styled(" q.", Color::BrightRed, true);
     write_line(" Exit");
@@ -126,7 +136,10 @@ pub fn render_menu(ui: borrow Ui) {
 pub fn render_help(ui: borrow Ui) {
     ui.banner("--- Mini Games Help ---", "Controls and return-to-menu guide");
     write_line("");
-    ui.info("Enter 1-13 to launch a game, h for help, p for ANSI/Plain mode, or q / 0 to exit.");
+    ui
+        .info(
+        "Enter 1-13 to launch a game, h for help, a for ANSI color, p for Plain text, or q / 0 to exit.",
+    );
     write_line("Return to this menu at any time during a game:");
     ui.write_styled("  * Hangman: ", Color::BrightYellow, true);
     write_line("enter 0");
@@ -159,7 +172,7 @@ pub fn launch_game(id: GameId, ui: share Ui) -> SessionOutcome {
 }
 
 pub fn run_app() -> i32 {
-    var ui := Ui::ansi();
+    var ui := Ui::plain();
     var line: List<u32> = [];
     var notice: string = "";
     var notice_is_err := false;
@@ -173,7 +186,7 @@ pub fn run_app() -> i32 {
             }
             notice = "";
         }
-        ui.prompt("Select a game (1-13, h = help, p = mode, q = exit): ");
+        ui.prompt("Select a game (1-13, h = help, a = ANSI, p = Plain, q = exit): ");
         if !read_non_blank_line(line.share()) {
             write_line("");
             ui.info("Goodbye!");
@@ -199,12 +212,14 @@ pub fn run_app() -> i32 {
                     return 0;
                 }
             }
-            Some(MenuAction::ToggleMode) => {
-                let next_ansi := !ui.ansi;
-                ui.set_ansi(next_ansi);
-                notice = if ui.ansi { "Switched to ANSI color mode." } else {
-                    "Switched to Plain text mode."
-                };
+            Some(MenuAction::EnableAnsi) => {
+                ui.set_ansi(true);
+                notice = "ANSI color mode enabled.";
+                notice_is_err = false;
+            }
+            Some(MenuAction::EnablePlain) => {
+                ui.set_ansi(false);
+                notice = "Plain text mode enabled.";
                 notice_is_err = false;
             }
             Some(MenuAction::Exit) => {
@@ -212,7 +227,7 @@ pub fn run_app() -> i32 {
                 return 0;
             }
             None => {
-                notice = "Invalid selection. Enter 1-13, h for help, p for mode, or q to exit.";
+                notice = "Invalid selection. Enter 1-13, h for help, a for ANSI, p for Plain, or q to exit.";
                 notice_is_err = true;
             }
         }
@@ -246,9 +261,14 @@ test fn test_menu_parses_all_games_help_and_exit() {
         Some(MenuAction::Help) => true,
         _ => false,
     });
-    var mode_toggle: List<u32> = [112];
-    assert(match parse_menu_action(mode_toggle.borrow()) {
-        Some(MenuAction::ToggleMode) => true,
+    var ansi_mode: List<u32> = [97];
+    assert(match parse_menu_action(ansi_mode.borrow()) {
+        Some(MenuAction::EnableAnsi) => true,
+        _ => false,
+    });
+    var plain_mode: List<u32> = [112];
+    assert(match parse_menu_action(plain_mode.borrow()) {
+        Some(MenuAction::EnablePlain) => true,
         _ => false,
     });
     var quit: List<u32> = [81];

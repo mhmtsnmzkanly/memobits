@@ -98,24 +98,29 @@ q
         String::from_utf8_lossy(&output.stderr)
     );
     let raw = String::from_utf8(output.stdout).unwrap();
-    assert!(raw.contains("\x1b["), "expected ANSI UI sequences");
-    let plain = strip_ansi(&raw);
-    assert!(plain.contains("Invalid selection. Enter 1-13, h for help, p for mode, or q to exit."));
-    assert!(plain.contains("--- Mini Games Help ---"));
-    assert!(plain.contains("=== BATTLESHIP ==="));
-    assert!(plain.contains("=== BLACKJACK ==="));
-    assert!(plain.contains("=== CONNECT-4 ==="));
-    assert!(plain.contains("=== 2048 ==="));
-    assert!(plain.contains("=== HANGMAN ==="));
-    assert!(plain.contains("=== MASTERMIND ==="));
-    assert!(plain.contains("=== MINESWEEPER (8x8) ==="));
-    assert!(plain.contains("=== ROGUELIKE ==="));
-    assert!(plain.contains("=== SNAKE ==="));
-    assert!(plain.contains("=== SOKOBAN ==="));
-    assert!(plain.contains("=== SUDOKU (9x9) ==="));
-    assert!(plain.contains("=== TETRIS ==="));
-    assert!(plain.contains("=== WORDLE ==="));
-    assert!(plain.ends_with("Goodbye!\nResult: i32(0)\n"));
+    // Default startup is Plain mode: entire session has zero ESC characters.
+    assert!(
+        !raw.contains('\x1b'),
+        "expected zero ESC bytes in default plain session"
+    );
+    assert!(raw.contains(
+        "Invalid selection. Enter 1-13, h for help, a for ANSI, p for Plain, or q to exit."
+    ));
+    assert!(raw.contains("--- Mini Games Help ---"));
+    assert!(raw.contains("=== BATTLESHIP ==="));
+    assert!(raw.contains("=== BLACKJACK ==="));
+    assert!(raw.contains("=== CONNECT-4 ==="));
+    assert!(raw.contains("=== 2048 ==="));
+    assert!(raw.contains("=== HANGMAN ==="));
+    assert!(raw.contains("=== MASTERMIND ==="));
+    assert!(raw.contains("=== MINESWEEPER (8x8) ==="));
+    assert!(raw.contains("=== ROGUELIKE ==="));
+    assert!(raw.contains("=== SNAKE ==="));
+    assert!(raw.contains("=== SOKOBAN ==="));
+    assert!(raw.contains("=== SUDOKU (9x9) ==="));
+    assert!(raw.contains("=== TETRIS ==="));
+    assert!(raw.contains("=== WORDLE ==="));
+    assert!(raw.ends_with("Goodbye!\nResult: i32(0)\n"));
 }
 
 #[test]
@@ -128,16 +133,18 @@ fn mini_games_deterministic_completions_and_state_isolation_in_wasm() {
     let build = mb(&["build", "--project", &manifest, "--output", wasm_arg]);
     assert!(build.status.success(), "{build:?}");
 
-    // 1. Play Sokoban partway (`d`), quit (`q`), then relaunch Sokoban and solve
-    //    it from a clean initial state (`dssasdwwdwdss`).
+    // 1. Enable ANSI mode (`a`), play Sokoban partway (`d`), quit (`q`),
+    //    then relaunch Sokoban and solve it from a clean initial state (`dssasdwwdwdss`).
     // 2. Return to menu, launch Mastermind (`6`) and solve (`2416`).
     // 3. Return to menu, launch Wordle (`13`) and solve (`trace\ncrane`).
     // 4. Exit cleanly (`q`).
-    let session = "10\nd\nq\n10\ndssasdwwdwdss\n6\n2416\n13\ntrace\ncrane\nq\n";
+    let session = "a\n10\nd\nq\n10\ndssasdwwdwdss\n6\n2416\n13\ntrace\ncrane\nq\n";
     let output = run_with_stdin(&["run", wasm_arg, "--project", &manifest], session);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
-    let plain = strip_ansi(&String::from_utf8(output.stdout).unwrap());
+    let raw = String::from_utf8(output.stdout).unwrap();
+    assert!(raw.contains("\x1b["), "expected ANSI sequences after `a`");
+    let plain = strip_ansi(&raw);
 
     assert!(plain.contains("Solved in 13 moves."), "{plain}");
     assert!(plain.contains("B:4") && plain.contains("C:0"), "{plain}");
@@ -147,28 +154,61 @@ fn mini_games_deterministic_completions_and_state_isolation_in_wasm() {
 }
 
 #[test]
-fn mini_games_plain_mode_and_eof_handling() {
+fn mini_games_default_plain_startup_and_ansi_round_trip() {
     let manifest = manifest_path();
 
-    // Explicit Plain mode (`p`) emits zero ANSI escape sequences afterwards.
-    let output = run_with_stdin(&["run", "--project", &manifest], "p\n6\n2416\nq\n");
-    assert!(output.status.success(), "{output:?}");
-    assert!(output.stderr.is_empty());
-    let raw = String::from_utf8(output.stdout).unwrap();
-    let marker = "Switched to Plain text mode.";
-    let idx = raw.find(marker).expect("plain mode confirmation missing");
-    let after_switch = &raw[idx..];
+    // 1. Default startup + game + quit (`6\n2416\nq\n`): zero ESC bytes in entire stdout.
+    let plain_session = run_with_stdin(&["run", "--project", &manifest], "6\n2416\nq\n");
+    assert!(plain_session.status.success(), "{plain_session:?}");
+    assert!(plain_session.stderr.is_empty());
+    let plain_stdout = String::from_utf8(plain_session.stdout).unwrap();
     assert!(
-        !after_switch.contains('\x1b'),
-        "unexpected ANSI escape in plain mode:\n{after_switch}"
+        !plain_stdout.contains('\x1b'),
+        "default startup emitted ESC:\n{plain_stdout}"
     );
-    assert!(after_switch.contains("Solved!"));
-    assert!(after_switch.ends_with("Goodbye!\nResult: i32(0)\n"));
+    assert!(plain_stdout.contains("Solved!"));
+    assert!(plain_stdout.ends_with("Goodbye!\nResult: i32(0)\n"));
 
-    // Empty stdin triggers clean EOF exit.
+    // 2. Startup (Plain, 0 ESC) -> `a` (ANSI) -> launch & quit game (`6\nq\n`) ->
+    //    `p` (Plain) -> launch & solve game (`6\n2416\n`) -> quit (`q\n`).
+    let roundtrip = run_with_stdin(&["run", "--project", &manifest], "a\n6\nq\np\n6\n2416\nq\n");
+    assert!(roundtrip.status.success(), "{roundtrip:?}");
+    assert!(roundtrip.stderr.is_empty());
+    let raw = String::from_utf8(roundtrip.stdout).unwrap();
+
+    // Before `a` is processed (everything up to and including the first prompt),
+    // zero ESC bytes were emitted.
+    let first_prompt_end = raw.find("q = exit): ").unwrap() + "q = exit): ".len();
+    assert!(
+        !raw[..first_prompt_end].contains('\x1b'),
+        "ESC emitted during default plain startup:\n{}",
+        &raw[..first_prompt_end]
+    );
+
+    let ansi_marker = "ANSI color mode enabled.";
+    let ansi_idx = raw.find(ansi_marker).expect("ANSI confirmation missing");
+
+    let plain_marker = "Plain text mode enabled.";
+    let plain_idx = raw.find(plain_marker).expect("Plain confirmation missing");
+    // Between `a` and `p`, ANSI mode emitted ESC sequences.
+    assert!(
+        raw[ansi_idx..plain_idx].contains("\x1b["),
+        "expected ANSI escapes between `a` and `p`"
+    );
+    // After `p`, Plain mode emits zero ESC bytes for the remainder of the session.
+    let after_plain = &raw[plain_idx..];
+    assert!(
+        !after_plain.contains('\x1b'),
+        "ESC emitted after returning to Plain mode:\n{after_plain}"
+    );
+    assert!(after_plain.contains("Solved!"));
+    assert!(after_plain.ends_with("Goodbye!\nResult: i32(0)\n"));
+
+    // 3. Empty stdin (EOF) produces zero ESC bytes and exits cleanly.
     let eof_out = run_with_stdin(&["run", "--project", &manifest], "");
     assert!(eof_out.status.success(), "{eof_out:?}");
     assert!(eof_out.stderr.is_empty());
-    let eof_plain = strip_ansi(&String::from_utf8(eof_out.stdout).unwrap());
-    assert!(eof_plain.ends_with("Goodbye!\nResult: i32(0)\n"));
+    let eof_raw = String::from_utf8(eof_out.stdout).unwrap();
+    assert!(!eof_raw.contains('\x1b'), "EOF startup emitted ESC");
+    assert!(eof_raw.ends_with("Goodbye!\nResult: i32(0)\n"));
 }
