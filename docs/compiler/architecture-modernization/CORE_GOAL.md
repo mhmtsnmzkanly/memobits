@@ -96,19 +96,16 @@ available in Core; owned growth requires allocation. Keep fixed
    Wasm instructions inline; add shared helpers only when they have measured
    value and avoid unused helpers, extra host imports, or a separate Core
    binary.
-4. **MEM-01 — Allocation and growth policy.** Precompute bounded storage
-   where provable and use a configurable reusable pool for other requests.
-   Move List, Box, Map, Set and Queue to Core with migration diagnostics for
-   old alloc imports. Implement with_capacity and fallible insertion preserving
-   rejected values. Document the change from today's no-allocator guarantee.
-   Test 100 pushes with a capacity guard, reuse, exhaustion and nested cleanup.
+4. **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
+   embedded List-backed collections, migration diagnostics and fallible
+   collection operations are implemented in bounded slices. Finish verifying
+   the contract: precompute bounded storage where provable, preserve rejected
+   values, and test capacity guards, reuse, exhaustion and nested cleanup.
    With growth disabled require fixed memory and no memory.grow across source,
    bundled, external and component boundaries. With growth enabled respect
    host limits and test failed growth. Reproduce binary echo of an owned
    string and conflicting source package settings before changing policy.
-   This acceptance contract remains open: the fixed pool and listed Core/source
-   collection slices are implemented, with remaining evidence tracked in the
-   [handoff](HANDOFF.md).
+   The full acceptance contract remains open; see the [handoff](HANDOFF.md).
 5. **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
    checked numeric operations, conversions, comparisons, UTF-8 and character
    operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
