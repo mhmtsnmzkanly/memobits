@@ -1,2 +1,5 @@
 /target
 examples/**/target/
+
+# Python bytecode from local CI checks
+__pycache__/

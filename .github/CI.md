@@ -10,11 +10,36 @@ are used consistently. Cache keys distinguish the target and CI tier.
 | Full CI | Ready PRs to main, pushes to main, manual | Linux x64, Windows x64, macOS ARM64; route changes, full existing compiler matrix or selected examples |
 | Release CI | v* tags, manual | Unconditionally full reusable CI, then both optimized CLI builds and smoke tests on all three platforms |
 
+## Documentation checks
+
+Fast and Full CI check all tracked Markdown files on every run. A source
+change can invalidate a test reference even when no Markdown file changed.
+The checks cover fenced code blocks, local inline links and simple anchors
+derived from Markdown headings that start with `#`. External URLs and custom
+HTML anchors are outside this check.
+
+The [feature inventory](../docs/language/feature-inventory.md) uses four
+columns with unique IDs, recognized statuses, a scope and evidence.
+For each **Shipped** or **Partial** row, link to at least one of the following.
+
+- A Memobits `test fn` or Rust `#[test]` function. Use its exact name as
+  the link text and point to the source file.
+- A Rust test suite. Use `tests` as the link text.
+- An example project's README with checked output.
+
+These checks verify references. The compiler and example jobs execute the
+tests. To run the documentation checks locally from the repository root on
+Linux or macOS, use Python 3.12 or later.
+
+```sh
+python -B .github/scripts/test_ci_scope.py
+FORCE_COMPILER=true GITHUB_OUTPUT=/dev/null python -B .github/scripts/ci_scope.py
+```
+
 ## Change routing
 
-- Documentation only: check changed Markdown for unclosed fenced blocks and
-  simple local inline-link targets. No Rust toolchain, build, or Rust tests.
-  External URLs, anchors and full Markdown linting are outside this check.
+- Documentation-only changes outside example projects need only the routing
+  and documentation checks. No Rust toolchain is required.
 - Example projects (including README expected output/test summaries, manifests
   and other project files): build the default CLI using the Rust build cache,
   then run only selected projects through fmt, check, test, build, source run,
