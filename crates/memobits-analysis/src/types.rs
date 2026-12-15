@@ -9876,6 +9876,12 @@ fn check_standalone_once(
                             "generic functions cannot return borrowed String views",
                         );
                     }
+                    // Specialization needs the resolved-module checker.
+                    c.error(
+                        15,
+                        item.span,
+                        "generic functions require module resolution; check them in a project",
+                    );
                     continue;
                 }
                 if let Some(source) = return_source {
@@ -10005,6 +10011,10 @@ fn check_standalone_once(
             ..
         } = &item.kind
         {
+            // Generic functions are reported above and have no signature here.
+            let Some(Ty::Function(params, result, _, _)) = c.functions.get(name).cloned() else {
+                continue;
+            };
             for parameter in parameters {
                 if let Some(default) = &parameter.default {
                     let param_ty = c.type_path(&parameter.ty);
@@ -10014,9 +10024,6 @@ fn check_standalone_once(
                     c.facts = saved_facts;
                 }
             }
-            let Ty::Function(params, result, _, _) = c.functions.get(name).cloned().unwrap() else {
-                unreachable!()
-            };
             if capture {
                 let mut signature = match ir_scalar_function(&Ty::Function(
                     params.clone(),
