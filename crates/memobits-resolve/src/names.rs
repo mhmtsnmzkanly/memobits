@@ -14,6 +14,19 @@ pub(crate) enum Requires {
     TypeOrConst,
 }
 
+/// The containing declaration is explicit because generated syntax (for
+/// example a trailing extension target) can reuse another item's span.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UseSite {
+    pub owner: Span,
+    pub span: Span,
+    /// Still check the imported definition, but the bound type parameter
+    /// supplies this use in type analysis.
+    pub shadowed: bool,
+}
+
+type Qualified = (String, UseSite, Requires);
+
 /// Check unqualified expression names. Qualified paths are returned to the
 /// module loader for visibility checking and dependency discovery.
 pub(crate) fn check(
@@ -21,11 +34,13 @@ pub(crate) fn check(
     prelude: impl Iterator<Item = (String, String)>,
     allow_self_type: bool,
     alloc_enabled: bool,
-) -> (Vec<Diagnostic>, Vec<(String, Span, Requires)>) {
+    references: &mut Vec<(UseSite, String)>,
+) -> (Vec<Diagnostic>, Vec<Qualified>) {
     let prelude: BTreeMap<String, String> = prelude.collect();
     let mut imports = prelude.clone();
     let mut globals: BTreeSet<String> = prelude.keys().cloned().collect();
     let mut test_names = BTreeSet::new();
+    let mut declared_types = BTreeSet::new();
     for item in &module.items {
         match &item.kind {
             // Test functions are never callable, so they bind no global name.
@@ -34,10 +49,11 @@ pub(crate) fn check(
             } => {
                 test_names.insert(name.clone());
             }
-            ItemKind::Function { name, .. }
-            | ItemKind::Type { name, .. }
-            | ItemKind::Interface { name, .. }
-            | ItemKind::Const { name, .. } => {
+            ItemKind::Type { name, .. } | ItemKind::Interface { name, .. } => {
+                declared_types.insert(name.clone());
+                globals.insert(name.clone());
+            }
+            ItemKind::Function { name, .. } | ItemKind::Const { name, .. } => {
                 globals.insert(name.clone());
             }
             ItemKind::Use { path, alias, .. } => {
@@ -119,10 +135,16 @@ pub(crate) fn check(
     let alloc_module_imported = module.items.iter().any(|item| {
         matches!(&item.kind, ItemKind::Use { path, .. } if path.as_slice() == [templates::ALLOC_MODULE])
     });
+    let Some(first) = module.items.first() else {
+        return (Vec::new(), Vec::new());
+    };
     let mut checker = Checker {
+        owner: first.span,
+        references,
         alloc_enabled,
         alloc_module_imported,
         types,
+        declared_types,
         imports,
         local_globals: globals.clone(),
         variants,
@@ -152,6 +174,7 @@ pub(crate) fn check(
             .collect(),
     };
     for item in &module.items {
+        checker.owner = item.span;
         // A const initializer is checked for unknown and qualified names here;
         // its evaluation happens in the const pass after module loading.
         if let ItemKind::Const { value, .. } = &item.kind {
@@ -218,6 +241,7 @@ pub(crate) fn check(
         }
     }
     for item in &module.items {
+        checker.owner = item.span;
         if let ItemKind::Type {
             definition,
             base,
@@ -281,6 +305,7 @@ pub(crate) fn check(
         }
     }
     for item in &module.items {
+        checker.owner = item.span;
         let method_owner = match &item.kind {
             ItemKind::Interface { .. } => "interface",
             ItemKind::Extension { .. } | ItemKind::InherentExtension { .. } => "extension",
@@ -333,8 +358,22 @@ pub(crate) fn check(
         if let Some(interface) = interface {
             checker.ty(interface);
         }
+        if let ItemKind::Extension {
+            associated_types, ..
+        } = &item.kind
+        {
+            for ty in associated_types
+                .iter()
+                .filter_map(|binding| binding.ty.as_ref())
+            {
+                checker.binding_references(ty);
+            }
+        }
         let mut names = BTreeSet::new();
         for method in methods {
+            if target.is_some() {
+                checker.owner = method.span;
+            }
             if !names.insert(&method.name) {
                 checker.error(
                     5,
@@ -421,11 +460,15 @@ fn collect_anonymous_enum_variants(ty: &Type, variants: &mut BTreeMap<String, BT
 }
 
 struct Checker<'a> {
+    owner: Span,
+    /// Uses that do not need a separate module visibility check.
+    references: &'a mut Vec<(UseSite, String)>,
     /// Whether `[build] alloc` enables compiler-known Box types.
     alloc_enabled: bool,
     /// The module contains `use alloc;`, which permits `alloc::Box<T>`.
     alloc_module_imported: bool,
     types: BTreeSet<String>,
+    declared_types: BTreeSet<String>,
     imports: BTreeMap<String, String>,
     local_globals: BTreeSet<String>,
     variants: BTreeMap<String, BTreeSet<String>>,
@@ -439,7 +482,7 @@ struct Checker<'a> {
     scopes: Vec<BTreeSet<String>>,
     variant_scopes: Vec<BTreeSet<String>>,
     diagnostics: Vec<Diagnostic>,
-    qualified: Vec<(String, Span, Requires)>,
+    qualified: Vec<Qualified>,
     /// Names of the module's own `const` items.
     local_consts: BTreeSet<String>,
     /// Names of the module's `test fn` items, for a better unknown-name hint.
@@ -460,6 +503,48 @@ fn const_names(parameters: &[memobits_syntax::GenericParameter]) -> BTreeSet<Str
         .collect()
 }
 impl Checker<'_> {
+    fn site(&self, span: Span) -> UseSite {
+        UseSite {
+            owner: self.owner,
+            span,
+            shadowed: false,
+        }
+    }
+
+    fn imported_type_site(&self, ty: &Type) -> UseSite {
+        UseSite {
+            shadowed: self.type_parameter(&ty.path[0]),
+            ..self.site(ty.span)
+        }
+    }
+
+    fn type_parameter(&self, name: &str) -> bool {
+        self.generic_types.iter().any(|scope| scope.contains(name))
+    }
+
+    /// Associated type bindings are checked by analysis. Record their names
+    /// without changing module reachability or emitting name diagnostics.
+    fn binding_references(&mut self, ty: &Type) {
+        if let [name] = ty.path.as_slice() {
+            if self.declared_types.contains(name) || self.imports.contains_key(name) {
+                self.references.push((self.site(ty.span), name.clone()));
+            }
+        } else if ty.path.len() > 1 {
+            self.references
+                .push((self.site(ty.span), ty.path.join("::")));
+        }
+        for arg in &ty.arguments {
+            match arg {
+                TypeArgument::Type(inner)
+                | TypeArgument::Reference {
+                    referent: inner, ..
+                } => self.binding_references(inner),
+                TypeArgument::TupleField { ty, .. } => self.binding_references(ty),
+                TypeArgument::Integer(_) | TypeArgument::Const(_) => {}
+            }
+        }
+    }
+
     fn is_const_parameter(&self, ty: &Type) -> bool {
         ty.path.len() == 1
             && ty.arguments.is_empty()
@@ -481,7 +566,8 @@ impl Checker<'_> {
             return true;
         }
         if let Some(path) = self.imports.get(name).cloned() {
-            self.qualified.push((path, ty.span, Requires::TypeOrConst));
+            self.qualified
+                .push((path, self.imported_type_site(ty), Requires::TypeOrConst));
             return true;
         }
         false
@@ -553,12 +639,15 @@ impl Checker<'_> {
             }
             return;
         }
+        if ty.path.len() == 1
+            && !self.type_parameter(&ty.path[0])
+            && self.declared_types.contains(&ty.path[0])
+        {
+            self.references
+                .push((self.site(ty.span), ty.path[0].clone()));
+        }
         if ty.path.len() > 1 {
-            if self
-                .generic_types
-                .iter()
-                .any(|parameters| parameters.contains(&ty.path[0]))
-            {
+            if self.type_parameter(&ty.path[0]) {
                 // Projection validity is resolved by type analysis against the
                 // selected generic evidence. Deeper paths continue as explicit
                 // `Interface::Name` pairs after the first projection.
@@ -572,17 +661,15 @@ impl Checker<'_> {
                 return;
             }
             self.qualified
-                .push((ty.path.join("::"), ty.span, Requires::Type));
+                .push((ty.path.join("::"), self.site(ty.span), Requires::Type));
         } else if let Some(path) = self.imports.get(&ty.path[0]) {
-            self.qualified.push((path.clone(), ty.span, Requires::Type));
+            self.qualified
+                .push((path.clone(), self.imported_type_site(ty), Requires::Type));
         } else if !self.types.contains(&ty.path[0])
             // A misplaced `Self` is already reported as SE002 at this span.
             && ty.path[0] != "Self"
             && !templates::is_removed_spelling(&ty.path[0])
-            && !self
-                .generic_types
-                .iter()
-                .any(|parameters| parameters.contains(&ty.path[0]))
+            && !self.type_parameter(&ty.path[0])
         {
             let box_note = ty.path[0] == "Box" && !ty.arguments.is_empty();
             self.error(3, ty.span, format!("unknown type '{}'", ty.path[0]));
@@ -601,6 +688,9 @@ impl Checker<'_> {
     /// A path of two or more segments: a local enum variant (possibly through
     /// local aliases) is checked here, anything else goes to the module loader.
     fn qualified_path(&mut self, path: &[String], span: Span) {
+        if self.aliases.contains_key(&path[0]) || self.variants.contains_key(&path[0]) {
+            self.references.push((self.site(span), path[0].clone()));
+        }
         let mut head = vec![path[0].clone()];
         let mut seen = BTreeSet::new();
         while head.len() == 1 && seen.insert(head[0].clone()) {
@@ -632,6 +722,7 @@ impl Checker<'_> {
         let mut full = head;
         full.extend(path[1..].iter().cloned());
         if full.len() == 2 && self.associated.contains(&full.join("::")) {
+            self.references.push((self.site(span), full.join("::")));
             return;
         }
         if templates::is_list_with_capacity_path(&full)
@@ -672,7 +763,8 @@ impl Checker<'_> {
             } else {
                 full.join("::")
             };
-            self.qualified.push((expanded, span, Requires::Any));
+            self.qualified
+                .push((expanded, self.site(span), Requires::Any));
         }
     }
     /// `Box<T>` is Core; the legacy `alloc::Box<T>` path remains supported.
@@ -843,6 +935,19 @@ impl Checker<'_> {
     fn expr(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::Path(path) if path.len() == 1 => {
+                if self.local_globals.contains(&path[0])
+                    && !self.declared_types.contains(&path[0])
+                    && !self.scopes[1..]
+                        .iter()
+                        .any(|scope| scope.contains(&path[0]))
+                    && !self
+                        .const_parameters
+                        .iter()
+                        .any(|scope| scope.contains(&path[0]))
+                {
+                    self.references
+                        .push((self.site(expr.span), path[0].clone()));
+                }
                 if !self.scopes.iter().rev().any(|s| s.contains(&path[0]))
                     && !self
                         .const_parameters
@@ -1011,6 +1116,11 @@ fn alloc_integer_collection_help(ty: &Type) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+fn check_module(module: &Module) -> (Vec<Diagnostic>, Vec<Qualified>) {
+    check(module, std::iter::empty(), false, true, &mut Vec::new())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use memobits_diagnostics::SourceId;
@@ -1023,7 +1133,7 @@ mod tests {
         ] {
             let parsed = memobits_syntax::parse(SourceId(0), source);
             assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-            let (errors, _) = check(&parsed.module, std::iter::empty(), false, true);
+            let (errors, _) = check_module(&parsed.module);
             assert_eq!(errors.len(), 1);
             assert_eq!(errors[0].code.to_string(), code);
             assert_eq!(errors[0].span.unwrap().start, source.rfind(member).unwrap());
@@ -1036,7 +1146,7 @@ mod tests {
         let parsed = memobits_syntax::parse(SourceId(0), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
 
-        let (errors, qualified) = check(&parsed.module, std::iter::empty(), false, true);
+        let (errors, qualified) = check_module(&parsed.module);
         assert!(errors.is_empty(), "{errors:?}");
         assert!(qualified.is_empty(), "{qualified:?}");
     }
@@ -1048,7 +1158,7 @@ mod tests {
         let parsed = memobits_syntax::parse(SourceId(0), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
 
-        let (errors, _) = check(&parsed.module, std::iter::empty(), false, true);
+        let (errors, _) = check_module(&parsed.module);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].code.to_string(), "NE001");
         assert!(errors[0].message.contains("unknown name 'Ready'"));
@@ -1064,10 +1174,10 @@ mod alias_variant_tests {
     use super::*;
     use memobits_diagnostics::SourceId;
 
-    fn run(source: &str) -> (Vec<Diagnostic>, Vec<(String, Span, Requires)>) {
+    fn run(source: &str) -> (Vec<Diagnostic>, Vec<Qualified>) {
         let parsed = memobits_syntax::parse(SourceId(0), source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-        check(&parsed.module, std::iter::empty(), false, true)
+        check_module(&parsed.module)
     }
 
     #[test]
@@ -1157,7 +1267,7 @@ mod array_tests {
             "fn f(a: array<array<Missing, 2>, 3>) { [unknown]; [other; 2]; a[index]; }",
         );
         assert!(parsed.diagnostics.is_empty());
-        let (diagnostics, _) = check(&parsed.module, std::iter::empty(), false, true);
+        let (diagnostics, _) = check_module(&parsed.module);
         for name in ["Missing", "unknown", "other", "index"] {
             assert!(
                 diagnostics.iter().any(|d| d.message.contains(name)),
@@ -1173,7 +1283,7 @@ mod array_tests {
             SourceId(0),
             "fn f(a: array<array<self::model::Value, 2>, 3>) {}",
         );
-        let (diagnostics, qualified) = check(&parsed.module, std::iter::empty(), false, true);
+        let (diagnostics, qualified) = check_module(&parsed.module);
         assert!(diagnostics.is_empty());
         assert_eq!(qualified.len(), 1);
         assert_eq!(qualified[0].0, "self::model::Value");

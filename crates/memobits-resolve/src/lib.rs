@@ -20,7 +20,7 @@ use memobits_syntax::{
     TypeDefinition,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
+pub use symbols::{Symbol, SymbolId, SymbolKind, SymbolReference, SymbolTable};
 
 const CORE_COLLECTION_NAMES: [&str; 5] = ["Queue", "IntSet", "IntMap", "Map", "Set"];
 /// Internal module identity for the compiler-provided collection source.
@@ -533,6 +533,7 @@ fn resolve_with_packages(
     }
     let mut visited = BTreeSet::new();
     let mut references = Vec::new();
+    let mut symbol_uses = Vec::new();
     let mut imports = BTreeMap::new();
     let loader = SourceLoader::new(project, packages, source_overrides, target);
     while let Some(reference) = pending.pop() {
@@ -833,6 +834,7 @@ fn resolve_with_packages(
                 }
             }
         }
+        let mut direct_uses = Vec::new();
         let (diagnostics, qualified) = names::check(
             &parsed.module,
             checker_prelude
@@ -840,7 +842,33 @@ fn resolve_with_packages(
                 .map(|(alias, path)| (alias.clone(), path.clone())),
             is_core_module(&module),
             project.manifest.alloc(),
+            &mut direct_uses,
         );
+        let expand = |path: String| {
+            if let Some(packages) = packages {
+                expand_package_path(
+                    &module,
+                    &path.split("::").map(str::to_owned).collect::<Vec<_>>(),
+                    packages,
+                )
+                .join("::")
+            } else {
+                path
+            }
+        };
+        for (site, name) in direct_uses {
+            // An associated function is a local symbol named Type::name.
+            let target = if let Some(path) = type_imports.get(&name) {
+                split(path, project)
+            } else if name.contains("::") && !names.contains(&name) {
+                split(&expand(name), project)
+            } else {
+                Some((module.clone(), name))
+            };
+            if let Some(target) = target {
+                symbol_uses.push((site, target));
+            }
+        }
         result.diagnostics.extend(diagnostics);
         let mut uses_core_collections = false;
         for name in CORE_COLLECTION_NAMES {
@@ -874,15 +902,14 @@ fn resolve_with_packages(
         result
             .module_preludes
             .insert(module.clone(), module_prelude.clone());
-        for (path, span, requires) in qualified {
-            let path = packages.map_or(path.clone(), |packages| {
-                expand_package_path(
-                    &module,
-                    &path.split("::").map(str::to_owned).collect::<Vec<_>>(),
-                    packages,
-                )
-                .join("::")
-            });
+        for (path, site, requires) in qualified {
+            let span = site.span;
+            let path = expand(path);
+            if !site.shadowed {
+                if let Some(target) = split(&path, project) {
+                    symbol_uses.push((site, target));
+                }
+            }
             pending.push(Reference {
                 from: Some(module.clone()),
                 path,
@@ -1033,7 +1060,11 @@ fn resolve_with_packages(
     result.modules.remove(templates::ALLOC_MODULE);
     calls::desugar_named_and_default_calls(&mut result);
     extensions::check_extension_conformance(project, &mut result, packages);
-    result.symbols = SymbolTable::from_resolution(&result);
+    let mut symbols = SymbolTable::from_resolution(&result);
+    for (site, (module, name)) in symbol_uses {
+        symbols.record_use(&result, site, &module, &name);
+    }
+    result.symbols = symbols;
     result
 }
 

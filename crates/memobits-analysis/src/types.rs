@@ -2915,6 +2915,7 @@ impl Checker {
         }
         if let Some((facts, id)) = self.facts.as_mut().zip(id) {
             facts.expressions.push(ExpressionFact {
+                failed: matches!(ty, Ty::Error),
                 core_method,
                 string_method,
                 builtin_method,

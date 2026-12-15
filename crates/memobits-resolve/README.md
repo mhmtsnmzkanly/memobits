@@ -15,9 +15,14 @@ Enum variant paths in expressions and in `match` patterns are checked through lo
 imported enum is expanded and checked by the module loader (ME006/ME007). Pattern bindings are
 scoped to their arm.
 
-This is not a type or ownership checker. Package dependency loading is owned by
-`memobits-project` and the CLI package graph, not this crate. Reexports and
-complete public-signature visibility closure are not implemented. Direct exposure of private local types in public
+`SymbolTable::references()` records the containing declaration, source span
+and target `SymbolId` for resolved top-level uses. Import aliases and public
+re-exports lead to the defining symbol. Local bindings shadow a global only
+after their initializer. Type analysis selects receiver methods and operators.
+See the [resolver tests](tests/roots.rs).
+
+`memobits-project` and the CLI load the package graph. Complete public-signature
+visibility closure remains open. Direct exposure of private local types in public
 functions, aliases, fields, and enum payloads is rejected (ME010). Imported annotation targets must be types, but
 complete value/type namespace validation remains for semantic analysis.
 

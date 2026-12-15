@@ -40,8 +40,9 @@ Add executable guide coverage before marking it shipped.
 1. Completed [A1](compiler/architecture-modernization/progress.md#a1-owner-transfers).
    Block tails can move local owners, structs can own fixed arrays of Lists,
    and functions returning a List can end in `[]`.
-2. Replace the lexical name scan in F38 error recovery with resolver
-   `SymbolId` references, so unrelated code with the same name is checked.
+2. Completed [A2](compiler/architecture-modernization/progress.md#a2-diagnostic-recovery).
+   F38 follows resolver symbols and selected calls. Unrelated uses of the
+   same name no longer hide ownership errors.
 3. Review the remaining FW-07/F04 temporary receiver restrictions against the
    current tests.
 4. If demand appears, specify IR transport for tuples whose only heap owners

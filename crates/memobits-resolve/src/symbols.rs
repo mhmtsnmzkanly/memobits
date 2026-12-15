@@ -31,11 +31,20 @@ pub struct Symbol {
     pub public: bool,
 }
 
+/// A resolved reference and the declaration containing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SymbolReference {
+    pub owner: Span,
+    pub span: Span,
+    pub target: SymbolId,
+}
+
 /// Deterministic index of top-level declarations collected from a `Resolution`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SymbolTable {
     symbols: Vec<Symbol>,
-    by_qualified: BTreeMap<(String, String), SymbolId>,
+    by_qualified: BTreeMap<String, BTreeMap<String, SymbolId>>,
+    references: Vec<SymbolReference>,
 }
 
 impl SymbolTable {
@@ -53,7 +62,9 @@ impl SymbolTable {
                 );
                 table
                     .by_qualified
-                    .entry((module_name.clone(), name.to_string()))
+                    .entry(module_name.clone())
+                    .or_default()
+                    .entry(name.to_string())
                     .or_insert(id);
                 table.symbols.push(Symbol {
                     id,
@@ -75,10 +86,36 @@ impl SymbolTable {
     }
 
     pub fn lookup(&self, module: &str, name: &str) -> Option<SymbolId> {
-        self.by_qualified
-            .iter()
-            .find(|((m, n), _)| m == module && n == name)
-            .map(|(_, &id)| id)
+        self.by_qualified.get(module)?.get(name).copied()
+    }
+
+    /// Resolved uses of top-level declarations. A variant refers to its enum.
+    /// Receiver-dependent dispatch is selected later by type checking.
+    pub fn references(&self) -> &[SymbolReference] {
+        &self.references
+    }
+
+    pub(crate) fn record_use(
+        &mut self,
+        resolution: &Resolution,
+        site: crate::names::UseSite,
+        module: &str,
+        name: &str,
+    ) {
+        let target = self.lookup(module, name).or_else(|| {
+            let base = name.split_once("::").map_or(name, |(base, _)| base);
+            self.lookup(module, base).or_else(|| {
+                let (module, name) = resolution.resolve_reexport(module, base)?;
+                self.lookup(&module, &name)
+            })
+        });
+        if let Some(id) = target {
+            self.references.push(SymbolReference {
+                owner: site.owner,
+                span: site.span,
+                target: id,
+            });
+        }
     }
 
     pub fn lookup_symbol(&self, module: &str, name: &str) -> Option<&Symbol> {

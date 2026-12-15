@@ -106,6 +106,9 @@ impl BuiltinMethod {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpressionFact {
     pub id: ExprId,
+    /// Diagnostic recovery must distinguish a failed expression from a
+    /// valid diverging one, even when neither has an IR type.
+    pub(crate) failed: bool,
     /// Set only when resolution selected the compiler-owned integer method.
     pub(crate) core_method: Option<memobits_core::Method>,
     pub(crate) string_method: Option<memobits_core::string::StringMethod>,

@@ -9,8 +9,8 @@ Record the revision, exact commands, results and remaining gaps for
 each change. A local pass applies only to the tested revision.
 
 - **Compiler.** [A1](#a1-owner-transfers) covers the three TE018 cases.
-  Next is A2, replacing the lexical scan in F38 recovery with resolver
-  `SymbolId` references.
+  [A2](#a2-diagnostic-recovery) replaces the F38 name scan. Next is the
+  FW-07/F04 temporary receiver review in A3.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -20,6 +20,43 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### A2 diagnostic recovery
+
+2026-12-15, based on `a15d6d2`. The resolver records the defining
+`SymbolId` and the declaration containing each reference. This matters for
+a trailing extension whose implicit target reuses the type declaration's
+span. It also keeps an associated function's body separate from adjacent
+receiver methods. Type facts supply selected methods, operators and
+contextual enum constructors. Anonymous functions lower with their parent.
+
+F38 follows reverse dependencies from a failed declaration through headers,
+including default results. A failure in a body stops there. A program with
+errors still cannot produce an artifact. The four-attempt validation limit
+and the syntax and name-resolution gates are unchanged.
+
+- [Resolver tests](../../../crates/memobits-resolve/tests/roots.rs) check
+  use sites across shadowing and qualified calls, including the existing
+  ME008 check when a type parameter shadows an imported function.
+- [CLI tests](../../../crates/memobits-cli/tests/check_cli.rs) and
+  [LSP tests](../../../crates/memobits-cli/tests/lsp.rs) cover shadowed
+  locals, comments, strings, fields, re-exports, generic parameters,
+  receiver selection, extension headers, closures and default results.
+  The initial CLI and LSP regressions lost the independent BE001 on the
+  baseline. Extension, closure and default-result cases also caught
+  incorrect dependency edges during review.
+- The [generic method suite](../../../crates/memobits-cli/tests/f4_followups.rs)
+  caught a panic during recovery when an invalid method failed before
+  specialization. Failed expressions now mark the use site even without
+  a function ID. A child of an untyped closure is skipped with its parent
+  without disabling recovery for independent functions.
+
+Local checks on Linux with Rust 1.99.0 used two build jobs and two test
+threads with incremental compilation and debug info disabled.
+`cargo fmt --all -- --check`, `cargo check --locked --workspace` and
+`cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+`cargo test --locked -p memobits-resolve` passed 50 tests. The workspace
+run includes 24 `check_cli`, 8 `lsp` and 9 `f4_followups` tests, all passing.
 
 ### A1 owner transfers
 
@@ -165,9 +202,8 @@ revision for platform-specific results.
   is bounded at four whole-program lowerings. Validation reports every
   failing function at once, so one retry usually suffices. When the bound
   runs out, no ownership diagnostics are added, as before this change.
-- Follow-up: replace the lexical scan with resolver `SymbolId` references
-  so that dependents are exact and same-named independent code is no
-  longer skipped.
+- The follow-up to replace the lexical scan was completed in
+  [A2](#a2-diagnostic-recovery).
 - Name-resolution and syntax errors still stop before type checking, and
   diagnostics without a source location keep the phase gate.
 - New CLI tests cover a bad signature, a bad field type, a bad extension

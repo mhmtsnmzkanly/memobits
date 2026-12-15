@@ -681,7 +681,7 @@ fn lsp_reports_ownership_errors_beside_declaration_errors() {
     let source = r#"fn broken(var text: borrow string) -> i32 { 1 }
 fn dependent() -> i32 { let owned := "a".concat("b"); take(owned); broken(owned.borrow()) }
 fn take(value: string) {}
-fn main() { let value := "hello".concat("!"); take(value); take(value); }
+fn main() { let broken := "hello".concat("!"); take(broken); take(broken); }
 "#;
     fixture.write("src/main.mb", source);
     let uri = path_to_uri(&fixture.0.join("src/main.mb")).unwrap();

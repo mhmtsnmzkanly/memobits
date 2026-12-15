@@ -77,10 +77,15 @@ storage. See the [loan tests](../../crates/memobits-analysis/tests/disjoint_loan
 Project checks and the language server can report ownership errors in
 independent functions after a type error. An invalid body skips that body.
 An invalid declaration also skips dependent declarations and bodies.
-Dependency matching uses names, so unrelated code using the same name can
-be skipped. Syntax errors, name-resolution errors and type errors without
-a source location still block ownership analysis. No artifact is emitted
-when checking fails.
+A shadowing local, a same-named function in another module or a method
+on a different receiver can still be checked. Imported aliases and public
+re-exports refer to the original declaration. See the
+[recovery tests](../../crates/memobits-cli/tests/check_cli.rs).
+
+Syntax errors, name-resolution errors and type errors without a source
+location still block ownership analysis. Recovery requires validated IR and
+can stop after four lowering attempts. No artifact is emitted when checking
+fails.
 
 ### Tuple ownership (F39)
 

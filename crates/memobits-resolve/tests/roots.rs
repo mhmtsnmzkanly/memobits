@@ -990,3 +990,59 @@ fn named_and_default_arguments_desugar_and_reject_invalid_calls() {
         );
     }
 }
+
+#[test]
+fn references_resolve_to_declarations_and_exclude_local_bindings() {
+    let f = Fixture::new("pub fn add(a: i32, b: i32) -> i32 { a + b }");
+    let source = r#"use self::math::add as sum;
+type Point { x: i32 }
+fn read(p: Point) -> i32 { p.x }
+fn main() -> i32 {
+    let sum := sum(1, 2);
+    read(Point { x: sum }) + math::add(3, 4)
+}"#;
+    fs::write(f.0.join("src/main.mb"), source).unwrap();
+    let project = Project::load(&f.0, None).unwrap();
+    let app = resolve(&project, Target::Application);
+    assert!(app.diagnostics.is_empty(), "{:?}", app.diagnostics);
+    let uses = |module, name| {
+        let id = app.symbols.lookup(module, name).unwrap();
+        let mut spans = app
+            .symbols
+            .references()
+            .iter()
+            .filter(|usage| usage.target == id)
+            .map(|usage| &source[usage.span.start..usage.span.end])
+            .collect::<Vec<_>>();
+        spans.sort();
+        spans
+    };
+    assert_eq!(uses("math", "add"), ["math::add", "sum"]);
+    assert_eq!(uses("main", "Point"), ["Point", "Point { x: sum }"]);
+    assert_eq!(uses("main", "read"), ["read"]);
+}
+
+#[test]
+fn shadowed_imports_keep_their_definition_checks_without_creating_type_dependencies() {
+    let f = Fixture::new("pub fn T() {}");
+    fs::write(
+        f.0.join("src/main.mb"),
+        "use math::T; fn identity<T>(x: T) -> T { x } fn main() { identity(42); }",
+    )
+    .unwrap();
+    let project = Project::load(&f.0, None).unwrap();
+    let app = resolve(&project, Target::Application);
+    assert!(
+        app.diagnostics
+            .iter()
+            .any(|d| d.code.to_string() == "ME008"),
+        "{:?}",
+        app.diagnostics
+    );
+    let id = app.symbols.lookup("math", "T").unwrap();
+    assert!(app
+        .symbols
+        .references()
+        .iter()
+        .all(|usage| usage.target != id));
+}

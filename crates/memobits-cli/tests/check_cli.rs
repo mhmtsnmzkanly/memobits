@@ -349,3 +349,162 @@ fn independent() {
         assert!(!f.0.join("target").exists(), "{command}");
     }
 }
+
+#[test]
+fn recovery_distinguishes_shadowing_and_non_references() {
+    for body in [
+        r#"let broken := "a".concat("b"); take(broken); take(broken);"#,
+        r#"let x := "broken".concat("b"); take(x); take(x);"#,
+        r#"// broken
+let x := "a".concat("b"); take(x); take(x);"#,
+        r#"let x := Data { broken: 1 }; let s := "a".concat("b"); take(s); take(s);"#,
+    ] {
+        let f = fixture(&format!(
+            "fn broken(var text: borrow string) {{}}\ntype Data {{ broken: i32 }}\nfn take(s: string) {{}}\nfn main() {{ {body} }}"
+        ));
+        let output = f.run(&["check"]);
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error_codes(&text), ["TE017", "BE001"], "{body}: {text}");
+        assert!(!f.0.join("target").exists());
+    }
+}
+
+#[test]
+fn recovery_tracks_reexports_without_poisoning_same_named_functions() {
+    let f = fixture(
+        r#"use api::renamed as bad;
+fn broken() {}
+fn take(s: string) {}
+fn dependent() { bad("x"); let s := "x".concat("y"); take(s); take(s); }
+fn main() { broken(); let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    f.write("src/api.mb", "pub use other::broken as renamed;");
+    f.write("src/other.mb", "pub fn broken(var text: borrow string) {}");
+    for command in ["check", "build", "run", "test", "ownership-project"] {
+        let output = f.run(&[command]);
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error_codes(&text), ["TE017", "BE001"], "{command}: {text}");
+        assert!(text.contains("main.mb:5:"), "{command}: {text}");
+        assert!(!f.0.join("target").exists());
+    }
+}
+
+#[test]
+fn recovery_distinguishes_methods_by_receiver() {
+    let f = fixture(
+        r#"type Bad { n: i32 } extend { fn read(borrow self, var s: borrow string) {} }
+type Good { n: i32 } extend { fn read(borrow self, s: borrow string) {} }
+fn take(s: string) {}
+fn dependent(b: borrow Bad) { b.read("x"); let s := "x".concat("y"); take(s); take(s); }
+fn main() { let g := Good { n: 1 }; g.read("x"); let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE017", "BE001"], "{text}");
+    assert!(text.contains("main.mb:5:"), "{text}");
+}
+
+#[test]
+fn recovery_separates_associated_bodies_and_trailing_extension_headers() {
+    let f = fixture(
+        r#"interface Measure { fn measure(borrow self) -> i32; }
+type Holder<T> where T: Measure { item: T }
+type Bad { holder: Holder<i32> } extend {
+    fn read(borrow self) { let s := "x".concat("y"); take(s); take(s); }
+}
+fn broken(var text: borrow string) {}
+fn take(s: string) {}
+type Good { n: i32 } extend {
+    fn associated() { broken("x"); }
+    fn read(borrow self) { let s := "x".concat("y"); take(s); take(s); }
+}
+fn main() { let g := Good { n: 1 }; g.read(); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("TE007") && text.contains("TE017"), "{text}");
+    assert_eq!(text.matches("error[BE001]").count(), 1, "{text}");
+    assert!(text.contains("main.mb:10:"), "{text}");
+}
+
+#[test]
+fn recovery_skips_the_enclosing_body_for_a_bad_method_in_a_closure() {
+    let f = fixture(
+        r#"type Bad { n: i32 } extend { fn read(borrow self, var s: borrow string) {} }
+fn take(s: string) {}
+fn dependent() {
+    let f := fn() { let b := Bad { n: 1 }; b.read("x"); };
+    f();
+    let s := "x".concat("y"); take(s); take(s);
+}
+fn main() { let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE017", "BE001"], "{text}");
+    assert!(text.contains("main.mb:8:"), "{text}");
+}
+
+#[test]
+fn recovery_propagates_method_dependencies_through_default_results() {
+    let f = fixture(
+        r#"type Bad { n: i32 } extend { fn read(borrow self, var s: borrow string) -> i32 { 1 } }
+fn take(s: string) {}
+fn value(b: borrow Bad) -> i32 defaults b.read("a") { return; }
+fn dependent(b: borrow Bad) { value(b); let s := "x".concat("y"); take(s); take(s); }
+fn main() { let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE017", "BE001"], "{text}");
+    assert!(text.contains("main.mb:5:"), "{text}");
+}
+
+#[test]
+fn recovery_respects_type_parameters_shadowing_imports() {
+    let f = fixture(
+        r#"use other::T;
+fn take(s: string) {}
+fn identity<T>(a: T) -> T { let x := "x".concat("y"); take(x); take(x); a }
+fn main() { identity(42); }"#,
+    );
+    f.write(
+        "src/other.mb",
+        r#"pub interface Measure { fn measure(borrow self) -> i32; }
+pub type Holder<T> where T: Measure { pub item: T }
+pub type T { pub holder: Holder<i32> }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE007", "BE001"], "{text}");
+    assert!(text.contains("main.mb:3:"), "{text}");
+}
+
+#[test]
+fn recovery_skips_calls_without_a_generic_method_specialization() {
+    let f = fixture(
+        r#"type Wrap<T> { v: T } extend { fn dup<T>(borrow self, x: T) -> u32 { 1 } }
+type Good { n: i32 } extend { fn dup(borrow self) {} }
+fn take(s: string) {}
+fn dependent() { let w := Wrap<u32> { v: 1 }; w.dup(true); }
+fn main() { let g := Good { n: 1 }; g.dup(); let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE007", "BE001"], "{text}");
+    assert!(text.contains("main.mb:5:"), "{text}");
+}
+
+#[test]
+fn recovery_keeps_independent_errors_when_an_outer_closure_has_no_facts() {
+    let f = fixture(
+        r#"fn broken(var text: borrow string) {}
+fn invalid() { let outer := fn(x) { let inner := fn() -> i32 { 1 }; inner(); }; }
+fn take(s: string) {}
+fn main() { let s := "x".concat("y"); take(s); take(s); }"#,
+    );
+    let output = f.run(&["check"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error_codes(&text), ["TE017", "TE002", "BE001"], "{text}");
+    assert!(text.contains("main.mb:4:"), "{text}");
+}
