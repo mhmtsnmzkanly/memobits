@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B5 and C1 are the next independent tracks.
+  B6 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,28 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B5 postfix updates
+
+2026-12-15, baseline `111f9c4`. The parser reported SE002 at the
+terminator of an update. Recognize a pair of adjacent signs only before
+a semicolon and expand to the existing compound assignment with integer
+one. Preserve ordinary binary and unary signs, including `x--y`. Check
+place evaluation, integer overflow and underflow, diagnostics and formatting.
+Astra 6.3 High confirmed nominal AddAssign dispatch, nested index evaluation,
+closure and tuple updates and rejection of invalid float and loan cases.
+
+Linux, Rust 1.99.0, B1 settings. Formatting and Clippy passed. All 70 syntax
+and 20 CLI tests passed, none ignored. The [guide](../../../examples/guide/README.md)
+passed 322 tests from source and standalone test Wasm. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p memobits-syntax --all-targets -- -D warnings
+cargo test --locked -p memobits-syntax --test parser --test f3_literals
+cargo test --locked -p memobits-cli --test postfix_updates --test multiple_assignment --test labelled_loops --test lsp
+```
 
 ### B4 labelled loops
 

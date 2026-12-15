@@ -1631,3 +1631,27 @@ fn loop_labels_are_lexical_and_do_not_cross_function_boundaries() {
         );
     }
 }
+
+#[test]
+fn postfix_updates_leave_adjacent_arithmetic_alone() {
+    let source =
+        "fn f() { var x := 2; x++; x-- /* keep */; let n := x--x; let m := x++x; let z := --x; }";
+    let body = function_body(source);
+    for (statement, op) in body.statements[1..3].iter().zip(["+=", "-="]) {
+        assert!(matches!(&statement.kind, StatementKind::Assign {operator, ..} if operator == op));
+    }
+    let formatted = memobits_syntax::format::format_source(SourceId(0), source).unwrap();
+    assert!(formatted.contains("x++;"), "{formatted}");
+    assert!(formatted.contains("x--"), "{formatted}");
+    for bad in ["let y := x++;", "x + +;", "f(x++);", "return x--;", "x++"] {
+        let parsed = parse(SourceId(0), &format!("fn f() {{ {bad} }}"));
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.code.to_string() == "SE002"),
+            "{bad}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}

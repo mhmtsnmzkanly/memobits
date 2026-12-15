@@ -64,6 +64,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | NUM-04 | Shipped | Explicit `as` casts between integer and floating-point types. | [numeric_casts](../../examples/guide/src/numbers.mb) |
 | NUM-05 | Shipped | Integer bitwise operations and shifts across widths. | [bit_operations_on_every_width](../../examples/guide/src/numbers.mb) |
 | NUM-06 | Shipped | Bitwise compound assignments and primitive integer complement. | [bitwise_complement](../../examples/guide/src/numbers.mb), [tests](../../crates/memobits-cli/tests/g8_complement_self.rs) |
+| NUM-07 | Shipped | Postfix increment and decrement statements use compound assignment with integer one. | [postfix_updates](../../examples/guide/src/numbers.mb), [tests](../../crates/memobits-cli/tests/postfix_updates.rs) |
 | FN-01 | Partial | Function values move. Closures may capture loans or own their environment. No exported function values. | [function_values_are_move_only_and_lent](../../examples/guide/src/functions.mb), [closures_capture_by_borrow_and_share](../../examples/guide/src/functions.mb) |
 | FN-02 | Shipped | `Self` in extensions denotes the extended type, including generic arguments. | [self_in_extend_blocks](../../examples/guide/src/generics.mb) |
 

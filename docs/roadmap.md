@@ -56,7 +56,7 @@ Add executable guide coverage before marking it shipped.
 2. Implemented [B2 grouped bindings](../examples/guide/src/ownership.mb) for `let` and `var` (L04).
 3. Implemented [B3 multiple assignment](../examples/guide/src/ownership.mb) to disjoint places (L05).
 4. Implemented [B4 labelled loops](../examples/guide/src/numbers.mb) and targeted `break`/`continue` (L08).
-5. Increment and decrement updates.
+5. Implemented [B5 increment and decrement statements](../examples/guide/src/numbers.mb).
 6. Stepped and reversed ranges in loop headers, then range values (L09).
 7. Contextual nominal enum unit variants; payload variants later.
 8. Value and construction syntax for bodyless types (TYPE-04).

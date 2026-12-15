@@ -12,6 +12,23 @@ pub(crate) fn diagnostic(number: u16, span: Span, message: impl Into<String>) ->
     d.span = Some(span);
     d
 }
+// Merge adjacent signs only before a semicolon, after skipping comments.
+// Elsewhere `a--b` still means subtraction of a negated operand.
+fn join_update_signs(tokens: &mut Vec<Token>) {
+    let [.., first, second] = tokens.as_mut_slice() else {
+        return;
+    };
+    let (TokenKind::Symbol(left), TokenKind::Symbol(right)) = (&mut first.kind, &second.kind)
+    else {
+        return;
+    };
+    if first.span.end == second.span.start && matches!(left.as_str(), "+" | "-") && left == right {
+        left.push_str(right);
+        first.span.end = second.span.end;
+        tokens.pop();
+    }
+}
+
 /// Lex UTF-8 text; all locations are byte offsets on scalar boundaries.
 /// SE001 denotes a lexical error.
 pub fn lex(source: SourceId, text: &str) -> LexResult {
@@ -107,6 +124,9 @@ pub fn lex(source: SourceId, text: &str) -> LexResult {
             ));
             continue;
         };
+        if c == ';' {
+            join_update_signs(&mut tokens);
+        }
         tokens.push(Token {
             span: Span {
                 source,

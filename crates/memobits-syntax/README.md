@@ -23,6 +23,11 @@ Grouped simple bindings such as `let a := 1, b := a;` expand to consecutive
 `StatementKind::Binding` nodes with distinct spans. The formatter preserves
 the commas. If parsing a group fails, recovery discards its entire prefix.
 
+Postfix update statements expand to compound assignments with a synthetic
+integer one at the signs' span. Only adjacent matching signs immediately
+before a terminator form an update token. Comments before the terminator
+do not affect recognition.
+
 Multiple assignment `a, b = b, a;` retains the group as
 `StatementKind::MultipleAssign` with one plain assignment per pair.
 Analysis and lowering use the group boundary to separate evaluation

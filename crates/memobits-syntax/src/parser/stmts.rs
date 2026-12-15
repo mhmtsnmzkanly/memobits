@@ -388,7 +388,19 @@ impl Parser {
             } else {
                 self.expr(0)?
             };
-            if self.at(",") {
+            if self.at("++") || self.at("--") {
+                let operator = if self.at("++") { "+=" } else { "-=" };
+                let span = self.bump().span;
+                self.expect(";")?;
+                StatementKind::Assign {
+                    target: e,
+                    operator: operator.into(),
+                    value: Node {
+                        span,
+                        kind: ExprKind::Number("1".into()),
+                    },
+                }
+            } else if self.at(",") {
                 let mut targets = vec![e];
                 while self.eat(",") {
                     targets.push(self.expr(0)?);

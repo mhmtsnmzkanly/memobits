@@ -1240,7 +1240,7 @@ impl<'a> Formatter<'a> {
         let p = self.prev_text(st.prev);
         let prev_generic_close =
             matches!(st.prev, Prev::Tok(i) if self.generic[i] && self.sym(i) == ">");
-        if !is_group && matches!(c, "," | ";") {
+        if !is_group && matches!(c, "," | ";" | "++" | "--") {
             return false;
         }
         if matches!(c, "." | "?." | "::" | ".." | "..=") && !is_group {

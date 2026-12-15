@@ -76,6 +76,14 @@ The manifest is being redesigned per host (see section 15).
   disjoint. Tuple labels and indices identify the same underlying slots.
   Two different handles with the same owner are conservatively treated as
   overlapping. Use `swap` to exchange owned projections without a partial move.
+- Postfix updates are statements. `place++;` and `place--;` mean
+  `place += 1;` and `place -= 1;`. The place is evaluated once. The
+  usual mutability, loan, operator selection and overflow rules apply.
+  The integer literal takes its ordinary context. For a float, write
+  `x += 1.0;` or `x -= 1.0;`. Updates produce no expression value.
+  The signs must be adjacent and followed by a semicolon, allowing
+  whitespace and comments before the semicolon. Elsewhere `x--y` means
+  `x - -y` and `++x` applies unary plus twice without updating `x`.
 - Primitive values (integers, floats, `bool`, `char`) and payload-free enums
   are copied implicitly when bound, assigned, passed or returned.
 - Structs, tuples, enums with payloads, arrays, `string`, `List`, `Box` and
@@ -466,7 +474,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Stepped and reversed ranges and range values, increment and decrement updates.
+- Stepped and reversed ranges and range values.
 - Struct field default values, evaluated per instance.
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;

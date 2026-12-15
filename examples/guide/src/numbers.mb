@@ -290,6 +290,20 @@ test fn bitwise_complement() {
     assert(LOW_NIBBLE_MASK == 15);
 }
 
+// Postfix updates are statements. They evaluate the place once and use
+// the same checked arithmetic as += 1 and -= 1.
+test fn postfix_updates() {
+    var n: u8 = 41;
+    n++;
+    assert(n == 42);
+    n--;
+    assert(n == 41);
+    var values: array<i32, 2> = [3, 4];
+    values[1]--;
+    assert(values[0] == 3);
+    assert(values[1] == 3);
+}
+
 // A label targets an enclosing loop. Unlabelled jumps still use the nearest one.
 test fn labelled_loop_exits() {
     var rows := 0, cells := 0;
