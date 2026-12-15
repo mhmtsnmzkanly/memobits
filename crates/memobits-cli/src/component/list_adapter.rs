@@ -1,5 +1,9 @@
 //! Canonical ABI adapter for owned Memobits lists of primitives and strings.
 
+use super::adapter_emit::{header_realloc_body, HEADER_BYTES, RELEASE_IMPORT, RESERVE_IMPORT};
+use super::list_shape::{
+    is_string_list, is_supported_element, list_depth, list_leaf, primitive_supported,
+};
 use memobits_ir::{Function, Primitive, Type};
 use wasm_encoder::{
     BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction,
@@ -7,9 +11,6 @@ use wasm_encoder::{
 };
 
 const MAIN_IMPORT: u32 = 0;
-const RELEASE_IMPORT: u32 = 1;
-const RESERVE_IMPORT: u32 = 2;
-const HEADER_BYTES: i32 = 8;
 const LIST_DESCRIPTOR_BYTES: i32 = 12;
 const STRING_DESCRIPTOR_BYTES: i32 = 12;
 const MAX_WASM_BYTES: i64 = 0xffff_fff7;
@@ -28,35 +29,7 @@ pub(super) fn supports_list(ty: &Type) -> bool {
     let depth = list_depth(ty);
     is_supported_element(element)
         && depth <= MAX_COMPONENT_LIST_DEPTH
-        && (depth <= 3
-            || list_leaf(ty).is_some_and(primitive_supported)
-            || list_leaf(ty) == Some(&Type::String))
-}
-
-fn primitive_supported(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Primitive(
-            Primitive::Bool
-                | Primitive::Char
-                | Primitive::I8
-                | Primitive::I16
-                | Primitive::I32
-                | Primitive::I64
-                | Primitive::U8
-                | Primitive::U16
-                | Primitive::U32
-                | Primitive::U64
-                | Primitive::F32
-                | Primitive::F64
-        )
-    )
-}
-
-fn is_supported_element(ty: &Type) -> bool {
-    *ty == Type::String
-        || primitive_supported(ty)
-        || matches!(ty, Type::List(element) if is_supported_element(element))
+        && (depth <= 3 || primitive_supported(list_leaf(ty)) || *list_leaf(ty) == Type::String)
 }
 
 fn element_type(ty: &Type) -> Result<&Primitive, String> {
@@ -82,42 +55,20 @@ fn width(primitive: &Primitive) -> i32 {
     }
 }
 
-fn is_string_list(ty: &Type) -> bool {
-    matches!(ty, Type::List(element) if **element == Type::String)
-}
-
 fn is_nested_list(ty: &Type) -> bool {
     list_depth(ty) >= 2 && is_supported_element(ty)
 }
 
 fn is_nested_string_list(ty: &Type) -> bool {
-    list_depth(ty) == 2 && list_leaf(ty) == Some(&Type::String)
-}
-
-fn list_depth(ty: &Type) -> usize {
-    let mut depth = 0;
-    let mut current = ty;
-    while let Type::List(element) = current {
-        depth += 1;
-        current = element;
-    }
-    depth
-}
-
-fn list_leaf(ty: &Type) -> Option<&Type> {
-    let mut current = ty;
-    while let Type::List(element) = current {
-        current = element;
-    }
-    Some(current)
+    list_depth(ty) == 2 && *list_leaf(ty) == Type::String
 }
 
 fn is_deep_primitive_list(ty: &Type) -> bool {
-    list_depth(ty) == 3 && is_nested_list(ty) && list_leaf(ty).is_some_and(primitive_supported)
+    list_depth(ty) == 3 && is_nested_list(ty) && primitive_supported(list_leaf(ty))
 }
 
 fn is_deep_string_list(ty: &Type) -> bool {
-    list_depth(ty) == 3 && is_nested_list(ty) && list_leaf(ty) == Some(&Type::String)
+    list_depth(ty) == 3 && is_nested_list(ty) && *list_leaf(ty) == Type::String
 }
 
 fn is_recursive_list(ty: &Type) -> bool {
@@ -296,7 +247,7 @@ pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter,
         has_recursive_lists.then_some(normalize_result_function),
     )?);
     if has_list_parameter {
-        code.function(&realloc_body());
+        code.function(&header_realloc_body(8));
     }
     if has_recursive_lists {
         code.function(&recursive_copy_list_body(copy_list_function));
@@ -308,7 +259,7 @@ pub(super) fn encode(function: &Function, memory: MemoryType) -> Result<Adapter,
         if is_recursive_list(&function.signature.result) {
             code.function(&recursive_post_return_body(
                 list_depth(&function.signature.result) as i32,
-                list_leaf(&function.signature.result) == Some(&Type::String),
+                *list_leaf(&function.signature.result) == Type::String,
                 cleanup_result_function,
             ));
         } else {
@@ -484,10 +435,10 @@ fn adapter_body(
                 .local_get(length)
                 .i32_const(list_depth(&parameter.ty) as i32)
                 .i32_const(match list_leaf(&parameter.ty) {
-                    Some(Type::Primitive(primitive)) => width(primitive),
+                    Type::Primitive(primitive) => width(primitive),
                     _ => 0,
                 })
-                .i32_const(i32::from(list_leaf(&parameter.ty) == Some(&Type::String)))
+                .i32_const(i32::from(*list_leaf(&parameter.ty) == Type::String))
                 .local_get(descriptor_local)
                 .i32_const(HEADER_BYTES)
                 .i32_add()
@@ -573,7 +524,7 @@ fn adapter_body(
                 length,
                 data_block_local,
                 nested_primitive(&parameter.ty).or_else(|| match list_leaf(&parameter.ty) {
-                    Some(Type::Primitive(primitive)) => Some(*primitive),
+                    Type::Primitive(primitive) => Some(*primitive),
                     _ => None,
                 }),
                 string_index_local,
@@ -683,7 +634,7 @@ fn adapter_body(
             .i32_add()
             .i32_const(list_depth(&function.signature.result) as i32)
             .i32_const(i32::from(
-                list_leaf(&function.signature.result) == Some(&Type::String),
+                *list_leaf(&function.signature.result) == Type::String,
             ))
             .local_get(result_block_local)
             .i32_const(HEADER_BYTES)
@@ -766,7 +717,7 @@ fn adapter_body(
                 .local_get(source)
                 .local_get(length)
                 .i32_const(list_depth(&parameter.ty) as i32)
-                .i32_const(i32::from(list_leaf(&parameter.ty) == Some(&Type::String)))
+                .i32_const(i32::from(*list_leaf(&parameter.ty) == Type::String))
                 .i32_const(0)
                 .call(release_input_function.expect("recursive List input releaser"));
         } else if is_deep_string_list(&parameter.ty) {
@@ -840,77 +791,6 @@ fn adapter_body(
     }
     body.instruction(&I::End);
     Ok(body)
-}
-
-fn realloc_body() -> WasmFunction {
-    const OLD_PTR: u32 = 0;
-    const OLD_SIZE: u32 = 1;
-    const ALIGN: u32 = 2;
-    const NEW_SIZE: u32 = 3;
-    const BLOCK: u32 = 4;
-    const NEW_PTR: u32 = 5;
-    const COPY_LEN: u32 = 6;
-    let mut body = WasmFunction::new([(3, ValType::I32)]);
-    body.instructions()
-        .local_get(ALIGN)
-        .i32_eqz()
-        .local_get(ALIGN)
-        .i32_const(8)
-        .i32_gt_u()
-        .i32_or()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end();
-    body.instructions()
-        .local_get(NEW_SIZE)
-        .i32_eqz()
-        .if_(BlockType::Result(ValType::I32))
-        .local_get(OLD_PTR)
-        .if_(BlockType::Empty)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER_BYTES)
-        .i32_sub()
-        .call(RELEASE_IMPORT)
-        .end()
-        .i32_const(0)
-        .else_()
-        .local_get(NEW_SIZE)
-        .call(RESERVE_IMPORT)
-        .local_tee(BLOCK)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end()
-        .local_get(BLOCK)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .local_set(NEW_PTR)
-        .local_get(OLD_SIZE)
-        .local_get(NEW_SIZE)
-        .i32_lt_u()
-        .if_(BlockType::Result(ValType::I32))
-        .local_get(OLD_SIZE)
-        .else_()
-        .local_get(NEW_SIZE)
-        .end()
-        .local_set(COPY_LEN)
-        .local_get(OLD_PTR)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .else_()
-        .local_get(NEW_PTR)
-        .local_get(OLD_PTR)
-        .local_get(COPY_LEN)
-        .memory_copy(0, 0)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER_BYTES)
-        .i32_sub()
-        .call(RELEASE_IMPORT)
-        .end()
-        .local_get(NEW_PTR)
-        .end()
-        .end();
-    body
 }
 
 pub(super) fn recursive_copy_list_body(function_index: u32) -> WasmFunction {

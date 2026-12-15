@@ -189,15 +189,11 @@ pub(super) fn encode_frames_traced(
         .collect::<Vec<_>>();
     // `read_line` becomes two raw imports (length, then copy) behind one wrapper.
     let is_read_line =
-        |function: &Function| host_import(function) == Some(("memobits:console", "read_line"));
+        |function: &Function| console_import(function) == Some(ConsoleImport::ReadLine);
     // `read_into` / `read_line_into`: the wrapper passes the array address and
     // its declared byte length to a `(ptr, len) -> i32` import.
-    let is_sized_read = |function: &Function| {
-        matches!(
-            host_import(function),
-            Some(("memobits:console", "read_into" | "read_line_into"))
-        )
-    };
+    let is_sized_read =
+        |function: &Function| console_import(function).is_some_and(ConsoleImport::is_sized_read);
     let read_line_imports = selected
         .iter()
         .filter(|function| is_read_line(function))
@@ -392,7 +388,7 @@ pub(super) fn encode_frames_traced(
                 || package_enum_supported(program, &signature.result)
                 || package_array_supported(program, &signature.result)
         }) || program.functions.iter().any(|function| {
-            host_import(function).is_some_and(|(module, _)| module.starts_with("memobits:package:"))
+            host_import(function).is_some_and(|(module, _)| is_package_module(module))
                 && (function.signature.parameters.iter().any(|parameter| {
                     parameter.ty == Type::String
                         || parameter.access != memobits_ir::Access::Owned
@@ -421,7 +417,7 @@ pub(super) fn encode_frames_traced(
     }
     let console_write_str = selected
         .iter()
-        .any(|function| host_import(function) == Some(("memobits:console", "write_str")));
+        .any(|function| console_import(function) == Some(ConsoleImport::WriteStr));
     let console_read_line = selected.iter().any(|function| is_read_line(function));
     let console_sized_read = selected.iter().any(|function| is_sized_read(function));
     if entry.is_some()
@@ -779,7 +775,7 @@ pub(super) fn encode_frames_traced(
                 functions.function(*type_index);
                 indices.insert(*id, wrapper_index);
                 host_wrappers.push(HostWrapper::ReadLine(raw_length, raw_length + 1, payload));
-            } else if module == "memobits:console" && name == "write_str" {
+            } else if console_import(function) == Some(ConsoleImport::WriteStr) {
                 let raw_import = indices[id];
                 import_section.import(
                     module,

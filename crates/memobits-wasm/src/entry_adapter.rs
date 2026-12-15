@@ -438,8 +438,8 @@ pub(super) fn outcome_entry(
                     };
                     if definition.entry_outcome != Some(memobits_ir::EntryOutcome::Option)
                         || definition.error_ancestry.is_some()
-                        || some.name != "Some"
-                        || none.name != "None"
+                        || [some.name.as_str(), none.name.as_str()]
+                            != memobits_ir::EntryOutcome::Option.variants()
                         || !none.payload.is_empty()
                     {
                         return Err("nested application entry options require standard scalar options".into());
@@ -529,8 +529,8 @@ pub(super) fn outcome_entry(
                 TypeDefKind::Enum { variants } => match variants.as_slice() {
                     [some, none]
                         if definition.entry_outcome == Some(memobits_ir::EntryOutcome::Option)
-                            && some.name == "Some"
-                            && none.name == "None"
+                            && [some.name.as_str(), none.name.as_str()]
+                                == memobits_ir::EntryOutcome::Option.variants()
                             && none.payload.is_empty()
                             && definition.error_ancestry.is_none() =>
                     {

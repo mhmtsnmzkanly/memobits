@@ -1,0 +1,241 @@
+//! Function body compilation: locals, frame setup and the block loop.
+use super::*;
+
+#[allow(clippy::too_many_arguments)]
+/// What a function body needs to create and call function values: the table
+/// slot of each function used as a value, and the Wasm type of each indirect
+/// call (by output value).
+pub(crate) struct FunctionValues<'a> {
+    pub(crate) slots: &'a BTreeMap<u32, u32>,
+    pub(crate) calls: &'a HashMap<u32, u32>,
+    pub(crate) borrowed_result_calls: &'a HashSet<u32>,
+}
+
+pub(crate) fn borrowed_result_calls(
+    program: &Program,
+    function: &Function,
+    indirect: &HashMap<u32, memobits_ir::Signature>,
+) -> HashSet<u32> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| {
+            let (InstructionKind::Call { callee, .. }, Some(output)) =
+                (&instruction.kind, instruction.output)
+            else {
+                return None;
+            };
+            let returns_borrow = match callee.source {
+                Source::Function(target) => program
+                    .functions
+                    .get(target.0 as usize)
+                    .is_some_and(|target| target.signature.borrowed_result_source.is_some()),
+                _ => indirect
+                    .get(&output.0)
+                    .is_some_and(|signature| signature.borrowed_result_source.is_some()),
+            };
+            returns_borrow.then_some(output.0)
+        })
+        .collect()
+}
+
+pub(crate) fn compile_function(
+    program: &Program,
+    function: &Function,
+    indices: &BTreeMap<u32, u32>,
+    values: &FunctionValues,
+    frame_size: u32,
+    observe: bool,
+    structs: &[StructLayout],
+    stack_size: u32,
+    strings: &BTreeMap<&str, u32>,
+    heap_locals: &HashSet<LocalId>,
+    heap_copy_index: Option<u32>,
+    string_append_index: Option<u32>,
+    list_reserve_index: Option<u32>,
+    list_shrink_index: Option<u32>,
+    utf8: Option<(u32, &Program)>,
+    fmt: Option<u32>,
+    traps: &mut Traps,
+) -> Result<WasmFunction, String> {
+    let layout = FrameLayout::for_function_in(&program.types, structs, function, stack_size)
+        .map_err(|error| error.message)?;
+    let result_is_array = is_aggregate(function.signature.result.as_ref());
+    let returns_borrowed_view = function.signature.borrowed_result_source.is_some();
+    // Wasm parameters: source parameters plus hidden result and view storage.
+    let param_count = function.signature.parameters.len() as u32
+        + u32::from(result_is_array)
+        + u32::from(returns_borrowed_view);
+    let mut local_types = function
+        .locals
+        .iter()
+        .map(|local| wasm_type(&local.ty))
+        .collect::<Vec<_>>();
+    local_types.extend(function.values.iter().map(wasm_type));
+    let max_array_depth = function
+        .locals
+        .iter()
+        .map(|local| max_string_array_depth(&program.types, &local.ty, &mut HashSet::new()))
+        .chain(
+            function
+                .values
+                .iter()
+                .map(|ty| max_string_array_depth(&program.types, ty, &mut HashSet::new())),
+        )
+        .max()
+        .unwrap_or(0);
+    local_types.push(ValType::I32); // dispatcher program counter
+    local_types.push(ValType::I64); // exact wide intermediate for <= 32-bit ints
+    local_types.push(ValType::I32); // integer power exponent countdown
+    let has_string_search = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction.kind, InstructionKind::StringSearch { .. }));
+    if has_string_search {
+        local_types.extend([ValType::I32, ValType::I32, ValType::I32]);
+    }
+    if frame_size != 0 {
+        local_types.push(ValType::I32);
+    } // activation frame base
+    let cleanup_local_count = 1usize.saturating_add(max_array_depth.saturating_mul(2));
+    local_types.extend(std::iter::repeat_n(ValType::I32, cleanup_local_count));
+    let locals = local_types
+        .into_iter()
+        .map(|ty| (1, ty))
+        .collect::<Vec<_>>();
+    let pc = param_count + function.locals.len() as u32 + function.values.len() as u32;
+    let scratch64 = pc + 1;
+    let power_count = scratch64 + 1;
+    let search_scratch = power_count + 1;
+    let cleanup_base =
+        power_count + 1 + if has_string_search { 3 } else { 0 } + u32::from(frame_size != 0);
+    let mut wasm = WasmFunction::new(locals);
+    let body = &mut wasm;
+    let frame = (frame_size != 0).then_some(FrameState {
+        base: power_count + 1 + if has_string_search { 3 } else { 0 },
+        size: frame_size,
+        limit: FRAME_START + stack_size,
+    });
+    if let Some(frame) = frame {
+        frame.enter(body);
+        if observe {
+            // Test-only watermark in the allocated frame: its own base address.
+            body.instruction(&WasmInstruction::LocalGet(frame.base));
+            body.instruction(&WasmInstruction::LocalGet(frame.base));
+            body.instruction(&WasmInstruction::I32Store(wasm_encoder::MemArg {
+                offset: 0,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(0),
+                ordering: None,
+            }));
+        }
+    }
+    for (index, local) in function.parameter_locals.iter().enumerate() {
+        let site = traps.site(Some(function.span));
+        guard_parameter(
+            body,
+            site,
+            index as u32,
+            &function.locals[local.0 as usize].ty,
+        )?;
+        if let Some(slot) = layout.slots.get(&local.0) {
+            emit_address(body, frame.ok_or("owner cell requires frame")?, slot.offset);
+            body.instruction(&WasmInstruction::LocalGet(index as u32));
+            emit_store(body, slot.ty);
+            continue;
+        }
+        if let Some(cell) = layout.arrays.get(&Slot::Local(local.0)) {
+            // An owned array arrives as a pointer to caller-side storage. The
+            // callee copies it into its own cell, so mutating a `var` parameter
+            // never reaches the caller and recursion keeps separate frames.
+            emit_address(body, frame.ok_or("array cell requires frame")?, cell.offset);
+            body.instruction(&WasmInstruction::LocalGet(index as u32));
+            body.instruction(&WasmInstruction::I32Const(cell.size as i32));
+            body.instruction(&WasmInstruction::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            });
+            if matches!(function.locals[local.0 as usize].ty, Type::List(_)) {
+                body.instructions().local_get(index as u32);
+                list_descriptor::clear(body);
+            } else if matches!(function.locals[local.0 as usize].ty, Type::Box(_)) {
+                body.instructions().local_get(index as u32);
+                box_cell::clear(body);
+            } else if heap_locals.contains(local)
+                && type_has_string_storage(&program.types, &function.locals[local.0 as usize].ty)
+            {
+                // The incoming pointer addresses the caller's moved aggregate.
+                // Clear every descriptor at its typed location after copying;
+                // a fixed offset would overwrite enum tags or payload fields.
+                emit_string_storage_cleanup(
+                    body,
+                    &program.types,
+                    &layout.structs,
+                    &function.locals[local.0 as usize].ty,
+                    index as u32,
+                    0,
+                    cleanup_base,
+                    0,
+                    None,
+                    false,
+                )?;
+            }
+            continue;
+        }
+        body.instruction(&WasmInstruction::LocalGet(index as u32));
+        body.instruction(&WasmInstruction::LocalSet(param_count + local.0));
+    }
+    body.instruction(&WasmInstruction::I32Const(function.entry.0 as i32));
+    body.instruction(&WasmInstruction::LocalSet(pc));
+    body.instruction(&WasmInstruction::Loop(BlockType::Empty));
+    for (block_id, block) in function.blocks.iter().enumerate() {
+        body.instruction(&WasmInstruction::LocalGet(pc));
+        body.instruction(&WasmInstruction::I32Const(block_id as i32));
+        body.instruction(&WasmInstruction::I32Eq);
+        body.instruction(&WasmInstruction::If(BlockType::Empty));
+        for instruction in &block.instructions {
+            compile_instruction(
+                body,
+                instruction,
+                function,
+                param_count,
+                scratch64,
+                power_count,
+                search_scratch,
+                cleanup_base,
+                indices,
+                values,
+                &layout,
+                frame,
+                strings,
+                heap_locals,
+                &program.types,
+                heap_copy_index,
+                string_append_index,
+                list_reserve_index,
+                list_shrink_index,
+                utf8,
+                fmt,
+                traps,
+            )?;
+        }
+        compile_terminator(
+            body,
+            &block.terminator.kind,
+            function,
+            pc,
+            param_count,
+            frame,
+            &layout,
+            &program.types,
+        )?;
+        body.instruction(&WasmInstruction::End);
+    }
+    body.instruction(&WasmInstruction::Unreachable);
+    body.instruction(&WasmInstruction::End);
+    body.instruction(&WasmInstruction::Unreachable);
+    body.instruction(&WasmInstruction::End);
+    Ok(wasm)
+}

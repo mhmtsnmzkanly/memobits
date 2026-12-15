@@ -1,7 +1,9 @@
 //! Scalar, direct String and primitive-list Components with bounded WIT host imports.
 
 mod abi_helpers;
+mod adapter_emit;
 mod list_adapter;
+mod list_shape;
 mod outcome;
 mod record_adapter;
 mod string_adapter;

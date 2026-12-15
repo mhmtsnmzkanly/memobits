@@ -35,7 +35,9 @@ use abi_support::*;
 use emit::*;
 use module_encode::*;
 mod frame_layout;
+mod host_imports;
 use frame_layout::*;
+use host_imports::{console_import, host_import, is_package_module, ConsoleImport};
 mod fixed_string_sizes;
 mod float_format;
 mod function_values;
@@ -707,64 +709,59 @@ fn compile_target(
         }
     }
     for function in &program.functions {
-        if let Some((module, name)) = host_import(function) {
+        if let Some((module, _)) = host_import(function) {
             let parameters = &function.signature.parameters;
             let owned = |index: usize, ty: Type| {
                 parameters.get(index).is_some_and(|parameter| {
                     parameter.access == memobits_ir::Access::Owned && parameter.ty == ty
                 })
             };
-            let matches_capability = module == "memobits:console"
-                && match name {
-                    "write_i32" => {
-                        parameters.len() == 1
-                            && owned(0, Type::Primitive(Primitive::I32))
-                            && function.signature.result.as_ref()
-                                == &Type::Primitive(Primitive::Unit)
-                    }
-                    "read_scalar" => {
-                        parameters.is_empty()
-                            && function.signature.result.as_ref()
-                                == &Type::Primitive(Primitive::U32)
-                    }
-                    "write_scalar" => {
-                        parameters.len() == 1
-                            && owned(0, Type::Primitive(Primitive::U32))
-                            && function.signature.result.as_ref()
-                                == &Type::Primitive(Primitive::Unit)
-                    }
-                    "write_str" => {
-                        parameters.len() == 1
-                            && parameters[0].ty == Type::String
-                            && matches!(
-                                parameters[0].access,
-                                memobits_ir::Access::Owned | memobits_ir::Access::Borrow
-                            )
-                            && function.signature.result.as_ref()
-                                == &Type::Primitive(Primitive::Unit)
-                    }
-                    "read_into" | "read_line_into" => {
-                        let result = if name == "read_into" {
-                            Primitive::U32
-                        } else {
-                            Primitive::I32
-                        };
-                        parameters.len() == 1
-                            && parameters[0].access == memobits_ir::Access::Share
-                            && matches!(&parameters[0].ty, Type::Array { element, .. }
+            let matches_capability = match console_import(function) {
+                Some(ConsoleImport::WriteI32) => {
+                    parameters.len() == 1
+                        && owned(0, Type::Primitive(Primitive::I32))
+                        && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
+                }
+                Some(ConsoleImport::ReadScalar) => {
+                    parameters.is_empty()
+                        && function.signature.result.as_ref() == &Type::Primitive(Primitive::U32)
+                }
+                Some(ConsoleImport::WriteScalar) => {
+                    parameters.len() == 1
+                        && owned(0, Type::Primitive(Primitive::U32))
+                        && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
+                }
+                Some(ConsoleImport::WriteStr) => {
+                    parameters.len() == 1
+                        && parameters[0].ty == Type::String
+                        && matches!(
+                            parameters[0].access,
+                            memobits_ir::Access::Owned | memobits_ir::Access::Borrow
+                        )
+                        && function.signature.result.as_ref() == &Type::Primitive(Primitive::Unit)
+                }
+                Some(capability @ (ConsoleImport::ReadInto | ConsoleImport::ReadLineInto)) => {
+                    let result = if capability == ConsoleImport::ReadInto {
+                        Primitive::U32
+                    } else {
+                        Primitive::I32
+                    };
+                    parameters.len() == 1
+                        && parameters[0].access == memobits_ir::Access::Share
+                        && matches!(&parameters[0].ty, Type::Array { element, .. }
                                 if **element == Type::Primitive(Primitive::U8))
-                            && function.signature.result.as_ref() == &Type::Primitive(result)
-                    }
-                    "read_line" => {
-                        parameters.is_empty()
-                            && matches!(function.signature.result.as_ref(),
+                        && function.signature.result.as_ref() == &Type::Primitive(result)
+                }
+                Some(ConsoleImport::ReadLine) => {
+                    parameters.is_empty()
+                        && matches!(function.signature.result.as_ref(),
                                 Type::Enum(id) if program.types.get(id.0 as usize)
                                     .is_some_and(|definition| definition.is_string_option()))
-                    }
-                    _ => false,
-                };
-            let matches_binary_package = module.starts_with("memobits:package:")
-                && module.len() > "memobits:package:".len()
+                }
+                None => false,
+            };
+            let matches_binary_package = is_package_module(module)
+                && module.len() > host_imports::PACKAGE_MODULE_PREFIX.len()
                 && parameters.iter().all(|parameter| {
                     (parameter.access == memobits_ir::Access::Owned
                         && (parameter.ty == Type::String
@@ -927,15 +924,6 @@ fn compile_target(
     )
     .map(|(bytes, trap_sites)| Compiled { bytes, trap_sites })
     .map_err(|message| vec![diagnostic(message, None)])
-}
-
-fn host_import(function: &Function) -> Option<(&str, &str)> {
-    let module = function.path.module.as_slice();
-    if module.len() == 2 && module[0] == memobits_ir::HOST_IMPORT_MODULE {
-        Some((module[1].as_str(), function.path.name.as_str()))
-    } else {
-        None
-    }
 }
 
 /// String field references must stay rooted in an owner with compatible
