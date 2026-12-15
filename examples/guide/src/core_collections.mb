@@ -179,3 +179,22 @@ test fn collection_visits_keep_signed_insertion_order() {
     assert(set.visit(fn(n) => { digits = digits * 10 + n.copy(); true }));
     assert(digits == 19);
 }
+
+// Decode a fixed-size packet and use its identifier as an application key.
+// The byte and key APIs need no package entries or host permissions.
+type PacketId { id: u32 }
+
+extend PacketId of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+
+test fn core_packet_keys_need_no_imports() {
+    let bytes: array<u8, 2> = [0, 42];
+    let view: ByteView<2> = ByteView::all();
+    var cursor: ByteCursor<2> = view.cursor();
+    let id := cursor.read_u16_be(bytes.borrow()) ?? 0;
+    var seen: KeySet<PacketId> = KeySet::new();
+    assert(seen.insert(PacketId { id: id as u32 }));
+    assert(!seen.insert(PacketId { id: 42 }));
+    assert(cursor.remaining() == 0);
+}

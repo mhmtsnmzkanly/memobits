@@ -954,6 +954,16 @@ fn run() -> i32 {
 fn check_map_refusal(name: &str, imports: &str, source: &str) {
     let project = collections_consumer(name, imports);
     project.write("src/main.mb", source);
+    assert_map_refusal(&project);
+    let (_, body) = source.split_once("\n\n").unwrap();
+    let embedded = make_fixture(
+        "allocator='fixed'\nfixed_heap_pages=1",
+        &body.replace("fn run()", "fn main()"),
+    );
+    assert_map_refusal(&embedded);
+}
+
+fn assert_map_refusal(project: &Fixture) {
     let bytes = project.artifact("key-map-refusal.wasm");
     assert!(!shape(&bytes).grows);
     for args in [&["run"][..], &["run", "key-map-refusal.wasm"]] {

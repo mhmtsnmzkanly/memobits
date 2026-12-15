@@ -32,8 +32,7 @@ The compiler embeds the same source for direct use of `Queue<T>`, `IntSet`,
 `IntMap<V>`, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
 `Map<i32, i32>` without a dependency declaration. See the
 [Core examples](../../../examples/guide/src/core_collections.mb).
-Existing List and Box imports stay valid. The explicit collections source
-package also exports `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`. A custom
+Existing List and Box imports stay valid. Core also supplies `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`. A custom
 key opts in with a stable `key_id() -> u32` projection; this is identity by
 that integer, not general equality or hashing. `KeyMap.take` transfers and
 removes an entry; `KeyMap.read` lends a stored value to a reader callback
@@ -293,7 +292,7 @@ modules reserve a bounded reusable pool when needed. See the
 ### List-backed Core collections
 
 The resolver makes [embedded collection types](../../../examples/guide/src/core_collections.mb)
-available on demand. The [explicit source dependency](../../../examples/guide/src/collections.mb)
+available on demand. The [explicit source dependency](../../../libraries/collections/README.md)
 uses the same implementation. Both paths use ordinary type checking and
 method resolution. No extra host imports are required.
 
@@ -308,9 +307,9 @@ Text keys compare exact UTF-8 bytes without normalization.
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
-| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback. `update` lends it exclusively for one writer call. |
-| `EqSet<T>`, `EqMap<K, V>` (source dependency) | Scan with `KeyEquality.key_eq` on borrowed keys of the same type | Match the corresponding ID collections for replacement, refusal, retry and transfer. |
-| `KeySet<T>` (source dependency) | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
+| `KeyMap<K, V>` | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback. `update` lends it exclusively for one writer call. |
+| `EqSet<T>`, `EqMap<K, V>` | Scan with `KeyEquality.key_eq` on borrowed keys of the same type | Match the corresponding ID collections for replacement, refusal, retry and transfer. |
+| `KeySet<T>` | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
 | `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
 | `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |
 | `Map<string, i32>` | Linear search with a borrowed string | Replace only the integer on a match. Return the incoming key on reserve refusal. |
@@ -362,20 +361,17 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 
 ## Collection reference
 
-- The [resolver](../../../crates/memobits-resolve/src/lib.rs) and
-  [loader](../../../crates/memobits-resolve/src/loader.rs) embed the
-  [library source](../../../libraries/collections/src/api.mb). Rebuild the
-  CLI after library edits. Only the prefix before the embedded Core end
-  marker belongs to the virtual module. Keep source-only definitions below
-  that boundary. Embedded and imported versions of the same type
-  have distinct identities. Keep them separate at module boundaries.
-- To use either key interface or its associated maps and sets, declare a
-  [source dependency](../../../examples/guide/project.toml), import the package
-  for methods and select names as shown in the
-  [guide](../../../examples/guide/src/collections.mb). Check
-  [package validation](../../../crates/memobits-project/src/graph.rs) and
-  [its tests](../../../crates/memobits-project/src/tests.rs) for restrictions
-  on public interface exports.
+- The [Core catalog](../../../crates/memobits-core/src/source.rs) supplies
+  [collections](../../../libraries/collections/src/api.mb) and
+  [byte I/O](../../../libraries/byte_io/src/api.mb) to the
+  [resolver](../../../crates/memobits-resolve/src/lib.rs). Rebuild the CLI
+  after library edits. The `Core key collections.` marker separates two
+  independently loaded modules. The explicit package still uses the complete file.
+- Core includes both key interfaces, their maps and sets and the byte types.
+  Embedded and imported versions have distinct identities. Keep the same
+  type source across module boundaries. See the
+  [guide](../../../examples/guide/src/collections.mb) and the
+  [explicit dependency tests](../../../crates/memobits-cli/tests/alloc_layer.rs).
 - For ownership changes, check [lowering](../../../crates/memobits-analysis/src/lower.rs),
   [typed IR](../typed-ir.md) and [ownership validation](../../../crates/memobits-ownership/README.md).
   Register each hidden owner exactly once.

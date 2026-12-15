@@ -30,14 +30,22 @@ import = ["api::ByteView", "api::ByteCursor"]
 
 "#,
     );
-    let prelude = r#"use byte_io;
-use byte_io::{ByteView, ByteCursor};
+    check_ranges(&f, "use byte_io; use byte_io::{ByteView, ByteCursor};");
+}
 
-fn main() -> i32 {
+#[test]
+fn embedded_byte_ranges_preserve_privacy_and_loan_checks() {
+    let f = app_fixture("memobits-core-ranges", "ranges");
+    check_ranges(&f, "");
+}
+
+fn check_ranges(f: &common::Fixture, imports: &str) {
+    let prelude = r#"fn main() -> i32 {
     var data: array<u8, 3> = [0; 3];
     var view: ByteView<3> = ByteView::all();
     var cursor := view.cursor();
 "#;
+    let prelude = format!("{imports}\n{prelude}");
     for (body, code, detail) in [
         (
             "let a := ByteView<3> { start: 0, end: 30 };",
@@ -87,4 +95,126 @@ fn main() -> i32 {
     data[2] as i32
 }"#;
     assert_eq!(f.result(&format!("{prelude}{body}")), "Result: i32(42)");
+}
+
+#[test]
+fn inferred_core_receivers_retain_methods_across_modules() {
+    let f = app_fixture("memobits-core-inferred", "ranges");
+    f.write(
+        "src/factory.mb",
+        "pub fn make() -> ByteView<42> { ByteView::all() }",
+    );
+    assert_eq!(
+        f.result("use factory::make; fn main() -> i32 { let view := make(); view.len() as i32 }"),
+        "Result: i32(42)"
+    );
+    f.rejects(
+        "use factory::make; fn main() -> i32 { let view := make(); view.end as i32 }",
+        "TE025",
+        "private",
+    );
+}
+
+#[test]
+fn core_types_in_contracts_and_aliases_resolve_in_the_declaring_module() {
+    let f = app_fixture("memobits-core-contract", "ranges");
+    f.write(
+        "src/api.mb",
+        r#"
+pub type Packet = ByteView<4>;
+pub interface Inspect {
+    fn read(borrow self, view: borrow Packet) -> u32;
+    fn size(borrow self, view: borrow ByteView<4>) -> u32;
+}"#,
+    );
+    let source = r#"use api::Inspect;
+type Reader { n: u32 }
+extend Reader of Inspect {
+    fn read(borrow self, view: borrow ByteView<4>) -> u32 { view.len() }
+    fn size(borrow self, view: borrow ByteView<4>) -> u32 { view.len() }
+}
+fn main() -> i32 {
+    let reader := Reader { n: 38 };
+    let view: ByteView<4> = ByteView::all();
+    (reader.n + reader.read(view.borrow()) of Inspect) as i32
+}"#;
+    assert_eq!(f.result(source), "Result: i32(42)");
+}
+
+#[test]
+fn user_module_paths_win_over_implicit_core_names() {
+    let f = app_fixture("memobits-core-module", "ranges");
+    f.write("src/ByteView.mb", "pub fn answer() -> i32 { 42 }");
+    for import in ["", "use ByteView;"] {
+        assert_eq!(
+            f.result(&format!(
+                "{import} fn keep(x: ByteView<4>) {{}} fn main() -> i32 {{ ByteView::answer() }}"
+            )),
+            "Result: i32(42)"
+        );
+    }
+}
+
+#[test]
+fn package_aliases_do_not_hide_core_types_inside_sibling_dependencies() {
+    let f = app_fixture("memobits-sibling-alias", "ranges");
+    f.write(
+        "project.toml",
+        r#"[package]
+name="ranges"
+[host.cli]
+entry="app::main"
+[dependencies.ByteView]
+type="source"
+path="first"
+import=["api::answer"]
+[dependencies.helper]
+type="source"
+path="helper"
+import=["api::answer"]
+"#,
+    );
+    for package in ["first", "helper"] {
+        f.write(
+            format!("{package}/project.toml"),
+            format!("[package]\nname='{package}'\n[exports]\nanswer='api::answer'\n"),
+        );
+        f.write(format!("{package}/src/api.mb"), "pub fn answer() -> i32 { let view: ByteView<21> = ByteView::all(); view.len() as i32 }");
+    }
+    assert_eq!(f.result("use ByteView::answer; use helper::answer as other; fn main() -> i32 { answer() + other() }"), "Result: i32(42)");
+    f.rejects(
+        "use ByteView; fn main() -> i32 { ByteView::private() }",
+        "ME002",
+        "not a selected export",
+    );
+}
+
+#[test]
+fn root_functions_cannot_capture_a_dependency_core_constructor() {
+    let f = app_fixture("memobits-core-constructor", "ranges");
+    f.write(
+        "project.toml",
+        r#"[package]
+name="ranges"
+[host.cli]
+entry="app::main"
+[dependencies.helper]
+type="source"
+path="helper"
+import=["api::answer"]
+"#,
+    );
+    f.write("src/ByteView.mb", "pub fn all() -> i32 { 0 }");
+    f.write(
+        "helper/project.toml",
+        "[package]\nname='helper'\n[exports]\nanswer='api::answer'\n",
+    );
+    f.write(
+        "helper/src/api.mb",
+        "pub fn answer() -> i32 { let v: ByteView<42> = ByteView::all(); v.len() as i32 }",
+    );
+    assert_eq!(
+        f.result("use ByteView; use helper::answer; fn main() -> i32 { answer() }"),
+        "Result: i32(42)"
+    );
 }

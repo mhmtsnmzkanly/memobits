@@ -38,11 +38,10 @@ to distinguish a refused allocation from an ordinary operation.
 The set and map scan integer keys linearly. The map accepts owned values
 such as strings. Only `IntMap<i32>` exposes the copying `get_or` helper. Replacing an existing map entry
 needs no additional slot. The queue removes the first element and shifts
-the remaining elements. The [collections source package](../../libraries/collections/README.md)
-defines the types. Keep the package directory available when building the
-guide. The manifest selects its types and `use containers;` imports methods.
-The compiler also makes these same library types available from Core source
-without a package entry; [`core_collections.mb`](src/core_collections.mb)
+the remaining elements. The compiler embeds the [collections](../../libraries/collections/README.md)
+and [byte I/O](../../libraries/byte_io/README.md) sources. The guide has no package
+dependencies. The [packet key example](src/core_collections.mb) combines a
+big-endian cursor and a custom key set. The `core_packet_keys_need_no_imports` test
 checks that path.
 For a one-page pool, see the [fixed List project](../topics/fixed-list/README.md).
 
@@ -67,7 +66,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 345 passed; 0 failed; 0 filtered out
+test result: ok. 346 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

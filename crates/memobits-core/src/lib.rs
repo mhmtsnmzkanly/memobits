@@ -14,6 +14,7 @@ pub mod overflow;
 pub mod power;
 mod registry;
 mod rotate;
+pub mod source;
 pub mod string;
 #[cfg(feature = "wasm-encoder")]
 pub mod string_descriptor;

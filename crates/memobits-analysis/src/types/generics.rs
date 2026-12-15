@@ -750,10 +750,7 @@ impl Checker {
         if path.len() == 1 {
             self.generic_functions.get(&path[0]).cloned()
         } else {
-            let expanded = self.imports.get(&path[0]).map_or_else(
-                || path.join("::"),
-                |target| format!("{}::{}", target, path[1..].join("::")),
-            );
+            let expanded = self.qualified_function_path(path);
             self.generic_functions
                 .get(expanded.strip_prefix("self::").unwrap_or(&expanded))
                 .cloned()

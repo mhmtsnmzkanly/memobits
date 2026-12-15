@@ -5,6 +5,16 @@ dependency on syntax, typed IR, the runtime or a host. Only the backend
 requires the optional `wasm-encoder` feature. The guest receives ordinary
 Wasm instructions with no dynamic registry or separate Core binary.
 
+## Embedded Memobits source
+
+The [source catalog](src/source.rs) embeds all public types and interfaces
+from [collections](../../libraries/collections/README.md) and
+[byte I/O](../../libraries/byte_io/README.md). The resolver loads the basic
+collections, custom-key collections and byte helpers independently on demand.
+Each uses ordinary Memobits type checking, ownership checks and code generation.
+Rebuild the compiler after editing library source. Explicit source dependencies
+remain supported and have their own nominal identities.
+
 ## Extension contract
 
 1. Register the spelling once in [CoreRegistry](src/registry.rs). Today the

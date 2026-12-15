@@ -4,13 +4,3 @@ version = "0.1.0"
 
 [host.cli]
 entry = "main::main"
-
-[dependencies.containers]
-type = "source"
-path = "../../libraries/collections"
-import = ["api::Queue", "api::IntSet", "api::IntMap", "api::KeyIdentity", "api::KeySet", "api::KeyMap", "api::KeyEquality", "api::EqSet", "api::EqMap"]
-
-[dependencies.byte_io]
-type = "source"
-path = "../../libraries/byte_io"
-import = ["api::ByteView", "api::ByteCursor"]

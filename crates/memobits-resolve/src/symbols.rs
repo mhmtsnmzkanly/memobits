@@ -203,6 +203,7 @@ test fn check_helper() {}
         modules.insert(
             "dep::util".to_string(),
             SourceModule {
+                qualified_overrides: BTreeMap::new(),
                 id: SourceId(1),
                 path: PathBuf::from("dep/src/util.mb"),
                 text: dep_src.to_string(),
@@ -212,6 +213,7 @@ test fn check_helper() {}
         modules.insert(
             "main".to_string(),
             SourceModule {
+                qualified_overrides: BTreeMap::new(),
                 id: SourceId(0),
                 path: PathBuf::from("src/main.mb"),
                 text: main_src.to_string(),

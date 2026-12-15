@@ -123,8 +123,8 @@ imports alone do not activate them. See the guide's
 [ownership](../../examples/guide/src/ownership.mb) and
 [outcomes](../../examples/guide/src/enums_outcomes.mb) modules.
 
-For binary data, import [byte_io](../../libraries/byte_io/README.md)
-with `use byte_io;` and `use byte_io::{ByteView, ByteCursor};`.
+Core supplies [ByteView and ByteCursor](../../libraries/byte_io/README.md)
+without a package dependency or import.
 For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as
 `cursor.read_u16_be(data.borrow())` returns an optional value.

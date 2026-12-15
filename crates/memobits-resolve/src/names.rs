@@ -530,10 +530,17 @@ impl Checker<'_> {
     }
 
     /// Associated type bindings are checked by analysis. Record their names
-    /// without changing module reachability or emitting name diagnostics.
+    /// without extra diagnostics. Implicit Core types still need their source.
     fn binding_references(&mut self, ty: &Type) {
         if let [name] = ty.path.as_slice() {
-            if self.declared_types.contains(name) || self.imports.contains_key(name) {
+            if let Some(path) = self
+                .imports
+                .get(name)
+                .filter(|path| memobits_core::source::split(path).is_some())
+            {
+                self.qualified
+                    .push((path.clone(), self.imported_type_site(ty), Requires::Type));
+            } else if self.declared_types.contains(name) || self.imports.contains_key(name) {
                 self.references.push((self.site(ty.span), name.clone()));
             }
         } else if ty.path.len() > 1 {

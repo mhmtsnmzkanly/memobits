@@ -13,9 +13,9 @@ mb test --project examples/guide/project.toml collections::
 
 ## Using the embedded collections
 
-The compiler makes `Queue`, `IntSet`, `IntMap`, `Set` and `Map` available
-without a dependency or a `use` declaration. Import `KeyIdentity`,
-`KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap` through an explicit source dependency.
+All eleven public names above are available without a dependency or a `use`
+declaration. The compiler loads the basic collections and custom-key collections
+independently. Explicit package imports remain available for existing clients.
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
@@ -81,7 +81,7 @@ distinct even when their display names match. The set scans the identifiers
 linearly. Never use a hash that can collide as the identifier, since the
 set does no further comparison.
 
-For a project beside `libraries`, add the following to its manifest.
+To use the optional source package in a project beside `libraries`, add the following to its manifest.
 
 ```toml
 [dependencies.containers]
@@ -180,7 +180,7 @@ through `entry.0` and `entry.1` inside the `Some` branch instead.
 
 ## Comparing keys directly
 
-Import `"api::KeyEquality"`, `"api::EqSet"` and `"api::EqMap"` from the
+Only for an explicit dependency, import `"api::KeyEquality"`, `"api::EqSet"` and `"api::EqMap"` from the
 source package. The [ticket example](../../examples/guide/src/collections.mb)
 compares every bit of a 64-bit number and ignores the display label.
 Implement `KeyEquality` with `type Other = Self;` and a `key_eq` method
@@ -263,3 +263,13 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
   integer because `i32` values are copied.
 - `Set<string>.try_insert` returns `(true, None)` on insertion,
   `(false, None)` on a duplicate and `(false, Some(value))` on refusal.
+
+## Checking the source package
+
+```sh
+mb analyze-project --project libraries/collections/project.toml --lib
+```
+
+This checks the source exports. Run the guide tests above for execution and
+ownership coverage. `mb check --lib` also checks the binary Wasm ABI, which
+cannot represent this package's generic exports (PE006).

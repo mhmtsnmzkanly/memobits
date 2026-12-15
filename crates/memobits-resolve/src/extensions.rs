@@ -1,45 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use memobits_project::{PackageCompilation, Project};
+use memobits_project::Project;
 use memobits_syntax::{
     templates, GenericParameterKind, InterfaceMethod, ItemKind, Type, TypeArgument, TypeDefinition,
 };
 
 use crate::{error, split, Resolution};
 
-pub(crate) fn check_extension_conformance(
-    project: &Project,
-    resolution: &mut Resolution,
-    packages: Option<&PackageCompilation>,
-) {
+pub(crate) fn check_extension_conformance(project: &Project, resolution: &mut Resolution) {
     for (module, source) in &resolution.modules {
-        let imports = source
-            .syntax
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                ItemKind::Use { path, alias, .. }
-                    if !(path.len() == 1
-                        && project
-                            .modules
-                            .iter()
-                            .any(|candidate| candidate.name == path[0])) =>
-                {
-                    alias
-                        .as_ref()
-                        .or(path.last())
-                        .map(|name| (name.clone(), path.join("::")))
-                }
-                _ => None,
-            })
-            .chain(
-                packages
-                    .and_then(|packages| packages.preludes.get(module))
-                    .unwrap_or(&project.manifest.prelude)
-                    .iter()
-                    .map(|(alias, path)| (alias.clone(), path.clone())),
-            )
-            .collect::<BTreeMap<_, _>>();
+        let imports = module_imports(resolution, module, project);
         for item in &source.syntax.items {
             let ItemKind::Extension {
                 target,
@@ -130,24 +100,7 @@ pub(crate) fn check_extension_conformance(
                 ));
                 continue;
             };
-            let interface_imports = resolution
-                .modules
-                .get(&interface_module)
-                .map(|source| {
-                    source
-                        .syntax
-                        .items
-                        .iter()
-                        .filter_map(|item| match &item.kind {
-                            ItemKind::Use { path, alias, .. } => alias
-                                .as_ref()
-                                .or(path.last())
-                                .map(|name| (name.clone(), path.join("::"))),
-                            _ => None,
-                        })
-                        .collect::<BTreeMap<_, _>>()
-                })
-                .unwrap_or_default();
+            let interface_imports = module_imports(resolution, &interface_module, project);
             let mut associated_map = BTreeMap::new();
             for binding in associated_types {
                 if associated_map.contains_key(&binding.name) {
@@ -655,7 +608,7 @@ fn canonical_type_inner(
                     definition: TypeDefinition::Alias(target),
                     ..
                 } if name == &target_name => Some((
-                    syntax_imports(&source.syntax.items, project),
+                    module_imports(resolution, &target_module, project),
                     target.clone(),
                 )),
                 _ => None,
@@ -678,8 +631,14 @@ fn canonical_type_inner(
     generic_path
 }
 
-fn syntax_imports(items: &[memobits_syntax::Item], project: &Project) -> BTreeMap<String, String> {
-    items
+fn module_imports(
+    resolution: &Resolution,
+    module: &str,
+    project: &Project,
+) -> BTreeMap<String, String> {
+    resolution.modules[module]
+        .syntax
+        .items
         .iter()
         .filter_map(|item| match &item.kind {
             ItemKind::Use { path, alias, .. }
@@ -692,5 +651,13 @@ fn syntax_imports(items: &[memobits_syntax::Item], project: &Project) -> BTreeMa
             }
             _ => None,
         })
+        .chain(
+            resolution
+                .module_preludes
+                .get(module)
+                .into_iter()
+                .flatten()
+                .map(|(alias, path)| (alias.clone(), path.clone())),
+        )
         .collect()
 }

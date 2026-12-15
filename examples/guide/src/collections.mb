@@ -1,8 +1,6 @@
 use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
-use containers;
-use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet, KeyMap, KeyEquality, EqSet, EqMap};
 
 type KeyedNote { id: u32, note: string }
 
@@ -1000,8 +998,7 @@ test fn list_capacity_reserve_and_shrink() {
     assert(labels[0].starts_with("alpha"));
 }
 
-// The source dependency in project.toml selects the public types from
-// libraries/collections. Import the package itself for its methods.
+// Core supplies the public types and their methods on demand.
 // Queue is generic. IntSet and IntMap use u32 keys and linear lookup.
 test fn map_replaces_owned_text_without_copying_the_field() {
     var map: IntMap<string> = IntMap::new();

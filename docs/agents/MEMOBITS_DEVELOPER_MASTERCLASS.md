@@ -75,7 +75,7 @@ At this revision, ordinary functions, modules, records, enums, arrays, outcomes,
 | CLI host profile / console | `Partial` | Only the typed `memobits:console` operations listed below are end-to-end supported; Component parity is narrower. |
 | LSP | `Partial` | Formatting, diagnostics, navigation, completion, references, conservative rename and full semantic tokens use [workspace snapshots](../language/lsp.md). |
 | Source dependency graph | `Stable` for local source use | Local source dependencies have a constrained manifest and package identity model. |
-| Embedded Core collections and `libraries/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; `KeyIdentity`, `KeySet`, and `KeyMap` are explicit source-package imports. Similar API purpose does not make their type identities interchangeable. |
+| Embedded Core collections and `libraries/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; Core also supplies `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`. Similar API purpose does not make their type identities interchangeable. |
 | Binary package ABI and Component Model exports | `Experimental` | Private/versioned adapters cover explicitly listed shapes; not a stable general external ABI. |
 | Web/browser, filesystem, network, arbitrary WASI, native execution | `Unsupported` | No end-to-end host/runtime integration is shipped in the inspected repository. |
 | `use alloc::List` / `use alloc::Box` spellings | `Deprecated` compatibility | List and Box are Core; prefer direct unqualified Core types. |
@@ -426,8 +426,8 @@ Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and pre
 
 Numeric method inventory: bitwise helpers; checked/wrapping/saturating/overflowing arithmetic; checked shifts; rotations; bit counts; power; signed absolute value. Exact methods and behavior are in [Numeric operations and casts](#numeric-operations-and-casts). Prefer these built-ins to hand-written overflow logic.
 
-For binary data, import [byte_io](../../libraries/byte_io/README.md)
-with `use byte_io;` and `use byte_io::{ByteView, ByteCursor};`.
+Core supplies [ByteView and ByteCursor](../../libraries/byte_io/README.md)
+without a package dependency or import.
 For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as
 `cursor.read_u16_be(data.borrow())` returns an optional value.
@@ -457,10 +457,9 @@ test fn embedded_core_collections() {
 }
 ```
 
-The external source package at `libraries/collections` provides the
-`KeyIdentity`, `KeySet<T>`, and `KeyMap<K,V>` abstractions for records keyed by
-a stable `u32` identity. These require a local source dependency and explicit
-named imports. The `import` list selects package exports; `use containers;`
+Use `KeyIdentity`, `KeySet<T>` and `KeyMap<K,V>` directly for records
+keyed by a stable `u32` identity. The following example illustrates the
+optional source package path. Its `import` list selects exports. `use containers;`
 also makes public extensions from the module available to method resolution.
 For an application directory whose sibling `libraries` directory contains
 this repository's package, the manifest and source begin as follows:
@@ -506,7 +505,7 @@ when their source is identical. Maps and sets scan entries linearly.
 | `IntSet`, `IntMap<V>` | Keys are `u32`. Set `try_insert` returns `Some(true)` for insertion, `Some(false)` for a duplicate or `None` on refusal. Map `try_put` returns the rejected value or `None` after insertion or replacement. Only `IntMap<i32>` has `get_or`. |
 | `Set<i32>`, `Map<i32,i32>` | Use `new_i32()` or `with_capacity_i32(n)` for signed keys. Refusal results match `IntSet` and `IntMap<i32>`. |
 | `Set<string>`, `Map<string,i32>` | Use `new()` or `with_capacity(n)`. Lookup borrows the key and compares UTF-8 bytes. Set `try_insert` returns an insertion flag and the rejected key on refusal. Map `try_put` returns `Some(key)` only on refusal. Replacement keeps the stored key and returns `None`. |
-| `KeySet<T>`, `KeyMap<K,V>` | Import these from the source package. Equal `KeyIdentity.key_id()` values identify one entry. `KeyMap.try_put` keeps the original key on replacement and returns the incoming pair on refusal. `try_insert_entry` can retry that pair. |
+| `KeySet<T>`, `KeyMap<K,V>` | Use the Core names directly or import all of them from the same source package. Equal `KeyIdentity.key_id()` values identify one entry. `KeyMap.try_put` keeps the original key on replacement and returns the incoming pair on refusal. `try_insert_entry` can retry that pair. |
 
 For keys such as 64-bit ticket numbers, import `KeyEquality`, `EqSet`
 and `EqMap` from the same source package. Define `Other = Self` and compare

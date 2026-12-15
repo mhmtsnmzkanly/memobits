@@ -17,7 +17,7 @@ each change. A local pass applies only to the tested revision.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
   B16 includes the manifest and runtime migration. C1 covers workspace navigation and refactoring.
 - **Collections.** Scoped reads, updates and transfer of record and String
-  pairs have local test coverage. General equality has separate source types.
+  pairs have local test coverage. Core supplies both custom key families and fixed-buffer byte I/O.
   Ordered visits are implemented. Hashing remains conditional.
   See [measurements](#b13-step-8-collection-measurements) and the
   [MEM-01 acceptance review](core-and-collections.md#mem-01-acceptance-review).
@@ -27,6 +27,44 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### Embedded source libraries
+
+2026-12-15, baseline `d3bab4d` after the [examples CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49661557861).
+The owner requested promotion of mature library APIs. The [Core catalog](../../../crates/memobits-core/src/source.rs)
+supplies all eleven public collection names and both byte types from the same
+tested sources. The five existing collection names, the custom-key group and
+byte ranges load independently. The [guide](../../../examples/guide/project.toml)
+now has no dependencies. Explicit imports retain their package identity.
+
+Astra's review identified inference across module boundaries, interface and
+alias conformance, shadowed parameters, associated types and collisions with
+module or dependency names. [Resolver tests](../../../crates/memobits-resolve/tests/roots.rs)
+and [CLI tests](../../../crates/memobits-cli/tests/byte_io.rs) exercise these
+cases. The fixed-pool tests run the same refused insertion and ownership
+recovery through both Core and explicit packages.
+
+Local Linux verification used rustc and Cargo 1.99.0, two jobs, default
+features, incremental compilation disabled and debug info disabled.
+
+```sh
+cargo test --locked -p memobits-core -p memobits-resolve -p memobits-analysis --no-fail-fast
+cargo test --locked -p memobits-cli --test byte_io --test alloc_layer --test examples_documented --no-fail-fast
+mb analyze-project --project libraries/collections/project.toml --lib
+mb analyze-project --project libraries/byte_io/project.toml --lib
+mb test --project examples/guide/project.toml
+```
+
+The three compiler crates passed 423 tests. The focused CLI suites passed
+45 allocation, seven byte I/O and six documented example checks.
+`cargo fmt --all -- --check` and `cargo clippy --locked -p memobits-core -p memobits-resolve -p memobits-analysis -p memobits-cli --all-targets` passed.
+The [guide commands](../../../examples/guide/README.md) passed 346 tests
+from source and the test Wasm. Source, Wasmi, Wasmtime and Component runs
+returned `Ok(i32(42))`. The ordinary artifact remained 3,767 bytes.
+
+Source analysis accepts both packages. Checking them as binary libraries
+with `mb check --lib` reports PE006 because the binary ABI does not represent
+their interfaces and generic types. This change does not extend the ABI.
 
 ### D5 Final review
 

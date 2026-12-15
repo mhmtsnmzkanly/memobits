@@ -1052,3 +1052,27 @@ fn shadowed_imports_keep_their_definition_checks_without_creating_type_dependenc
         .iter()
         .all(|usage| usage.target != id));
 }
+
+#[test]
+fn core_source_selection_respects_bindings_and_loads_only_referenced_modules() {
+    let f = Fixture::new("");
+    let project = Project::load(&f.0, None).unwrap();
+    for (source, expected) in [
+        ("type KeyMap; type ByteView; fn main() { let EqSet := 42; }", vec![]),
+        ("fn identity<KeyMap>(x: KeyMap) -> KeyMap { x } fn main() {}", vec![]),
+        ("interface Has { type Item; } type Row { n: u32 } extend Row of Has { type Item = ByteView<4>; } fn main() {}", vec!["Core byte I/O"]),
+        ("fn main(a: IntSet) {}", vec!["Core collections"]),
+        ("fn main(a: ByteView<4>) {}", vec!["Core byte I/O"]),
+        ("type Key { id: u32 } extend Key of KeyIdentity { fn key_id(borrow self) -> u32 { self.id } } fn main() {}", vec!["Core key collections"]),
+        ("fn main(a: IntSet, b: EqSet<i32>, c: ByteCursor<4>) {}", vec!["Core byte I/O", "Core collections", "Core key collections"]),
+    ] {
+        fs::write(f.0.join("src/main.mb"), source).unwrap();
+        let app = resolve(&project, Target::Application);
+        assert!(app.diagnostics.is_empty(), "{:?}", app.diagnostics);
+        let mut selected = app.modules.keys().filter_map(|path| memobits_core::source::lookup(path).map(|m| m.label)).collect::<Vec<_>>();
+        selected.sort_unstable();
+        assert_eq!(selected, expected);
+        let ids = app.modules.values().map(|module| module.id.0).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(ids.len(), app.modules.len());
+    }
+}

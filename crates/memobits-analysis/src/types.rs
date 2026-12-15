@@ -13,7 +13,7 @@ use memobits_ir::{
     Access as IrAccess, FunctionId, LocalId, Primitive, Signature, Type as IrType, TypeId,
 };
 use memobits_project::Project;
-use memobits_resolve::{Resolution, CORE_COLLECTIONS_MODULE};
+use memobits_resolve::Resolution;
 use memobits_syntax::{
     Access, Block, Expr, ExprKind, FieldInit, FieldPattern, GenericParameter, GenericParameterKind,
     InterpolationPart, ItemKind, MatchArm, Module, Parameter, Pattern, PatternKind, Statement,
@@ -1124,6 +1124,7 @@ struct Checker {
     functions: HashMap<String, Ty>,
     function_ids: HashMap<String, FunctionId>,
     facts: Option<FunctionFacts>,
+    qualified_overrides: BTreeMap<String, String>,
     qualified_functions: HashMap<String, Ty>,
     qualified_function_ids: HashMap<String, FunctionId>,
     imports: HashMap<String, String>,
@@ -1178,6 +1179,19 @@ enum ClosureContext {
     Binding,
 }
 impl Checker {
+    // Keep the resolver's decision in the caller's package namespace.
+    fn qualified_function_path(&self, path: &[String]) -> String {
+        if !self.qualified_overrides.is_empty() {
+            if let Some(target) = self.qualified_overrides.get(&path.join("::")) {
+                return target.clone();
+            }
+        }
+        self.imports.get(&path[0]).map_or_else(
+            || path.join("::"),
+            |target| format!("{target}::{}", path[1..].join("::")),
+        )
+    }
+
     /// The module-level name of the associated function a two-segment path
     /// names, when this module declares one and no local or import shadows the
     /// type name.
@@ -1974,22 +1988,16 @@ impl Checker {
                     {
                         diagnostic.help = Some("a declared type shadows the built-in range type. Range expressions construct the built-in type".into());
                     }
+                    let expected_core = memobits_core::source::lookup(&expected_module);
+                    let actual_core = memobits_core::source::lookup(&actual_module);
                     if expected_module != actual_module
-                        && (expected_module == CORE_COLLECTIONS_MODULE
-                            || actual_module == CORE_COLLECTIONS_MODULE)
+                        && (expected_core.is_some() || actual_core.is_some())
                     {
-                        let expected_module = if expected_module == CORE_COLLECTIONS_MODULE {
-                            "Core collections".to_owned()
-                        } else {
-                            expected_module
-                        };
-                        let actual_module = if actual_module == CORE_COLLECTIONS_MODULE {
-                            "Core collections".to_owned()
-                        } else {
-                            actual_module
-                        };
+                        let expected_module =
+                            expected_core.map_or(expected_module.as_str(), |m| m.label);
+                        let actual_module = actual_core.map_or(actual_module.as_str(), |m| m.label);
                         diagnostic.help = Some(format!(
-                            "these nominal types share the same displayed name but come from different modules: expected `{expected_module}`, found `{actual_module}`; use one collection type consistently"
+                            "these nominal types share the same displayed name but come from different modules: expected `{expected_module}`, found `{actual_module}`; use one type source consistently"
                         ));
                     }
                 }
@@ -8040,10 +8048,7 @@ impl Checker {
             } if matches!(&callee.kind, ExprKind::Path(path)
             if (path.len() == 1 && self.generic_functions.contains_key(&path[0]))
                 || (path.len() > 1 && {
-                    let expanded = self.imports.get(&path[0]).map_or_else(
-                        || path.join("::"),
-                        |target| format!("{}::{}", target, path[1..].join("::")),
-                    );
+                    let expanded = self.qualified_function_path(path);
                     self.generic_functions
                         .contains_key(expanded.strip_prefix("self::").unwrap_or(&expanded))
                 })) =>
@@ -8562,10 +8567,7 @@ impl Checker {
                         .then(|| self.generic_functions.get(&path[0]).cloned())
                         .flatten()
                 } else {
-                    let expanded = self.imports.get(&path[0]).map_or_else(
-                        || path.join("::"),
-                        |target| format!("{}::{}", target, path[1..].join("::")),
-                    );
+                    let expanded = self.qualified_function_path(path);
                     self.generic_functions
                         .get(expanded.strip_prefix("self::").unwrap_or(&expanded))
                         .cloned()
@@ -8574,10 +8576,7 @@ impl Checker {
                     return self.generic_function_value(expr, id, template, expected);
                 }
                 if path.len() != 1 {
-                    let expanded = self.imports.get(&path[0]).map_or_else(
-                        || path.join("::"),
-                        |target| format!("{}::{}", target, path[1..].join("::")),
-                    );
+                    let expanded = self.qualified_function_path(path);
                     let key = expanded.strip_prefix("self::").unwrap_or(&expanded);
                     if let (Some(facts), Some(expression), Some(function)) = (
                         self.facts.as_mut(),
@@ -10311,7 +10310,11 @@ fn extension_candidates_for(
             span: declaration_span,
         };
         let local = declaration_module == caller;
-        let direct = direct_imports.is_some_and(|imports| imports.contains(&declaration_module));
+        let direct = if declaration_interface.is_none() {
+            resolution.inherent_scope(caller, &declaration_module)
+        } else {
+            direct_imports.is_some_and(|imports| imports.contains(&declaration_module))
+        };
         if !local && !direct {
             continue;
         }
@@ -10520,6 +10523,7 @@ fn check_standalone_once(
         functions: HashMap::new(),
         function_ids: HashMap::new(),
         facts: None,
+        qualified_overrides: BTreeMap::new(),
         qualified_functions: HashMap::new(),
         qualified_function_ids: HashMap::new(),
         // A standalone file has no resolver; `use alloc::Box;` still enables `Box(..)`.
@@ -10876,6 +10880,9 @@ fn install_function_environment(
     signatures: &HashMap<String, Ty>,
     ids: &HashMap<String, FunctionId>,
 ) {
+    checker
+        .qualified_overrides
+        .clone_from(&resolution.modules[module_name].qualified_overrides);
     for item in &syntax.items {
         match &item.kind {
             // Test declarations are compiled separately and bind no value name.
@@ -12091,6 +12098,7 @@ fn checker() -> Checker {
         functions: HashMap::new(),
         function_ids: HashMap::new(),
         facts: None,
+        qualified_overrides: BTreeMap::new(),
         qualified_functions: HashMap::new(),
         qualified_function_ids: HashMap::new(),
         imports: HashMap::new(),

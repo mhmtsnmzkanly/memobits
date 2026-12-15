@@ -47,10 +47,13 @@ and the tests that check their output.
 - Built-in `drop` consumes a whole named `string`, `List<T>` or `Box<T>`
   owner after its loans end. See the [ownership examples](examples/guide/src/ownership.mb).
 - Embedded collections include `Queue`, `IntSet`, `IntMap` and the supported
-  `Map` and `Set` specializations. An explicit [collections dependency](libraries/collections/README.md)
-  provides `KeyIdentity`, `KeySet` and `KeyMap` for records with stable
+  `Map` and `Set` specializations. [Core collections](libraries/collections/README.md) also
+  provide `KeyIdentity`, `KeySet` and `KeyMap` for records with stable
   `u32` IDs. Use `KeyMap.read` to inspect a value during a callback and
-  `KeyMap.take` to remove and return the entry.
+  `KeyMap.take` to remove and return the entry. For pairwise comparison,
+  implement `KeyEquality` and use `EqSet` or `EqMap`.
+- [ByteView and ByteCursor](libraries/byte_io/README.md) operate on fixed
+  byte arrays without imports or host permissions.
 - `mb exec` can also run supported WebAssembly Components. For result
   shapes, including nested scalar options and supported derived errors,
   see the [Component contract](docs/language/component-model-contract.md)

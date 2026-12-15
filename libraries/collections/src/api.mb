@@ -500,7 +500,7 @@ pub extend Set<i32> {
     }
 }
 
-// End of embedded Core collections.
+// Core key collections.
 
 // Implementors opt in by providing a stable identity projection. The returned
 // integer is compared by value; it is not used as a hash.

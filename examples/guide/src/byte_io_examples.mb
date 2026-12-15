@@ -1,6 +1,3 @@
-use byte_io;
-use byte_io::{ByteView, ByteCursor};
-
 test fn byte_views_lend_only_the_selected_bytes() {
     var data: array<u8, 4> = [0, 0xFF, 2, 3];
     let range: ByteView<4>? = ByteView::new(1, 3);

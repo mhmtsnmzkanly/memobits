@@ -470,8 +470,12 @@ in interface declarations is rejected (SE002).
   access, methods and `match` see through a box. Recursive types require a
   `Box` (directly, in `T?` or in a `List`).
 - Queue, IntSet, IntMap, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
-  `Map<i32, i32>` are available without a dependency; `KeyIdentity`,
-  `KeySet` and `KeyMap` come from the collections source package. Lookup is
+  `Map<i32, i32>` are available without a dependency. Core also supplies
+  `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`.
+  Local declarations, explicit imports and manifest aliases take precedence.
+  A public method on an inferred Core receiver remains available across
+  modules. Explicit source packages retain separate type identities and
+  their usual direct import requirement for extensions. Lookup is
   linear. `KeyMap.read` lends a stored value to a reader callback.
   `KeyMap.update(key.borrow(), writer)` lends a matching value exclusively
   to a `borrow fn(share V) -> R` writer and returns `Some(result)`. A miss
@@ -479,7 +483,7 @@ in interface declarations is rejected (SE002).
   result because `Unit?` is unsupported (TE017). The map stays exclusively
   held, with the original key, length and capacity unchanged.
 - Equal `KeyIdentity` IDs identify one entry. For keys without a unique
-  `u32` projection, the source package offers `EqSet<T>` and `EqMap<K, V>`.
+  `u32` projection, Core offers `EqSet<T>` and `EqMap<K, V>`.
   Implement `KeyEquality` with `type Other = Self;` and
   `fn key_eq(borrow self, other: borrow Key) -> bool` using the concrete
   key type. The relation must be reflexive, symmetric and transitive.
@@ -523,7 +527,7 @@ in interface declarations is rejected (SE002).
   An early return or propagated failure cleans up the partial result.
   Allocation failure traps as for `push`.
 
-- The [byte I/O package](../../libraries/byte_io/README.md) provides
+- Core embeds [byte I/O](../../libraries/byte_io/README.md) and provides
   `ByteView<N>` for half-open byte ranges with `start <= end <= N`.
   A view stores checked offsets. Each operation borrows or shares an
   `array<u8, N>` for the call. It can use any buffer of that length.
