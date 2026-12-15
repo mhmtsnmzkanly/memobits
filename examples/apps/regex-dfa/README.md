@@ -69,7 +69,7 @@ NO MATCH
 Run it from the repository root with input piped or redirected:
 
 ```sh
-printf 'pattern: (a|b)*c\ntext: aababc\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/regex-dfa/project.toml
+printf 'pattern: (a|b)*c\ntext: aababc\n' | cargo run -p memobits-cli -- run --project examples/apps/regex-dfa/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/regex-dfa/project.toml
 cargo run -p memobits-cli -- run examples/apps/regex-dfa/target/cli/regex-dfa.wasm --allow console < input.txt
 cargo run -p memobits-cli -- exec examples/apps/regex-dfa/target/cli/regex-dfa.wasm --allow console < input.txt

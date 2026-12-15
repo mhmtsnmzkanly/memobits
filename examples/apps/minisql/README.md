@@ -36,7 +36,7 @@ Run from the repository root. Input is read from standard input, so pipe a
 file of statements, one per line:
 
 ```sh
-printf 'INSERT 1, 30, 95\nINSERT 2, 18, 70\nSELECT * WHERE age --allow console > 20\nEXIT\n' | cargo run -p memobits-cli -- run --project examples/apps/minisql/project.toml
+printf 'INSERT 1, 30, 95\nINSERT 2, 18, 70\nSELECT * WHERE age > 20\nEXIT\n' | cargo run -p memobits-cli -- run --project examples/apps/minisql/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/minisql/project.toml
 cargo run -p memobits-cli -- run examples/apps/minisql/target/cli/minisql.wasm --allow console < statements.sql
 ```

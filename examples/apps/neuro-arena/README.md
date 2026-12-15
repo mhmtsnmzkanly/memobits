@@ -39,7 +39,7 @@ cargo run -p memobits-cli -- run examples/apps/neuro-arena/target/cli/neuro-aren
 Feed a scripted session through a pipe to drive the arena:
 
 ```sh
-printf 'step 300\ninspect 1\nquit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml
+printf 'step 300\ninspect 1\nquit\n' | cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml --allow console
 ```
 
 Without stdin input (for example `< /dev/null`) the arena sees end of input at

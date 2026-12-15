@@ -40,7 +40,7 @@ Run from the repository root. The REPL reads standard input, so pipe or redirect
 expressions, one per line:
 
 ```sh
-printf '(+ 10 20)\n42\nexit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/repl/project.toml
+printf '(+ 10 20)\n42\nexit\n' | cargo run -p memobits-cli -- run --project examples/apps/repl/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/repl/project.toml
 cargo run -p memobits-cli -- run examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
 cargo run -p memobits-cli -- exec examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt

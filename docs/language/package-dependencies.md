@@ -131,7 +131,7 @@ artifacts, then their nested external dependency closure is flattened into the
 root sidecar manifest.
 
 Source packages inherit the root allocation policy. An explicit
-`alloc` conflict or a different explicit `fixed_heap_pages` under a
+`allocator` conflict or a different explicit `fixed_heap_pages` under a
 root with an explicit page count is PE006. Inline source shares its
 enclosing module's pool. With `allocator = "fixed"` and an automatically
 sized root, each external source module has independent memory and

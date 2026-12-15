@@ -29,7 +29,7 @@ Behavior notes:
 Run from the repository root:
 
 ```sh
-printf 'Hello\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/genetic-vm/project.toml
+printf 'Hello\n' | cargo run -p memobits-cli -- run --project examples/apps/genetic-vm/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/genetic-vm/project.toml
 cargo run -p memobits-cli -- run examples/apps/genetic-vm/target/cli/genetic-vm.wasm --allow console < /dev/null
 ```

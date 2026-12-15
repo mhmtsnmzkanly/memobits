@@ -40,7 +40,7 @@ transaction is rolled back, then the session ends with `End of input.`.
 Run from the repository root and pipe commands through standard input:
 
 ```sh
-printf 'INSERT 1 100\nBEGIN\nINSERT 1 111\nROLLBACK\nSELECT 1\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/btree-tx/project.toml
+printf 'INSERT 1 100\nBEGIN\nINSERT 1 111\nROLLBACK\nSELECT 1\n' | cargo run -p memobits-cli -- run --project examples/apps/btree-tx/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/btree-tx/project.toml
 cargo run -p memobits-cli -- run examples/apps/btree-tx/target/cli/btree-tx.wasm --allow console < commands.txt
 ```

@@ -39,9 +39,9 @@ bash .github/scripts/cli-smoke.sh debug light
 ```
 
 Run default and light builds sequentially when sharing the same target
-directory. The smoke script uses `target/<profile>/mb` and chooses `mb.exe`
-when `RUNNER_OS=Windows`. After the light checks, rebuild the default CLI
-before using Wasmtime.
+directory. The smoke script uses `mb` and `mb-runtime` under `target/<profile>`
+and appends `.exe` when `RUNNER_OS=Windows`. After the light checks,
+rebuild both with default features before using Wasmtime.
 
 The [Full CI workflow](../../../.github/workflows/full-ci.yml) selects checks
 by change scope. Compiler changes run on Linux x86-64, Windows x86-64 and

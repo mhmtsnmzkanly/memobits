@@ -11,9 +11,9 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `3aa81a7` plus B13 steps 8–9 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `846965b` for hosts, artifacts and editor support |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
-| Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
+| Known unverified areas | The `core` target has no host services. General-purpose filesystem and network APIs and a stable cross-language package ABI remain outside the supported scope. Type, ownership and backend combinations have partial coverage. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
 ## Contents
 

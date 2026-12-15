@@ -405,6 +405,11 @@ add `.lib`, `.component` and `.tests` before the extension. Use `--output` for
 a path relative to the current directory. A JSON locator accompanies the
 Wasm. The [artifact contract](../../docs/language/artifact-header.md)
 specifies which fields appear in the module and its locator.
+For an artifact with a header, `mb` reads permission requests from the
+header even when given a project. For a supported headerless module,
+`mb` can take those requests from `--project PATH`. Without either source
+it supplies no capabilities. A request still requires a grant. The
+separate `mb-runtime` command always requires the header.
 
 Use `mb init [DIRECTORY]` to create a minimal CLI application, `mb info` to
 inspect the selected project and `mb deps` for the dependency graph.

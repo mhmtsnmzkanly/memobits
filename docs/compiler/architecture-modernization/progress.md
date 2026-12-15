@@ -25,6 +25,18 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### D5 Documentation checks
+
+2026-12-15, code `846965b`. [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49634575555)
+passed. Astra 6.3 High found ten example pipelines where the grant
+went to `printf` or its input. Replayed all ten after moving the grant
+to the runner, substituting `target/release/mb` for the Cargo launcher.
+All exited successfully. [MiniSQL](../../../examples/apps/minisql/README.md)
+selected just the row for ID 1. The [agent example](../../../examples/apps/rl-tool-agent/README.md)
+ran from source and a fresh artifact. Checked the allocation policy name,
+headerless CLI fallback, Core host limits and smoke binary names against
+the implementation.
+
 ### D5 Review instrumentation
 
 2026-12-15, baseline `2b9ccd7`. The [inventory tool](../tools/review.py)
@@ -32,7 +44,7 @@ compared tracked Rust sources and direct path dependencies at `4db2049`,
 `f2182ca` and `783f841`. The [map test](verification.md#repeated-map-measurements)
 now records instruction count, CLI checks and per-engine fuel. Astra 6.3
 High checked the inventory against Git and reviewed the test harness.
-`MEMOBITS_REVIEW=1 cargo test --locked -p memobits-cli --test alloc_layer repeated_map_replacements -- --nocapture`
+`MEMOBITS_REVIEW=1 cargo test --locked -p memobits-cli --no-default-features --test alloc_layer repeated_map_replacements -- --nocapture`
 passed one measurement test in a separate build of the candidate.
 The [architecture walkthrough](../architecture.md#walkthrough-from-source-to-result)
 ran with the updated manifest and startup grant. It returned 5 for text,
