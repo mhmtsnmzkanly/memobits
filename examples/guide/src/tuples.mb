@@ -1,7 +1,8 @@
 // Tuples preserve element order in local values and internal calls. Numeric
 // projections use `.0`, `.1`; labels are occurrence-local projection aliases.
-// Positional destructuring consumes every slot of an owned tuple from a local, call, or try,
-// including direct owned String elements. Nested tuple patterns and `_`
+// Positional destructuring consumes every slot of an owned tuple from a local,
+// call, try, `if`, `match`, block or tuple literal, including direct owned
+// String elements. Nested tuple patterns and `_`
 // discards are supported; discarded String slots still receive normal cleanup.
 // A temporary tuple with owned String slots can move into an owned internal
 // call. Nested String-owning tuples can also move through tuple slots and
@@ -204,7 +205,9 @@ test fn optional_tuple_return() {
     assert(missing);
 }
 
-// A call or successful try can supply an owned tuple directly to a binding.
+// A call, successful try, `if`, `match`, block or tuple literal can supply an
+// owned tuple directly to a binding. A projection such as `record.pair` is not
+// a destructuring source; bind the whole owner instead.
 fn temporary_tuple_pair() -> (u32, string) {
     let text := "x".concat("y");
     (40, text)
@@ -229,4 +232,21 @@ test fn destructure_owned_tuple_call_and_try_results() {
     assert(count + text.len() == 42u32);
     assert(destructure_tuple_result(true) == 42u32);
     assert(destructure_tuple_result(false) == 9u32);
+}
+
+fn destructure_branch_tuple(flag: bool) -> u32 {
+    let (count, text) := if flag { temporary_tuple_pair() } else { return 9; };
+    count + text.len()
+}
+
+test fn destructure_temporary_branch_block_and_literal_tuples() {
+    let (left, _) := match 1u32 { 1u32 => temporary_tuple_pair(), _ => (0u32, heap_text("z")) };
+    let (count, text) := { temporary_tuple_pair() };
+    let owned := "abc".concat("");
+    let (number, literal_text) := (39u32, owned);
+    assert(left == 40u32);
+    assert(count + text.len() == 42u32);
+    assert(number + literal_text.len() == 42u32);
+    assert(destructure_branch_tuple(true) == 42u32);
+    assert(destructure_branch_tuple(false) == 9u32);
 }

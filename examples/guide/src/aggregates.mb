@@ -480,3 +480,33 @@ test fn read_fields_from_temporary_literals() {
     }).text.len() == 3);
     assert((match true { true => (40u32, true), false => (1u32, false) }).0 == 40);
 }
+
+// An owned field can also move through an index of a temporary List (direct
+// or a List field of a temporary owner) and through nested Box levels. Every
+// level is consumed whole and the other elements and fields are released.
+// Named owners and fixed-array elements keep the partial-move rule.
+type LiteralBag { items: List<LiteralText>, label: string }
+type LiteralBoxed { inner: Box<LiteralWrapper>, label: string }
+
+fn temporary_literal_list() -> List<LiteralText> {
+    [LiteralText { note: "a", text: "first" }, LiteralText { note: "b", text: "second" }]
+}
+
+fn temporary_literal_bag() -> LiteralBag {
+    LiteralBag { items: temporary_literal_list(), label: "bag" }
+}
+
+fn temporary_literal_boxed() -> Box<LiteralBoxed> {
+    let inner := LiteralWrapper { inner: LiteralText { note: "x", text: "deep" } };
+    Box(LiteralBoxed { inner: Box(inner), label: "outer" })
+}
+
+test fn move_fields_through_temporary_indices_and_boxes() {
+    let index: u32 = 1;
+    let listed := temporary_literal_list()[index].text;
+    let bagged := temporary_literal_bag().items[0].text;
+    let deep := temporary_literal_boxed().inner.inner.text;
+    assert(listed.len() == 6);
+    assert(bagged.len() == 5);
+    assert(deep.len() == 4);
+}

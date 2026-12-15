@@ -908,3 +908,67 @@ fn main() -> u32 {{
         TEXT_BYTES as u32 * ITERATIONS,
     );
 }
+
+#[test]
+fn temporary_tuple_destructuring_releases_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn pair(n: u32) -> (u32, string) {{ (n, heap()) }}
+fn pick(i: u32) -> u32 {{
+    let (a, b) := if i % 3 == 0 {{ pair(1) }} else {{ pair(2) }};
+    let (c, _) := match i % 2 {{ 0 => pair(3), _ => pair(4) }};
+    let ((d, e), f) := {{ (pair(5), heap()) }};
+    let (g, h) := if i % 4 == 0 {{ (6u32, heap()) }} else {{
+        return a + c + d + b.len() + e.len() + f.len() - 3 * {TEXT_BYTES};
+    }};
+    a + c + d + g + b.len() + e.len() + f.len() + h.len() - 4 * {TEXT_BYTES}
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += pick(i);
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    let expected = (0..ITERATIONS)
+        .map(|i| {
+            let a = if i % 3 == 0 { 1 } else { 2 };
+            let c = if i % 2 == 0 { 3 } else { 4 };
+            a + c + 5 + if i % 4 == 0 { 6 } else { 0 }
+        })
+        .sum();
+    assert_bounded("temporary-tuple-destructure", &source, expected);
+}
+
+#[test]
+fn field_moves_through_temporary_list_indices_and_box_chains_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ name: string, n: u32 }}
+type Bag {{ items: List<Item>, label: string }}
+type Mid {{ item: Item, extra: string }}
+type Deep {{ mid: Box<Mid>, other: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn items() -> List<Item> {{ [Item {{ name: heap(), n: 1 }}, Item {{ name: heap(), n: 2 }}] }}
+fn bag() -> Bag {{ Bag {{ items: items(), label: heap() }} }}
+fn deep() -> Box<Deep> {{ Box(Deep {{ mid: Box(Mid {{ item: Item {{ name: heap(), n: 5 }}, extra: heap() }}), other: heap() }}) }}
+fn early() -> u32 {{ let s := bag().items[{{ return 7; 0 }}].name; s.len() }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let a := items()[i % 2].name;
+        let b := bag().items[1].name;
+        let c := deep().mid.item.name;
+        total += a.len() + b.len() + c.len() - 3 * {TEXT_BYTES} + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-chain-field-moves", &source, 7 * ITERATIONS);
+}

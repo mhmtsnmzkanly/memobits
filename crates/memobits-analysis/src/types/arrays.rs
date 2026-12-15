@@ -141,17 +141,92 @@ impl Checker {
         }
     }
 
-    /// Prepare one owned temporary Box whose value is a reference-free struct.
-    fn temporary_box_field(&mut self, expr: &Expr) -> bool {
-        if !matches!(
-            expr.kind,
-            ExprKind::Call { .. }
-                | ExprKind::If { .. }
-                | ExprKind::Match { .. }
-                | ExprKind::Block(_)
-        ) {
+    /// A temporary owner chain extends `temporary_struct_chain` through owned
+    /// `Box` levels and through one element of a temporary List. Every level
+    /// is consumed whole and holds a reference-free struct. Facts for a level
+    /// are recorded only after its own checks and the rest of the chain pass.
+    fn temporary_owner_chain(&mut self, expr: &Expr) -> bool {
+        if self.temporary_struct_chain(expr) {
+            return true;
+        }
+        let Some(id) = self.expression_fact(expr).and_then(|fact| match fact.ty {
+            Some(memobits_ir::Type::Struct(id)) => Some(id),
+            _ => None,
+        }) else {
+            return self.temporary_box_field(expr);
+        };
+        if self
+            .table
+            .info(id.0)
+            .fields
+            .iter()
+            .any(|field| self.contains_reference(&field.ty, &mut std::collections::HashSet::new()))
+        {
             return false;
         }
+        match &expr.kind {
+            ExprKind::Field { base, .. } => self.temporary_owner_chain(base),
+            ExprKind::Index { base, .. } => self.temporary_list_element(expr, base),
+            _ => false,
+        }
+    }
+
+    fn expression_fact(&self, expr: &Expr) -> Option<&super::facts::ExpressionFact> {
+        self.facts.as_ref().and_then(|facts| {
+            facts
+                .expressions
+                .iter()
+                .find(|fact| fact.node_addr == expr as *const Expr as usize)
+        })
+    }
+
+    /// Record `base[index]` as an element moved out of a temporary List: a
+    /// direct temporary, or a List field moved out of a temporary owner chain.
+    fn temporary_list_element(&mut self, expr: &Expr, base: &Expr) -> bool {
+        if !self
+            .expression_fact(base)
+            .is_some_and(|fact| matches!(fact.ty, Some(memobits_ir::Type::List(_))))
+        {
+            return false;
+        }
+        let Some(expression) = self.expression_fact(expr).map(|fact| fact.id) else {
+            return false;
+        };
+        let rooted = match &base.kind {
+            ExprKind::Call { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_) => true,
+            ExprKind::Field { base: owner, .. } => {
+                let Some(field) = self.expression_fact(base).map(|fact| fact.id) else {
+                    return false;
+                };
+                let chained = self.temporary_owner_chain(owner);
+                if chained {
+                    if let Some(facts) = self.facts.as_mut() {
+                        if !facts.temporary_field_extractions.contains(&field) {
+                            facts.temporary_field_extractions.push(field);
+                        }
+                    }
+                }
+                chained
+            }
+            _ => false,
+        };
+        if !rooted {
+            return false;
+        }
+        if let Some(facts) = self.facts.as_mut() {
+            if !facts.temporary_index_extractions.contains(&expression) {
+                facts.temporary_index_extractions.push(expression);
+            }
+        }
+        true
+    }
+
+    /// Prepare one owned temporary Box whose value is a reference-free struct.
+    /// The Box is a direct temporary or a level of a temporary owner chain.
+    fn temporary_box_field(&mut self, expr: &Expr) -> bool {
         let Some((expression, id)) = self
             .facts
             .as_ref()
@@ -177,6 +252,18 @@ impl Checker {
             .iter()
             .any(|field| self.contains_reference(&field.ty, &mut std::collections::HashSet::new()))
         {
+            return false;
+        }
+        let chained = match &expr.kind {
+            ExprKind::Call { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_) => true,
+            ExprKind::Field { base, .. } => self.temporary_owner_chain(base),
+            ExprKind::Index { base, .. } => self.temporary_list_element(expr, base),
+            _ => false,
+        };
+        if !chained {
             return false;
         }
         let inner = Ty::Struct(id.0, info.name.into());
@@ -222,7 +309,7 @@ impl Checker {
             && !self.contains_reference(ty, &mut std::collections::HashSet::new())
         {
             if let ExprKind::Field { base, .. } = &expr.kind {
-                if self.temporary_struct_chain(base) || self.temporary_box_field(base) {
+                if self.temporary_owner_chain(base) {
                     if let Some(facts) = self.facts.as_mut() {
                         if let Some(expression) = facts
                             .expressions
@@ -244,35 +331,8 @@ impl Checker {
             && !self.contains_reference(ty, &mut std::collections::HashSet::new())
         {
             if let ExprKind::Index { base, .. } = &expr.kind {
-                if matches!(
-                    base.kind,
-                    ExprKind::Call { .. }
-                        | ExprKind::If { .. }
-                        | ExprKind::Match { .. }
-                        | ExprKind::Block(_)
-                ) {
-                    if let Some(facts) = self.facts.as_mut() {
-                        let owned_list = facts
-                            .expressions
-                            .iter()
-                            .find(|fact| fact.node_addr == &**base as *const Expr as usize)
-                            .is_some_and(|fact| {
-                                matches!(fact.ty, Some(memobits_ir::Type::List(_)))
-                            });
-                        if owned_list {
-                            if let Some(expression) = facts
-                                .expressions
-                                .iter()
-                                .find(|fact| fact.node_addr == expr as *const Expr as usize)
-                                .map(|fact| fact.id)
-                            {
-                                if !facts.temporary_index_extractions.contains(&expression) {
-                                    facts.temporary_index_extractions.push(expression);
-                                }
-                                return;
-                            }
-                        }
-                    }
+                if self.temporary_list_element(expr, base) {
+                    return;
                 }
             }
         }

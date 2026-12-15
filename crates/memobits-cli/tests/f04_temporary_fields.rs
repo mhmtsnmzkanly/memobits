@@ -762,3 +762,86 @@ fn main() -> u32 {
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("BE005"));
 }
+
+const CHAIN_DECLS: &str = r#"
+fn text(s: borrow string) -> string { let t := s.concat("!"); t }
+type Item { name: string, n: u32 }
+type Outer { inner: Box<Item>, tag: string }
+type Bag { items: List<Item>, label: string }
+type Mid { item: Item, extra: string }
+type Deep { mid: Box<Mid>, other: string }
+fn list_items() -> List<Item> { [Item { name: text("a"), n: 1 }, Item { name: text("bb"), n: 2 }] }
+fn outer() -> Outer { Outer { inner: Box(Item { name: text("inner"), n: 4 }), tag: text("t") } }
+fn boxed_outer() -> Box<Outer> { Box(outer()) }
+fn bag() -> Bag { Bag { items: list_items(), label: text("l") } }
+fn boxes() -> List<Box<Item>> { [Box(Item { name: text("box0"), n: 1 }), Box(Item { name: text("box1x"), n: 2 })] }
+fn deep() -> Box<Deep> { Box(Deep { mid: Box(Mid { item: Item { name: text("deepest"), n: 5 }, extra: text("e") }), other: text("o") }) }
+"#;
+
+#[test]
+fn move_fields_through_temporary_list_indices_and_box_chains() {
+    let f = Fixture::new("memobits-f04-chains");
+    f.write(
+        "project.toml",
+        "[package]\nname='f04-chains'\nentry='main::main'\n",
+    );
+    f.write(
+        "src/main.mb",
+        format!(
+            r#"{CHAIN_DECLS}
+fn early() -> u32 {{ let s := list_items()[{{ return 7; 0 }}].name; s.len() }}
+fn main() -> u32 {{
+    let i: u64 = 1;
+    let a := list_items()[1].name;
+    let b := bag().items[0].name;
+    let c := boxes()[i].name;
+    let d := outer().inner.name;
+    let e := (if i == 1 {{ boxed_outer() }} else {{ boxed_outer() }}).inner.name;
+    let g := deep().mid.item.name;
+    a.len() + b.len() + c.len() + d.len() + e.len() + g.len() + early()
+}}
+"#
+        ),
+    );
+    // 3 + 2 + 6 + 6 + 6 + 8 + 7
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: u32(38)\n");
+    let build = f.run(&["build", "--output", "chains.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "chains.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, b"Result: i32(38)\n");
+
+    f.write(
+        "src/main.mb",
+        format!("{CHAIN_DECLS}fn main() -> u32 {{ let s := list_items()[5].name; s.len() }}"),
+    );
+    let trap = f.run(&["run"]);
+    assert!(!trap.status.success());
+    assert!(String::from_utf8_lossy(&trap.stderr).contains("RE007"));
+
+    for (body, code) in [
+        ("let o := outer(); let s := o.inner.name;", "TE022"),
+        ("let b := boxed_outer(); let s := b.inner.name;", "TE022"),
+        ("let xs := list_items(); let s := xs[0].name;", "TE022"),
+        ("let b := bag(); let s := b.items[0].name;", "TE022"),
+        (
+            "let a: array<Item, 1> = [Item { name: text(\"x\"), n: 1 }]; let s := a[0].name;",
+            "TE022",
+        ),
+        ("let r := outer().inner.name.borrow();", "TE017"),
+        ("let r := bag().items[0].name.borrow();", "TE017"),
+        ("outer().inner.name = text(\"x\");", "TE006"),
+        (
+            "let o := boxed_outer(); let s := (if true { o } else { boxed_outer() }).inner.name; let t := o.tag.len();",
+            "BE001",
+        ),
+    ] {
+        f.write("src/main.mb", format!("{CHAIN_DECLS}fn main() {{ {body} }}"));
+        let output = f.run(&["check"]);
+        assert!(!output.status.success(), "accepted {body}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(code), "{body}: {stderr}");
+    }
+}

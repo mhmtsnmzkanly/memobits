@@ -302,8 +302,10 @@ crate README](../../crates/memobits-project/README.md) and [roadmap](../roadmap.
   fields can also move directly into an owned internal call; lowering stages it
   in a cleanup-tracked local before transfer. Nominal String-owning struct
   transport retains its separate gate. Positional tuple destructuring binds every slot
-  from a named owned tuple local, an owned call result, or a successful
-  `try` result. Owned fields move to their new local owners, and source tuple
+  from a named owned tuple local, an owned call result, a successful
+  `try` or `?` result, or an owned `if`, `match`, block or tuple-literal
+  result; lowering stages a heap-owning temporary in a cleanup-tracked local.
+  Field and index projections are not destructuring sources. Owned fields move to their new local owners, and source tuple
   descriptors are cleared before scope cleanup.
   Nested positional patterns and wildcard slots consume their complete tuple
   shape; wildcard-owned Strings use normal local cleanup. Nested tuple elements
