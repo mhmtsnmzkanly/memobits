@@ -320,6 +320,22 @@ impl Parser {
     }
     pub(crate) fn expr(&mut self, minimum: u8) -> PResult<Expr> {
         let start = self.current().span.start;
+        self.enter_nesting()?;
+        let outer_height = std::mem::take(&mut self.height);
+        let result = self.expr_unbounded(minimum);
+        self.depth -= 1;
+        // Children raised `height` to their tallest subtree; this node adds one.
+        let height = self.height + 1;
+        self.height = outer_height.max(height);
+        let expr = result?;
+        if height > super::MAX_NESTING {
+            return self.nesting_error(self.span(start));
+        }
+        Ok(expr)
+    }
+
+    fn expr_unbounded(&mut self, minimum: u8) -> PResult<Expr> {
+        let start = self.current().span.start;
         if self.at("..") || self.at("..=") {
             return self.range_outside_header();
         }
@@ -473,6 +489,9 @@ impl Parser {
             }
         };
         loop {
+            // Each postfix or binary step wraps `left` in one more node; the
+            // final pass, which wraps nothing, is taken back after the loop.
+            self.height += 1;
             if minimum <= 15 && self.generic_call_ahead(&left) {
                 let type_arguments = self.call_type_arguments()?;
                 self.expect("(")?;
@@ -628,6 +647,7 @@ impl Parser {
                 },
             };
         }
+        self.height -= 1;
         Ok(left)
     }
 }

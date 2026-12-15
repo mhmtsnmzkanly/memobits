@@ -118,7 +118,29 @@ fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport
     project_commands::project_command(command, args).map(CommandReport::Plain)
 }
 
+/// Stack size of the thread that runs a command. Parsing, checking, lowering
+/// and emission recurse over the syntax tree; the parser bounds nesting at
+/// `memobits_syntax::MAX_NESTING`, and this stack keeps that bound safe in
+/// unoptimized builds too. The memory is reserved, not committed up front.
+pub(crate) const COMPILER_STACK_SIZE: usize = 256 << 20;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new()
+        .name("mb".into())
+        .stack_size(COMPILER_STACK_SIZE)
+        .spawn(run)
+    {
+        // A panic was already reported by the panic hook; use Rust's
+        // conventional panic exit status.
+        Ok(thread) => thread.join().unwrap_or(ExitCode::from(101)),
+        Err(error) => {
+            eprintln!("mb: cannot start the compiler thread: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     if let Some(command) = args.next() {
         if command == "lsp" {

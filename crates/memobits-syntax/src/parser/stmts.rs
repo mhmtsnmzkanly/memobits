@@ -8,9 +8,11 @@ use memobits_diagnostics::Span;
 
 impl Parser {
     pub(crate) fn block(&mut self) -> PResult<Block> {
+        self.enter_nesting()?;
         let saved = std::mem::replace(&mut self.no_struct, false);
         let block = self.block_inner();
         self.no_struct = saved;
+        self.depth -= 1;
         block
     }
     pub(crate) fn block_inner(&mut self) -> PResult<Block> {

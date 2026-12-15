@@ -30,6 +30,9 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
         diagnostics: lexed.diagnostics,
         warnings: Vec::new(),
         pending: Vec::new(),
+        depth: 0,
+        height: 0,
+        nesting_reported: false,
     };
     let mut items = Vec::new();
     while !p.eof() {
@@ -96,8 +99,20 @@ pub(crate) struct Parser {
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) warnings: Vec<Diagnostic>,
     pub(crate) pending: Vec<Item>,
+    /// Active expression, type and pattern parses (recursion depth).
+    pub(crate) depth: usize,
+    /// Height of the tallest expression completed inside the current one.
+    pub(crate) height: usize,
+    /// Only the first nesting-limit error of a file is reported.
+    pub(crate) nesting_reported: bool,
 }
 pub(crate) type PResult<T> = Result<T, ()>;
+
+/// Deepest supported nesting of expressions, types and patterns. Later
+/// stages walk the tree recursively; the limit keeps pathological input from
+/// overflowing the stack. Long operator, call or `else if` chains count one
+/// level per link.
+pub const MAX_NESTING: usize = 256;
 /// How a parsed `try` is lowered to match arms.
 enum TryArms {
     /// `try e else [name] { handler }`.
@@ -181,7 +196,30 @@ impl Parser {
             false
         }
     }
+    /// Enter one nested expression, type or pattern; fail past `MAX_NESTING`.
+    pub(crate) fn enter_nesting(&mut self) -> PResult<()> {
+        if self.depth >= MAX_NESTING {
+            return self.nesting_error(self.current().span);
+        }
+        self.depth += 1;
+        Ok(())
+    }
+    pub(crate) fn nesting_error<T>(&mut self, span: Span) -> PResult<T> {
+        if !std::mem::replace(&mut self.nesting_reported, true) {
+            self.diagnostics.push(diagnostic(
+                2,
+                span,
+                format!("syntax nesting is too deep (limit: {MAX_NESTING} nested expressions, blocks, types or patterns); split the code into smaller expressions or functions"),
+            ));
+        }
+        // Stop here: recovery inside such input would only add noise.
+        self.pos = self.tokens.len() - 1;
+        Err(())
+    }
     pub(crate) fn fail<T>(&mut self, message: impl Into<String>) -> PResult<T> {
+        if self.nesting_reported {
+            return Err(());
+        }
         self.diagnostics
             .push(diagnostic(2, self.current().span, message));
         Err(())
@@ -277,6 +315,9 @@ mod warning_channel_tests {
             diagnostics: lexed.diagnostics,
             warnings: Vec::new(),
             pending: Vec::new(),
+            depth: 0,
+            height: 0,
+            nesting_reported: false,
         };
         parser.warn(
             DiagnosticCode::new(Category::Migration, 1).unwrap(),

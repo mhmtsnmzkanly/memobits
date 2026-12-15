@@ -16,6 +16,8 @@ on current main.
 | --- | --- |
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
 | SE002 on enum syntax | Write `type State [Ready, Done]` without a declaration semicolon; not pub enum. |
+| SE002 "syntax nesting is too deep" | Expressions, blocks, types and patterns nest at most 256 levels (`memobits_syntax::MAX_NESTING`). Every link of an operator, call, field or `else if` chain counts one level. Split the code into `let` bindings or helper functions. |
+| TE015 on a generic function in `mb analyze FILE` | Standalone file checks have no module resolution and do not specialize generics. Check the code in a project with `mb check`. |
 | Missing names / extensions | Import required types or qualified modules; direct module imports activate their public extensions, while selective imports do not. Queue, IntSet, IntMap, Map and Set are available from the embedded Core source when unshadowed. KeyIdentity, KeySet and KeyMap require an explicit collections source dependency. Use pub fields for cross-module access. |
 | List or Box storage | `List<T>` and `Box<T>` are in Core. Fixed mode uses a reusable bounded pool; known reachable `with_capacity` and Box requests are estimated when `fixed_heap_pages` is omitted. Later growth or unknown allocations can still exhaust it. |
 | Wrong error type | `T ! E` requires Error or an Error-derived type; a plain enum is not sufficient. See outcome rules in decisions. |

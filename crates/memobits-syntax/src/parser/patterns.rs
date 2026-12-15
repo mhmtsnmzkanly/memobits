@@ -5,6 +5,13 @@ use crate::interpolation::string_expression;
 impl Parser {
     /// One pattern at any nesting depth, with `|` alternatives.
     pub(crate) fn pattern(&mut self) -> PResult<Pattern> {
+        self.enter_nesting()?;
+        let result = self.pattern_unbounded();
+        self.depth -= 1;
+        result
+    }
+
+    fn pattern_unbounded(&mut self) -> PResult<Pattern> {
         let start = self.current().span.start;
         let first = self.pattern_alternative()?;
         if !self.at("|") {
