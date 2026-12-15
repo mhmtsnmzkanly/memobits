@@ -25,6 +25,46 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### D1 Typed dispatch
+
+2026-12-15, baseline `96bc1a6`. The [guide regression](../../../examples/guide/src/generics.mb)
+binds the result of a zero-argument extension named `concat`. Previously
+the initializer assumed the string operation and indexed a missing
+argument. It now checks `StrOp::Concat`. Temporary view handling likewise
+uses the selected string method. Optional push and outcome predicates use
+the validated Option and Result tag order. Host allocation checking reads
+the typed result. Lowering converts primitive operators once and uses IR
+operators for signed minima and short-circuit branches.
+
+Initial lookup of source spellings, extension resolution, diagnostics and
+constant expressions without typed facts still need source names. They
+remain at their existing boundaries. Astra 6.3 High reviewed the typed
+dispatch and confirmed that the original panic now returns 42.
+
+The light builds of `f2182ca` and the revised compiler ran
+[the equivalence script](../tools/equivalence.sh) sequentially with
+`ROOT` set to the same extraction of `examples` and `libraries` from
+`f2182ca`. All 2,048 files matched, including 124 Wasm hashes. Both
+test-build failure lists were empty. All 62 projects passed syntax,
+check, build, test, source and standalone runs and repeated test builds.
+In single-file mode 54 inputs with imports failed analysis and ownership
+identically. The new regression runs separately because it crashes the
+old compiler.
+
+```sh
+cargo test --locked -p memobits-cli --test cli --test alloc_layer --test host_capability_cli --test check_cli --test list_builders --no-fail-fast
+cargo build --locked -p memobits-cli -p memobits-runner
+target/debug/mb fmt --check --project examples/guide/project.toml
+```
+
+478 tests passed across the five default targets. The earlier light
+run of the same targets passed 417 tests before the final equivalent
+view comparison. The [guide](../../../examples/guide/README.md) passed
+345 tests from source and standalone Wasm. Source, both Core engines
+and the Component returned `Ok(i32(42))`.
+
+[C1 Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49633457120) passed on `96bc1a6`.
+
 ### C1 Editor services
 
 2026-12-15, baseline `f2182ca`. A file has a canonical identity and a client

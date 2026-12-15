@@ -43,6 +43,12 @@ pub enum EntryOutcome {
 }
 
 impl EntryOutcome {
+    // The validator checks this order against the built-in templates.
+    pub const SOME: u32 = 0;
+    pub const NONE: u32 = 1;
+    pub const OK: u32 = 0;
+    pub const ERR: u32 = 1;
+
     pub fn variants(self) -> &'static [&'static str] {
         match self {
             Self::Result => &["Ok", "Err"],

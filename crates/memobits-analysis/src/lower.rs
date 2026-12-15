@@ -5,9 +5,9 @@ use memobits_core::string::StringMethod as StrOp;
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, Span};
 use memobits_ir::{
     Access, ArrayInit, BinaryOp, Block as IrBlock, BlockId, CanonicalFunction, CanonicalType,
-    Constant, Edge, FieldDef, Function, Instruction, InstructionKind, LoanId, Local, LocalId,
-    LocalKind, Operand, Primitive, Program, Source, StringSearchMode, Terminator, TerminatorKind,
-    Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
+    Constant, Edge, EntryOutcome, FieldDef, Function, Instruction, InstructionKind, LoanId, Local,
+    LocalId, LocalKind, Operand, Primitive, Program, Source, StringSearchMode, Terminator,
+    TerminatorKind, Type, TypeDef, TypeDefKind, UnaryOp, UseMode, ValueId, VariantDef,
 };
 use memobits_project::{HostValueType, Project};
 use memobits_resolve::Resolution;
@@ -458,10 +458,13 @@ fn lower_checked_project(
                             _ => false,
                         }
                 });
-            if name == "read_line" && signature_matches && !project.manifest.alloc() {
+            if signature_matches
+                && declared.is_some_and(|import| import.result == HostValueType::OptionString)
+                && !project.manifest.alloc()
+            {
                 return Err(vec![error(
                     item.span,
-                    "read_line returns an owned string and is unavailable: the project sets `allocator='fixed'`",
+                    format!("{name} returns an owned string and is unavailable: the project sets `allocator='fixed'`"),
                 )]);
             }
             if module_name != root_module || !signature_matches || declared.is_none() {
@@ -1756,17 +1759,10 @@ impl<'a> Builder<'a> {
         let Some(Type::Enum(option_id)) = self.ty(expr) else {
             unreachable!("checked try_push returns an Option")
         };
-        let option = &self.types[option_id.0 as usize];
-        let some = option
-            .variants
-            .iter()
-            .position(|variant| variant.name == "Some")
-            .expect("Option has Some");
-        let none = option
-            .variants
-            .iter()
-            .position(|variant| variant.name == "None")
-            .expect("Option has None");
+        debug_assert_eq!(
+            self.types[option_id.0 as usize].entry_outcome,
+            Some(EntryOutcome::Option)
+        );
         let result_local = self.hidden_local("try_push result", Type::Enum(option_id), expr.span);
 
         let success_id = self.new_block();
@@ -1806,7 +1802,7 @@ impl<'a> Builder<'a> {
             expr.span,
             InstructionKind::EnumNew {
                 ty: option_id,
-                variant: none as u32,
+                variant: EntryOutcome::NONE,
                 payload: Vec::new(),
             },
             Some(Type::Enum(option_id)),
@@ -1830,7 +1826,7 @@ impl<'a> Builder<'a> {
             expr.span,
             InstructionKind::EnumNew {
                 ty: option_id,
-                variant: some as u32,
+                variant: EntryOutcome::SOME,
                 payload: vec![rejected_value],
             },
             Some(Type::Enum(option_id)),
@@ -2224,17 +2220,13 @@ impl<'a> Builder<'a> {
         let Type::Enum(enum_id) = receiver else {
             return None;
         };
-        let variant = match method {
-            BuiltinMethod::IsSome => "Some",
-            BuiltinMethod::IsNone => "None",
-            BuiltinMethod::IsOk => "Ok",
-            BuiltinMethod::IsErr => "Err",
-            _ => unreachable!("checked outcome predicate"),
+        let index = match (self.types[enum_id.0 as usize].entry_outcome?, method) {
+            (EntryOutcome::Option, BuiltinMethod::IsSome) => EntryOutcome::SOME,
+            (EntryOutcome::Option, BuiltinMethod::IsNone) => EntryOutcome::NONE,
+            (EntryOutcome::Result, BuiltinMethod::IsOk) => EntryOutcome::OK,
+            (EntryOutcome::Result, BuiltinMethod::IsErr) => EntryOutcome::ERR,
+            _ => return None,
         };
-        let index = self.types[enum_id.0 as usize]
-            .variants
-            .iter()
-            .position(|definition| definition.name == variant)? as u32;
         Some((|| {
             let scope_start = self.owned_locals.len();
             let is_place = matches!(
@@ -3000,8 +2992,8 @@ impl<'a> Builder<'a> {
                         callee, arguments, ..
                     } = &value.kind
                     {
-                        if let ExprKind::Field { base, name } = &callee.kind {
-                            if name == "concat" {
+                        if let ExprKind::Field { base, .. } = &callee.kind {
+                            if self.is_concat_call(value) {
                                 self.lower_concat_initializer(
                                     self.local(statement),
                                     base,
@@ -5014,12 +5006,13 @@ impl<'a> Builder<'a> {
             },
             ExprKind::Function(function) => self.lower_anonymous(expr, function),
             ExprKind::Unary { operator, operand } => {
-                if operator == "-" && self.selected_operators.contains_key(&self.id(expr)) {
+                let op = unary_op(operator);
+                if op == UnaryOp::Negate && self.selected_operators.contains_key(&self.id(expr)) {
                     return self.lower_selected_unary_operator(expr, operand);
                 }
                 // Signed minimum is a single negative constant: its positive
                 // literal cannot be represented in the target signed type.
-                if operator == "-"
+                if op == UnaryOp::Negate
                     && self
                         .facts
                         .expressions
@@ -5039,7 +5032,7 @@ impl<'a> Builder<'a> {
                 self.emit(
                     expr.span,
                     InstructionKind::Unary {
-                        op: unary_op(operator),
+                        op,
                         operand: read(input),
                     },
                     self.ty(expr),
@@ -5101,14 +5094,11 @@ impl<'a> Builder<'a> {
                 operator,
                 left,
                 right,
-            } if operator == "&&" || operator == "||" => {
-                self.lower_short_circuit(expr, operator, left, right)
-            }
-            ExprKind::Binary {
-                operator,
-                left,
-                right,
             } => {
+                let op = binary_op(operator);
+                if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                    return self.lower_short_circuit(expr, op, left, right);
+                }
                 let lhs = self.lower_expr(left)?;
                 let lhs = self.scalar(lhs)?;
                 let lhs = self.capture(lhs)?;
@@ -5117,7 +5107,7 @@ impl<'a> Builder<'a> {
                 self.emit(
                     expr.span,
                     InstructionKind::Binary {
-                        op: binary_op(operator),
+                        op,
                         left: read(lhs),
                         right: read(rhs),
                     },
@@ -5901,7 +5891,7 @@ impl<'a> Builder<'a> {
     fn lower_short_circuit(
         &mut self,
         expr: &Expr,
-        operator: &str,
+        operator: BinaryOp,
         left: &Expr,
         right: &Expr,
     ) -> Option<Operand> {
@@ -5915,7 +5905,7 @@ impl<'a> Builder<'a> {
             .parameters
             .push(result);
         let current = self.current.expect("left operand completed");
-        let (then_id, else_id) = if operator == "&&" {
+        let (then_id, else_id) = if operator == BinaryOp::And {
             (rhs_id, bypass_id)
         } else {
             (bypass_id, rhs_id)
@@ -5974,7 +5964,7 @@ impl<'a> Builder<'a> {
         let bypass = self
             .constant(
                 expr.span,
-                Constant::Bool(operator == "||"),
+                Constant::Bool(operator == BinaryOp::Or),
                 Type::Primitive(Primitive::Bool),
             )
             .expect("live bypass");

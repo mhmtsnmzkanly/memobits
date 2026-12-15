@@ -9785,7 +9785,7 @@ impl Checker {
                                 self.concat_destination =
                                     Some(base.as_ref() as *const Expr as usize);
                                 self.allow_array_value(base);
-                                let receiver = self.builtin_receiver(base, name != "view");
+                                let receiver = self.builtin_receiver(base, op != StrOp::View);
                                 self.concat_destination = previous;
                                 if receiver == Ty::String {
                                     return self.string_read(

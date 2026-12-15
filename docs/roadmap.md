@@ -88,8 +88,8 @@ Add executable guide coverage before marking it shipped.
 
 ### D. Architecture and optimization (last)
 
-1. Remove remaining string-keyed dispatch in analysis where it duplicates
-   typed information.
+1. Reused [typed dispatch in analysis](compiler/architecture-modernization/progress.md#d1-typed-dispatch)
+   for selected methods, outcomes, host results and operators.
 2. Inventory each family before adding common Core APIs (CORE-04).
 3. After DG-2 and measured demand, follow the [Phase 5 packages](compiler/architecture-modernization/work-packages.md#phase-5--verified-optimization-engine)
    for the pass pipeline and effect model, constant folding, dead code,
