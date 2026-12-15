@@ -34,6 +34,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Range modifiers | `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Both modifiers are optional. |
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
+| Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |

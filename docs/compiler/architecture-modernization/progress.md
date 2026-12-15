@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B7 and C1 are the next independent tracks.
+  B8 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,31 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B7 contextual nominal unit variants
+
+2026-12-15, baseline `6ff2008`. Imported units previously failed with
+NE001 and equality against a short name produced TE005. Resolve possible
+unit names after loading imports. Use the expected enum identity for
+expressions, including either side of equality. Preserve the scrutinee's
+role in pattern resolution. Exclude test functions from the ordinary value
+environment. Astra 6.3 High verified import aliasing, re-exports, name
+collisions, generic enums, test names and indirect match scrutinees.
+The B6b [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49587791900) passed.
+
+Linux, Rust 1.99.0, B1 settings. Formatting and Clippy passed. All 58 CLI,
+50 resolver and 41 analysis tests passed, none ignored. The
+[guide](../../../examples/guide/README.md) passed 325 tests from source
+and standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
+`Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test contextual_units --test d1_anonymous_shapes --test enums_cli --test lsp --test test_command --no-fail-fast
+cargo test --locked -p memobits-resolve
+cargo test --locked -p memobits-analysis --test anonymous_shapes --test enums --test match_enums
+cargo clippy --locked -p memobits-resolve -p memobits-analysis --all-targets -- -D warnings
+```
 
 ### B6b integer range values
 

@@ -5859,6 +5859,22 @@ impl Checker {
         }
         Some((resolved, index))
     }
+    /// A bare name can acquire an enum type from the other operand.
+    /// Never reinterpret a lexical binding or an ordinary function.
+    fn unbound_variant_name(&self, expr: &Expr) -> bool {
+        let ExprKind::Path(path) = &expr.kind else {
+            return false;
+        };
+        let [name] = path.as_slice() else {
+            return false;
+        };
+        self.lookup(name).is_none()
+            && !self.functions.contains_key(name)
+            && !self.generic_functions.contains_key(name)
+            && !self.generic_consts.contains_key(name)
+            && !self.imports.contains_key(name)
+    }
+
     fn contextual_variant(
         &self,
         path: &[String],
@@ -5907,6 +5923,8 @@ impl Checker {
             // ordinary names keep their lexical precedence.
             if self.lookup(variant).is_none()
                 && !self.functions.contains_key(variant)
+                && !self.generic_functions.contains_key(variant)
+                && !self.generic_consts.contains_key(variant)
                 && !self.imports.contains_key(variant)
             {
                 let info = self.table.info(*id);
@@ -6077,6 +6095,22 @@ impl Checker {
             );
             return Ty::Error;
         };
+        if path.len() == 1
+            && info.module != self.module
+            && !info.module.starts_with('\0')
+            && self.table.enum_template(*enum_id).is_none()
+            && !self.table.imports_enum(&self.module, *enum_id)
+        {
+            self.error(
+                5,
+                expr.span,
+                format!(
+                    "import the expected enum or qualify the variant '{}::{}'",
+                    info.name, path[0]
+                ),
+            );
+            return Ty::Error;
+        }
         let declared = &info.variants[variant as usize];
         if !declared.payload.is_empty() {
             self.error(
@@ -8507,7 +8541,14 @@ impl Checker {
                     }
                     return ty;
                 }
-                self.error(5, expr.span, format!("unresolved name '{}'", path[0]));
+                let mut issue = diagnostic(5, expr.span, format!("unresolved name '{}'", path[0]));
+                if self.table.has_unit_variant(&path[0]) {
+                    issue.help = Some(format!(
+                        "qualify the variant as Type::{} or supply the expected enum type",
+                        path[0]
+                    ));
+                }
+                self.diagnostics.push(issue);
                 Ty::Error
             }
             ExprKind::Unary { operator, operand } => {
@@ -8880,7 +8921,12 @@ impl Checker {
                     || matches!(&left.kind, ExprKind::Unary { operator, operand }
                             if (operator == "+" || operator == "-")
                                 && matches!(&operand.kind, ExprKind::Number(raw) if raw.suffix.is_none()));
-                let (left_ty, right_ty) = if !bool_op
+                let equality = matches!(operator.as_str(), "==" | "!=");
+                let (left_ty, right_ty) = if equality && self.unbound_variant_name(left) {
+                    let right_ty = read_type(self.expr(right, None));
+                    let left_ty = read_type(self.expr(left, Some(&right_ty)));
+                    (left_ty, right_ty)
+                } else if !bool_op
                     && !shift_op
                     && (if bit_op { int_expected } else { expected_num }).is_none()
                     && left_is_literal
@@ -8907,6 +8953,11 @@ impl Checker {
                         right,
                         if bool_op {
                             Some(&BOOL)
+                        } else if equality
+                            && matches!(left_ty, Ty::Enum(..))
+                            && self.unbound_variant_name(right)
+                        {
+                            Some(&left_ty)
                         } else if overloaded_arithmetic || overloaded_equality {
                             None
                         } else if shift_op {
@@ -10597,6 +10648,8 @@ fn install_function_environment(
 ) {
     for item in &syntax.items {
         match &item.kind {
+            // Test declarations are compiled separately and bind no value name.
+            ItemKind::Function { test: true, .. } => {}
             ItemKind::Function {
                 name,
                 generic_parameters,

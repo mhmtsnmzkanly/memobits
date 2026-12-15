@@ -15,6 +15,16 @@ type Signal [Start, Stop] extend {
     }
 }
 
+// An expected enum type selects the unit variant. Without a unique type
+// use Signal::Start. Ordinary local names still take precedence.
+test fn contextual_unit_variants() {
+    let signal: Signal = Start;
+    assert(signal == Start);
+    assert(Stop != signal);
+    let Start := Signal::Stop;
+    assert(signal != Start);
+}
+
 test fn trailing_enum_extension() {
     let signal := Signal::Start;
     assert(signal.is_active());

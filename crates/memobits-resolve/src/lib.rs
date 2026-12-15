@@ -311,22 +311,25 @@ pub(crate) fn is_project_module(project: &Project, name: &str) -> bool {
 
 /// Follow a variant's type aliases in their defining modules. The references
 /// collected from each alias declaration independently check target visibility.
-fn variant_exists(
+fn variant_definition<'a>(
     mut module: String,
     mut name: String,
-    variant: &str,
     project: &Project,
-    modules: &BTreeMap<String, SourceModule>,
+    modules: &'a BTreeMap<String, SourceModule>,
     imports: &BTreeMap<String, BTreeMap<String, String>>,
-) -> bool {
+) -> Result<Option<&'a TypeDefinition>, AliasCycle> {
     let mut seen = BTreeSet::new();
     loop {
         if !seen.insert((module.clone(), name.clone())) {
             // Analysis diagnoses alias cycles at the declaration.
-            return true;
+            return Err(AliasCycle);
+        }
+        if let Some((owner, declared)) = resolve_reexport_in(modules, &module, &name) {
+            module = owner;
+            name = declared;
         }
         let Some(source) = modules.get(&module) else {
-            return false;
+            return Ok(None);
         };
         let definition = source
             .syntax
@@ -341,23 +344,15 @@ fn variant_exists(
                 _ => None,
             });
         match definition {
-            Some(TypeDefinition::Bodyless) => return false,
-            Some(TypeDefinition::Enum(variants)) => {
-                return variants.iter().any(|candidate| candidate.name == variant);
-            }
+            Some(TypeDefinition::Enum(_)) => return Ok(definition),
             Some(TypeDefinition::Alias(target)) => {
-                if target.path.first().is_some_and(|head| head == "\0enum") {
-                    return target
-                        .path
-                        .iter()
-                        .skip(1)
-                        .any(|candidate| candidate == variant);
-                }
-                if let Some(template) = templates::lookup_type(target) {
-                    return template.variant_index(variant).is_some();
+                if target.path.first().is_some_and(|head| head == "\0enum")
+                    || templates::lookup_type(target).is_some()
+                {
+                    return Ok(definition);
                 }
                 let [head, tail @ ..] = target.path.as_slice() else {
-                    return false;
+                    return Ok(None);
                 };
                 if tail.is_empty()
                     && source.syntax.items.iter().any(
@@ -370,17 +365,47 @@ fn variant_exists(
                 let expanded = match imports[&module].get(head) {
                     Some(path) if tail.is_empty() => path.clone(),
                     Some(path) => format!("{}::{}", path, tail.join("::")),
-                    None if tail.is_empty() => return false,
+                    None if tail.is_empty() => return Ok(None),
                     None => target.path.join("::"),
                 };
                 let Some((target_module, target_name)) = split(&expanded, project) else {
-                    return false;
+                    return Ok(None);
                 };
                 module = target_module;
                 name = target_name;
             }
-            _ => return false,
+            _ => return Ok(None),
         }
+    }
+}
+
+struct AliasCycle;
+
+fn variant_exists(
+    module: String,
+    name: String,
+    variant: &str,
+    project: &Project,
+    modules: &BTreeMap<String, SourceModule>,
+    imports: &BTreeMap<String, BTreeMap<String, String>>,
+) -> bool {
+    match variant_definition(module, name, project, modules, imports) {
+        Err(AliasCycle) => true,
+        Ok(Some(TypeDefinition::Enum(variants))) => {
+            variants.iter().any(|candidate| candidate.name == variant)
+        }
+        Ok(Some(TypeDefinition::Alias(target)))
+            if target.path.first().is_some_and(|head| head == "\0enum") =>
+        {
+            target
+                .path
+                .iter()
+                .skip(1)
+                .any(|candidate| candidate == variant)
+        }
+        Ok(Some(TypeDefinition::Alias(target))) => templates::lookup_type(target)
+            .is_some_and(|template| template.variant_index(variant).is_some()),
+        _ => false,
     }
 }
 
@@ -534,6 +559,7 @@ fn resolve_with_packages(
     let mut visited = BTreeSet::new();
     let mut references = Vec::new();
     let mut symbol_uses = Vec::new();
+    let mut unresolved_by_module = Vec::new();
     let mut imports = BTreeMap::new();
     let loader = SourceLoader::new(project, packages, source_overrides, target);
     while let Some(reference) = pending.pop() {
@@ -836,6 +862,7 @@ fn resolve_with_packages(
             }
         }
         let mut direct_uses = Vec::new();
+        let mut unresolved = Vec::new();
         let (diagnostics, qualified) = names::check(
             &parsed.module,
             checker_prelude
@@ -844,7 +871,11 @@ fn resolve_with_packages(
             is_core_module(&module),
             project.manifest.alloc(),
             &mut direct_uses,
+            &mut unresolved,
         );
+        if !unresolved.is_empty() {
+            unresolved_by_module.push((module.clone(), unresolved));
+        }
         let expand = |path: String| {
             if let Some(packages) = packages {
                 expand_package_path(
@@ -931,6 +962,31 @@ fn resolve_with_packages(
                 syntax: parsed.module,
             },
         );
+    }
+    // Imported unit variants are candidates, never global bindings. The
+    // expected type selects the nominal identity during type checking.
+    for (module, unresolved) in unresolved_by_module {
+        let mut candidates = BTreeSet::new();
+        for path in imports[&module].values() {
+            let Some((owner, ty)) = split(path, project) else {
+                continue;
+            };
+            if let Ok(Some(TypeDefinition::Enum(variants))) =
+                variant_definition(owner, ty, project, &result.modules, &imports)
+            {
+                candidates.extend(
+                    variants
+                        .iter()
+                        .filter(|v| v.payload.is_empty())
+                        .map(|v| v.name.clone()),
+                );
+            }
+        }
+        for (name, diagnostic) in unresolved {
+            if !candidates.contains(&name) {
+                result.diagnostics.push(diagnostic);
+            }
+        }
     }
     for reference in references {
         let (module, name) = split(&reference.path, project).unwrap();

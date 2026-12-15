@@ -1020,6 +1020,34 @@ impl TypeTable {
         matches!(&instance.0, InstanceKey::Generic(_)).then(|| instance.1.clone())
     }
 
+    /// Importing a different enum with the same variant names must not
+    /// enable short forms for an otherwise inaccessible nominal type.
+    pub(super) fn imports_enum(&self, module: &str, id: u32) -> bool {
+        let origin = self.generic_origin(id);
+        self.imports.get(module).is_some_and(|imports| {
+            imports.values().any(|path| {
+                let key = normalize(path);
+                match self.defs.get(key) {
+                    Some(Def::Named(candidate)) => *candidate == id,
+                    Some(Def::Generic { .. }) => origin.as_deref() == Some(key),
+                    Some(Def::Alias { .. }) => matches!(self.resolve_alias(key), Ok(Ty::Enum(candidate, _)) if candidate == id),
+                    None => false,
+                }
+            })
+        })
+    }
+
+    pub(super) fn has_unit_variant(&self, name: &str) -> bool {
+        self.types.iter().any(|info| {
+            info.variants
+                .iter()
+                .any(|variant| variant.name == name && variant.payload.is_empty())
+        }) || self.defs.values().any(|definition| {
+            matches!(definition, Def::Generic { definition: TypeDefinition::Enum(variants), .. }
+                if variants.iter().any(|variant| variant.name == name && variant.payload.is_empty()))
+        })
+    }
+
     /// Snapshot all definitions in their ID order for retained IR type facts.
     pub fn definitions(&self) -> Vec<StructInfo> {
         let mut definitions = self.types.clone();

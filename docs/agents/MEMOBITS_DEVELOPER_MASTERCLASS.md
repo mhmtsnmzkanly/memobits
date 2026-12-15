@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `4400b97` plus B6b |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `6ff2008` plus B7 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -257,7 +257,7 @@ Primitive match patterns support integer, bool, char, string, constants, alterna
 
 Struct syntax: `type Point { x: i32, y: i32 }`; construction initializes every field: `Point { x: 4, y: 2 }`. Fields and declarations are private by default; write `pub` for cross-module access. Type aliases use `type Row = array<i32, 3>;`. Empty records are constructible. Anonymous records/enums are supported in bounded type contexts; use named nominal types for public APIs and application data models. Reordered fields retain shape; nominal types retain identity.
 
-Enum syntax: `type Status [Ready, Running(i32), Failed(string)]` (no trailing declaration semicolon). Select with `Status::Ready`, construct payload with `Status::Running(3)`, destructure with `match`. Payload-free enums are automatically `Copy` and `PartialEq`. Payload enums move by value; equality requires a suitable visible `PartialEq` implementation. Enum payload ownership follows normal aggregate rules.
+Enum syntax: `type Status [Ready, Running(i32), Failed(string)]` (no trailing declaration semicolon). Select with `Status::Ready`, construct payload with `Status::Running(3)`, destructure with `match`. An expected enum permits a bare unit name such as `let s: Status = Ready;`. Use the qualified name without context or when a local shadows it. See [unit variant tests](../../crates/memobits-cli/tests/contextual_units.rs). Payload-free enums are automatically `Copy` and `PartialEq`. Payload enums move by value; equality requires a suitable visible `PartialEq` implementation. Enum payload ownership follows normal aggregate rules.
 
 ### Generics, const generics, interfaces and extensions
 

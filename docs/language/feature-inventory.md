@@ -102,7 +102,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | AGG-02 | Shipped | Whole-struct destructuring checks field visibility and completeness. | [destructure_heap_owning_structs](../../examples/guide/src/ownership.mb) |
 | AGG-03 | Shipped | String-owning records support whole-owner transfer and cleanup in supported nested layouts. | [string_struct_with_nested_heap_owner_and_list](../../examples/guide/src/aggregates.mb) |
 | AGG-04 | Partial | Direct calls can borrow or share temporary records with owned strings. Stored temporary loans and indirect calls remain gated. | [borrow_string_struct](../../examples/guide/src/ownership.mb), [borrow_temporary_record_for_direct_call](../../examples/guide/src/aggregates.mb) |
-| AGG-05 | Shipped | Nominal enums with unit or payload variants and qualified constructors. | [enums](../../examples/guide/src/enums_outcomes.mb) |
+| AGG-05 | Shipped | Nominal enums with contextual unit variants and qualified constructors. | [contextual_unit_variants](../../examples/guide/src/enums_outcomes.mb), [enums](../../examples/guide/src/enums_outcomes.mb) |
 | PAT-01 | Shipped | Exhaustive consuming and read-only matches. Matching by loan leaves the owner usable. | [borrowed_and_consuming_match_on_list_payload_enums](../../examples/guide/src/enums_outcomes.mb) |
 | PAT-02 | Shipped | Nested patterns, literals, constants, ranges, alternatives, `@` and guards. | [guards_in_string_tuples](../../examples/guide/src/enums_outcomes.mb), [tests](../../crates/memobits-cli/tests/g7_patterns.rs) |
 | OUT-01 | Shipped | `T?`, `T ! E` and `T ?! E` with the last equivalent to `T? ! E`. | [outcomes](../../examples/guide/src/enums_outcomes.mb), [optional_sugar](../../examples/guide/src/enums_outcomes.mb) |

@@ -130,6 +130,19 @@ records and generics.
   parameters and bounds. Inside `extend`, `Self` names the extended type
   with its generic arguments.
   Associated functions without `self` are called as `Type::name(...)`.
+- A bare unit variant such as `Ready` can stand for `State::Ready` when
+  an expected enum type selects it. Contexts include annotated bindings,
+  concrete function parameters, return values and the other operand of
+  `==` or `!=`. This also works through directly imported nominal enum
+  types and their aliases. Import the selected enum itself for short names
+  in expressions. Importing another enum with the same names is insufficient.
+  Patterns still use the scrutinee's type. Lexical names take priority. Matching spellings
+  never make distinct enums interchangeable. Without a unique expected
+  type, qualify the variant. Unknown names remain NE001 and an unresolved
+  variant without context is TE005. Use qualified payload constructors.
+  Existing short payload calls can still resolve when a local declaration
+  already makes the name visible, even if the expected type comes from
+  another module. Importing an enum alone does not introduce those calls.
 - Payload-free enums are automatically copyable and comparable with `==`.
   Enums with payloads move and need a `PartialEq` implementation to compare.
 - Tuples keep positional identity: `(a,)`, `(a, b)`, projections `.0`, `.1`.
@@ -480,7 +493,7 @@ clock and other capabilities are not available.
   bodies. Ordinary application builds and runs parse the source but skip
   type checking test bodies and exclude them from the artifact. `mb test`
   runs each test in a fresh instance and reports by qualified name. A
-  substring filter selects tests.
+  substring filter selects tests. Test functions bind no ordinary value name.
 - `assert(cond)` traps with "assertion failed" and the source location when
   false. An in-scope name `assert` takes precedence over the built-in.
 - `mb fmt` produces one canonical style: 4-space indentation, same-line
@@ -502,7 +515,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;
   comprehensions.
-- Bodyless type construction; contextual nominal enum variants; contextual
+- Bodyless type construction, contextual payload variants and contextual
   record literals versus blocks (`$` marker only if needed).
 - General byte views, cursors and endian reads and writes.
 - Collections continue from the

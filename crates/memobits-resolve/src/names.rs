@@ -35,6 +35,7 @@ pub(crate) fn check(
     allow_self_type: bool,
     alloc_enabled: bool,
     references: &mut Vec<(UseSite, String)>,
+    unresolved: &mut Vec<(String, Diagnostic)>,
 ) -> (Vec<Diagnostic>, Vec<Qualified>) {
     let prelude: BTreeMap<String, String> = prelude.collect();
     let mut imports = prelude.clone();
@@ -141,6 +142,7 @@ pub(crate) fn check(
     let mut checker = Checker {
         owner: first.span,
         references,
+        unresolved,
         alloc_enabled,
         alloc_module_imported,
         types,
@@ -463,6 +465,7 @@ struct Checker<'a> {
     owner: Span,
     /// Uses that do not need a separate module visibility check.
     references: &'a mut Vec<(UseSite, String)>,
+    unresolved: &'a mut Vec<(String, Diagnostic)>,
     /// Whether `[build] alloc` enables compiler-known Box types.
     alloc_enabled: bool,
     /// The module contains `use alloc;`, which permits `alloc::Box<T>`.
@@ -790,13 +793,17 @@ impl Checker<'_> {
         }
     }
     fn error(&mut self, number: u16, span: Span, message: String) {
+        self.diagnostics
+            .push(Self::name_error(number, span, message));
+    }
+    fn name_error(number: u16, span: Span, message: String) -> Diagnostic {
         let mut d = Diagnostic::new(
             DiagnosticCode::new(Category::Name, number).unwrap(),
             Severity::Error,
             message,
         );
         d.span = Some(span);
-        self.diagnostics.push(d);
+        d
     }
     fn block(&mut self, block: &Block) {
         self.scopes.push(BTreeSet::new());
@@ -946,6 +953,9 @@ impl Checker<'_> {
         }
     }
     fn expr(&mut self, expr: &Expr) {
+        self.expr_in_context(expr, false);
+    }
+    fn expr_in_context(&mut self, expr: &Expr, callee_position: bool) {
         match &expr.kind {
             ExprKind::Path(path) if path.len() == 1 => {
                 if self.local_globals.contains(&path[0])
@@ -985,7 +995,15 @@ impl Checker<'_> {
                     } else {
                         ""
                     };
-                    self.error(1, expr.span, format!("unknown name '{}'{hint}", path[0]));
+                    let message = format!("unknown name '{}'{hint}", path[0]);
+                    if !callee_position && !self.imports.is_empty() {
+                        // Other modules may still be pending. Defer only
+                        // unknown bare names until their enums are available.
+                        self.unresolved
+                            .push((path[0].clone(), Self::name_error(1, expr.span, message)));
+                    } else {
+                        self.error(1, expr.span, message);
+                    }
                 }
             }
             ExprKind::Path(path) => self.qualified_path(path, expr.span),
@@ -1029,7 +1047,7 @@ impl Checker<'_> {
                         || path.as_slice() == ["unbox"])
                     && !self.scopes.iter().rev().any(|scope| scope.contains(&path[0])))
                 {
-                    self.expr(callee);
+                    self.expr_in_context(callee, true);
                 }
                 for arg in arguments {
                     self.expr(arg);
@@ -1130,7 +1148,17 @@ fn alloc_integer_collection_help(ty: &Type) -> Option<&'static str> {
 
 #[cfg(test)]
 fn check_module(module: &Module) -> (Vec<Diagnostic>, Vec<Qualified>) {
-    check(module, std::iter::empty(), false, true, &mut Vec::new())
+    let mut unresolved = Vec::new();
+    let (mut diagnostics, paths) = check(
+        module,
+        std::iter::empty(),
+        false,
+        true,
+        &mut Vec::new(),
+        &mut unresolved,
+    );
+    diagnostics.extend(unresolved.into_iter().map(|(_, diagnostic)| diagnostic));
+    (diagnostics, paths)
 }
 
 #[cfg(test)]
