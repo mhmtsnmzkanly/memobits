@@ -62,6 +62,48 @@ with open design questions and acceptance checks.
 Tuples whose only heap owners are records, such as `(Note, i32)`, still
 report TE017; admitting them needs an IR transport rule change.
 
+### Record-only tuple transport
+
+A4 specifies internal by-value transport. It is a proposal for implementation,
+not a change to the [current limits](../../language/known-limits.md#tuple-ownership-f39).
+The [guide](../../../examples/guide/src/collections.mb) uses
+`KeyMap<KeyedNote, i32>`. On a successful `take`, a caller should be able
+to consume the pair with `let (key, count) := entry;` or pass it whole to
+a helper. Today callers can inspect projections or retry a refused insertion
+by moving the whole optional entry.
+
+- Extend the tuple ownership test in
+  [owner_model.rs](../../../crates/memobits-ir/src/owner_model.rs) so a
+  nominal field admitted by `is_nominal_string_owner` counts as an owner.
+  Keep the existing direct, array and enum cases. Apply the same test
+  recursively to nested tuples, independently of their siblings. For
+  `type Note { id: u32, note: string }`, this admits `(Note, i32)`,
+  `(Note, Note)` and `((Note, i32), string)`. A scalar-only tuple still
+  needs no heap cleanup.
+- Check every owning field for transport eligibility separately. One
+  admitted field cannot authorize an unsupported sibling. Share the rule
+  with analysis through the type model. Track active type IDs across both
+  tuple and nominal edges, reject malformed or cyclic inline definitions
+  and allow repeated siblings. Keep nominal admission independent of the
+  new tuple case so a record containing such a tuple gains no implicit
+  eligibility. Preserve layout validation and the existing external ABI.
+- Evaluate fields once in order. Move the complete owner into a parameter
+  or return slot, or stage it once for extraction. Consume the source once.
+  Use Read for each extraction until the final Consume. Bind each owner
+  independently, keeping discarded owners on the ordinary local cleanup
+  path. On return or scope exit release only live owners, with
+  no end marker for a consumed tuple. Keep the current diagnostics for
+  partial moves, active loans, reuse and unsupported shapes.
+
+Before enabling this path, extend the
+[analysis tests](../../../crates/memobits-analysis/tests/destructure.rs)
+for owner markers, calls, returns and negative cases. Check malformed IR
+independently in the IR and Wasm validators. Extend the
+[fixed-pool tests](../../../crates/memobits-cli/tests/tuple_owned_temporaries.rs)
+with repeated extraction, discards, replacement, early exits and both
+`take` and refusal retry. Compare source and standalone Wasm under one
+fixed page without growth, and add the successful example to the guide.
+
 ## Design direction
 
 Memobits should provide one common `Core` operation set for ordinary programs.

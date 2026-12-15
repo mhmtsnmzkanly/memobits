@@ -11,7 +11,7 @@ each change. A local pass applies only to the tested revision.
 - **Compiler.** [A1](#a1-owner-transfers) covers the three TE018 cases.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
-  A4 remains conditional on demand for record-only tuple transport.
+  [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
   B1 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
@@ -22,6 +22,18 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### A4 tuple transport design
+
+2026-12-15, baseline `a1e35ec`. Compared the guide's scalar-valued
+KeyMap with the existing destructuring regression and IR owner predicate.
+The [transport design](core-and-collections.md#record-only-tuple-transport)
+covers extraction of a stored key with its count. This is a specification
+only. The negative test and current compiler behavior remain in force.
+The Astra 6.3 High review confirmed the revised discard lifetime.
+`cargo test --locked -p memobits-analysis --test destructure record_tuples_without_direct_string_storage_keep_the_transport_gate`
+passed (one test). The documentation checks passed for 108 Markdown
+files and nine CI routing tests.
 
 ### A3 temporary receiver review
 

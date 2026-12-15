@@ -46,8 +46,9 @@ Add executable guide coverage before marking it shipped.
 3. Completed the [A3 receiver review](compiler/architecture-modernization/progress.md#a3-temporary-receiver-review).
    The [remaining limits](language/known-limits.md#temporary-owners-f04)
    include escaping loans and some indirect or block-wrapped List reads.
-4. If demand appears, specify IR transport for tuples whose only heap owners
-   are records, such as `(Note, i32)` (TE017/LE900 today).
+4. Specified [A4 internal tuple transport](compiler/architecture-modernization/core-and-collections.md#record-only-tuple-transport)
+   for record keys paired with scalar values. Implementation remains
+   pending. The TE017 and LE900 limits still apply.
 
 ### B. Language work
 
