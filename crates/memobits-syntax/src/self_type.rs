@@ -239,7 +239,7 @@ impl Resolver {
                         self.expr(expr);
                     }
                 }
-                StatementKind::Loop(body) => self.block(body),
+                StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => self.block(body),
                 StatementKind::LoopIf { condition, body } => {
                     self.expr(condition);
                     self.block(body);

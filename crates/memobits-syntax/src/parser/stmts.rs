@@ -339,7 +339,34 @@ impl Parser {
             } else {
                 self.expr(0)?
             };
-            if [
+            if self.at(",") {
+                let mut targets = vec![e];
+                while self.eat(",") {
+                    targets.push(self.expr(0)?);
+                }
+                self.expect("=")?;
+                let mut assignments = Vec::with_capacity(targets.len());
+                for target in targets {
+                    if !assignments.is_empty() {
+                        self.expect(",")?;
+                    }
+                    let value = self.expr(0)?;
+                    assignments.push(Statement {
+                        span: self.span(target.span.start),
+                        kind: StatementKind::Assign {
+                            target,
+                            operator: "=".into(),
+                            value,
+                        },
+                    });
+                }
+                self.expect(";")?;
+                StatementKind::MultipleAssign(Block {
+                    span: self.span(start),
+                    statements: assignments,
+                    tail: None,
+                })
+            } else if [
                 "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
             ]
             .iter()

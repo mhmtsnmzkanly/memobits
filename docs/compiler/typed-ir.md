@@ -38,6 +38,15 @@ passing, assignment transfer, and return consume move-only inputs. Primitive
 values copy implicitly. Compound assignments read and then write the destination.
 Borrow and share operations preserve their access distinction in the IR.
 
+Multiple assignment stages all right-hand values in order before it captures
+any destination indices. Staging consumes an owner and snapshots a scalar.
+Each temporary participates in ordinary exit cleanup. Whole local writes
+use `Assign`. This includes a mutable owned aggregate parameter whose incoming
+value already resides in a callee-owned slot. A replacement consumes a
+same-typed staged local and can restore a moved slot. It cannot initialize
+a parameter a second time. A projected owner write exchanges the old value
+into the staged local for cleanup. Scalar projections use `Store`.
+
 Move analysis propagates availability for locals and temporaries through the
 control-flow graph. A use after a move on any reachable incoming path is an
 error. Loops require a fixed point; checking only one traversal of a loop body

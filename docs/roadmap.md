@@ -54,7 +54,7 @@ Add executable guide coverage before marking it shipped.
 
 1. Implemented [B1 float shorthand](../examples/guide/src/numbers.mb). `1.5f` denotes `1.5f32`.
 2. Implemented [B2 grouped bindings](../examples/guide/src/ownership.mb) for `let` and `var` (L04).
-3. Multiple assignment `a, b = b, a;` (L05), after 2.
+3. Implemented [B3 multiple assignment](../examples/guide/src/ownership.mb) to disjoint places (L05).
 4. Labelled loops and targeted `break`/`continue` (L08).
 5. Increment and decrement updates.
 6. Stepped and reversed ranges in loop headers, then range values (L09).

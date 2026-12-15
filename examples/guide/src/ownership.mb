@@ -20,6 +20,24 @@ test fn grouped_bindings() {
     assert(target.ends_with("two"));
 }
 
+// Multiple assignment evaluates every value before writing any destination.
+// Whole owners move once. Use swap for owned projections.
+test fn multiple_assignment() {
+    var left := "left".concat(""), right := "right".concat("");
+    left, right = right, left;
+    assert(left.starts_with("right"));
+    assert(right.starts_with("left"));
+
+    var i := 0, row: array<i32, 2> = [10, 20];
+    i, row[i] = 1, 42;
+    assert(i == 1);
+    assert(row[0] == 42);
+    assert(row[1] == 20);
+    row[0], row[1] = row[1], row[0];
+    assert(row[0] == 20);
+    assert(row[1] == 42);
+}
+
 // `drop` consumes a whole named string, List<T>, or Box<T> owner
 // and releases it immediately. It accepts owned locals and parameters.
 // A mutable binding can be assigned again. A loan must end before drop.

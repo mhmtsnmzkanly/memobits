@@ -30,7 +30,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | ID | Status | Supported scope | Evidence |
 | --- | --- | --- | --- |
 | LANG-01 | Shipped | Module imports, declarations, expressions and source diagnostics. | [basics](../../examples/topics/basics/README.md) |
-| LANG-02 | Shipped | `let` and `var`, including groups with inferred or explicit types. Reassignment preserves type. | [grouped_bindings](../../examples/guide/src/ownership.mb), [access_modes_and_owners](../../examples/guide/src/functions.mb) |
+| LANG-02 | Shipped | `let` and `var`, including groups with inferred or explicit types. Multiple assignment preserves types and stages all values before writing. | [multiple_assignment](../../examples/guide/src/ownership.mb), [grouped_bindings](../../examples/guide/src/ownership.mb), [access_modes_and_owners](../../examples/guide/src/functions.mb) |
 | LANG-03 | Shipped | Direct calls, recursion, parameter modes and tail results. | [nested_closures_and_recursion_through_helpers](../../examples/guide/src/functions.mb) |
 | LANG-04 | Shipped | Boolean conditions and compatible branches, including diverging arms. | [diverging_branches](../../examples/guide/src/enums_outcomes.mb) |
 | LANG-05 | Shipped | `loop`, `break`, `continue` and increasing integer ranges in loop headers. | [range_loops](../../examples/guide/src/numbers.mb) |

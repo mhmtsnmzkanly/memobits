@@ -215,6 +215,8 @@ pub enum StatementKind {
         operator: String,
         value: Expr,
     },
+    /// Plain assignments paired by position. All values precede all writes.
+    MultipleAssign(Block),
     Expression(Expr),
     Return(Option<Expr>),
     Loop(Block),

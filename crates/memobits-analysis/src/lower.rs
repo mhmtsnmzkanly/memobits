@@ -3132,6 +3132,13 @@ impl<'a> Builder<'a> {
                     };
                     self.return_from_body(returned, statement.span);
                 }
+                StatementKind::MultipleAssign(group) => {
+                    let start = self.owned_locals.len();
+                    if self.lower_multiple_assign(group).is_some() {
+                        self.end_owned_locals(start, group.span);
+                    }
+                    self.owned_locals.truncate(start);
+                }
                 StatementKind::Loop(body) => self.lower_loop(body, statement.span),
                 StatementKind::LoopIf { condition, body } => {
                     self.lower_loop_if(condition, body, statement.span);
@@ -3338,6 +3345,56 @@ impl<'a> Builder<'a> {
         }
         self.load(reference, *inner, span)
     }
+    fn lower_multiple_assign(&mut self, group: &Block) -> Option<()> {
+        // Keep each staged owner live while the remaining expressions run.
+        // Return, break and continue therefore use normal scope cleanup.
+        let mut staged = Vec::with_capacity(group.statements.len());
+        for item in &group.statements {
+            let StatementKind::Assign { target, value, .. } = &item.kind else {
+                unreachable!("parser builds assignment groups from plain assignments")
+            };
+            let ty = match self.ty(target)? {
+                Type::Reference { inner, .. } => *inner,
+                ty => ty,
+            };
+            let local = self.stage_replacement(value, &ty)?;
+            staged.push((target, local));
+        }
+        // Snapshot indices before any write, including i in i, a[i] = ...
+        let mut places = Vec::with_capacity(staged.len());
+        for (target, local) in staged {
+            let (root, positions) = self.lower_place(target)?;
+            places.push((target.span, root, positions, local));
+        }
+        for (span, root, positions, staged) in places {
+            let ty = &self.function.locals[staged.0 as usize].ty;
+            let needs_swap = matches!(ty, Type::String | Type::List(_) | Type::Box(_))
+                || self.is_string_owner_struct(ty)
+                || self.closure_wrapper(ty).is_some();
+            let value = consume(op(Source::Local(staged), span));
+            if positions.is_empty() {
+                if let Source::Local(local) = root.source {
+                    if !needs_swap
+                        || !matches!(
+                            self.function.locals[local.0 as usize].ty,
+                            Type::Reference { .. }
+                        )
+                    {
+                        self.replace_local(local, value, span, group.span);
+                        continue;
+                    }
+                }
+            }
+            if needs_swap {
+                self.swap_into_place(root, &positions, staged, span)?;
+            } else {
+                let reference = self.place_reference(root, &positions, Access::Share, span)?;
+                self.emit(span, InstructionKind::Store { reference, value }, None);
+            }
+        }
+        Some(())
+    }
+
     /// `a[i] = v`, `p.x = v`, `a[i].pts[j] += v` and every other projection
     /// chain, plain or compound. The root and every index are evaluated and
     /// captured first, then the right-hand side; the checked address chain and

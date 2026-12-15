@@ -515,3 +515,48 @@ fn an_aggregate_extraction_must_be_followed_by_a_consuming_use() {
 }
 
 // ---- user-defined enum types ----
+
+#[test]
+fn staged_owner_can_replace_only_a_mutable_owned_parameter() {
+    let mut f = function();
+    let ty = Type::Struct(TypeId(0));
+    for name in ["target", "source"] {
+        f.parameter_locals.push(LocalId(f.locals.len() as u32));
+        f.signature.parameters.push(ParameterType {
+            access: Access::Owned,
+            ty: ty.clone(),
+        });
+        f.locals.push(Local {
+            name: name.into(),
+            ty: ty.clone(),
+            mutable: name == "target",
+            kind: LocalKind::Ordinary,
+            span: span(),
+        });
+    }
+    for kind in [
+        InstructionKind::Assign {
+            target: LocalId(0),
+            value: loc(1, UseMode::Consume),
+            initialize: false,
+        },
+        InstructionKind::EndStructLocal { local: LocalId(1) },
+        InstructionKind::EndStructLocal { local: LocalId(0) },
+    ] {
+        f.blocks[0].instructions.push(ins(None, kind));
+    }
+    let mut program = Program {
+        functions: vec![f],
+        types: vec![struct_def("Note", vec![("text", Type::String)])],
+    };
+    program.validate().unwrap();
+    program.functions[0].locals[0].mutable = false;
+    assert!(program.validate().is_err());
+    program.functions[0].locals[0].mutable = true;
+    if let InstructionKind::Assign { initialize, .. } =
+        &mut program.functions[0].blocks[0].instructions[1].kind
+    {
+        *initialize = true;
+    }
+    assert!(program.validate().is_err());
+}

@@ -690,7 +690,7 @@ pub(crate) fn struct_move_source(
         && matches!(ty, Type::Struct(_) | Type::Enum(_))
         && (initialize || function.locals.get(target.0 as usize)?.mutable)
         && function.locals.get(source.0 as usize)?.ty == *ty
-        && !function.parameter_locals.contains(&target))
+        && (!initialize || !function.parameter_locals.contains(&target)))
     .then_some(source)
 }
 

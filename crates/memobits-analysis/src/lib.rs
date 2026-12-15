@@ -58,6 +58,7 @@ fn check_block(block: &Block, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) 
             StatementKind::Expression(expr) => check_expr(expr, in_loop, diagnostics),
             StatementKind::Return(Some(expr)) => check_expr(expr, in_loop, diagnostics),
             StatementKind::Return(None) => {}
+            StatementKind::MultipleAssign(body) => check_block(body, in_loop, diagnostics),
             StatementKind::Loop(body) => check_block(body, true, diagnostics),
             StatementKind::LoopIf { condition, body } => {
                 check_expr(condition, in_loop, diagnostics);

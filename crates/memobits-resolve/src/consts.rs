@@ -378,7 +378,7 @@ fn module_names_repeat_count(module: &Module) -> bool {
             | StatementKind::Expression(value)
             | StatementKind::Return(Some(value)) => expr(value),
             StatementKind::Assign { target, value, .. } => expr(target) || expr(value),
-            StatementKind::Loop(body) => block(body),
+            StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => block(body),
             StatementKind::LoopIf { condition, body } => expr(condition) || block(body),
             StatementKind::ForEach { items, body, .. } => expr(items) || block(body),
             StatementKind::RangeLoop {
@@ -1709,7 +1709,7 @@ impl Rewriter<'_, '_> {
                     self.expr(value)
                 }
                 StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
-                StatementKind::Loop(body) => self.block(body),
+                StatementKind::Loop(body) | StatementKind::MultipleAssign(body) => self.block(body),
                 StatementKind::LoopIf { condition, body } => {
                     self.expr(condition);
                     self.block(body);

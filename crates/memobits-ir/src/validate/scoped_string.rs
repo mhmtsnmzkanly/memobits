@@ -1,7 +1,8 @@
 //! Validate lexical heap String ownership and cleanup across CFG edges.
 
 use crate::heap_strings::patterns::{
-    direct_string_tuple_return, return_capture, string_destination, tuple_destructure_extractions,
+    array_move_source, direct_string_tuple_return, return_capture, string_destination,
+    struct_move_source, tuple_destructure_extractions,
 };
 use crate::heap_strings::HeapStrings;
 use crate::ids::{FunctionId, LocalId, HOST_IMPORT_MODULE};
@@ -123,14 +124,22 @@ pub(super) fn validate(
                 } if locals.contains(target) => {
                     let source_outside_scope = matches!(value.source, Source::Local(source)
                         if locals.contains(&source) && !in_scope.contains(&source));
-                    if (!list_local(*target)
-                        && !struct_local(*target)
-                        && !string_destination(function, *target, *initialize))
+                    // Parameter cells already exist. Only a same-type consuming
+                    // local move may replace an owned aggregate parameter.
+                    let invalid_parameter_write = struct_local(*target)
+                        && function.parameter_locals.contains(target)
+                        && struct_move_source(function, *target, value, *initialize).is_none()
+                        && array_move_source(function, *target, value, *initialize).is_none();
+                    if invalid_parameter_write
+                        || (!list_local(*target)
+                            && !struct_local(*target)
+                            && !string_destination(function, *target, *initialize))
                         || (struct_local(*target)
                             && !initialize
-                            && !function.locals.get(target.0 as usize).is_some_and(|local| {
-                                local.mutable && !function.parameter_locals.contains(target)
-                            }))
+                            && !function
+                                .locals
+                                .get(target.0 as usize)
+                                .is_some_and(|local| local.mutable))
                         || source_outside_scope
                         || (!initialize && !in_scope.contains(target))
                     {

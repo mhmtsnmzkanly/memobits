@@ -19,6 +19,11 @@ Grouped simple bindings such as `let a := 1, b := a;` expand to consecutive
 `StatementKind::Binding` nodes with distinct spans. The formatter preserves
 the commas. If parsing a group fails, recovery discards its entire prefix.
 
+Multiple assignment `a, b = b, a;` retains the group as
+`StatementKind::MultipleAssign` with one plain assignment per pair.
+Analysis and lowering use the group boundary to separate evaluation
+from writing. Compound operators and unequal counts are SE002.
+
 Struct literals `Name { field: expression, ... }` (path names such as
 `geom::Point { .. }` are allowed) keep their initialisers in source order; every
 field needs an explicit `name: value` (shorthand `Name { x }` is rejected) and a

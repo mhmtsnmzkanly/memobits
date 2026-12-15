@@ -1578,3 +1578,28 @@ fn malformed_group_discards_its_prefix_during_recovery() {
         matches!(&body.statements[0].kind, StatementKind::Binding { name, .. } if name == "after")
     );
 }
+
+#[test]
+fn multiple_assignment_keeps_nested_commas_inside_expressions() {
+    let source = "fn f() { a, b.x, c[0] = foo(1, 2), (3, 4), bar(); }";
+    let body = function_body(source);
+    assert_eq!(body.statements.len(), 1);
+    let formatted = memobits_syntax::format::format_source(SourceId(0), source).unwrap();
+    assert!(formatted.contains("a, b.x, c[0] = foo(1, 2), (3, 4), bar();"));
+    for bad in [
+        "a, b = 1;",
+        "a, b = 1, 2, 3;",
+        "a, b += 1, 2;",
+        "a, = 1;",
+        "a, b = 1, 2,;",
+    ] {
+        let parsed = parse(SourceId(0), &format!("fn f() {{ {bad} }}"));
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.code.to_string() == "SE002"),
+            "{bad}"
+        );
+    }
+}

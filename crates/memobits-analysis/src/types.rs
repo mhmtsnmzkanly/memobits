@@ -417,6 +417,49 @@ fn place_root(expr: &Expr) -> Option<&Vec<String>> {
         _ => None,
     }
 }
+#[derive(PartialEq)]
+enum AssignmentStep<'a> {
+    Field(&'a str),
+    Slot(u32),
+    Index(Option<i128>),
+}
+
+fn assignment_path<'a>(
+    mut target: &'a Expr,
+    slots: &HashMap<usize, u32>,
+) -> Vec<AssignmentStep<'a>> {
+    let mut steps = Vec::new();
+    loop {
+        match &target.kind {
+            ExprKind::Index { base, index } => {
+                steps.push(AssignmentStep::Index(constant_index(index)));
+                target = base;
+            }
+            ExprKind::Field { base, name } => {
+                steps.push(match slots.get(&(target as *const Expr as usize)) {
+                    Some(slot) => AssignmentStep::Slot(*slot),
+                    None => AssignmentStep::Field(name),
+                });
+                target = base;
+            }
+            _ => break,
+        }
+    }
+    steps.reverse();
+    steps
+}
+
+fn disjoint_paths(left: &[AssignmentStep], right: &[AssignmentStep]) -> bool {
+    for (a, b) in left.iter().zip(right) {
+        match (a, b) {
+            (AssignmentStep::Index(None), _) | (_, AssignmentStep::Index(None)) => continue,
+            _ if a != b => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn constant_index(expr: &Expr) -> Option<i128> {
     match &expr.kind {
         ExprKind::Number(raw)
@@ -479,6 +522,17 @@ fn flow_block(block: &Block) -> Flow {
                 .as_ref()
                 .map_or(Flow::STOP, flow_expr)
                 .then(Flow::STOP),
+            StatementKind::MultipleAssign(group) => {
+                let mut flow = Flow::NEXT;
+                for values in [true, false] {
+                    for item in &group.statements {
+                        if let StatementKind::Assign { target, value, .. } = &item.kind {
+                            flow = flow.then(flow_expr(if values { value } else { target }));
+                        }
+                    }
+                }
+                flow
+            }
             StatementKind::Loop(body) => Flow {
                 falls: flow_block(body).breaks,
                 breaks: false,
@@ -863,7 +917,9 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                 StatementKind::Return(expression) => expression
                     .as_ref()
                     .is_some_and(|expression| expr_has(expression, name, shadowed)),
-                StatementKind::Loop(body) => block_has(body, name, shadowed),
+                StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => {
+                    block_has(body, name, shadowed)
+                }
                 StatementKind::LoopIf { condition, body } => {
                     expr_has(condition, name, shadowed) || block_has(body, name, shadowed)
                 }
@@ -968,6 +1024,18 @@ struct Binding {
     id: Option<LocalId>,
     origin: usize,
 }
+impl Binding {
+    fn owner_origin(&self) -> usize {
+        match self.ty {
+            Ty::Reference {
+                origin: ReferenceOrigin::Binding(owner),
+                ..
+            } => owner,
+            _ => self.origin,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Checker {
     /// `[build] alloc`: heap-producing string operations are errors when false.
@@ -1023,6 +1091,8 @@ struct Checker {
     /// one being checked, so each body is analysed once.
     capture_cache: HashMap<usize, CaptureAnalysis>,
     next_capture_origin: usize,
+    // Available during group checking even when no lowering facts are requested.
+    assignment_slots: Option<HashMap<usize, u32>>,
     /// Nesting of function literals being checked, and of analysis passes.
     closure_depth: usize,
     infer_depth: usize,
@@ -2729,6 +2799,37 @@ impl Checker {
                         &self.result.clone(),
                         value.as_ref().map_or(statement.span, |e| e.span),
                     );
+                }
+                StatementKind::MultipleAssign(group) => {
+                    let outer = self.assignment_slots.replace(HashMap::new());
+                    self.block(group, None);
+                    let slots = std::mem::replace(&mut self.assignment_slots, outer).unwrap();
+                    let mut places: HashMap<usize, Vec<(usize, Vec<AssignmentStep>)>> =
+                        HashMap::new();
+                    for item in &group.statements {
+                        let StatementKind::Assign { target, .. } = &item.kind else {
+                            continue;
+                        };
+                        let Some(root) = place_root(target)
+                            .and_then(|p| p.first())
+                            .and_then(|name| self.lookup(name))
+                        else {
+                            continue;
+                        };
+                        let binding = root.origin;
+                        let owner = root.owner_origin();
+                        let path = assignment_path(target, &slots);
+                        let previous = places.entry(owner).or_default();
+                        // A stored share may start at a projection. Only compare
+                        // relative paths when both start at the very same binding.
+                        if previous
+                            .iter()
+                            .any(|(base, other)| *base != binding || !disjoint_paths(other, &path))
+                        {
+                            self.error(6, target.span, "multiple assignment targets may overlap");
+                        }
+                        previous.push((binding, path));
+                    }
                 }
                 StatementKind::Loop(body) => {
                     self.block(body, None);
@@ -4897,7 +4998,7 @@ impl Checker {
                 };
                 (
                     Box::new(base_ty),
-                    ReferenceOrigin::Binding(binding.origin),
+                    ReferenceOrigin::Binding(binding.owner_origin()),
                     Some(access),
                 )
             }
@@ -4917,7 +5018,7 @@ impl Checker {
                 let origin = owner_binding
                     .as_ref()
                     .map_or(ReferenceOrigin::Temporary, |binding| {
-                        ReferenceOrigin::Binding(binding.origin)
+                        ReferenceOrigin::Binding(binding.owner_origin())
                     });
                 let current_access = owner_binding.as_ref().map(|binding| binding.access);
                 (Box::new(owner), origin, current_access)
@@ -5279,6 +5380,9 @@ impl Checker {
                     );
                     return Ty::Error;
                 };
+                if let Some(slots) = &mut self.assignment_slots {
+                    slots.insert(expr as *const Expr as usize, index as u32);
+                }
                 if let Some(facts) = &mut self.facts {
                     facts.tuple_projections.push(TupleProjectionFact {
                         node_addr: expr as *const Expr as usize,
@@ -10067,6 +10171,7 @@ fn check_standalone_once(
         capture_writes: HashSet::new(),
         capture_cache: HashMap::new(),
         next_capture_origin: 0,
+        assignment_slots: None,
         closure_depth: 0,
         infer_depth: 0,
         closure_context: None,
@@ -11615,6 +11720,7 @@ fn checker() -> Checker {
         capture_writes: HashSet::new(),
         capture_cache: HashMap::new(),
         next_capture_origin: 0,
+        assignment_slots: None,
         closure_depth: 0,
         infer_depth: 0,
         closure_context: None,

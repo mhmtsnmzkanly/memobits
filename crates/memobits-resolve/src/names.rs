@@ -845,7 +845,7 @@ impl Checker<'_> {
                 }
                 StatementKind::Expression(e) => self.expr(e),
                 StatementKind::Return(Some(e)) => self.expr(e),
-                StatementKind::Loop(b) => self.block(b),
+                StatementKind::MultipleAssign(b) | StatementKind::Loop(b) => self.block(b),
                 StatementKind::LoopIf { condition, body } => {
                     self.expr(condition);
                     self.block(body);

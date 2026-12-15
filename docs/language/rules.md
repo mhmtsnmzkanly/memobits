@@ -64,6 +64,18 @@ The manifest is being redesigned per host (see section 15).
   and may have its own type annotation. A missing binding after a comma, a repeated keyword
   or a destructuring pattern inside the group is SE002. Use a separate
   statement for destructuring.
+- Multiple assignment `a, b = b, a;` uses plain `=` and requires the same
+  number of destinations and values (SE002). Evaluate the values once from
+  left to right in their destinations' type contexts. Then evaluate destination
+  indices left to right and save them before the first write. Perform checked
+  writes in destination order. An early return during evaluation skips the
+  writes and cleans up staged owners. Earlier expression effects remain.
+  Ordinary mutability, move and loan checks apply. Reject overlapping
+  destinations (TE006), including a whole value and its field or two
+  possibly equal indices. Distinct fields and distinct literal indices are
+  disjoint. Tuple labels and indices identify the same underlying slots.
+  Two different handles with the same owner are conservatively treated as
+  overlapping. Use `swap` to exchange owned projections without a partial move.
 - Primitive values (integers, floats, `bool`, `char`) and payload-free enums
   are copied implicitly when bound, assigned, passed or returned.
 - Structs, tuples, enums with payloads, arrays, `string`, `List`, `Box` and
@@ -446,8 +458,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Multiple assignment `a, b = b, a;` (every right-hand side first, no silent owner copies, no
-  overlapping places).
 - Labelled loops with targeted `break`/`continue`; stepped and reversed
   ranges and range values; increment and decrement updates.
 - Struct field default values, evaluated per instance.

@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B3 and C1 are the next independent tracks.
+  B4 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,40 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B3 multiple assignment
+
+2026-12-15, baseline `6169777`. The parser rejected the first comma
+before this change. Reuse ordinary assignment type checks and stage each
+value in its own local. The [IR contract](../typed-ir.md#ownership-operations)
+covers replacing an already initialized mutable owned parameter. The
+validator requires a whole, consuming, same-type local move. Immutable
+parameters and a second initialization remain invalid.
+
+Astra 6.3 High found aliasing through labelled tuple slots and reborrowed
+places, over-rejection of distinct fields behind dynamic indices, and a
+parameter replacement failure. The corrected checks compare owner origins
+and resolved slots. Repeat review confirmed rejection of overlapping List,
+Box and array paths and bounded cleanup after 4,096 iterations. The
+[CLI regressions](../../../crates/memobits-cli/tests/multiple_assignment.rs)
+include a one-page early-return stress case.
+
+Linux, Rust 1.99.0, B1 build settings. All checks below passed. The four
+compiler packages passed 543 tests, the parser passed 64 and the CLI suites
+passed 26. No tests failed or were ignored. The final Astra review verified
+the nested List and Box cases against the rebuilt CLI.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked -p memobits-ir -p memobits-ownership -p memobits-resolve -p memobits-analysis --no-fail-fast
+cargo test --locked -p memobits-syntax --test parser
+cargo test --locked -p memobits-cli --test grouped_bindings --test multiple_assignment --test lsp --test d2_record_owner_transport --test tuple_owned_temporaries --no-fail-fast
+```
+
+The [guide](../../../examples/guide/README.md) passed 320 tests from
+source and test Wasm. All 12 modules passed formatting. Source, Wasmi,
+Wasmtime and Component execution each returned `Ok(i32(42))`.
 
 ### B2 grouped bindings
 

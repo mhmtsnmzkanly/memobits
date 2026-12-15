@@ -1345,7 +1345,9 @@ fn collect_block_locals(
                 );
                 collect_expr_locals(value, tokens, output);
             }
-            StatementKind::Loop(body) => collect_block_locals(body, tokens, output),
+            StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => {
+                collect_block_locals(body, tokens, output)
+            }
             StatementKind::LoopIf { condition, body } => {
                 collect_expr_locals(condition, tokens, output);
                 collect_block_locals(body, tokens, output);

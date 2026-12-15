@@ -424,7 +424,9 @@ fn check_block(
             }
             StatementKind::Return(Some(value)) => check_expr(value, types, diagnostics),
             StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
-            StatementKind::Loop(body) => check_block(body, types, diagnostics),
+            StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => {
+                check_block(body, types, diagnostics)
+            }
             StatementKind::LoopIf { condition, body } => {
                 check_expr(condition, types, diagnostics);
                 check_block(body, types, diagnostics);
