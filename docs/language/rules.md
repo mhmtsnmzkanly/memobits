@@ -482,6 +482,17 @@ in interface declarations is rejected (SE002).
   stored keys with the query. Replacement keeps the original key and
   changes only the value. Scoped reads and updates follow the same rules
   as for `KeyMap`.
+- Arrays and Lists use `loop x in source` in index order. Copyable elements
+  are copied and other supported elements are lent read-only. Exiting
+  the loop by `break` or return releases the loop loan and any temporary
+  owner. Queue, set and map types instead expose `visit`. A visitor
+  receives a read-only borrow of each item or of each key and value.
+  The `share fn` visitor may update independent captures. Return `false`
+  to stop. The method returns `true` exactly when no callback stopped it.
+  The collection remains borrowed throughout. Queues visit in FIFO order.
+  Sets and maps visit each live entry once in insertion order. A duplicate
+  or replacement keeps its position. Removal preserves the remaining order,
+  reinsertion appends, and capacity changes preserve order.
 
 **Limits.** No consuming iteration, no slices, no hashing. `Box<T>` cannot cross the entry ABI.
 

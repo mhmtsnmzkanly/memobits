@@ -192,9 +192,28 @@ would violate reflexivity.
 `EqSet` and `EqMap` scan linearly. They keep the first equal key and
 use the same refusal and retry conventions as the ID collections.
 `EqMap.read`, `update` and `take` likewise lend or transfer the stored
-data. Both map families currently report LE900 when the callback needs
-an entire projected record value containing owned text. Use `take` to
-transfer the entry in that case. An implementation of `PartialEq` alone does not enable these types.
+data, including records with owned text. An implementation of `PartialEq` alone does not enable these types.
+
+## Visiting entries in order
+
+Use `collection.visit(fn(item) => ...)` on a queue or set and
+`map.visit(fn(key, value) => ...)` on a map. Each parameter borrows a
+stored value read-only. Use `.copy()` to read a primitive. The visitor
+is a `share fn` so it can update an independent captured accumulator.
+Return `true` to continue or `false` to stop. The method returns `true`
+if every callback returned `true`, including on an empty collection.
+An early stop returns `false` even on the last element. The callback's
+return exits the callback. The caller can test the result to return
+early itself.
+
+The collection stays borrowed for the entire visit. Insertion, removal,
+replacement and capacity changes must wait until it ends. No entry
+moves and each live entry is visited once unless the callback stops.
+Queues visit oldest first. Sets and maps visit in insertion order.
+A duplicate or replacement keeps its position. Removing an entry leaves
+the rest in order. Inserting it again appends it. Reserve, growth and
+shrink preserve the order. See the [Core checks](../../examples/guide/src/core_collections.mb)
+and [ticket example](../../examples/guide/src/collections.mb).
 
 ## Importing a queue from an explicit source dependency
 

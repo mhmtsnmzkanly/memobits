@@ -458,18 +458,42 @@ pub(super) fn validate_string_struct_borrows(
             }
         }
     }
+    // Borrowed function arguments are wrappers. The indirect call loads
+    // the callable word through a field projection of the parameter.
+    let scoped_callback = |callee: Source| {
+        let Source::Value(id) = callee else {
+            return false;
+        };
+        let Some(InstructionKind::Load { reference }) = producers.get(&id).map(|i| &i.kind) else {
+            return false;
+        };
+        let Source::Value(field) = reference.source else {
+            return false;
+        };
+        let Some((_, Source::Local(local))) = single_use_chain(field, 1) else {
+            return false;
+        };
+        function
+            .parameter_locals
+            .iter()
+            .zip(&function.signature.parameters)
+            .any(|(id, parameter)| {
+                *id == local
+                    && matches!(parameter.access, Access::Borrow | Access::Share)
+                    && matches!(&parameter.ty, Type::Struct(id) if is_function_wrapper(id))
+            })
+    };
     let mut forwarded_parameter = false;
     for instruction in instructions() {
-        // A closure's captures are passed to its lifted function like call arguments.
+        // A scoped callback receives the same frame addresses as a direct
+        // callee. Keep the named-root and single-use checks for each loan.
         let arguments = match &instruction.kind {
-            InstructionKind::Call {
-                callee:
-                    Operand {
-                        source: Source::Function(_),
-                        ..
-                    },
-                arguments,
-            } => arguments,
+            InstructionKind::Call { callee, arguments }
+                if matches!(callee.source, Source::Function(_))
+                    || scoped_callback(callee.source) =>
+            {
+                arguments
+            }
             InstructionKind::ClosureNew { captures, .. } => captures,
             _ => continue,
         };

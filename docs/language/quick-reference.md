@@ -95,6 +95,12 @@ unused capacity (and releases storage for an empty List). `try_reserve(additiona
 returns `false` without changing the List when the allocation cannot be served.
 `try_push(value)` returns `None` after appending or `Some(value)` when the
 List cannot grow, preserving the rejected value.
+
+Use `loop item in items` for arrays and Lists. For queues and sets call
+`items.visit(fn(item) => true)`. For maps use `map.visit(fn(k, v) => true)`.
+The callback borrows the entries in insertion order. Returning `false`
+stops the visit and makes the method return `false`.
+
 Test an optional or result without moving it
 with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
 `match`, `try expr else { ... }` or postfix `expr?` (which returns `None` or

@@ -1238,3 +1238,26 @@ test fn equality_keys_compare_all_bits_and_ignore_labels() {
         None => assert(false),
     }
 }
+
+test fn collection_visits_keep_the_original_key_and_append_reinsertions() {
+    var tickets: EqMap<Ticket, i32> = EqMap::new();
+    tickets.put(Ticket { number: 2, label: "first" }, 2);
+    tickets.put(Ticket { number: 1, label: "other" }, 1);
+    tickets.put(Ticket { number: 2, label: "replacement" }, 4);
+    var digits := 0;
+    assert(tickets.visit(fn(key, price) => {
+        if key.number == 2 { assert(key.label.starts_with("first")); }
+        digits = digits * 10 + price.copy();
+        true
+    }));
+    assert(digits == 41);
+    let query := Ticket { number: 2, label: "query" };
+    assert(tickets.remove(query.borrow()));
+    tickets.put(Ticket { number: 2, label: "new" }, 5);
+    digits = 0;
+    assert(tickets.visit(fn(key, price) => {
+        digits = digits * 10 + price.copy();
+        true
+    }));
+    assert(digits == 15);
+}

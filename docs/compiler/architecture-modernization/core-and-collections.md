@@ -55,14 +55,43 @@ with open design questions and acceptance checks.
 | --- | --- |
 | 2. Mutable access | Implemented in [B13 step 2](progress.md#b13-step-2-scoped-mutation). The [guide](../../../examples/guide/src/collections.mb) and [fixed-pool tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover a writer receiving `share V`, missing keys, early return and later reuse. Primitive projection shares require an immediate argument. |
 | 4. General equality | Implemented in [B13 step 4](progress.md#b13-step-4-general-equality). `KeyEquality` uses an associated `Other = Self` because `Self` in an interface declaration produces SE002. The [rules](../../language/rules.md) require a stable equivalence relation. Existing ID collections retain their API. |
-| 5. Hashing | Conditional on step 4 and measured demand. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
-| 6. Iteration | Inventory existing List and array loops. Specify iteration by value or borrow, invalidation and cleanup on break and return. Check duplicate-free visits. Avoid promising order before step 7. |
-| 7. Ordering | Decide whether order is observable after replacement, deletion, reinsertion and growth. Preserve Queue FIFO. Document and test any chosen guarantee. |
+| 5. Hashing | [Demand reviewed](#hashing-demand-decision). Deferred pending an application bottleneck. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
+| 6. Iteration | Implemented [scoped visits](../../../libraries/collections/README.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
+| 7. Ordering | Implemented [insertion order and FIFO](../../../examples/guide/src/core_collections.mb). Replacement preserves position, removal preserves relative order, reinsertion appends and capacity changes keep order. |
 | 8. Measurement | Compare identical fixtures at the baseline and candidate revisions. Record fixed pages, reuse, allocation refusal, growth under host limits, Wasm bytes/imports, execution engine, input sizes and repeated measurements. |
 | 9. MEM-01 acceptance | Check each MEM-01 criterion in the [queue](#queue) against current evidence, including allocation policy, legacy imports, bounded reuse, nested cleanup, binary ownership transfers, source-package settings, external and component paths. Record missing evidence and full verification results. Do not infer closure from the number of tests. |
 
 Tuples whose only heap owners are records, such as `(Note, i32)`, still
 report TE017; admitting them needs an IR transport rule change.
+
+### Hashing demand decision
+
+B13 step 5 is conditional. A search of tracked Memobits sources at
+`948000b` found standard map and set consumers in the two guide modules
+[collections](../../../examples/guide/src/collections.mb) and
+[core_collections](../../../examples/guide/src/core_collections.mb).
+The [LRU example](../../../examples/apps/lru-cache/README.md) uses its
+own chained table for six `TagKey` routes with `u32` values, leaving
+five after removal. The synthetic `Key64` and `i32` [comparison](progress.md#b13-step-5-hashing-demand)
+shows a shorter median time for the chained table at 256 keys, but
+adds 5,479 Wasm bytes and shows no speed advantage at five keys in this sample.
+The example has no latency target and its table has no fallible growth API.
+Keep the linear implementations until an application demonstrates a
+bottleneck. No hash API or table ships in this step.
+
+If that trigger is reached, benchmark a separate index over dense entries
+against the same application traces. Require stable hashes over the key
+equivalence class, so equal keys always hash alike. Resolve collisions
+with full key equality. Bound probing to one traversal of the slots.
+For a candidate open-addressing index, cap occupancy including tombstones
+at three quarters. Rebuild to clear tombstones or double capacity using
+checked arithmetic before exceeding that cap. Reserve all replacement
+storage before moving owners. On refusal return the incoming owners and
+leave live entries, index and capacity unchanged. Deletion must preserve
+probe reachability. Gate adoption on tests with a constant hash, wraparound,
+deletion within clusters, reinsertion, repeated replacement, failed growth
+and retries in fixed and capped growable pools. Compare memory, code size
+and timing for small and large cases before choosing a representation.
 
 ### Record-only tuple transport
 
@@ -287,8 +316,7 @@ and replaces a value 4,096 times without reserving another slot.
 `KeyMap.try_insert_entry` takes the option returned by `try_put`. Passing
 `None` does nothing. Refusal or an intervening conflict returns the pending
 pair to the caller. All current maps and sets use linear scans. The
-[open collection steps](#next-steps) cover conditional hashing, iteration
-and ordering.
+[open collection steps](#next-steps) cover measurement and MEM-01 acceptance.
 
 ### Other boundaries
 

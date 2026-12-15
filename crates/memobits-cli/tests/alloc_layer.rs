@@ -1631,3 +1631,141 @@ fn run() -> i32 {
         fails_with(&project.run(&["check"]), code);
     }
 }
+
+#[test]
+fn collection_visits_lend_records_once_and_release_them_on_stop() {
+    let project = collections_consumer(
+        "memobits-visits",
+        "'api::KeyIdentity','api::KeySet','api::KeyMap','api::KeyEquality','api::EqMap','api::EqSet'",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+use containers::{KeyEquality, EqMap, EqSet, KeyIdentity, KeyMap, KeySet};
+
+type Key { id: u32, name: string }
+extend Key of KeyEquality {
+    type Other = Self;
+    fn key_eq(borrow self, other: borrow Key) -> bool { self.id == other.id }
+}
+extend Key of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+fn key(n: u32) -> Key {
+    let k := Key { id: n, name: "key".concat("") };
+    k
+}
+type Value { text: string }
+fn stop(map: borrow EqMap<Key, Value>) -> u32 {
+    var count: u32 = 0;
+    if !map.visit(fn(k, v) => {
+        let temp := v.text.concat("!");
+        assert(temp.len() == 4);
+        count += k.id;
+        false
+    }) { return count; }
+    0
+}
+fn run() -> i32 {
+    var map: EqMap<Key, Value> = EqMap::new();
+    assert(map.visit(fn(k, v) => false));
+    let a := Value { text: "one".concat("") };
+    let b := Value { text: "two".concat("") };
+    map.put(key(1), a);
+    map.put(key(2), b);
+    let query := key(1);
+    loop i in 0..4096 {
+        assert(stop(map.borrow()) == 1);
+    }
+    assert((map.read(query.borrow(), fn(v) => v.text.len()) ?? 0) == 3);
+    assert((map.update(query.borrow(), fn(v) => { v.text = "longer"; 42 }) ?? 0) == 42);
+    assert((map.read(query.borrow(), fn(v) => v.text.len()) ?? 0) == 6);
+    assert(map.remove(query.borrow()));
+    var counts: KeyMap<Key, i32> = KeyMap::new();
+    var ids: KeySet<Key> = KeySet::new();
+    var keys: EqSet<Key> = EqSet::new();
+    loop i in 1u32..4u32 {
+        counts.put(key(i), i as i32);
+        ids.insert(key(i));
+        keys.insert(key(i));
+        keys.insert(key(i));
+    }
+    var total: u32 = 0;
+    assert(counts.visit(fn(k, v) => { total = total * 10 + k.id * (v.copy() as u32); true }));
+    assert(total == 149);
+    total = 0;
+    assert(ids.visit(fn(k) => { total = total * 10 + k.id; true }));
+    assert(total == 123);
+    total = 0;
+    assert(keys.visit(fn(k) => { total = total * 10 + k.id; true }));
+    assert(total == 123);
+    42
+}"#,
+    );
+    let bytes = project.artifact("visit.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "visit.wasm"]] {
+        let result = project.run(args);
+        succeeds(&result);
+        assert_eq!(stdout(&result), "Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn collection_visits_reject_invalidation_and_writes_through_the_loan() {
+    for (action, code) in [
+        ("queue.enqueue(3);", "BE005"),
+        ("queue.dequeue();", "BE005"),
+        ("queue.shrink();", "BE005"),
+        ("x += 1;", "TE004"),
+    ] {
+        let source = format!(
+            r#"fn main() -> i32 {{
+    var queue: Queue<i32> = Queue::new();
+    queue.enqueue(42);
+    queue.visit(fn(x) => {{ {action} true }});
+    42
+}}"#
+        );
+        let project = make_fixture("", &source);
+        fails_with(&project.run(&["check"]), code);
+    }
+}
+
+#[test]
+fn collection_visits_and_loops_release_owners_on_break_and_return() {
+    let project = make_fixture(
+        "alloc=false\nfixed_heap_pages=1",
+        r#"
+fn words() -> List<string> {
+    var items: List<string> = [];
+    let a := "aa".concat("");
+    let b := "bb".concat("");
+    items.push(a);
+    items.push(b);
+    items
+}
+fn early() -> u32 {
+    loop text in words() { return text.len(); }
+    0
+}
+fn main() -> i32 {
+    loop round in 0..4096 {
+        assert(early() == 2);
+        loop text in words() { assert(text.len() == 2); break; }
+        let a := "a".concat("");
+        let b := "b".concat("");
+        var pair: array<string, 2> = [a, b];
+        loop item in pair { assert(item.len() == 1); break; }
+        let replacement := "new".concat("");
+        pair[0] = replacement;
+    }
+    42
+}"#,
+    );
+    let bytes = project.artifact("exits.wasm");
+    assert!(!shape(&bytes).grows);
+    let run = project.run(&["run", "exits.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+}

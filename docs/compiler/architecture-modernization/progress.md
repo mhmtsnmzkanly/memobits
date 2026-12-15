@@ -15,14 +15,113 @@ each change. A local pass applies only to the tested revision.
   B13 and C1 are the next independent tracks.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
-  Conditional hashing and iteration are next. Full MEM-01
-  acceptance remains open. See [Core and collections](core-and-collections.md#next-steps).
+  Ordered visits are implemented. Hashing remains conditional.
+  Measurement and MEM-01 acceptance are next. See [Core and collections](core-and-collections.md#next-steps).
 - **Earlier work.** The [archive through 2026-12-14](progress-through-2026-12-14.md)
   preserves the original plan, CI evidence, package history and Core baselines.
   The earlier review covered Phases 1–4 locally. Some FW-07 findings remain
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B13 steps 6 and 7 ordered visits
+
+2026-12-15, baseline `948000b`. Preserve array and List loops, including
+temporary owner cleanup on break and return. Add [visitors](../../../libraries/collections/README.md#visiting-entries-in-order)
+for all eleven queue, set and map variants. A visitor may update independent
+captures. It borrows each item or key/value pair until callback return.
+A false result stops traversal. Reserve and shrink preserve insertion
+order, duplicates retain their position, and reinsertion appends.
+The Wasm validator recognizes a scoped callback loaded from a borrowed
+function parameter. It keeps the single-use projection and named-root
+checks. This also fixes the step 4 LE900 for record values containing
+owned text. The [fixed-page regression](../../../crates/memobits-cli/tests/alloc_layer.rs)
+exercises early stop 4096 times and replaces a field through the writer.
+Astra 6.3 High independently checked both iteration and ordering. The
+ordering review prompted a fourth entry to distinguish shifting from
+swap removal, signed keys and order-sensitive checks for each variant.
+The step 4 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49602222876)
+passed.
+
+Linux, Rust 1.99.0, B1 settings. 535 CLI and 213 Wasm tests passed, none
+ignored. The focused rerun covered the final order and field replacement
+assertions. Formatting and Clippy passed. The [guide](../../../examples/guide/README.md)
+passed 338 tests from source and standalone test Wasm. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`. The collection filter
+passed 59 tests. The LRU example passed 14 tests.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test alloc_layer --test scoped_share --test h1_function_values --test h2_closures --test h5_owned_closures --test h5b_function_ownership --test cli --test e1b_lists --test f04_temporary_fields --no-fail-fast
+cargo test --locked -p memobits-wasm
+cargo clippy --locked -p memobits-wasm --all-targets -- -D warnings
+cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
+cargo build --locked -j2 -p memobits-cli
+target/debug/mb fmt --check --project libraries/collections/project.toml
+target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
+target/debug/mb test --project examples/apps/lru-cache/project.toml | tail -1
+cargo test --locked -p memobits-cli --test alloc_layer collection_visits
+target/debug/mb test --project examples/guide/project.toml collection_visits
+```
+
+### B13 step 5 hashing demand
+
+2026-12-15, step 4 tree committed as `948000b`. The
+[demand review](core-and-collections.md#hashing-demand-decision) leaves
+hashing conditional. Reproduce the consumer inventory with
+
+```sh
+git grep -lE '(KeyMap|KeySet|IntSet|IntMap|EqMap|EqSet|Map<|Set<)' 948000b -- '*.mb'
+```
+
+For a synthetic scan, use the B1 settings and debug CLI on Linux.
+Build with `cargo build --locked -p memobits-cli`. In a temporary project
+with package name `linear`, entry `main::main`, `alloc=false` and
+`fixed_heap_pages=1`, substitute each decimal size for `SIZE` in
+`src/main.mb`.
+
+```mb
+fn main() -> i32 {
+    var keys: IntSet = IntSet::with_capacity(SIZE);
+    loop i in 0..SIZE { assert(keys.insert(i as u32)); }
+    var hits: i32 = 0;
+    loop i in 0..512 {
+        if keys.contains(SIZE - 1) { hits += 1; }
+        if keys.contains(SIZE) { hits += 1; }
+    }
+    hits
+}
+```
+
+Run `mb build --strip --output set.wasm` then `mb run set.wasm` six
+times with Wasmi. Discard one warm-up. Measure each subprocess with
+Python `time.perf_counter()`, including startup and Wasm loading. All
+returned `i32(512)`. The shared host introduces noise. These measurements
+include population and 512 last-key hits alternating with 512 misses.
+
+| Keys | Wasm bytes | Five runs (ms) | Median (ms) |
+| --- | --- | --- | --- |
+| 2 | 3017 | 4.41, 4.57, 3.24, 3.22, 5.90 | 4.41 |
+| 8 | 3017 | 4.30, 3.87, 4.00, 3.54, 15.11 | 4.00 |
+| 64 | 3021 | 6.62, 5.62, 5.50, 21.00, 6.22 | 6.22 |
+| 256 | 3021 | 14.52, 15.21, 30.26, 14.48, 14.39 | 14.52 |
+
+On the step 6 working tree, run the [comparison](compare_maps.py)
+with `python3 -B docs/compiler/architecture-modernization/compare_maps.py target/debug/mb`.
+It repeats the same measurement procedure for the LRU example's
+`Key64` and `i32` values in both maps. Each starts empty. The chained
+table starts with four buckets. The comparator uses all 64 bits in
+each case. The fixture exercises membership alone after insertion.
+Astra 6.3 High reproduced both comparisons and the same Wasm sizes.
+Run-to-run noise includes CLI startup. These are sample medians,
+not performance guarantees.
+
+| Keys | EqMap bytes | Chained bytes | EqMap median ms | Chained median ms |
+| --- | --- | --- | --- | --- |
+| 5 | 3398 | 8877 | 3.06 | 3.55 |
+| 8 | 3398 | 8877 | 3.75 | 3.15 |
+| 64 | 3401 | 8880 | 8.56 | 4.30 |
+| 256 | 3401 | 8880 | 25.54 | 3.71 |
 
 ### B13 step 4 general equality
 

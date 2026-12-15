@@ -36,6 +36,13 @@ pub type Queue<T> { items: List<T> } extend {
         }
     }
 
+    pub fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        loop i in 0..self.items.len() {
+            if !visitor(self.items[i].borrow()) { return false; }
+        }
+        true
+    }
+
     pub fn shrink(share self) {
         self.items.shrink();
     }
@@ -98,6 +105,13 @@ pub type IntSet { items: List<u32> } extend {
             }
         }
         false
+    }
+
+    pub fn visit(borrow self, visitor: share fn(borrow u32) -> bool) -> bool {
+        loop i in 0..self.items.len() {
+            if !visitor(self.items[i].borrow()) { return false; }
+        }
+        true
     }
 
     pub fn shrink(share self) {
@@ -165,6 +179,15 @@ pub type IntMap<V> { entries: List<MapEntry<V>> } extend {
         false
     }
 
+    pub fn visit(borrow self, visitor: share fn(borrow u32, borrow V) -> bool) -> bool {
+        loop i in 0..self.entries.len() {
+            if !visitor(self.entries[i].key.borrow(), self.entries[i].value.borrow()) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn shrink(share self) {
         self.entries.shrink();
     }
@@ -202,6 +225,15 @@ pub type Map<K, V> { entries: List<KeyValueEntry<K, V>> } extend {
 
     pub fn len(borrow self) -> u32 {
         self.entries.len()
+    }
+
+    pub fn visit(borrow self, visitor: share fn(borrow K, borrow V) -> bool) -> bool {
+        loop i in 0..self.entries.len() {
+            if !visitor(self.entries[i].key.borrow(), self.entries[i].value.borrow()) {
+                return false;
+            }
+        }
+        true
     }
 
     pub fn shrink(share self) {
@@ -352,6 +384,13 @@ pub type Set<T> { items: List<T> } extend {
 
     pub fn len(borrow self) -> u32 {
         self.items.len()
+    }
+
+    pub fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        loop i in 0..self.items.len() {
+            if !visitor(self.items[i].borrow()) { return false; }
+        }
+        true
     }
 
     pub fn shrink(share self) {
@@ -528,6 +567,13 @@ pub type KeySet<T> where T: KeyIdentity { items: List<T> } extend {
         false
     }
 
+    pub fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        loop i in 0..self.items.len() {
+            if !visitor(self.items[i].borrow()) { return false; }
+        }
+        true
+    }
+
     pub fn shrink(share self) {
         self.items.shrink();
     }
@@ -660,6 +706,13 @@ pub type KeyMap<K, V> where K: KeyIdentity { entries: List<(K, V)> } extend {
         false
     }
 
+    pub fn visit(borrow self, visitor: share fn(borrow K, borrow V) -> bool) -> bool {
+        loop i in 0..self.entries.len() {
+            if !visitor(self.entries[i].0.borrow(), self.entries[i].1.borrow()) { return false; }
+        }
+        true
+    }
+
     pub fn shrink(share self) {
         self.entries.shrink();
     }
@@ -678,6 +731,13 @@ pub type EqSet<T> where T: KeyEquality { items: List<T> } extend {
     pub fn with_capacity(n: u32) -> Self {
         let storage: List<T> = List::with_capacity(n);
         EqSet<T> { items: storage }
+    }
+
+    pub fn visit(borrow self, visitor: share fn(borrow T) -> bool) -> bool {
+        loop i in 0..self.items.len() {
+            if !visitor(self.items[i].borrow()) { return false; }
+        }
+        true
     }
 
     pub fn shrink(share self) {
@@ -731,6 +791,13 @@ pub type EqMap<K, V> where K: KeyEquality { entries: List<(K, V)> } extend {
     pub fn with_capacity(n: u32) -> Self {
         let storage: List<(K, V)> = List::with_capacity(n);
         EqMap<K, V> { entries: storage }
+    }
+
+    pub fn visit(borrow self, visitor: share fn(borrow K, borrow V) -> bool) -> bool {
+        loop i in 0..self.entries.len() {
+            if !visitor(self.entries[i].0.borrow(), self.entries[i].1.borrow()) { return false; }
+        }
+        true
     }
 
     pub fn shrink(share self) {

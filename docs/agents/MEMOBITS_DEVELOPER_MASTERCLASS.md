@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `fcfb69d` plus B13 step 4 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `948000b` plus B13 steps 5–7 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -505,6 +505,10 @@ For keys such as 64-bit ticket numbers, import `KeyEquality`, `EqSet`
 and `EqMap` from the same source package. Define `Other = Self` and compare
 two borrowed keys with a stable equivalence relation. See the runnable
 [ticket example](../../examples/guide/src/collections.mb).
+
+Use `visit` for ordered, read-only access to queue items, set elements
+or map key/value pairs. Return `false` to stop early. The callback may
+update a separate accumulator. See the [ordered examples](../../examples/guide/src/core_collections.mb).
 
 Use `KeyMap.update(query.borrow(), writer)` to change a stored value in
 place. The writer takes a `share V` parameter and returns an owned, non-Unit result.
