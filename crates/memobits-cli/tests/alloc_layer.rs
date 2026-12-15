@@ -508,6 +508,7 @@ fn fixed_heap_estimator_sizes_owned_closure_environments_once() {
 const CORE_ONLY: &str = include_str!("fixtures/alloc_layer/core_only.mb");
 
 struct Shape {
+    instructions: usize,
     functions: u32,
     grows: bool,
     memory: Option<(u64, Option<u64>)>,
@@ -515,6 +516,7 @@ struct Shape {
 
 fn shape(bytes: &[u8]) -> Shape {
     let mut shape = Shape {
+        instructions: 0,
         functions: 0,
         grows: false,
         memory: None,
@@ -528,6 +530,7 @@ fn shape(bytes: &[u8]) -> Shape {
             }
             wasmparser::Payload::CodeSectionEntry(body) => {
                 for operator in body.get_operators_reader().unwrap() {
+                    shape.instructions += 1;
                     shape.grows |=
                         matches!(operator.unwrap(), wasmparser::Operator::MemoryGrow { .. });
                 }

@@ -61,6 +61,51 @@ fn expose_memory(bytes: &[u8]) -> Vec<u8> {
     module.finish()
 }
 
+// Measure engine-specific fuel on a separate instance. Metering changes
+// generated code and must stay out of the wall-time samples.
+fn fuel(bytes: &[u8], limit: usize, expected: i32) {
+    const BUDGET: u64 = 10_000_000_000;
+    let mut config = wasmtime::Config::new();
+    config.consume_fuel(true);
+    let engine = wasmtime::Engine::new(&config).unwrap();
+    let module = wasmtime::Module::new(&engine, bytes).unwrap();
+    let limits = wasmtime::StoreLimitsBuilder::new()
+        .memory_size(limit)
+        .build();
+    let mut store = wasmtime::Store::new(&engine, limits);
+    store.limiter(|s| s);
+    store.set_fuel(BUDGET).unwrap();
+    let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+    let main = instance
+        .get_typed_func::<(), i32>(&mut store, "main")
+        .unwrap();
+    let start = store.get_fuel().unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+    println!(
+        "wasmtime first call fuel {}",
+        start - store.get_fuel().unwrap()
+    );
+
+    let mut config = wasmi::Config::default();
+    config.consume_fuel(true);
+    let engine = wasmi::Engine::new(&config);
+    let module = wasmi::Module::new(&engine, bytes).unwrap();
+    let limits = wasmi::StoreLimitsBuilder::new().memory_size(limit).build();
+    let mut store = wasmi::Store::new(&engine, limits);
+    store.limiter(|s| s);
+    store.set_fuel(BUDGET).unwrap();
+    let instance = wasmi::Linker::new(&engine)
+        .instantiate_and_start(&mut store, &module)
+        .unwrap();
+    let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+    let start = store.get_fuel().unwrap();
+    assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+    println!(
+        "wasmi first call fuel {}",
+        start - store.get_fuel().unwrap()
+    );
+}
+
 fn execute(bytes: &[u8], pages: u64, expected: i32) {
     let limit = pages as usize * 65536;
     let start = Instant::now();
@@ -105,6 +150,9 @@ fn execute(bytes: &[u8], pages: u64, expected: i32) {
         "limit {pages} retained {} result {expected}",
         retained.unwrap()
     );
+    if env::var_os("MEMOBITS_REVIEW").is_some() {
+        fuel(bytes, limit, expected);
+    }
 }
 
 #[test]
@@ -140,8 +188,21 @@ fn repeated_map_replacements_survive_refusal_and_growth() {
                 component.len(),
                 layout.functions
             );
-            if baseline.is_some() {
+            println!("instructions {}", layout.instructions);
+            if env::var_os("MEMOBITS_REVIEW").is_some() {
+                samples("check", || {
+                    let status = Command::new(cli)
+                        .current_dir(&project.0)
+                        .arg("check")
+                        .output()
+                        .unwrap();
+                    assert!(status.status.success(), "{status:?}");
+                });
+            }
+            if baseline.is_some() || env::var_os("MEMOBITS_REVIEW").is_some() {
                 samples("build", || assert_eq!(build(&project, cli, false), bytes));
+            }
+            if baseline.is_some() {
                 if let Some((before, before_component)) = reference.take() {
                     assert!(bytes == before, "core artifact changed");
                     assert!(component == before_component, "component artifact changed");

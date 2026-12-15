@@ -43,8 +43,8 @@ same memory and copies the bytes into it. It reads the length, releases the
 space used by the joined text, and returns `5`. The CLI prints the result.
 
 The allocator runs inside the Wasm module. The program can reserve space
-without calling a host function. The manifest's `alloc` setting controls
-whether guest memory can grow. With `alloc = false`, concatenation uses
+without calling a host function. The selected host's `allocator` setting controls
+whether guest memory can grow. With `allocator = "fixed"`, concatenation uses
 a reusable pool whose size is fixed at instantiation. If the program
 called the console instead, the module would declare a **host import**
 and the runner would have to supply it. A **Component** can add a typed
@@ -83,7 +83,7 @@ flowchart TD
 Source execution compiles to Wasm bytes in memory and passes those bytes to the
 runtime. Standalone execution reads the bytes from a file. Application,
 library, and test targets select different roots and exports. The library's
-exports come from `[export]`, the application's entry from `[package]`, and
+exports come from `[exports]`, the application's entry from the selected host, and
 the test target discovers `test fn` declarations across the project. A source
 module selected for compilation can be checked in full even when its functions
 are absent from the emitted call graph.
@@ -102,6 +102,8 @@ mkdir "$scratch/src"
 cat > "$scratch/project.toml" <<'TOML'
 [package]
 name = "architecture-walkthrough"
+
+[host.cli]
 entry = "main::main"
 TOML
 cat > "$scratch/src/main.mb" <<'MB'
@@ -268,9 +270,10 @@ failing variants as well as malformed metadata.
 
 ## Guest memory, host capabilities, and Components
 
-A per-host manifest redesign is on the [roadmap work list](../roadmap.md#work-list).
-The commands below use the implemented manifest,
-documented in the [project reference](../../crates/memobits-project/README.md).
+The [manifest](../../crates/memobits-project/README.md) selects the entry,
+memory policy and permission requests for a host. At startup the runner
+checks required permissions against the grants and keeps the decision
+fixed for that execution. Denied optional calls return an error value.
 
 These boundaries apply independently. A Core Wasm module can contain an
 allocator, require a host import, or do both. A Component adds a typed external
@@ -278,16 +281,16 @@ interface around its embedded modules.
 
 | Case | What changes | Where to investigate |
 | --- | --- | --- |
-| Fixed guest memory with `[build] alloc = false` | Literal reads do not allocate. Concatenation, List growth and Box construction can allocate within a reusable fixed pool. The module cannot grow its memory. | [Memory policy](../language/rules.md#11-memory-and-platform-layers), [fixed-pool tests](../../crates/memobits-cli/tests/alloc_layer.rs). |
+| Fixed guest memory with `allocator = "fixed"` | Literal reads do not allocate. Concatenation, List growth and Box construction can allocate within a reusable fixed pool. The module cannot grow its memory. | [Memory policy](../language/rules.md#11-memory-and-platform-layers), [fixed-pool tests](../../crates/memobits-cli/tests/alloc_layer.rs). |
 | Core Wasm with guest allocation | The walkthrough embeds the allocator and uses guest linear memory. It needs zero host function imports. | Backend heap, string descriptors and cleanup. |
-| Declared host capability | Console imports support integer output and Unicode scalar input/output. Standalone execution uses the manifest to authorize and link each capability. | Manifest validation, extern resolution, emitted import, runtime linker. |
+| Declared host capability | Console imports support integer output and Unicode scalar input/output. Standalone execution checks the embedded requests and explicit grants before linking. | Manifest validation, extern resolution, emitted import, runtime linker. |
 | WebAssembly Component | The embedded module is adapted to Component types. The walkthrough exposes a scalar `u32` result while its internal string remains guest state. | CLI Component encoder, Component contract, Wasmtime Component runtime. |
 
 ```sh
 "$mb" build --project examples/topics/core-only/project.toml --output "$scratch/core.wasm"
 "$mb" run "$scratch/core.wasm"
 "$mb" build --project examples/topics/host-capability/project.toml --output "$scratch/host.wasm"
-"$mb" run "$scratch/host.wasm" --project examples/topics/host-capability/project.toml
+"$mb" run "$scratch/host.wasm" --allow console
 "$mb" build --component --project "$scratch/project.toml" --output "$scratch/text-component.wasm"
 "$mb" exec "$scratch/text-component.wasm"
 ```
@@ -455,13 +458,13 @@ final end up to 64 KiB pages. The
 [owned heap foundation](owned-heap-foundation.md) places growable storage
 after the literal data.
 
-The stack size is the build setting `[build].stack_size` (bytes, default 1 MiB,
+The stack size is the host setting `stack_size` (bytes, default 1 MiB,
 a multiple of 16 between 4 KiB and 256 MiB), passed to the backend as
 `CompileOptions::stack_size` (`compile` uses the default; `compile_with` takes
 options). Frames grow upward, 16-byte aligned, with the stack pointer in
 global 0. There is no per-function frame limit: a frame larger than the
 configured stack is an LE900 diagnostic naming the frame size and the stack
-size, with a hint to raise `[build].stack_size`; layout arithmetic is checked.
+size, with a hint to raise `stack_size`; layout arithmetic is checked.
 At run time, entering a frame that does not fit sets the exported flag global
 `__mb_stack_overflow` and traps with `unreachable` before the stack pointer is
 touched; `memobits-runtime` reports that as `RunError::StackOverflow`
@@ -532,6 +535,12 @@ A `Box` is a one-pointer cell (`box_cell.rs`, 4 bytes): the address of a block
 holding one value at `CONTENT_OFFSET` (8), or 0 when empty.
 
 ### Artifact output
+
+The [artifact header](../language/artifact-header.md) encodes the selected
+host and dependency identities with postcard. The JSON locator supplies
+relative paths for external dependencies. Entry and package ABI metadata
+remain separate. The CLI shares the [loader](../../crates/memobits-runner/src/lib.rs)
+with `mb-runtime`, which can run prebuilt artifacts without the compiler.
 
 A failed stage returns diagnostics without replacing an existing artifact.
 Output is written to a temporary file in the destination directory and

@@ -180,3 +180,21 @@ For each package, record: baseline and final SHAs, precise changed scope,
 tests added, commands and counts, CI links at exact head, parity/benchmark
 evidence, any approved deviations, review/merge status and remaining risks.
 Recheck main CI after merge; a green PR does not guarantee green main.
+
+## Repeated map measurements
+
+Run the [measurement test](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+on a quiet CPU. Adjust the CPU index for the machine.
+
+```sh
+export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32
+MEMOBITS_REVIEW=1 taskset -c 2 nice -n 15 cargo test --release --locked -p memobits-cli --test alloc_layer repeated_map_replacements -- --nocapture
+```
+
+The harness checks fixed and growable memory, measures CLI subprocesses
+and records engine setup separately from repeated calls. It adds a memory
+export only to the execution copy. Fuel comes from each engine's first
+call on a separate metered instance under the same page limit. The units
+are specific to each engine. The instruction count covers decoded operators
+in all Core function bodies. Leave `MEMOBITS_BASELINE_CLI` unset unless
+the two compilers should produce identical artifacts.

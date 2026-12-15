@@ -25,6 +25,19 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### D5 Review instrumentation
+
+2026-12-15, baseline `2b9ccd7`. The [inventory tool](../tools/review.py)
+compared tracked Rust sources and direct path dependencies at `4db2049`,
+`f2182ca` and `783f841`. The [map test](verification.md#repeated-map-measurements)
+now records instruction count, CLI checks and per-engine fuel. Astra 6.3
+High checked the inventory against Git and reviewed the test harness.
+`MEMOBITS_REVIEW=1 cargo test --locked -p memobits-cli --test alloc_layer repeated_map_replacements -- --nocapture`
+passed one measurement test in a separate build of the candidate.
+The [architecture walkthrough](../architecture.md#walkthrough-from-source-to-result)
+ran with the updated manifest and startup grant. It returned 5 for text,
+57911 for the Core example and 7 after printing 42 for the console example.
+
 ### D2 Common Core inventory
 
 2026-12-15, baseline `783f841`. The [CORE-04 inventory](core-api-inventory.md) records existing operations,
