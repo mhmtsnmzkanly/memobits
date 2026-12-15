@@ -70,9 +70,8 @@ Add executable guide coverage before marking it shipped.
     See [measurements and MEM-01 verification](compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review).
 14. Implemented [List spread and comprehensions](../examples/guide/src/collections.mb)
     in an expected List position (L17, L18).
-15. Specify byte range boundaries, ownership and invalidation for byte views
-    (L23), then add cursors and endian reads and writes. Reuse the iteration
-    contract from B13. General collection slices have no separate scheduled step.
+15. Implemented [checked byte views and endian cursors](../libraries/byte_io/README.md)
+    for fixed byte arrays (L23). General collection slices remain unscheduled.
 16. Project manifest per host, permissions, self-describing artifacts and
     CLI changes. Resolve the [header and manifest encoding](#research-list)
     and preserve access to existing source-package interfaces such as

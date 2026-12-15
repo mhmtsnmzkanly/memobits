@@ -434,6 +434,13 @@ Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and pre
 
 Numeric method inventory: bitwise helpers; checked/wrapping/saturating/overflowing arithmetic; checked shifts; rotations; bit counts; power; signed absolute value. Exact methods and behavior are in [Numeric operations and casts](#numeric-operations-and-casts). Prefer these built-ins to hand-written overflow logic.
 
+For binary data, import [byte_io](../../libraries/byte_io/README.md)
+with `use byte_io;` and `use byte_io::{ByteView, ByteCursor};`.
+For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
+then `var cursor := view.cursor();`. A call such as
+`cursor.read_u16_be(data.borrow())` returns an optional value.
+A failed read or write leaves the position unchanged.
+
 ### Embedded Core collections and external `containers`
 
 Memobits has two collection mechanisms. The compiler embeds the Core collection

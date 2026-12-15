@@ -152,6 +152,13 @@ of the type.
 | `arr[i]` / `arr[i] = v` | — | `core` | Constant out-of-bounds fails at compile time (`TE008`); dynamic out-of-bounds traps (`RE007`). Non-copyable elements are places with the same rules as `List<T>`. |
 | `loop x in arr` | `borrow` | `core` | Binds immutable copies for copyable elements and read-only `borrow T` loans for non-copyable elements (`array<string, N>`). |
 
+For binary data, import [byte_io](../../libraries/byte_io/README.md)
+with `use byte_io;` and `use byte_io::{ByteView, ByteCursor};`.
+For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
+then `var cursor := view.cursor();`. A call such as
+`cursor.read_u16_be(data.borrow())` returns an optional value.
+A failed read or write leaves the position unchanged.
+
 ## `Box<T>`
 
 `Box<T>` is a Core single-owner heap pointer (1 pointer word). It works in both allocation modes, but construction can exhaust the available guest heap. `use alloc::Box;` remains accepted for compatibility:

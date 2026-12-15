@@ -516,7 +516,19 @@ in interface declarations is rejected (SE002).
   An early return or propagated failure cleans up the partial result.
   Allocation failure traps as for `push`.
 
-**Limits.** No consuming iteration, no slices, no hashing. `Box<T>` cannot cross the entry ABI.
+- The [byte I/O package](../../libraries/byte_io/README.md) provides
+  `ByteView<N>` for half-open byte ranges with `start <= end <= N`.
+  A view stores checked offsets. Each operation borrows or shares an
+  `array<u8, N>` for the call. It can use any buffer of that length.
+  A visit lends one byte at a time in increasing order until the callback
+  returns false. Mutation after the call is visible on the next read.
+- `view.cursor()` starts at the first byte of that view. Cursors read
+  and write unsigned 8, 16, 32 and 64 bit values without alignment
+  requirements. Multi-byte operations specify little or big endian.
+  Insufficient bytes give `None` on read or false on write. Both leave
+  position and contents unchanged. Success advances by the entire width.
+
+**Limits.** No consuming iteration, general slices or hashing. `Box<T>` cannot cross the entry ABI.
 
 ## 11. Memory and platform layers
 
@@ -609,7 +621,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 **Language.**
 
 - Contextual payload variants.
-- General byte views, cursors and endian reads and writes.
 - Collections continue from the
   [collection next steps](../compiler/architecture-modernization/core-and-collections.md#next-steps).
 

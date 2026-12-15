@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B15 and C1 are the next independent tracks.
+  B16 and C1 are the next independent tracks.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
   Ordered visits are implemented. Hashing remains conditional.
@@ -24,6 +24,31 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B15 Byte views and endian cursors
+
+2026-12-15, baseline `c84e68d`. The [source package](../../../libraries/byte_io/README.md)
+uses private checked offsets and a fresh array loan per call. The
+[guide](../../../examples/guide/src/byte_io_examples.mb) covers empty
+and invalid ranges, ordered visits, unaligned access, byte order and
+atomic refusal. The [negative checks](../../../crates/memobits-cli/tests/byte_io.rs)
+cover private state, array length and aliasing. Astra 6.3 High reviewed
+the view and cursor separately.
+
+```sh
+cargo test --locked -p memobits-cli --test byte_io --test list_builders --test alloc_layer --test check_cli --no-fail-fast
+cargo build --locked -p memobits-cli
+target/debug/mb fmt --check --project libraries/byte_io/project.toml
+target/debug/mb check --project examples/guide/project.toml
+target/debug/mb test --project examples/guide/project.toml byte_cursor
+cargo clippy --locked -p memobits-cli --tests -- -D warnings
+```
+
+All 79 integration tests passed. The library formatter, project check,
+two cursor tests and Clippy passed. The guide passed 344 tests from
+source and standalone Wasm. Source, both module engines and the Wasmtime
+component returned Ok(42). Fast CI passed at d47c405 and c84e68d.
+Full CI run 49620167962 passed Linux at d47c405 with other systems pending.
 
 ### B14 List spread and comprehensions
 

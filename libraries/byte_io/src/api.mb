@@ -1,0 +1,122 @@
+// Store only validated offsets. Each operation takes a fresh array loan.
+pub type ByteView<const N: u32> { start: u32, end: u32 } extend {
+    pub fn all() -> Self { ByteView<N> { start: 0, end: N } }
+    pub fn new(start: u32, end: u32) -> Self? {
+        if start > end || end > N { return None; }
+        Some(ByteView<N> { start: start, end: end })
+    }
+
+    pub fn len(borrow self) -> u32 { self.end - self.start }
+
+    pub fn get(borrow self, bytes: borrow array<u8, N>, index: u32) -> u8? {
+        if index >= self.len() { return None; }
+        Some(bytes[self.start + index])
+    }
+
+    pub fn visit(
+        borrow self,
+        bytes: borrow array<u8, N>,
+        visitor: share fn(borrow u8) -> bool,
+    ) -> bool {
+        loop i in self.start..self.end {
+            if !visitor(bytes[i].borrow()) { return false; }
+        }
+        true
+    }
+
+    pub fn cursor(borrow self) -> ByteCursor<N> {
+        ByteCursor<N> { next: self.start, end: self.end }
+    }
+}
+
+pub type ByteCursor<const N: u32> { next: u32, end: u32 } extend {
+    pub fn remaining(borrow self) -> u32 { self.end - self.next }
+
+    fn read_word(share self, data: borrow array<u8, N>, width: u32, little: bool) -> u64? {
+        if width > self.remaining() { return None; }
+        var value: u64 = 0;
+        loop i in 0..width {
+            let shift := if little { i } else { width - 1 - i };
+            value |= (data[self.next + i] as u64) << (shift * 8);
+        }
+        self.next += width;
+        Some(value)
+    }
+
+    fn write_word(
+        share self,
+        data: share array<u8, N>,
+        width: u32,
+        little: bool,
+        value: u64,
+    ) -> bool {
+        if width > self.remaining() { return false; }
+        loop i in 0..width {
+            let shift := if little { i } else { width - 1 - i };
+            data[self.next + i] = ((value >> (shift * 8)) & 0xFF) as u8;
+        }
+        self.next += width;
+        true
+    }
+
+    pub fn read_u8(share self, data: borrow array<u8, N>) -> u8? {
+        let value := self.read_word(data, 1, true)?;
+        Some(value as u8)
+    }
+
+    pub fn write_u8(share self, data: share array<u8, N>, value: u8) -> bool {
+        self.write_word(data, 1, true, value as u64)
+    }
+
+    pub fn read_u16_le(share self, data: borrow array<u8, N>) -> u16? {
+        let value := self.read_word(data, 2, true)?;
+        Some(value as u16)
+    }
+
+    pub fn write_u16_le(share self, data: share array<u8, N>, value: u16) -> bool {
+        self.write_word(data, 2, true, value as u64)
+    }
+
+    pub fn read_u16_be(share self, data: borrow array<u8, N>) -> u16? {
+        let value := self.read_word(data, 2, false)?;
+        Some(value as u16)
+    }
+
+    pub fn write_u16_be(share self, data: share array<u8, N>, value: u16) -> bool {
+        self.write_word(data, 2, false, value as u64)
+    }
+
+    pub fn read_u32_le(share self, data: borrow array<u8, N>) -> u32? {
+        let value := self.read_word(data, 4, true)?;
+        Some(value as u32)
+    }
+
+    pub fn write_u32_le(share self, data: share array<u8, N>, value: u32) -> bool {
+        self.write_word(data, 4, true, value as u64)
+    }
+
+    pub fn read_u32_be(share self, data: borrow array<u8, N>) -> u32? {
+        let value := self.read_word(data, 4, false)?;
+        Some(value as u32)
+    }
+
+    pub fn write_u32_be(share self, data: share array<u8, N>, value: u32) -> bool {
+        self.write_word(data, 4, false, value as u64)
+    }
+
+    pub fn read_u64_le(share self, data: borrow array<u8, N>) -> u64? {
+        self.read_word(data, 8, true)
+    }
+
+    pub fn write_u64_le(share self, data: share array<u8, N>, value: u64) -> bool {
+        self.write_word(data, 8, true, value)
+    }
+
+    pub fn read_u64_be(share self, data: borrow array<u8, N>) -> u64? {
+        self.read_word(data, 8, false)
+    }
+
+    pub fn write_u64_be(share self, data: share array<u8, N>, value: u64) -> bool {
+        self.write_word(data, 8, false, value)
+    }
+}
