@@ -41,6 +41,26 @@ The [guide](../../../examples/guide/README.md) covers these cases in
 `tuples::move_block_local_tuple`, `collections::array_of_lists_in_a_struct`
 and `collections::empty_list_result`. No language rule changed.
 
+Local checks for `1130305` on Linux with Rust 1.99.0, two build jobs and two test
+threads, incremental compilation and debug info disabled.
+
+- `cargo fmt --all -- --check`, `cargo check --locked --workspace` and
+  `cargo clippy --locked --workspace --all-targets` passed without warnings.
+- `cargo test --locked --workspace --no-fail-fast` passed 2,221 tests
+  with no failures or ignored tests, including the documented examples.
+- `cargo build --locked -p memobits-cli` and
+  `bash .github/scripts/cli-smoke.sh debug default` passed. The guide
+  passed 317 tests from source and again from standalone test Wasm.
+  Source, Wasmi, Wasmtime and Component runs returned `Ok(i32(42))`.
+- `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`
+  passed 1,141 tests. The existing `h4_box.rs` test emitted one warning
+  because only the Wasmtime branch uses `capped_fixture`.
+  `cargo build --locked -p memobits-cli --no-default-features` and
+  `bash .github/scripts/cli-smoke.sh debug light` passed, including the
+  expected PE004 for `exec`.
+- The [documentation checks](../../../.github/CI.md#documentation-checks)
+  passed with Python 3 (9 routing tests and 108 Markdown files).
+
 ### Call order and reproducible test builds
 
 2026-12-15, based on `d1faeba`. The following local checks cover the compiler
