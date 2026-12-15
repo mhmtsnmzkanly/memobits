@@ -24,10 +24,7 @@ pub fn hex_eq(out: borrow HexBuf, expected: borrow string) -> bool {
     }
     var same := true;
     loop i in 0u32..64 {
-        let want := match expected.byte_at(i) {
-            Some(b) => b,
-            None => 0u8,
-        };
+        let want := expected.byte_at(i) ?? 0u8;
         if out[i] != want {
             same = false;
         }

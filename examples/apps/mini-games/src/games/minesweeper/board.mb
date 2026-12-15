@@ -5,6 +5,9 @@ pub const SIDE: i32 = 8;
 const CELL_COUNT: i32 = 64;
 const MINE_COUNT: i32 = 10;
 
+const MINE_X: array<i32, 10> = [1, 4, 6, 0, 3, 7, 2, 5, 1, 6];
+const MINE_Y: array<i32, 10> = [0, 1, 2, 3, 3, 4, 5, 6, 7, 7];
+
 pub type CellState {
     pub is_mine: bool,
     pub is_revealed: bool,
@@ -31,24 +34,14 @@ pub fn new_game() -> GameGrid {
             }; 64
         ],
     };
-    // Mine i sits at (xs[i], ys[i]); the arrays are built here because
-    // const arrays are not supported.
-    let xs: array<i32, 10> = [1, 4, 6, 0, 3, 7, 2, 5, 1, 6];
-    let ys: array<i32, 10> = [0, 1, 2, 3, 3, 4, 5, 6, 7, 7];
-    var mine := 0;
-    loop {
-        if mine == MINE_COUNT { break; }
-        let index := ys[mine] * SIDE + xs[mine];
+    loop mine in 0..MINE_COUNT {
+        let index := MINE_Y[mine] * SIDE + MINE_X[mine];
         grid.cells[index].is_mine = true;
-        mine += 1;
     }
-    var index := 0;
-    loop {
-        if index == CELL_COUNT { break; }
+    loop index in 0..CELL_COUNT {
         let x := index % SIDE;
         let y := index / SIDE;
         grid.cells[index].neighbor_mines = count_neighbor_mines(grid.borrow(), x, y);
-        index += 1;
     }
     grid
 }

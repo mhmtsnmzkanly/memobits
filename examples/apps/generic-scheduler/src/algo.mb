@@ -11,9 +11,7 @@ pub fn fold<T, A>(items: borrow List<T>, init: A, step: borrow fn(A, T) -> A) ->
 }
 
 pub fn map<T, U>(items: borrow List<T>, f: borrow fn(T) -> U) -> List<U> {
-    var out: List<U> = [];
-    loop i in 0..items.len() { out.push(f(items[i])); }
-    out
+    [loop i in 0..items.len() { f(items[i]) }]
 }
 
 pub fn count_where<T>(items: borrow List<T>, keep: borrow fn(T) -> bool) -> u32 {

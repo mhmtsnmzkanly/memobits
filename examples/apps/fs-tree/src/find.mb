@@ -95,7 +95,7 @@ pub fn find(
     expr: borrow Expr,
     opts: borrow FindOptions,
 ) -> List<string> ! FsError {
-    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    let start_id := tree::resolve(nodes, start_path)?;
     var out: List<string> = [];
     walk_find(nodes, start_id, 0u32, expr, opts, out.share());
     Ok(out)
@@ -134,7 +134,7 @@ pub fn find_with(
     opts: borrow FindOptions,
     pred: borrow fn(borrow string, borrow NodeKind, u64) -> bool,
 ) -> List<string> ! FsError {
-    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    let start_id := tree::resolve(nodes, start_path)?;
     var out: List<string> = [];
     walk_find_with(nodes, start_id, 0u32, opts, pred, out.share());
     Ok(out)

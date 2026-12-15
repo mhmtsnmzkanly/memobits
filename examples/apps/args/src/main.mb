@@ -21,14 +21,8 @@ fn print_parsed(label: string, res: borrow ParseResult) {
     write_str(label);
     write_str(": ");
     let v_count := parser::count_option(res.options.borrow(), "verbose");
-    let out_val := match parser::last_value(res.options.borrow(), "output") {
-        Some(v) => v,
-        None => "(none)",
-    };
-    let color_val := match parser::last_value(res.options.borrow(), "color") {
-        Some(v) => v,
-        None => "(none)",
-    };
+    let out_val := parser::last_value(res.options.borrow(), "output") ?? "(none)";
+    let color_val := parser::last_value(res.options.borrow(), "color") ?? "(none)";
     let count_str := match parser::parse_u32_option(res.options.borrow(), "count") {
         Ok(opt_n) => match opt_n {
             Some(n) => "{n}",

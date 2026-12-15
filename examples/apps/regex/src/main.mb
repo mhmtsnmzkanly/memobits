@@ -414,7 +414,7 @@ fn closure(machine: borrow Machine, active: share array<bool, 128>) {
 
 fn matches(pattern: borrow string, input: borrow string) -> bool ! RegexError {
     if input.len() > 128 { return Err(capacity()); }
-    let (machine, start, accept) := try compile(pattern) else error { return Err(error); };
+    let (machine, start, accept) := compile(pattern)?;
     var active: array<bool, 128> = [false; 128];
     active[start] = true;
     closure(machine.borrow(), active.share());
@@ -440,7 +440,7 @@ fn search(pattern: borrow string, input: borrow string) -> (bool, i32, i32) ! Re
         if value < 0 || value > 127 { return Err(syntax(position as i32)); }
         position += 1;
     }
-    let (machine, start, accept) := try compile(pattern) else error { return Err(error); };
+    let (machine, start, accept) := compile(pattern)?;
     var begin: u32 = 0;
     loop {
         if begin > input.len() { break; }

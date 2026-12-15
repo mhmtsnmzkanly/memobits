@@ -148,8 +148,8 @@ pub fn submit_order(
 pub fn cancel_order(book: share OrderBook, id: u64) -> Order? {
     let bid_idx := index_in_side(book.bids.borrow(), id);
     match bid_idx { Some(i) => { return Some(book.bids.remove(i)); }, None => {} }
-    let ask_idx := index_in_side(book.asks.borrow(), id);
-    match ask_idx { Some(i) => Some(book.asks.remove(i)), None => None }
+    let i := index_in_side(book.asks.borrow(), id)?;
+    Some(book.asks.remove(i))
 }
 
 // Reduces remaining quantity in place (preserving FIFO priority). Returns Ok(None) if absent.

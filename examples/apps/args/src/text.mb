@@ -5,17 +5,11 @@ pub fn str_eq(a: borrow string, b: borrow string) -> bool {
 }
 
 pub fn clone_str(s: borrow string) -> string {
-    match s.slice(0u32, s.len()) {
-        Some(copy) => copy,
-        None => "",
-    }
+    s.slice(0u32, s.len()) ?? ""
 }
 
 pub fn slice_str(s: borrow string, start: u32, end: u32) -> string {
-    match s.slice(start, end) {
-        Some(part) => part,
-        None => "",
-    }
+    s.slice(start, end) ?? ""
 }
 
 pub fn is_valid_short_char(ch: char) -> bool {
@@ -60,14 +54,8 @@ pub fn parse_u32(text: borrow string) -> u32? {
             return None;
         }
         let digit := cp - 48u32;
-        let scaled := match acc.checked_mul(10u32) {
-            Some(v) => v,
-            None => { return None; }
-        };
-        acc = match scaled.checked_add(digit) {
-            Some(v) => v,
-            None => { return None; }
-        };
+        let scaled := acc.checked_mul(10u32)?;
+        acc = scaled.checked_add(digit)?;
     }
     Some(acc)
 }

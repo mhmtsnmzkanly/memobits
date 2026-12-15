@@ -306,10 +306,7 @@ pub extend Ui {
         self.diff_updates = 0;
         self.origin_row = if origin_row == 0 { 1u32 } else { origin_row };
         self.origin_col = if origin_col == 0 { 1u32 } else { origin_col };
-        let total := match width.checked_mul(height) {
-            Some(n) => n,
-            None => 0,
-        };
+        let total := width.checked_mul(height) ?? 0;
         if total == 0 {
             self.width = 0;
             self.height = 0;

@@ -31,9 +31,7 @@ pub fn shuffle(items: share List<u32>, g: share rng::Pcg32) {
         }
         let j := g.bounded(i);
         i = i - 1;
-        let tmp := items[i];
-        items[i] = items[j];
-        items[j] = tmp;
+        swap(items[i], items[j]);
     }
 }
 

@@ -39,7 +39,7 @@ Run a topic or application from the repository root by passing its manifest.
 For example, to run the command-line argument parser, use
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/args/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/args/project.toml --allow console
 ```
 
 The [guide](guide/README.md) uses `examples/guide/project.toml`. The
@@ -61,8 +61,8 @@ Interactive examples read standard input. The results below use empty input
 | [component](topics/component/README.md) | Import-free scalar WebAssembly Component | `Result: i32(42)` |
 | [enums](topics/enums/README.md) | Variants, `match`, exhaustiveness, aliases, state machine | `Result: Ok(i32(1094300))` |
 | [generics-operators](topics/generics-operators/README.md) | `core::ops` Add/Sub/PartialEq on a `Vec2`, multi-bound and higher-order generic functions | `Result: Ok(i32(41))` |
-| [optional-console](topics/optional-console/README.md) | Report a count with an optional console grant | `Result: Ok(i32(1))` without a grant |
-| [host-capability](topics/host-capability/README.md) | CLI host import declared in the manifest, bound with `extern fn` | `Host i32: 42` and `Result: i32(7)` |
+| [optional-console](topics/optional-console/README.md) | Report a count with an optional console grant | `Result: Ok(i32(1))` without a grant, `Result: Ok(i32(0))` with `--allow console` |
+| [host-capability](topics/host-capability/README.md) | Required console permission and an `extern fn` binding | `Host i32: 42` and `Result: i32(7)` |
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
 | [numeric](topics/numeric/README.md) | Minimal project with a library `[exports]` | `Result: Ok(i32(42))` |
 | [structs](topics/structs/README.md) | Constructors, `share`/`borrow` parameters, nesting, disjoint loans | `Result: Ok(i32(63))` |
@@ -152,9 +152,20 @@ and Wordle) are consolidated into a single runnable CLI application:
 | [mini-games](apps/mini-games/README.md) | Unified 13-game console suite with central menu, shared utilities, and per-game modules (interactive) | `Result: i32(0)` |
 
 Programs that use console imports need the CLI host profile, including
-output-only examples such as [args](apps/args/README.md). When running a
-built `.wasm`, pass the same manifest with `--project` so the CLI can
-provide the declared imports.
+output-only examples such as [args](apps/args/README.md). Grant the requested permission at startup.
+A standalone artifact carries its own host requirements.
+
+```sh
+cargo run -p memobits-cli -- build --project examples/apps/args/project.toml
+cargo run -p memobits-cli -- run examples/apps/args/target/cli/args.wasm --allow console
+```
+
+For examples of current collection and error handling idioms, see the
+[generic heap](apps/generic-scheduler/src/heap.mb) for indexed `swap`,
+[gene sequences](apps/genetic-vm/src/evolver.mb) for list spread and
+comprehensions, [argument parsing](apps/args/src/text.mb) for `?` on
+checked arithmetic, and [cron fields](apps/cron/src/parse.mb) for stepped
+ranges and error propagation.
 
 ## How examples are verified
 

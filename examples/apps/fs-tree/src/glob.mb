@@ -3,10 +3,7 @@ use self::types::{FsError, FsErrorKind, make_err};
 
 // Clones a borrowed string into an owned heap string.
 pub fn clone_str(s: borrow string) -> string {
-    match s.slice(0u32, s.len()) {
-        Some(copy_s) => copy_s,
-        None => "",
-    }
+    s.slice(0u32, s.len()) ?? ""
 }
 
 // Compares two strings lexicographically by UTF-8 bytes (-1, 0, or 1).
@@ -15,14 +12,8 @@ pub fn str_cmp(a: borrow string, b: borrow string) -> i32 {
     let blen := b.len();
     let min_len := if alen < blen { alen } else { blen };
     loop i in 0u32..min_len {
-        let ab := match a.byte_at(i) {
-            Some(v) => v,
-            None => 0u8,
-        };
-        let bb := match b.byte_at(i) {
-            Some(v) => v,
-            None => 0u8,
-        };
+        let ab := a.byte_at(i) ?? 0u8;
+        let bb := b.byte_at(i) ?? 0u8;
         if ab < bb {
             return -1;
         }

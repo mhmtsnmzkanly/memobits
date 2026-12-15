@@ -201,7 +201,7 @@ pub fn decode_frame(buf: borrow List<u8>) -> DecodedFrame ! varint::CodecError {
     };
 
     let payload_end := buf.len() - 4u32;
-    let expected_csum := try read_u32_be(buf, payload_end) else e { return Err(e); };
+    let expected_csum := read_u32_be(buf, payload_end)?;
     let actual_csum := varint::fnv1a_32(buf, payload_end);
     if expected_csum != actual_csum {
         return Err(varint::make_err(7u32, payload_end, varint::ErrKind::ChecksumMismatch));
@@ -274,7 +274,7 @@ pub fn decode_optional_frame(buf: borrow List<u8>) -> DecodedFrame ?! varint::Co
     if buf.len() == 0u32 {
         return Ok(None);
     }
-    let frame := try decode_frame(buf) else e { return Err(e); };
+    let frame := decode_frame(buf)?;
     Ok(Some(frame))
 }
 
@@ -310,8 +310,8 @@ pub fn chain_decode_all(chain: borrow SegmentChain) -> List<Sample> ! varint::Co
     match chain {
         SegmentChain::End => Ok(all),
         SegmentChain::Chunk(buf, rest) => {
-            let head := try decode_frame(buf.borrow()) else e { return Err(e); };
-            let tail := try chain_decode_all(rest.borrow()) else e { return Err(e); };
+            let head := decode_frame(buf.borrow())?;
+            let tail := chain_decode_all(rest.borrow())?;
             loop s in head.samples {
                 all.push(Sample { ts: s.ts, value: s.value });
             }

@@ -118,9 +118,9 @@ test fn top_of_book_and_levels() {
     assert(lvls.len() == 2);
     assert(lvls[0].total_qty == 12);
     assert(lvls[0].order_count == 2);
-    let sp := match spread(ob.borrow()) { Some(v) => v, None => 0u64 };
+    let sp := spread(ob.borrow()) ?? 0u64;
     assert(sp == 50);
-    let mid2 := match mid_price_x2(ob.borrow()) { Some(v) => v, None => 0u64 };
+    let mid2 := mid_price_x2(ob.borrow()) ?? 0u64;
     assert(mid2 == 20150);
     assert(depth_at(ob.borrow(), bid.borrow(), 10050) == 12);
 }

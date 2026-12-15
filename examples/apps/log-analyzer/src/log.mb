@@ -122,7 +122,7 @@ pub fn parse_entry(line: borrow string, line_no: u32) -> LogEntry ?! ParseError 
     };
     if sep <= svc_start { return Err(ParseError { code: 3u32, line_no: line_no }); }
 
-    let ts := try slice_part(line, 0u32, lb, 1u32, line_no) else err { return Err(err); };
+    let ts := slice_part(line, 0u32, lb, 1u32, line_no)?;
     let service := try slice_part(line, svc_start, sep, 3u32, line_no) else err {
         return Err(err);
     };

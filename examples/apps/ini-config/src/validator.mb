@@ -26,8 +26,8 @@ fn to_ascii_lower(b: u8) -> u8 {
 fn str_eq_ascii_ci(a: borrow string, b: borrow string) -> bool {
     if a.len() != b.len() { return false; }
     loop i in 0u32..a.len() {
-        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
-        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        let ba := a.byte_at(i) ?? 0u8;
+        let bb := b.byte_at(i) ?? 0u8;
         if to_ascii_lower(ba) != to_ascii_lower(bb) { return false; }
     }
     true
@@ -36,8 +36,8 @@ fn str_eq_ascii_ci(a: borrow string, b: borrow string) -> bool {
 fn str_cmp(a: borrow string, b: borrow string) -> i32 {
     let min_len := if a.len() < b.len() { a.len() } else { b.len() };
     loop i in 0u32..min_len {
-        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
-        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        let ba := a.byte_at(i) ?? 0u8;
+        let bb := b.byte_at(i) ?? 0u8;
         if ba < bb { return -1; }
         if ba > bb { return 1; }
     }
@@ -149,7 +149,7 @@ pub fn parse_i64(raw: borrow string) -> i64? {
     if n == 0u32 { return None; }
     var i := 0u32;
     var negative := false;
-    let first := match raw.byte_at(0u32) { Some(b) => b, None => 0u8 };
+    let first := raw.byte_at(0u32) ?? 0u8;
     if first == 45u8 {
         negative = true;
         i = 1u32;
@@ -161,14 +161,14 @@ pub fn parse_i64(raw: borrow string) -> i64? {
     var acc := 0i64;
     loop {
         if i >= n { break; }
-        let b := match raw.byte_at(i) { Some(v) => v, None => 0u8 };
+        let b := raw.byte_at(i) ?? 0u8;
         if b < 48u8 || b > 57u8 { return None; }
         let digit := (b - 48u8) as i64;
-        let scaled := match acc.checked_mul(10i64) { Some(v) => v, None => { return None; } };
+        let scaled := acc.checked_mul(10i64)?;
         if negative {
-            acc = match scaled.checked_sub(digit) { Some(v) => v, None => { return None; } };
+            acc = scaled.checked_sub(digit)?;
         } else {
-            acc = match scaled.checked_add(digit) { Some(v) => v, None => { return None; } };
+            acc = scaled.checked_add(digit)?;
         }
         i += 1u32;
     }
@@ -452,7 +452,7 @@ test fn parse_bool_case_insensitive() {
     let f := "OFF";
     let bad := "maybe";
     let bad_res := parse_bool(bad.borrow());
-    assert(match parse_bool(y.borrow()) { Some(v) => v, None => false });
+    assert(parse_bool(y.borrow()) ?? false);
     assert(match parse_bool(f.borrow()) { Some(v) => !v, None => false });
     assert(bad_res.is_none());
 }

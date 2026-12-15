@@ -41,7 +41,7 @@ pub fn build_hunks(ops: borrow List<DiffOp>, context: u32) -> List<Hunk> ! DiffE
     if context > 1000u32 {
         return Err(DiffError { code: 1u32, line: context });
     }
-    try validate_ops(ops) else err { return Err(err); };
+    validate_ops(ops)?;
 
     var hunks: List<Hunk> = [];
     let total := ops.len();
@@ -201,7 +201,7 @@ pub fn apply_patch(
     new_lines: borrow List<string>,
     ops: borrow List<DiffOp>,
 ) -> List<string> ! DiffError {
-    try validate_ops(ops) else err { return Err(err); };
+    validate_ops(ops)?;
 
     var doc: List<string> = [];
     loop line in old_lines {

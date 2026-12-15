@@ -95,24 +95,12 @@ pub fn mutate_genes(genes: share List<u8>, rng: share Xorshift32, rate_permille:
 
 // Single-point crossover: genes before `cut` come from `a`, the rest from `b`.
 pub fn crossover(a: borrow List<u8>, b: borrow List<u8>, cut: u32) -> List<u8> {
-    var child: List<u8> = [];
-    loop i in 0..a.len() {
-        if i < cut {
-            child.push(a[i]);
-        } else {
-            child.push(b[i]);
-        }
-    }
-    child
+    [loop i in 0..a.len() { if i < cut { a[i] } else { b[i] } }]
 }
 
 // Returns an owned copy of a gene sequence.
 pub fn copy_genes(genes: borrow List<u8>) -> List<u8> {
-    var copy: List<u8> = [];
-    loop i in 0..genes.len() {
-        copy.push(genes[i]);
-    }
-    copy
+    [..genes]
 }
 
 // Index of the fittest individual. Ties keep the earliest index.

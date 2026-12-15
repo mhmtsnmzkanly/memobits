@@ -45,7 +45,7 @@ fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             bc: Boundary::Neumann,
         },
     );
-    let r_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let r_opt := check_stability(cfg.borrow())?;
     let r := match r_opt {
         Some(v) => v,
         None => 0.0,
@@ -53,7 +53,7 @@ fn run_1d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
     let spike := fn(i: u32) -> f64 {
         if i >= 9u32 && i <= 11u32 { 10.0 } else { 0.0 }
     };
-    var field := try init_heat_1d(cfg.width, spike) else err { return Err(err); };
+    var field := init_heat_1d(cfg.width, spike)?;
     var hist := history;
     let s0 := sample_1d(field.borrow());
     write_str(format_1d_profile("t= 0", field.curr.borrow(), false, 10.0));
@@ -86,7 +86,7 @@ fn run_1d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             bc: Boundary::Dirichlet(0.0),
         },
     );
-    let c_sq_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let c_sq_opt := check_stability(cfg.borrow())?;
     let c_sq := match c_sq_opt {
         Some(v) => v,
         None => 0.0,
@@ -148,13 +148,13 @@ fn run_2d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             bc: Boundary::Neumann,
         },
     );
-    let r_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let r_opt := check_stability(cfg.borrow())?;
     let r := match r_opt {
         Some(v) => v,
         None => 0.0,
     };
     let cold := fn(_x: u32, _y: u32) -> f64 { 0.0 };
-    var plate := try init_heat_2d(cfg.width, cfg.height, cold) else err { return Err(err); };
+    var plate := init_heat_2d(cfg.width, cfg.height, cold)?;
     let _ := insert_source(plate.share(), 0u32, HeatSource { x: 6u32, y: 3u32, power: 40.0 });
     let _ := insert_source(plate.share(), 1u32, HeatSource { x: 2u32, y: 1u32, power: 20.0 });
 
@@ -180,7 +180,7 @@ fn run_2d_heat(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
     write_str(format_sample("  ", s.borrow()));
     hist = Some(push_history(hist, s));
 
-    let center_probe := try probe_2d(plate.borrow(), 6u32, 3u32) else err { return Err(err); };
+    let center_probe := probe_2d(plate.borrow(), 6u32, 3u32)?;
     let center_v := match center_probe {
         Some(v) => v,
         None => 0.0,
@@ -202,7 +202,7 @@ fn run_2d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
             bc: Boundary::Dirichlet(0.0),
         },
     );
-    let c_sq_opt := try check_stability(cfg.borrow()) else err { return Err(err); };
+    let c_sq_opt := check_stability(cfg.borrow())?;
     let c_sq := match c_sq_opt {
         Some(v) => v,
         None => 0.0,
@@ -233,10 +233,10 @@ fn run_2d_wave(history: Box<HistoryNode>?) -> Box<HistoryNode>? ! SolverError {
 
 fn main() -> i32 ! SolverError {
     var history: Box<HistoryNode>? = None;
-    history = try run_1d_heat(history) else err { return Err(err); };
-    history = try run_1d_wave(history) else err { return Err(err); };
-    history = try run_2d_heat(history) else err { return Err(err); };
-    history = try run_2d_wave(history) else err { return Err(err); };
+    history = run_1d_heat(history)?;
+    history = run_1d_wave(history)?;
+    history = run_2d_heat(history)?;
+    history = run_2d_wave(history)?;
     let count := history_len(history.borrow());
     write_str("\nsummary: snapshots={count}\n");
     Ok(0)

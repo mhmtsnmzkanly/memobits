@@ -4,7 +4,7 @@ Game of Life (B3/S23) and HighLife (B36/S23) on an 8x8 torus, `[host.cli] alloca
 
 Features exercised: nested `const` arrays as rule tables (`BIRTH[rule][n]`), bit rows in
 `array<u32, 8>`, a type alias, `share`/`borrow` array params, `u32?` with `is_some`/`is_none`,
-numeric suffixes, `write_str`/`write_scalar`. A glider returns to its start after 32 generations
+numeric suffixes, `write_str` with interpolated counts. A glider returns to its start after 32 generations
 on the torus; HighLife's B6 rule is checked against Life.
 
 Run from the repository root.

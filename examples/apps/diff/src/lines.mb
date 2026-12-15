@@ -1,8 +1,5 @@
 pub fn clone_str(s: borrow string) -> string {
-    match s.slice(0u32, s.len()) {
-        Some(copy) => copy,
-        None => "",
-    }
+    s.slice(0u32, s.len()) ?? ""
 }
 
 pub fn str_eq(a: borrow string, b: borrow string) -> bool {
@@ -35,10 +32,7 @@ pub fn trim_ws(s: borrow string) -> string {
         if !is_space_or_tab(b) { break; }
         end -= 1u32;
     }
-    match s.slice(start, end) {
-        Some(out) => out,
-        None => "",
-    }
+    s.slice(start, end) ?? ""
 }
 
 pub fn str_eq_trimmed(a: borrow string, b: borrow string) -> bool {
@@ -61,10 +55,7 @@ pub fn split_lines(text: borrow string) -> List<string> {
         if offset >= total { break; }
         match text.split_next(sep.borrow(), offset) {
             Some((field_end, next_start, has_next)) => {
-                let line := match text.slice(offset, field_end) {
-                    Some(s) => s,
-                    None => "",
-                };
+                let line := text.slice(offset, field_end) ?? "";
                 out.push(line);
                 if !has_next { break; }
                 offset = next_start;

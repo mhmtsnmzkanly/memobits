@@ -7,7 +7,7 @@ The run ends with wait statistics computed by generic higher-order helpers.
 
 - [src/heap.mb](src/heap.mb): the `Ranked` interface and a binary min-heap
   `Heap<T> where T: Ranked`. Its elements may own heap strings; `exchange`
-  moves two elements out and back in, so sifting works for every element type.
+  uses `swap` without shifting the intervening elements, so sifting works for every element type.
 - [src/algo.mb](src/algo.mb): `fold<T, A>`, `map<T, U>` and `count_where<T>`
   taking function values, and a stable insertion `sort_by_rank<T>`.
 - [src/ring.mb](src/ring.mb): `Ring<T, const N: u32>`, a fixed-capacity ring
@@ -29,9 +29,8 @@ Notes:
   so each `Heap<Job>` uses the implementation visible where it is named, even a
   private one in `main.mb`.
 - Every job is queued at `t=0`, so its wait is its start time.
-- `swap(items[i], items[j])` on two dynamic indices of one list is rejected
-  (BE005, they are not provably disjoint), which is why `exchange` uses
-  `remove` and `insert`.
+- `swap(items[i], items[j])` accepts dynamic indices into the same list.
+  Equal indices leave the element in place.
 
 Run from the repository root:
 
@@ -54,7 +53,7 @@ The report ends with this summary line (checked by
 `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 9 passed; 0 failed; 0 filtered out
+test result: ok. 10 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

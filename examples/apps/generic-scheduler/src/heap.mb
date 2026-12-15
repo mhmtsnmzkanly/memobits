@@ -38,13 +38,17 @@ pub fn empty_heap<T>() -> Heap<T> where T: Ranked {
     Heap<T> { items: items }
 }
 
-// Exchange `items[a]` and `items[b]` (a < b) by moving the elements out and
-// back in, which works for every element type.
+// Equal indices are a no-op. Distinct indices can be in either order.
 pub fn exchange<T>(items: share List<T>, a: u32, b: u32) {
-    let high := items.remove(b);
-    let low := items.remove(a);
-    items.insert(a, high);
-    items.insert(b, low);
+    swap(items[a], items[b]);
+}
+
+test fn exchange_owned_values() {
+    var names: List<string> = ["one", "two"];
+    exchange(names.share(), 1, 0);
+    exchange(names.share(), 0, 0);
+    assert(names[0].starts_with("two"));
+    assert(names[1].starts_with("one"));
 }
 
 fn rank_at<T>(items: borrow List<T>, index: u32) -> i64 where T: Ranked {
@@ -89,7 +93,7 @@ test fn test_heap_orders_plain_values() {
     let values: array<i64, 7> = [5, 3, 9, 1, 7, 2, 8];
     loop value in values { heap.push(Plain { value: value }); }
     assert(heap.len() == 7);
-    let lowest := match heap.peek_rank() { Some(rank) => rank, None => -1 };
+    let lowest := heap.peek_rank() ?? -1;
     assert(lowest == 1);
     var previous: i64 = -1;
     var count: u32 = 0;

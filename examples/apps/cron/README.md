@@ -5,7 +5,7 @@ Zero-allocation five-field cron expression parser and next-run calculator (`[hos
 Features exercised: `const` month and Sakamoto weekday-offset tables, bitmask
 fields (`u64` masks, `1u64 << v`), numeric suffixes (`0u32..64`, `0xDF_u8`),
 `write_str`/`write_scalar`, `T ! E` with a derived `CronError`, `T?`,
-`is_ok`/`is_err`/`is_none`, `try ... else`, `[val; N]` arrays, and Gregorian
+`is_ok`/`is_err`/`is_none`, stepped inclusive ranges and `?` propagation, `[val; N]` arrays, and Gregorian
 leap-year / classic DOM-or-DOW cron semantics.
 
 Run from the repository root.

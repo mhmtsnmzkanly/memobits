@@ -2,19 +2,9 @@ use cache;
 use trace;
 
 extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
 
 fn report(label: string, percent: u32) {
-    write_str(label);
-    write_str(": ");
-    if percent >= 100u32 {
-        write_scalar(49u32);
-    }
-    if percent >= 10u32 {
-        write_scalar(48u32 + percent / 10u32 % 10u32);
-    }
-    write_scalar(48u32 + percent % 10u32);
-    write_str("%\n");
+    write_str("{label}: {percent}%\n");
 }
 
 fn main() -> i32 ! Error {

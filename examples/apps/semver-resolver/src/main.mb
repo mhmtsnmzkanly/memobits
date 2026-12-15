@@ -53,7 +53,7 @@ fn print_plan(label: string, reg: borrow registry::Registry, plan: borrow Resolv
 
 fn demo_ranges() -> i32 ! semver::SemVerError {
     let expr := "^0.2.3 || ^1.2.0";
-    let rng := try range::parse_range(expr.borrow()) else err { return Err(err); };
+    let rng := range::parse_range(expr.borrow())?;
     var matches_count := 0u32;
     let empty_pre := "";
     loop i in 0u32..4u32 {
@@ -66,8 +66,8 @@ fn demo_ranges() -> i32 ! semver::SemVerError {
     }
     let v_pre_s := "1.0.0-alpha.1";
     let v_rel_s := "1.0.0+build.42";
-    let v_pre := try semver::parse_version(v_pre_s.borrow()) else err { return Err(err); };
-    let v_rel := try semver::parse_version(v_rel_s.borrow()) else err { return Err(err); };
+    let v_pre := semver::parse_version(v_pre_s.borrow())?;
+    let v_rel := semver::parse_version(v_rel_s.borrow())?;
     let pre_lt := semver::version_lt(v_pre.borrow(), v_rel.borrow());
     write_str("ranges: expr=\"{expr}\" matched={matches_count}/4 pre_lt_rel={pre_lt}\n");
     Ok(0)
@@ -106,15 +106,15 @@ fn demo_diamond() -> i32 ! semver::SemVerError {
         return Err(err);
     };
 
-    let _ := try reg.add_dep(http12, crypto_s.borrow(), c20.borrow()) else err { return Err(err); };
-    let _ := try reg.add_dep(http11, crypto_s.borrow(), c10.borrow()) else err { return Err(err); };
-    let _ := try reg.add_dep(auth10, crypto_s.borrow(), c12.borrow()) else err { return Err(err); };
+    let _ := reg.add_dep(http12, crypto_s.borrow(), c20.borrow())?;
+    let _ := reg.add_dep(http11, crypto_s.borrow(), c10.borrow())?;
+    let _ := reg.add_dep(auth10, crypto_s.borrow(), c12.borrow())?;
 
     let http_id := reg.intern_pkg(http_s.borrow());
     let auth_id := reg.intern_pkg(auth_s.borrow());
     var roots := resolver::new_root_set();
-    let _ := try roots.add_req_id(http_id, c10.borrow()) else err { return Err(err); };
-    let _ := try roots.add_req_id(auth_id, c10.borrow()) else err { return Err(err); };
+    let _ := roots.add_req_id(http_id, c10.borrow())?;
+    let _ := roots.add_req_id(auth_id, c10.borrow())?;
 
     let plan := resolver::resolve_deps(
         reg.borrow(),
@@ -159,16 +159,16 @@ fn demo_yanked_and_conflict() -> i32 ! semver::SemVerError {
         return Err(err);
     };
 
-    let _ := try reg.add_dep(web10, log_s.borrow(), t10.borrow()) else err { return Err(err); };
-    let _ := try reg.add_dep(db10, log_s.borrow(), c10.borrow()) else err { return Err(err); };
-    let _ := try reg.add_dep(db20, log_s.borrow(), c20.borrow()) else err { return Err(err); };
+    let _ := reg.add_dep(web10, log_s.borrow(), t10.borrow())?;
+    let _ := reg.add_dep(db10, log_s.borrow(), c10.borrow())?;
+    let _ := reg.add_dep(db20, log_s.borrow(), c20.borrow())?;
 
     let web_id := reg.intern_pkg(web_s.borrow());
     let db_id := reg.intern_pkg(db_s.borrow());
 
     var ok_roots := resolver::new_root_set();
-    let _ := try ok_roots.add_req_id(web_id, c10.borrow()) else err { return Err(err); };
-    let _ := try ok_roots.add_req_id(db_id, c10.borrow()) else err { return Err(err); };
+    let _ := ok_roots.add_req_id(web_id, c10.borrow())?;
+    let _ := ok_roots.add_req_id(db_id, c10.borrow())?;
     let ok_plan := resolver::resolve_deps(
         reg.borrow(),
         ok_roots.borrow(),
@@ -178,8 +178,8 @@ fn demo_yanked_and_conflict() -> i32 ! semver::SemVerError {
     print_plan("yanked_skip", reg.borrow(), ok_plan.borrow());
 
     var bad_roots := resolver::new_root_set();
-    let _ := try bad_roots.add_req_id(web_id, c10.borrow()) else err { return Err(err); };
-    let _ := try bad_roots.add_req_id(db_id, c20.borrow()) else err { return Err(err); };
+    let _ := bad_roots.add_req_id(web_id, c10.borrow())?;
+    let _ := bad_roots.add_req_id(db_id, c20.borrow())?;
     let bad_plan := resolver::resolve_deps(
         reg.borrow(),
         bad_roots.borrow(),

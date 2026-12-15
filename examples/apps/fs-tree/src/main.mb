@@ -21,10 +21,10 @@ fn build_sample_fs() -> FsTree ! FsError {
     let d2 := "/var/log/nginx";
     let d3 := "/usr/bin";
     let d4 := "/home/alice";
-    let _ := try tree::mkdir_p(fs.nodes.share(), d1.borrow()) else err { return Err(err); };
-    let _ := try tree::mkdir_p(fs.nodes.share(), d2.borrow()) else err { return Err(err); };
-    let _ := try tree::mkdir_p(fs.nodes.share(), d3.borrow()) else err { return Err(err); };
-    let _ := try tree::mkdir_p(fs.nodes.share(), d4.borrow()) else err { return Err(err); };
+    let _ := tree::mkdir_p(fs.nodes.share(), d1.borrow())?;
+    let _ := tree::mkdir_p(fs.nodes.share(), d2.borrow())?;
+    let _ := tree::mkdir_p(fs.nodes.share(), d3.borrow())?;
+    let _ := tree::mkdir_p(fs.nodes.share(), d4.borrow())?;
 
     let f_nginx := "/etc/nginx/nginx.conf";
     let f_hosts := "/etc/hosts";

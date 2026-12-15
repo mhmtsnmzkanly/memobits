@@ -74,10 +74,7 @@ pub fn resolve_deps(
     pred: borrow fn(u32, u32, u32, borrow string) -> bool,
 ) -> ResolvePlan {
     let n_pkgs := reg.pkg_names.len();
-    var chosen: List<i32> = [];
-    loop _i in 0u32..n_pkgs {
-        chosen.push(-1i32);
-    }
+    var chosen: List<i32> = [loop i in 0..n_pkgs { -1i32 }];
     var order: List<u32> = [];
     var stack: List<ChoiceFrame> = [];
     var cand_pool: List<u32> = [];

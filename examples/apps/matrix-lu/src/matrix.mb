@@ -65,17 +65,12 @@ pub extend Matrix {
         let off1 := r1 * self.cols;
         let off2 := r2 * self.cols;
         loop c in 0u32..self.cols {
-            let tmp := self.data[off1 + c];
-            self.data[off1 + c] = self.data[off2 + c];
-            self.data[off2 + c] = tmp;
+            swap(self.data[off1 + c], self.data[off2 + c]);
         }
     }
 
     pub fn map_elements(borrow self, f: fn(f64) -> f64) -> Matrix {
-        var out: List<f64> = [];
-        loop i in 0u32..self.data.len() {
-            out.push(f(self.data[i]));
-        }
+        let out: List<f64> = [loop i in 0..self.data.len() { f(self.data[i]) }];
         Matrix { rows: self.rows, cols: self.cols, data: out }
     }
 

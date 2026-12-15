@@ -41,11 +41,7 @@ fn trim_limbs(limbs: share List<u32>) {
 }
 
 pub fn clone_limbs(src: borrow List<u32>) -> List<u32> {
-    var out: List<u32> = [];
-    loop item in src {
-        out.push(item);
-    }
-    out
+    [..src]
 }
 
 pub fn make_bigint(sign: Sign, limbs: List<u32>) -> BigInt {
@@ -374,7 +370,7 @@ pub fn div_rem(a: borrow BigInt, b: borrow BigInt) -> DivResult ! CalcError {
 }
 
 fn byte_or_zero(s: borrow string, i: u32) -> u8 {
-    match s.byte_at(i) { Some(b) => b, None => 0u8 }
+    s.byte_at(i) ?? 0u8
 }
 
 pub fn parse(text: borrow string) -> BigInt ! CalcError {

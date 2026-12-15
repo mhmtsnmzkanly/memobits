@@ -114,7 +114,7 @@ pub fn resolve_opt(nodes: borrow List<Node>, path: borrow string) -> u32 ?! FsEr
 }
 
 pub fn resolve(nodes: borrow List<Node>, path: borrow string) -> u32 ! FsError {
-    let opt := try resolve_opt(nodes, path) else err { return Err(err); };
+    let opt := resolve_opt(nodes, path)?;
     match opt {
         Some(id) => Ok(id),
         None => Err(make_err(FsErrorKind::NotFound)),

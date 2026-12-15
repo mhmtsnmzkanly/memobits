@@ -15,10 +15,7 @@ fn escape_literal(idx: u32) -> string {
 }
 
 fn byte_or_zero(s: borrow string, idx: u32) -> u8 {
-    match s.byte_at(idx) {
-        Some(b) => b,
-        None => 0u8,
-    }
+    s.byte_at(idx) ?? 0u8
 }
 
 fn is_ws(b: u8) -> bool {
@@ -51,7 +48,7 @@ fn find_byte_in(s: borrow string, start: u32, end: u32, target: u8) -> u32? {
 
 fn slice_or_empty(s: borrow string, start: u32, end: u32) -> string {
     if start >= end { return ""; }
-    match s.slice(start, end) { Some(part) => part, None => "" }
+    s.slice(start, end) ?? ""
 }
 
 pub fn str_eq(a: borrow string, b: borrow string) -> bool {

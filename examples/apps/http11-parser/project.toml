@@ -2,8 +2,7 @@
 name = "http11-parser"
 version = "0.1.0"
 
-# Core-only build: no guest allocator and no heap in the artifact. The
-# parser works on a fixed byte array, so no List or owned string is needed.
+# The parser uses a fixed byte array. Formatting the response uses fixed memory.
 
 [host.cli]
 entry = "main::main"

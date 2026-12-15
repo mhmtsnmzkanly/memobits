@@ -98,7 +98,7 @@ pub fn decode_rle(buf: borrow List<u8>, start: u32, expected_len: u32) -> (
         if out.len() >= expected_len {
             break;
         }
-        let (header, next_pos) := try varint::read_uvarint(buf, pos) else e { return Err(e); };
+        let (header, next_pos) := varint::read_uvarint(buf, pos)?;
         pos = next_pos;
         let count_u64 := header >> 1;
         if count_u64 == 0u64 || count_u64 > ((expected_len - out.len()) as u64) {
@@ -106,7 +106,7 @@ pub fn decode_rle(buf: borrow List<u8>, start: u32, expected_len: u32) -> (
         }
         let count := count_u64 as u32;
         if (header & 1u64) == 0u64 {
-            let (val, after_val) := try varint::read_svarint(buf, pos) else e { return Err(e); };
+            let (val, after_val) := varint::read_svarint(buf, pos)?;
             pos = after_val;
             loop _ in 0u32..count {
                 out.push(val);
@@ -137,7 +137,7 @@ pub fn inspect_ops(
         if seen >= expected_len {
             break;
         }
-        let (header, next_pos) := try varint::read_uvarint(buf, pos) else e { return Err(e); };
+        let (header, next_pos) := varint::read_uvarint(buf, pos)?;
         pos = next_pos;
         let count_u64 := header >> 1;
         if count_u64 == 0u64 || count_u64 > ((expected_len - seen) as u64) {
@@ -145,7 +145,7 @@ pub fn inspect_ops(
         }
         let count := count_u64 as u32;
         if (header & 1u64) == 0u64 {
-            let (val, after_val) := try varint::read_svarint(buf, pos) else e { return Err(e); };
+            let (val, after_val) := varint::read_svarint(buf, pos)?;
             pos = after_val;
             ops.push(RleOp::Repeat(count, val));
         } else {

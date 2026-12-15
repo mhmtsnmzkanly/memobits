@@ -116,13 +116,13 @@ fn main() -> i32 ! Error {
         sec_server.borrow(),
         key_port.borrow(),
     ) else { None };
-    let port := match port_opt { Some(p) => p, None => 0u16 };
+    let port := port_opt ?? 0u16;
     let tls_opt := try get_bool(
         base_sections.borrow(),
         sec_server.borrow(),
         key_tls.borrow(),
     ) else { None };
-    let tls := match tls_opt { Some(b) => b, None => false };
+    let tls := tls_opt ?? false;
     let timeout_opt := try get_int(
         base_sections.borrow(),
         sec_server.borrow(),
@@ -185,8 +185,8 @@ fn main() -> i32 ! Error {
         sec_server.borrow(),
         key_workers.borrow(),
     ) else { None };
-    let eff_port := match eff_port_opt { Some(v) => v, None => 0i64 };
-    let eff_workers := match eff_workers_opt { Some(v) => v, None => 0i64 };
+    let eff_port := eff_port_opt ?? 0i64;
+    let eff_workers := eff_workers_opt ?? 0i64;
     var host_val := "";
     var host_src := "";
     let _ := resolve_string_into(

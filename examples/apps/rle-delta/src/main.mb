@@ -64,8 +64,8 @@ fn run_workload(
     samples: borrow List<series::Sample>,
     mode: series::EncodingMode,
 ) -> List<u8> ! varint::CodecError {
-    let encoded := try series::encode_frame(samples, mode) else e { return Err(e); };
-    let summary := try series::summarize_frame(encoded.borrow()) else e { return Err(e); };
+    let encoded := series::encode_frame(samples, mode)?;
+    let summary := series::summarize_frame(encoded.borrow())?;
     let ratio_x10 := (summary.raw_bytes * 10u32) / summary.encoded_bytes;
     let whole := ratio_x10 / 10u32;
     let frac := ratio_x10 % 10u32;
@@ -143,7 +143,7 @@ fn main() -> i32 ! varint::CodecError {
         ),
     );
     let total_chain_bytes := series::chain_total_bytes(chain.borrow());
-    let recovered := try series::chain_decode_all(chain.borrow()) else e { return Err(e); };
+    let recovered := series::chain_decode_all(chain.borrow())?;
     let recovered_count := recovered.len();
     let spike_count := series::fold_series(
         recovered.borrow(),

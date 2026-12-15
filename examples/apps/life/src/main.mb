@@ -2,7 +2,6 @@ use grid;
 use rules;
 
 extern fn write_str(text: string);
-extern fn write_scalar(value: u32);
 
 fn show(g: borrow grid::Grid) {
     loop r in 0u32..8 {
@@ -25,12 +24,8 @@ fn demo(label: string, rule: u32, gens: u32) {
     grid::set(g.share(), 2, 1);
     grid::set(g.share(), 2, 2);
     grid::run(g.share(), rule, gens);
-    write_str(label);
-    write_str(" after ");
-    write_scalar(48u32 + gens);
-    write_str(" gens, population ");
-    write_scalar(48u32 + grid::population(g.borrow()));
-    write_str(":\n");
+    let population := grid::population(g.borrow());
+    write_str("{label} after {gens} gens, population {population}:\n");
     show(g.borrow());
 }
 

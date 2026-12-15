@@ -21,17 +21,6 @@ fn digit(byte: u8) -> bool {
     byte >= 48 && byte <= 57
 }
 
-fn digit_value(byte: u8) -> u32 {
-    // After digit() succeeds, count from ASCII zero with a u32 result.
-    var ascii: u8 = 48;
-    var value: u32 = 0;
-    loop {
-        if ascii == byte { return value; }
-        ascii += 1;
-        value += 1;
-    }
-}
-
 // Start the cursor at zero for each input and stop scanning after an error.
 fn scan(bytes: borrow Bytes, length: i32, cursor: share i32) -> Scan {
     if length < 0 || length > 16 {
@@ -55,7 +44,7 @@ fn scan(bytes: borrow Bytes, length: i32, cursor: share i32) -> Scan {
         if position == length { break; }
         let byte := bytes[position];
         if !digit(byte) { break; }
-        let next := digit_value(byte);
+        let next := (byte as u32) - 48;
         if value > 429496729 || (value == 429496729 && next > 5) {
             return Err(LexError { code: 3, offset: Some(position) });
         }

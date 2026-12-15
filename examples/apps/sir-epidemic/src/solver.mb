@@ -87,8 +87,8 @@ pub fn simulate(
     i0: f64,
     days: u32,
 ) -> List<Snapshot> ! SimError {
-    let _ := try validate_params(p) else err { return Err(err); };
-    let _ := try validate_policy(policy) else err { return Err(err); };
+    let _ := validate_params(p)?;
+    let _ := validate_policy(policy)?;
 
     var st := try make_initial_state(p.kind.borrow(), p.population, e0, i0) else err {
         return Err(err);

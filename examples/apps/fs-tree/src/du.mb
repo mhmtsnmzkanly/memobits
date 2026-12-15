@@ -132,7 +132,7 @@ pub fn disk_usage(
     start_path: borrow string,
     opts: borrow DuOptions,
 ) -> List<DuEntry> ! FsError {
-    let start_id := try tree::resolve(nodes, start_path) else err { return Err(err); };
+    let start_id := tree::resolve(nodes, start_path)?;
     var out: List<DuEntry> = [];
     let _ := walk_du(nodes, start_id, 0u32, opts, out.share());
     Ok(out)

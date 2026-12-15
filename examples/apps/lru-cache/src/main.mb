@@ -58,7 +58,7 @@ fn demo_hashmap() -> i32 ! hash::CacheError {
     let _ := routes.put(try hash::make_tag(r5.borrow()) else err { return Err(err); }, 50u32);
     let _ := routes.put(try hash::make_tag(r6.borrow()) else err { return Err(err); }, 60u32);
 
-    let k_admin := try hash::make_tag(r5.borrow()) else err { return Err(err); };
+    let k_admin := hash::make_tag(r5.borrow())?;
     let _ := routes.remove_copy(k_admin.borrow());
     let stats := routes.chain_stats();
     let count := routes.size();

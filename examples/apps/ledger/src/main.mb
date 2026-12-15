@@ -183,7 +183,7 @@ fn main() -> i32 ! Error {
     let eq_bal_res := try account_balance(book.borrow(), 3000u32) else e {
         return Err(Error { code: e.code });
     };
-    let eq_bal := match eq_bal_res { Some(v) => v, None => 0i64 };
+    let eq_bal := eq_bal_res ?? 0i64;
     let eq_str := format_cents(eq_bal);
     write_str("Ending Equity: {eq_str}\n");
 

@@ -2,7 +2,7 @@
 name = "life"
 version = "0.1.0"
 
-# Core-only: no allocator and no heap. All data lives in arrays and consts.
+# Fixed memory. Simulation state lives in arrays and the report uses interpolation.
 
 [host.cli]
 entry = "main::main"

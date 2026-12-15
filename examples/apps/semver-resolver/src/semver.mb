@@ -95,13 +95,13 @@ fn try_parse_numeric_ident(s: borrow string, start: u32, end: u32) -> u32? {
     }
     var acc := 0u32;
     loop i in start..end {
-        let b := try s.byte_at(i) else { return None; };
+        let b := s.byte_at(i)?;
         if !is_ascii_digit(b) {
             return None;
         }
         let digit := (b - 48u8) as u32;
-        let scaled := try acc.checked_mul(10u32) else { return None; };
-        acc = try scaled.checked_add(digit) else { return None; };
+        let scaled := acc.checked_mul(10u32)?;
+        acc = scaled.checked_add(digit)?;
     }
     Some(acc)
 }
@@ -216,9 +216,9 @@ pub fn parse_version(text: borrow string) -> Version ! SemVerError {
     }
     let d0 := dots[0u32];
     let d1 := dots[1u32];
-    let major := try parse_u32_range(text, 0u32, d0) else err { return Err(err); };
-    let minor := try parse_u32_range(text, d0 + 1u32, d1) else err { return Err(err); };
-    let patch := try parse_u32_range(text, d1 + 1u32, core_end) else err { return Err(err); };
+    let major := parse_u32_range(text, 0u32, d0)?;
+    let minor := parse_u32_range(text, d0 + 1u32, d1)?;
+    let patch := parse_u32_range(text, d1 + 1u32, core_end)?;
     Ok(Version { major: major, minor: minor, patch: patch, pre: pre_str })
 }
 
@@ -227,7 +227,7 @@ pub fn try_parse_version(text: borrow string) -> Version ?! SemVerError {
     if text.len() == 0u32 {
         return Ok(None);
     }
-    let v := try parse_version(text) else err { return Err(err); };
+    let v := parse_version(text)?;
     Ok(Some(v))
 }
 

@@ -89,7 +89,7 @@ pub fn write_svarint(out: share List<u8>, value: i64) {
 
 // Reads a ZigZag-encoded signed varint starting at `pos`.
 pub fn read_svarint(buf: borrow List<u8>, pos: u32) -> (i64, u32) ! CodecError {
-    let pair := try read_uvarint(buf, pos) else e { return Err(e); };
+    let pair := read_uvarint(buf, pos)?;
     let (raw, next_pos) := pair;
     Ok((decode_zigzag(raw), next_pos))
 }

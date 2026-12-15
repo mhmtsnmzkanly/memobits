@@ -10,14 +10,10 @@ fn passable(grid: borrow Grid, x: i32, y: i32) -> bool {
     inside(x, y) && !grid[y][x]
 }
 
-fn magnitude(value: i32) -> i32 {
-    if value < 0 { -value } else { value }
-}
-
 fn estimate(cell: i32, goal_x: i32, goal_y: i32) -> i32 {
     // Each step changes one coordinate by one. Manhattan distance is a
     // consistent lower bound even with walls, which can only add steps.
-    magnitude(cell % 5 - goal_x) + magnitude(cell / 5 - goal_y)
+    (cell % 5 - goal_x).abs() + (cell / 5 - goal_y).abs()
 }
 
 type Frontier {
@@ -28,9 +24,7 @@ type Frontier {
 fn lowest(frontier: borrow Frontier, goal_x: i32, goal_y: i32) -> i32? {
     var best := -1;
     var best_score := 0;
-    var cell := 0;
-    loop {
-        if cell == 25 { break; }
+    loop cell in 0..25 {
         if frontier.open[cell] {
             let score := frontier.distance[cell] + estimate(cell, goal_x, goal_y);
             // Ties keep the first cell in row-major order.
@@ -39,7 +33,6 @@ fn lowest(frontier: borrow Frontier, goal_x: i32, goal_y: i32) -> i32? {
                 best_score = score;
             }
         }
-        cell += 1;
     }
     if best < 0 { None } else { Some(best) }
 }
@@ -64,22 +57,16 @@ pub fn shortest_cost(
     let dy := [0, 0, 1, -1];
 
     loop {
-        let cell := match lowest(frontier.borrow(), goal_x, goal_y) {
-            Some(next) => next,
-            None => { return None; }
-        };
+        let cell := lowest(frontier.borrow(), goal_x, goal_y)?;
         let cost := frontier.distance[cell];
         // With a consistent heuristic, a cell selected at minimum g + h
         // already has its optimal distance. Stop when we select the goal.
         if cell == goal { return Some(cost); }
         frontier.open[cell] = false;
 
-        var direction := 0;
-        loop {
-            if direction == 4 { break; }
+        loop direction in 0..4 {
             let x := cell % 5 + dx[direction];
             let y := cell / 5 + dy[direction];
-            direction += 1;
             if !passable(grid, x, y) { continue; }
 
             let neighbor := y * 5 + x;

@@ -106,12 +106,12 @@ fn parse_partial(s: borrow string, start: u32, end: u32) -> PartialVer ! SemVerE
     }
     let d0 := dots[0u32];
     let d1 := dots[1u32];
-    let maj := try semver::parse_u32_range(s, start, d0) else err { return Err(err); };
-    let min := try semver::parse_u32_range(s, d0 + 1u32, d1) else err { return Err(err); };
+    let maj := semver::parse_u32_range(s, start, d0)?;
+    let min := semver::parse_u32_range(s, d0 + 1u32, d1)?;
     if is_wildcard(s, d1 + 1u32, core_end) {
         return Ok(PartialVer { major: maj, minor: min, patch: 0u32, pre: "", parts: 2u32 });
     }
-    let pat := try semver::parse_u32_range(s, d1 + 1u32, core_end) else err { return Err(err); };
+    let pat := semver::parse_u32_range(s, d1 + 1u32, core_end)?;
     Ok(PartialVer { major: maj, minor: min, patch: pat, pre: pre, parts: 3u32 })
 }
 
@@ -256,7 +256,7 @@ fn parse_clause(
             if is_sep(b) { break; }
             p += 1u32;
         }
-        let pv := try parse_partial(s, tok_start, p) else err { return Err(err); };
+        let pv := parse_partial(s, tok_start, p)?;
         if mode == 6u32 {
             var chunk := build_caret(clause, pv.borrow());
             loop {

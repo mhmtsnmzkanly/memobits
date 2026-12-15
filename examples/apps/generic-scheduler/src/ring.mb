@@ -45,8 +45,8 @@ test fn test_ring_keeps_the_newest_values() {
     window.add(40);
     assert(window.len() == 3);
     assert(mean(window.borrow()) == 30);
-    let newest := match window.recent(0) { Some(v) => v, None => -1 };
-    let oldest := match window.recent(2) { Some(v) => v, None => -1 };
+    let newest := window.recent(0) ?? -1;
+    let oldest := window.recent(2) ?? -1;
     assert(newest == 40);
     assert(oldest == 20);
     assert(window.recent(3).is_none());
@@ -56,10 +56,10 @@ test fn test_rings_of_other_types() {
     var flags: Ring<bool, 2> = ring(false);
     flags.add(true);
     assert(flags.len() == 1);
-    let latest := match flags.recent(0) { Some(v) => v, None => false };
+    let latest := flags.recent(0) ?? false;
     assert(latest);
     var ids: Ring<u32, 4> = ring(0 as u32);
     loop id in 1..7 { ids.add(id as u32); }
-    let third := match ids.recent(3) { Some(v) => v, None => 0 };
+    let third := ids.recent(3) ?? 0;
     assert(third == 3);
 }

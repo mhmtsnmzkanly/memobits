@@ -54,7 +54,7 @@ fn main() -> i32 ! Error {
     let first_idx := try model::first_change_index(myers_ops.borrow(), 100u32) else err {
         return Err(Error { code: err.code });
     };
-    let first_change := match first_idx { Some(v) => v, None => 0u32 };
+    let first_change := first_idx ?? 0u32;
     let dist_myers := model::edit_distance(stats.borrow());
     let dist_lcs := model::edit_distance(lcs_stats.borrow());
     let kept := stats.kept;

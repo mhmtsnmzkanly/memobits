@@ -2,10 +2,13 @@
 
 Direct-mapped / set-associative LRU cache hit-rate simulator (`[host.cli] allocator = "fixed"`).
 
-Modules: `cache.mb` (cache record of `array<u32, 64>` tags and LRU stamps, `access`, `hit_percent`),
-`trace.mb` (sequential, strided and LCG-random address traces), `main.mb` (report via `write_str`/`write_scalar`).
+Modules: `cache.mb` (cache record of `array<u32, MAX_LINES>` tags and LRU stamps, `access`, `hit_percent`),
+`trace.mb` (sequential, strided and LCG-random address traces), `main.mb` (report via `write_str` with interpolation).
 Line size is 16 bytes; `ways == 1` is direct-mapped. Features exercised: numeric suffixes,
 `wrapping_mul`/`wrapping_add` for the LCG, `share`/`borrow` records with arrays, early `return`.
+
+Sets and ways must be positive and fit in 64 lines. The hit rate uses `u64`
+for both the sum and the scaled numerator.
 
 Run from the repository root.
 
@@ -26,7 +29,7 @@ cargo run -p memobits-cli -- test --project examples/apps/cache-sim/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 11 passed; 0 failed; 0 filtered out
+test result: ok. 12 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

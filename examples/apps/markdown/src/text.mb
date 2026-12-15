@@ -32,20 +32,14 @@ pub fn is_escapable_byte(b: u8) -> bool {
 }
 
 pub fn byte_or_zero(s: borrow string, i: u32) -> u8 {
-    match s.byte_at(i) {
-        Some(b) => b,
-        None => 0u8,
-    }
+    s.byte_at(i) ?? 0u8
 }
 
 pub fn slice_or_empty(s: borrow string, start: u32, end: u32) -> string {
     if end <= start || end > s.len() {
         return "";
     }
-    match s.slice(start, end) {
-        Some(chunk) => chunk,
-        None => "",
-    }
+    s.slice(start, end) ?? ""
 }
 
 pub fn trim_left_pos(s: borrow string, start: u32, end: u32) -> u32 {

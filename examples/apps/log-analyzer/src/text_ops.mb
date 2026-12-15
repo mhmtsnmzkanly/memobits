@@ -4,8 +4,8 @@ pub fn str_cmp(a: borrow string, b: borrow string) -> i32 {
     let nb := b.len();
     let min_len := if na < nb { na } else { nb };
     loop i in 0u32..min_len {
-        let ba := match a.byte_at(i) { Some(v) => v, None => 0u8 };
-        let bb := match b.byte_at(i) { Some(v) => v, None => 0u8 };
+        let ba := a.byte_at(i) ?? 0u8;
+        let bb := b.byte_at(i) ?? 0u8;
         if ba < bb { return -1; }
         if ba > bb { return 1; }
     }
@@ -100,11 +100,11 @@ pub fn parse_u32(text: borrow string) -> u32? {
     if text.len() == 0u32 { return None; }
     var acc := 0u32;
     loop i in 0u32..text.len() {
-        let b := match text.byte_at(i) { Some(v) => v, None => { return None; } };
+        let b := text.byte_at(i)?;
         if b < 48u8 || b > 57u8 { return None; }
         let digit := (b - 48u8) as u32;
-        let scaled := match acc.checked_mul(10u32) { Some(v) => v, None => { return None; } };
-        acc = match scaled.checked_add(digit) { Some(v) => v, None => { return None; } };
+        let scaled := acc.checked_mul(10u32)?;
+        acc = scaled.checked_add(digit)?;
     }
     Some(acc)
 }

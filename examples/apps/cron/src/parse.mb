@@ -33,10 +33,7 @@ fn find(spec: borrow string, from: u32, to: u32, target: u8) -> u32 {
 }
 
 fn byte(spec: borrow string, i: u32) -> u8 {
-    match spec.byte_at(i) {
-        Some(b) => b,
-        None => 0u8,
-    }
+    spec.byte_at(i) ?? 0u8
 }
 
 // Looks up a three-letter name (case-insensitive) in a packed name table.
@@ -82,11 +79,8 @@ fn atom(spec: borrow string, from: u32, to: u32, idx: u32) -> u32 ! CronError {
 
 fn set_range(lo: u32, hi: u32, step: u32) -> u64 {
     var mask: u64 = 0;
-    var v := lo;
-    loop {
-        if v > hi { break; }
+    loop v in lo..=hi step step {
         mask = mask | (1u64 << v);
-        v += step;
     }
     mask
 }
@@ -98,16 +92,16 @@ fn parse_item(spec: borrow string, from: u32, to: u32, idx: u32) -> u64 ! CronEr
     let slash := find(spec, from, to, 47u8);
     var step: u32 = 1;
     if slash < to {
-        step = try atom(spec, slash + 1, to, 0) else error { return Err(error); };
+        step = atom(spec, slash + 1, to, 0)?;
         if step == 0 { return Err(CronError { code: 4, position: slash + 1 }); }
     }
     var a: u32 = lo;
     var b: u32 = hi;
     if !(slash - from == 1 && byte(spec, from) == 42u8) {
         let dash := find(spec, from, slash, 45u8);
-        a = try atom(spec, from, dash, idx) else error { return Err(error); };
+        a = atom(spec, from, dash, idx)?;
         if dash < slash {
-            b = try atom(spec, dash + 1, slash, idx) else error { return Err(error); };
+            b = atom(spec, dash + 1, slash, idx)?;
         } else if slash < to {
             b = hi;
         } else {
@@ -124,7 +118,7 @@ fn parse_field(spec: borrow string, from: u32, to: u32, idx: u32) -> u64 ! CronE
     var start := from;
     loop {
         let comma := find(spec, start, to, 44u8);
-        let part := try parse_item(spec, start, comma, idx) else error { return Err(error); };
+        let part := parse_item(spec, start, comma, idx)?;
         mask = mask | part;
         if comma >= to { break; }
         start = comma + 1;
@@ -149,7 +143,7 @@ pub fn parse(spec: borrow string) -> Schedule ! CronError {
         if i >= n { break; }
         if field >= 5 { return Err(CronError { code: 1, position: i }); }
         let end := find(spec, i, n, 32u8);
-        masks[field] = try parse_field(spec, i, end, field) else error { return Err(error); };
+        masks[field] = parse_field(spec, i, end, field)?;
         any[field] = end - i == 1 && byte(spec, i) == 42u8;
         field += 1;
         i = end;

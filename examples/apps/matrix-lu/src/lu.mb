@@ -218,7 +218,7 @@ pub fn solve(a: borrow Matrix, b: borrow List<f64>, tol: f64) -> List<f64> ?! Ma
     };
     match opt {
         Some(factor) => {
-            let x := try solve_vec(factor.borrow(), b) else err { return Err(err); };
+            let x := solve_vec(factor.borrow(), b)?;
             Ok(Some(x))
         }
         None => Ok(None),
@@ -231,7 +231,7 @@ pub fn invert(a: borrow Matrix, tol: f64) -> Matrix ?! MatrixError {
     };
     match opt {
         Some(factor) => {
-            let inv := try inverse(factor.borrow()) else err { return Err(err); };
+            let inv := inverse(factor.borrow())?;
             Ok(Some(inv))
         }
         None => Ok(None),

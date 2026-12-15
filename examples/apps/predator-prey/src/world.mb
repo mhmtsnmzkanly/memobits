@@ -53,7 +53,7 @@ pub fn count_species(agents: borrow List<Agent>, want_prey: bool) -> u32 {
 // Finds the first alive agent of `kind` at `(x, y)`.
 // Returns Err(SimError) when coordinates are out of bounds.
 pub fn find_agent_at(agents: borrow List<Agent>, x: i32, y: i32, kind: Species) -> u32 ?! SimError {
-    let _ := try types::cell_index(x, y) else err { return Err(err); };
+    let _ := types::cell_index(x, y)?;
     let n := agents.len();
     loop i in 0u32..n {
         if agents[i]

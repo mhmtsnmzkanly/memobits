@@ -89,10 +89,7 @@ pub fn hash(data: borrow string, out: share Digest) -> bool {
     }
     var buf: Buf = [0u8; 128];
     loop i in 0..n {
-        buf[i] = match data.byte_at(i) {
-            Some(b) => b,
-            None => 0u8,
-        };
+        buf[i] = data.byte_at(i) ?? 0u8;
     }
     buf[n] = 0x80_u8;
     let blocks := if n + 9 <= 64 { 1u32 } else { 2u32 };

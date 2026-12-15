@@ -3,10 +3,7 @@ pub type Histogram { pub bins: List<u32>, pub lo: f64, pub hi: f64 }
 
 pub extend Histogram {
     pub fn make(bins: u32, lo: f64, hi: f64) -> Self {
-        var counts: List<u32> = [];
-        loop i in 0..bins {
-            counts.push(0u32);
-        }
+        let counts: List<u32> = [loop i in 0..bins { 0u32 }];
         Histogram { bins: counts, lo: lo, hi: hi }
     }
 
