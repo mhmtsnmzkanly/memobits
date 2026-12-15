@@ -107,7 +107,12 @@ Add executable guide coverage before marking it shipped.
 
 ## Research list
 
-Investigate and bring a recommendation; nothing here is accepted.
+These topics need a decision before scheduling. The
+[compiler architecture study](compiler/architecture-modernization/compiler-options.md)
+compares isolated loan replay prototypes and outlines experiments for a
+compiler library, editor diagnostics, lossless syntax and IR validation.
+It includes [reproducible measurements](compiler/architecture-modernization/compiler-probes.md).
+Production changes remain separate from this research.
 
 | Topic | Question |
 | --- | --- |

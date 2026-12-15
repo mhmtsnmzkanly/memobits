@@ -31,6 +31,7 @@ docs/
 | find my way around the compiler source | [compiler/architecture.md](compiler/architecture.md) |
 | find out how one feature was implemented | [compiler/features/](compiler/features/) |
 | understand a compiler stage (IR, Wasm backend, heap, ownership) | [architecture.md](compiler/architecture.md), [typed IR](compiler/typed-ir.md), [owned heap](compiler/owned-heap-foundation.md) |
+| compare compiler architecture options | [research findings](compiler/architecture-modernization/compiler-options.md) and [measurement probes](compiler/architecture-modernization/compiler-probes.md) |
 | see the planned compiler refactoring | [compiler/architecture-modernization/](compiler/architecture-modernization/README.md) |
 | run the equivalence or formatter snapshot scripts | [compiler/tools/](compiler/tools/README.md) |
 | see accepted, researched, on-hold and rejected ideas | [roadmap work and research lists](roadmap.md#work-list), [accepted and not adopted ideas](language/rules.md#15-accepted-not-implemented) |

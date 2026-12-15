@@ -28,6 +28,15 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### Compiler architecture research
+
+2026-12-15, baseline `1c95e0b`. The [study](compiler-options.md) and
+[raw timing samples](compiler-probes.md) cover the current editor path,
+IR validation and ownership checks. Two isolated replay variants passed
+65 ownership tests each. Both were evaluated in debug and release builds.
+The production compiler remains unchanged by this study. The roadmap
+research list links the proposals for review.
+
 ### Embedded source libraries
 
 2026-12-15, baseline `d3bab4d` after the [examples CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49661557861).
