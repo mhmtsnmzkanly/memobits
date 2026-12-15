@@ -262,6 +262,27 @@ fn bug2_valid_dead_tails_and_diverging_blocks_succeed() {
     }
 }
 
+#[test]
+fn bug2_diverging_block_in_reference_parameter_checks_reference_tail() {
+    let valid_borrow = "\
+fn read(s: borrow string) -> u32 { s.len() }
+fn main() -> u32 {
+    let unused := \"hi\";
+    read({ return 1; unused.borrow() })
+}";
+    let diagnostics = check_standalone(valid_borrow);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let mismatched_ref = "\
+fn mutate(s: share string) {}
+fn main() {
+    let unused := \"hi\";
+    mutate({ return; unused.borrow() });
+}";
+    let diagnostics = check_standalone(mismatched_ref);
+    assert_has_code(&diagnostics, "TE002", "borrow tail for share parameter");
+}
+
 // -----------------------------------------------------------------------------
 // Bug 3: Array repetition `[value; N]` of owned `fn(...)` / `var fn(...)`
 //        closures (`TE017`, never `TE018`)

@@ -4022,13 +4022,25 @@ impl Checker {
                 "a reassigned `share fn` parameter requires a mutable function value place",
             );
         }
+        let expected_ref_type;
         let expected_type = if unknown_type
             && !matches!(arg.kind, ExprKind::Function(_))
             && !matches!(hint, Some(Ty::Function(..)))
         {
             hint
+        } else if let Some(parameter) = param {
+            if parameter.access != IrAccess::Owned && !matches!(parameter.ty, Ty::Function(..)) {
+                expected_ref_type = Ty::Reference {
+                    access: parameter.access,
+                    inner: Box::new(parameter.ty.clone()),
+                    origin: ReferenceOrigin::Temporary,
+                };
+                Some(&expected_ref_type)
+            } else {
+                Some(&parameter.ty)
+            }
         } else {
-            param.map(|parameter| &parameter.ty)
+            None
         };
         let argument_diagnostics_start = self.diagnostics.len();
         let actual = self.expr(arg, expected_type);
@@ -4690,7 +4702,11 @@ impl Checker {
             return Ty::Error;
         }
 
-        let temporary_inner = match (expected, &base.kind) {
+        let expected_inner = match expected {
+            Some(Ty::Reference { inner, .. }) => Some(inner.as_ref()),
+            other => other,
+        };
+        let temporary_inner = match (expected_inner, &base.kind) {
             (
                 Some(
                     inner @ (Ty::String
