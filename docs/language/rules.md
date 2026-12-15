@@ -134,6 +134,14 @@ records and generics.
   fields and duplicate initializers are TE023. Defaults create no implicit
   `Type::default` method. A generic default is checked when a concrete
   construction uses it, like a generic function specialization.
+- A nonempty `{ x: 42 }` expression constructs the expected nominal
+  struct when the type is known, including an annotated binding, a concrete
+  argument, a field or a return value. It follows the same field checks,
+  evaluation order, moves, visibility and defaults as `Point { x: 42 }`.
+  Without such a target it remains an anonymous record. Giving a previously
+  inferred record a nominal type later is a type mismatch (TE002).
+  A leading field name and colon distinguish a record from a block.
+  Empty `{}` stays a block. Write the type name to use all defaults.
 - `type Token;` has one fieldless value, constructed as `Token()`. Each call
   produces an owned value with ordinary move and borrowing rules. Inside
   its extension, `Self()` constructs the extended type. Aliases
@@ -545,8 +553,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 **Language.**
 
 - Spread in collection construction and comprehensions.
-- Contextual payload variants and contextual
-  record literals versus blocks (`$` marker only if needed).
+- Contextual payload variants.
 - General byte views, cursors and endian reads and writes.
 - Collections continue from the
   [collection next steps](../compiler/architecture-modernization/core-and-collections.md#next-steps).

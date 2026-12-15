@@ -167,6 +167,8 @@ pub struct Field {
     pub name: String,
     pub ty: Type,
     pub default: Option<Expr>,
+    /// Resolver-generated initializer for literals whose type is learned later.
+    pub default_helper: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {

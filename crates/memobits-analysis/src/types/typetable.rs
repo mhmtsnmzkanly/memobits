@@ -22,6 +22,7 @@ pub(super) struct FieldInfo {
     pub public: bool,
     pub module: String,
     pub ty: Ty,
+    pub default_helper: Option<String>,
     ty_span: Span,
 }
 
@@ -264,6 +265,7 @@ impl TypeTable {
                     public: true,
                     module: "__prelude".into(),
                     ty: Ty::Primitive("u32"),
+                    default_helper: None,
                     ty_span: span,
                 }],
                 variants: Vec::new(),
@@ -303,6 +305,7 @@ impl TypeTable {
                         public: true,
                         module: "__prelude".into(),
                         ty,
+                        default_helper: None,
                         ty_span: span,
                     })
                     .collect(),
@@ -421,6 +424,7 @@ impl TypeTable {
                     public: true,
                     module: "\0tuple".into(),
                     ty: ty.clone(),
+                    default_helper: None,
                     ty_span: span,
                 })
                 .collect(),
@@ -506,6 +510,7 @@ impl TypeTable {
                         public: true,
                         module: "\0tuple".into(),
                         ty: function.clone(),
+                        default_helper: None,
                         ty_span: span,
                     },
                     FieldInfo {
@@ -513,6 +518,7 @@ impl TypeTable {
                         public: true,
                         module: "\0tuple".into(),
                         ty: Ty::Box(Box::new(Ty::Enum(env, env_name.clone().into()))),
+                        default_helper: None,
                         ty_span: span,
                     },
                 ],
@@ -580,6 +586,7 @@ impl TypeTable {
                     public: true,
                     module: "\0range".into(),
                     ty: element.clone(),
+                    default_helper: None,
                     ty_span: span,
                 })
                 .collect(),
@@ -632,6 +639,7 @@ impl TypeTable {
                     public: true,
                     module: "\0record".into(),
                     ty,
+                    default_helper: None,
                     ty_span: span,
                 })
                 .collect(),
@@ -1399,6 +1407,7 @@ impl TypeTable {
                     public: field.public,
                     module: info.module.clone(),
                     ty,
+                    default_helper: field.default_helper.clone(),
                     ty_span: field.ty.span,
                 });
             }
@@ -1777,6 +1786,7 @@ impl TypeTable {
                             public: field.public,
                             module: module.to_owned(),
                             ty,
+                            default_helper: field.default_helper.clone(),
                             ty_span: field.ty.span,
                         });
                     }

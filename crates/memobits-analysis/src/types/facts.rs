@@ -381,6 +381,18 @@ pub struct TupleInitializerFact {
     pub slots: Vec<u32>,
 }
 
+/// Generated zero-argument calls must keep the same node addresses between
+/// type checking and lowering, even when specialized facts are cloned.
+#[derive(Clone, Debug)]
+pub(crate) struct ContextualDefaults(pub std::sync::Arc<[memobits_syntax::FieldInit]>);
+
+impl PartialEq for ContextualDefaults {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for ContextualDefaults {}
+
 /// Facts are indexed by function, then by fresh expression/local identities.
 /// The syntax module is deliberately not relabeled as checked syntax.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,6 +440,7 @@ pub struct FunctionFacts {
     pub optional_chains: Vec<OptionalChainFact>,
     /// Zero-argument constructions of a bodyless nominal type.
     pub bodyless_constructors: Vec<ExprId>,
+    pub(crate) contextual_defaults: HashMap<ExprId, ContextualDefaults>,
     /// `Box(value)` constructor calls.
     pub box_constructors: Vec<ExprId>,
     /// `unbox(b)` calls.

@@ -63,8 +63,7 @@ Add executable guide coverage before marking it shipped.
 9. Implemented [B9 per-instance struct field defaults](../examples/guide/src/aggregates.mb) (IDEA-05).
 10. Implemented [B10 optional coalescing](../examples/guide/src/enums_outcomes.mb) with lazy fallback evaluation (L14).
 11. Implemented [B11 interpolation expressions](../examples/guide/src/text.mb) with formatting (L19).
-12. Contextual record literals versus blocks, with the `$` fallback only if
-    needed (TYPE-06).
+12. Implemented [B12 contextual record literals](../examples/guide/src/aggregates.mb) using nonempty field lists (TYPE-06).
 13. Continue the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
     (L21, L22). Start with scoped mutation. Follow the documented dependencies
     for equality, hashing, iteration, ordering, measurement and MEM-01 acceptance.

@@ -7,6 +7,12 @@ use crate::lexer::diagnostic;
 use memobits_diagnostics::Span;
 
 impl Parser {
+    // A nonempty field list starts a record even at a block tail or
+    // immediately after a match arrow. It follows ordinary expression rules.
+    fn starts_block_expression(&self) -> bool {
+        (self.at("{") && !self.looks_like_struct_fields()) || self.at("if") || self.at("match")
+    }
+
     pub(crate) fn block(&mut self) -> PResult<Block> {
         self.enter_nesting()?;
         let saved = std::mem::replace(&mut self.no_struct, false);
@@ -393,7 +399,7 @@ impl Parser {
         } else {
             // A block-like expression at the start of a statement ends at its
             // closing brace: no postfix or binary continuation.
-            let block_start = self.at("{") || self.at("if") || self.at("match");
+            let block_start = self.starts_block_expression();
             let e = if block_start {
                 self.block_like(true)?
             } else {
@@ -557,7 +563,7 @@ impl Parser {
                 let pattern = p.pattern()?;
                 let guard = if p.eat("if") { Some(p.expr(0)?) } else { None };
                 p.expect("=>")?;
-                let block_start = p.at("{") || p.at("if") || p.at("match");
+                let block_start = p.starts_block_expression();
                 let body = if block_start {
                     p.block_like(true)?
                 } else if p.at("return") || p.at("break") || p.at("continue") {

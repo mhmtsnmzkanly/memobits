@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B12 and C1 are the next independent tracks.
+  B13 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,33 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B12 contextual record literals
+
+2026-12-15, baseline `9985e5a`. A leading field name and colon distinguish
+a record from a block, including a block tail or a match arm. Keep empty
+blocks and inferred structural types. A concrete expected nominal struct
+selects its own field checks and default helpers. Retain generated calls
+through lowering so each specialization keeps its expression identities.
+The [CLI tests](../../../crates/memobits-cli/tests/contextual_records.rs)
+cover control flow, aliasing, visibility, defaults and evaluation order.
+Astra 6.3 High verified these cases and six one-page 8192-iteration runs.
+The B11 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49597146811) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 43 CLI, 21 analysis, 98 syntax and
+50 resolver tests passed, none ignored. Formatting and Clippy passed.
+The [guide](../../../examples/guide/README.md) passed 330 tests from
+source and standalone test Wasm. Source, Wasmi, Wasmtime and Component
+returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test contextual_records --test d1_anonymous_shapes --test d2_record_owner_transport --test field_defaults --test bodyless_values --test lsp --no-fail-fast
+cargo test --locked -p memobits-analysis --test anonymous_shapes --test structs
+cargo test --locked -p memobits-syntax --test d1_anonymous_forms --test parser --test format_cases
+cargo test --locked -p memobits-resolve
+cargo clippy --locked -p memobits-analysis -p memobits-resolve -p memobits-syntax --all-targets -- -D warnings
+```
 
 ### B11 interpolation expressions
 

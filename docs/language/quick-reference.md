@@ -35,6 +35,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
+| Contextual record | `let p: Point = { x: 42 };` uses the expected type. `let p := { x: 42 };` makes an anonymous record. |
 | Field default | `type Settings { retries: i32 = 3 }` and `let s := Settings {};` evaluate an omitted field per instance. |
 | Bodyless type | `type Token;` and `let t := Token();` create a nominal type and an owned value. |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |

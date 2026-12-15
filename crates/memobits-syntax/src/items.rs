@@ -209,6 +209,7 @@ impl Parser {
                         None
                     };
                     fields.push(Field {
+                        default_helper: None,
                         default,
                         span: self.span(start),
                         public,

@@ -32,7 +32,9 @@ mod owned_fn;
 mod patterns;
 mod templates;
 mod typetable;
-pub(crate) use facts::{AnonymousInfo, BuiltinMethod, CaptureFact, OwnedClosure};
+pub(crate) use facts::{
+    AnonymousInfo, BuiltinMethod, CaptureFact, ContextualDefaults, OwnedClosure,
+};
 pub use facts::{
     ExprId, ExpressionFact, FieldFact, FunctionFacts, LocalFact, MatchArmFact, MatchFact,
     MatchPattern, OptionalChainFact, PathTarget, PathUse, PatternLiteral, SelectedCall,
@@ -3529,6 +3531,7 @@ impl Checker {
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
+                    contextual_defaults: HashMap::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -9902,9 +9905,23 @@ impl Checker {
                 type_arguments,
                 fields,
             } => {
-                if path.is_empty() && type_arguments.is_empty() {
-                    return self.anonymous_record(expr, fields, expected);
-                }
+                let contextual = path.is_empty() && type_arguments.is_empty();
+                let target = if contextual {
+                    match expected {
+                        Some(ty @ Ty::Struct(id, _))
+                            if !self.table.info(*id).module.starts_with('\0') =>
+                        {
+                            ty.clone()
+                        }
+                        _ => return self.anonymous_record(expr, fields, expected),
+                    }
+                } else {
+                    self.type_path(&Type {
+                        span: expr.span,
+                        path: path.clone(),
+                        arguments: type_arguments.clone(),
+                    })
+                };
                 if self.lowering && !self.array_allowed(expr) {
                     self.error(
                         17,
@@ -9912,12 +9929,6 @@ impl Checker {
                         "struct literals must be used as an owned value (binding initializer, assignment, argument, result or branch value); they cannot be a temporary or field base",
                     );
                 }
-                let literal_type = Type {
-                    span: expr.span,
-                    path: path.clone(),
-                    arguments: type_arguments.clone(),
-                };
-                let target = self.type_path(&literal_type);
                 let table = Rc::clone(&self.table);
                 let info_storage = match &target {
                     Ty::Struct(id, _) | Ty::Tuple(id, _, _) => Some(table.info(*id)),
@@ -9938,13 +9949,40 @@ impl Checker {
                         expr.span,
                         format!(
                             "bodyless nominal type '{}' cannot be constructed with braces. Use {}()",
-                            name(&target), path.join("::")
+                            name(&target), if contextual { name(&target) } else { path.join("::") }
                         ),
                     );
                 }
                 let mut seen: Vec<&str> = Vec::new();
-                // Field initialisers are checked (and later evaluated) in source order.
-                for init in fields {
+                // Written fields precede declaration-ordered defaults. The resolver
+                // already expanded defaults for explicit constructors.
+                let mut defaults = Vec::new();
+                if let Some(info) = info.filter(|_| contextual) {
+                    for field in &info.fields {
+                        if let Some(helper) = &field.default_helper {
+                            if !fields.iter().any(|init| init.name == field.name) {
+                                defaults.push(memobits_resolve::default_initializer(
+                                    &self.module,
+                                    &field.module,
+                                    &field.name,
+                                    helper,
+                                    expr.span,
+                                ));
+                            }
+                        }
+                    }
+                }
+                let generated =
+                    (!defaults.is_empty()).then(|| facts::ContextualDefaults(defaults.into()));
+                if let (Some(facts), Some(id), Some(defaults)) =
+                    (self.facts.as_mut(), id, &generated)
+                {
+                    facts.contextual_defaults.insert(id, defaults.clone());
+                }
+                for init in fields
+                    .iter()
+                    .chain(generated.iter().flat_map(|defaults| defaults.0.iter()))
+                {
                     if info.is_none()
                         && matches!(&init.value.kind, ExprKind::Call { callee, .. }
                         if matches!(&callee.kind, ExprKind::Path(path)
@@ -10655,6 +10693,7 @@ fn check_standalone_once(
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
+                    contextual_defaults: HashMap::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -11408,6 +11447,7 @@ fn check_resolved_mode_once(
                             tuple_projections: Vec::new(),
                             optional_chains: Vec::new(),
                             bodyless_constructors: Vec::new(),
+                            contextual_defaults: HashMap::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -11541,6 +11581,7 @@ fn check_resolved_mode_once(
                             tuple_projections: Vec::new(),
                             optional_chains: Vec::new(),
                             bodyless_constructors: Vec::new(),
+                            contextual_defaults: HashMap::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -11704,6 +11745,7 @@ fn check_resolved_mode_once(
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
                     bodyless_constructors: Vec::new(),
+                    contextual_defaults: HashMap::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -11892,6 +11934,7 @@ fn check_resolved_mode_once(
                         tuple_projections: Vec::new(),
                         optional_chains: Vec::new(),
                         bodyless_constructors: Vec::new(),
+                        contextual_defaults: HashMap::new(),
                         box_constructors: Vec::new(),
                         box_coercions: Vec::new(),
                         match_unboxes: Vec::new(),

@@ -32,6 +32,22 @@ test fn bodyless_values() {
 // Explicit fields override their defaults. Every instance gets a fresh List.
 type WorkQueue { capacity: i32 = 8, items: List<i32> = [] }
 
+// A nonempty literal can take its nominal type from the surrounding code.
+// Empty braces still form a block. Use WorkQueue {} for all defaults.
+fn contextual_queue() -> WorkQueue {
+    { capacity: 42 }
+}
+
+test fn contextual_record_literals() {
+    let queue: WorkQueue = { capacity: 21 };
+    assert(queue.items.len() == 0);
+    assert(queue.capacity == 21);
+    let other := contextual_queue();
+    assert(other.capacity == 42);
+    let inferred := { capacity: 8 };
+    assert(inferred.capacity == 8);
+}
+
 test fn field_defaults() {
     var first := WorkQueue {};
     let second := WorkQueue { capacity: 16 };

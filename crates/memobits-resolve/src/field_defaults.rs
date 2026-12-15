@@ -46,6 +46,7 @@ impl Defaults {
                 };
                 let span = value.span;
                 let helper = format!("{PREFIX}{declaration}${name}${index}");
+                field.default_helper = Some(helper.clone());
                 self.fields
                     .entry(key.clone())
                     .or_default()
@@ -131,35 +132,47 @@ impl Defaults {
             if fields.iter().any(|field| field.name == *name) {
                 continue;
             }
-            let mut path = if key.0 == module {
-                Vec::new()
-            } else {
-                std::iter::once("self")
-                    .chain(key.0.split("::"))
-                    .map(str::to_owned)
-                    .collect()
-            };
-            path.push(helper.clone());
-            let callee = Box::new(Expr {
-                span,
-                kind: ExprKind::Path(path),
-            });
-            let value = Expr {
-                span,
-                kind: ExprKind::Call {
-                    callee,
-                    type_arguments: Vec::new(),
-                    arguments: Vec::new(),
-                    argument_names: Vec::new(),
-                    argument_order: Vec::new(),
-                    interface: None,
-                },
-            };
-            fields.push(FieldInit {
-                span,
-                name: name.clone(),
-                value,
-            });
+            fields.push(default_initializer(module, &key.0, name, helper, span));
         }
+    }
+}
+
+/// Call a private initializer in its declaring module, including when the
+/// target of a contextual record literal is learned during type checking.
+pub fn default_initializer(
+    module: &str,
+    declaring: &str,
+    name: &str,
+    helper: &str,
+    span: Span,
+) -> FieldInit {
+    let mut path = if declaring == module {
+        Vec::new()
+    } else {
+        std::iter::once("self")
+            .chain(declaring.split("::"))
+            .map(str::to_owned)
+            .collect()
+    };
+    path.push(helper.to_owned());
+    let callee = Box::new(Expr {
+        span,
+        kind: ExprKind::Path(path),
+    });
+    let value = Expr {
+        span,
+        kind: ExprKind::Call {
+            callee,
+            type_arguments: Vec::new(),
+            arguments: Vec::new(),
+            argument_names: Vec::new(),
+            argument_order: Vec::new(),
+            interface: None,
+        },
+    };
+    FieldInit {
+        span,
+        name: name.to_owned(),
+        value,
     }
 }

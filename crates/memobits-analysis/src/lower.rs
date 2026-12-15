@@ -944,6 +944,7 @@ struct Builder<'a> {
     temporary_index_extractions: HashSet<ExprId>,
     consuming_self_fields: HashMap<String, LocalId>,
     bodyless_constructors: HashSet<ExprId>,
+    contextual_defaults: &'a HashMap<ExprId, crate::types::ContextualDefaults>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
     match_unboxes: HashMap<ExprId, Type>,
@@ -1191,6 +1192,7 @@ impl<'a> Builder<'a> {
                 .copied()
                 .collect(),
             consuming_self_fields: HashMap::new(),
+            contextual_defaults: &facts.contextual_defaults,
             bodyless_constructors: facts.bodyless_constructors.iter().copied().collect(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
@@ -5545,7 +5547,11 @@ impl<'a> Builder<'a> {
                 // hand them to StructNew in declaration order.
                 let scope_start = self.owned_locals.len();
                 let mut slots: Vec<Option<Operand>> = vec![None; definition.fields.len()];
-                for init in fields {
+                let generated = self.contextual_defaults.get(&self.id(expr));
+                for init in fields
+                    .iter()
+                    .chain(generated.into_iter().flat_map(|defaults| defaults.0.iter()))
+                {
                     let index = definition
                         .fields
                         .iter()

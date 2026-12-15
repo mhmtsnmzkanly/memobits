@@ -11,6 +11,7 @@ pub use calls::expand_field_defaults;
 mod consts;
 mod extensions;
 mod field_defaults;
+pub use field_defaults::default_initializer;
 pub use field_defaults::PREFIX as FIELD_DEFAULT_PREFIX;
 mod loader;
 mod names;
