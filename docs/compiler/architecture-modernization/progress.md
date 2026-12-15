@@ -2301,3 +2301,70 @@ modules returned 42 with either import strategy.
   exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
 - The full workspace, light build and remote CI remain unverified for this
   handoff. Start with a non-removing KeyMap read as described in the handoff.
+
+### 2026-12-15 — WP-04b/04c/04d follow-up: backend and adapter refactor
+
+Branch `wp/backend-refactor` from `853fec8`. This refactor preserves
+behavior and does not change the language.
+
+- Split `crates/memobits-wasm/src/emit.rs` (4,676 lines) into `emit/`
+  without changing any function body. The new modules are `function`
+  (241 lines), `instructions` (2,621), `control` (267), `arithmetic`
+  (497), `operands` (239), `memory` (85), `strings` (228), `cleanup`
+  (513) and `mod.rs`. Only `pub(super)` changed to `pub(crate)`.
+  `instructions.rs` still holds the single `compile_instruction` match.
+  Splitting that function needs a separate change.
+- Component adapters now share `component/adapter_emit.rs` and
+  `component/list_shape.rs`.
+  - `adapter_emit.rs` holds `reserve`, the header-based `cabi_realloc`
+    body, primitive loads and stores, import indices and header size.
+  - `list_shape.rs` holds List depth, leaf, supported elements and the
+    `(depth, width, strings)` shape.
+  - Removed three realloc bodies, three `reserve` copies, two load/store
+    pairs, two `list_shape` copies and the repeated List traversal
+    helpers (304 lines added, 520 removed). The record adapter keeps its
+    alignment-aware realloc and depth-limited recursion check.
+- The Wasm backend has no intrinsic or operator string dispatch because
+  the IR carries typed instruction kinds and `BinaryOp`. Host console
+  imports now map once to a typed `ConsoleImport` in
+  `crates/memobits-wasm/src/host_imports.rs`. `entry_adapter.rs` compares
+  Option variants against `EntryOutcome::Option.variants()`.
+- String-keyed method and operator dispatch remains in the analysis
+  crate and was not changed here:
+  - `types.rs` 4424, 4490, 6025-6034, 9078-9147
+  - `lower.rs` 469, 1717/1722, 2077-2169, 2445-2457, 5013-5281, and
+    operators at 2972-3456, 4832-4900, 5648-5707
+  - `lower/calls.rs` 142-143, 415
+  - `types/lists.rs` 176-251
+- Byte identity: every `examples/**/project.toml` (63 projects) was
+  built as core, `--tests`, `--lib` and `--component` by the base `mb`
+  and by the branch after each step. Of 252 attempts, 159 produce Wasm
+  and 93 are combinations the CLI rejects. All sha256 hashes and failure
+  messages match after steps 1, 2 and 3, except the guide `--tests`
+  artifact. That artifact varies between runs of the base compiler
+  itself (see the known issue below). With `getrandom` preloaded to
+  return fixed bytes, base and branch both produce
+  `79c499384c43f9b289f270c47536306bc1adefbc0409a902d543fc93e6388a7c`.
+  With the sorted-iteration patch below applied temporarily to both
+  binaries, both produce `3cb0c9ec…2cbe07a`.
+- Verification on the final code tree (the step 3 commit; later commits
+  change only documentation):
+  - `cargo test --locked -j2 --workspace`: 163 test binaries, 2154
+    passed, 0 failed, 0 ignored.
+  - `cargo clippy --workspace --all-targets`: no warnings.
+    `cargo fmt --all -- --check`: clean.
+  - Guide test: 307 passed, 0 failed. Source, standalone Wasm
+    (3,700 bytes) and component exec (4,066 bytes) returned
+    Ok(i32(42)).
+  - The light (`--no-default-features`) build, the smoke script and
+    remote CI were not run.
+
+Known issue (to be fixed separately): Wasm output for the guide
+`--tests` artifact is not deterministic. `module_encode.rs` gives
+indirect-call signatures their type indices while iterating
+`calls: HashMap<u32, Signature>` (about line 252). Sorting that
+iteration alone does not remove the variation. In one function two
+locals still swap (`local.set 6`/`7`) between runs, so a second
+hash-order dependency exists upstream of emission. Three builds of the
+same binary gave three different hashes, with the same size and about
+24 bytes differing.
