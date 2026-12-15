@@ -35,6 +35,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Contextual unit variant | `let state: State = Ready;` or `state == Ready` when the enum type is known. |
+| Bodyless type | `type Token;` and `let t := Token();` create a nominal type and an owned value. |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |

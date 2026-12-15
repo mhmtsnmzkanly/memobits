@@ -11,8 +11,8 @@ type TextRecord { text: string, tag: u32 }
 // (see the enum-array example).
 type GuidePhase = enum [Ready, Waiting];
 type OtherGuidePhase = enum [Ready, Waiting];
-// Bodyless declarations preserve a nominal type identity but have no value
-// constructor in this slice. An empty struct below remains a distinct type.
+// EmptyRecord {} constructs an empty struct. OpaqueHandle() below
+// constructs a value of a distinct bodyless nominal type.
 type EmptyRecord {}
 
 // A trailing `extend` attaches methods to its nominal declaration; methods
@@ -20,6 +20,13 @@ type EmptyRecord {}
 // receiver, as Box<T>::read_value in generics.mb demonstrates.
 type OpaqueHandle; extend {
     fn opaque_kind(borrow self) -> bool { true }
+}
+
+test fn bodyless_values() {
+    let handle := OpaqueHandle();
+    assert(handle.opaque_kind());
+    let moved := handle;
+    assert(moved.opaque_kind());
 }
 
 type GuideCounter { value: i32 } extend {

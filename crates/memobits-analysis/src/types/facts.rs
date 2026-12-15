@@ -426,6 +426,8 @@ pub struct FunctionFacts {
     pub tuple_projections: Vec<TupleProjectionFact>,
     /// `opt?.field` and `opt?.method(...)` optional chaining expressions.
     pub optional_chains: Vec<OptionalChainFact>,
+    /// Zero-argument constructions of a bodyless nominal type.
+    pub bodyless_constructors: Vec<ExprId>,
     /// `Box(value)` constructor calls.
     pub box_constructors: Vec<ExprId>,
     /// `unbox(b)` calls.

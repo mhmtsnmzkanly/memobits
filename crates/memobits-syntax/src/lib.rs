@@ -11,6 +11,8 @@ pub use memobits_core::intrinsics::BUILTIN_ASSOCIATED_FUNCTIONS;
 
 mod associated;
 mod ast;
+/// Internal callee path prefix preserving type-directed Self() lookup.
+pub const SELF_CONSTRUCTOR: &str = "\0self-constructor";
 mod interpolation;
 mod lexer;
 pub mod numeric;

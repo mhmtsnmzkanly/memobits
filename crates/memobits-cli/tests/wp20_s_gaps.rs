@@ -220,8 +220,8 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
         ("~x", "TE007"),
         ("x++", "SE002"),
         ("x ?? y", "SE002"),
-        ("x..y", "SE002"),
-        ("x..=y", "SE002"),
+        ("x..y", "TE017"),
+        ("x..=y", "TE017"),
     ];
     for (expression, code) in cases {
         f.write(
@@ -236,6 +236,9 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
                 stderr.contains("unary arithmetic requires a number"),
                 "{stderr}"
             ),
+            "x..y" | "x..=y" => {
+                assert!(stderr.contains("range bounds must be integers"), "{stderr}")
+            }
             "!x" => assert!(stderr.contains("expected bool, found Cell"), "{stderr}"),
             "~x" => assert!(stderr.contains("`~` requires an integer"), "{stderr}"),
             _ => {}
@@ -273,7 +276,7 @@ fn bodyless_and_empty_nominal_types_run_trailing_methods_in_source_and_wasm() {
         "type Token; extend { fn kind(borrow self) -> i32 { 1 } }\n\
          type Empty {} extend { fn kind(borrow self) -> i32 { 41 } }\n\
          fn probe(token: borrow Token) -> i32 { token.kind() }\n\
-         fn main() -> i32 { let e := Empty {}; e.kind() + 1 }",
+         fn main() -> i32 { let e := Empty {}; let token := Token(); e.kind() + probe(token.borrow()) }",
     );
     f.both("Result: i32(42)\n");
 }

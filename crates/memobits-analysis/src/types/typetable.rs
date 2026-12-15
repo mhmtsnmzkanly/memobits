@@ -2311,19 +2311,40 @@ impl TypeTable {
         }
     }
 
+    /// A bodyless type has one empty value. Its constructor is distinct
+    /// from an empty struct literal and follows aliases to the same ID.
+    pub(super) fn bodyless_type(&self, module: &str, path: &[String]) -> Option<Ty> {
+        let (key, definition) = self.lookup_definition_path(module, path)?;
+        let id = match definition {
+            Def::Named(id) => *id,
+            Def::Alias { .. } => match self.resolve_alias(key).ok()? {
+                Ty::Struct(id, _) => id,
+                _ => return None,
+            },
+            Def::Generic { .. } => return None,
+        };
+        let info = self.types.get(id as usize)?;
+        info.bodyless
+            .then(|| Ty::Struct(id, info.name.as_str().into()))
+    }
+
     fn lookup_definition(&self, module: &str, ty: &Type) -> Option<(&String, &Def)> {
+        self.lookup_definition_path(module, &ty.path)
+    }
+
+    fn lookup_definition_path(&self, module: &str, path: &[String]) -> Option<(&String, &Def)> {
         let imports = self.imports.get(module);
-        let expanded = if let [name] = ty.path.as_slice() {
+        let expanded = if let [name] = path {
             if self.defs.contains_key(&key(module, name)) {
                 key(module, name)
             } else {
                 normalize(imports?.get(name)?).to_owned()
             }
         } else {
-            let first = &ty.path[0];
+            let first = &path[0];
             match imports.and_then(|imports| imports.get(first)) {
-                Some(target) => format!("{}::{}", target, ty.path[1..].join("::")),
-                None => ty.path.join("::"),
+                Some(target) => format!("{}::{}", target, path[1..].join("::")),
+                None => path.join("::"),
             }
         };
         self.defs.get_key_value(normalize(&expanded))

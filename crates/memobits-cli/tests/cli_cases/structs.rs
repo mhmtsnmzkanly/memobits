@@ -1,7 +1,7 @@
 use super::{err, run_both, Fixture};
 
 #[test]
-fn bodyless_nominal_types_remain_distinct_and_unconstructable() {
+fn bodyless_nominal_types_remain_distinct() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
@@ -9,9 +9,7 @@ fn bodyless_nominal_types_remain_distinct_and_unconstructable() {
     );
     f.write(
         "src/main.mb",
-        include_str!(
-            "../fixtures/cli/remaining/bodyless_nominal_types_remain_distinct_and_unconstructable/case_01.mb"
-        ),
+        include_str!("../fixtures/cli/remaining/bodyless_nominal_types_remain_distinct/case_01.mb"),
     );
     let diagnostic = err(f.run(&["run"]), "TE002");
     assert!(

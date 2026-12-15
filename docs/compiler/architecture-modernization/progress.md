@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B8 and C1 are the next independent tracks.
+  B9 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,32 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B8 bodyless values
+
+2026-12-15, baseline `27a13e8`. A call to `Token()` previously produced
+TE005. Resolve a bodyless nominal type, retain its constructor as a typed
+fact and emit an empty aggregate with the original type ID. Preserve
+lexical callables, type parameters and the explicit target of `Self()`.
+Astra 6.3 High verified shadowing, aliases, loans, moves and fixed-memory
+reuse. Associated calls through aliases remain a
+[known limit](../../language/known-limits.md). Also corrected two
+pre-B6b WP20 diagnostic expectations for noninteger range expressions.
+The B7 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49589472777) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 35 targeted CLI and 16 analysis tests
+passed, none ignored. Formatting and Clippy passed. The
+[guide](../../../examples/guide/README.md) passed 326 tests from source
+and standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
+`Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test bodyless_values --test wp20_s_gaps --test g8_complement_self --test contextual_units --no-fail-fast
+cargo test --locked -p memobits-cli --test cli structs::
+cargo test --locked -p memobits-analysis --test structs
+cargo clippy --locked -p memobits-syntax -p memobits-analysis --all-targets -- -D warnings
+```
 
 ### B7 contextual nominal unit variants
 

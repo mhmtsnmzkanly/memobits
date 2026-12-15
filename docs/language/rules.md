@@ -123,8 +123,15 @@ records and generics.
   `Array<T, N>`. `Bytes` does not exist; byte buffers are `array<u8, N>`.
 - `type Name { fields }` declares a struct, `type Name [ variants ]` an enum,
   `type Name;` a bodyless nominal type and `type Name = Other;` an alias.
-  Empty structs are allowed; empty enums are rejected. A bodyless type is
-  distinct from an empty struct and cannot yet be constructed (TE023).
+  Empty structs are allowed. Empty enums are rejected.
+- `type Token;` has one fieldless value, constructed as `Token()`. Each call
+  produces an owned value with ordinary move and borrowing rules. Inside
+  its extension, `Self()` constructs the extended type. Aliases
+  and qualified names preserve the declared identity. A local callable
+  with the same name wins. A bare type name supplies no value. Constructor
+  arguments or type arguments are TE010. Braces are reserved for struct
+  literals, so `Token {}` is TE023. Generic bodyless declarations remain
+  unsupported (TE002).
 - Methods attach with a trailing `extend { ... }` block or a standalone
   `extend Type { ... }`. A trailing block can use the type's generic
   parameters and bounds. Inside `extend`, `Self` names the extended type
@@ -515,7 +522,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;
   comprehensions.
-- Bodyless type construction, contextual payload variants and contextual
+- Contextual payload variants and contextual
   record literals versus blocks (`$` marker only if needed).
 - General byte views, cursors and endian reads and writes.
 - Collections continue from the

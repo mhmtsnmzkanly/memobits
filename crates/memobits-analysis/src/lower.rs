@@ -941,6 +941,7 @@ struct Builder<'a> {
     temporary_field_unboxes: HashMap<ExprId, Type>,
     temporary_index_extractions: HashSet<ExprId>,
     consuming_self_fields: HashMap<String, LocalId>,
+    bodyless_constructors: HashSet<ExprId>,
     box_constructors: HashSet<ExprId>,
     explicit_unboxes: HashMap<ExprId, Type>,
     match_unboxes: HashMap<ExprId, Type>,
@@ -1188,6 +1189,7 @@ impl<'a> Builder<'a> {
                 .copied()
                 .collect(),
             consuming_self_fields: HashMap::new(),
+            bodyless_constructors: facts.bodyless_constructors.iter().copied().collect(),
             box_constructors: facts.box_constructors.iter().copied().collect(),
             explicit_unboxes: facts.explicit_unboxes.iter().cloned().collect(),
             match_unboxes: facts.match_unboxes.iter().cloned().collect(),
@@ -5130,6 +5132,19 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Call { arguments, .. } if self.explicit_swaps.contains(&self.id(expr)) => {
                 self.lower_swap(expr, arguments)
+            }
+            ExprKind::Call { .. } if self.bodyless_constructors.contains(&self.id(expr)) => {
+                let Some(Type::Struct(ty)) = self.ty(expr) else {
+                    unreachable!("checked bodyless constructor")
+                };
+                self.emit(
+                    expr.span,
+                    InstructionKind::StructNew {
+                        ty,
+                        fields: Vec::new(),
+                    },
+                    Some(Type::Struct(ty)),
+                )
             }
             ExprKind::Call { arguments, .. } if self.box_constructors.contains(&self.id(expr)) => {
                 let list_ty = self.ty(expr)?;

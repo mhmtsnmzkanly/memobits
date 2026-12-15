@@ -55,7 +55,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | TYPE-01 | Shipped | Boolean, integer, floating-point, character and Unit values. Unconstrained numeric literals default to `i32` or `f64`. | [numbers](../../examples/guide/src/numbers.mb) |
 | TYPE-02 | Shipped | Nominal structs, enums, aliases and trailing extensions. | [trailing_enum_extension](../../examples/guide/src/enums_outcomes.mb) |
 | TYPE-03 | Partial | Single-owner `Box<T>`, `unbox`, recursive types and receiver forwarding. No entry export of a box. | [boxes_hold_recursive_types](../../examples/guide/src/collections.mb) |
-| TYPE-04 | Partial | Bodyless type declarations have distinct identities. Value construction remains pending. | [bodyless_nominal_types_remain_distinct_and_unconstructable](../../crates/memobits-cli/tests/cli_cases/structs.rs) |
+| TYPE-04 | Shipped | Non-generic bodyless types retain distinct identities and construct with `Token()`. | [bodyless_values](../../examples/guide/src/aggregates.mb), [tests](../../crates/memobits-cli/tests/bodyless_values.rs) |
 | TYPE-05 | Shipped | Ordered tuples, labels and destructuring, subject to owner transport limits. | [tuple_values](../../examples/guide/src/tuples.mb), [tests](../../crates/memobits-cli/tests/d2_tuple_acceptance.rs) |
 | TYPE-06 | Partial | Nonempty anonymous records with order-independent shape and written-order evaluation. Contextual nominal literals remain pending. | [anonymous_shapes](../../examples/guide/src/aggregates.mb) |
 | NUM-01 | Shipped | Checked integer arithmetic. Proven violations fail at compilation, dynamic violations trap. | [checked_arithmetic](../../examples/guide/src/numbers.mb) |

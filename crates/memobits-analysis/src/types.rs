@@ -3531,6 +3531,7 @@ impl Checker {
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
+                    bodyless_constructors: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -9419,6 +9420,39 @@ impl Checker {
                     );
                 }
                 if let ExprKind::Path(path) = &callee.kind {
+                    let self_type = path
+                        .first()
+                        .is_some_and(|part| part == memobits_syntax::SELF_CONSTRUCTOR);
+                    let target = if self_type {
+                        &path[1..]
+                    } else {
+                        path.as_slice()
+                    };
+                    let shadowed = !self_type
+                        && matches!(target, [name] if self.lookup(name).is_some() || self.functions.contains_key(name) || self.generic_types.contains_key(name) || self.generic_consts.contains_key(name));
+                    if !shadowed {
+                        if let Some(ty) = self.table.bodyless_type(&self.module, target) {
+                            if !arguments.is_empty() || !type_arguments.is_empty() {
+                                for argument in arguments {
+                                    self.expr(argument, None);
+                                }
+                                self.error(
+                                    10,
+                                    expr.span,
+                                    "a bodyless constructor takes no arguments or type arguments",
+                                );
+                                return Ty::Error;
+                            }
+                            if let Some((facts, id)) = self.facts.as_mut().zip(id) {
+                                facts.bodyless_constructors.push(id);
+                            }
+                            return ty;
+                        }
+                    }
+                    if self_type {
+                        self.error(23, expr.span, "Self() requires a bodyless nominal type");
+                        return Ty::Error;
+                    }
                     if let [name] = path.as_slice() {
                         if let Some(intrinsic) = intrinsics::lookup_unqualified(name) {
                             if self.lookup(name).is_none()
@@ -9846,8 +9880,8 @@ impl Checker {
                         23,
                         expr.span,
                         format!(
-                            "bodyless nominal type '{}' cannot be constructed",
-                            name(&target)
+                            "bodyless nominal type '{}' cannot be constructed with braces. Use {}()",
+                            name(&target), path.join("::")
                         ),
                     );
                 }
@@ -10545,6 +10579,7 @@ fn check_standalone_once(
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
+                    bodyless_constructors: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -11297,6 +11332,7 @@ fn check_resolved_mode_once(
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
                             optional_chains: Vec::new(),
+                            bodyless_constructors: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -11429,6 +11465,7 @@ fn check_resolved_mode_once(
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
                             optional_chains: Vec::new(),
+                            bodyless_constructors: Vec::new(),
                             box_constructors: Vec::new(),
                             box_coercions: Vec::new(),
                             match_unboxes: Vec::new(),
@@ -11591,6 +11628,7 @@ fn check_resolved_mode_once(
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
                     optional_chains: Vec::new(),
+                    bodyless_constructors: Vec::new(),
                     box_constructors: Vec::new(),
                     box_coercions: Vec::new(),
                     match_unboxes: Vec::new(),
@@ -11778,6 +11816,7 @@ fn check_resolved_mode_once(
                         matches: Vec::new(),
                         tuple_projections: Vec::new(),
                         optional_chains: Vec::new(),
+                        bodyless_constructors: Vec::new(),
                         box_constructors: Vec::new(),
                         box_coercions: Vec::new(),
                         match_unboxes: Vec::new(),

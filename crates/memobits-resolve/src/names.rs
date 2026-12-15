@@ -957,6 +957,11 @@ impl Checker<'_> {
     }
     fn expr_in_context(&mut self, expr: &Expr, callee_position: bool) {
         match &expr.kind {
+            // The enclosing extension already resolves the target type.
+            ExprKind::Path(path)
+                if path
+                    .first()
+                    .is_some_and(|part| part == memobits_syntax::SELF_CONSTRUCTOR) => {}
             ExprKind::Path(path) if path.len() == 1 => {
                 if self.local_globals.contains(&path[0])
                     && !self.declared_types.contains(&path[0])

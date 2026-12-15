@@ -294,7 +294,7 @@ impl Resolver {
             ExprKind::Path(path) => {
                 if path.first().map(String::as_str) == Some("Self") {
                     if path.len() == 1 {
-                        self.fail(span, "`Self` names a type, not a value; use `Self { ... }` or `Self::Variant`");
+                        self.fail(span, "`Self` names a type, not a value; use `Self()`, `Self { ... }` or `Self::Variant`");
                     } else {
                         self.path(span, path);
                     }
@@ -317,7 +317,14 @@ impl Resolver {
                 interface,
                 ..
             } => {
-                self.expr(callee);
+                match &mut callee.kind {
+                    ExprKind::Path(path) if path.as_slice() == ["Self"] => {
+                        if self.path(callee.span, path).is_some() {
+                            path.insert(0, crate::SELF_CONSTRUCTOR.into());
+                        }
+                    }
+                    _ => self.expr(callee),
+                }
                 arguments
                     .iter_mut()
                     .for_each(|argument| self.expr(argument));
