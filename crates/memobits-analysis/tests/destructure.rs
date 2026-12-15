@@ -213,10 +213,25 @@ fn tuple_destructuring_binds_positional_elements_and_consumes_the_source_once() 
 
 #[test]
 fn tuple_destructuring_rejects_invalid_patterns_and_accepts_nested_string_tuples() {
+    // F39: temporary owned tuples destructure directly; a projection of an
+    // owner (named or temporary) is still not a destructuring source.
+    lower("let text := \"xy\".concat(\"!\"); let (moved, count) := (text, 40 as u32);");
+    lower("let text := \"xy\".concat(\"!\"); let other := \"z\".concat(\"\"); let (moved, count) := if true { (text, 1 as u32) } else { (other, 2 as u32) };");
+    lower("let text := \"xy\".concat(\"!\"); let (moved, count) := { (text, 1 as u32) };");
+    lower("let text := \"xy\".concat(\"!\"); let other := \"z\".concat(\"\"); let (moved, _) := match 1 { 1 => (text, 1 as u32), _ => (other, 2 as u32) };");
     rejected(
-        "let text := \"xy\".concat(\"!\"); let (moved, count) := (text, 40 as u32);",
+        "let text := \"xy\".concat(\"!\"); let outer := ((text, 1 as u32), 2 as u32); let (moved, count) := outer.0;",
+        "TE022",
+        "cannot be moved out by field access",
+    );
+    rejected(
+        "let text := \"xy\".concat(\"!\"); let (moved, count) := ((text, 1 as u32), 2 as u32).0;",
         "TE017",
         "requires a named owned tuple local",
+    );
+    assert!(
+        ownership("let text := \"xy\".concat(\"!\"); let pair := (text, 1 as u32); let other := \"z\".concat(\"\"); let (moved, count) := if true { pair } else { (other, 2 as u32) }; let later := pair.1;")
+            .contains(&"BE001".into())
     );
     rejected(
         "let pair := (1, true); let (same, same) := pair;",

@@ -2301,3 +2301,21 @@ modules returned 42 with either import strategy.
   exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
 - The full workspace, light build and remote CI remain unverified for this
   handoff. Start with a non-removing KeyMap read as described in the handoff.
+
+### 2026-12-15 — F39 temporary tuple destructuring
+
+- Heap-owning tuple destructuring now accepts owned `if`, `match`, block,
+  tuple-literal and `?` results in addition to named locals, calls and
+  `try`. Lowering already stages a non-local heap tuple in one hidden
+  cleanup-tracked local before extraction; only the checker gate changed.
+  Field and index projections stay rejected (TE022 for a named owner,
+  TE017 for a temporary projection); moving a named tuple inside a branch
+  still makes later use BE001.
+- Regression tests: `memobits-analysis/tests/destructure.rs` (lowering,
+  TE017/TE022, BE001) and a memory-capped source/Wasm loop in
+  `fw07_memory_stability.rs` covering wildcards, nested patterns and an
+  early `return` from a branch. Guide test
+  `tuples::destructure_temporary_branch_block_and_literal_tuples`.
+- Separate pre-existing gap recorded in known limits: a block tail that
+  moves a block-local heap owner (`{ let x := pair(); x }`) fails IR
+  validation (TE018) for any binding.

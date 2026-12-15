@@ -1955,8 +1955,17 @@ impl Checker {
             }
         };
         if fields.is_some() {
-            let owned_result = matches!(value.kind, ExprKind::Call { .. })
-                || matches!(&value.kind, ExprKind::Match { arms, .. } if is_try_match(arms));
+            // Temporary owned results are staged in a hidden local by lowering;
+            // a reference result was rejected above.
+            let owned_result = matches!(
+                value.kind,
+                ExprKind::Call { .. }
+                    | ExprKind::Propagate(_)
+                    | ExprKind::Match { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Block(_)
+                    | ExprKind::Tuple(_)
+            );
             if self.contains_string_owner(&inferred, &mut HashSet::new())
                 && !owned_result
                 && !matches!(&value.kind, ExprKind::Path(path)
@@ -1968,7 +1977,7 @@ impl Checker {
                 self.error(
                     17,
                     value.span,
-                    "heap-owning tuple destructuring requires a named owned tuple local, call result, or try result",
+                    "heap-owning tuple destructuring requires a named owned tuple local or a temporary owned tuple (call, try, if, match, block or tuple literal)",
                 );
             }
             if self.tuple_has_unsupported_nested_string_owner(&inferred) {

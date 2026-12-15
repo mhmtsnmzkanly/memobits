@@ -908,3 +908,38 @@ fn main() -> u32 {{
         TEXT_BYTES as u32 * ITERATIONS,
     );
 }
+
+#[test]
+fn temporary_tuple_destructuring_releases_on_normal_and_early_exit() {
+    let text = text();
+    let source = format!(
+        r#"fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn pair(n: u32) -> (u32, string) {{ (n, heap()) }}
+fn pick(i: u32) -> u32 {{
+    let (a, b) := if i % 3 == 0 {{ pair(1) }} else {{ pair(2) }};
+    let (c, _) := match i % 2 {{ 0 => pair(3), _ => pair(4) }};
+    let ((d, e), f) := {{ (pair(5), heap()) }};
+    let (g, h) := if i % 4 == 0 {{ (6u32, heap()) }} else {{
+        return a + c + d + b.len() + e.len() + f.len() - 3 * {TEXT_BYTES};
+    }};
+    a + c + d + g + b.len() + e.len() + f.len() + h.len() - 4 * {TEXT_BYTES}
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        total += pick(i);
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    let expected = (0..ITERATIONS)
+        .map(|i| {
+            let a = if i % 3 == 0 { 1 } else { 2 };
+            let c = if i % 2 == 0 { 3 } else { 4 };
+            a + c + 5 + if i % 4 == 0 { 6 } else { 0 }
+        })
+        .sum();
+    assert_bounded("temporary-tuple-destructure", &source, expected);
+}
