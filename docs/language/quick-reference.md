@@ -21,6 +21,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Purpose | Current spelling |
 | --- | --- |
 | Immutable / mutable binding | `let n := 1;` / `var n := 1;` |
+| Grouped bindings | `let a := 1, b: i32 = a + 1;` or `var x := 1, y := 2;`, evaluated left to right |
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
 | Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }`. In `fn f() -> i32 defaults 42 { return; }` the fallback runs on a valueless exit. |

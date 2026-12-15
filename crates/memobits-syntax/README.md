@@ -15,6 +15,10 @@ The parser accepts member-call spellings such as `value.borrow()`,
 `value.share()`, and `value.copy()` as ordinary call and field syntax; it does
 not assign access or copying semantics to them.
 
+Grouped simple bindings such as `let a := 1, b := a;` expand to consecutive
+`StatementKind::Binding` nodes with distinct spans. The formatter preserves
+the commas. If parsing a group fails, recovery discards its entire prefix.
+
 Struct literals `Name { field: expression, ... }` (path names such as
 `geom::Point { .. }` are allowed) keep their initialisers in source order; every
 field needs an explicit `name: value` (shorthand `Name { x }` is rejected) and a

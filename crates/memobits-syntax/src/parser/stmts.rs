@@ -22,7 +22,8 @@ impl Parser {
         let mut tail = None;
         while !self.at("}") && !self.eof() {
             let before = self.pos;
-            match self.statement() {
+            let checkpoint = statements.len();
+            match self.statement(&mut statements) {
                 Ok((Some(s), _)) => statements.push(s),
                 Ok((None, Some(e))) => {
                     tail = Some(Box::new(e));
@@ -30,6 +31,7 @@ impl Parser {
                 }
                 Ok(_) => {}
                 Err(()) => {
+                    statements.truncate(checkpoint);
                     if self.pos == before {
                         self.advance();
                     }
@@ -165,7 +167,10 @@ impl Parser {
         self.expect(")")?;
         Ok(elements)
     }
-    pub(crate) fn statement(&mut self) -> PResult<(Option<Statement>, Option<Expr>)> {
+    fn statement(
+        &mut self,
+        statements: &mut Vec<Statement>,
+    ) -> PResult<(Option<Statement>, Option<Expr>)> {
         let start = self.current().span.start;
         let kind = if self.at("let") || self.at("var") {
             let mutable = self.eat("var");
@@ -208,22 +213,38 @@ impl Parser {
                     None,
                 ));
             }
-            let name = self.name()?;
-            let annotation = if self.eat(":=") {
-                None
-            } else {
-                self.expect(":")?;
-                let ty = self.ty()?;
-                self.expect("=")?;
-                Some(ty)
-            };
-            let value = self.expr(0)?;
-            self.expect(";")?;
-            StatementKind::Binding {
-                mutable,
-                name,
-                annotation,
-                value,
+            // Each initializer sees precisely the preceding bindings. Keep
+            // their spans disjoint for diagnostics and editor navigation.
+            let mut binding_start = start;
+            loop {
+                let name = self.name()?;
+                let annotation = if self.eat(":=") {
+                    None
+                } else {
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    self.expect("=")?;
+                    Some(ty)
+                };
+                let value = self.expr(0)?;
+                let last = !self.at(",");
+                if last {
+                    self.expect(";")?;
+                }
+                statements.push(Statement {
+                    span: self.span(binding_start),
+                    kind: StatementKind::Binding {
+                        mutable,
+                        name,
+                        annotation,
+                        value,
+                    },
+                });
+                if last {
+                    return Ok((None, None));
+                }
+                self.advance();
+                binding_start = self.current().span.start;
             }
         } else if self.eat("return") {
             let value = if self.at(";") {

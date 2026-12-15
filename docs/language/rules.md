@@ -54,6 +54,16 @@ The manifest is being redesigned per host (see section 15).
 - `let` bindings cannot be reassigned or mutated through; `var` bindings can
   change but keep their type. Every binding needs an initializer. `:=` infers
   the type; `name: T = value` annotates it. Shadowing creates a new binding.
+- A comma groups simple bindings under one keyword, as in
+  `let a := 1, b: i32 = a + 1;` or `var x := 1, y := 2;`. This is equivalent
+  to consecutive declarations with that keyword. Evaluate each initializer
+  once from left to right, then bind its name before the next initializer.
+  Shadowing, moves, loans and cleanup follow the ordinary declaration rules.
+  A trap or early return skips the remaining initializers. Binding an ordinary
+  `Err` or `None` value does not. Each name needs its own initializer
+  and may have its own type annotation. A missing binding after a comma, a repeated keyword
+  or a destructuring pattern inside the group is SE002. Use a separate
+  statement for destructuring.
 - Primitive values (integers, floats, `bool`, `char`) and payload-free enums
   are copied implicitly when bound, assigned, passed or returned.
 - Structs, tuples, enums with payloads, arrays, `string`, `List`, `Box` and
@@ -436,8 +446,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Grouped bindings `let a := 1, b := 2;` and multiple assignment
-  `a, b = b, a;` (every right-hand side first, no silent owner copies, no
+- Multiple assignment `a, b = b, a;` (every right-hand side first, no silent owner copies, no
   overlapping places).
 - Labelled loops with targeted `break`/`continue`; stepped and reversed
   ranges and range values; increment and decrement updates.

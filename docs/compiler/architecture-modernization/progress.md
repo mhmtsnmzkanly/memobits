@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B2 and C1 are the next independent tracks.
+  B3 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,28 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B2 grouped bindings
+
+2026-12-15, baseline `84cb3e7`. Expand simple binding groups in the parser
+with distinct spans. Reuse existing block scope, type and ownership checks.
+The parser previously reported SE002 at the first comma. Astra 6.3 High
+review prompted clarification of cleanup and early exits. A guide assertion
+checks that an ordinary `None` does not stop initialization.
+
+Linux, Rust 1.99.0, same build settings as B1. Targeted checks passed.
+
+- `cargo test --locked -p memobits-syntax --test parser` passed 63 tests,
+  including disjoint spans, formatting and malformed group recovery.
+- `cargo test --locked -p memobits-cli --test grouped_bindings --test lsp`
+  passed two group tests and eight language server tests. Coverage includes
+  evaluation order, early return, shadowing, moves and illegal writes.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --locked -p memobits-syntax --all-targets -- -D warnings` passed.
+- The [guide](../../../examples/guide/README.md) passed 319 tests from source
+  and standalone Wasm. Source, Wasmi, Wasmtime and Component returned
+  `Ok(i32(42))`. All 12 modules passed the formatter check.
+- The workspace and light totals below apply to B1 only.
 
 ### B1 float suffix
 

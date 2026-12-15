@@ -1508,3 +1508,73 @@ fn parses_and_formats_named_and_default_parameters() {
     let formatted = memobits_syntax::format::format_source(SourceId(0), src).expect("format ok");
     assert_eq!(formatted, src);
 }
+
+#[test]
+fn grouped_bindings_preserve_source_order_spans_and_formatting() {
+    let source = "fn f() { var a := g(1, 2), b: i32 = a, c := (a, b); }";
+    let body = function_body(source);
+    assert_eq!(body.statements.len(), 3);
+    for (index, (statement, expected)) in body
+        .statements
+        .iter()
+        .zip(["var a := g(1, 2)", "b: i32 = a", "c := (a, b);"])
+        .enumerate()
+    {
+        let StatementKind::Binding {
+            mutable,
+            annotation,
+            ..
+        } = &statement.kind
+        else {
+            panic!("expected binding")
+        };
+        assert!(*mutable);
+        assert_eq!(annotation.is_some(), index == 1);
+        assert_eq!(&source[statement.span.start..statement.span.end], expected);
+    }
+    let formatted = memobits_syntax::format::format_source(SourceId(0), source).unwrap();
+    assert!(
+        formatted.contains("var a := g(1, 2), b: i32 = a, c := (a, b);"),
+        "{formatted}"
+    );
+    assert_eq!(
+        memobits_syntax::format::format_source(SourceId(0), &formatted).unwrap(),
+        formatted
+    );
+}
+
+#[test]
+fn grouped_bindings_require_complete_initializers() {
+    for binding in [
+        "let a := 1,;",
+        "let a := 1, b;",
+        "var a := 1, b: i32;",
+        "let a := 1, var b := 2;",
+        "let a := 1, b := ;",
+        "let a := 1, (b, c) := (2, 3);",
+        "let (a, b) := (1, 2), c := 3;",
+    ] {
+        let parsed = parse(SourceId(0), &format!("fn f() {{ {binding} }}"));
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.code.to_string() == "SE002"),
+            "{binding}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
+fn malformed_group_discards_its_prefix_during_recovery() {
+    let parsed = parse(SourceId(0), "fn f() { let a := 1, b; let after := 2; }");
+    assert_eq!(parsed.diagnostics.len(), 1);
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!("expected a recovered function")
+    };
+    assert_eq!(body.statements.len(), 1);
+    assert!(
+        matches!(&body.statements[0].kind, StatementKind::Binding { name, .. } if name == "after")
+    );
+}
