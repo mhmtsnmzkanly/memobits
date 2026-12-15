@@ -1,0 +1,45 @@
+// A tuple of a String-owning record and a String splits into two owners,
+// moves whole into a call, and releases each owner once on every path.
+type Note { id: u32, note: string }
+
+fn make(id: u32) -> (Note, string) {
+    let text := "key".concat("");
+    let value := "value".concat("");
+    (Note { id: id, note: text }, value)
+}
+
+fn consume(pair: (Note, string)) -> u32 {
+    let (key, value) := pair;
+    key.note.len() + value.len() + key.id
+}
+
+fn pick(first: bool) -> u32 {
+    let (key, value) := make(0);
+    if first {
+        return key.note.len();
+    }
+    value.len()
+}
+
+fn checked(id: u32) -> bool {
+    let pair := make(id);
+    let (key, value) := pair;
+    key.id == id && key.note.starts_with("key") && value.starts_with("value")
+}
+
+fn main() -> i32 {
+    var total: u32 = 0;
+    loop i in 0..4096 {
+        let (key, _) := make(1);
+        let (_, value) := make(2);
+        total = total + key.note.len() + value.len();
+        let pair := make(0);
+        total = total + consume(pair);
+        total = total + pick(i % 2 == 0);
+        if !checked(i as u32) {
+            return 0;
+        }
+    }
+    // Per iteration: 3 + 5, then 8 from consume, then 3 or 5 from pick.
+    if total == 4096 * 16 + 2048 * 3 + 2048 * 5 { 42 } else { 1 }
+}

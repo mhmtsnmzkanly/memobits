@@ -424,11 +424,19 @@ fn field_borrows_and_struct_copies_stay_gated() {
         "TE017",
         "struct field",
     );
-    rejected(
-        &main_body("let p := make(); let r := p.x.borrow();"),
-        "TE017",
-        "struct field",
+    // Read-only field references are loans on the owner.
+    accepted(&main_body("let p := make(); let r := p.x.borrow(); r + 0;"));
+    owned_rejected(
+        &main_body("var p := make(); let r := p.x.borrow(); p.x = 3; r + 0;"),
+        "BE005",
     );
+    owned_rejected(
+        &main_body("var p := make(); let r := p.x.borrow(); let q := p; r + 0;"),
+        "BE005",
+    );
+    accepted(&main_body(
+        "var p := make(); let r := p.x.borrow(); p.y = 3; r + 0;",
+    ));
     rejected(
         &main_body("let p := make(); let q := p.copy();"),
         "TE017",

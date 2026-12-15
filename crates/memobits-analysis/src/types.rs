@@ -1233,12 +1233,14 @@ impl Checker {
         let Ty::Tuple(id, _, _) = ty else {
             return false;
         };
+        let transport = self.tuple_owns_heap_directly(ty, &mut HashSet::new());
         self.table.info(*id).fields.iter().any(|field| {
             !matches!(
                 field.ty,
                 Ty::String | Ty::List(_) | Ty::Box(_) | Ty::Enum(..) | Ty::Array(..)
             ) && self.contains_string_owner(&field.ty, &mut HashSet::new())
                 && !self.supported_nested_string_tuple(&field.ty, &mut HashSet::new())
+                && !(transport && self.admitted_nominal_field(&field.ty))
         })
     }
 
@@ -1264,6 +1266,37 @@ impl Checker {
         memobits_ir::is_nominal_string_owner(&TyOwnerModel(&self.table), id)
     }
 
+    /// A nominal struct field admitted by the shared transport rule moves out
+    /// of a tuple whole, like a String field. Only a tuple that is itself a
+    /// transport owner (see `tuple_owns_heap_directly`) admits such a field.
+    fn admitted_nominal_field(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Struct(id, _)
+            if self.table.info(*id).module != "\0tuple" && self.admitted_string_owner_struct(*id))
+    }
+
+    /// Mirrors `memobits_ir` tuple transport: the tuple owns String, List or
+    /// Box storage directly, through a nested tuple, or through an owning
+    /// enum or array field. Nominal struct fields do not count.
+    fn tuple_owns_heap_directly(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
+        let Ty::Tuple(id, _, _) = ty else {
+            return false;
+        };
+        let info = self.table.info(*id);
+        if info.module != "\0tuple" || !visited.insert(*id) {
+            return false;
+        }
+        let owns = info.fields.iter().any(|field| match &field.ty {
+            Ty::String | Ty::List(_) | Ty::Box(_) => true,
+            Ty::Enum(..) | Ty::Array(..) => {
+                self.contains_string_owner(&field.ty, &mut HashSet::new())
+            }
+            nested @ Ty::Tuple(..) => self.tuple_owns_heap_directly(nested, visited),
+            _ => false,
+        });
+        visited.remove(id);
+        owns
+    }
+
     fn supported_nested_string_tuple(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
         let Ty::Tuple(id, _, _) = ty else {
             return false;
@@ -1272,11 +1305,13 @@ impl Checker {
         if info.module != "\0tuple" || !visited.insert(*id) {
             return false;
         }
+        let transport = self.tuple_owns_heap_directly(ty, &mut HashSet::new());
         let supported = info.fields.iter().all(|field| {
             matches!(
                 field.ty,
                 Ty::String | Ty::List(_) | Ty::Box(_) | Ty::Enum(..) | Ty::Array(..)
             ) || !self.contains_string_owner(&field.ty, &mut HashSet::new())
+                || (transport && self.admitted_nominal_field(&field.ty))
                 || self.supported_nested_string_tuple(&field.ty, visited)
         });
         visited.remove(id);
@@ -4698,6 +4733,7 @@ impl Checker {
             return Ty::Error;
         }
         if is_row
+            && !(access == IrAccess::Borrow && matches!(base_ty, Ty::Primitive(_)))
             && !matches!(
                 base_ty,
                 Ty::String
@@ -4714,12 +4750,17 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "borrow/share conversion of an element or field supports sub-aggregates (arrays and structs) only; references to primitive elements and struct fields are not supported",
+                "borrow/share conversion of an element or field supports sub-aggregates (arrays and structs) and read-only `.borrow()` of primitives only; mutable references to primitive elements and struct fields are not supported",
             );
             return Ty::Error;
         }
         let (inner, origin, current_access) = match base_ty {
-            Ty::String | Ty::Array(..) | Ty::Struct(..) | Ty::Tuple(..) | Ty::Enum(..)
+            Ty::Primitive(_)
+            | Ty::String
+            | Ty::Array(..)
+            | Ty::Struct(..)
+            | Ty::Tuple(..)
+            | Ty::Enum(..)
                 if is_row =>
             {
                 let binding = owner_binding.as_ref().expect("row root checked above");

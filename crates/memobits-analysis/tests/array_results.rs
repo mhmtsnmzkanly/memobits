@@ -224,10 +224,19 @@ fn forms_that_stay_gated_report_te017() {
         "fn make() -> array<i32, 2> { [1, 2] } fn main() { let x := make()[0] + 1; }"
     )
     .is_empty());
+    // A read-only reference to a primitive element is a loan on the array.
+    assert!(ownership(
+        "fn read(x: borrow i32) -> i32 { x + 0 } \
+         fn main() { var m := [[1, 2], [3, 4]]; let r := read(m[0][1].borrow()); }"
+    )
+    .is_empty());
+    assert!(ownership(
+        "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].borrow(); m[0][1] = 5; r + 0; }"
+    )
+    .contains(&"BE005".into()));
     for source in [
-        // references to primitive elements and to temporaries
+        // mutable references to primitive elements
         "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].share(); }",
-        "fn main() { var m := [[1, 2], [3, 4]]; let r := m[0][1].borrow(); }",
         // sharing rows needs a mutable owner and cannot come from a borrow
         "fn g(a: share array<i32, 2>) {} fn main() { let m := [[1, 2]]; g(m[0].share()); }",
         "fn g(a: share array<i32, 2>) {} fn f(m: borrow array<array<i32, 2>, 1>) { g(m[0].share()); }",

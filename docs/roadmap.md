@@ -41,9 +41,9 @@ Problems found by the stress-test programs come before architecture work.
 
 ## Next
 
-1. Reproduce the guide baseline and prototype a non-removing read for KeyMap;
-   keep this bounded by its ownership and invalidation rules in the
-   [collection handoff](compiler/architecture-modernization/HANDOFF.md).
+1. Continue the [collection handoff](compiler/architecture-modernization/HANDOFF.md)
+   queue: the scoped KeyMap `read` shipped; scoped mutable access and TE017
+   tuple destructuring are next.
 2. Investigate the remaining F04 temporary receiver restrictions and define
    safe owner lifetimes for any supported extension.
 3. Review the remaining findings and deferred work in the

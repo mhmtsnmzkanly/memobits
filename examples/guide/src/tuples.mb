@@ -250,3 +250,32 @@ test fn destructure_temporary_branch_block_and_literal_tuples() {
     assert(destructure_branch_tuple(true) == 42u32);
     assert(destructure_branch_tuple(false) == 9u32);
 }
+
+// A tuple that owns a String directly can also hold String-owning records.
+// Destructuring moves each record and String into its own binding, and the
+// tuple can move whole into an owned call. A tuple whose only owners are
+// records, such as `(Record, u32)`, still reports TE017 when destructured.
+type TaggedText { tag: u32, text: string }
+
+fn tagged_pair(tag: u32) -> (TaggedText, string) {
+    let text := "key".concat("");
+    let value := "value".concat("");
+    (TaggedText { tag: tag, text: text }, value)
+}
+
+fn tagged_pair_length(pair: (TaggedText, string)) -> u32 {
+    let (record, value) := pair;
+    record.text.len() + value.len()
+}
+
+test fn destructure_record_and_string_tuples() {
+    let pair := tagged_pair(7);
+    let (record, value) := pair;
+    assert(record.tag == 7u32);
+    assert(record.text.starts_with("key"));
+    assert(value.starts_with("value"));
+    let (kept, _) := tagged_pair(8);
+    assert(kept.text.len() == 3u32);
+    let whole := tagged_pair(9);
+    assert(tagged_pair_length(whole) == 8u32);
+}

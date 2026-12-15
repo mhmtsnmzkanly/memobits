@@ -719,3 +719,27 @@ test fn share_parameter_reshared_after_loops_and_branches() {
 test fn pub_use_reexports_symbol() {
     assert(functions::reexported_byte_length("abc") == 3u32);
 }
+
+// `.borrow()` on a primitive field or element lends a read-only reference.
+// It is a loan on the owner: writing that place, moving the owner, or
+// changing the List (push, clear, remove) while the loan is live is BE005.
+// A disjoint sibling may still be written. `.share()` of a primitive field
+// or element stays gated (TE017); assign the place directly instead.
+type Gauge { level: i32, label: string }
+
+fn read_level(level: borrow i32) -> i32 { level + 0 }
+
+test fn borrow_primitive_fields_and_elements() {
+    var gauge := Gauge { level: -1, label: "tank".concat("") };
+    let level := gauge.level.borrow();
+    gauge.label = "drum".concat(""); // A disjoint sibling write.
+    assert(read_level(level) == -1);
+    gauge.level = 0; // The loan ended at its last use.
+    assert(read_level(gauge.level.borrow()) == 0);
+    var readings: List<i32> = [];
+    readings.push(7);
+    assert(read_level(readings[0].borrow()) == 7);
+    let row := [3, 4];
+    assert(read_level(row[1].borrow()) == 4);
+    assert(gauge.label.len() == 4);
+}

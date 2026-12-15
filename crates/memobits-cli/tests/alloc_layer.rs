@@ -903,6 +903,96 @@ fn run() -> i32 {
 }
 
 #[test]
+fn key_map_reads_lend_values_without_removal_under_a_fixed_pool() {
+    let project = collections_consumer(
+        "memobits-source-key-map-read",
+        "'api::KeyIdentity','api::KeyMap'",
+    );
+    let header = r#"use containers;
+use containers::{KeyIdentity, KeyMap};
+
+type User { id: u32, name: string }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+fn text_len(value: borrow string) -> u32 { value.len() }
+"#;
+    project.write(
+        "src/main.mb",
+        format!(
+            r#"{header}
+fn run() -> i32 {{
+    var names: KeyMap<User, string> = KeyMap::with_capacity(2);
+    let first := User {{ id: 4294967295, name: "kept".concat("") }};
+    assert(names.try_put(first, "value".concat("")).is_none());
+    var counts: KeyMap<User, i32> = KeyMap::with_capacity(2);
+    let zero := User {{ id: 0, name: "zero".concat("") }};
+    assert(counts.try_put(zero, -1).is_none());
+    let capacity := names.capacity();
+    let query := User {{ id: 4294967295, name: "query".concat("") }};
+    let count_query := User {{ id: 0, name: "query".concat("") }};
+    var total: u32 = 0;
+    loop i in 0..4096 {{
+        match names.read(query.borrow(), text_len) {{
+            Some(length) => {{ total = total + length; }},
+            None => assert(false),
+        }}
+        match counts.read(count_query.borrow(), fn(value) => value.copy()) {{
+            Some(value) => assert(value == -1),
+            None => assert(false),
+        }}
+    }}
+    assert(total == 4096 * 5);
+    assert(names.len() == 1 && names.capacity() == capacity);
+    let missing := User {{ id: 1, name: "missing".concat("") }};
+    assert(names.read(missing.borrow(), text_len).is_none());
+    match names.take(query.borrow()) {{
+        Some(entry) => {{
+            assert(entry.0.name.starts_with("kept"));
+            assert(entry.1.starts_with("value"));
+        }},
+        None => assert(false),
+    }}
+    assert(names.read(query.borrow(), text_len).is_none());
+    42
+}}"#
+        ),
+    );
+    let bytes = project.artifact("key-map-read.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "key-map-read.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+
+    // The loan cannot escape, overlap a mutation, or copy an owned value.
+    for (body, code) in [
+        ("let r := names.read(query.borrow(), fn(value) => value);", "TE017"),
+        ("let r := names.read(query.borrow(), fn(value) => value.copy());", "TE017"),
+        (
+            "let r := names.read(query.borrow(), fn(value) => { names.remove(query.borrow()); 0 });",
+            "TE017",
+        ),
+        (
+            "var seen: u32 = 0; let r := names.read(query.borrow(), fn(value) => { seen = value.len(); 0 });",
+            "TE017",
+        ),
+    ] {
+        project.write(
+            "src/main.mb",
+            format!(
+                "{header}\nfn run() -> i32 {{\n\
+                 var names: KeyMap<User, string> = KeyMap::new();\n\
+                 let query := User {{ id: 1, name: \"q\".concat(\"\") }};\n\
+                 {body}\n0\n}}"
+            ),
+        );
+        fails_with(&project.run(&["check"]), code);
+    }
+}
+
+#[test]
 fn core_collections_are_available_without_a_manifest_dependency() {
     let project = make_fixture(
         "alloc = false\nfixed_heap_pages = 1",

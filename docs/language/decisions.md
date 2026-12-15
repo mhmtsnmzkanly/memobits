@@ -862,3 +862,17 @@ Thirty example programs written to probe the compiler produced 74 findings;
 Not changed: moving an owned `string` parameter into a struct field (LE900).
 Seeding owned `string` parameters as heap owners broke 26 tests, so it needs
 its own design. Details per finding are in `docs/compiler/architecture-modernization/progress.md`.
+
+## Read-only borrows of primitive places (2026-12-15, user decision)
+
+- `.borrow()` of a primitive struct field, tuple slot or collection element
+  (`record.count.borrow()`, `xs[i].borrow()`) is accepted as a read-only loan.
+  This lets generic code such as `KeyMap.read` lend `i32` values to a reader.
+- The ownership checker treats it like any other loan: writing the place,
+  moving its owner, or growing or clearing the List while the loan is live is
+  BE005.
+- `.share()` of a primitive field or element stays rejected (TE017). Mutable
+  references to primitive places, needed for scoped KeyMap updates of `i32`
+  values, require a separate decision.
+- The F39 tuple destructuring extension recorded under "Types, numbers, and
+  text" was approved by the user on the same date.

@@ -2450,3 +2450,93 @@ modules returned 42 with either import strategy.
   array of Lists inside a struct (`type G { rows: array<List<u32>, 2> }`)
   and a tail `[]` List literal as a function result fail IR validation
   (TE018); a block tail moving a block-local heap owner also fails (TE018).
+
+### 2026-12-15 — MEM-01 scoped KeyMap read and read-only primitive projection loans
+
+- Scope: handoff step 1. `KeyMap.read<R>(borrow self, key: borrow K,
+  reader: borrow fn(borrow V) -> R) -> R?` lends the stored value to the
+  reader for the duration of the call. A hit returns `Some(result)`; a miss
+  returns `None` without calling the reader. Length, capacity and the stored
+  key are unchanged. No escaping reference, mutable lookup, raw pointer,
+  silent String copy or remove-and-reinsert was added.
+- Probes in a scratch consumer: a constrained copying lookup is not
+  expressible because standalone `extend` has no generic parameters
+  (`extend KeyMap<K, i32> where K: ...` is SE002) and there is no `Copy`
+  bound. The callback compiled for String values but rejected `V = i32`,
+  because `.borrow()` of a primitive field or element was TE017. Lending the
+  whole `(K, V)` pair through a function value hit LE900.
+- Compiler change: read-only `.borrow()` of a primitive field or element of
+  a named owner (`p.x`, `m[i][j]`, `items[i].1`) is now admitted by the
+  checker. Lowering, IR validation and Wasm already handled the loan; the
+  ownership pass treats it as a loan on the owner, so a write to the place,
+  a move of the owner and List push/clear while it is live are BE005, and a
+  disjoint sibling write is allowed. `.share()` of a primitive projection
+  stays TE017. No validation was relaxed.
+- Safety of the read: returning the borrowed value from the reader is
+  TE017, a reader closure that mutates its captures (including the map) is
+  TE017 because the parameter is `borrow fn`, and String `.copy()` is TE017.
+- Tests: guide `collections::key_map_reads_values_without_removing_them`,
+  `collections::key_map_reads_copyable_values` and
+  `ownership::borrow_primitive_fields_and_elements` (310 guide tests);
+  `alloc_layer::key_map_reads_lend_values_without_removal_under_a_fixed_pool`
+  (4,096 reads in one fixed page, no memory growth, source and standalone
+  Wasm, plus the four rejected forms); `nesting_cli` runs and BE005 cases;
+  updated analysis gate tests in `array_results.rs` and `struct_mutation.rs`.
+- Guide source, standalone Wasm (run and exec, 3,700 bytes) and component
+  (4,066 bytes) returned Ok(i32(42)). The test artifact passed all 310 tests.
+- Compatibility: programs that were rejected with TE017 for a primitive
+  `.borrow()` now compile; no accepted program changes meaning. The TE017
+  message now names mutable primitive references.
+- Next: TE017 nested owned tuple destructuring (handoff step 3), then scoped
+  mutable access.
+
+### 2026-12-15 — TE017 record and String tuple destructuring and transfer
+
+- Scope: handoff step 3. Minimized with `type Note { id: u32, note: string }`
+  and `(Note, string)`: `let (key, value) := pair;` and an owned call
+  parameter of that type both reported TE017 ("nested String-owning
+  aggregates other than tuples"). The IR transport rule and the Wasm
+  validator already admit a tuple that owns a String directly, and lowering
+  already stages, extracts and releases such tuples like `(string, string)`.
+  Only the checker gate was stricter.
+- Change: the checker now admits a nominal record field accepted by the
+  shared `memobits_ir` transport rule when the tuple itself owns String,
+  List or Box storage directly, through a nested tuple, or through an
+  owning enum or array. Destructuring and owned call arguments share the
+  gate. Lowering, ownership and Wasm validation are unchanged; no owner is
+  registered twice (the analysis test asserts zero end markers for the
+  consumed tuple and one each for the record and the String).
+- Still TE017: tuples whose only heap owners are records, such as
+  `(Note, i32)` or `((Note, i32), string)`. Their by-value transport is
+  LE900 at the Wasm boundary, so admitting them needs an IR transport rule
+  change, not a checker change. `KeyMap<K, i32>` entries with String-owning
+  keys therefore still need `entry.0`/`entry.1`. Using a destructured local
+  tuple again is TE018 (IR validation), the same as for `(string, string)`.
+- Tests: `destructure.rs` (local, call, discards, nested tuple, cleanup
+  markers, `(Named, u32)` gate); `tuple_owned_temporaries.rs` runs 4,096
+  iterations of destructuring, discards, owned-call transfer and early
+  returns in one fixed page from source and standalone Wasm; guide
+  `tuples::destructure_record_and_string_tuples` and the KeyMap guide now
+  destructure a taken `(KeyedNote, string)` pair (311 guide tests).
+  Whole-pair retry through `try_insert_entry` is unchanged.
+- Compatibility: only previously rejected programs change. The message for
+  the remaining gate is unchanged.
+- Next: scoped exclusive mutable access (handoff step 2), or an IR transport
+  rule for record-only tuples if demand appears.
+
+### 2026-12-15 — Verification of both slices; scoped mutable access left open
+
+- At 26943db: `cargo test --locked -j2 --workspace` passed 2,157 tests
+  (0 failed, 0 ignored). Clippy (`--workspace --all-targets`) and
+  `cargo fmt --check` were clean. `mb fmt --check` passed for the collections
+  library and the guide. The guide passed 311/311 tests. Guide source,
+  standalone Wasm (3,700 bytes, run and exec) and component (4,066 bytes)
+  runs all returned Ok(i32(42)). The light build and remote CI were not run.
+- Handoff step 2 (scoped mutable access) is still open. A scratch
+  `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?`
+  worked for String values. Appending and replacing through the writer both
+  worked. A writer capturing the map gave BE005, and returning the reference
+  gave TE017. `V = i32` fails because `.share()` of a primitive field or
+  element is still TE017. Shipping `update` needs a decision on mutable
+  primitive projection references, plus tests for early returns and later
+  reuse. That is more than a small change, so it was not done here.
