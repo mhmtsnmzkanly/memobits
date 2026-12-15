@@ -513,7 +513,11 @@ setting, including operations that allocate. The alloc layer requires
   `alloc = false` fixes memory at instantiation; Lists, Box values, owned
   closure environments and allocating String operations use a reusable pool
   of `fixed_heap_pages` pages (estimated from known capacities when omitted)
-  and normally trap when it is exhausted. List `try_reserve` and `try_push`
+  and normally trap when it is exhausted. Automatic sizing recognizes
+  a List capacity taken directly from an immutable parameter when the
+  caller supplies an integer literal or a named integer constant. It counts each direct call site
+  once. Dynamic sizes and repeated loop allocations may need explicit
+  pages. List `try_reserve` and `try_push`
   can report refusal as described in section 10. Neither setting grants
   host access.
 - Enum tags use the smallest unsigned width that fits; tag width and field

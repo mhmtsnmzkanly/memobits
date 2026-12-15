@@ -292,7 +292,7 @@ fn array_reference_len(function: &Function, operand: &Operand) -> Option<u32> {
     Some(*len)
 }
 
-fn parse_integer(text: &str) -> Option<u64> {
+pub(super) fn parse_integer(text: &str) -> Option<u64> {
     let digits = text.replace('_', "");
     if let Some(hex) = digits.strip_prefix("0x") {
         u64::from_str_radix(hex, 16).ok()

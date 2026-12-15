@@ -42,7 +42,56 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
     assert!(artifact_run.status.success(), "{artifact_run:?}");
     assert_eq!(artifact_run.stdout, b"Result: i32(42)\n");
     let bytes = fs::read(fixture.0.join("app.wasm")).unwrap();
-    assert!(!has_memory_grow(&bytes));
+    assert_fixed_layout(&bytes, 1);
+    let dependencies = memobits_package_abi::bundled_dependencies(&bytes).unwrap();
+    assert_eq!(dependencies.len(), 1);
+    assert_fixed_layout(&dependencies[0].wasm, 1);
+    #[cfg(feature = "wasmtime")]
+    assert_artifact_result(&fixture, "exec", 42);
+
+    fixture.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\nexternal=true\n",
+    );
+    check_fixed_sidecar(&fixture, 42, 1);
+}
+
+fn assert_fixed_layout(bytes: &[u8], expected_memories: usize) {
+    let mut memories = 0;
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::MemorySection(section) = payload.unwrap() {
+            for memory in section {
+                let memory = memory.unwrap();
+                assert_eq!(memory.maximum, Some(memory.initial));
+                memories += 1;
+            }
+        }
+    }
+    assert_eq!(memories, expected_memories);
+    assert!(!has_memory_grow(bytes));
+}
+
+fn assert_artifact_result(fixture: &Fixture, command: &str, expected: i32) {
+    let output = fixture.run(&[command, "app.wasm"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        format!("Result: i32({expected})\n").as_bytes()
+    );
+}
+
+fn check_fixed_sidecar(fixture: &Fixture, expected: i32, root_memories: usize) {
+    let built = fixture.run(&["build", "--output", "app.wasm"]);
+    assert!(built.status.success(), "{built:?}");
+    for (file, memories) in [
+        ("app.wasm", root_memories),
+        ("app.wasm.dependencies/dependency-0000.wasm", 1),
+    ] {
+        assert_fixed_layout(&fs::read(fixture.0.join(file)).unwrap(), memories);
+    }
+    assert_artifact_result(fixture, "run", expected);
+    #[cfg(feature = "wasmtime")]
+    assert_artifact_result(fixture, "exec", expected);
 }
 
 #[test]
@@ -148,6 +197,40 @@ fn fixed_root_reports_source_package_policy_conflicts() {
 }
 
 #[test]
+fn explicit_fixed_page_counts_must_agree_across_source_edges() {
+    for external in [false, true] {
+        let fixture = Fixture::new("memobits-fixed-source-pages");
+        fixture.write(
+            "project.toml",
+            format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=2\n[dependencies.dep]\ntype='source'\nsrc='dep'\nimport=['api::answer']\nexternal={external}\n"),
+        );
+        fixture.write(
+            "src/main.mb",
+            "use dep::answer; fn run() -> i32 { answer() }",
+        );
+        fixture.write("dep/src/api.mb", "pub fn answer() -> i32 { 42 }");
+        for pages in [1, 2] {
+            fixture.write(
+                "dep/project.toml",
+                format!("[package]\nname='dep'\n[build]\nalloc=false\nfixed_heap_pages={pages}\n[export]\nanswer='api::answer'\n"),
+            );
+            let run = fixture.run(&["run"]);
+            if pages == 1 {
+                assert!(!run.status.success(), "{run:?}");
+                assert!(
+                    String::from_utf8_lossy(&run.stderr)
+                        .contains("different build.fixed_heap_pages"),
+                    "{run:?}"
+                );
+            } else {
+                assert!(run.status.success(), "{run:?}");
+                assert_eq!(run.stdout, b"Result: i32(42)\n");
+            }
+        }
+    }
+}
+
+#[test]
 fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     let fixture = Fixture::new("memobits-fixed-source-list");
     fixture.write(
@@ -170,6 +253,26 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     let output = fixture.run(&["run"]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"Result: i32(1)\n");
+    // The scalar-only root needs no memory. The external List does.
+    check_fixed_sidecar(&fixture, 1, 0);
+
+    // The root estimates its own pool. A separately built source package
+    // can pin its own smaller pool, while inline code shares the root pool.
+    fixture.write(
+        "codec/project.toml",
+        "[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages=1\n[export]\ncount='api::count'\n",
+    );
+    let refused = fixture.run(&["run"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    let diagnostic = String::from_utf8_lossy(&refused.stderr);
+    assert!(diagnostic.contains("RE007"), "{diagnostic}");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='source'\nsrc='codec'\nimport=['api::count']\n",
+    );
+    let inline = fixture.run(&["run"]);
+    assert!(inline.status.success(), "{inline:?}");
+    assert_eq!(inline.stdout, b"Result: i32(1)\n");
 }
 
 #[test]

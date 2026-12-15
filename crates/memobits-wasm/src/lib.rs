@@ -188,16 +188,25 @@ pub fn estimate_fixed_heap_pages(
     }
 
     let mut requests = Vec::new();
+    let mut parameter_requests = HashMap::<FunctionId, Vec<(usize, &Type)>>::new();
     for function_id in &reachable {
         let function = &program.functions[*function_id as usize];
         for local in &function.locals {
-            let LocalKind::ListCapacityRequest(capacity) = local.kind else {
-                continue;
-            };
-            let Type::List(element) = &local.ty else {
-                return Err("List capacity metadata is attached to a non-List local".into());
-            };
-            requests.push((capacity, element.as_ref().clone(), false));
+            match (&local.kind, &local.ty) {
+                (LocalKind::ListCapacityRequest(capacity), Type::List(element)) => {
+                    requests.push((*capacity, element.as_ref().clone(), false));
+                }
+                (LocalKind::ListCapacityParameter(index), Type::List(element)) => {
+                    parameter_requests
+                        .entry(FunctionId(*function_id))
+                        .or_default()
+                        .push((*index, element));
+                }
+                (LocalKind::ListCapacityRequest(_) | LocalKind::ListCapacityParameter(_), _) => {
+                    return Err("List capacity metadata is attached to a non-List local".into())
+                }
+                _ => {}
+            }
         }
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -209,6 +218,45 @@ pub fn estimate_fixed_heap_pages(
                     {
                         requests.push((1, element.as_ref().clone(), true));
                     }
+                }
+            }
+        }
+    }
+    // Count each direct call site once. An indirect call or a dynamic
+    // argument supplies no estimate, just like a dynamic List constructor.
+    if !parameter_requests.is_empty() {
+        for id in &reachable {
+            let function = &program.functions[*id as usize];
+            let mut constants = HashMap::new();
+            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+                match &instruction.kind {
+                    InstructionKind::Constant(Constant::Integer(text)) => {
+                        if let (Some(value), Some(n)) = (
+                            instruction.output,
+                            fixed_string_sizes::parse_integer(text)
+                                .and_then(|n| u32::try_from(n).ok()),
+                        ) {
+                            constants.insert(value, n);
+                        }
+                    }
+                    InstructionKind::Call { callee, arguments } => {
+                        let Source::Function(target) = callee.source else {
+                            continue;
+                        };
+                        let Some(sites) = parameter_requests.get(&target) else {
+                            continue;
+                        };
+                        for &(index, element) in sites {
+                            if let Some(Source::Value(value)) =
+                                arguments.get(index).map(|arg| arg.source)
+                            {
+                                if let Some(&n) = constants.get(&value) {
+                                    requests.push((n, element.clone(), false));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

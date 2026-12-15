@@ -12,17 +12,170 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B13 and C1 are the next independent tracks.
+  B14 and C1 are the next independent tracks.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
   Ordered visits are implemented. Hashing remains conditional.
-  Measurement and MEM-01 acceptance are next. See [Core and collections](core-and-collections.md#next-steps).
+  See [measurements](#b13-step-8-collection-measurements) and the
+  [MEM-01 acceptance review](core-and-collections.md#mem-01-acceptance-review).
 - **Earlier work.** The [archive through 2026-12-14](progress-through-2026-12-14.md)
   preserves the original plan, CI evidence, package history and Core baselines.
   The earlier review covered Phases 1–4 locally. Some FW-07 findings remain
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B13 step 9 MEM-01 verification
+
+2026-12-15, baseline `3aa81a7` plus the step 8 loader change and
+measurement tests. The [acceptance matrix](core-and-collections.md#mem-01-acceptance-review)
+maps the policy to executable checks. The [package suite](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+now inspects declared page limits and growth instructions for bundled and
+sidecar libraries. The root of the external List example has no memory
+section. The String echo root and library each have one fixed memory.
+A mismatched explicit page count produces PE006 on both source paths.
+The same settings run successfully. With automatic sizing, the sidecar may set a smaller independent
+pool. Its trap contrasts with the same inline allocation using the
+root estimate. Astra 6.3 High identified that boundary and a missing
+estimate for constructor wrappers. Mark a capacity taken directly
+from an immutable parameter in IR and size it at each direct call
+with an integer literal or named constant. The [constructor test](../../../crates/memobits-cli/tests/alloc_layer.rs)
+covers Queue, IntSet, two calls to a user helper, block headers and
+an explicit one-page limit. Dynamic values, indirect calls and longer
+forwarding chains have no such estimate. Local targeted checks passed 45
+allocation tests and 27 package tests. The previous
+[Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49604307019)
+passed.
+
+[Full CI on the same revision](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49604368067)
+failed formatting checks on all three operating systems. Whitespace
+perturbations split or detached adjacent question marks and the formatter
+could drop a comma after a contextual record in a match arm. Preserve
+operator adjacency in the shared test helper and distinguish record fields
+from statement blocks. Astra 6.3 High reviewed both fixes. The release
+corpus passed across 3,596 programs and five layouts, with a separate
+regression covering both failures in one program.
+
+The expanded debug corpus then exposed an additional grouping bug.
+Comments can force a fallback such as `b ?? (w + n)` to wrap. The
+formatter treated the parentheses as call arguments and inserted a
+comma, changing the fallback to a one-element tuple. Use the parsed
+operator marker when classifying the opening parenthesis. The regression
+checks 54 placements of block and line comments for tree preservation
+and idempotence.
+
+Local verification used two build jobs, two test threads and disabled
+incremental compilation and debug symbols. The initial
+`cargo test --locked --workspace --no-fail-fast` passed 2,312 tests and
+failed one comment-layout case. After fixing that case, all 170 tests
+in `cargo test --locked -p memobits-syntax --no-fail-fast` passed,
+including six corpus tests. The following checks also passed.
+
+- `cargo fmt --all -- --check`, `cargo check --locked --workspace`
+  and `cargo clippy --locked --workspace --all-targets -- -D warnings`.
+- `cargo test --locked -p memobits-cli --test fixed_memory_packages --test alloc_layer --no-fail-fast`
+  and `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`
+  (72 targeted default tests and 1,215 light CLI tests).
+- `mb fmt --check --project libraries/collections/project.toml` and the
+  [guide commands](../../../examples/guide/README.md). The guide passed
+  all 338 tests from source and from emitted Wasm. Source, core Wasm
+  on both engines and the Wasmtime Component returned `Ok(i32(42))`.
+
+- `bash .github/scripts/cli-smoke.sh debug default` and
+  `bash .github/scripts/cli-smoke.sh debug light` passed.
+  Keep the seven generic artifact paths in their individual test directories
+  to prevent concurrent compiler runs from replacing each other's output.
+  `cargo test --locked -p memobits-cli --test cli generic_` passed all 28 matches.
+
+### B13 step 8 collection measurements
+
+2026-12-15. Compare `0e797dc` (before the B13 changes on this branch)
+and `3aa81a7`, then repeat with the Core source boundary in this change. The [harness](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
+uses one project path for both compilers. The [513-byte input](../../../crates/memobits-cli/tests/fixtures/alloc_layer/map_reuse.mb)
+has SHA-256 `ce7d1869cc601f53f7277a74b8613ff51bf36da4a65c3ef481da0591791fd80c`.
+It inserts 32 owned strings, replaces them 256 times, requests a
+131072-byte List reservation and removes the last key twice to check
+the surviving map. The result is 1 on refusal and 2 on success.
+Each call creates fresh collections in the same guest instance.
+
+Ubuntu 24.04.5 x86-64, Linux 6.8.0-155-generic, AMD Ryzen 9 9950X,
+four virtual CPUs, Rust 1.99.0, default features, release profile,
+Wasmi 2.0.0 and Wasmtime 38.0.4. Both engines use their default
+configurations without fuel metering. The guest stack is 10240 bytes.
+Fixed mode requests one heap page. The host caps guest linear memory
+at the module's initial size or four pages above it. Capture setup
+separately from repeated calls. Each timed series discards three warmups
+and records ten samples. The build series includes CLI startup and file
+I/O. The test checks reproducibility and compares both Core and Component
+bytes with trap locations stripped. For the scalar entry, only the test execution copy gains a memory export.
+The wrapper preserves the original instruction streams. Host build RSS and guest linear
+memory are different measures. Retained page counts include stack and
+reserved space. The fixture does not expose peak live allocator bytes.
+
+```sh
+work=$(mktemp -d)
+git worktree add --detach "$work/baseline" 0e797dc
+export CARGO_TARGET_DIR="$work/target" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32
+(cd "$work/baseline" && /usr/bin/time -v nice -n 15 cargo build --release --locked -p memobits-cli)
+cp "$work/target/release/mb" "$work/baseline-mb"
+cargo clean --release -p memobits-analysis -p memobits-wasm -p memobits-ir -p memobits-resolve -p memobits-cli
+/usr/bin/time -v nice -n 15 cargo build --release --locked -p memobits-cli
+for trial in 1 2 3 4 5; do
+    MEMOBITS_BASELINE_CLI="$work/baseline-mb" taskset -c 2 nice -n 15 cargo test --release --locked -p memobits-cli --test alloc_layer repeated_map_replacements -- --nocapture
+done
+cargo clean
+unset CARGO_TARGET_DIR CARGO_PROFILE_RELEASE_CODEGEN_UNITS
+git worktree remove "$work/baseline"
+unlink "$work/baseline-mb"
+rmdir "$work"
+```
+
+The clean baseline CLI build took 326.35 s with 1,310,084 KiB peak RSS.
+Building `3aa81a7` after reusing dependencies took 60.60 s and 466,052 KiB.
+Those costs are not comparable because the second build reused dependencies.
+Run the script above from the revision containing the step 8 change to
+reproduce the revised series. For the original series use
+the same test files with the compiler and collection library at `3aa81a7`.
+For the control point `MEMOBITS_BASELINE_CLI` at the revised compiler too.
+The revised and control series invoked the built release test executable
+directly with the same filter and flags. Timed subprocesses ran on CPU 2.
+
+[Raw samples and setup times](collection-timings.csv) include five trials
+per series, 50 timed calls per cell. In the original series median build
+time increased 18.3% fixed and 15.0% growable. Core was parsing and
+checking declarations that only explicit source consumers could use.
+The [loader](../../../crates/memobits-resolve/src/loader.rs) now uses
+the prefix ending before the package-only interfaces. Explicit dependencies
+still parse the entire file. The revised series follows. Values are
+medians with minimum and maximum in parentheses, in microseconds.
+
+| Work | Baseline | Revised |
+| --- | --- | --- |
+| Fixed build | 17320 (16403–40879) | 16974 (15545–62577) |
+| Growable build | 17797 (16182–51372) | 17122 (15889–38044) |
+| Fixed Wasmi | 211.4 (203.2–861.2) | 213.5 (204.3–289.3) |
+| Fixed Wasmtime | 35.8 (33.7–85.7) | 38.4 (33.8–57.1) |
+| Refusal Wasmi | 210.5 (202.2–353.7) | 212.7 (206.2–318.6) |
+| Refusal Wasmtime | 36.4 (33.7–45.0) | 37.4 (33.9–49.6) |
+| Growth Wasmi | 211.4 (203.2–239.2) | 207.7 (203.6–241.5) |
+| Growth Wasmtime | 37.5 (33.9–58.5) | 36.1 (34.1–49.1) |
+
+Build medians returned to within 5% of baseline. The fixed Wasmtime
+median rose 7.0% despite byte-identical inputs and the same host
+executable. The control using the revised CLI for both positions
+also showed a 4.2% increase in the second position and individual
+trial medians from 33.8 to 63.9 microseconds. The shared host and
+fresh JIT setup limit timing precision. No guest speed claim.
+
+All three series verified zero Core imports, 11 defined functions and
+identical stripped bytes across each pair. Fixed Core and Component
+sizes were 5602 and 5658 bytes, with two initial and maximum pages,
+no growth instruction and two pages retained. Growable sizes were
+5630 and 5686 bytes, with a growth instruction, one initial page and
+a declared maximum of 65535. A one-page host cap forced refusal, with
+one page retained. A five-page cap enabled success, with three pages
+retained. Neither engine needed more pages after the first call.
 
 ### B13 steps 6 and 7 ordered visits
 

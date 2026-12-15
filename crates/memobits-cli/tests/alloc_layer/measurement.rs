@@ -1,0 +1,156 @@
+//! Repeated calls on the same instance, with optional cross-revision measurements.
+
+use super::{make_fixture, shape, Fixture};
+use std::{env, fs, path::Path, process::Command, time::Instant};
+
+const WORKLOAD: &str = include_str!("../fixtures/alloc_layer/map_reuse.mb");
+const WARMUPS: usize = 3;
+const TRIALS: usize = 10;
+
+fn build(project: &Fixture, cli: &Path, component: bool) -> Vec<u8> {
+    let mut command = Command::new(cli);
+    command.current_dir(&project.0).args(["build", "--strip"]);
+    if component {
+        command.arg("--component");
+    }
+    let output = command.args(["--output", "map.wasm"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    fs::read(project.0.join("map.wasm")).unwrap()
+}
+
+fn samples(label: &str, mut call: impl FnMut()) {
+    for _ in 0..WARMUPS {
+        call();
+    }
+    let mut times = [0u128; TRIALS];
+    for time in &mut times {
+        let start = Instant::now();
+        call();
+        *time = start.elapsed().as_nanos();
+    }
+    println!("{label} ns {times:?}");
+}
+
+// Scalar entries keep memory private. Expose it only in the execution
+// copy, after measuring and comparing the untouched artifacts.
+fn expose_memory(bytes: &[u8]) -> Vec<u8> {
+    use wasm_encoder::{ExportKind, ExportSection, Module, RawSection};
+    let mut module = Module::new();
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        let payload = payload.unwrap();
+        if let wasmparser::Payload::ExportSection(exports) = payload {
+            let mut section = ExportSection::new();
+            for export in exports {
+                let export = export.unwrap();
+                let kind = match export.kind {
+                    wasmparser::ExternalKind::Func => ExportKind::Func,
+                    wasmparser::ExternalKind::Global => ExportKind::Global,
+                    other => panic!("unexpected fixture export {other:?}"),
+                };
+                section.export(export.name, kind, export.index);
+            }
+            section.export("measured_memory", ExportKind::Memory, 0);
+            module.section(&section);
+        } else if let Some((id, range)) = payload.as_section() {
+            module.section(&RawSection {
+                id,
+                data: &bytes[range.start as usize..range.end as usize],
+            });
+        }
+    }
+    module.finish()
+}
+
+fn execute(bytes: &[u8], pages: u64, expected: i32) {
+    let limit = pages as usize * 65536;
+    let start = Instant::now();
+    let engine = wasmtime::Engine::default();
+    let module = wasmtime::Module::new(&engine, bytes).unwrap();
+    assert_eq!(module.imports().len(), 0);
+    let limits = wasmtime::StoreLimitsBuilder::new()
+        .memory_size(limit)
+        .build();
+    let mut store = wasmtime::Store::new(&engine, limits);
+    store.limiter(|s| s);
+    let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+    let main = instance
+        .get_typed_func::<(), i32>(&mut store, "main")
+        .unwrap();
+    let memory = instance.get_memory(&mut store, "measured_memory").unwrap();
+    println!("wasmtime setup ns {}", start.elapsed().as_nanos());
+    let mut retained = None;
+    samples("wasmtime", || {
+        assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        let size = memory.size(&store);
+        assert_eq!(*retained.get_or_insert(size), size);
+    });
+
+    let start = Instant::now();
+    let engine = wasmi::Engine::default();
+    let module = wasmi::Module::new(&engine, bytes).unwrap();
+    let limits = wasmi::StoreLimitsBuilder::new().memory_size(limit).build();
+    let mut store = wasmi::Store::new(&engine, limits);
+    store.limiter(|s| s);
+    let instance = wasmi::Linker::new(&engine)
+        .instantiate_and_start(&mut store, &module)
+        .unwrap();
+    let main = instance.get_typed_func::<(), i32>(&store, "main").unwrap();
+    let memory = instance.get_memory(&store, "measured_memory").unwrap();
+    println!("wasmi setup ns {}", start.elapsed().as_nanos());
+    samples("wasmi", || {
+        assert_eq!(main.call(&mut store, ()).unwrap(), expected);
+        assert_eq!(Some(memory.size(&store)), retained);
+    });
+    println!(
+        "limit {pages} retained {} result {expected}",
+        retained.unwrap()
+    );
+}
+
+#[test]
+fn repeated_map_replacements_survive_refusal_and_growth() {
+    let baseline = env::var_os("MEMOBITS_BASELINE_CLI");
+    let candidate = Path::new(env!("CARGO_BIN_EXE_mb"));
+    for (policy, grow) in [
+        ("alloc=false\nfixed_heap_pages=1\nstack_size=10240", false),
+        ("alloc=true\nstack_size=10240", true),
+    ] {
+        let project = make_fixture(policy, WORKLOAD);
+        let mut reference = None;
+        for cli in baseline
+            .as_deref()
+            .map(Path::new)
+            .into_iter()
+            .chain([candidate])
+        {
+            println!("grow {grow} compiler {}", cli.display());
+            let bytes = build(&project, cli, false);
+            let component = build(&project, cli, true);
+            let layout = shape(&bytes);
+            let (initial, max) = layout.memory.unwrap();
+            assert_eq!(layout.grows, grow);
+            assert_eq!(shape(&component).grows, grow);
+            assert_eq!(max == Some(initial), !grow);
+            println!(
+                "core {} component {} functions {} initial {initial} max {max:?}",
+                bytes.len(),
+                component.len(),
+                layout.functions
+            );
+            if baseline.is_some() {
+                samples("build", || assert_eq!(build(&project, cli, false), bytes));
+                if let Some((before, before_component)) = reference.take() {
+                    assert!(bytes == before, "core artifact changed");
+                    assert!(component == before_component, "component artifact changed");
+                } else {
+                    reference = Some((bytes.clone(), component));
+                }
+            }
+            let bytes = expose_memory(&bytes);
+            execute(&bytes, initial, 1);
+            if grow {
+                execute(&bytes, initial + 4, 2);
+            }
+        }
+    }
+}

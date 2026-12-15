@@ -11,7 +11,16 @@ use crate::{error, Target, CORE_COLLECTIONS_MODULE};
 
 const CORE_OPS_SOURCE: &str = "pub interface Add { type Rhs; type Output; fn add(self, rhs: Rhs) -> Output; }\npub interface Sub { type Rhs; type Output; fn sub(self, rhs: Rhs) -> Output; }\npub interface Mul { type Rhs; type Output; fn mul(self, rhs: Rhs) -> Output; }\npub interface Div { type Rhs; type Output; fn div(self, rhs: Rhs) -> Output; }\npub interface Rem { type Rhs; type Output; fn rem(self, rhs: Rhs) -> Output; }\npub interface BitAnd { type Rhs; type Output; fn bitand(self, rhs: Rhs) -> Output; }\npub interface BitOr { type Rhs; type Output; fn bitor(self, rhs: Rhs) -> Output; }\npub interface BitXor { type Rhs; type Output; fn bitxor(self, rhs: Rhs) -> Output; }\npub interface Shl { type Rhs; type Output; fn shl(self, rhs: Rhs) -> Output; }\npub interface Shr { type Rhs; type Output; fn shr(self, rhs: Rhs) -> Output; }\npub interface Neg { type Output; fn neg(self) -> Output; }\npub interface PartialEq { type Rhs; fn eq(borrow self, rhs: Rhs) -> bool; }\npub interface PartialOrd { type Rhs; fn lt(borrow self, rhs: Rhs) -> bool; fn le(borrow self, rhs: Rhs) -> bool; fn gt(borrow self, rhs: Rhs) -> bool; fn ge(borrow self, rhs: Rhs) -> bool; }\npub interface AddAssign { type Rhs; fn add_assign(share self, rhs: Rhs); }\npub interface SubAssign { type Rhs; fn sub_assign(share self, rhs: Rhs); }\npub interface MulAssign { type Rhs; fn mul_assign(share self, rhs: Rhs); }\npub interface DivAssign { type Rhs; fn div_assign(share self, rhs: Rhs); }\npub interface RemAssign { type Rhs; fn rem_assign(share self, rhs: Rhs); }\npub interface BitAndAssign { type Rhs; fn bitand_assign(share self, rhs: Rhs); }\npub interface BitOrAssign { type Rhs; fn bitor_assign(share self, rhs: Rhs); }\npub interface BitXorAssign { type Rhs; fn bitxor_assign(share self, rhs: Rhs); }\npub interface ShlAssign { type Rhs; fn shl_assign(share self, rhs: Rhs); }\npub interface ShrAssign { type Rhs; fn shr_assign(share self, rhs: Rhs); }";
 const ALLOC_SOURCE: &str = "pub type List;\npub type Box;";
-const CORE_COLLECTIONS_SOURCE: &str = include_str!("../../../libraries/collections/src/api.mb");
+const COLLECTIONS_SOURCE: &str = include_str!("../../../libraries/collections/src/api.mb");
+
+// Only the five prelude collections belong to the virtual module. Keep
+// their original source offsets and leave the complete package available
+// to explicit source dependencies.
+fn core_collections_source() -> &'static str {
+    COLLECTIONS_SOURCE
+        .split_once("// End of embedded Core collections.")
+        .map_or(COLLECTIONS_SOURCE, |(core, _)| core)
+}
 
 /// Source text of a Rust-owned virtual module. `alloc` declares `List` only so
 /// that imports validate; the type itself is compiler-implemented and the
@@ -19,7 +28,7 @@ const CORE_COLLECTIONS_SOURCE: &str = include_str!("../../../libraries/collectio
 pub(crate) fn virtual_source(name: &str) -> Option<&'static str> {
     match name {
         "core::ops" => Some(CORE_OPS_SOURCE),
-        CORE_COLLECTIONS_MODULE => Some(CORE_COLLECTIONS_SOURCE),
+        CORE_COLLECTIONS_MODULE => Some(core_collections_source()),
         templates::ALLOC_MODULE => Some(ALLOC_SOURCE),
         _ => None,
     }
@@ -164,5 +173,24 @@ mod tests {
 
         let missing = app_loader.load("missing::mod");
         assert!(missing.is_err());
+    }
+
+    #[test]
+    fn embedded_collections_exclude_explicit_package_declarations() {
+        let core = virtual_source(CORE_COLLECTIONS_MODULE).unwrap();
+        for name in crate::CORE_COLLECTION_NAMES {
+            assert!(core.contains(&format!("pub type {name}")));
+        }
+        for name in [
+            "KeyIdentity",
+            "KeyEquality",
+            "KeySet",
+            "KeyMap",
+            "EqSet",
+            "EqMap",
+        ] {
+            assert!(COLLECTIONS_SOURCE.contains(name));
+            assert!(!core.contains(name));
+        }
     }
 }

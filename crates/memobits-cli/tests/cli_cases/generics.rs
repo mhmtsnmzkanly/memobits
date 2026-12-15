@@ -157,15 +157,11 @@ entry='main::main'\n",
         "Result: i32(42)\n"
     );
     assert!(f
-        .run(&["build", "--output", "/tmp/memobits-generic-identity.wasm"])
+        .run(&["build", "--output", "memobits-generic-identity.wasm"])
         .status
         .success());
     assert_eq!(
-        String::from_utf8(
-            f.run(&["run", "/tmp/memobits-generic-identity.wasm"])
-                .stdout
-        )
-        .unwrap(),
+        String::from_utf8(f.run(&["run", "memobits-generic-identity.wasm"]).stdout).unwrap(),
         "Result: i32(42)\n"
     );
 }
@@ -188,17 +184,13 @@ fn generic_functions_forward_array_type_and_const_arguments_in_source_and_wasm()
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&[
-        "build",
-        "--output",
-        "/tmp/memobits-generic-array-function.wasm",
-    ]);
+    let build = f.run(&["build", "--output", "memobits-generic-array-function.wasm"]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&["run", "/tmp/memobits-generic-array-function.wasm"]);
+    let wasm = f.run(&["run", "memobits-generic-array-function.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",
@@ -228,14 +220,14 @@ fn generic_functions_forward_caller_selected_interface_evidence() {
     let build = f.run(&[
         "build",
         "--output",
-        "/tmp/memobits-generic-interface-evidence.wasm",
+        "memobits-generic-interface-evidence.wasm",
     ]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&["run", "/tmp/memobits-generic-interface-evidence.wasm"]);
+    let wasm = f.run(&["run", "memobits-generic-interface-evidence.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",
@@ -281,17 +273,14 @@ fn generic_interface_evidence_specializations_keep_caller_selections_distinct() 
     let build = f.run(&[
         "build",
         "--output",
-        "/tmp/memobits-generic-interface-specializations.wasm",
+        "memobits-generic-interface-specializations.wasm",
     ]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&[
-        "run",
-        "/tmp/memobits-generic-interface-specializations.wasm",
-    ]);
+    let wasm = f.run(&["run", "memobits-generic-interface-specializations.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",
@@ -342,17 +331,13 @@ fn generic_array_call_checks_written_order_and_keeps_ownership_diagnostics() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&[
-        "build",
-        "--output",
-        "/tmp/memobits-generic-array-order.wasm",
-    ]);
+    let build = f.run(&["build", "--output", "memobits-generic-array-order.wasm"]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&["run", "/tmp/memobits-generic-array-order.wasm"]);
+    let wasm = f.run(&["run", "memobits-generic-array-order.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",
@@ -406,13 +391,13 @@ fn generic_call_preserves_diverging_inference_argument_semantics() {
         String::from_utf8_lossy(&source.stderr)
     );
     assert_eq!(source.stdout, b"Result: i32(42)\n");
-    let build = f.run(&["build", "--output", "/tmp/memobits-generic-divergence.wasm"]);
+    let build = f.run(&["build", "--output", "memobits-generic-divergence.wasm"]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&["run", "/tmp/memobits-generic-divergence.wasm"]);
+    let wasm = f.run(&["run", "memobits-generic-divergence.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",

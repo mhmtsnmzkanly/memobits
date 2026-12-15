@@ -125,6 +125,15 @@ supported for core Wasm builds: they are compiled bottom-up as versioned package
 artifacts, then their nested external dependency closure is flattened into the
 root sidecar manifest.
 
+Source packages inherit the root allocation policy. An explicit
+`alloc` conflict or a different explicit `fixed_heap_pages` under a
+root with an explicit page count is PE006. Inline source shares its
+enclosing module's pool. With `alloc = false` and an automatically
+sized root, each external source module has independent memory and
+can pin its own page count. A request for 20,000 `u32` elements fits an automatically
+sized pool but exhausts a single heap page in that separate module.
+See the [fixed memory tests](../../crates/memobits-cli/tests/fixed_memory_packages.rs).
+
 Binary artifacts must contain the private `memobits.package.interface` custom
 section produced by Memobits. It records package identity and exact exported
 signatures. Artifacts without this section, with duplicate exports, or with an

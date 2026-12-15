@@ -2612,14 +2612,14 @@ fn generic_heterogeneous_add_forwards_each_callers_selected_evidence() {
     let build = f.run(&[
         "build",
         "--output",
-        "/tmp/memobits-generic-associated-add-evidence.wasm",
+        "memobits-generic-associated-add-evidence.wasm",
     ]);
     assert!(
         build.status.success(),
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let wasm = f.run(&["run", "/tmp/memobits-generic-associated-add-evidence.wasm"]);
+    let wasm = f.run(&["run", "memobits-generic-associated-add-evidence.wasm"]);
     assert!(
         wasm.status.success(),
         "{}",

@@ -1539,7 +1539,9 @@ impl<'a> Formatter<'a> {
     }
 
     fn is_tuple_like(&self, open: usize) -> bool {
-        if open == 0 {
+        // After infix ?? the parentheses start the fallback expression.
+        // A forced line break must not turn that grouping into a tuple.
+        if open == 0 || (open >= 2 && self.coalescing[open - 2]) {
             return true;
         }
         let prev = open - 1;
@@ -1829,7 +1831,8 @@ impl<'a> Formatter<'a> {
     // -- segmentation -------------------------------------------------------
 
     fn is_block_like(&self, i: usize) -> bool {
-        self.sym(i) == "{" || matches!(self.word(i), Some("if" | "match"))
+        (self.sym(i) == "{" && !self.looks_like_fields(i))
+            || matches!(self.word(i), Some("if" | "match"))
     }
 
     /// End (exclusive) of a statement that starts with a block-like construct,

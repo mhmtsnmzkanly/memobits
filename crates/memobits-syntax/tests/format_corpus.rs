@@ -235,44 +235,8 @@ fn embedded_test_sources_format_idempotently() {
     );
 }
 
-/// Join the tokens with pseudo-random separators (space, newline, blank line).
-/// Keep the source-significant adjacency of explicit generic calls intact.
-fn generic_call_gaps(text: &str) -> Vec<bool> {
-    let lexed = memobits_syntax::lex(SourceId(0), text);
-    let tokens: Vec<_> = lexed
-        .tokens
-        .iter()
-        .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
-        .collect();
-    let mut gaps = vec![false; tokens.len() + 1];
-    for open in 1..tokens.len() {
-        if !matches!(tokens[open - 1].kind, memobits_syntax::TokenKind::Word(_))
-            || !matches!(tokens[open].kind, memobits_syntax::TokenKind::Symbol(ref symbol) if symbol == "<")
-            || tokens[open - 1].span.end != tokens[open].span.start
-        {
-            continue;
-        }
-        let mut depth = 0usize;
-        for close in open..tokens.len() {
-            match &tokens[close].kind {
-                memobits_syntax::TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
-                memobits_syntax::TokenKind::Symbol(symbol) if symbol == ">" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if matches!(tokens.get(close + 1).map(|token| &token.kind), Some(memobits_syntax::TokenKind::Symbol(symbol)) if symbol == "(")
-                        {
-                            gaps[open] = true;
-                            gaps[close + 1] = true;
-                        }
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    gaps
-}
+#[path = "support/layout.rs"]
+mod layout;
 
 fn random_layout(text: &str, seed: u64) -> String {
     let lexed = memobits_syntax::lex(SourceId(0), text);
@@ -281,7 +245,7 @@ fn random_layout(text: &str, seed: u64) -> String {
         .iter()
         .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
         .collect();
-    let adjacent = generic_call_gaps(text);
+    let adjacent = layout::significant_gaps(&tokens);
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut out = String::new();
     for (index, token) in tokens.iter().enumerate() {
@@ -308,7 +272,7 @@ fn relayout(text: &str, separator: &str) -> String {
         .iter()
         .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
         .collect();
-    let adjacent = generic_call_gaps(text);
+    let adjacent = layout::significant_gaps(&tokens);
     let mut out = String::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 && !adjacent[index] {
@@ -384,7 +348,12 @@ fn relaid_out_programs_format_idempotently() {
 /// the token instead).
 fn sprinkle(text: &str, every: usize, comment: &str, before: bool) -> String {
     let lexed = memobits_syntax::lex(SourceId(0), text);
-    let adjacent = generic_call_gaps(text);
+    let tokens: Vec<_> = lexed
+        .tokens
+        .iter()
+        .filter(|t| !matches!(t.kind, memobits_syntax::TokenKind::Eof))
+        .collect();
+    let adjacent = layout::significant_gaps(&tokens);
     let mut out = String::new();
     let mut previous_end = 0;
     let mut count = 0;
@@ -466,4 +435,43 @@ fn comments_between_arbitrary_tokens_are_preserved() {
         failures.len(),
         failures.first().unwrap()
     );
+}
+
+#[test]
+fn relayout_preserves_question_pairs_and_record_arm_commas() {
+    let source = r#"
+type Row { n: i32 }
+fn pick(x: i32?, y: i32??) -> Row? {
+    let n := x ?? -1;
+    let value: Row = match n {
+        0 => { n: y?? + 1 },
+        _ => { let fallback := n; { n: fallback } },
+    };
+    Some(value)
+}
+"#;
+    for variant in [
+        relayout(source, "\n"),
+        sprinkle(source, 1, " /* gap */ ", false),
+    ] {
+        assert_eq!(variant.matches("??").count(), 3);
+        assert!(variant.contains("y??"));
+        let once = format_source(SourceId(0), &variant).unwrap();
+        assert_eq!(format_source(SourceId(0), &once).unwrap(), once);
+    }
+}
+
+#[test]
+fn coalescing_gaps_with_comments() {
+    let text =
+        "fn f(a:i32??, b:i32?) -> i32? {let v:=a??; let w:=b??v;let n:=b ?? -1;Some(b ?? (w+n))}";
+    for every in 1..=9 {
+        for before in [false, true] {
+            for comment in [" // x\n\n// y\n\n", " /* c */ ", "\n// own\n"] {
+                let variant = sprinkle(text, every, comment, before);
+                let once = format_source(SourceId(0), &variant).unwrap();
+                assert_eq!(format_source(SourceId(0), &once).unwrap(), once);
+            }
+        }
+    }
 }

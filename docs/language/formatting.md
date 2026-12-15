@@ -39,10 +39,10 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
 | Generics | `Name<A, B>` with no inner spaces. A `<` that begins a generic argument list is told apart from a comparison using the syntax tree. |
 | Top-level items | One blank line between items. Consecutive items that are each written on one line and had no blank line between them stay adjacent (runs of `use` lines, one-line functions and types). Leading comments belong to the item below them. |
 | Blank lines in bodies | Preserved, collapsed to at most one, and removed at the start and end of a body. |
-| Lists | `(...)`, `[...]` and `{...}` lists are kept on one line when they fit, otherwise one item per line, indented, with a trailing comma. A trailing comma is dropped when the list fits on one line, except in a one-element tuple, which keeps `(x,)`. A parenthesized single expression never gains a comma. Indexing `a[i]` and repeat arrays `[x; n]` never take a comma. |
+| Lists | `(...)`, `[...]` and `{...}` lists are kept on one line when they fit, otherwise one item per line, indented, with a trailing comma. A trailing comma is dropped when the list fits on one line, except in a one-element tuple, which keeps `(x,)`. A parenthesized single expression never gains a comma, including a fallback after `??` split across lines by comments. Indexing `a[i]` and repeat arrays `[x; n]` never take a comma. |
 | Source-chosen expansion | A body, `match`, struct literal, struct type, record or array written over several lines (a newline right after its opening bracket) stays expanded; one written on a single line stays on one line when it fits and breaks otherwise. |
 | Blocks | `{ a; b }` stays inline when written inline and it fits (`fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }`); otherwise one statement per line. An `if`/`else` chain written inline is kept inline only if the whole chain fits, otherwise every block of the chain is expanded and each `}` is followed by ` else`. |
-| `match` | One arm per line when expanded. A comma follows every expression arm (including the last); no comma follows an arm whose body starts with `{`, `if` or `match`. |
+| `match` | One arm per line when expanded. A comma follows every expression arm (including the last). No comma follows a block, `if` or `match` body. A contextual record such as `{ x: 40 }` is an expression and needs a separator before the next arm. |
 | Long expressions | Break before `&&` and `\|\|` (or before `+`/`-` when there is no `&&`/`\|\|`) with one extra indent. Call arguments and parameters break one per line. A closure or block as the last argument stays on the call line. |
 | Member chains | A chain stays on one line when it fits. A broken chain starts each `.` or `?.` selector on its own line with one extra indent. |
 | `where` | Stays where the source put it: on the header line, or on its own indented line. |
@@ -172,9 +172,8 @@ Comment text is never changed except for trailing white space on each line.
 [`crates/memobits-syntax/src/format.rs`](../../crates/memobits-syntax/src/format.rs)
 is a token-driven layout engine (a Wadler/Prettier-style document printer with
 groups, indentation and line suffixes). It uses the lexer's tokens and the
-text between them, and the parsed syntax tree only for two facts that tokens
-cannot decide: which `<`/`>` delimit generic arguments, and where each
-top-level item starts. Because it never rebuilds source from the (lowered)
+text between them. Parsing supplies generic argument delimiters,
+coalescing operator positions and top-level item boundaries. Because it never rebuilds source from the (lowered)
 syntax tree, `try`, `T?`, `Self`-resolved types and grouped `use` lists print
 exactly as written.
 
@@ -185,6 +184,9 @@ Evidence (tests, all run in the workspace suite):
   that parse), each re-flowed to one line, one token per line and three random
   layouts, and each with comments sprinkled between arbitrary tokens twelve
   ways, formats, keeps its syntax tree and comments, and is idempotent.
+  [Layout generation](../../crates/memobits-syntax/tests/support/layout.rs)
+  preserves significant adjacency in generic calls and pairs of question
+  marks. Splitting `??` or detaching `v??` before `+` can change the parse.
 - `crates/memobits-syntax/tests/format_cases.rs`: targeted cases.
 - `crates/memobits-cli/tests/s5_fmt.rs` and `examples_documented.rs`: CLI
   behavior, exit codes, and that every example stays formatted and behaves

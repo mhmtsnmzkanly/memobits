@@ -1,0 +1,16 @@
+fn main() -> i32 {
+    var values: IntMap<string> = IntMap::with_capacity(32);
+    loop i in 0u32..32u32 {
+        values.put(i, "value".concat(""));
+    }
+    loop i in 0u32..256u32 {
+        let rejected := values.try_put(i % 32u32, "replacement".concat(""));
+        assert(rejected.is_none());
+    }
+    var scratch: List<u8> = [];
+    let granted := scratch.try_reserve(131072);
+    assert(values.len() == 32);
+    assert(values.remove(31));
+    assert(!values.remove(31));
+    if granted { 2 } else { 1 }
+}

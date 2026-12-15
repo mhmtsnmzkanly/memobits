@@ -15,6 +15,9 @@ pub enum LocalKind {
     /// A List capacity constructor with a statically known request. Backends
     /// may use this metadata for fixed-memory sizing; it has no runtime effect.
     ListCapacityRequest(u32),
+    /// A List constructor taking its capacity from this immutable parameter.
+    /// A direct caller can supply a known amount for automatic heap sizing.
+    ListCapacityParameter(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

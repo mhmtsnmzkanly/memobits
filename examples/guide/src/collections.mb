@@ -1063,8 +1063,14 @@ test fn queue_preserves_fifo_after_failed_reservation() {
     match queue.dequeue() { Some(text) => assert(text.len() == 1), None => assert(false) }
 }
 
-// The library constructors reserve Core List storage.
+// The library constructors reserve Core List storage. For the fixed pool
+// setup see examples/topics/fixed-list/project.toml. With alloc = false,
+// omit fixed_heap_pages for automatic sizing of constant direct requests.
+// An explicit one-page pool cannot hold these 20,000 u32 elements.
 test fn library_collections_start_empty_with_reserved_capacity() {
+    let large: Queue<u32> = Queue::with_capacity(20000);
+    assert(large.capacity() >= 20000);
+    assert(large.len() == 0);
     var queue: Queue<string> = Queue::with_capacity(2);
     var set := IntSet::with_capacity(2);
     var map: IntMap<i32> = IntMap::with_capacity(2);

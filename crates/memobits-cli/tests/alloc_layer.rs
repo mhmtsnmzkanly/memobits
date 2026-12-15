@@ -1,6 +1,8 @@
 //! Core Lists, legacy imports and fixed or growable guest memory.
 
 mod common;
+#[path = "alloc_layer/measurement.rs"]
+mod measurement;
 #[path = "common/project.rs"]
 mod project_support;
 
@@ -160,6 +162,40 @@ fn fixed_heap_sizes_known_list_capacity_requests_without_growth() {
         stderr(&explicit).contains("guest heap allocation failed"),
         "{explicit:?}"
     );
+}
+
+#[test]
+fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
+    let source = r#"
+        const SIZE: u32 = 20000;
+        fn make(tag: u32, n: u32) -> List<u32> {
+            let values: List<u32> = List::with_capacity(n);
+            values
+        }
+        fn main() -> u32 {
+            let queue: Queue<u32> = Queue::with_capacity(SIZE);
+            let keys := IntSet::with_capacity(20_000u32);
+            let a := make(0, 20000);
+            let b := make(0, 0x4e20);
+            assert(queue.capacity() >= SIZE);
+            assert(keys.capacity() >= SIZE);
+            assert(a.capacity() >= SIZE);
+            assert(b.capacity() >= SIZE);
+            42
+        }
+    "#;
+    let project = make_fixture("alloc=false\nstack_size=4096", source);
+    let bytes = project.artifact("auto.wasm");
+    let layout = shape(&bytes);
+    assert!(!layout.grows);
+    // Four 80,000-byte blocks plus headers fit in five heap pages.
+    assert_eq!(layout.memory, Some((6, Some(6))));
+    let run = project.run(&["run", "auto.wasm"]);
+    succeeds(&run);
+    assert_eq!(stdout(&run), "Result: i32(42)\n");
+    project.set_build("alloc=false\nstack_size=4096\nfixed_heap_pages=1");
+    let refused = project.run(&["run"]);
+    fails_with(&refused, "RE007");
 }
 
 #[test]

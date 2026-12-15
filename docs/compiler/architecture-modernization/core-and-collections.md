@@ -39,17 +39,15 @@ that integer, not general equality or hashing. `KeyMap.take` transfers and
 removes an entry; `KeyMap.read` lends a stored value to a reader callback
 without removing it. `KeyMap.update` lends it exclusively to a writer.
 `EqSet` and `EqMap` compare borrowed keys using `KeyEquality`.
-MEM-01 is only partially verified. See
-[next steps](#next-steps) for the remaining acceptance checks. Platform
-namespaces remain open.
+The [MEM-01 review](#mem-01-acceptance-review) records tested boundaries.
+Platform namespaces remain open.
 
 ## Next steps
 
 These step numbers match the original collection plan. Steps 1 through 4 have
 local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
 `KeyMap.update`, loans of primitive projections, and destructuring and transfer of
-`(record, string)` tuples, plus stable key equality. The remaining steps describe accepted directions
-with open design questions and acceptance checks.
+`(record, string)` tuples, plus stable key equality. The table links implementation and verification evidence.
 
 | Step | Work and completion evidence |
 | --- | --- |
@@ -58,11 +56,28 @@ with open design questions and acceptance checks.
 | 5. Hashing | [Demand reviewed](#hashing-demand-decision). Deferred pending an application bottleneck. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
 | 6. Iteration | Implemented [scoped visits](../../../libraries/collections/README.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
 | 7. Ordering | Implemented [insertion order and FIFO](../../../examples/guide/src/core_collections.mb). Replacement preserves position, removal preserves relative order, reinsertion appends and capacity changes keep order. |
-| 8. Measurement | Compare identical fixtures at the baseline and candidate revisions. Record fixed pages, reuse, allocation refusal, growth under host limits, Wasm bytes/imports, execution engine, input sizes and repeated measurements. |
-| 9. MEM-01 acceptance | Check each MEM-01 criterion in the [queue](#queue) against current evidence, including allocation policy, legacy imports, bounded reuse, nested cleanup, binary ownership transfers, source-package settings, external and component paths. Record missing evidence and full verification results. Do not infer closure from the number of tests. |
+| 8. Measurement | See [B13 step 8](progress.md#b13-step-8-collection-measurements) for repeated release builds and same-instance execution in Wasmi and Wasmtime. |
+| 9. MEM-01 acceptance | The [review](#mem-01-acceptance-review) covers source, bundled, external and component builds, including limits of automatic sizing. |
 
 Tuples whose only heap owners are records, such as `(Note, i32)`, still
 report TE017; admitting them needs an IR transport rule change.
+
+### MEM-01 acceptance review
+
+Evaluate [the queue](#queue) against the following observable checks.
+The [measurement record](progress.md#b13-step-8-collection-measurements)
+and [verification record](progress.md#b13-step-9-mem-01-verification)
+give the tested revisions and commands.
+
+| Criterion | Evidence and boundary |
+| --- | --- |
+| Allocation policy | [Language rules](../../language/rules.md#11-memory-and-platform-layers) distinguish growable memory from a bounded reusable pool. [Allocation tests](../../../crates/memobits-cli/tests/alloc_layer.rs) inspect the memory limits and instructions of Core programs and Components, including a program that needs no allocator. |
+| Bounded sizing | The [estimator](../../../crates/memobits-wasm/src/lib.rs) walks reachable calls and closures from exports. It accounts for constant List capacity requests, boxes, recognized String sizes, allocator headers and size classes. Count an integer literal or named constant at each direct call if the callee passes the immutable parameter straight to `List::with_capacity`. This includes Queue and IntSet constructors. Unknown sizes use the minimum pool or an explicit page count. The tests cover an unreachable capacity request, a block crossing a page boundary, a large Box and a closure environment. This is an estimate of recognized requests. It does not bound arbitrary recursion, dynamic capacities or the number of live instances in a loop. |
+| Refusal and reuse | The [allocation suite](../../../crates/memobits-cli/tests/alloc_layer.rs) checks trapping constructors, `try_reserve`, rejected queue elements, map pairs, duplicate sets and successful retries after pressure subsides. It repeats release of nested Lists, recursive boxes, heap text and callback temporaries in fixed pools. [Repeated calls](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs) exercise both engines under a host limit. |
+| Legacy access | The same suite checks unqualified List and Box, direct imports of both, qualified and grouped List imports, user names, embedded and explicit collection identities. |
+| Source policy | [Fixed package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs) check explicit conflicts for local and external source packages. An external source library inherits fixed memory from the root. Check page-count conflicts and agreement for both edge kinds. The scalar-only root has no memory section. Its List-using sidecar has fixed memory. The [package policy](../../language/package-dependencies.md) distinguishes auto-sized inline storage from an independently capped sidecar. |
+| Binary transfers | The package suite checks String and nested List refusal on either side, repeated UTF-8 transfers, chunk boundaries, aggregate result cleanup, argument exits and error propagation. Inspect memory bounds and the absence of `memory.grow` in the root, embedded library and external sidecar. The [link check](../../../crates/memobits-cli/src/artifacts.rs) walks nested bundled packages and rejects growth in a fixed build. |
+| Components and host limits | [Fixed List runs](../../../examples/topics/fixed-list/README.md) exercise source, standalone Wasm and Component execution. The allocation suite inspects nested Core code in the Component. With growth enabled it forces allocation refusal at one page and successful growth at two pages in a separate queue, set and map fixture on both engines. |
 
 ### Hashing demand decision
 
@@ -174,15 +189,14 @@ introduce shared helpers only where they have measurable value.
 
 - **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
   embedded List-backed collections, migration diagnostics and fallible
-  collection operations are implemented in bounded slices. Finish verifying
-  the contract: precompute bounded storage where provable, preserve rejected
-  values, and test capacity guards, reuse, exhaustion and nested cleanup.
+  collection operations have regression coverage for static size estimates, rejected
+  values, capacity guards, reuse, exhaustion and nested cleanup.
   With growth disabled require fixed memory and no memory.grow across source,
   bundled, external and component boundaries. With growth enabled respect
-  host limits and test failed growth. Recheck the existing
+  host limits and test failed growth. The
   [package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
-  for owned string transfers and conflicting source package settings.
-  See [next steps](#next-steps) for the open acceptance checks.
+  cover owned string transfers and conflicting source package settings.
+  See the [acceptance review](#mem-01-acceptance-review) for limits.
 - **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
   checked numeric operations, conversions, comparisons, UTF-8 and character
   operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
@@ -316,7 +330,7 @@ and replaces a value 4,096 times without reserving another slot.
 `KeyMap.try_insert_entry` takes the option returned by `try_put`. Passing
 `None` does nothing. Refusal or an intervening conflict returns the pending
 pair to the caller. All current maps and sets use linear scans. The
-[open collection steps](#next-steps) cover measurement and MEM-01 acceptance.
+[collection plan](#next-steps) links measurements and MEM-01 evidence.
 
 ### Other boundaries
 
@@ -351,7 +365,9 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 - The [resolver](../../../crates/memobits-resolve/src/lib.rs) and
   [loader](../../../crates/memobits-resolve/src/loader.rs) embed the
   [library source](../../../libraries/collections/src/api.mb). Rebuild the
-  CLI after library edits. Embedded and imported versions of the same type
+  CLI after library edits. Only the prefix before the embedded Core end
+  marker belongs to the virtual module. Keep source-only definitions below
+  that boundary. Embedded and imported versions of the same type
   have distinct identities. Keep them separate at module boundaries.
 - To use either key interface or its associated maps and sets, declare a
   [source dependency](../../../examples/guide/project.toml), import the package

@@ -18,7 +18,7 @@ interfaces, not stable cross-language ABIs (see the
 Start with compiler correctness. The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
-tracks the open MEM-01 acceptance criteria. The [modernization plan](compiler/architecture-modernization/README.md)
+maps MEM-01 acceptance criteria to regression tests. The [modernization plan](compiler/architecture-modernization/README.md)
 keeps Phases 5 and 6 behind decision gate DG-2.
 
 Check the [feature inventory](language/feature-inventory.md) before picking
@@ -64,10 +64,10 @@ Add executable guide coverage before marking it shipped.
 10. Implemented [B10 optional coalescing](../examples/guide/src/enums_outcomes.mb) with lazy fallback evaluation (L14).
 11. Implemented [B11 interpolation expressions](../examples/guide/src/text.mb) with formatting (L19).
 12. Implemented [B12 contextual record literals](../examples/guide/src/aggregates.mb) using nonempty field lists (TYPE-06).
-13. Continue the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
+13. Implemented the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
     (L21, L22). Scoped mutation, general equality and ordered visits
     are implemented. Hashing remains conditional on measured demand.
-    Continue with measurement and MEM-01 acceptance.
+    See [measurements and MEM-01 verification](compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review).
 14. Spread in collection construction (L17), then comprehensions (L18).
     Requires ranges (B6) and collection iteration (B13, step 6).
 15. Specify byte range boundaries, ownership and invalidation for byte views

@@ -198,35 +198,7 @@ fn one_token_per_line(text: &str) -> String {
         .iter()
         .filter(|token| !matches!(token.kind, memobits_syntax::TokenKind::Eof))
         .collect();
-    let mut adjacent = vec![false; tokens.len()];
-    for open in 1..tokens.len() {
-        let previous = tokens[open - 1];
-        let current = tokens[open];
-        if !matches!(previous.kind, memobits_syntax::TokenKind::Word(_))
-            || !matches!(current.kind, memobits_syntax::TokenKind::Symbol(ref symbol) if symbol == "<")
-            || previous.span.end != current.span.start
-        {
-            continue;
-        }
-        let mut depth = 0usize;
-        for close in open..tokens.len() {
-            match &tokens[close].kind {
-                memobits_syntax::TokenKind::Symbol(symbol) if symbol == "<" => depth += 1,
-                memobits_syntax::TokenKind::Symbol(symbol) if symbol == ">" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if matches!(tokens.get(close + 1).map(|token| &token.kind), Some(memobits_syntax::TokenKind::Symbol(symbol)) if symbol == "(")
-                        {
-                            adjacent[open] = true;
-                            adjacent[close + 1] = true;
-                        }
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+    let adjacent = layout::significant_gaps(&tokens);
     let mut scrambled = String::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 && !adjacent[index] {
@@ -375,3 +347,6 @@ fn mixed_check_results_preserve_report_and_error_order() {
     assert_eq!(fs::read_to_string(dir.join("clean.mb")).unwrap(), TIDY);
     assert_eq!(fs::read_to_string(dir.join("broken.mb")).unwrap(), broken);
 }
+
+#[path = "../../memobits-syntax/tests/support/layout.rs"]
+mod layout;
