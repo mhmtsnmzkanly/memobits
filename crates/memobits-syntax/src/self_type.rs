@@ -244,8 +244,13 @@ impl Resolver {
                     self.expr(condition);
                     self.block(body);
                 }
-                StatementKind::ForEach { items, body, .. } => {
+                StatementKind::ForEach {
+                    items, step, body, ..
+                } => {
                     self.expr(items);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.block(body);
                 }
                 StatementKind::RangeLoop {

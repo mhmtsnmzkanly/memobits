@@ -504,6 +504,7 @@ pub struct VariantFact {
 /// `variants`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeFact {
+    pub range_inclusive: Option<bool>,
     pub module: String,
     pub name: String,
     pub span: Span,

@@ -38,25 +38,23 @@ impl Builder<'_> {
         )
     }
 
-    pub(super) fn lower_progression(&mut self, statement: &Statement) -> Option<()> {
+    pub(super) fn lower_progression(
+        &mut self,
+        statement: &Statement,
+        first: Operand,
+        last: Operand,
+        inclusive: bool,
+        body: &Block,
+    ) -> Option<()> {
         use memobits_core::CoreOperation;
-        let StatementKind::RangeLoop {
-            start,
-            end,
-            step,
-            inclusive,
-            reversed,
-            body,
-            ..
-        } = &statement.kind
-        else {
-            unreachable!("expected a range loop")
+        let (step, reversed) = match &statement.kind {
+            StatementKind::RangeLoop { step, reversed, .. }
+            | StatementKind::ForEach { step, reversed, .. } => (step, *reversed),
+            _ => unreachable!("expected an integer loop"),
         };
         let span = statement.span;
         let boolean = Type::Primitive(Primitive::Bool);
         let wide = Type::Primitive(Primitive::U64);
-        let first = self.range_operand(start)?;
-        let last = self.range_operand(end)?;
         let ty = self.operand_type(first)?;
         let stride = if let Some(step) = step {
             let stride = self.range_operand(step)?;
@@ -73,7 +71,7 @@ impl Builder<'_> {
         } else {
             self.constant(span, Constant::Integer("1".into()), ty.clone())?
         };
-        let compare = if *inclusive {
+        let compare = if inclusive {
             BinaryOp::LessEqual
         } else {
             BinaryOp::Less
@@ -93,14 +91,14 @@ impl Builder<'_> {
         let one = self.constant(span, Constant::Integer("1".into()), wide.clone())?;
         let zero = self.constant(span, Constant::Integer("0".into()), wide.clone())?;
         let distance = self.range_op(span, sub, high, low, &wide)?;
-        let distance = if *inclusive {
+        let distance = if inclusive {
             distance
         } else {
             self.range_op(span, sub, distance, one, &wide)?
         };
         let count = self.range_op(span, BinaryOp::Divide, distance, step, &wide)?;
         let advances = self.hidden_local("range advances", wide.clone(), span);
-        let initial = if *reversed {
+        let initial = if reversed {
             // The product is bounded by distance, including on the empty path.
             let offset = self.range_op(span, BinaryOp::Multiply, count, step, &wide)?;
             self.range_op(span, add, low, offset, &wide)?
@@ -134,7 +132,7 @@ impl Builder<'_> {
         self.current = Some(entry);
         let position = self.capture(op(Source::Local(cursor), span))?;
         let element = self.range_cast(span, position, ty)?;
-        let direction = if *reversed { sub } else { add };
+        let direction = if reversed { sub } else { add };
         let next = self.range_op(span, direction, position, step, &wide)?;
         self.initialize_local(self.local(statement), consume(element), span);
         let remaining = self.capture(op(Source::Local(advances), span))?;
@@ -148,7 +146,7 @@ impl Builder<'_> {
         Some(())
     }
 
-    fn range_operand(&mut self, expression: &Expr) -> Option<Operand> {
+    pub(super) fn range_operand(&mut self, expression: &Expr) -> Option<Operand> {
         let value = self.lower_expr(expression)?;
         let scalar = self.scalar(value)?;
         self.owned(scalar)

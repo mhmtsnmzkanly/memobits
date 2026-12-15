@@ -221,6 +221,19 @@ work, section 15).
   iteration), `loop i in a..b` / `a..=b` (bounds evaluated once, in order),
   and `loop x in collection`. `break` and `continue` work in all forms.
   There is no `while`.
+- A bounded integer range is an inline value. `a..b` constructs
+  `Range<T>` (exclusive end) and `a..=b` constructs `RangeInclusive<T>`
+  (inclusive end). Each has public `start` and `end` fields of type `T`
+  and follows ordinary struct ownership and mutation rules. A declared or
+  imported type of the same name takes priority in annotations. Expressions
+  evaluate endpoints left to right. An untyped integer literal takes the
+  other bound's type. Two untyped literals use the expected range element
+  type or default to `i32`. Mismatches are TE002 and nonintegers TE017.
+  Range operators bind below logical OR. Missing bounds and chains such
+  as `0..3..5` are SE002. Pattern ranges keep their existing meaning.
+- Iterating a range value reads both bounds before the first iteration.
+  The loop neither moves the value nor keeps a loan into the body.
+  Later changes to its fields affect subsequent loops only.
 - Integer loop headers accept an optional `step expression` followed by
   an optional `reversed`. Both words remain valid identifiers. Evaluate
   the lower bound, upper bound and step once in that order, even for an
@@ -485,7 +498,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Range values.
 - Struct field default values, evaluated per instance.
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;

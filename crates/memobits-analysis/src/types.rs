@@ -552,9 +552,11 @@ fn flow_block(block: &Block) -> Flow {
             StatementKind::LoopIf { condition, body } => {
                 flow_expr(condition).then(Flow::loop_body(body, true))
             }
-            StatementKind::ForEach { items, body, .. } => {
-                flow_expr(items).then(Flow::loop_body(body, true))
-            }
+            StatementKind::ForEach {
+                items, step, body, ..
+            } => flow_expr(items)
+                .then(step.as_deref().map_or(Flow::NEXT, flow_expr))
+                .then(Flow::loop_body(body, true)),
             StatementKind::RangeLoop {
                 start,
                 end,
@@ -744,6 +746,7 @@ fn type_facts_once(table: &TypeTable) -> Vec<TypeFact> {
         .iter()
         .enumerate()
         .map(|(id, info)| TypeFact {
+            range_inclusive: table.range(id as u32).map(|(_, inclusive)| inclusive),
             module: info.module.clone(),
             name: info.name.clone(),
             span: info.span,
@@ -955,9 +958,14 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                 StatementKind::ForEach {
                     binding,
                     items,
+                    step,
                     body,
+                    ..
                 } => {
                     expr_has(items, name, shadowed)
+                        || step
+                            .as_deref()
+                            .is_some_and(|step| expr_has(step, name, shadowed))
                         || block_has(body, name, shadowed || binding == name)
                 }
                 StatementKind::RangeLoop {
@@ -1843,9 +1851,18 @@ impl Checker {
             }
         }
     }
+    fn check_range_step(&mut self, step: Option<&Expr>, ty: &Ty) {
+        if let Some(step) = step {
+            let actual = read_type(self.expr(step, Some(ty)));
+            self.ensure(&actual, ty, step.span);
+            if constant_index(step).is_some_and(|n| n <= 0) {
+                self.error(8, step.span, "range step must be positive");
+            }
+        }
+    }
     /// Type of a range loop's bounds: both bounds share one integer type; an
     /// untyped literal bound takes the other bound's type.
-    fn range_bounds_type(&mut self, start: &Expr, end: &Expr) -> Ty {
+    fn range_bounds_type(&mut self, start: &Expr, end: &Expr, hint: Option<&Ty>) -> Ty {
         fn untyped_literal(expr: &Expr) -> bool {
             match &expr.kind {
                 ExprKind::Number(raw) => raw.is_untyped_integer(),
@@ -1856,11 +1873,11 @@ impl Checker {
             }
         }
         let (start_ty, end_ty) = if untyped_literal(start) && !untyped_literal(end) {
-            let end_ty = read_type(self.expr(end, None));
+            let end_ty = read_type(self.expr(end, hint));
             let start_ty = read_type(self.expr(start, Some(&end_ty)));
             (start_ty, end_ty)
         } else {
-            let start_ty = read_type(self.expr(start, None));
+            let start_ty = read_type(self.expr(start, hint));
             let end_ty = read_type(self.expr(end, Some(&start_ty)));
             (start_ty, end_ty)
         };
@@ -1916,6 +1933,11 @@ impl Checker {
                 if let Some((expected_id, actual_id)) = nominal_ids.filter(|(a, b)| a != b) {
                     let expected_module = self.table.info(expected_id).module;
                     let actual_module = self.table.info(actual_id).module;
+                    if self.table.range(expected_id).is_some()
+                        != self.table.range(actual_id).is_some()
+                    {
+                        diagnostic.help = Some("a declared type shadows the built-in range type. Range expressions construct the built-in type".into());
+                    }
                     if expected_module != actual_module
                         && (expected_module == CORE_COLLECTIONS_MODULE
                             || actual_module == CORE_COLLECTIONS_MODULE)
@@ -2875,10 +2897,24 @@ impl Checker {
                 StatementKind::ForEach {
                     binding,
                     items,
+                    step,
                     body,
+                    reversed,
                 } => {
                     self.allow_array_value(items);
-                    let ty = match read_type(self.expr(items, None)) {
+                    let iterable = read_type(self.expr(items, None));
+                    let range = match &iterable {
+                        Ty::Struct(id, _) => self.table.range(*id),
+                        _ => None,
+                    };
+                    if (step.is_some() || *reversed)
+                        && range.is_none()
+                        && !matches!(iterable, Ty::Never | Ty::Error)
+                    {
+                        self.error(17, items.span, "step and reversed require an integer range");
+                    }
+                    let ty = match iterable {
+                        Ty::Struct(..) if range.is_some() => range.unwrap().0,
                         Ty::Array(element, _)
                             if numeric(&element)
                                 || *element == BOOL
@@ -2945,10 +2981,11 @@ impl Checker {
                         }
                         Ty::Never | Ty::Error => Ty::Error,
                         _ => {
-                            self.error(17, items.span, "loop iteration requires a fixed array with numeric or bool elements, or a List<u8> or List<u32>, or a named string");
+                            self.error(17, items.span, "loop iteration requires an integer range, a supported fixed array or List, or a named string");
                             Ty::Error
                         }
                     };
+                    self.check_range_step(step.as_deref(), &ty);
                     let origin = statement as *const Statement as usize;
                     let id = self.register_local(
                         binding,
@@ -2980,14 +3017,8 @@ impl Checker {
                     body,
                     ..
                 } => {
-                    let ty = self.range_bounds_type(start, end);
-                    if let Some(step) = step {
-                        let actual = read_type(self.expr(step, Some(&ty)));
-                        self.ensure(&actual, &ty, step.span);
-                        if constant_index(step).is_some_and(|n| n <= 0) {
-                            self.error(8, step.span, "range step must be positive");
-                        }
-                    }
+                    let ty = self.range_bounds_type(start, end, None);
+                    self.check_range_step(step.as_deref(), &ty);
                     let origin = statement as *const Statement as usize;
                     let id = self.register_local(
                         binding,
@@ -5342,15 +5373,16 @@ impl Checker {
 
     /// `base.field`: a field of a named place or an owned call result.
     fn field_read(&mut self, base: &Expr, field_name: &str, expr: &Expr) -> Ty {
-        let temporary_owner = matches!(
-            base.kind,
-            ExprKind::Call { .. }
-                | ExprKind::Struct { .. }
-                | ExprKind::Tuple(_)
-                | ExprKind::If { .. }
-                | ExprKind::Match { .. }
-                | ExprKind::Block(_)
-        );
+        let temporary_owner = base.kind.is_range()
+            || matches!(
+                base.kind,
+                ExprKind::Call { .. }
+                    | ExprKind::Struct { .. }
+                    | ExprKind::Tuple(_)
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::Block(_)
+            );
         if self.lowering {
             match &base.kind {
                 ExprKind::Path(path) if path.len() == 1 => {
@@ -5360,7 +5392,7 @@ impl Checker {
                 // marks the root.
                 ExprKind::Index { .. } | ExprKind::Field { .. } => {}
                 ExprKind::Call { .. } => {}
-                ExprKind::Struct { .. } | ExprKind::Tuple(_) | ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => {
+                _ if temporary_owner => {
                     self.allow_array_value(base);
                 }
                 _ => self.error(
@@ -8779,6 +8811,23 @@ impl Checker {
                     };
                     self.error(7, expr.span, message);
                     Ty::Error
+                }
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } if matches!(operator.as_str(), ".." | "..=") => {
+                let hint = match expected {
+                    Some(Ty::Struct(id, _)) => self.table.range(*id).map(|(element, _)| element),
+                    _ => None,
+                };
+                let element = self.range_bounds_type(left, right, hint.as_ref());
+                if element == Ty::Error {
+                    Ty::Error
+                } else {
+                    self.table
+                        .instantiate_range(element, operator == "..=", expr.span)
                 }
             }
             ExprKind::Binary {

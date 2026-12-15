@@ -64,8 +64,13 @@ fn check_block(block: &Block, loop_depth: usize, diagnostics: &mut Vec<Diagnosti
                 check_expr(condition, loop_depth, diagnostics);
                 check_block(body, loop_depth + 1, diagnostics);
             }
-            StatementKind::ForEach { items, body, .. } => {
+            StatementKind::ForEach {
+                items, step, body, ..
+            } => {
                 check_expr(items, loop_depth, diagnostics);
+                if let Some(step) = step {
+                    check_expr(step, loop_depth, diagnostics);
+                }
                 check_block(body, loop_depth + 1, diagnostics);
             }
             StatementKind::RangeLoop {

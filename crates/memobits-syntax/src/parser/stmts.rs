@@ -315,23 +315,26 @@ impl Parser {
             } else {
                 let binding = self.name()?;
                 self.expect("in")?;
-                let saved = std::mem::replace(&mut self.no_struct, true);
-                self.range_bound = Some(self.pos);
-                let items = self.expr(0);
-                self.range_bound = None;
+                let items = self.before_block()?;
+                let step = if self.eat("step") {
+                    Some(Box::new(self.before_block()?))
+                } else {
+                    None
+                };
+                let reversed = self.eat("reversed");
                 match items {
-                    Ok(start) if self.at("..") || self.at("..=") => {
-                        let inclusive = self.at("..=");
-                        self.advance();
-                        let end = self.expr(0);
-                        self.no_struct = saved;
-                        let end = end?;
-                        let step = if self.eat("step") {
-                            Some(Box::new(self.before_block()?))
-                        } else {
-                            None
-                        };
-                        let reversed = self.eat("reversed");
+                    Expr {
+                        kind:
+                            ExprKind::Binary {
+                                operator,
+                                left,
+                                right,
+                            },
+                        ..
+                    } if matches!(operator.as_str(), ".." | "..=") => {
+                        let inclusive = operator == "..=";
+                        let start = *left;
+                        let end = *right;
                         StatementKind::RangeLoop {
                             binding,
                             start,
@@ -342,14 +345,13 @@ impl Parser {
                             body: self.loop_body(label)?,
                         }
                     }
-                    other => {
-                        self.no_struct = saved;
-                        StatementKind::ForEach {
-                            binding,
-                            items: other?,
-                            body: self.loop_body(label)?,
-                        }
-                    }
+                    items => StatementKind::ForEach {
+                        binding,
+                        items,
+                        step,
+                        reversed,
+                        body: self.loop_body(label)?,
+                    },
                 }
             }
         } else if self.eat("break") {

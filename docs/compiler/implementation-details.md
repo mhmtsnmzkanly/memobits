@@ -172,10 +172,13 @@ Facts about the shipped behavior; no new decisions.
 
 - Syntax: `loop name in a..b` and `loop name in a..=b` are statements
   (`StatementKind::RangeLoop`); `..` and `..=` are lexer tokens. Each bound is a
-  full expression (so `a + 1..b * 2` is `(a + 1)..(b * 2)`); a range is parsed
-  only directly in the header. Anywhere else (`let r := 0..5`, `..5`, an
-  argument, parentheses, a chain `0..3..5`) it is SE002 "a range ... is not a
-  value". Descending bounds such as `5..0` are empty.
+  full expression (so `a + 1..b * 2` is `(a + 1)..(b * 2)`).
+  Descending bounds such as `5..0` are empty.
+- B6b parses a bounded range as a low-precedence expression and preserves
+  direct headers as `RangeLoop`. Elsewhere each range lowers to an inline
+  pair of integers. Its interned type determines endpoint inclusion.
+  Iterating the pair reads both fields before evaluating any step and
+  reuses the direct loop implementation. Open bounds and chains are SE002.
 - B6a adds optional `step expression` and `reversed` in that order.
   [Progression lowering](../../crates/memobits-analysis/src/lower/ranges.rs)
   checks positivity and computes the unsigned distance between captured

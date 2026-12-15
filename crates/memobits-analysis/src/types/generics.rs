@@ -285,6 +285,22 @@ impl Checker {
             }
             return true;
         }
+        if let Some(inclusive) = self.table.builtin_range_kind(module, pattern) {
+            let (Ty::Struct(id, _), [argument]) = (actual, pattern.arguments.as_slice()) else {
+                return false;
+            };
+            let Some((element, found)) = self.table.range(*id) else {
+                return false;
+            };
+            return found == inclusive
+                && self.unify_argument(
+                    module,
+                    argument,
+                    &ResolvedArgument::Type(element),
+                    set,
+                    bindings,
+                );
+        }
         if let Some(template) = registry::lookup_type(pattern) {
             match (template.id, actual) {
                 (TemplateId::Array, Ty::Array(element, length)) => {

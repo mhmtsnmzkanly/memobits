@@ -1376,7 +1376,9 @@ fn collect_block_locals(
             StatementKind::ForEach {
                 binding,
                 items,
+                step,
                 body,
+                ..
             } => {
                 if let Some(span) = loop_binding_span(tokens, binding, statement.span) {
                     output.push(LocalSymbol {
@@ -1388,6 +1390,9 @@ fn collect_block_locals(
                     });
                 }
                 collect_expr_locals(items, tokens, output);
+                if let Some(step) = step {
+                    collect_expr_locals(step, tokens, output);
+                }
                 collect_block_locals(body, tokens, output);
             }
             StatementKind::RangeLoop {

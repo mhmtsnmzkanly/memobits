@@ -3147,9 +3147,6 @@ impl<'a> Builder<'a> {
                 StatementKind::ForEach { items, body, .. } => {
                     self.lower_for_each(statement, items, body);
                 }
-                StatementKind::RangeLoop { step, reversed, .. } if step.is_some() || *reversed => {
-                    self.lower_progression(statement);
-                }
                 StatementKind::RangeLoop {
                     start,
                     end,
@@ -3272,17 +3269,19 @@ impl<'a> Builder<'a> {
         let (root, mut projections) =
             if matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }) {
                 self.lower_place(base)?
-            } else if matches!(
-                base.kind,
-                ExprKind::Call { .. }
-                    | ExprKind::Struct { .. }
-                    | ExprKind::Tuple(_)
-                    | ExprKind::Array(_)
-                    | ExprKind::RepeatArray { .. }
-                    | ExprKind::If { .. }
-                    | ExprKind::Match { .. }
-                    | ExprKind::Block(_)
-            ) {
+            } else if base.kind.is_range()
+                || matches!(
+                    base.kind,
+                    ExprKind::Call { .. }
+                        | ExprKind::Struct { .. }
+                        | ExprKind::Tuple(_)
+                        | ExprKind::Array(_)
+                        | ExprKind::RepeatArray { .. }
+                        | ExprKind::If { .. }
+                        | ExprKind::Match { .. }
+                        | ExprKind::Block(_)
+                )
+            {
                 let value = self.lower_expr(base)?;
                 let ty = self.operand_type(value)?;
                 let owner = self.hidden_local("temporary projection owner", ty, base.span);
@@ -3943,18 +3942,28 @@ impl<'a> Builder<'a> {
         inclusive: bool,
         body: &Block,
     ) -> Option<()> {
+        let first = self.range_operand(start)?;
+        let last = self.range_operand(end)?;
+        self.lower_captured_range(statement, first, last, inclusive, body)
+    }
+
+    fn lower_captured_range(
+        &mut self,
+        statement: &Statement,
+        first: Operand,
+        last: Operand,
+        inclusive: bool,
+        body: &Block,
+    ) -> Option<()> {
+        if matches!(&statement.kind, StatementKind::RangeLoop { step, reversed, .. } | StatementKind::ForEach { step, reversed, .. } if step.is_some() || *reversed)
+        {
+            return self.lower_progression(statement, first, last, inclusive, body);
+        }
         let span = statement.span;
         let bool_ty = Type::Primitive(Primitive::Bool);
-        let first = self.lower_expr(start)?;
-        let first = self.scalar(first)?;
-        let first = self.owned(first)?;
-        // A diverging bound never introduces the iteration binding.
         let ty = self.operand_type(first)?;
         let cursor = self.hidden_local("range cursor", ty.clone(), span);
         self.initialize_local(cursor, first, span);
-        let last = self.lower_expr(end)?;
-        let last = self.scalar(last)?;
-        let last = self.owned(last)?;
         let limit = self.hidden_local("range end", ty.clone(), span);
         self.initialize_local(limit, last, span);
         let remaining = if inclusive {
@@ -4369,6 +4378,42 @@ impl<'a> Builder<'a> {
     }
 
     fn lower_for_each(&mut self, statement: &Statement, items: &Expr, body: &Block) -> Option<()> {
+        let Some(item_ty) = self.ty(items) else {
+            // A diverging iterable has no IR result type, but still transfers
+            // control (for example, returning from the enclosing function).
+            self.lower_expr(items)?;
+            return None;
+        };
+        let base_ty = match &item_ty {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            other => other,
+        };
+        if let Type::Struct(id) = base_ty {
+            if let Some(inclusive) = self.types[id.0 as usize].range_inclusive {
+                // Snapshot both fields before entering the body. No loan of
+                // the range itself needs to survive the first iteration.
+                let span = items.span;
+                let receiver = if matches!(
+                    items.kind,
+                    ExprKind::Path(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+                ) {
+                    self.lower_read_receiver(items)?
+                } else {
+                    let value = self.lower_expr(items)?;
+                    let owner = self.hidden_local("range value", item_ty, span);
+                    self.initialize_local(owner, consume(value), span);
+                    op(Source::Local(owner), span)
+                };
+                let mut bound = |slot| {
+                    let address = self.field_addr_slot(receiver, slot, Access::Borrow, span)?;
+                    let value = self.scalar(address)?;
+                    self.owned(value)
+                };
+                let first = bound(0)?;
+                let last = bound(1)?;
+                return self.lower_captured_range(statement, first, last, inclusive, body);
+            }
+        }
         let scope_start = self.owned_locals.len();
         let receiver = self.lower_read_receiver(items)?;
         let Some(Type::Reference { inner, .. }) = self.operand_type(receiver) else {
@@ -4965,6 +5010,25 @@ impl<'a> Builder<'a> {
                         target: primitive_type(&target_ty).expect("checked numeric target"),
                     },
                     self.ty(expr),
+                )
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } if matches!(operator.as_str(), ".." | "..=") => {
+                let first = self.range_operand(left)?;
+                let last = self.range_operand(right)?;
+                let Some(Type::Struct(ty)) = self.ty(expr) else {
+                    unreachable!("checked range type")
+                };
+                self.emit(
+                    expr.span,
+                    InstructionKind::StructNew {
+                        ty,
+                        fields: vec![first, last],
+                    },
+                    Some(Type::Struct(ty)),
                 )
             }
             ExprKind::Binary {

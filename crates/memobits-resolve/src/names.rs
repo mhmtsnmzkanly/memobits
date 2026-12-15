@@ -606,6 +606,10 @@ impl Checker<'_> {
             self.diagnostics.push(diagnostic);
             return;
         }
+        if matches!(ty.path.as_slice(), [kind] if matches!(kind.as_str(), "Range" | "RangeInclusive") && !self.types.contains(kind))
+        {
+            return;
+        }
         // Bare `Box<T>` is a Core type unless a local or imported nominal Box
         // shadows it. The qualified `alloc::Box<T>` spelling remains a legacy
         // import path below.
@@ -853,9 +857,14 @@ impl Checker<'_> {
                 StatementKind::ForEach {
                     binding,
                     items,
+                    step,
                     body,
+                    ..
                 } => {
                     self.expr(items);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.scopes.push(BTreeSet::from([binding.clone()]));
                     self.block(body);
                     self.scopes.pop();

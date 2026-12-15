@@ -57,7 +57,7 @@ Add executable guide coverage before marking it shipped.
 3. Implemented [B3 multiple assignment](../examples/guide/src/ownership.mb) to disjoint places (L05).
 4. Implemented [B4 labelled loops](../examples/guide/src/numbers.mb) and targeted `break`/`continue` (L08).
 5. Implemented [B5 increment and decrement statements](../examples/guide/src/numbers.mb).
-6. Implemented [stepped and reversed loop headers](../examples/guide/src/numbers.mb) (B6a). Range values follow (B6b, L09).
+6. Implemented [stepped and reversed loops and range values](../examples/guide/src/numbers.mb) (B6a and B6b, L09).
 7. Contextual nominal enum unit variants; payload variants later.
 8. Value and construction syntax for bodyless types (TYPE-04).
 9. Struct field default values (IDEA-05).

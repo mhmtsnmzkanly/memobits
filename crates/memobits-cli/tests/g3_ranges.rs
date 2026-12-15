@@ -342,9 +342,6 @@ fn range_loop_misuse_is_rejected() {
         "integer literal does not fit u8",
     );
     rejects(&f, &wrap("loop i in 0..3 { i = 5; }"), "TE004", "i");
-    rejects(&f, &wrap("let r := 0..5;"), "SE002", "is not a value");
-    rejects(&f, &wrap("let r := 0..=5;"), "SE002", "is not a value");
-    rejects(&f, &wrap("loop i in (0..5) { }"), "SE002", "is not a value");
     rejects(
         &f,
         &wrap("loop i in 0..9 step 0 { }"),
@@ -439,4 +436,129 @@ fn dynamic_nonpositive_step_traps_even_for_an_empty_range() {
             assert!(error.contains("assertion failed"), "{error}");
         }
     }
+}
+
+#[test]
+fn range_values_snapshot_fields_and_can_cross_calls() {
+    let f = Fixture::new("memobits-range-values");
+    project(
+        &f,
+        "range-values",
+        r#"
+fn sum(r: Range<i32>) -> i32 {
+    var total := 0;
+    loop i in r { total += i; }
+    total
+}
+fn high<T>(r: Range<T>) -> T { r.end }
+fn upper() -> RangeInclusive<u8> { 253..=255 }
+fn width(r: borrow Range<i32>) -> i32 {
+    var n := 0;
+    loop i in r { n++; }
+    n
+}
+fn bound(trace: share u32, digit: u32) -> i32 {
+    trace = trace * 10 + digit;
+    digit as i32
+}
+fn main() -> u32 {
+    var trace: u32 = 0;
+    var r := bound(trace.share(), 1)..bound(trace.share(), 4);
+    assert(trace == 14);
+    assert(r.start == 1);
+    assert(r.end == 4);
+    assert(width(r.borrow()) == 3);
+    var digits := 0;
+    loop i in r step 2 reversed { digits = digits * 10 + i; }
+    assert(digits == 31);
+    var s := 0;
+    loop i in r { r.end = 2; s += i; }
+    assert(s == 6);
+    assert(sum(r) == 1);
+    assert(sum(1 + 1..2 * 3) == 14);
+    assert(high(0..42) == 42);
+    assert((1..42).end == 42);
+    assert((-2..=3).start == -2);
+    loop i in upper() { s += i as i32; }
+    assert(s == 768);
+    loop i in (1..=3) { s += i; }
+    assert(s == 774);
+    let empty := 10..3;
+    loop i in empty { assert(false); }
+    trace
+}
+"#,
+    );
+    run_main(&f, "range-values.wasm", 14);
+}
+
+#[test]
+fn invalid_range_value_types_and_syntax_are_diagnosed() {
+    let f = Fixture::new("memobits-range-invalid");
+    project(&f, "range-invalid", "fn main() -> u32 { 0 }");
+    let wrap = |body: &str| format!("fn main() -> u32 {{ {body} 0 }}");
+    for (body, code, message) in [
+        ("let r := 0..3; loop i in r step 0 { }", "TE008", "positive"),
+        (
+            "let a := [1, 2]; loop i in a reversed { }",
+            "TE017",
+            "integer range",
+        ),
+        (
+            "let r := 0..=false;",
+            "TE017",
+            "range bounds must be integers",
+        ),
+        ("let r := 1u32..2i32;", "TE002", "expected u32, found i32"),
+        ("let r: Range<i32> = 1..=4;", "TE002", "RangeInclusive"),
+        (
+            "let r: Range<bool> = 1..2;",
+            "TE017",
+            "integer element type",
+        ),
+        ("let r := 1..3..4;", "SE002", "cannot be chained"),
+        ("let r := ..3;", "SE002", "lower bound"),
+        ("let r := 1..4; r.start = 2;", "TE004", "immutable"),
+    ] {
+        rejects(&f, &wrap(body), code, message);
+    }
+}
+
+#[test]
+fn nominal_range_shadowing_does_not_change_expression_identity() {
+    let f = Fixture::new("memobits-shadow-range");
+    project(&f, "shadow-range", "fn main() -> u32 { 0 }");
+    rejects(
+        &f,
+        "type Range<T> { start: T, end: T } fn main() -> u32 { let r: Range<i32> = 1..4; 0 }",
+        "TE002",
+        "shadows the built-in range type",
+    );
+    rejects(
+        &f,
+        "fn main() -> u32 { let r := 1..4; let moved := r; loop i in r { } 0 }",
+        "BE001",
+        "after a move",
+    );
+}
+
+#[test]
+fn diverging_iterables_still_transfer_control() {
+    let f = Fixture::new("memobits-diverging-range");
+    project(
+        &f,
+        "diverging-range",
+        r#"
+fn early() -> u32 { loop i in { return 20; } { } 0 }
+fn jump() -> u32 {
+    loop outer: {
+        loop i in { break outer; } reversed { }
+        return 0;
+    }
+    22
+}
+fn main() -> u32 { early() + jump() }
+"#,
+    );
+    run_main(&f, "diverging.wasm", 42);
 }

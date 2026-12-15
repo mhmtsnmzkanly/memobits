@@ -372,6 +372,24 @@ test fn stepped_ranges() {
     assert(digits == 321);
 }
 
+// A range stores both endpoints by value. Iteration takes a snapshot
+// without moving the range, so another loop can reuse it.
+test fn range_values() {
+    let half: Range<i32> = 1..6;
+    let closed: RangeInclusive<u8> = 254..=255;
+    assert(half.start == 1);
+    assert(half.end == 6);
+    var total := 0;
+    loop i in half { total += i; }
+    assert(total == 15);
+    var digits := 0;
+    loop i in half step 2 reversed { digits = digits * 10 + i; }
+    assert(digits == 531);
+    var count := 0;
+    loop i in closed { count++; }
+    assert(count == 2);
+}
+
 // Integer arithmetic and array indexing are checked. Proven invalid cases
 // can fail compilation. Dynamic overflow, zero divisors and invalid indices
 // trap at runtime. Floats use IEEE arithmetic.

@@ -83,6 +83,7 @@ enum InstanceKey {
     Generic(String),
     Tuple(String),
     Record(String),
+    Range(Ty, bool),
     AnonymousEnum(Span, String),
     /// The wrapper struct and environment enum of an owned function type.
     Closure(String),
@@ -552,6 +553,50 @@ impl TypeTable {
         (entry.2.variants.len() - 1) as u32
     }
 
+    /// Ranges are inline nominal pairs. The endpoint convention is part
+    /// of the type, so iteration never needs a runtime discriminator.
+    pub(super) fn instantiate_range(&self, element: Ty, inclusive: bool, span: Span) -> Ty {
+        let key = InstanceKey::Range(element.clone(), inclusive);
+        let mut instances = self.instances.borrow_mut();
+        if let Some(index) = instances.iter().position(|entry| entry.0 == key) {
+            return Ty::Struct(
+                (self.types.len() + index) as u32,
+                instances[index].2.name.as_str().into(),
+            );
+        }
+        let id = (self.types.len() + instances.len()) as u32;
+        let kind = if inclusive { "RangeInclusive" } else { "Range" };
+        let name = format!("{kind}<{}>", super::name(&element));
+        let info = StructInfo {
+            name: name.clone(),
+            module: "\0range".into(),
+            span,
+            is_enum: false,
+            bodyless: false,
+            fields: ["start", "end"]
+                .into_iter()
+                .map(|name| FieldInfo {
+                    name: name.into(),
+                    public: true,
+                    module: "\0range".into(),
+                    ty: element.clone(),
+                    ty_span: span,
+                })
+                .collect(),
+            variants: Vec::new(),
+        };
+        instances.push((key, Vec::new(), info));
+        Ty::Struct(id, name.into())
+    }
+
+    pub(super) fn range(&self, id: u32) -> Option<(Ty, bool)> {
+        let index = (id as usize).checked_sub(self.types.len())?;
+        match &self.instances.borrow().get(index)?.0 {
+            InstanceKey::Range(element, inclusive) => Some((element.clone(), *inclusive)),
+            _ => None,
+        }
+    }
+
     /// Intern an anonymous record by its exact named field/type set. Field
     /// order in the resulting layout is canonical; initializer order remains
     /// in the syntax tree and is honored by lowering.
@@ -687,6 +732,7 @@ impl TypeTable {
                 InstanceKey::Template(id) => Some(id),
                 InstanceKey::Generic(_)
                 | InstanceKey::Tuple(_)
+                | InstanceKey::Range(..)
                 | InstanceKey::Record(_)
                 | InstanceKey::Closure(_)
                 | InstanceKey::AnonymousEnum(_, _) => None,
@@ -948,6 +994,7 @@ impl TypeTable {
             InstanceKey::Generic(key) => Some(key.clone()),
             InstanceKey::Template(_)
             | InstanceKey::Tuple(_)
+            | InstanceKey::Range(..)
             | InstanceKey::Record(_)
             | InstanceKey::Closure(_)
             | InstanceKey::AnonymousEnum(_, _) => None,
@@ -1805,6 +1852,18 @@ impl TypeTable {
         substitute_type(ty, &written, constants)
     }
 
+    pub(super) fn builtin_range_kind(&self, module: &str, ty: &Type) -> Option<bool> {
+        match ty.path.as_slice() {
+            [kind]
+                if matches!(kind.as_str(), "Range" | "RangeInclusive")
+                    && self.lookup_definition(module, ty).is_none() =>
+            {
+                Some(kind == "RangeInclusive")
+            }
+            _ => None,
+        }
+    }
+
     /// Resolve a written type in `module`, following aliases to their targets.
     pub fn resolve(&self, module: &str, ty: &Type) -> Result<Ty, TypeFailure> {
         if let [marker, index] = ty.path.as_slice() {
@@ -2078,6 +2137,22 @@ impl TypeTable {
                 ));
             }
             return Ok(self.instantiate_anonymous_enum(&variants, ty.span));
+        }
+        if let Some(inclusive) = self.builtin_range_kind(module, ty) {
+            let [TypeArgument::Type(argument)] = ty.arguments.as_slice() else {
+                return Err(failure(
+                    17,
+                    "a range requires one integer type argument".into(),
+                ));
+            };
+            let element = self.resolve(module, argument)?;
+            if !super::integer(&element) {
+                return Err(failure(
+                    17,
+                    "a range requires an integer element type".into(),
+                ));
+            }
+            return Ok(self.instantiate_range(element, inclusive, ty.span));
         }
         // The unqualified Core spelling is built in. Resolve a declared or
         // imported nominal `Box` first so user types and aliases keep priority.

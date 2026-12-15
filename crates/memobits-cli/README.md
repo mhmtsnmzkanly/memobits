@@ -98,7 +98,9 @@ are evaluated once, left to right, before the first iteration, and `i` is
 immutable. An empty range runs zero times; `..=` ending at the type's maximum
 terminates without overflow. Optionally append `step n`, then `reversed`.
 The step is evaluated once after the bounds and must be positive and of the
-same type. `1..9 step 3 reversed` visits 7, 4, 1. A range outside a `loop ... in` header is SE002.
+same type. `1..9 step 3 reversed` visits 7, 4, 1. Ranges can also be stored,
+passed and returned as `Range<T>` or `RangeInclusive<T>`. Iteration snapshots
+their `start` and `end` fields. The modifiers belong to the loop header.
 A string literal may interpolate identifiers: `"x = {x}"` reads the in-scope
 local or parameter `x` without moving it (a `string` is borrowed, a number,
 `bool` or `char` is copied, and the usual loan rules apply: BE005 while it is

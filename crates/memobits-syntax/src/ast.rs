@@ -7,6 +7,12 @@ pub struct Node<T> {
     pub kind: T,
 }
 pub type Expr = Node<ExprKind>;
+
+impl ExprKind {
+    pub fn is_range(&self) -> bool {
+        matches!(self, Self::Binary { operator, .. } if matches!(operator.as_str(), ".." | "..="))
+    }
+}
 pub type Statement = Node<StatementKind>;
 pub type Item = Node<ItemKind>;
 #[derive(Clone, Debug, PartialEq)]
@@ -227,6 +233,8 @@ pub enum StatementKind {
     ForEach {
         binding: String,
         items: Expr,
+        step: Option<Box<Expr>>,
+        reversed: bool,
         body: Block,
     },
     /// `loop name in start..end { ... }` (half-open) or

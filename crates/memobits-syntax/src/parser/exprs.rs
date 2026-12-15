@@ -133,9 +133,7 @@ impl Parser {
     /// Parse inside delimiters, where a brace can start a struct literal.
     pub(crate) fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         let saved = std::mem::replace(&mut self.no_struct, false);
-        let saved_range = self.range_bound.take();
         let result = parse(self);
-        self.range_bound = saved_range;
         self.no_struct = saved;
         result
     }
@@ -320,11 +318,6 @@ impl Parser {
         self.expect("}")?;
         Ok(fields)
     }
-    pub(crate) fn range_outside_header<T>(&mut self) -> PResult<T> {
-        self.fail(
-            "a range `a..b` or `a..=b` is not a value; it is only allowed as the iterable of `loop name in a..b { ... }`",
-        )
-    }
     pub(crate) fn expr(&mut self, minimum: u8) -> PResult<Expr> {
         let start = self.current().span.start;
         self.enter_nesting()?;
@@ -344,7 +337,7 @@ impl Parser {
     fn expr_unbounded(&mut self, minimum: u8) -> PResult<Expr> {
         let start = self.current().span.start;
         if self.at("..") || self.at("..=") {
-            return self.range_outside_header();
+            return self.fail("a range needs a lower bound");
         }
         let mut left = if self.at("-") || self.at("!") || self.at("+") || self.at("~") {
             let operator = match self.bump().kind {
@@ -627,18 +620,16 @@ impl Parser {
                         "<<" | ">>" => 8,
                         "+" | "-" => 9,
                         "*" | "/" | "%" => 11,
-                        ".." | "..=" => {
-                            if self.range_bound.is_some() {
-                                break;
-                            }
-                            return self.range_outside_header();
-                        }
+                        ".." | "..=" => 0,
                         _ => break,
                     };
                     (operator.to_owned(), power)
                 }
                 _ => break,
             };
+            if power == 0 && minimum == 0 && left.kind.is_range() {
+                return self.fail("range operators cannot be chained");
+            }
             if power < minimum {
                 break;
             }

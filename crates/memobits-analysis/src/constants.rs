@@ -431,8 +431,13 @@ fn check_block(
                 check_expr(condition, types, diagnostics);
                 check_block(body, types, diagnostics);
             }
-            StatementKind::ForEach { items, body, .. } => {
+            StatementKind::ForEach {
+                items, step, body, ..
+            } => {
                 check_expr(items, types, diagnostics);
+                if let Some(step) = step {
+                    check_expr(step, types, diagnostics);
+                }
                 check_block(body, types, diagnostics);
             }
             StatementKind::RangeLoop {

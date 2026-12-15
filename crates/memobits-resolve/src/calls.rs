@@ -227,9 +227,14 @@ impl CallDesugarer<'_> {
                 StatementKind::ForEach {
                     binding,
                     items,
+                    step,
                     body,
+                    ..
                 } => {
                     self.expr(items);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.scopes.push(BTreeSet::from([binding.clone()]));
                     self.block(body);
                     self.scopes.pop();

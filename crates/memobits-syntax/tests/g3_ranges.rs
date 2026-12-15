@@ -1,5 +1,4 @@
-//! Range loops: `a..b` and `a..=b` exist only in a `loop ... in` header, with
-//! full expressions as bounds.
+//! Integer range expressions and loop headers.
 use memobits_diagnostics::SourceId;
 use memobits_syntax::{parse, Expr, ExprKind, ItemKind, Statement, StatementKind};
 
@@ -88,22 +87,25 @@ fn non_range_loops_are_unchanged() {
 }
 
 #[test]
-fn ranges_outside_a_loop_header_are_rejected_clearly() {
+fn ranges_are_non_associative_values_below_arithmetic() {
     for source in [
         "fn f() { let r := 0..5; }",
         "fn f() { let r := 0..=5; }",
-        "fn f() { let r := ..5; }",
-        "fn f() { g(0..5); }",
+        "fn f() { g(1 + 2..5 * 3); }",
         "fn f() { loop i in g(0..5) { } }",
         "fn f() { loop i in (0..5) { } }",
-        "fn f() { loop i in 0..5..9 { } }",
-        "fn f() { if 0..5 { } }",
     ] {
         let (_, messages) = parse_body(source);
-        assert!(
-            messages.iter().any(|m| m.contains("is not a value")),
-            "{source}: {messages:?}"
-        );
+        assert!(messages.is_empty(), "{source}: {messages:?}");
+    }
+    for source in [
+        "fn f() { let r := ..5; }",
+        "fn f() { let r := 1..; }",
+        "fn f() { loop i in 0..5..9 { } }",
+        "fn f() { let r := 1..=2..3; }",
+    ] {
+        let (_, messages) = parse_body(source);
+        assert!(!messages.is_empty(), "{source}");
     }
 }
 

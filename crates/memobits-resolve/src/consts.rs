@@ -380,7 +380,9 @@ fn module_names_repeat_count(module: &Module) -> bool {
             StatementKind::Assign { target, value, .. } => expr(target) || expr(value),
             StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => block(body),
             StatementKind::LoopIf { condition, body } => expr(condition) || block(body),
-            StatementKind::ForEach { items, body, .. } => expr(items) || block(body),
+            StatementKind::ForEach {
+                items, step, body, ..
+            } => expr(items) || step.as_deref().is_some_and(expr) || block(body),
             StatementKind::RangeLoop {
                 start,
                 end,
@@ -1723,9 +1725,14 @@ impl Rewriter<'_, '_> {
                 StatementKind::ForEach {
                     binding,
                     items,
+                    step,
                     body,
+                    ..
                 } => {
                     self.expr(items);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.scopes.push(HashSet::from([binding.clone()]));
                     self.block(body);
                     self.scopes.pop();

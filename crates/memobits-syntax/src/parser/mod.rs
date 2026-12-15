@@ -28,7 +28,6 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
         no_struct: false,
         loop_labels: Vec::new(),
         label_spans: Vec::new(),
-        range_bound: None,
         diagnostics: lexed.diagnostics,
         warnings: Vec::new(),
         pending: Vec::new(),
@@ -98,9 +97,6 @@ pub(crate) struct Parser {
     pub(crate) no_struct: bool,
     loop_labels: Vec<Option<(String, Span)>>,
     label_spans: Vec<(Span, Option<Span>)>,
-    /// Set while a `loop ... in` header's first bound is parsed (outside any
-    /// brackets): the only place a `..` may follow an expression.
-    pub(crate) range_bound: Option<usize>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) warnings: Vec<Diagnostic>,
     pub(crate) pending: Vec<Item>,
@@ -318,7 +314,6 @@ mod warning_channel_tests {
             no_struct: false,
             loop_labels: Vec::new(),
             label_spans: Vec::new(),
-            range_bound: None,
             diagnostics: lexed.diagnostics,
             warnings: Vec::new(),
             pending: Vec::new(),

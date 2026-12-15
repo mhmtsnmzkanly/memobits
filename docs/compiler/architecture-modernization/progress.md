@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B6b and C1 are the next independent tracks.
+  B7 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,34 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B6b integer range values
+
+2026-12-15, baseline `4400b97`. A failing syntax test reproduced SE002 on
+`let r := 0..5;`. Intern distinct half-open and inclusive inline structs.
+Evaluate bounds once and snapshot both fields before evaluating loop
+modifiers. Preserve control transfers when the iterable never produces
+an IR value. Astra 6.3 High verified 256 stored ranges across eight widths
+and confirmed fixes for generic inference, temporary fields, shadowing
+diagnostics and diverging iterables. The B6a
+[Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49585496374) passed.
+
+Linux, Rust 1.99.0, B1 settings. The syntax and resolution suites ran
+during development (213 passed). Rechecked all 72 parser and range cases
+after factoring the syntax predicate. All 40 targeted CLI tests and 15
+semver-resolver tests passed. The app declares its own `Range` alias.
+Formatting and workspace Clippy passed. The [guide](../../../examples/guide/README.md)
+passed 324 tests from source and standalone test Wasm. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-syntax -p memobits-resolve --no-fail-fast
+cargo test --locked -p memobits-cli --test g3_ranges --test g5_const --test labelled_loops --test lsp --no-fail-fast
+cargo clippy --locked --workspace --all-targets -- -D warnings
+target/debug/mb test --project examples/apps/semver-resolver/project.toml | tail -1
+cargo test --locked -p memobits-syntax --test g3_ranges --test parser
+```
 
 ### B6a stepped and reversed loop headers
 
