@@ -18,7 +18,7 @@ Map legend: `A` agent, `.` empty, `#` wall, `K` key, `D` locked door, `~` river,
   Q-updates through `share` parameters, training, and a greedy `Rollout`.
 - [src/prng.mb](src/prng.mb): the same `Xorshift32` generator used by `xor-mlp`.
 - [src/main.mb](src/main.mb): the terminal loop with `read_scalar`,
-  `write_scalar`, and a hand-written decimal writer.
+  `write_scalar` and interpolated numeric output through `write_str`.
 
 Rules: each move costs -1. Walls, the river without a plank, and the locked
 door without a key block the move, costing -2 and leaving the agent in place.

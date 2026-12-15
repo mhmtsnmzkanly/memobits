@@ -15,7 +15,7 @@ payloads, text parsing over scalars), not a real database.
   statement, and an unknown command.
 - [src/main.mb](src/main.mb): the REPL loop. It prints the `sql> ` prompt, reads
   a line with `read_line`, runs the statement, and prints results with
-  `write_scalar`.
+  `write_str` and interpolated row values.
 
 Supported statements (keywords and column names are case-insensitive):
 

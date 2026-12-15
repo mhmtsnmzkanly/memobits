@@ -6,6 +6,11 @@ Features exercised: 256-entry `const` u32 table, `const` Base64 alphabet, numeri
 suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a derived error,
 `is_err`, `[val; N]` buffers. The CRC check value `0xCBF43926` and the RFC 4648 vectors are asserted.
 
+Each 64-byte output buffer holds at most 48 input bytes after encoding.
+The encoder returns `CodecError` for longer inputs. The decoder checks the
+input length before indexing and accepts padding only at the end of the
+last quartet. Stepped ranges process groups of three or four bytes.
+
 Run from the repository root.
 
 ```sh
@@ -25,7 +30,7 @@ cargo run -p memobits-cli -- test --project examples/apps/crc-base64/project.tom
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 10 passed; 0 failed; 0 filtered out
+test result: ok. 12 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

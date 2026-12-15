@@ -63,25 +63,16 @@ Run the standalone Wasm artifact with `--allow console` to grant console access.
   log from the newest record, restoring `old_value` or deleting a key that did
   not exist before.
 
-## Scope and deviations from the task specification
+## Capacity and rollback
 
-- Types are plain `u64` and `u32`, not the `Key`, `Value`, and `NodeId` aliases.
-  The specified struct and signature forms are pseudo-syntax, so the real
-  Memobits forms are used instead.
-- The tree functions are named `insert`, `search`, and `delete`. `insert`
-  returns `bool` (false when the arena is nearly full) instead of `try TreeFull`,
-  and `search` returns `u64?` instead of `Value? try NotFound`.
-- Deletion is lazy: entries leave their leaf, but nodes are never merged or
-  rebalanced. Separators stay valid bounds, so searches remain correct, but the
-  tree never shrinks.
-- The arena holds at most `MAX_NODES` (1024) nodes. Inserts stop once fewer
-  than `MARGIN` (16) free node slots remain.
-- `test_concurrent_tx_isolation` was replaced by `test_undo_log_integrity`.
-  Isolation between concurrent transactions cannot be exercised in a
-  single-threaded program, so the test checks what can be checked instead:
-  a nested `BEGIN` is rejected without disturbing the active transaction,
-  every write adds one undo record, rollback of two writes to one key restores
-  the state from before `BEGIN`, and `COMMIT` clears the log.
+The arena has 1024 node slots. When fewer than 16 remain, `insert` refuses
+an insertion that needs a split. Updates and writes to a vacant leaf slot
+still work. Lazy deletion keeps each node and its separator bounds.
+Rollback walks the log with `reversed` and restores removed values even
+when the arena has reached its split limit. The tree never shrinks.
+
+The program supports one active transaction. A second `BEGIN` leaves the
+first transaction intact. `COMMIT` clears the log.
 
 ## Tests
 
@@ -94,7 +85,7 @@ cargo run -p memobits-cli -- test --project examples/apps/btree-tx/project.toml 
 The report ends with:
 
 ```text
-test result: ok. 7 passed; 0 failed; 0 filtered out
+test result: ok. 8 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

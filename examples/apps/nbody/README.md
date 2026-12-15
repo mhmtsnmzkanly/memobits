@@ -12,6 +12,8 @@ cargo run -p memobits-cli -- build --project examples/apps/nbody/project.toml
 cargo run -p memobits-cli -- run examples/apps/nbody/target/cli/nbody.wasm --allow console
 ```
 
+The formatter rounds the fractional remainder separately, including carry into the whole part at both ends of the signed range.
+
 ## Tests
 
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
@@ -23,7 +25,7 @@ cargo run -p memobits-cli -- test --project examples/apps/nbody/project.toml --a
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 16 passed; 0 failed; 0 filtered out
+test result: ok. 17 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -7,14 +7,14 @@
 //   COMMIT                keep the transaction's writes
 //   ROLLBACK              undo the transaction's writes
 // Keys and values are unsigned decimal numbers of at most 18 digits.
-// read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
+// read_scalar returns 0x110000 at EOF; write_str prints UTF-8 text.
 use btree;
 use tx;
 use self::btree::new_tree;
 use self::tx::{new_manager, tx_begin, tx_put, tx_remove, tx_commit, tx_rollback};
 
 extern fn read_scalar() -> u32;
-extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
 const CMD_UNKNOWN: u32 = 0;
 const CMD_BEGIN: u32 = 1;
@@ -23,24 +23,6 @@ const CMD_ROLLBACK: u32 = 3;
 const CMD_INSERT: u32 = 4;
 const CMD_SELECT: u32 = 5;
 const CMD_DELETE: u32 = 6;
-
-// Writes an ASCII string to standard output, one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
-
-// Writes an unsigned decimal number with a plain digit loop.
-fn write_u64(value: u64) {
-    if value >= 10 {
-        write_u64(value / 10);
-    }
-    write_scalar(48 + (value % 10) as u32);
-}
 
 // Reads one line of scalars into `line`, without the newline. Returns false
 // when the input ends before any scalar is read.
@@ -153,15 +135,15 @@ fn main() -> i32 {
     var tree := new_tree();
     var tm := new_manager();
     loop {
-        write_text("db-tx> ");
+        write_str("db-tx> ");
         var line: List<u32> = [];
         if !read_line(line.share()) {
-            write_text("\n");
+            write_str("\n");
             if tm.active {
                 let _ := tx_rollback(tm.share(), tree.share());
-                write_text("Open transaction rolled back.\n");
+                write_str("Open transaction rolled back.\n");
             }
-            write_text("End of input.\n");
+            write_str("End of input.\n");
             return 0;
         }
         let words := tokenize(line.borrow());
@@ -172,53 +154,50 @@ fn main() -> i32 {
         let argc := words.len();
         if cmd == CMD_BEGIN {
             if tx_begin(tm.share()) {
-                write_text("BEGIN\n");
+                write_str("BEGIN\n");
             } else {
-                write_text("ERROR: transaction already active\n");
+                write_str("ERROR: transaction already active\n");
             }
         } else if cmd == CMD_COMMIT {
             if tx_commit(tm.share()) {
-                write_text("COMMIT\n");
+                write_str("COMMIT\n");
             } else {
-                write_text("ERROR: no active transaction\n");
+                write_str("ERROR: no active transaction\n");
             }
         } else if cmd == CMD_ROLLBACK {
             if tx_rollback(tm.share(), tree.share()) {
-                write_text("ROLLBACK\n");
+                write_str("ROLLBACK\n");
             } else {
-                write_text("ERROR: no active transaction\n");
+                write_str("ERROR: no active transaction\n");
             }
         } else if cmd == CMD_INSERT {
             if argc != 3 || !is_number(words[1].borrow()) || !is_number(words[2].borrow()) {
-                write_text("ERROR: usage: INSERT <key> <value>\n");
+                write_str("ERROR: usage: INSERT <key> <value>\n");
             } else if tx_put(tm.share(), tree.share(), number_of(words[1].borrow()), number_of(words[2].borrow())) {
-                write_text("OK\n");
+                write_str("OK\n");
             } else {
-                write_text("ERROR: tree is full\n");
+                write_str("ERROR: tree is full\n");
             }
         } else if cmd == CMD_SELECT {
             if argc != 2 || !is_number(words[1].borrow()) {
-                write_text("ERROR: usage: SELECT <key>\n");
+                write_str("ERROR: usage: SELECT <key>\n");
             } else {
                 let key := number_of(words[1].borrow());
-                if tree.contains(key) {
-                    write_text("VALUE ");
-                    write_u64(tree.get_or(key, 0));
-                    write_scalar(10);
-                } else {
-                    write_text("NOT FOUND\n");
+                match tree.search(key) {
+                    Some(value) => write_str("VALUE {value}\n"),
+                    None => write_str("NOT FOUND\n"),
                 }
             }
         } else if cmd == CMD_DELETE {
             if argc != 2 || !is_number(words[1].borrow()) {
-                write_text("ERROR: usage: DELETE <key>\n");
+                write_str("ERROR: usage: DELETE <key>\n");
             } else if tx_remove(tm.share(), tree.share(), number_of(words[1].borrow())) {
-                write_text("OK\n");
+                write_str("OK\n");
             } else {
-                write_text("NOT FOUND\n");
+                write_str("NOT FOUND\n");
             }
         } else {
-            write_text("ERROR: unknown command\n");
+            write_str("ERROR: unknown command\n");
         }
     }
 }

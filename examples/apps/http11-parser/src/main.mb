@@ -1,21 +1,13 @@
 // Interactive HTTP/1.1 request parser over standard input and output.
 // read_scalar returns 0x110000 at EOF; write_scalar writes one scalar.
-use parser::{parse_request, header_value};
+use parser::{parse_request};
 use types::{Method, HttpErrorKind, HttpRequest, RequestBytes};
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
 const EOF_SCALAR: u32 = 0x11_0000;
-
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
 
 // Writes a decimal number without a heap-backed formatter.
 fn write_number(value: u32) {
@@ -50,86 +42,84 @@ fn error_name(kind: borrow HttpErrorKind) -> string {
     }
 }
 
-// Reads one request head into buf and returns its length. The head ends at a
-// blank line. Returns 0 at EOF. Bytes beyond the buffer are dropped.
-fn read_head(buf: share RequestBytes) -> u32 {
-    var len: u32 = 0;
-    var line_content: u32 = 0;
+// A blank line ends a head. Reject an oversized or non-ASCII head
+// before indexing, including the LF that completes the blank line.
+fn read_head(buf: share RequestBytes) -> u32? {
+    var len := 0u32, blank := true;
     loop {
         let value := read_scalar();
-        if value == EOF_SCALAR { return len; }
+        if value == EOF_SCALAR { return Some(len); }
+        if len == 512 || value > 127 { return None; }
+        buf[len] = value as u8;
+        len++;
         if value == 10 {
-            if line_content == 0 && len > 0 {
-                buf[len] = 10;
-                return len + 1;
-            }
-            line_content = 0;
+            if blank { return Some(len); }
+            blank = true;
         } else if value != 13 {
-            line_content += 1;
-        }
-        if len < 512 {
-            buf[len] = (value % 256) as u8;
-            len += 1;
+            blank = false;
         }
     }
 }
 
-// Reads exactly count bytes of body after the head. Returns the new length.
-fn read_body(buf: share RequestBytes, start: u32, count: u32) -> u32 {
-    var len := start;
-    loop i in 0..count {
+// Only display a body if the entire declared range was filled.
+fn read_body(buf: share RequestBytes, start: u32, count: u32) -> bool {
+    if start > 512 || count > 512 - start { return false; }
+    loop i in start..start + count {
         let value := read_scalar();
-        if value == EOF_SCALAR { return len; }
-        if len < 512 {
-            buf[len] = (value % 256) as u8;
-            len += 1;
-        }
+        if value > 127 { return false; }
+        buf[i] = value as u8;
     }
-    len
+    true
 }
 
 fn print_request(buf: borrow RequestBytes, req: borrow HttpRequest) {
-    write_text("Method: ");
-    write_text(method_name(req.method.borrow()));
-    write_text("\nPath: ");
+    write_str("Method: ");
+    write_str(method_name(req.method.borrow()));
+    write_str("\nPath: ");
     write_span(buf, req.path_start, req.path_len);
-    write_text("\nHeaders: ");
+    write_str("\nHeaders: ");
     write_number(req.header_count);
-    write_text("\n");
+    write_str("\n");
     loop i in 0..req.header_count {
-        write_text("  ");
+        write_str("  ");
         write_span(buf, req.headers[i].name_start, req.headers[i].name_len);
-        write_text(": ");
+        write_str(": ");
         write_span(buf, req.headers[i].val_start, req.headers[i].val_len);
-        write_text("\n");
+        write_str("\n");
     }
-    write_text("Body: ");
+    write_str("Body: ");
     write_number(req.body_len);
-    write_text(" bytes\n");
+    write_str(" bytes\n");
     if req.body_len > 0 {
         write_span(buf, req.body_start, req.body_len);
-        write_text("\n");
+        write_str("\n");
     }
 }
 
 fn main() -> i32 {
     var buf: RequestBytes = [0; 512];
     loop {
-        write_text("http-parser> ");
-        let head_len := read_head(buf.share());
+        write_str("http-parser> ");
+        let head_len := try read_head(buf.share()) else {
+            write_str("Error: InvalidHead\n");
+            break;
+        };
         if head_len == 0 { break; }
         match parse_request(buf.borrow(), head_len) {
             Ok(req) => {
-                let _ := read_body(buf.share(), head_len, req.body_len);
+                if !read_body(buf.share(), head_len, req.body_len) {
+                    write_str("Error: InvalidBody\n");
+                    break;
+                }
                 print_request(buf.borrow(), req.borrow());
             }
             Err(error) => {
-                write_text("Error: ");
-                write_text(error_name(error.kind.borrow()));
-                write_text("\n");
+                write_str("Error: ");
+                write_str(error_name(error.kind.borrow()));
+                write_str("\n");
             }
         }
     }
-    write_text("\n");
+    write_str("\n");
     0
 }

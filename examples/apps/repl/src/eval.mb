@@ -4,7 +4,7 @@
 // following one).
 
 use parser;
-use self::parser::{Cursor, Expr, parse_expr};
+use self::parser::{Expr, parse_line};
 
 // Folds the operands of a call. Returns an error for an unknown operator, a
 // missing operand, or division by zero.
@@ -51,7 +51,8 @@ fn eval_call(op: u32, args: borrow List<Box<Expr>>) -> i32 ! Error {
         }
     }
     if op == 45 && count == 1 {
-        acc = 0 - acc;
+        if acc == -2147483648 { return Err(Error { code: 5 }); }
+        acc = -acc;
     }
     Ok(acc as i32)
 }
@@ -68,14 +69,8 @@ pub fn eval_expr(expr: borrow Expr) -> i32 ! Error {
 // a syntax error or an evaluation error.
 fn evaluate_text(text: string) -> i32? {
     var src: List<u32> = [];
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => src.push(byte as u32),
-            None => {}
-        }
-    }
-    var cur := Cursor { pos: 0 };
-    match parse_expr(src.borrow(), cur.share()) {
+    loop ch in text { src.push(ch as u32); }
+    match parse_line(src.borrow()) {
         Ok(expr) => match eval_expr(expr.borrow()) {
             Ok(value) => Some(value),
             Err(_) => None,
@@ -129,4 +124,16 @@ test fn test_syntax_errors() {
     assert(match evaluate_text("(+ 1") { Some(_) => false, None => true });
     assert(match evaluate_text(")") { Some(_) => false, None => true });
     assert(match evaluate_text("12ab") { Some(_) => false, None => true });
+}
+
+test fn signed_minimum_is_a_result_but_cannot_be_negated() {
+    assert((evaluate_text("(* -32768 65536)") ?? 0) == -2147483648);
+    assert(evaluate_text("(- (* -32768 65536))").is_none());
+}
+
+test fn literal_limit_and_trailing_tokens() {
+    assert((evaluate_text("-200000000") ?? 0) == -200000000);
+    assert(evaluate_text("200000001").is_none());
+    assert(evaluate_text("1 2").is_none());
+    assert(evaluate_text("(+ 1 2))").is_none());
 }

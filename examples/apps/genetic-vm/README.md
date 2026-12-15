@@ -18,7 +18,7 @@ Behavior notes:
 
 - The PRNG seed is fixed, so the same target always produces the same
   generations. Only the target text changes the output.
-- Target input keeps printable ASCII scalars and drops everything else,
+- Prompts use `write_str`. Target input keeps printable ASCII scalars and drops everything else,
   including the carriage return of CRLF line endings. Targets are capped at 24
   characters.
 - An empty line, or end of input before any target, uses the default target

@@ -38,11 +38,7 @@ pub fn empty_graph() -> FlowGraph {
 
 // Returns a new list holding the same scalars as `items`.
 fn copy_list(items: borrow List<u32>) -> List<u32> {
-    var out: List<u32> = [];
-    loop value in items {
-        out.push(value);
-    }
-    out
+    [..items]
 }
 
 // True when both lists hold the same scalars in the same order.
@@ -77,15 +73,9 @@ pub fn matches_text(items: borrow List<u32>, expected: string) -> bool {
     true
 }
 
-// Builds a scalar list from ASCII text.
 pub fn scalars_of(text: string) -> List<u32> {
     var out: List<u32> = [];
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => out.push(byte as u32),
-            None => out.push(0),
-        }
-    }
+    loop ch in text { out.push(ch as u32); }
     out
 }
 
@@ -122,7 +112,7 @@ fn parse_node(line: borrow List<u32>, start: u32) -> Node ! ParseError {
         return Err(fail(ParseKind::InvalidId));
     }
     loop i in start..open {
-        if is_space(line[i]) {
+        if line[i] < 33 || line[i] > 126 || line[i] == 93 {
             return Err(fail(ParseKind::InvalidId));
         }
     }
@@ -130,14 +120,8 @@ fn parse_node(line: borrow List<u32>, start: u32) -> Node ! ParseError {
     if close >= line.len() {
         return Err(fail(ParseKind::MissingBracket));
     }
-    var id: List<u32> = [];
-    loop i in start..open {
-        id.push(line[i]);
-    }
-    var label: List<u32> = [];
-    loop i in open + 1..close {
-        label.push(line[i]);
-    }
+    let id: List<u32> = [loop i in start..open { line[i] }];
+    let label: List<u32> = [loop i in open + 1..close { line[i] }];
     Ok(Node { id: id, label: label })
 }
 
@@ -186,6 +170,10 @@ pub fn parse_mermaid_line(line: borrow List<u32>, graph: share FlowGraph) -> boo
     }
     let to_start := skip_spaces(line, arrow + 3);
     let to_node := parse_node(line, to_start)?;
+    let end := find_scalar(line, to_start, 93);
+    if skip_spaces(line, end + 1) < line.len() {
+        return Err(fail(ParseKind::MissingArrow));
+    }
     let from_id := copy_list(from_node.id.borrow());
     let to_id := copy_list(to_node.id.borrow());
     if !has_node(graph.nodes.borrow(), from_id.borrow()) {
@@ -288,4 +276,14 @@ test fn test_simple_edge_render() {
             "+-------+\n| Start |\n+-------+\n    |\n    v\n+---------+\n| Process |\n+---------+\n\n",
         ),
     );
+}
+
+test fn malformed_edges_leave_the_graph_unchanged() {
+    var graph := empty_graph();
+    let suffix := scalars_of("A[X] --> B[Y] ignored");
+    let bad_id := scalars_of("é[Label]");
+    assert(parse_mermaid_line(suffix.borrow(), graph.share()).is_err());
+    assert(parse_mermaid_line(bad_id.borrow(), graph.share()).is_err());
+    assert(graph.nodes.len() == 0);
+    assert(graph.edges.len() == 0);
 }

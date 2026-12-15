@@ -12,7 +12,7 @@ mutate them with a fixed-seed xorshift32 PRNG.
   pass, `mutate_agent` (xorshift32 mutation), `tick_arena`, `evolve_arena`
   (elitist selection), and the `test fn` checks.
 - [src/main.mb](src/main.mb): the stdin/stdout command loop built on the
-  `memobits:console` host imports `read_scalar` and `write_scalar`, with
+  `memobits:console` host imports `read_scalar`, `write_scalar` and `write_str`, with
   `[host.cli]` in [project.toml](project.toml). `main() -> i32`
   returns the generation count.
 

@@ -157,11 +157,8 @@ fn next_velocity(flock: borrow Flock, index: u32) -> Vector2 {
 // Advances the whole flock by one step. Every velocity is computed from the
 // old positions first, then velocities and positions are written back.
 pub fn update_boids(flock: share Flock) {
-    var next: List<Vector2> = [];
     let n := flock.boids.len();
-    loop i in 0..n {
-        next.push(next_velocity(flock.borrow(), i));
-    }
+    let next: List<Vector2> = [loop i in 0..n { next_velocity(flock.borrow(), i) }];
     loop i in 0..n {
         flock.boids[i].vel.x = next[i].x;
         flock.boids[i].vel.y = next[i].y;

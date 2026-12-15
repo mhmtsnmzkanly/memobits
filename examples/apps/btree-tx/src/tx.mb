@@ -82,14 +82,12 @@ pub fn tx_commit(tm: share TransactionManager) -> bool {
 // Reverts the logged writes, newest record first. The log is only borrowed,
 // so the caller clears it afterwards.
 fn undo_all(tree: share Tree, log: borrow List<UndoRecord>) {
-    loop i in 0..log.len() {
-        let j := log.len() - 1 - i;
+    loop j in 0..log.len() reversed {
         let key := log[j].key;
-        let old_value := log[j].old_value;
         if log[j].existed {
-            let _ := tree.insert(key, old_value);
+            assert(tree.insert(key, log[j].old_value));
         } else {
-            let _ := tree.delete(key);
+            assert(tree.delete(key));
         }
     }
 }
@@ -165,4 +163,17 @@ test fn test_undo_log_integrity() {
     // COMMIT and ROLLBACK need an active transaction.
     assert(!tx_commit(tm.share()));
     assert(!tx_rollback(tm.share(), tree.share()));
+}
+
+test fn rollback_at_capacity_restores_deleted_keys() {
+    var tree := new_tree();
+    var tm := new_manager();
+    var key := 0u64;
+    loop if tree.insert(key, 17) { key++; }
+    let nodes := tree.node_count();
+    assert(tx_begin(tm.share()));
+    assert(tx_remove(tm.share(), tree.share(), key - 1));
+    assert(tx_rollback(tm.share(), tree.share()));
+    assert(tree.get_or(key - 1, 0) == 17);
+    assert(tree.node_count() == nodes);
 }

@@ -5,6 +5,7 @@ use self::boids::{Flock, WIDTH, HEIGHT, new_flock, update_boids};
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
 const EOF: u32 = 0x11_0000;
 const NEWLINE: u32 = 10;
@@ -12,18 +13,6 @@ const STEP_QUIT: i32 = -1;
 const STEP_INVALID: i32 = -2;
 const STEP_EOF: i32 = -3;
 const MAX_STEPS: i32 = 200;
-
-fn put_text(text: string) {
-    var offset: u32 = 0;
-    loop {
-        if offset == text.len() { break; }
-        match text.byte_at(offset) {
-            Some(byte) => write_scalar(byte as u32),
-            None => { return; }
-        }
-        offset += 1;
-    }
-}
 
 fn put_number(value: u32) {
     if value >= 10 {
@@ -58,11 +47,22 @@ fn render(flock: borrow Flock) {
     write_scalar(NEWLINE);
 }
 
+fn append_digit(count: i32, digit: i32) -> i32 {
+    let next := count * 10 + digit;
+    if next > MAX_STEPS { MAX_STEPS } else { next }
+}
+
+test fn long_step_counts_stay_capped() {
+    var count := 0;
+    loop _ in 0..10 { count = append_digit(count, 9); }
+    assert(count == MAX_STEPS);
+}
+
 // Reads one line. Blank means one step; digits give a step count; q quits.
 // Returns the step count, or STEP_QUIT, STEP_INVALID, or STEP_EOF.
 fn read_steps() -> i32 {
     var count: i32 = 0;
-    var digits := 0;
+    var has_digits := false;
     var quit := false;
     var invalid := false;
     loop {
@@ -73,8 +73,8 @@ fn read_steps() -> i32 {
             continue;
         }
         if value >= 48 && value <= 57 {
-            count = count * 10 + (value - 48) as i32;
-            digits += 1;
+            has_digits = true;
+            count = append_digit(count, (value - 48) as i32);
         } else if value == 113 || value == 81 {
             quit = true;
         } else {
@@ -83,8 +83,8 @@ fn read_steps() -> i32 {
     }
     if quit { return STEP_QUIT; }
     if invalid { return STEP_INVALID; }
-    if digits == 0 { return 1; }
-    if count > MAX_STEPS { MAX_STEPS } else { count }
+    if !has_digits { return 1; }
+    count
 }
 
 fn main() -> i32 {
@@ -92,15 +92,15 @@ fn main() -> i32 {
     var generation: u32 = 0;
     render(flock.borrow());
     loop {
-        put_text("Steps (or press enter for 1 step): ");
+        write_str("Steps (or press enter for 1 step): ");
         let steps := read_steps();
         if steps == STEP_EOF {
-            put_text("\nInput ended.\n");
+            write_str("\nInput ended.\n");
             break;
         }
         if steps == STEP_QUIT { break; }
         if steps == STEP_INVALID {
-            put_text("Please enter a number of steps, or q to quit.\n");
+            write_str("Please enter a number of steps, or q to quit.\n");
             continue;
         }
         loop _ in 0..steps {
@@ -109,8 +109,8 @@ fn main() -> i32 {
         }
         render(flock.borrow());
     }
-    put_text("Generations simulated: ");
+    write_str("Generations simulated: ");
     put_number(generation);
-    put_text("\n");
+    write_str("\n");
     0
 }

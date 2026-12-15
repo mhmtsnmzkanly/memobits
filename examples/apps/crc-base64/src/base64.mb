@@ -12,12 +12,11 @@ fn sextet(src: borrow string, i: u32) -> u32 {
 }
 
 // Encodes `src` into `out` (RFC 4648, with padding). Returns the length.
-pub fn encode(src: borrow string, out: share Buf) -> u32 {
+pub fn encode(src: borrow string, out: share Buf) -> u32 ! CodecError {
     let n := src.len();
+    if n > 48 { return Err(CodecError { code: 1, position: n }); }
     var o: u32 = 0;
-    var i: u32 = 0;
-    loop {
-        if i >= n { break; }
+    loop i in 0u32..n step 3 {
         let b0 := sextet(src, i);
         let b1 := sextet(src, i + 1);
         let b2 := sextet(src, i + 2);
@@ -27,9 +26,8 @@ pub fn encode(src: borrow string, out: share Buf) -> u32 {
         out[o + 2] = if i + 1 < n { tables::B64_ALPHABET[(word >> 6) & 63_u32] } else { 61u8 };
         out[o + 3] = if i + 2 < n { tables::B64_ALPHABET[word & 63_u32] } else { 61u8 };
         o += 4;
-        i += 3;
     }
-    o
+    Ok(o)
 }
 
 fn value_of(c: u8) -> u32 {
@@ -51,19 +49,20 @@ fn value_of(c: u8) -> u32 {
 
 // Decodes `len` Base64 bytes from `src` into `out`. Returns the byte count.
 pub fn decode(src: borrow Buf, len: u32, out: share Buf) -> u32 ! CodecError {
-    if len % 4 != 0 {
+    if len > 64 || len % 4 != 0 {
         return Err(CodecError { code: 1, position: len });
     }
     var o: u32 = 0;
-    var i: u32 = 0;
-    loop {
-        if i >= len { break; }
+    loop i in 0u32..len step 4 {
         var word: u32 = 0;
         var pad: u32 = 0;
         loop k in 0u32..4 {
             let c := src[i + k];
             if c == 61u8 {
-                pad += 1;
+                if i + 4 != len || k < 2 {
+                    return Err(CodecError { code: 2, position: i + k });
+                }
+                pad++;
                 word = word << 6;
             } else {
                 let v := value_of(c);
@@ -77,7 +76,6 @@ pub fn decode(src: borrow Buf, len: u32, out: share Buf) -> u32 ! CodecError {
         if pad < 2 { out[o + 1] = ((word >> 8) & 255_u32) as u8; }
         if pad < 1 { out[o + 2] = (word & 255_u32) as u8; }
         o += 3 - pad;
-        i += 4;
     }
     Ok(o)
 }
@@ -96,7 +94,7 @@ fn text_matches(buf: borrow Buf, len: u32, expected: borrow string) -> bool {
 
 fn encode_matches(plain: string, expected: string) -> bool {
     var out: Buf = [0u8; 64];
-    let n := encode(plain.borrow(), out.share());
+    let n := try encode(plain.borrow(), out.share()) else { return false; };
     text_matches(out.borrow(), n, expected.borrow())
 }
 
@@ -114,7 +112,7 @@ test fn rfc4648_vectors() {
 test fn decode_round_trip() {
     var enc: Buf = [0u8; 64];
     let plain := "Hello, Memobits!";
-    let n := encode(plain.borrow(), enc.share());
+    let n := try encode(plain.borrow(), enc.share()) else { 0u32 };
     var dec: Buf = [0u8; 64];
     let m := try decode(enc.borrow(), n, dec.share()) else { 0u32 };
     assert(m == 16);
@@ -138,4 +136,30 @@ test fn decode_rejects_bad_symbol() {
     var dec: Buf = [0u8; 64];
     let r := decode(enc.borrow(), 4, dec.share());
     assert(r.is_err());
+}
+
+test fn padding_is_confined_to_the_last_two_positions() {
+    var enc: Buf = [61u8; 64];
+    var dec: Buf = [0u8; 64];
+    assert(decode(enc.borrow(), 4, dec.share()).is_err());
+    enc[0] = 65u8;
+    assert(decode(enc.borrow(), 4, dec.share()).is_err());
+    enc[1] = 65u8;
+    assert(decode(enc.borrow(), 8, dec.share()).is_err());
+    assert(decode(enc.borrow(), 4, dec.share()).is_ok());
+    enc[3] = 65u8;
+    assert(decode(enc.borrow(), 4, dec.share()).is_err());
+}
+
+test fn buffer_limits_are_checked_before_indexing() {
+    var enc: Buf = [0u8; 64];
+    var dec: Buf = [0u8; 64];
+    let fits := "123456781234567812345678123456781234567812345678";
+    let too_long := "1234567812345678123456781234567812345678123456789";
+    assert(encode(too_long.borrow(), enc.share()).is_err());
+    let n := try encode(fits.borrow(), enc.share()) else { 0u32 };
+    assert(n == 64);
+    assert(decode(enc.borrow(), 68, dec.share()).is_err());
+    let size := try decode(enc.borrow(), n, dec.share()) else { 0u32 };
+    assert(text_matches(dec.borrow(), size, fits.borrow()));
 }

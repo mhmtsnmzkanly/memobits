@@ -100,17 +100,13 @@ pub fn fp_sqrt(x: i64) -> i64 ! MathError {
 
 // Formats a Q43.20 value as a decimal string with 3 fractional digits.
 pub fn format_fp3(v: i64) -> string {
-    var out := "";
-    var mag := v;
-    if v < 0i64 {
-        out.push_str("-");
-        mag = -v;
-    }
-    let scaled := (mag * 1000i64 + FP_HALF) >> FP_SHIFT;
-    let whole := scaled / 1000i64;
-    let frac := scaled % 1000i64;
-    out.push_str("{whole}.{frac:03}");
-    out
+    // Divide before taking magnitudes so the minimum signed value fits.
+    let whole := (v / FP_ONE).abs();
+    let remainder := (v % FP_ONE).abs();
+    let rounded := (remainder * 1000i64 + FP_HALF) >> FP_SHIFT;
+    let integer := whole + rounded / 1000i64;
+    let frac := rounded % 1000i64;
+    if v < 0 { "-{integer}.{frac:03}" } else { "{integer}.{frac:03}" }
 }
 
 pub type Vec3 {
@@ -232,4 +228,12 @@ test fn fp_format_negative_and_positive() {
     assert(s1.starts_with("-1.250"));
     let s2 := format_fp3(from_milli(50i64));
     assert(s2.starts_with("0.050"));
+}
+
+test fn format_extremes_and_rounding_carry() {
+    let minimum := format_fp3(-9223372036854775808i64);
+    let maximum := format_fp3(9223372036854775807i64);
+    assert(minimum.starts_with("-8796093022208.000"));
+    assert(maximum.starts_with("8796093022208.000"));
+    assert(format_fp3(FP_ONE - 1).starts_with("1.000"));
 }

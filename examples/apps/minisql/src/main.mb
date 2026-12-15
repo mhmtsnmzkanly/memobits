@@ -4,48 +4,21 @@
 //   SELECT *
 //   SELECT * WHERE <id|age|score> <=|<|> <number>
 //   EXIT
-// read_line returns None at EOF; write_scalar writes one scalar.
+// read_line returns None at EOF; write_str writes UTF-8 text.
 use table;
 use self::table::{Row, Table, new_table, insert_row, select_all, select_where};
 use parser;
 use self::parser::{Statement, tokenize, parse_statement};
 
 extern fn read_line() -> string?;
-extern fn write_scalar(value: u32);
-
-// Writes an ASCII string to standard output, one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
-
-// Writes an unsigned decimal number without relying on host helpers.
-fn write_number(value: u32) {
-    if value >= 10 {
-        write_number(value / 10);
-    }
-    write_scalar(48 + value % 10);
-}
+extern fn write_str(text: string);
 
 // Reads one line from the host into `line` as scalars, without its ending.
 // Returns false when the input ended before any line was read.
 fn read_line_scalars(line: share List<u32>) -> bool {
     match read_line() {
         Some(text) => {
-            var offset := 0u32;
-            loop if offset < text.len() {
-                match text.next_scalar(offset) {
-                    Some((value, next)) => {
-                        line.push(value);
-                        offset = next;
-                    }
-                    None => { offset = text.len(); }
-                }
-            }
+            loop ch in text { line.push(ch as u32); }
             true
         }
         None => false,
@@ -54,26 +27,20 @@ fn read_line_scalars(line: share List<u32>) -> bool {
 
 // Prints rows as a plain text table with a header and a row count.
 fn print_rows(rows: borrow List<Row>) {
-    write_text("id | age | score\n");
+    write_str("id | age | score\n");
     loop row in rows {
-        write_number(row.id);
-        write_text(" | ");
-        write_number(row.age);
-        write_text(" | ");
-        write_number(row.score);
-        write_scalar(10);
+        write_str("{row.id} | {row.age} | {row.score}\n");
     }
-    write_number(rows.len());
-    write_text(" row(s)\n");
+    write_str("{rows.len()} row(s)\n");
 }
 
 fn main() -> i32 {
     var table := new_table();
     loop {
-        write_text("sql> ");
+        write_str("sql> ");
         var line: List<u32> = [];
         if !read_line_scalars(line.share()) {
-            write_text("\nEnd of input.\n");
+            write_str("\nEnd of input.\n");
             return 0;
         }
         let words := tokenize(line.borrow());
@@ -84,7 +51,7 @@ fn main() -> i32 {
             Ok(statement) => match statement {
                 Statement::Insert(row) => {
                     insert_row(table.share(), row);
-                    write_text("OK\n");
+                    write_str("OK\n");
                 }
                 Statement::SelectAll => {
                     let rows := select_all(table.borrow());
@@ -95,15 +62,11 @@ fn main() -> i32 {
                     print_rows(rows.borrow());
                 }
                 Statement::Exit => {
-                    write_text("Bye\n");
+                    write_str("Bye\n");
                     return 0;
                 }
             }
-            Err(error) => {
-                write_text("Error ");
-                write_number(error.code);
-                write_text(": invalid statement\n");
-            }
+            Err(error) => write_str("Error {error.code}: invalid statement\n"),
         }
     }
 }

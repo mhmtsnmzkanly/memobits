@@ -33,7 +33,7 @@ Blank lines are ignored. Integer literals are limited to magnitudes of at most
 - [src/eval.mb](src/eval.mb): the evaluator, the `Error` codes, and the
   `test fn` checks, including a helper that parses and evaluates a string.
 - [src/main.mb](src/main.mb): the terminal loop. It reads a line with
-  `read_line`, writes text and decimal integers with `write_scalar`, and
+  `read_line`, iterates Unicode scalars and uses `write_str` with interpolation, and
   returns `0` at `exit` or EOF.
 
 Run from the repository root. The REPL reads standard input, so pipe or redirect
@@ -61,7 +61,7 @@ cargo run -p memobits-cli -- test --project examples/apps/repl/project.toml --al
 The report ends with:
 
 ```text
-test result: ok. 9 passed; 0 failed; 0 filtered out
+test result: ok. 11 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output
@@ -79,11 +79,15 @@ Result: i32(0)
 ```stdin
 (+ 10 20)
 42
+(* -32768 65536)
+(- (* -32768 65536))
 exit
 ```
 
 ```text
 mlisp> => 30
 mlisp> => 42
+mlisp> => -2147483648
+mlisp> error: evaluation failed
 mlisp> Result: i32(0)
 ```

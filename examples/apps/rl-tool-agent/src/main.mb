@@ -9,40 +9,15 @@ use self::qlearning::{Rollout, new_table, train, greedy_rollout};
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
-// Writes an ASCII string to standard output, one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
-
-// Writes the decimal digits of a non-negative value.
-fn write_digits(value: u32) {
-    if value >= 10 {
-        write_digits(value / 10);
-    }
-    write_scalar(48 + value % 10);
-}
-
-// Writes a signed integer as decimal text.
-fn write_number(value: i32) {
-    if value < 0 {
-        write_scalar(45);
-        write_digits((0 - value) as u32);
-    } else {
-        write_digits(value as u32);
-    }
-}
+fn write_number(value: i32) { write_str("{value}"); }
 
 fn write_flag(flag: bool) {
     if flag {
-        write_text("yes");
+        write_str("yes");
     } else {
-        write_text("no");
+        write_str("no");
     }
 }
 
@@ -133,41 +108,41 @@ fn draw_path(rollout: borrow Rollout) {
 }
 
 fn report(rollout: borrow Rollout) {
-    write_text("Treasure reached: ");
+    write_str("Treasure reached: ");
     write_flag(rollout.reached);
-    write_text("\nHas key: ");
+    write_str("\nHas key: ");
     write_flag(rollout.got_key);
-    write_text("\nHas plank: ");
+    write_str("\nHas plank: ");
     write_flag(rollout.got_plank);
-    write_text("\nSteps: ");
+    write_str("\nSteps: ");
     write_number(rollout.steps);
-    write_text("\nTotal reward: ");
+    write_str("\nTotal reward: ");
     write_number(rollout.total_reward);
-    write_text("\n");
+    write_str("\n");
 }
 
 fn main() -> i32 {
     let grid := build_grid();
     var q := new_table();
     var rng := make_prng(7);
-    write_text("Key-door-bridge Q-learning agent.\n");
-    write_text("Commands: train N, watch, reset, quit\n");
+    write_str("Key-door-bridge Q-learning agent.\n");
+    write_str("Commands: train N, watch, reset, quit\n");
     loop {
-        write_text("rl> ");
+        write_str("rl> ");
         let command := read_command();
         if command == 0x11_0000 {
-            write_text("\nInput ended.\n");
+            write_str("\nInput ended.\n");
             return 0;
         }
         if command == 116 {
             let episodes := read_argument();
             if episodes < 0 {
-                write_text("Usage: train N\n");
+                write_str("Usage: train N\n");
             } else {
                 let _ := train(q.share(), rng.share(), grid.borrow(), episodes);
-                write_text("Trained ");
+                write_str("Trained ");
                 write_number(episodes);
-                write_text(" episodes.\n");
+                write_str(" episodes.\n");
                 let rollout := greedy_rollout(q.borrow(), grid.borrow());
                 report(rollout.borrow());
             }
@@ -180,14 +155,14 @@ fn main() -> i32 {
         } else if command == 114 {
             let _ := read_argument();
             q = new_table();
-            write_text("Q-table reset.\n");
+            write_str("Q-table reset.\n");
         } else if command == 113 {
             let _ := read_argument();
-            write_text("Goodbye.\n");
+            write_str("Goodbye.\n");
             return 0;
         } else {
             let _ := read_argument();
-            write_text("Unknown command.\n");
+            write_str("Unknown command.\n");
         }
     }
 }

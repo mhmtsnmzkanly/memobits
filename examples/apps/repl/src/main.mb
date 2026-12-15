@@ -2,55 +2,19 @@
 // Each line is parsed and evaluated: "mlisp> " prompts, "=> N" shows the
 // result, and "exit" or end of input stops the session.
 use parser;
-use self::parser::{Cursor, parse_expr};
+use self::parser::{Cursor, parse_line};
 use eval;
 use self::eval::eval_expr;
 
 extern fn read_line() -> string?;
-extern fn write_scalar(value: u32);
-
-// Writes an ASCII string one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
-
-// Writes a non-negative integer in decimal.
-fn write_unsigned(value: u32) {
-    if value >= 10 {
-        write_unsigned(value / 10);
-    }
-    write_scalar(48 + value % 10);
-}
-
-fn write_int(value: i32) {
-    if value < 0 {
-        write_scalar(45);
-        write_unsigned((0 - value) as u32);
-    } else {
-        write_unsigned(value as u32);
-    }
-}
+extern fn write_str(text: string);
 
 // Reads one line from the host into `line` as scalars, without its ending.
 // Returns false when the input ended before any line was read.
 fn read_line_scalars(line: share List<u32>) -> bool {
     match read_line() {
         Some(text) => {
-            var offset := 0u32;
-            loop if offset < text.len() {
-                match text.next_scalar(offset) {
-                    Some((value, next)) => {
-                        line.push(value);
-                        offset = next;
-                    }
-                    None => { offset = text.len(); }
-                }
-            }
+            loop ch in text { line.push(ch as u32); }
             true
         }
         None => false,
@@ -68,7 +32,7 @@ fn is_blank(line: borrow List<u32>) -> bool {
     blank
 }
 
-// True when the line is exactly "exit", ignoring surrounding spaces.
+// True when the line is exactly "exit", ignoring leading spaces.
 fn is_exit(line: borrow List<u32>) -> bool {
     var cur := Cursor { pos: 0 };
     parser::skip_spaces(line, cur.share());
@@ -84,10 +48,10 @@ fn is_exit(line: borrow List<u32>) -> bool {
 
 fn main() -> i32 {
     loop {
-        write_text("mlisp> ");
+        write_str("mlisp> ");
         var line: List<u32> = [];
         if !read_line_scalars(line.share()) {
-            write_scalar(10);
+            write_str("\n");
             break;
         }
         if is_blank(line.borrow()) {
@@ -96,17 +60,12 @@ fn main() -> i32 {
         if is_exit(line.borrow()) {
             break;
         }
-        var cur := Cursor { pos: 0 };
-        match parse_expr(line.borrow(), cur.share()) {
+        match parse_line(line.borrow()) {
             Ok(expr) => match eval_expr(expr.borrow()) {
-                Ok(value) => {
-                    write_text("=> ");
-                    write_int(value);
-                    write_scalar(10);
-                }
-                Err(_) => write_text("error: evaluation failed\n"),
+                Ok(value) => write_str("=> {value}\n"),
+                Err(_) => write_str("error: evaluation failed\n"),
             }
-            Err(_) => write_text("error: syntax\n"),
+            Err(_) => write_str("error: syntax\n"),
         }
     }
     0

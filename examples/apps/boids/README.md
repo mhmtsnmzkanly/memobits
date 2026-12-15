@@ -22,7 +22,7 @@ simulation is deterministic and easy to check.
 Controls:
 
 - press enter to advance one step,
-- type a number (for example `10`) to advance that many steps, capped at 200,
+- type a number (for example `10`) to advance that many steps, capped at 200 even for long digit strings,
 - type `q` to quit, or end input (EOF) to stop.
 
 Behavior notes and current limits:
@@ -49,7 +49,8 @@ Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 `test fn` items in `src/boids.mb` cover the separation force between two close
 boids, the wrap of a boid that leaves the right edge and crosses the top edge,
-and a 60-step run that keeps all twelve boids inside the grid.
+a smaller grid and a 60-step run that keeps all twelve boids inside the grid.
+The input test checks saturation even after ten digits.
 
 ```sh
 cargo run -p memobits-cli -- test --project examples/apps/boids/project.toml --allow console
@@ -58,7 +59,7 @@ cargo run -p memobits-cli -- test --project examples/apps/boids/project.toml --a
 The report ends with:
 
 ```text
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 5 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

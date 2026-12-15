@@ -21,7 +21,10 @@ fn write_buf(buf: borrow base64::Buf, len: u32) {
 
 fn demo(label: string, text: string) {
     var enc: base64::Buf = [0u8; 64];
-    let n := base64::encode(text.borrow(), enc.share());
+    let n := try base64::encode(text.borrow(), enc.share()) else {
+        write_str("input too long\n");
+        return;
+    };
     write_str(label);
     write_str(": crc32=");
     write_hex32(crc::crc32(text.borrow()));

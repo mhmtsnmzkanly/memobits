@@ -45,7 +45,7 @@ and escapes. Text must consist of `a` to `z`.
   splitter block refines every block by its predecessor set, and a split block
   contributes its smaller half to the worklist when it is not already waiting.
   The minimized DFA is renumbered so that its start state is 0.
-- **Limits.** Patterns are capped at 256 scalars per input line. The subset
+- **Limits.** The reader retains at most 257 scalars, drains the line and rejects inputs over 256 scalars. The subset
   construction stops with an error when it would exceed 512 DFA states.
 
 ## Interactive use

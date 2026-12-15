@@ -6,16 +6,7 @@ use self::flow::{empty_graph, parse_mermaid_line, render_ascii_box, matches_text
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
-
-// Writes an ASCII string to standard output, one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
+extern fn write_str(text: string);
 
 fn write_list(items: borrow List<u32>) {
     loop value in items {
@@ -40,11 +31,11 @@ fn read_line(line: share List<u32>) -> bool {
 fn main() -> i32 {
     var graph := empty_graph();
     loop {
-        write_text("flow> ");
+        write_str("flow> ");
         var line: List<u32> = [];
         let got_newline := read_line(line.share());
         if !got_newline && line.len() == 0 {
-            write_text("\nInput ended.\n");
+            write_str("\nInput ended.\n");
             return 0;
         }
         if matches_text(line.borrow(), "exit") {
@@ -55,13 +46,13 @@ fn main() -> i32 {
                 let canvas := render_ascii_box(graph.borrow());
                 write_list(canvas.borrow());
             }
-            Err(_) => write_text("Could not parse: use A[Label] or A[Label] --> B[Label]\n"),
+            Err(_) => write_str("Could not parse: use A[Label] or A[Label] --> B[Label]\n"),
         }
         if !got_newline {
-            write_text("\nInput ended.\n");
+            write_str("\nInput ended.\n");
             return 0;
         }
     }
-    write_text("Bye.\n");
+    write_str("Bye.\n");
     0
 }

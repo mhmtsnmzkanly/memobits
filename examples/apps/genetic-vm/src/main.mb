@@ -15,6 +15,7 @@ use self::evolver::{
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
 const POPULATION_SIZE: u32 = 64;
 const MAX_GENERATIONS: u32 = 500;
@@ -22,16 +23,6 @@ const MAX_GENERATIONS: u32 = 500;
 const MUTATION_RATE: u32 = 30;
 const TARGET_CAPACITY: u32 = 24;
 const SEED: u32 = 2026;
-
-// Writes an ASCII string to standard output, one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => write_scalar(0),
-        }
-    }
-}
 
 // Writes a non-negative integer in decimal.
 fn write_u32(value: u32) {
@@ -79,23 +70,23 @@ fn default_target() -> List<u8> {
 // Prints one progress line: generation, best genes, and fitness out of the
 // target length.
 fn report(generation: u32, individuals: borrow List<Individual>, best: u32, length: u32) {
-    write_text("Generation ");
+    write_str("Generation ");
     write_u32(generation);
-    write_text(": best '");
+    write_str(": best '");
     write_genes(individuals[best].genes.borrow());
-    write_text("' fitness ");
+    write_str("' fitness ");
     write_u32(individuals[best].fitness);
-    write_text("/");
+    write_str("/");
     write_u32(length);
     write_scalar(10);
 }
 
 fn main() -> i32 {
-    write_text("Target string: ");
+    write_str("Target string: ");
     var target := read_target();
     write_scalar(10);
     if target.len() == 0 {
-        write_text("Using default target 'memobits'.\n");
+        write_str("Using default target 'memobits'.\n");
         target = default_target();
     }
     let length := target.len();
@@ -110,17 +101,17 @@ fn main() -> i32 {
             last_best = best_fitness;
         }
         if best_fitness == length {
-            write_text("Target reached at generation ");
+            write_str("Target reached at generation ");
             write_u32(pop.generation);
-            write_text(".\n");
+            write_str(".\n");
             return 0;
         }
         if pop.generation >= MAX_GENERATIONS {
-            write_text("Stopped at the generation limit with best fitness ");
+            write_str("Stopped at the generation limit with best fitness ");
             write_u32(last_best);
-            write_text("/");
+            write_str("/");
             write_u32(length);
-            write_text(".\n");
+            write_str(".\n");
             return 1;
         }
         crossover_and_mutate(pop.share(), rng.share(), target.borrow(), MUTATION_RATE);

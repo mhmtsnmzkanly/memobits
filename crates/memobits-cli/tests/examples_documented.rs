@@ -237,17 +237,7 @@ fn sample_session_examples_match_documented_output() {
             &stdin_data,
         );
         let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
-        let artifact = run_with_stdin(
-            &[
-                "run",
-                wasm_arg,
-                "--project",
-                manifest_arg,
-                "--allow",
-                "console",
-            ],
-            &stdin_data,
-        );
+        let artifact = run_with_stdin(&["run", wasm_arg, "--allow", "console"], &stdin_data);
 
         let result = std::panic::catch_unwind(|| {
             check_clean_success(&format!("{name} sample build"), &build);
@@ -323,4 +313,46 @@ fn every_example_is_formatted() {
         ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn console_examples_handle_full_buffers_and_long_input() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps");
+    let run = |name: &str, input: &str| {
+        let manifest = examples.join(name).join("project.toml");
+        let args = [
+            "run",
+            "--project",
+            manifest.to_str().unwrap(),
+            "--allow",
+            "console",
+        ];
+        artifact_stdout(name, &run_with_stdin(&args, input))
+    };
+
+    let prefix = "GET / HTTP/1.1\nHost: ";
+    let host = "a".repeat(512 - prefix.len() - 2);
+    let full = run("http11-parser", &format!("{prefix}{host}\n\n"));
+    assert!(full.contains("Body: 0 bytes"));
+    let excess = run("http11-parser", &format!("{prefix}{host}a\n\n"));
+    assert!(excess.contains("Error: InvalidHead"));
+    let whitespace = run(
+        "http11-parser",
+        "POST / HTTP/1.1\nHost: a\nContent-Length: 3\n \nX: y\n\nabc",
+    );
+    assert!(whitespace.contains("Error: MalformedHeaders"));
+    for length in [3, 512] {
+        let input = format!("POST / HTTP/1.1\nHost: a\nContent-Length: {length}\n\nab");
+        let output = run("http11-parser", &input);
+        assert!(output.contains("Error: InvalidBody"));
+        assert!(!output.contains("Body: "));
+    }
+    let steps = run("boids", "9999999999\nq\n");
+    assert!(steps.contains("Generations simulated: 200"));
+    let pattern = run(
+        "regex-dfa",
+        &format!("{}\npattern: a\ntext: a\n", "a".repeat(300)),
+    );
+    assert!(pattern.contains("error: line too long"));
+    assert!(pattern.contains("regex> MATCH"));
 }

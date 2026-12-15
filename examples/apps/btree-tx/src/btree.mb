@@ -20,8 +20,8 @@ pub const CAP: u32 = 4;
 pub const SLOT: u32 = 6;
 // Words per node block: count, leaf flag, SLOT keys, SLOT values.
 pub const NODE_WORDS: u32 = 14;
-// Upper bound on arena nodes. Inserts are refused when fewer than MARGIN
-// free node slots remain, which covers a split cascade up to the root.
+// Upper bound on arena nodes. Only inserts that need a split must reserve
+// MARGIN free slots for a possible split cascade up to the root.
 pub const MAX_NODES: u32 = 1024;
 pub const MARGIN: u32 = 16;
 
@@ -279,12 +279,9 @@ fn record_path(arena: borrow List<u64>, key: u64, path: share List<u32>, slots: 
     }
 }
 
-// Inserts or updates `key`. Returns false, changing nothing, when the arena is
-// nearly full, so the caller can report a full tree.
+// Inserts or updates `key`. Returns false, changing nothing, when a split
+// would need the reserved margin, so the caller can report a full tree.
 fn insert_in(arena: share List<u64>, key: u64, value: u64) -> bool {
-    if node_count_in(arena.borrow()) + MARGIN > MAX_NODES {
-        return false;
-    }
     var path: List<u32> = [];
     var slots: List<u32> = [];
     record_path(arena.borrow(), key, path.share(), slots.share());
@@ -294,6 +291,12 @@ fn insert_in(arena: share List<u64>, key: u64, value: u64) -> bool {
     if pos < key_count(arena.borrow(), leaf) && arena[key_slot(leaf, pos)] == key {
         arena[val_slot(leaf, pos)] = value;
         return true;
+    }
+    // Updates and filling a vacant slot never split a node. In particular,
+    // rollback must be able to undo a deletion even at the arena limit.
+    if key_count(arena.borrow(), leaf) == CAP
+        && node_count_in(arena.borrow()) + MARGIN > MAX_NODES {
+        return false;
     }
     leaf_insert_at(arena.share(), leaf, pos, key, value);
 
@@ -368,7 +371,7 @@ pub extend Tree {
         get_or_in(self.arena.borrow(), key, fallback)
     }
 
-    // Inserts or updates `key`; false when the arena is nearly full.
+    // Inserts or updates `key`; returns false if a split lacks space.
     pub fn insert(share self, key: u64, value: u64) -> bool {
         insert_in(self.arena.share(), key, value)
     }

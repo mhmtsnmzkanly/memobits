@@ -9,19 +9,10 @@ use self::dfa::Compiled;
 
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
+extern fn write_str(text: string);
 
 // Pattern and text lines are capped so the automata stay bounded.
 const MAX_LINE: u32 = 256;
-
-// Writes an ASCII string one byte at a time.
-fn write_text(text: string) {
-    loop i in 0..text.len() {
-        match text.byte_at(i) {
-            Some(byte) => write_scalar(byte as u32),
-            None => {}
-        }
-    }
-}
 
 // Writes a non-negative integer in decimal.
 fn write_number(value: u32) {
@@ -44,7 +35,8 @@ fn read_line(line: share List<u32>) -> bool {
         if value == 10 {
             return true;
         }
-        line.push(value);
+        // Keep one extra scalar to signal overflow, then drain the line.
+        if line.len() <= MAX_LINE { line.push(value); }
     }
 }
 
@@ -99,29 +91,29 @@ fn all_letters(text: borrow List<u32>) -> bool {
 }
 
 fn report_compiled(machine: borrow Compiled) {
-    write_text("ast nodes: ");
+    write_str("ast nodes: ");
     write_number(machine.ast_nodes);
-    write_text("\nnfa states: ");
+    write_str("\nnfa states: ");
     write_number(machine.nfa_states);
-    write_text("\ndfa states: ");
+    write_str("\ndfa states: ");
     write_number(machine.dfa_states);
-    write_text("\nminimized dfa states: ");
+    write_str("\nminimized dfa states: ");
     write_number(machine.min_states);
-    write_text("\n");
+    write_str("\n");
 }
 
 fn main() -> i32 {
     var machine := dfa::empty_machine();
     var have_pattern := false;
     loop {
-        write_text("regex> ");
+        write_str("regex> ");
         var line: List<u32> = [];
         if !read_line(line.share()) {
             write_scalar(10);
             break;
         }
         if line.len() > MAX_LINE {
-            write_text("error: line too long\n");
+            write_str("error: line too long\n");
             continue;
         }
         if has_prefix(line.borrow(), "pattern:") {
@@ -135,33 +127,33 @@ fn main() -> i32 {
                 Err(error) => {
                     have_pattern = false;
                     if error.code == 1 {
-                        write_text("error: syntax error at offset ");
+                        write_str("error: syntax error at offset ");
                         write_number(error.offset);
-                        write_text("\n");
+                        write_str("\n");
                     } else {
-                        write_text("error: automaton exceeds the state limit\n");
+                        write_str("error: automaton exceeds the state limit\n");
                     }
                 }
             }
         } else if has_prefix(line.borrow(), "text:") {
             if !have_pattern {
-                write_text("error: no pattern compiled yet\n");
+                write_str("error: no pattern compiled yet\n");
                 continue;
             }
             let text := trimmed(line.borrow(), 5);
             if !all_letters(text.borrow()) {
-                write_text("error: text may contain only the letters a-z\n");
+                write_str("error: text may contain only the letters a-z\n");
                 continue;
             }
             if dfa::run(machine.trans.borrow(), machine.accepting.borrow(), text.borrow()) {
-                write_text("MATCH\n");
+                write_str("MATCH\n");
             } else {
-                write_text("NO MATCH\n");
+                write_str("NO MATCH\n");
             }
         } else if trimmed(line.borrow(), 0).len() == 0 {
             continue;
         } else {
-            write_text("error: expected 'pattern: <regex>' or 'text: <word>'\n");
+            write_str("error: expected 'pattern: <regex>' or 'text: <word>'\n");
         }
     }
     0

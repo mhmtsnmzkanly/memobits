@@ -48,10 +48,8 @@ fn parse_int(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
         if cur.pos >= src.len() || !is_digit(src[cur.pos]) {
             break;
         }
-        if value > 200000000 {
-            return Err(Error { code: 4 });
-        }
         value = value * 10 + (src[cur.pos] - 48) as i32;
+        if value > 200000000 { return Err(Error { code: 4 }); }
         cur.pos += 1;
     }
     // An atom must end at a space, a closing parenthesis, or the end of input.
@@ -95,7 +93,7 @@ fn parse_call(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
 }
 
 // Parses one expression starting at the cursor. Leading spaces are skipped.
-pub fn parse_expr(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
+fn parse_expr(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error {
     skip_spaces(src, cur);
     if cur.pos >= src.len() {
         return Err(Error { code: 1 });
@@ -109,4 +107,13 @@ pub fn parse_expr(src: borrow List<u32>, cur: share Cursor) -> Box<Expr> ! Error
         return parse_int(src, cur);
     }
     Err(Error { code: 2 })
+}
+
+// A line must contain exactly one expression.
+pub fn parse_line(src: borrow List<u32>) -> Box<Expr> ! Error {
+    var cur := Cursor { pos: 0 };
+    let expr := parse_expr(src, cur.share())?;
+    skip_spaces(src, cur.share());
+    if cur.pos != src.len() { return Err(Error { code: 11 }); }
+    Ok(expr)
 }
