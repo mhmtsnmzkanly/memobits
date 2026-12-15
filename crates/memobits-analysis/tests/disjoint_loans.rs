@@ -249,3 +249,46 @@ fn list_iteration_loan_covers_the_body_and_ends_on_exit() {
     );
     assert!(codes.iter().any(|code| code == "BE005"), "{codes:?}");
 }
+
+/// BE005 audit (2026-12-15): owned List/Box projections keep field-precise
+/// paths, while the rejections below are intentional overlap rules (see
+/// `docs/language/known-limits.md`).
+#[test]
+fn be005_audit_matrix_for_list_box_and_closure_projections() {
+    let decls = "type S { a: List<u32>, b: List<u32>, n: u32 } \
+        fn two(p: share List<u32>, q: share List<u32>) {} \
+        fn mixed(p: share List<u32>, n: u32) {} \
+        fn mk() -> S { S { a: [], b: [], n: 3 } } ";
+    let codes = |body: &str| ownership(&format!("{decls} fn main() {{ {body} }}"));
+    for body in [
+        // Distinct fields below one dynamic List index or a Box are disjoint.
+        "var xs: List<S> = [mk(), mk()]; let i: u32 = 0; let j: u32 = 1; two(xs[i].a.share(), xs[j].b.share());",
+        "var xs: List<S> = [mk(), mk()]; let i: u32 = 0; let r := xs[i].a.borrow(); xs[i].b.push(1); r.len();",
+        "var b := Box(mk()); let r := b.a.borrow(); b.b.push(1); r.len();",
+        "var b := Box(mk()); two(b.a.share(), b.b.share());",
+        // Distinct constant List elements and sibling reads in one call.
+        "var xs: List<List<u32>> = [[], []]; two(xs[0].share(), xs[1].share());",
+        "var s := mk(); mixed(s.a.share(), s.b.len());",
+        "var s := mk(); s.a.push(1); loop x in s.a { s.b.push(x); s.n += x; }",
+    ] {
+        let found = codes(body);
+        assert!(found.is_empty(), "{body}: {found:?}");
+    }
+    for body in [
+        // Uncertain dynamic indices overlap outside `swap`.
+        "var xs: List<S> = [mk(), mk()]; let i: u32 = 0; two(xs[i].a.share(), xs[i].a.share());",
+        "var xs: List<List<u32>> = [[], []]; let i: u32 = 0; two(xs[i].share(), xs[0].share());",
+        // Reading the whole List overlaps every element loan.
+        "var xs: List<List<u32>> = [[], []]; mixed(xs[0].share(), xs.len());",
+        // Closures capture whole variables, not fields.
+        "var s := mk(); let f := fn() -> u32 { s.a.len() }; s.b.push(1); f();",
+        // A whole-owner borrow covers every field.
+        "var s := mk(); let r := s.borrow(); s.b.push(1); r.n;",
+    ] {
+        let found = codes(body);
+        assert!(
+            found.iter().any(|code| code == "BE005"),
+            "{body}: {found:?}"
+        );
+    }
+}

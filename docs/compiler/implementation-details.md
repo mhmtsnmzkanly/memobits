@@ -97,9 +97,9 @@ Facts about the shipped behavior; no new decisions.
   staged values.
 - R1 `swap(a, b)`: two places of the same type; the exchange is bitwise (no
   heap data is copied or released). Overlap is decided by the loan checker:
-  the same local, the same constant element, or dynamic indices into one
-  collection are BE005 (conservative). A runtime-equal-index check is a
-  possible later extension.
+  the same local or the same constant element is BE005. Dynamic indices
+  into one List or array are exchanged directly (F32); equal runtime indices
+  are a no-op.
 - R1 owning overwrite: `items[i] = v` and `x.field = v` on String, List and
   String-owning aggregate places lower to the same RHS-first exchange, then
   release the old value exactly once. Errors: TE002 type mismatch, TE004

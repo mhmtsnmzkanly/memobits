@@ -2339,3 +2339,25 @@ modules returned 42 with either import strategy.
   Wasm, RE007 bounds trap, negative codes) and a memory-capped loop with
   an early exit inside the index in `fw07_memory_stability.rs`. Guide test
   `aggregates::move_fields_through_temporary_indices_and_boxes`.
+
+### 2026-12-15 — BE005 overlapping-loan audit
+
+- Ran a matrix of about sixty source programs over struct, tuple, Box,
+  enum, fixed-array and List projections, call arguments, live loans,
+  loops, compound assignment, `swap` and closures. No defect was found:
+  every accepted disjoint shape (distinct fields at any depth, below Box
+  and below dynamic List indices; distinct constant indices; sibling reads
+  in one call) already passes, and every remaining BE005 matches an
+  intentional rule from the decisions log or the FW-04a guardrails (same
+  place or prefix, uncertain dynamic indices outside `swap`, enum variants
+  sharing storage, List mutation while an element or iteration loan is
+  live, whole-owner loans, whole-variable closure captures). No ownership
+  code changed.
+- Classification recorded in known limits; the matrix is pinned by
+  `be005_audit_matrix_for_list_box_and_closure_projections` in
+  `memobits-analysis/tests/disjoint_loans.rs`. Corrected the stale R1
+  `swap` note in implementation details (dynamic indices are F32-supported).
+- Unrelated gaps observed while building the matrix, not BE005: a fixed
+  array of Lists inside a struct (`type G { rows: array<List<u32>, 2> }`)
+  and a tail `[]` List literal as a function result fail IR validation
+  (TE018); a block tail moving a block-local heap owner also fails (TE018).
