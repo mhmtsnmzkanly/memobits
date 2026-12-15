@@ -1,4 +1,5 @@
 //! Type checking for the supported primitive List surface.
+use super::facts::BuiltinMethod;
 use super::{is_scalar, read_type, Checker, IrAccess, ResolvedArgument, Ty, BOOL, UNIT};
 use memobits_syntax::{Expr, ExprKind};
 
@@ -103,7 +104,7 @@ impl Checker {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        method: &str,
+        method: BuiltinMethod,
         arguments: &[Expr],
     ) -> Ty {
         self.allow_array_value(base);
@@ -166,57 +167,66 @@ impl Checker {
         }
         let Ty::List(element) = receiver else {
             let root = super::root_note(base);
-            self.error(17, base.span, format!("{method}() requires a mutable List local, mutable share handle, or share parameter{root}"));
+            let name = method.name();
+            self.error(17, base.span, format!("{name}() requires a mutable List local, mutable share handle, or share parameter{root}"));
             return Ty::Error;
         };
         if !writable {
             let root = super::root_note(base);
-            self.error(17, base.span, format!("{method}() requires a mutable List local, mutable share handle, or share parameter{root}"));
+            let name = method.name();
+            self.error(17, base.span, format!("{name}() requires a mutable List local, mutable share handle, or share parameter{root}"));
         }
         let expected_arity = match method {
-            "pop" | "clear" | "shrink" => 0,
-            "push" | "try_push" | "remove" | "reserve" | "try_reserve" => 1,
-            "insert" => 2,
+            BuiltinMethod::ListPop | BuiltinMethod::ListClear | BuiltinMethod::ListShrink => 0,
+            BuiltinMethod::ListPush
+            | BuiltinMethod::ListTryPush
+            | BuiltinMethod::ListRemove
+            | BuiltinMethod::ListReserve
+            | BuiltinMethod::ListTryReserve => 1,
+            BuiltinMethod::ListInsert => 2,
             _ => unreachable!("checked list mutation method"),
         };
         if arguments.len() != expected_arity {
             let message = match method {
-                "pop" => "pop() takes no arguments",
-                "clear" => "clear() takes no arguments",
-                "shrink" => "shrink() takes no arguments",
-                "remove" => "remove() expects one index",
-                "reserve" => "reserve() expects one count",
-                "try_reserve" => "try_reserve() expects one count",
-                "try_push" => "try_push() expects one element",
-                "insert" => "insert() expects an index and an element",
+                BuiltinMethod::ListPop => "pop() takes no arguments",
+                BuiltinMethod::ListClear => "clear() takes no arguments",
+                BuiltinMethod::ListShrink => "shrink() takes no arguments",
+                BuiltinMethod::ListRemove => "remove() expects one index",
+                BuiltinMethod::ListReserve => "reserve() expects one count",
+                BuiltinMethod::ListTryReserve => "try_reserve() expects one count",
+                BuiltinMethod::ListTryPush => "try_push() expects one element",
+                BuiltinMethod::ListInsert => "insert() expects an index and an element",
                 _ => "push() expects one element",
             };
             self.error(10, expr.span, message);
             return Ty::Error;
         }
-        if method == "pop" {
+        if method == BuiltinMethod::ListPop {
             return self.table.instantiate_enum(
                 super::registry::by_id(super::registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(*element)],
                 expr.span,
             );
         }
-        if matches!(method, "clear" | "shrink") {
+        if matches!(method, BuiltinMethod::ListClear | BuiltinMethod::ListShrink) {
             return UNIT;
         }
-        if method == "reserve" || method == "try_reserve" {
+        if matches!(
+            method,
+            BuiltinMethod::ListReserve | BuiltinMethod::ListTryReserve
+        ) {
             let count_type = Ty::Primitive("u32");
             let count = read_type(self.expr(&arguments[0], Some(&count_type)));
             self.ensure(&count, &count_type, arguments[0].span);
             return if count == Ty::Never {
                 Ty::Never
-            } else if method == "try_reserve" {
+            } else if method == BuiltinMethod::ListTryReserve {
                 BOOL
             } else {
                 UNIT
             };
         }
-        if method == "remove" {
+        if method == BuiltinMethod::ListRemove {
             let index_type = Ty::Primitive("u32");
             let index = read_type(self.expr(&arguments[0], Some(&index_type)));
             self.ensure(&index, &index_type, arguments[0].span);
@@ -226,7 +236,7 @@ impl Checker {
                 *element
             };
         }
-        if method == "insert" {
+        if method == BuiltinMethod::ListInsert {
             let index_type = Ty::Primitive("u32");
             let index = read_type(self.expr(&arguments[0], Some(&index_type)));
             self.ensure(&index, &index_type, arguments[0].span);
@@ -248,7 +258,7 @@ impl Checker {
         self.ensure(&value, &element, arguments[0].span);
         if value == Ty::Never {
             Ty::Never
-        } else if method == "try_push" {
+        } else if method == BuiltinMethod::ListTryPush {
             self.table.instantiate_enum(
                 super::registry::by_id(super::registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(element)],

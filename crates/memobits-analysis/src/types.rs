@@ -32,7 +32,7 @@ mod owned_fn;
 mod patterns;
 mod templates;
 mod typetable;
-pub(crate) use facts::{AnonymousInfo, CaptureFact, OwnedClosure};
+pub(crate) use facts::{AnonymousInfo, BuiltinMethod, CaptureFact, OwnedClosure};
 pub use facts::{
     ExprId, ExpressionFact, FieldFact, FunctionFacts, LocalFact, MatchArmFact, MatchFact,
     MatchPattern, OptionalChainFact, PathTarget, PathUse, PatternLiteral, SelectedCall,
@@ -2897,7 +2897,15 @@ impl Checker {
         });
         let mut core_method = None;
         let mut string_method = None;
-        let ty = self.expr_impl(expr, expected, id, &mut core_method, &mut string_method);
+        let mut builtin_method = None;
+        let ty = self.expr_impl(
+            expr,
+            expected,
+            id,
+            &mut core_method,
+            &mut string_method,
+            &mut builtin_method,
+        );
         if let Some(facts) = self.facts.as_mut() {
             let depth = box_depth(&ty);
             if depth > 0 {
@@ -2908,6 +2916,7 @@ impl Checker {
             facts.expressions.push(ExpressionFact {
                 core_method,
                 string_method,
+                builtin_method,
                 id,
                 span: expr.span,
                 ty: if matches!(ty, Ty::Function(..))
@@ -4239,6 +4248,7 @@ impl Checker {
         base: &Expr,
         (method, op): (&str, StrOp),
         selected: &mut Option<StrOp>,
+        builtin_method: &mut Option<BuiltinMethod>,
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
     ) -> Ty {
@@ -4274,6 +4284,7 @@ impl Checker {
                 self.error(10, expression.span, "len() expects 0 arguments");
                 return Ty::Error;
             }
+            *builtin_method = Some(BuiltinMethod::ListLen);
             return Ty::Primitive("u32");
         }
         *selected = Some(op);
@@ -4538,7 +4549,14 @@ impl Checker {
         )
     }
 
-    fn byte_utf8(&mut self, expr: &Expr, base: &Expr, method: &str, arguments: &[Expr]) -> Ty {
+    fn byte_utf8(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        method: BuiltinMethod,
+        arguments: &[Expr],
+    ) -> Ty {
+        let name = method.name();
         self.allow_array_value(base);
         let input = read_type(self.expr(base, None));
         let mut diverges = input == Ty::Never;
@@ -4546,7 +4564,7 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                format!("{method}() requires a fixed byte array"),
+                format!("{name}() requires a fixed byte array"),
             );
         }
         for argument in arguments {
@@ -4558,7 +4576,7 @@ impl Checker {
             self.error(
                 10,
                 expr.span,
-                format!("{method}() expects one logical length"),
+                format!("{name}() expects one logical length"),
             );
             return Ty::Error;
         }
@@ -4566,7 +4584,7 @@ impl Checker {
             return Ty::Never;
         }
         let error = self.table.utf8_error_type(expr.span);
-        let success = if method == "to_utf8_string" {
+        let success = if method == BuiltinMethod::ToUtf8String {
             Ty::String
         } else {
             I32
@@ -4585,9 +4603,10 @@ impl Checker {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        method: &str,
+        method: BuiltinMethod,
         arguments: &[Expr],
     ) -> Ty {
+        let name = method.name();
         self.allow_array_value(base);
         let receiver = self.builtin_receiver(base, true);
         let mut diverges = receiver == Ty::Never;
@@ -4603,7 +4622,7 @@ impl Checker {
                 self.error(
                     17,
                     base.span,
-                    format!("{method}() on a List needs primitive elements and a local binding or direct internal call result; compare other element types in a `loop`"),
+                    format!("{name}() on a List needs primitive elements and a local binding or direct internal call result; compare other element types in a `loop`"),
                 );
                 None
             }
@@ -4612,7 +4631,7 @@ impl Checker {
                 self.error(
                     17,
                     base.span,
-                    format!("{method}() requires an array with numeric or Bool elements, or a List of primitives (local, reference binding, or direct internal call result)"),
+                    format!("{name}() requires an array with numeric or Bool elements, or a List of primitives (local, reference binding, or direct internal call result)"),
                 );
                 None
             }
@@ -4625,14 +4644,14 @@ impl Checker {
             diverges |= actual == Ty::Never;
         }
         if arguments.len() != 1 {
-            self.error(10, expr.span, format!("{method}() expects one value"));
+            self.error(10, expr.span, format!("{name}() expects one value"));
             return Ty::Error;
         }
         if diverges {
             Ty::Never
         } else if element.is_none() {
             Ty::Error
-        } else if method == "index_of" {
+        } else if method == BuiltinMethod::IndexOf {
             self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
@@ -5123,7 +5142,7 @@ impl Checker {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        name: &str,
+        method: BuiltinMethod,
         arguments: &[Expr],
     ) -> Option<Ty> {
         self.allow_array_value(base);
@@ -5139,12 +5158,13 @@ impl Checker {
             return None;
         };
         let template = self.table.enum_template(*id).map(|template| template.id)?;
-        let wants_option = matches!(name, "is_some" | "is_none");
+        let wants_option = matches!(method, BuiltinMethod::IsSome | BuiltinMethod::IsNone);
         let matches_receiver = match template {
             registry::TemplateId::Option => wants_option,
             registry::TemplateId::Result => !wants_option,
             _ => return None,
         };
+        let name = method.name();
         if !arguments.is_empty() {
             self.error(
                 10,
@@ -7667,6 +7687,7 @@ impl Checker {
         id: Option<ExprId>,
         core_method: &mut Option<memobits_core::Method>,
         string_method: &mut Option<StrOp>,
+        builtin_method: &mut Option<BuiltinMethod>,
     ) -> Ty {
         match &expr.kind {
             ExprKind::Call {
@@ -9242,6 +9263,7 @@ impl Checker {
                 }
                 if let ExprKind::Field { base, name } = &callee.kind {
                     if name == "to_u32" {
+                        *builtin_method = Some(BuiltinMethod::ToU32);
                         if !arguments.is_empty() {
                             self.error(7, expr.span, "to_u32() takes no arguments");
                             return Ty::Error;
@@ -9264,53 +9286,63 @@ impl Checker {
                         _ => None,
                     };
                     if let Some(access) = access {
+                        *builtin_method = Some(BuiltinMethod::Reference(access));
                         return self.reference_conversion(expr, base, arguments, access, expected);
                     }
                     if name == "copy" {
+                        *builtin_method = Some(BuiltinMethod::Copy);
                         return self.copy_conversion(expr, base, arguments);
                     }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
-                        return self.byte_utf8(expr, base, name, arguments);
+                        let method = if name == "to_utf8_string" {
+                            BuiltinMethod::ToUtf8String
+                        } else {
+                            BuiltinMethod::ValidateUtf8
+                        };
+                        *builtin_method = Some(method);
+                        return self.byte_utf8(expr, base, method, arguments);
                     }
                     if name == "view_str" {
+                        *builtin_method = Some(BuiltinMethod::ViewStr);
                         return self.byte_view_str(expr, base, arguments);
                     }
                     let user_receiver = self.user_method_receiver(base, name);
                     if matches!(name.as_str(), "contains" | "index_of") && !user_receiver {
-                        return self.collection_search(expr, base, name, arguments);
+                        let method = if name == "index_of" {
+                            BuiltinMethod::IndexOf
+                        } else {
+                            BuiltinMethod::Contains
+                        };
+                        *builtin_method = Some(method);
+                        return self.collection_search(expr, base, method, arguments);
                     }
-                    if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err")
-                        && !self.extension_candidates.iter().any(|candidate| {
+                    if let Some(method) = BuiltinMethod::resolve_outcome_predicate(name) {
+                        if !self.extension_candidates.iter().any(|candidate| {
                             candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        })
-                    {
-                        if let Some(ty) = self.outcome_predicate(expr, base, name, arguments) {
-                            return ty;
+                        }) {
+                            if let Some(ty) = self.outcome_predicate(expr, base, method, arguments)
+                            {
+                                *builtin_method = Some(method);
+                                return ty;
+                            }
                         }
                     }
                     if name == "get" && !user_receiver {
+                        *builtin_method = Some(BuiltinMethod::ListGet);
                         return self.list_get(expr, base, arguments);
                     }
                     if name == "capacity" && !user_receiver {
+                        *builtin_method = Some(BuiltinMethod::ListCapacity);
                         return self.list_capacity(expr, base, arguments);
                     }
-                    if !user_receiver
-                        && matches!(
-                            name.as_str(),
-                            "push"
-                                | "try_push"
-                                | "pop"
-                                | "clear"
-                                | "remove"
-                                | "insert"
-                                | "reserve"
-                                | "try_reserve"
-                                | "shrink"
-                        )
-                    {
-                        return self.list_mutation(expr, base, name, arguments);
+                    if !user_receiver {
+                        if let Some(method) = BuiltinMethod::resolve_list_mutation(name) {
+                            *builtin_method = Some(method);
+                            return self.list_mutation(expr, base, method, arguments);
+                        }
                     }
                     if name == "push_str" {
+                        *builtin_method = Some(BuiltinMethod::StringPushStr);
                         return self.string_push_str(expr, base, arguments);
                     }
                     if let Some(op) = StrOp::resolve(name) {
@@ -9342,6 +9374,7 @@ impl Checker {
                                         base,
                                         (name, op),
                                         string_method,
+                                        builtin_method,
                                         arguments,
                                         Some(receiver),
                                     );
@@ -9353,6 +9386,7 @@ impl Checker {
                                 base,
                                 (name, op),
                                 string_method,
+                                builtin_method,
                                 arguments,
                                 None,
                             );

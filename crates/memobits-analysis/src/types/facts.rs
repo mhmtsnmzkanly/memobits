@@ -12,6 +12,95 @@ use memobits_syntax::Access;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ExprId(pub u32);
 
+/// Built-in non-integer, non-string method selected by type checking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinMethod {
+    ToU32,
+    Reference(IrAccess),
+    Copy,
+    ValidateUtf8,
+    ToUtf8String,
+    ViewStr,
+    IsSome,
+    IsNone,
+    IsOk,
+    IsErr,
+    Contains,
+    IndexOf,
+    ListLen,
+    ListGet,
+    ListCapacity,
+    ListPush,
+    ListTryPush,
+    ListPop,
+    ListClear,
+    ListRemove,
+    ListInsert,
+    ListReserve,
+    ListTryReserve,
+    ListShrink,
+    StringPushStr,
+}
+
+impl BuiltinMethod {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::ToU32 => "to_u32",
+            Self::Reference(IrAccess::Borrow) => "borrow",
+            Self::Reference(IrAccess::Share) => "share",
+            Self::Reference(IrAccess::Owned) => "owned",
+            Self::Copy => "copy",
+            Self::ValidateUtf8 => "validate_utf8",
+            Self::ToUtf8String => "to_utf8_string",
+            Self::ViewStr => "view_str",
+            Self::IsSome => "is_some",
+            Self::IsNone => "is_none",
+            Self::IsOk => "is_ok",
+            Self::IsErr => "is_err",
+            Self::Contains => "contains",
+            Self::IndexOf => "index_of",
+            Self::ListLen => "len",
+            Self::ListGet => "get",
+            Self::ListCapacity => "capacity",
+            Self::ListPush => "push",
+            Self::ListTryPush => "try_push",
+            Self::ListPop => "pop",
+            Self::ListClear => "clear",
+            Self::ListRemove => "remove",
+            Self::ListInsert => "insert",
+            Self::ListReserve => "reserve",
+            Self::ListTryReserve => "try_reserve",
+            Self::ListShrink => "shrink",
+            Self::StringPushStr => "push_str",
+        }
+    }
+
+    pub(crate) fn resolve_outcome_predicate(name: &str) -> Option<Self> {
+        Some(match name {
+            "is_some" => Self::IsSome,
+            "is_none" => Self::IsNone,
+            "is_ok" => Self::IsOk,
+            "is_err" => Self::IsErr,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn resolve_list_mutation(name: &str) -> Option<Self> {
+        Some(match name {
+            "push" => Self::ListPush,
+            "try_push" => Self::ListTryPush,
+            "pop" => Self::ListPop,
+            "clear" => Self::ListClear,
+            "remove" => Self::ListRemove,
+            "insert" => Self::ListInsert,
+            "reserve" => Self::ListReserve,
+            "try_reserve" => Self::ListTryReserve,
+            "shrink" => Self::ListShrink,
+            _ => return None,
+        })
+    }
+}
+
 /// A type fact produced by successful checking. `None` means the expression
 /// never yields a value (for example, a block that returns).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +109,7 @@ pub struct ExpressionFact {
     /// Set only when resolution selected the compiler-owned integer method.
     pub(crate) core_method: Option<memobits_core::Method>,
     pub(crate) string_method: Option<memobits_core::string::StringMethod>,
+    pub(crate) builtin_method: Option<BuiltinMethod>,
     pub span: Span,
     pub ty: Option<IrType>,
     /// Used only while lowering the same borrowed syntax tree.

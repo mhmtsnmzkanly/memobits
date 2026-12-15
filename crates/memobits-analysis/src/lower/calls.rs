@@ -137,10 +137,19 @@ impl Builder<'_> {
             } if (direct_string || direct_list || direct_aggregate_lend)
                 && matches!(parameter.access, Access::Borrow | Access::Share) =>
             {
+                let ref_access = self
+                    .expressions
+                    .get(&self.id(argument))
+                    .and_then(|fact| fact.builtin_method)
+                    .and_then(|method| match method {
+                        BuiltinMethod::Reference(access) => Some(access),
+                        _ => None,
+                    });
                 match &conversion.kind {
-                    ExprKind::Field { base, name }
-                        if ((name == "borrow" && parameter.access == Access::Borrow)
-                            || name == "share")
+                    ExprKind::Field { base, .. }
+                        if ((ref_access == Some(Access::Borrow)
+                            && parameter.access == Access::Borrow)
+                            || ref_access == Some(Access::Share))
                             && matches!(
                                 base.kind,
                                 ExprKind::Call { .. }
