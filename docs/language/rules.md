@@ -471,9 +471,19 @@ in interface declarations is rejected (SE002).
   returns `None` without invoking the writer. Return an owned, non-Unit
   result because `Unit?` is unsupported (TE017). The map stays exclusively
   held, with the original key, length and capacity unchanged.
+- Equal `KeyIdentity` IDs identify one entry. For keys without a unique
+  `u32` projection, the source package offers `EqSet<T>` and `EqMap<K, V>`.
+  Implement `KeyEquality` with `type Other = Self;` and
+  `fn key_eq(borrow self, other: borrow Key) -> bool` using the concrete
+  key type. The relation must be reflexive, symmetric and transitive.
+  It must remain deterministic and stable throughout storage. The compiler
+  checks the comparison signature on use. The implementer guarantees the
+  laws. `PartialEq` alone does not establish them. Linear lookup compares
+  stored keys with the query. Replacement keeps the original key and
+  changes only the value. Scoped reads and updates follow the same rules
+  as for `KeyMap`.
 
-**Limits.** No consuming iteration, no slices, no hashing, no general key
-equality (only a stable `u32` identity). `Box<T>` cannot cross the entry ABI.
+**Limits.** No consuming iteration, no slices, no hashing. `Box<T>` cannot cross the entry ABI.
 
 ## 11. Memory and platform layers
 

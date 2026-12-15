@@ -14,7 +14,8 @@ each change. A local pass applies only to the tested revision.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
   B13 and C1 are the next independent tracks.
 - **Collections.** Scoped reads, updates and transfer of record and String
-  pairs have local test coverage. General equality is next. Full MEM-01
+  pairs have local test coverage. General equality has separate source types.
+  Conditional hashing and iteration are next. Full MEM-01
   acceptance remains open. See [Core and collections](core-and-collections.md#next-steps).
 - **Earlier work.** The [archive through 2026-12-14](progress-through-2026-12-14.md)
   preserves the original plan, CI evidence, package history and Core baselines.
@@ -22,6 +23,37 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B13 step 4 general equality
+
+2026-12-15, baseline `fcfb69d`. Add `KeyEquality`, `EqSet` and `EqMap` to
+the explicit [source package](../../../libraries/collections/README.md).
+Use an associated type for the second borrowed operand. The implementer
+guarantees stable equivalence. Preserve the separate ID path. Check
+unequal high bits, equal representations, original key retention,
+`PartialEq` alone, a mismatched operand, duplicate cleanup and refusal
+with two owned values. Astra 6.3 High also checked coexisting ID and
+equality implementations. Both map families retain LE900 for a callback
+borrowing a projected record value with a String field. Revisit indirect
+callback validation for iteration in step 6. Reserve before building the new pair to support
+an owned String value. The previous [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49600811371)
+passed.
+
+Linux, Rust 1.99.0, B1 settings. All 40 allocation tests passed, including
+the three equality tests. The collection filter passed 54 guide tests.
+Formatting and Clippy passed. The [guide](../../../examples/guide/README.md)
+passed 333 tests from source and standalone test Wasm. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -j2 -p memobits-cli --test alloc_layer
+cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
+cargo build --locked -j2 -p memobits-cli
+target/debug/mb fmt --check --project libraries/collections/project.toml
+target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
+cargo test --locked -p memobits-cli --test alloc_layer equality_keys
+```
 
 ### B13 step 2 scoped mutation
 

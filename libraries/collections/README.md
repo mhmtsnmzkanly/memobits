@@ -1,7 +1,7 @@
 # List-backed collections
 
 This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
-`Map`, `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`.
+`Map`, `KeyIdentity`, `KeySet<T>`, `KeyMap<K, V>`, `KeyEquality`, `EqSet<T>` and `EqMap<K, V>`.
 It uses Core List storage in the consuming application's allocation mode.
 The [guide manifest](../../examples/guide/project.toml) and
 [collection tests](../../examples/guide/src/collections.mb) are a runnable
@@ -15,7 +15,7 @@ mb test --project examples/guide/project.toml collections::
 
 The compiler makes `Queue`, `IntSet`, `IntMap`, `Set` and `Map` available
 without a dependency or a `use` declaration. Import `KeyIdentity`,
-`KeySet` and `KeyMap` through an explicit source dependency.
+`KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap` through an explicit source dependency.
 See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
@@ -177,6 +177,24 @@ For keys containing owned strings, `let (key, value) := entry;` splits the
 pair when the value is a String. When the value has no heap storage, such
 as `KeyMap<User, i32>`, destructuring is still TE017; read the fields
 through `entry.0` and `entry.1` inside the `Some` branch instead.
+
+## Comparing keys directly
+
+Import `"api::KeyEquality"`, `"api::EqSet"` and `"api::EqMap"` from the
+source package. The [ticket example](../../examples/guide/src/collections.mb)
+compares every bit of a 64-bit number and ignores the display label.
+Implement `KeyEquality` with `type Other = Self;` and a `key_eq` method
+taking two borrowed keys of that type. Use a deterministic, reflexive,
+symmetric and transitive comparison that stays stable while keys are
+stored. A partial equality such as floating-point comparison with NaN
+would violate reflexivity.
+
+`EqSet` and `EqMap` scan linearly. They keep the first equal key and
+use the same refusal and retry conventions as the ID collections.
+`EqMap.read`, `update` and `take` likewise lend or transfer the stored
+data. Both map families currently report LE900 when the callback needs
+an entire projected record value containing owned text. Use `take` to
+transfer the entry in that case. An implementation of `PartialEq` alone does not enable these types.
 
 ## Importing a queue from an explicit source dependency
 

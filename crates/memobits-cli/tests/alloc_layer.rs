@@ -821,13 +821,25 @@ fn run() -> i32 {
 
 #[test]
 fn key_map_returns_both_owned_values_when_fixed_pool_growth_is_refused() {
-    let project = collections_consumer(
+    check_map_refusal(
         "memobits-source-key-map-refusal",
         "'api::KeyIdentity','api::KeyMap'",
+        KEY_MAP_PRESSURE,
     );
-    project.write(
-        "src/main.mb",
-        r#"use containers;
+}
+
+#[test]
+fn equality_keys_return_both_owners_on_refusal() {
+    let source = KEY_MAP_PRESSURE.replace("KeyIdentity", "KeyEquality").replace("KeyMap", "EqMap")
+        .replace("fn key_id(borrow self) -> u32 { self.id }", "type Other = Self; fn key_eq(borrow self, other: borrow User) -> bool { self.id == other.id }");
+    check_map_refusal(
+        "memobits-equality-refusal",
+        "'api::KeyEquality','api::EqMap'",
+        &source,
+    );
+}
+
+const KEY_MAP_PRESSURE: &str = r#"use containers;
 use containers::{KeyIdentity, KeyMap};
 
 type User { id: u32, name: string }
@@ -891,8 +903,11 @@ fn run() -> i32 {
     }
     assert(original.name.starts_with("lookup"));
     42
-}"#,
-    );
+}"#;
+
+fn check_map_refusal(name: &str, imports: &str, source: &str) {
+    let project = collections_consumer(name, imports);
+    project.write("src/main.mb", source);
     let bytes = project.artifact("key-map-refusal.wasm");
     assert!(!shape(&bytes).grows);
     for args in [&["run"][..], &["run", "key-map-refusal.wasm"]] {
@@ -1535,6 +1550,84 @@ fn run() -> i32 {{
 }}"#
             ),
         );
+        fails_with(&project.run(&["check"]), code);
+    }
+}
+
+#[test]
+fn equality_keys_distinguish_high_bits_and_retain_the_original_owner() {
+    let project = collections_consumer(
+        "memobits-equality-keys",
+        "'api::KeyEquality','api::EqSet','api::EqMap'",
+    );
+    project.write(
+        "src/main.mb",
+        r#"use containers;
+use containers::{KeyEquality, EqSet, EqMap};
+
+type Key { value: u64, label: string }
+extend Key of KeyEquality {
+    type Other = Self;
+    fn key_eq(borrow self, other: borrow Key) -> bool { self.value == other.value }
+}
+fn make(n: u64) -> Key { Key { value: n, label: "stored" } }
+fn run() -> i32 {
+    let query := Key { value: 42, label: "different" };
+    let high := make(4294967338);
+    var keys: EqSet<Key> = EqSet::new();
+    assert(keys.insert(make(42)));
+    loop i in 0..4096 {
+        let duplicate := Key { value: 42, label: "duplicate".concat("") };
+        let (inserted, rejected) := keys.try_insert(duplicate);
+        assert(!inserted);
+        assert(rejected.is_none());
+    }
+    assert(keys.len() == 1);
+    assert(keys.contains(query.borrow()));
+    assert(!keys.contains(high.borrow()));
+    assert(keys.remove(query.borrow()));
+    var m: EqMap<Key, i32> = EqMap::new();
+    m.put(make(42), 20);
+    assert(m.try_put(Key { value: 42, label: "second" }, 41).is_none());
+    assert(m.len() == 1);
+    assert((m.update(query.borrow(), fn(v) => { v += 1; v.copy() }) ?? 0) == 42);
+    assert((m.read(query.borrow(), fn(v) => v.copy()) ?? 0) == 42);
+    assert(!m.contains(high.borrow()));
+    match m.take(query.borrow()) {
+        Some(pair) => { assert(pair.0.label.starts_with("stored")); pair.1 }
+        None => 0,
+    }
+}"#,
+    );
+    let bytes = project.artifact("equality.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "equality.wasm"]] {
+        let result = project.run(args);
+        succeeds(&result);
+        assert_eq!(stdout(&result), "Result: i32(42)\n");
+    }
+}
+
+#[test]
+fn equality_keys_require_the_same_key_type_and_an_explicit_contract() {
+    let project = collections_consumer(
+        "memobits-equality-bounds",
+        "'api::KeyEquality','api::EqSet'",
+    );
+    for (implementation, code) in [
+        ("extend Key of PartialEq { type Rhs = Self; fn eq(borrow self, rhs: Key) -> bool { self.n == rhs.n } }", "TE007"),
+        ("extend Key of KeyEquality { type Other = i32; fn key_eq(borrow self, other: borrow i32) -> bool { self.n == other } }", "TE002"),
+    ] {
+        project.write("src/main.mb", r#"use core::ops::PartialEq;
+use containers;
+use containers::{KeyEquality, EqSet};
+type Key { n: i32 }
+IMPL
+fn run() -> i32 {
+    var keys: EqSet<Key> = EqSet::new();
+    keys.insert(Key { n: 1 });
+    42
+}"#.replace("IMPL", implementation));
         fails_with(&project.run(&["check"]), code);
     }
 }

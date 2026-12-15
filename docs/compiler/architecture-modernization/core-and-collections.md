@@ -38,22 +38,23 @@ key opts in with a stable `key_id() -> u32` projection; this is identity by
 that integer, not general equality or hashing. `KeyMap.take` transfers and
 removes an entry; `KeyMap.read` lends a stored value to a reader callback
 without removing it. `KeyMap.update` lends it exclusively to a writer.
+`EqSet` and `EqMap` compare borrowed keys using `KeyEquality`.
 MEM-01 is only partially verified. See
 [next steps](#next-steps) for the remaining acceptance checks. Platform
 namespaces remain open.
 
 ## Next steps
 
-These step numbers match the original collection plan. Steps 1 through 3 have
+These step numbers match the original collection plan. Steps 1 through 4 have
 local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
 `KeyMap.update`, loans of primitive projections, and destructuring and transfer of
-`(record, string)` tuples. The remaining steps describe accepted directions
+`(record, string)` tuples, plus stable key equality. The remaining steps describe accepted directions
 with open design questions and acceptance checks.
 
 | Step | Work and completion evidence |
 | --- | --- |
 | 2. Mutable access | Implemented in [B13 step 2](progress.md#b13-step-2-scoped-mutation). The [guide](../../../examples/guide/src/collections.mb) and [fixed-pool tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover a writer receiving `share V`, missing keys, early return and later reuse. Primitive projection shares require an immediate argument. |
-| 4. General equality | Specify the L21 contract for stable reflexive, symmetric and transitive equality. `PartialEq` alone is insufficient. Test separate equal representations and unequal values. `Self` in interface declarations produces SE002. Keep ID-based compatibility. |
+| 4. General equality | Implemented in [B13 step 4](progress.md#b13-step-4-general-equality). `KeyEquality` uses an associated `Other = Self` because `Self` in an interface declaration produces SE002. The [rules](../../language/rules.md) require a stable equivalence relation. Existing ID collections retain their API. |
 | 5. Hashing | Conditional on step 4 and measured demand. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
 | 6. Iteration | Inventory existing List and array loops. Specify iteration by value or borrow, invalidation and cleanup on break and return. Check duplicate-free visits. Avoid promising order before step 7. |
 | 7. Ordering | Decide whether order is observable after replacement, deletion, reinsertion and growth. Preserve Queue FIFO. Document and test any chosen guarantee. |
@@ -265,6 +266,7 @@ Text keys compare exact UTF-8 bytes without normalization.
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
 | `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback. `update` lends it exclusively for one writer call. |
+| `EqSet<T>`, `EqMap<K, V>` (source dependency) | Scan with `KeyEquality.key_eq` on borrowed keys of the same type | Match the corresponding ID collections for replacement, refusal, retry and transfer. |
 | `KeySet<T>` (source dependency) | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
 | `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
 | `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |
@@ -285,8 +287,8 @@ and replaces a value 4,096 times without reserving another slot.
 `KeyMap.try_insert_entry` takes the option returned by `try_put`. Passing
 `None` does nothing. Refusal or an intervening conflict returns the pending
 pair to the caller. All current maps and sets use linear scans. The
-[open collection steps](#next-steps) cover equality, hashing, mutation,
-iteration and ordering.
+[open collection steps](#next-steps) cover conditional hashing, iteration
+and ordering.
 
 ### Other boundaries
 
@@ -323,7 +325,7 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
   [library source](../../../libraries/collections/src/api.mb). Rebuild the
   CLI after library edits. Embedded and imported versions of the same type
   have distinct identities. Keep them separate at module boundaries.
-- To use `KeyIdentity`, `KeySet` or `KeyMap`, declare a
+- To use either key interface or its associated maps and sets, declare a
   [source dependency](../../../examples/guide/project.toml), import the package
   for methods and select names as shown in the
   [guide](../../../examples/guide/src/collections.mb). Check
@@ -337,12 +339,12 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 ### Focused verification
 
 From the repository root with the default Cargo target directory, check
-the guide's `KeyMap` operations and the fixed-pool ownership tests.
+the guide's collection operations and the fixed-pool ownership tests.
 
 ```sh
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb test --project examples/guide/project.toml key_map_
-cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
+target/debug/mb test --project examples/guide/project.toml collections::
+cargo test --locked -j2 -p memobits-cli --test alloc_layer
 ```
 
 Use the [archived collection history and pilot measurements](progress-through-2026-12-14.md#historical-core-reference)

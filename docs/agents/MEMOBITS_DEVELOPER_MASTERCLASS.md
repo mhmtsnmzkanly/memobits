@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `0e797dc` plus B13 step 2 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `fcfb69d` plus B13 step 4 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -500,6 +500,11 @@ when their source is identical. Maps and sets scan entries linearly.
 | `Set<i32>`, `Map<i32,i32>` | Use `new_i32()` or `with_capacity_i32(n)` for signed keys. Refusal results match `IntSet` and `IntMap<i32>`. |
 | `Set<string>`, `Map<string,i32>` | Use `new()` or `with_capacity(n)`. Lookup borrows the key and compares UTF-8 bytes. Set `try_insert` returns an insertion flag and the rejected key on refusal. Map `try_put` returns `Some(key)` only on refusal. Replacement keeps the stored key and returns `None`. |
 | `KeySet<T>`, `KeyMap<K,V>` | Import these from the source package. Equal `KeyIdentity.key_id()` values identify one entry. `KeyMap.try_put` keeps the original key on replacement and returns the incoming pair on refusal. `try_insert_entry` can retry that pair. |
+
+For keys such as 64-bit ticket numbers, import `KeyEquality`, `EqSet`
+and `EqMap` from the same source package. Define `Other = Self` and compare
+two borrowed keys with a stable equivalence relation. See the runnable
+[ticket example](../../examples/guide/src/collections.mb).
 
 Use `KeyMap.update(query.borrow(), writer)` to change a stored value in
 place. The writer takes a `share V` parameter and returns an owned, non-Unit result.

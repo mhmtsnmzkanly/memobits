@@ -664,3 +664,145 @@ pub type KeyMap<K, V> where K: KeyIdentity { entries: List<(K, V)> } extend {
         self.entries.shrink();
     }
 }
+
+// Each implementation uses Other = Self and defines a stable equivalence
+// relation on keys. The compiler checks the call signature, not the laws.
+pub interface KeyEquality {
+    type Other;
+    fn key_eq(borrow self, other: borrow Other) -> bool;
+}
+
+pub type EqSet<T> where T: KeyEquality { items: List<T> } extend {
+    pub fn new() -> Self { EqSet<T> { items: [] } }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<T> = List::with_capacity(n);
+        EqSet<T> { items: storage }
+    }
+
+    pub fn shrink(share self) {
+        self.items.shrink();
+    }
+
+    pub fn len(borrow self) -> u32 { self.items.len() }
+
+    pub fn capacity(borrow self) -> u32 { self.items.capacity() }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.items.try_reserve(additional)
+    }
+
+    fn position(borrow self, key: borrow T) -> u32? {
+        loop i in 0..self.items.len() {
+            if self.items[i].key_eq(key) of KeyEquality { return Some(i); }
+        }
+        None
+    }
+
+    pub fn contains(borrow self, key: borrow T) -> bool {
+        self.position(key).is_some()
+    }
+
+    pub fn try_insert(share self, value: T) -> (bool, T?) {
+        if self.contains(value.borrow()) { return (false, None); }
+        match self.items.try_push(value) {
+            Some(rejected) => (false, Some(rejected)),
+            None => (true, None),
+        }
+    }
+
+    pub fn insert(share self, value: T) -> bool {
+        if self.contains(value.borrow()) { return false; }
+        self.items.push(value);
+        true
+    }
+
+    pub fn remove(share self, key: borrow T) -> bool {
+        match self.position(key) {
+            Some(i) => { self.items.remove(i); true }
+            None => false,
+        }
+    }
+}
+
+pub type EqMap<K, V> where K: KeyEquality { entries: List<(K, V)> } extend {
+    pub fn new() -> Self { EqMap<K, V> { entries: [] } }
+
+    pub fn with_capacity(n: u32) -> Self {
+        let storage: List<(K, V)> = List::with_capacity(n);
+        EqMap<K, V> { entries: storage }
+    }
+
+    pub fn shrink(share self) {
+        self.entries.shrink();
+    }
+
+    pub fn len(borrow self) -> u32 { self.entries.len() }
+
+    pub fn capacity(borrow self) -> u32 { self.entries.capacity() }
+
+    pub fn try_reserve(share self, additional: u32) -> bool {
+        self.entries.try_reserve(additional)
+    }
+
+    fn position(borrow self, key: borrow K) -> u32? {
+        loop i in 0..self.entries.len() {
+            if self.entries[i].0.key_eq(key) of KeyEquality { return Some(i); }
+        }
+        None
+    }
+
+    pub fn contains(borrow self, key: borrow K) -> bool {
+        self.position(key).is_some()
+    }
+
+    pub fn read<R>(borrow self, key: borrow K, reader: borrow fn(borrow V) -> R) -> R? {
+        let i := self.position(key)?;
+        Some(reader(self.entries[i].1.borrow()))
+    }
+
+    pub fn update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R? {
+        let i := self.position(key)?;
+        Some(writer(self.entries[i].1.share()))
+    }
+
+    pub fn try_put(share self, key: K, value: V) -> (K, V)? {
+        match self.position(key.borrow()) {
+            Some(i) => { self.entries[i].1 = value; None }
+            None => {
+                if !self.entries.try_reserve(1) { return Some((key, value)); }
+                self.entries.push((key, value));
+                None
+            }
+        }
+    }
+
+    pub fn put(share self, key: K, value: V) {
+        match self.position(key.borrow()) {
+            Some(i) => { self.entries[i].1 = value; }
+            None => self.entries.push((key, value)),
+        }
+    }
+
+    pub fn try_insert_entry(share self, pending: (K, V)?) -> (K, V)? {
+        match pending {
+            Some(pair) => {
+                if self.contains(pair.0.borrow()) { return Some(pair); }
+                self.entries.try_push(pair)
+            }
+            None => None,
+        }
+    }
+
+    pub fn take(share self, key: borrow K) -> (K, V)? {
+        let i := self.position(key)?;
+        Some(self.entries.remove(i))
+    }
+
+    pub fn remove(share self, key: borrow K) -> bool {
+        match self.position(key) {
+            Some(i) => { self.entries.remove(i); true }
+            None => false,
+        }
+    }
+}

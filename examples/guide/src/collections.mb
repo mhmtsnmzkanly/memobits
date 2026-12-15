@@ -2,7 +2,7 @@ use text::{byte_is, no_byte};
 use numbers::DAYS_PER_WEEK;
 use alloc;
 use containers;
-use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet, KeyMap};
+use containers::{Queue, IntSet, IntMap, KeyIdentity, KeySet, KeyMap, KeyEquality, EqSet, EqMap};
 
 type KeyedNote { id: u32, note: string }
 
@@ -1205,4 +1205,36 @@ test fn key_map_scoped_update() {
     assert(counts.update(missing.borrow(), increment_count).is_none());
     assert((counts.read(query.borrow(), fn(value) => value.copy()) ?? 0) == 42);
     assert(counts.remove(query.borrow()));
+}
+
+type Ticket { number: u64, label: string }
+
+extend Ticket of KeyEquality {
+    type Other = Self;
+    fn key_eq(borrow self, other: borrow Ticket) -> bool {
+        self.number == other.number
+    }
+}
+
+test fn equality_keys_compare_all_bits_and_ignore_labels() {
+    let query := Ticket { number: 42, label: "query" };
+    let high := Ticket { number: 4294967338, label: "high" };
+    var tickets: EqSet<Ticket> = EqSet::with_capacity(2);
+    assert(tickets.insert(Ticket { number: 42, label: "original" }));
+    assert(tickets.contains(query.borrow()));
+    assert(!tickets.contains(high.borrow()));
+    assert(tickets.insert(high));
+    assert(tickets.len() == 2);
+
+    var prices: EqMap<Ticket, i32> = EqMap::new();
+    prices.put(Ticket { number: 42, label: "first" }, 5);
+    prices.put(Ticket { number: 42, label: "second" }, 10);
+    assert(prices.len() == 1);
+    match prices.take(query.borrow()) {
+        Some(entry) => {
+            assert(entry.0.label.starts_with("first"));
+            assert(entry.1 == 10);
+        }
+        None => assert(false),
+    }
 }
