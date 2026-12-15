@@ -7,7 +7,7 @@ split into topic modules under [`src/`](src): `numbers`, `text`, `tuples`,
 checks it with `test fn` items that use `assert`. [`src/main.mb`](src/main.mb) holds `main`, a
 small program that combines a few guide features and returns `Ok(42)`. The
 guide is the reference for current syntax, together with the accepted rules in
-[decisions](../../docs/language/decisions.md).
+[language rules](../../docs/language/rules.md).
 
 From the repository root, run the source and build the standalone artifact in
 a temporary directory:

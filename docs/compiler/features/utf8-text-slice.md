@@ -3,9 +3,9 @@
 > **Staged design record.** The first-slice and later-operation sections were
 > written across multiple implementation stages; their “later” and “gated”
 > statements may be historical. Current language support is summarized in the
-> [roadmap](../../roadmap.md), with binding rules in [accepted decisions](../../language/decisions.md).
+> [roadmap](../../roadmap.md), with binding rules in [language rules](../../language/rules.md).
 
-[Accepted Memobits decisions](../../language/decisions.md) give string literals owned
+[Accepted Memobits language rules](../../language/rules.md) give string literals owned
 `String` semantics, require UTF-8, and separate byte length from scalar
 iteration. This record combines shipped API details with proposals for future
 text views and iteration; the [roadmap](../../roadmap.md) is the current status

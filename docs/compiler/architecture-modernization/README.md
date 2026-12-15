@@ -24,16 +24,16 @@ Read before modifying code:
 
 - [Repository guidance](../../../AGENTS.md).
 - [Current compiler architecture](../architecture.md).
-- [Accepted language decisions](../../language/decisions.md) and [feature inventory](../../language/feature-inventory.md).
-- [Roadmap](../../roadmap.md) and [agent handoff and remaining work](HANDOFF.md).
-- [Typed IR](../typed-ir.md), [ownership validation](../ownership-validation.md),
-  [interface architecture](../../ideas/interface-architecture.md), [Wasm backend](../wasm-backend.md).
+- [language rules](../../language/rules.md) and [feature inventory](../../language/feature-inventory.md).
+- [Roadmap](../../roadmap.md) and [agent handoff and remaining work](core-and-collections.md#next-steps).
+- [Typed IR](../typed-ir.md), [ownership validation](../../../crates/memobits-ownership/README.md),
+  [Wasm backend](../architecture.md#backend-reference).
 - [Component contract](../../language/component-model-contract.md),
-  [package contract](../../language/package-dependencies.md), [artifact output](../artifact-output.md).
+  [package contract](../../language/package-dependencies.md), [artifact output](../architecture.md#artifact-output).
 - [Work packages](work-packages.md), [verification contract](verification.md),
   and [progress ledger](progress.md).
 
-The decisions document remains binding. This plan proposes internal
+The [language rules](../../language/rules.md) remain binding. This plan proposes internal
 architecture, not new language semantics. Existing shipped features, accepted
 unshipped features, rejected directions, open candidates and future research
 must remain distinct. Do not revive rejected lifetime syntax, introduce

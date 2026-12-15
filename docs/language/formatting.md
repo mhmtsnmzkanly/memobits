@@ -2,7 +2,7 @@
 
 `mb fmt` rewrites Memobits sources to one canonical style. The style is the one
 the runnable guide already uses, made precise; the binding decision is in
-[decisions.md](decisions.md#source-formatting-2026-11-25-architect-default-stage-5-step-1).
+[language rules](rules.md#14-tests-and-formatting).
 Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md#formatting).
 
 ## Guarantees
@@ -194,8 +194,6 @@ reformatted.
 
 ## Known limits
 
-- `docs/ideas/proposed-language-guide.mb` is a historical proposal that does
-  not parse; `mb fmt` reports its syntax errors and leaves it alone.
 - Dense block comments inside an expression can move a line across the
   100-column limit between the first and second formatting pass; the
   self-check then reports PE008 instead of writing the file.

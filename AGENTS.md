@@ -18,5 +18,17 @@ links and commands.
 
 For compiler architecture modernization tasks, start with
 [the modernization execution plan](docs/compiler/architecture-modernization/README.md)
-and its progress ledger. Follow the existing language decisions and the
-package-specific acceptance and CI gates; do not treat proposals as shipped.
+and its progress ledger. Follow the [language rules](docs/language/rules.md)
+and the package-specific acceptance and CI gates; do not treat proposals as
+shipped. A change to a language rule needs an owner decision and is recorded
+by editing the relevant topic in the rules, not by appending a dated section.
+
+Before writing Memobits code, read in this order:
+[quick reference](docs/language/quick-reference.md) (syntax),
+[known limits](docs/language/known-limits.md) (rules that cause diagnostics
+and their workarounds), the runnable [guide](examples/guide/README.md) and its
+`src/*.mb` files, [built-ins](docs/language/builtins-and-stdlib.md), and the
+[CLI reference](crates/memobits-cli/README.md) for host profiles and console
+I/O. The [developer masterclass](docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md)
+covers the language, tools and verification workflow in one place. The
+ordered work list is in the [roadmap](docs/roadmap.md#work-list).

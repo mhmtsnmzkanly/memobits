@@ -2,7 +2,7 @@
 
 > **Implementation record.** The sections below document the B4 delivery and
 > its particular accepted boundaries. Consult the [roadmap](../../roadmap.md) for
-> the current overall status and [accepted decisions](../../language/decisions.md) for the
+> the current overall status and [language rules](../../language/rules.md) for the
 > binding contract.
 
 Owned `T?`, `T ! E`, and `T ?! E` execute inside Memobits
@@ -11,7 +11,7 @@ separate three-state type, and values are built and matched as `Ok(Some(v))`,
 `Ok(None)` and `Err(e)` with nested patterns. Zero-argument application entries
 support primitive `T?`, scalar nested options through thirty-two levels, and `T ! E` / `T ?! E` with primitive
 success payloads. The full B4 contract is in
-[decisions.md](../../language/decisions.md).
+[language rules](../../language/rules.md).
 
 ## Implemented gates
 
