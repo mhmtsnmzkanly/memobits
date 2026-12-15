@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B4 and C1 are the next independent tracks.
+  B5 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,36 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B4 labelled loops
+
+2026-12-15, baseline `bfee77b`. The parser previously expected `in` after
+the label. Resolve names to jump depths in the parser. Track reachable
+break depths in flow analysis and select the target's cleanup boundary
+in lowering. Verify label scope, match arms, conditions, iteration, early
+exits and bounded memory. No new IR instruction or ABI is needed.
+
+Astra 6.3 High reproduced an early-exit panic in range bounds, active
+iteration loans at cleanup and confusion between same-named labels and
+bindings in LSP definitions. Lowering now takes the cursor type from the
+first evaluated operand, records the final loan uses before cleanup and
+uses the selected loop's header or exit. The parser retains label locations
+for editor queries. Repeated review verified all fixes, including 4,096
+iterations of local and temporary collections with one fixed page.
+
+Linux, Rust 1.99.0, B1 settings. The parser passed 65 tests and the selected
+CLI suites passed 38, with no failures or ignored tests.
+`cargo fmt --all -- --check` and
+`cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+
+```sh
+cargo test --locked -p memobits-syntax --test parser
+cargo test --locked -p memobits-cli --test fw05_control_flow --test g3_ranges --test c1_text_traversal --test labelled_loops --test lsp --test multiple_assignment --no-fail-fast
+```
+
+The [guide](../../../examples/guide/README.md) passed 321 tests from
+source and test Wasm. All 12 modules passed formatting. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`.
 
 ### B3 multiple assignment
 

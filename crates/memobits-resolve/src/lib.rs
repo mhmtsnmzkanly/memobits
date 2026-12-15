@@ -594,6 +594,7 @@ fn resolve_with_packages(
         result.warnings.extend(loaded.warnings);
         let mut parsed = memobits_syntax::ParseResult {
             module: loaded.syntax,
+            loop_labels: Vec::new(),
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         };

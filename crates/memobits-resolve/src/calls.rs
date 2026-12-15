@@ -216,7 +216,9 @@ impl CallDesugarer<'_> {
                 }
                 StatementKind::Expression(expr) => self.expr(expr),
                 StatementKind::Return(Some(expr)) => self.expr(expr),
-                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Return(None)
+                | StatementKind::Break(_)
+                | StatementKind::Continue(_) => {}
                 StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => self.block(body),
                 StatementKind::LoopIf { condition, body } => {
                     self.expr(condition);

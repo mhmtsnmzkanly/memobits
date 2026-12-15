@@ -290,6 +290,21 @@ test fn bitwise_complement() {
     assert(LOW_NIBBLE_MASK == 15);
 }
 
+// A label targets an enclosing loop. Unlabelled jumps still use the nearest one.
+test fn labelled_loop_exits() {
+    var rows := 0, cells := 0;
+    loop row: i in 0..5 {
+        rows += 1;
+        loop j in 0..3 {
+            if i == 3 { break row; }
+            if j == 1 { continue row; }
+            cells += 1;
+        }
+    }
+    assert(rows == 4);
+    assert(cells == 3);
+}
+
 // `loop i in a..b` counts from `a` up to but not including `b`; `a..=b`
 // includes `b`. Both bounds are evaluated once, left to right, before the
 // first iteration, and must have one integer type (an untyped literal takes

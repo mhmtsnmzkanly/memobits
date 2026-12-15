@@ -29,6 +29,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Direct call | `fn add(a: i32, b: i32 = 1) -> i32 { a + b }`. Both `add(41)` and `add(b: 2, a: 40)` return `42`. Positional arguments come first. |
 | Branch | `if n > 0 { 1 } else { 0 }` |
 | Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
+| Labelled loop | `loop outer: { loop { break outer; } }` or `continue outer;` inside the body |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |

@@ -4,7 +4,7 @@
 //! storage gates for owning values.
 //! Name resolution across modules and ownership checking are separate passes.
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use memobits_core::string::StringMethod as StrOp;
@@ -488,24 +488,38 @@ fn diagnostic(number: u16, span: Span, message: impl Into<String>) -> Diagnostic
     d.span = Some(span);
     d
 }
-#[derive(Clone, Copy)]
 struct Flow {
     falls: bool,
-    breaks: bool,
+    breaks: BTreeSet<usize>,
 }
 impl Flow {
     const NEXT: Self = Self {
         falls: true,
-        breaks: false,
+        breaks: BTreeSet::new(),
     };
     const STOP: Self = Self {
         falls: false,
-        breaks: false,
+        breaks: BTreeSet::new(),
     };
-    fn then(self, next: Self) -> Self {
+
+    fn then(mut self, next: Self) -> Self {
+        if self.falls {
+            self.breaks.extend(next.breaks);
+            self.falls = next.falls;
+        }
+        self
+    }
+
+    // Only breaks targeting this loop let an unconditional loop fall through.
+    // A conditional or iterable loop can also execute zero times.
+    fn loop_body(body: &Block, may_skip: bool) -> Self {
+        let exits = flow_block(body).breaks;
         Self {
-            falls: self.falls && next.falls,
-            breaks: self.breaks || (self.falls && next.breaks),
+            falls: may_skip || exits.contains(&0),
+            breaks: exits
+                .into_iter()
+                .filter_map(|depth| depth.checked_sub(1))
+                .collect(),
         }
     }
 }
@@ -533,18 +547,23 @@ fn flow_block(block: &Block) -> Flow {
                 }
                 flow
             }
-            StatementKind::Loop(body) => Flow {
-                falls: flow_block(body).breaks,
-                breaks: false,
-            },
-            StatementKind::LoopIf { condition, .. } => flow_expr(condition),
-            StatementKind::ForEach { items, .. } => flow_expr(items),
-            StatementKind::RangeLoop { start, end, .. } => flow_expr(start).then(flow_expr(end)),
-            StatementKind::Break => Flow {
+            StatementKind::Loop(body) => Flow::loop_body(body, false),
+            StatementKind::LoopIf { condition, body } => {
+                flow_expr(condition).then(Flow::loop_body(body, true))
+            }
+            StatementKind::ForEach { items, body, .. } => {
+                flow_expr(items).then(Flow::loop_body(body, true))
+            }
+            StatementKind::RangeLoop {
+                start, end, body, ..
+            } => flow_expr(start)
+                .then(flow_expr(end))
+                .then(Flow::loop_body(body, true)),
+            StatementKind::Break(depth) => Flow {
                 falls: false,
-                breaks: true,
+                breaks: BTreeSet::from([*depth]),
             },
-            StatementKind::Continue => Flow::STOP,
+            StatementKind::Continue(_) => Flow::STOP,
         });
     }
     if let Some(tail) = &block.tail {
@@ -587,10 +606,10 @@ fn flow_expr(expr: &Expr) -> Flow {
             let left_flow = flow_expr(left);
             let right_flow = flow_expr(right);
             if matches!(operator.as_str(), "&&" | "||") {
-                Flow {
-                    falls: left_flow.falls,
-                    breaks: left_flow.breaks || (left_flow.falls && right_flow.breaks),
-                }
+                left_flow.then(Flow {
+                    falls: true,
+                    ..right_flow
+                })
             } else {
                 left_flow.then(right_flow)
             }
@@ -617,19 +636,23 @@ fn flow_expr(expr: &Expr) -> Flow {
             let else_flow = else_branch.as_ref().map_or(Flow::NEXT, |e| flow_expr(e));
             condition.then(Flow {
                 falls: then_flow.falls || else_flow.falls,
-                breaks: then_flow.breaks || else_flow.breaks,
+                breaks: then_flow
+                    .breaks
+                    .into_iter()
+                    .chain(else_flow.breaks)
+                    .collect(),
             })
         }
         ExprKind::Match { scrutinee, arms } => {
             let scrutinee = flow_expr(scrutinee);
             let mut falls = arms.is_empty();
-            let mut breaks = false;
+            let mut breaks = BTreeSet::new();
             for arm in arms {
                 let arm_flow = flow_expr(&arm.body);
                 falls |= arm_flow.falls;
-                breaks |= arm_flow.breaks;
+                breaks.extend(arm_flow.breaks);
                 if let Some(guard) = &arm.guard {
-                    breaks |= flow_expr(guard).breaks;
+                    breaks.extend(flow_expr(guard).breaks);
                 }
             }
             scrutinee.then(Flow { falls, breaks })
@@ -942,7 +965,7 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                         || expr_has(end, name, shadowed)
                         || block_has(body, name, shadowed || binding == name)
                 }
-                StatementKind::Break | StatementKind::Continue => false,
+                StatementKind::Break(_) | StatementKind::Continue(_) => false,
             };
             if found {
                 return true;
@@ -2970,7 +2993,7 @@ impl Checker {
                     self.block(body, None);
                     self.scopes.pop();
                 }
-                StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Break(_) | StatementKind::Continue(_) => {}
             }
         }
         let tail_ty = if let Some(tail) = &block.tail {

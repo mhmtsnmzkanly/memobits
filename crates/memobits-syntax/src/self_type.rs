@@ -255,7 +255,7 @@ impl Resolver {
                     self.expr(end);
                     self.block(body);
                 }
-                StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Break(_) | StatementKind::Continue(_) => {}
             }
         }
         if let Some(tail) = &mut block.tail {

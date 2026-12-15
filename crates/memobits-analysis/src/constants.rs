@@ -423,7 +423,7 @@ fn check_block(
                 check_expr(value, types, diagnostics);
             }
             StatementKind::Return(Some(value)) => check_expr(value, types, diagnostics),
-            StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+            StatementKind::Return(None) | StatementKind::Break(_) | StatementKind::Continue(_) => {}
             StatementKind::MultipleAssign(body) | StatementKind::Loop(body) => {
                 check_block(body, types, diagnostics)
             }

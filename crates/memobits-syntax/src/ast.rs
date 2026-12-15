@@ -239,8 +239,9 @@ pub enum StatementKind {
         inclusive: bool,
         body: Block,
     },
-    Break,
-    Continue,
+    /// Number of inner loops skipped by the jump. Zero is the nearest loop.
+    Break(usize),
+    Continue(usize),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
@@ -504,6 +505,9 @@ pub struct LexResult {
     pub diagnostics: Vec<Diagnostic>,
 }
 pub struct ParseResult {
+    /// Source occurrence and declaration of each label, including declarations
+    /// themselves. Unknown jump targets have no declaration.
+    pub loop_labels: Vec<(Span, Option<Span>)>,
     pub module: Module,
     pub diagnostics: Vec<Diagnostic>,
     /// Non-failing warnings; they never make a parse fail. Currently unused.

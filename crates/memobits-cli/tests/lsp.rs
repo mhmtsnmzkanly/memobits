@@ -727,3 +727,45 @@ fn main() { let broken := "hello".concat("!"); take(broken); take(broken); }
     );
     assert!(!fixture.0.join("target").exists());
 }
+
+#[test]
+fn label_definitions_are_distinct_from_loop_bindings() {
+    let fixture = Fixture::new("memobits-lsp-loop-label");
+    let source = "fn f() { loop row: row in 0..3 { let n := row; break row; } }";
+    fixture.write("main.mb", source);
+    let uri = path_to_uri(&fixture.0.join("main.mb")).unwrap();
+    let offsets: Vec<_> = source.match_indices("row").map(|(i, _)| i).collect();
+    let mut input = Vec::new();
+    frame(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":source,"version":1}}}),
+        &mut input,
+    );
+    for (i, offset) in offsets.iter().enumerate() {
+        frame(
+            json!({"jsonrpc":"2.0","id":i+2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":offset+1}}}),
+            &mut input,
+        );
+    }
+    frame(
+        json!({"jsonrpc":"2.0","id":6,"method":"shutdown"}),
+        &mut input,
+    );
+    frame(json!({"jsonrpc":"2.0","method":"exit"}), &mut input);
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success());
+    let messages = packets(&output.stdout);
+    for (i, expected) in [0, 1, 1, 0].into_iter().enumerate() {
+        let result = &messages
+            .iter()
+            .find(|packet| packet["id"] == i + 2)
+            .unwrap()["result"];
+        assert_eq!(
+            result["range"]["start"]["character"], offsets[expected],
+            "{result:?}"
+        );
+    }
+}

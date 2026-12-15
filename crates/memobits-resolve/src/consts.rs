@@ -1708,7 +1708,9 @@ impl Rewriter<'_, '_> {
                 StatementKind::Expression(value) | StatementKind::Return(Some(value)) => {
                     self.expr(value)
                 }
-                StatementKind::Return(None) | StatementKind::Break | StatementKind::Continue => {}
+                StatementKind::Return(None)
+                | StatementKind::Break(_)
+                | StatementKind::Continue(_) => {}
                 StatementKind::Loop(body) | StatementKind::MultipleAssign(body) => self.block(body),
                 StatementKind::LoopIf { condition, body } => {
                     self.expr(condition);

@@ -42,6 +42,13 @@ impl Parser {
     }
     /// An anonymous function after the `fn` keyword.
     pub(crate) fn anonymous_function(&mut self, start: usize) -> PResult<Expr> {
+        let labels = std::mem::take(&mut self.loop_labels);
+        let result = self.anonymous_function_inner(start);
+        self.loop_labels = labels;
+        result
+    }
+
+    fn anonymous_function_inner(&mut self, start: usize) -> PResult<Expr> {
         self.expect("(")?;
         let mut parameters = Vec::new();
         while !self.at(")") && !self.eof() {

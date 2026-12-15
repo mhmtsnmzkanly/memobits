@@ -213,6 +213,14 @@ work, section 15).
   iteration), `loop i in a..b` / `a..=b` (bounds evaluated once, in order),
   and `loop x in collection`. `break` and `continue` work in all forms.
   There is no `while`.
+- Any loop accepts an identifier and colon after `loop`, for example
+  `loop row: i in 0..5 { ... }`. Inside its body, `break row;` exits
+  that loop and `continue row;` starts its next iteration, including the
+  normal condition check or iterator advance. Both end intervening scopes
+  and release their owners. Unlabelled jumps use the innermost loop.
+  Labels are separate from values and are visible only in the loop body.
+  Duplicate active labels and unknown labels are SE002. A nested function
+  cannot jump into its enclosing function. A later loop can reuse a label.
 - `match` is exhaustive. Missing cases are errors with an example; duplicate
   and unreachable arms are errors. Patterns can nest and include
   literals, or-patterns (`A | B`, bindings must agree), `_`, bindings and
@@ -458,8 +466,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Labelled loops with targeted `break`/`continue`; stepped and reversed
-  ranges and range values; increment and decrement updates.
+- Stepped and reversed ranges and range values, increment and decrement updates.
 - Struct field default values, evaluated per instance.
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;

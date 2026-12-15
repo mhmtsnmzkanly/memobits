@@ -1283,8 +1283,8 @@ fn divergent_statements_can_be_arm_bodies_directly() {
         .map(|arm| match &arm.body.kind {
             ExprKind::Block(block) => match &block.statements[0].kind {
                 StatementKind::Return(Some(_)) => "return",
-                StatementKind::Break => "break",
-                StatementKind::Continue => "continue",
+                StatementKind::Break(_) => "break",
+                StatementKind::Continue(_) => "continue",
                 _ => "other",
             },
             _ => "expr",
@@ -1600,6 +1600,34 @@ fn multiple_assignment_keeps_nested_commas_inside_expressions() {
                 .iter()
                 .any(|d| d.code.to_string() == "SE002"),
             "{bad}"
+        );
+    }
+}
+
+#[test]
+fn loop_labels_are_lexical_and_do_not_cross_function_boundaries() {
+    let source =
+        "fn f() { loop outer: i in 0..3 { loop if true { continue outer; } break outer; } }";
+    function_body(source);
+    let formatted = memobits_syntax::format::format_source(SourceId(0), source).unwrap();
+    assert!(formatted.contains("loop outer: i in 0..3"), "{formatted}");
+    assert!(formatted.contains("continue outer;"));
+    for body in [
+        "loop { break missing; }",
+        "loop same: { loop same: { break; } }",
+        "loop done: { break; } continue done;",
+        "loop top: { let f := fn() { break top; }; }",
+        "loop top: { let f := fn() => { continue top; }; }",
+        "loop top: if { break top; true } {}",
+    ] {
+        let parsed = parse(SourceId(0), &format!("fn f() {{ {body} }}"));
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.code.to_string() == "SE002" && d.message.contains("label")),
+            "{body}: {:?}",
+            parsed.diagnostics
         );
     }
 }

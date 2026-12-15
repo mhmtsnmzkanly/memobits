@@ -25,9 +25,9 @@ pub fn check_control_flow(module: &Module) -> Vec<Diagnostic> {
         } = &item.kind
         {
             if let Some(default) = default_result {
-                check_expr(default, false, &mut diagnostics);
+                check_expr(default, 0, &mut diagnostics);
             }
-            check_block(body, false, &mut diagnostics);
+            check_block(body, 0, &mut diagnostics);
         }
     }
     diagnostics
@@ -43,53 +43,53 @@ fn invalid_control(number: u16, keyword: &str, span: Span) -> Diagnostic {
     diagnostic
 }
 
-fn check_block(block: &Block, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
+fn check_block(block: &Block, loop_depth: usize, diagnostics: &mut Vec<Diagnostic>) {
     for statement in &block.statements {
         match &statement.kind {
             StatementKind::Binding { value, .. }
             | StatementKind::Destructure { value, .. }
             | StatementKind::TupleDestructure { value, .. } => {
-                check_expr(value, in_loop, diagnostics)
+                check_expr(value, loop_depth, diagnostics)
             }
             StatementKind::Assign { target, value, .. } => {
-                check_expr(target, in_loop, diagnostics);
-                check_expr(value, in_loop, diagnostics);
+                check_expr(target, loop_depth, diagnostics);
+                check_expr(value, loop_depth, diagnostics);
             }
-            StatementKind::Expression(expr) => check_expr(expr, in_loop, diagnostics),
-            StatementKind::Return(Some(expr)) => check_expr(expr, in_loop, diagnostics),
+            StatementKind::Expression(expr) => check_expr(expr, loop_depth, diagnostics),
+            StatementKind::Return(Some(expr)) => check_expr(expr, loop_depth, diagnostics),
             StatementKind::Return(None) => {}
-            StatementKind::MultipleAssign(body) => check_block(body, in_loop, diagnostics),
-            StatementKind::Loop(body) => check_block(body, true, diagnostics),
+            StatementKind::MultipleAssign(body) => check_block(body, loop_depth, diagnostics),
+            StatementKind::Loop(body) => check_block(body, loop_depth + 1, diagnostics),
             StatementKind::LoopIf { condition, body } => {
-                check_expr(condition, in_loop, diagnostics);
-                check_block(body, true, diagnostics);
+                check_expr(condition, loop_depth, diagnostics);
+                check_block(body, loop_depth + 1, diagnostics);
             }
             StatementKind::ForEach { items, body, .. } => {
-                check_expr(items, in_loop, diagnostics);
-                check_block(body, true, diagnostics);
+                check_expr(items, loop_depth, diagnostics);
+                check_block(body, loop_depth + 1, diagnostics);
             }
             StatementKind::RangeLoop {
                 start, end, body, ..
             } => {
-                check_expr(start, in_loop, diagnostics);
-                check_expr(end, in_loop, diagnostics);
-                check_block(body, true, diagnostics);
+                check_expr(start, loop_depth, diagnostics);
+                check_expr(end, loop_depth, diagnostics);
+                check_block(body, loop_depth + 1, diagnostics);
             }
-            StatementKind::Break if !in_loop => {
+            StatementKind::Break(depth) if *depth >= loop_depth => {
                 diagnostics.push(invalid_control(20, "break", statement.span));
             }
-            StatementKind::Continue if !in_loop => {
+            StatementKind::Continue(depth) if *depth >= loop_depth => {
                 diagnostics.push(invalid_control(21, "continue", statement.span));
             }
-            StatementKind::Break | StatementKind::Continue => {}
+            StatementKind::Break(_) | StatementKind::Continue(_) => {}
         }
     }
     if let Some(tail) = &block.tail {
-        check_expr(tail, in_loop, diagnostics);
+        check_expr(tail, loop_depth, diagnostics);
     }
 }
 
-fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
+fn check_expr(expr: &Expr, loop_depth: usize, diagnostics: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Number(_)
         | ExprKind::TypedNumber { .. }
@@ -100,71 +100,71 @@ fn check_expr(expr: &Expr, in_loop: bool, diagnostics: &mut Vec<Diagnostic>) {
         | ExprKind::Interpolation(_) => {}
         ExprKind::Array(elements) => {
             for element in elements {
-                check_expr(element, in_loop, diagnostics);
+                check_expr(element, loop_depth, diagnostics);
             }
         }
         ExprKind::Tuple(elements) => {
             for element in elements {
-                check_expr(&element.value, in_loop, diagnostics);
+                check_expr(&element.value, loop_depth, diagnostics);
             }
         }
         ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => {
-            check_expr(value, in_loop, diagnostics)
+            check_expr(value, loop_depth, diagnostics)
         }
         ExprKind::Index { base, index } => {
-            check_expr(base, in_loop, diagnostics);
-            check_expr(index, in_loop, diagnostics);
+            check_expr(base, loop_depth, diagnostics);
+            check_expr(index, loop_depth, diagnostics);
         }
-        ExprKind::Unary { operand, .. } => check_expr(operand, in_loop, diagnostics),
+        ExprKind::Unary { operand, .. } => check_expr(operand, loop_depth, diagnostics),
         ExprKind::Cast { value, .. } | ExprKind::Propagate(value) => {
-            check_expr(value, in_loop, diagnostics)
+            check_expr(value, loop_depth, diagnostics)
         }
         ExprKind::Binary { left, right, .. } => {
-            check_expr(left, in_loop, diagnostics);
-            check_expr(right, in_loop, diagnostics);
+            check_expr(left, loop_depth, diagnostics);
+            check_expr(right, loop_depth, diagnostics);
         }
         ExprKind::Call {
             callee, arguments, ..
         } => {
-            check_expr(callee, in_loop, diagnostics);
+            check_expr(callee, loop_depth, diagnostics);
             for argument in arguments {
-                check_expr(argument, in_loop, diagnostics);
+                check_expr(argument, loop_depth, diagnostics);
             }
         }
         ExprKind::Field { base, .. } | ExprKind::OptionalField { base, .. } => {
-            check_expr(base, in_loop, diagnostics)
+            check_expr(base, loop_depth, diagnostics)
         }
         ExprKind::Struct { fields, .. } => {
             for field in fields {
-                check_expr(&field.value, in_loop, diagnostics);
+                check_expr(&field.value, loop_depth, diagnostics);
             }
         }
-        ExprKind::Block(block) => check_block(block, in_loop, diagnostics),
+        ExprKind::Block(block) => check_block(block, loop_depth, diagnostics),
         // `break` and `continue` never cross a function boundary.
         ExprKind::Function(function) => {
             if let Some(default) = &function.default_result {
-                check_expr(default, false, diagnostics);
+                check_expr(default, 0, diagnostics);
             }
-            check_block(&function.body, false, diagnostics);
+            check_block(&function.body, 0, diagnostics);
         }
         ExprKind::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            check_expr(condition, in_loop, diagnostics);
-            check_block(then_branch, in_loop, diagnostics);
+            check_expr(condition, loop_depth, diagnostics);
+            check_block(then_branch, loop_depth, diagnostics);
             if let Some(else_branch) = else_branch {
-                check_expr(else_branch, in_loop, diagnostics);
+                check_expr(else_branch, loop_depth, diagnostics);
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            check_expr(scrutinee, in_loop, diagnostics);
+            check_expr(scrutinee, loop_depth, diagnostics);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    check_expr(guard, in_loop, diagnostics);
+                    check_expr(guard, loop_depth, diagnostics);
                 }
-                check_expr(&arm.body, in_loop, diagnostics);
+                check_expr(&arm.body, loop_depth, diagnostics);
             }
         }
     }

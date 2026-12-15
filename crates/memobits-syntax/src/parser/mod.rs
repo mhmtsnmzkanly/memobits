@@ -26,6 +26,8 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
         tokens: lexed.tokens,
         pos: 0,
         no_struct: false,
+        loop_labels: Vec::new(),
+        label_spans: Vec::new(),
         range_bound: None,
         diagnostics: lexed.diagnostics,
         warnings: Vec::new(),
@@ -83,6 +85,7 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
         associated::resolve(&mut module, &mut p.diagnostics);
     }
     ParseResult {
+        loop_labels: p.label_spans,
         module,
         diagnostics: p.diagnostics,
         warnings: p.warnings,
@@ -93,6 +96,8 @@ pub(crate) struct Parser {
     pub(crate) pos: usize,
     /// A following brace starts a control-flow block. Struct literals need parentheses.
     pub(crate) no_struct: bool,
+    loop_labels: Vec<Option<(String, Span)>>,
+    label_spans: Vec<(Span, Option<Span>)>,
     /// Set while a `loop ... in` header's first bound is parsed (outside any
     /// brackets): the only place a `..` may follow an expression.
     pub(crate) range_bound: Option<usize>,
@@ -311,6 +316,8 @@ mod warning_channel_tests {
             tokens: lexed.tokens,
             pos: 0,
             no_struct: false,
+            loop_labels: Vec::new(),
+            label_spans: Vec::new(),
             range_bound: None,
             diagnostics: lexed.diagnostics,
             warnings: Vec::new(),

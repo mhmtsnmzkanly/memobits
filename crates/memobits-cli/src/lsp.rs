@@ -870,6 +870,17 @@ impl Server {
         let Some(offset) = position_offset(&document.text, position) else {
             return Value::Null;
         };
+        let parsed = memobits_syntax::parse(SourceId(0), &document.text);
+        if let Some((_, declaration)) = parsed
+            .loop_labels
+            .iter()
+            .find(|(span, _)| span.start <= offset && offset <= span.end)
+        {
+            return declaration.map_or(
+                Value::Null,
+                |span| json!({ "uri": uri, "range": range_json(&document.text, span) }),
+            );
+        }
         let token = memobits_syntax::lex(SourceId(0), &document.text)
             .tokens
             .into_iter()
@@ -885,9 +896,9 @@ impl Server {
             .into_iter()
             .filter(|local| {
                 local.name == name
-                    && local.scope_start <= offset
-                    && offset <= local.scope_end
-                    && (offset >= local.visible_from
+                    && ((local.scope_start <= offset
+                        && offset <= local.scope_end
+                        && offset >= local.visible_from)
                         || local.span.start <= offset && offset <= local.span.end)
             })
             .max_by_key(|local| local.span.start)
@@ -905,7 +916,6 @@ impl Server {
             .and_then(|root| self.symbols_in_workspace(root, canceled))
             .unwrap_or_default();
         let module = path.as_deref().and_then(|path| self.module_name(path));
-        let parsed = memobits_syntax::parse(SourceId(0), &document.text);
         let declaration = parsed.module.items.iter().any(|item| {
             item.span.start <= token.span.start
                 && token.span.end <= item.span.end
@@ -1300,6 +1310,17 @@ fn declaration_span(tokens: &[memobits_syntax::Token], name: &str, within: Span)
         .map(|token| token.span)
 }
 
+fn loop_binding_span(tokens: &[memobits_syntax::Token], name: &str, within: Span) -> Option<Span> {
+    tokens.windows(2).find_map(|pair| {
+        let span = pair[0].span;
+        (span.start >= within.start
+            && span.end <= within.end
+            && matches!(&pair[0].kind, TokenKind::Word(word) if word == name)
+            && matches!(&pair[1].kind, TokenKind::Word(word) if word == "in"))
+        .then_some(span)
+    })
+}
+
 fn collect_block_locals(
     block: &memobits_syntax::Block,
     tokens: &[memobits_syntax::Token],
@@ -1357,7 +1378,7 @@ fn collect_block_locals(
                 items,
                 body,
             } => {
-                if let Some(span) = declaration_span(tokens, binding, statement.span) {
+                if let Some(span) = loop_binding_span(tokens, binding, statement.span) {
                     output.push(LocalSymbol {
                         name: binding.clone(),
                         span,
@@ -1376,7 +1397,7 @@ fn collect_block_locals(
                 body,
                 ..
             } => {
-                if let Some(span) = declaration_span(tokens, binding, statement.span) {
+                if let Some(span) = loop_binding_span(tokens, binding, statement.span) {
                     output.push(LocalSymbol {
                         name: binding.clone(),
                         span,
@@ -1401,7 +1422,7 @@ fn collect_block_locals(
                     collect_expr_locals(expression, tokens, output);
                 }
             }
-            StatementKind::Break | StatementKind::Continue => {}
+            StatementKind::Break(_) | StatementKind::Continue(_) => {}
         }
     }
 }

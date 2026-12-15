@@ -167,6 +167,36 @@ impl Parser {
         self.expect(")")?;
         Ok(elements)
     }
+    fn loop_body(&mut self, label: Option<(String, Span)>) -> PResult<Block> {
+        self.loop_labels.push(label);
+        let body = self.block();
+        self.loop_labels.pop();
+        body
+    }
+
+    fn jump_depth(&mut self) -> PResult<usize> {
+        let TokenKind::Word(label) = self.current().kind.clone() else {
+            return Ok(0);
+        };
+        let target = self
+            .loop_labels
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(depth, entry)| {
+                let (name, span) = entry.as_ref()?;
+                (name == &label).then_some((depth, *span))
+            });
+        let span = self.current().span;
+        self.label_spans
+            .push((span, target.map(|(_, declaration)| declaration)));
+        let Some((depth, _)) = target else {
+            return self.fail(format!("unknown loop label '{label}'"));
+        };
+        self.advance();
+        Ok(depth)
+    }
+
     fn statement(
         &mut self,
         statements: &mut Vec<Statement>,
@@ -255,15 +285,32 @@ impl Parser {
             self.expect(";")?;
             StatementKind::Return(value)
         } else if self.eat("loop") {
+            let label = if self.next_at(":") {
+                let span = self.current().span;
+                let label = self.name()?;
+                self.expect(":")?;
+                self.label_spans.push((span, Some(span)));
+                if self
+                    .loop_labels
+                    .iter()
+                    .flatten()
+                    .any(|(active, _)| active == &label)
+                {
+                    return self.fail(format!("duplicate active loop label '{label}'"));
+                }
+                Some((label, span))
+            } else {
+                None
+            };
             if self.at("{") {
-                StatementKind::Loop(self.block()?)
+                StatementKind::Loop(self.loop_body(label)?)
             } else if self.eat("if") {
                 let saved = std::mem::replace(&mut self.no_struct, true);
                 let condition = self.expr(0);
                 self.no_struct = saved;
                 StatementKind::LoopIf {
                     condition: condition?,
-                    body: self.block()?,
+                    body: self.loop_body(label)?,
                 }
             } else {
                 let binding = self.name()?;
@@ -283,7 +330,7 @@ impl Parser {
                             start,
                             end: end?,
                             inclusive,
-                            body: self.block()?,
+                            body: self.loop_body(label)?,
                         }
                     }
                     other => {
@@ -291,17 +338,19 @@ impl Parser {
                         StatementKind::ForEach {
                             binding,
                             items: other?,
-                            body: self.block()?,
+                            body: self.loop_body(label)?,
                         }
                     }
                 }
             }
         } else if self.eat("break") {
+            let depth = self.jump_depth()?;
             self.expect(";")?;
-            StatementKind::Break
+            StatementKind::Break(depth)
         } else if self.eat("continue") {
+            let depth = self.jump_depth()?;
             self.expect(";")?;
-            StatementKind::Continue
+            StatementKind::Continue(depth)
         } else if self.at("try") {
             let (try_span, operand, handler) = self.try_parts()?;
             let arms = match handler {
@@ -653,10 +702,10 @@ impl Parser {
             };
             StatementKind::Return(value)
         } else if self.eat("break") {
-            StatementKind::Break
+            StatementKind::Break(self.jump_depth()?)
         } else {
             self.expect("continue")?;
-            StatementKind::Continue
+            StatementKind::Continue(self.jump_depth()?)
         };
         let span = self.span(start);
         Ok(Node {

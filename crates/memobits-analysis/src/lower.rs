@@ -3155,18 +3155,28 @@ impl<'a> Builder<'a> {
                 } => {
                     self.lower_range_loop(statement, start, end, *inclusive, body);
                 }
-                StatementKind::Break => {
-                    let loop_targets = self.loops.last_mut().expect("checked break");
-                    loop_targets.had_break = true;
-                    let (target, start) = (loop_targets.exit, loop_targets.scope_start);
+                StatementKind::Break(depth) | StatementKind::Continue(depth) => {
+                    let index = self.loops.len() - 1 - depth;
+                    let targets = &mut self.loops[index];
+                    let target = if matches!(statement.kind, StatementKind::Break(_)) {
+                        targets.had_break = true;
+                        targets.exit
+                    } else {
+                        targets.header
+                    };
+                    let start = targets.scope_start;
+                    // The destination may be outside the scope that owns an
+                    // inner iterable. Finish its loan before ending that scope.
+                    self.use_iteration_loans();
                     self.end_owned_locals(start, statement.span);
-                    self.goto(target, Vec::new(), statement.span);
-                }
-                StatementKind::Continue => {
-                    let loop_targets = self.loops.last().expect("checked continue");
-                    let (target, start) = (loop_targets.header, loop_targets.scope_start);
-                    self.end_owned_locals(start, statement.span);
-                    self.goto(target, Vec::new(), statement.span);
+                    self.set_terminator(
+                        self.current.expect("live loop jump"),
+                        TerminatorKind::Goto(Edge {
+                            target,
+                            arguments: Vec::new(),
+                        }),
+                        Some(statement.span),
+                    );
                 }
             }
         }
@@ -3930,13 +3940,12 @@ impl<'a> Builder<'a> {
         body: &Block,
     ) -> Option<()> {
         let span = statement.span;
-        let ty = self.function.locals[self.local(statement).0 as usize]
-            .ty
-            .clone();
         let bool_ty = Type::Primitive(Primitive::Bool);
         let first = self.lower_expr(start)?;
         let first = self.scalar(first)?;
         let first = self.owned(first)?;
+        // A diverging bound never introduces the iteration binding.
+        let ty = self.operand_type(first)?;
         let cursor = self.hidden_local("range cursor", ty.clone(), span);
         self.initialize_local(cursor, first, span);
         let last = self.lower_expr(end)?;
