@@ -4,16 +4,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn canonical_file(path: &Path) -> io::Result<PathBuf> {
+    let mut ancestor = path;
+    loop {
+        match ancestor.canonicalize() {
+            Ok(real) => {
+                let suffix = path.strip_prefix(ancestor).expect("ancestor");
+                let mut result = real;
+                for component in suffix.components() {
+                    match component {
+                        std::path::Component::ParentDir => {
+                            result.pop();
+                        }
+                        std::path::Component::Normal(part) => result.push(part),
+                        _ => {}
+                    }
+                }
+                return Ok(result.canonicalize().unwrap_or(result));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                ancestor = ancestor.parent().ok_or(e)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Canonicalize the existing parent as well as existing files so an unsaved
 /// document and its on-disk workspace use the same path spelling.
 pub(crate) fn path_to_uri(path: &Path) -> io::Result<String> {
-    let path = path.canonicalize().or_else(|error| {
-        let parent = path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "file path has no parent")
-        })?;
-        let name = path.file_name().ok_or(error)?;
-        Ok::<_, io::Error>(parent.canonicalize()?.join(name))
-    })?;
+    let path = canonical_file(path)?;
     let text = path
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file path is not UTF-8"))?;
@@ -46,7 +66,11 @@ pub(crate) fn path_to_uri(path: &Path) -> io::Result<String> {
 }
 
 pub(crate) fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let encoded = uri.strip_prefix("file://")?;
+    let (scheme, rest) = uri.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("file") || !rest.starts_with('/') || rest.contains(['?', '#']) {
+        return None;
+    }
+    let encoded = rest.strip_prefix("//").unwrap_or(rest);
     let bytes = encoded.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -62,10 +86,17 @@ pub(crate) fn uri_to_path(uri: &str) -> Option<PathBuf> {
         }
     }
     let decoded = String::from_utf8(decoded).ok()?;
-    let decoded = decoded
-        .strip_prefix("localhost/")
-        .map(|rest| format!("/{rest}"))
-        .unwrap_or(decoded);
+    if decoded.contains('\0') {
+        return None;
+    }
+    let decoded = if decoded
+        .get(..10)
+        .is_some_and(|part| part.eq_ignore_ascii_case("localhost/"))
+    {
+        decoded[9..].to_owned()
+    } else {
+        decoded
+    };
     #[cfg(windows)]
     {
         let path = if let Some(rest) = decoded.strip_prefix('/') {
@@ -110,6 +141,14 @@ mod tests {
         assert!(uri.starts_with("file:///") || cfg!(windows));
         assert!(uri.ends_with("memobits%20URI%20%23%20%25%20%C3%A7.mb"));
         let decoded = uri_to_path(&uri).unwrap();
+        if uri.starts_with("file:///") {
+            let alternate = uri.replacen("file:///", "FILE://LoCaLhOsT/", 1);
+            assert_eq!(uri_to_path(&alternate).unwrap(), decoded);
+        }
+        assert_eq!(
+            canonical_file(&root.join("missing/lower/../../virtual.mb")).unwrap(),
+            root.join("virtual.mb")
+        );
         assert_eq!(decoded.parent().unwrap().canonicalize().unwrap(), root);
         assert_eq!(decoded.file_name(), path.file_name());
         assert!(uri_to_path("https://example.com/file.mb").is_none());

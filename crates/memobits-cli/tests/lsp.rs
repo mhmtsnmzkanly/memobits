@@ -769,3 +769,394 @@ fn label_definitions_are_distinct_from_loop_bindings() {
         );
     }
 }
+
+#[test]
+fn equivalent_file_uris_share_one_open_buffer_and_workspace() {
+    let fixture = Fixture::new("memobits-lsp-alias");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
+    );
+    fixture.write("src/main.mb", "fn main() -> i32 { 7 }\n");
+    let root = path_to_uri(&fixture.0).unwrap();
+    let disk = format!("{root}/src/main.mb");
+    let client = format!("{root}/src/%6dain.mb");
+    let alternate = root.replacen("file:///", "file://localhost/", 1);
+    let mut input = Vec::new();
+    for packet in [
+        json!({"id":1,"method":"initialize","params":{"workspaceFolders":[{"uri":root},{"uri":alternate}]}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":client,"version":1,"text":"fn main() -> i32 { true }\n"}}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":disk,"version":2},"contentChanges":[{"text":"fn main() -> i32 { 42 }\n"}]}}),
+        json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":alternate}],"added":[]}}}),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":disk}}}),
+        json!({"id":2,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ] {
+        frame(packet, &mut input);
+    }
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    let messages = packets(&output.stdout);
+    let diagnostics: Vec<_> = messages
+        .iter()
+        .filter(|m| m["method"] == "textDocument/publishDiagnostics")
+        .map(|m| &m["params"])
+        .collect();
+    assert_eq!(diagnostics.len(), 4, "{diagnostics:#?}");
+    assert!(diagnostics.iter().all(|p| p["uri"] == client));
+    assert_eq!(diagnostics[0]["version"], 1);
+    let errors = diagnostics[0]["diagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "TE002");
+    assert_eq!(diagnostics[1]["version"], 2);
+    assert_eq!(diagnostics[2]["version"], 2);
+    assert!(diagnostics[1..]
+        .iter()
+        .all(|p| p["diagnostics"] == json!([])));
+}
+
+fn session(f: &Fixture, requests: Vec<Value>) -> Vec<Value> {
+    let mut input = Vec::new();
+    for packet in requests.into_iter().chain([
+        json!({"id":900,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]) {
+        frame(packet, &mut input);
+    }
+    let output = f.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    packets(&output.stdout)
+}
+
+#[test]
+fn rename_references_and_tokens_use_the_open_snapshot_and_utf16() {
+    let f = Fixture::new("memobits-lsp-symbols");
+    f.write(
+        "project.toml",
+        "[package]\nname='demo'\nversion='1.0.0'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/main.mb", "fn main() -> i32 { 0 }");
+    f.write("src/lib.mb", "pub fn answer() -> i32 { 42 }");
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/%6dain.mb");
+    let lib = format!("{root}/src/lib.mb");
+    let text="use lib::answer;\nfn main() -> i32 { let note := \"🌙\"; let value := answer(); { let value := 0; } value }";
+    let line = text.lines().nth(1).unwrap();
+    let col = |word: &str| line[..line.find(word).unwrap()].encode_utf16().count();
+    let request = |id, method: &str, at, new: &str| {
+        json!({"id":id,"method":format!("textDocument/{method}"),"params":{
+            "textDocument":{"uri":uri},"position":{"line":1,"character":at},"newName":new,
+            "context":{"includeDeclaration":id!=5}
+        }})
+    };
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":2,"text":text}}}),
+            request(2, "references", col("answer()"), ""),
+            request(3, "rename", col("answer()"), "compute"),
+            request(4, "rename", col("value }"), "total"),
+            request(5, "references", col("value :="), ""),
+            request(6, "semanticTokens/full", 0, ""),
+            request(7, "rename", col("value }"), "note"),
+            request(8, "rename", col("value }"), "if"),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(result(1)["capabilities"]["renameProvider"], true);
+    assert_eq!(result(2).as_array().unwrap().len(), 3);
+    assert_eq!(result(3)["changes"][&lib][0]["newText"], "compute");
+    assert_eq!(result(3)["changes"][&uri].as_array().unwrap().len(), 2);
+    let edits = result(4)["changes"][&uri].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0]["range"]["start"]["character"], col("value :="));
+    assert_eq!(edits[1]["range"]["start"]["character"], col("value }"));
+    assert_eq!(result(5).as_array().unwrap().len(), 1);
+    assert!(result(7).is_null());
+    assert!(result(8).is_null());
+    let mut position = (0, 0);
+    let mut positions = Vec::new();
+    for group in result(6)["data"].as_array().unwrap().chunks(5) {
+        let values: Vec<_> = group.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+        if values[0] > 0 {
+            position.0 += values[0];
+            position.1 = 0;
+        }
+        position.1 += values[1];
+        positions.push((position, values[2], values[3]));
+    }
+    assert!(positions.contains(&((1, col("answer()")), 6, 2)));
+    assert!(positions.contains(&((1, col("\"🌙\"")), 4, 5)));
+}
+
+#[test]
+fn closed_removed_files_and_replaced_uri_spellings_clear_diagnostics() {
+    for missing in [false, true] {
+        check_removed_folder(missing);
+    }
+}
+
+fn check_removed_folder(missing: bool) {
+    let f = Fixture::new("memobits-lsp-close");
+    for dir in ["", "nested/"] {
+        f.write(
+            format!("{dir}project.toml"),
+            "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
+        );
+        f.write(format!("{dir}src/main.mb"), "fn main() -> i32 { 42 }");
+    }
+    if missing {
+        f.write("project.toml", "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[dependencies.missing]\ntype='source'\npath='missing'\nimport=[]\n");
+    }
+    f.write("nested/src/bad.mb", "fn invalid( {}");
+    f.write("src/lib.mb", "pub fn answer() -> i32 { 42 }");
+    let root = path_to_uri(&f.0).unwrap();
+    let child = format!("{root}/nested");
+    let main = format!("{root}/src/main.mb");
+    let lib = format!("{root}/src/lib.mb");
+    let bad = format!("{child}/src/bad.mb");
+    let alias = bad.replace("bad.mb", "%62ad.mb");
+    let open = |uri: &str, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":text,"version":1}}});
+    let close =
+        |uri: &str| json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"workspaceFolders":[{"uri":root},{"uri":child}]}}),
+            open(&main, "use lib::answer; fn main() -> i32 { answer() }"),
+            open(&alias, "fn valid() {}"),
+            open(&lib, "pub fn answer() -> bool { true }"),
+            close(&lib),
+            json!({"id":37,"method":"textDocument/definition","params":{"textDocument":{"uri":main},"position":{"line":0,"character":37}}}),
+            json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{"removed":[{"uri":child}],"added":[]}}}),
+            close(&alias),
+            json!({"method":"textDocument/didSave","params":{"textDocument":{"uri":main}}}),
+        ],
+    );
+    let reports = |uri: &str| {
+        messages
+            .iter()
+            .filter(|m| m["params"]["uri"] == uri)
+            .map(|m| m["params"]["diagnostics"].as_array().unwrap().len())
+            .collect::<Vec<_>>()
+    };
+    let parent = reports(&main);
+    if !missing {
+        assert!(parent.contains(&1), "{parent:?}");
+    }
+    assert_eq!(
+        messages.iter().find(|m| m["id"] == 37).unwrap()["result"]["uri"],
+        lib
+    );
+    assert_eq!(parent.last(), Some(&0));
+    let removed = reports(&bad);
+    assert!(removed[0] > 0);
+    assert_eq!(&removed[1..], &[0]);
+    assert!(reports(&alias).iter().all(|n| *n == 0));
+}
+
+#[test]
+fn rename_preserves_parentheses_and_rejects_ambiguous_or_manifest_bindings() {
+    let f = Fixture::new("memobits-lsp-rename-boundaries");
+    f.write(
+        "project.toml",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[host.core]\nentry='main::work'\n",
+    );
+    let text = "fn work() -> i32 { 42 }\nfn main() -> i32 { let x := work(); (x) }";
+    f.write("src/main.mb", text);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let rename = |id, line, character| json!({"id":id,"method":"textDocument/rename","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character},"newName":"fresh"}});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            rename(2, 0, 4),
+            rename(3, 1, 23),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert!(result(2).is_null());
+    let edits = result(3)["changes"][&uri].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[1]["range"]["start"]["character"],
+        text.lines().nth(1).unwrap().rfind('x').unwrap()
+    );
+}
+
+#[test]
+fn interpolated_alias_references_and_comments_have_exact_spans() {
+    let f = Fixture::new("memobits-alias-spans");
+    f.write(
+        "project.toml",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/lib.mb", "pub fn work() -> i32 { 42 }");
+    let text="use lib::work as worker;\nfn main() -> i32 { let t := \"{worker()}\"; let x := worker(); (/* comment */ x) }";
+    f.write("src/main.mb", text);
+    let root = path_to_uri(&f.0).unwrap();
+    let uri = format!("{root}/src/main.mb");
+    let at = |word: &str| text.lines().nth(1).unwrap().find(word).unwrap();
+    let req = |id, method, word| json!({"id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":1,"character":at(word)},"context":{"includeDeclaration":true},"newName":"fresh"}});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            req(2, "textDocument/references", "worker()"),
+            req(3, "textDocument/rename", "comment"),
+            req(4, "textDocument/rename", "x :="),
+        ],
+    );
+    let result = |id: i32| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(result(2).as_array().unwrap().len(), 4);
+    assert!(result(3).is_null());
+    assert_eq!(
+        result(4)["changes"][&uri][1]["range"]["start"]["character"],
+        at("x)")
+    );
+}
+
+#[test]
+fn queued_feature_cancellations_return_no_edits_or_tokens() {
+    let f = Fixture::new("memobits-lsp-cancel-features");
+    let mut requests = vec![json!({"id":1,"method":"initialize","params":{}})];
+    for (id, method) in [
+        (2, "textDocument/references"),
+        (3, "textDocument/rename"),
+        (4, "textDocument/semanticTokens/full"),
+    ] {
+        requests.push(json!({"method":"$/cancelRequest","params":{"id":id}}));
+        requests.push(json!({"id":id,"method":method,"params":{}}));
+    }
+    let messages = session(&f, requests);
+    for id in 2..=4 {
+        let response = messages.iter().find(|m| m["id"] == id).unwrap();
+        assert_eq!(response["error"]["code"], -32800);
+        assert!(response.get("result").is_none());
+    }
+}
+
+#[test]
+fn shared_dependency_preserves_aliases_and_keeps_roots_isolated() {
+    let f = Fixture::new("memobits-lsp-shared");
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='common'\n[exports]\nanswer='api::answer'\n",
+    );
+    f.write(
+        "lib/src/api.mb",
+        "pub fn answer() -> i32 { 42 } pub fn hidden() {}",
+    );
+    let mut roots = vec![];
+    let mut requests = vec![];
+    let base = path_to_uri(&f.0).unwrap();
+    for (id, name) in [(2, "one"), (3, "two")] {
+        f.write(format!("{name}/project.toml"), format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\n[dependencies.left]\ntype='source'\npath='../lib'\nimport=[]\n[dependencies.right]\ntype='source'\npath='../lib'\nimport=[]\n"));
+        let source =
+            "use left::answer as a; use right::answer as b; fn main() -> i32 { a() + b() }";
+        f.write(format!("{name}/src/main.mb"), source);
+        let root = format!("{base}/{name}");
+        roots.push(json!({"uri":root}));
+        let uri = format!("{root}/src/main.mb");
+        requests.push(json!({"id":id+10,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":source.rfind("a()").unwrap()}}}));
+        for (offset, call) in [(0, "a()"), (2, "b()")] {
+            requests.push(json!({"id":id+offset,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":source.rfind(call).unwrap()}}}));
+        }
+    }
+    requests.insert(
+        0,
+        json!({"id":1,"method":"initialize","params":{"workspaceFolders":roots}}),
+    );
+    let messages = session(&f, requests);
+    for id in 12..=13 {
+        let labels = messages.iter().find(|m| m["id"] == id).unwrap()["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(labels.contains(&"a") && labels.contains(&"b"), "{labels:?}");
+        assert!(!labels.contains(&"hidden"));
+    }
+    for id in 2..=5 {
+        let response = messages.iter().find(|m| m["id"] == id).unwrap();
+        assert_eq!(
+            response["result"]["uri"],
+            format!("{base}/lib/src/api.mb"),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn package_local_imports_never_redirect_rename_to_a_dependency() {
+    let f = Fixture::new("memobits-lsp-import-owner");
+    f.write("project.toml","[package]\nname='app'\n[host.cli]\nentry='main::main'\n[dependencies.left]\ntype='source'\npath='lib'\nimport=[]\n");
+    f.write("src/helpers.mb", "pub fn work() -> i32 { 21 }");
+    f.write(
+        "src/main.mb",
+        "use helpers::work; use left::answer; fn main() -> i32 { work() + answer() }",
+    );
+    f.write(
+        "lib/project.toml",
+        "[package]\nname='left'\n[exports]\nanswer='api::answer'\n",
+    );
+    f.write(
+        "lib/src/helpers.mb",
+        "pub fn work() -> i32 { 21 } pub fn compute() -> i32 { 7 }",
+    );
+    let foreign = "use helpers::work as w; pub fn answer() -> i32 { w() }";
+    f.write("lib/src/api.mb", foreign);
+    let root = path_to_uri(&f.0).unwrap();
+    let helper = format!("{root}/src/helpers.mb");
+    let api = format!("{root}/lib/src/api.mb");
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":api},"position":{"line":0,"character":foreign.rfind("w()").unwrap()}}}),
+            json!({"id":3,"method":"textDocument/references","params":{"textDocument":{"uri":helper},"position":{"line":0,"character":8},"context":{"includeDeclaration":true}}}),
+            json!({"id":4,"method":"textDocument/rename","params":{"textDocument":{"uri":helper},"position":{"line":0,"character":8},"newName":"compute"}}),
+        ],
+    );
+    let result = |id| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(result(2)["uri"], format!("{root}/lib/src/helpers.mb"));
+    let sites = result(3).as_array().unwrap();
+    assert_eq!(sites.len(), 3, "{sites:?}");
+    assert!(sites.iter().all(|m| m["uri"] != api));
+    let edits = result(4)["changes"].as_object().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert!(!edits.contains_key(&api));
+}
+
+#[test]
+fn grouped_rename_edits_every_import_and_preserves_each_alias() {
+    let f = Fixture::new("memobits-grouped-rename");
+    f.write(
+        "project.toml",
+        "[package]\nname='app'\n[host.cli]\nentry='main::main'\n",
+    );
+    f.write("src/helpers.mb", "pub fn work() -> i32 { 21 }");
+    let source = "use helpers::{work as a, work as b}; fn main() -> i32 { a() + b() }";
+    f.write("src/main.mb", source);
+    let root = path_to_uri(&f.0).unwrap();
+    let main = format!("{root}/src/main.mb");
+    let position = json!({"line":0,"character":source.rfind("a()").unwrap()});
+    let messages = session(
+        &f,
+        vec![
+            json!({"id":1,"method":"initialize","params":{"rootUri":root}}),
+            json!({"id":2,"method":"textDocument/references","params":{"textDocument":{"uri":main},"position":position,"context":{"includeDeclaration":true}}}),
+            json!({"id":3,"method":"textDocument/rename","params":{"textDocument":{"uri":main},"position":position,"newName":"compute"}}),
+        ],
+    );
+    let result = |id| &messages.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(result(2).as_array().unwrap().len(), 5);
+    let edits = result(3)["changes"][&main].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    for (edit, (start, _)) in edits.iter().zip(source.match_indices("work")) {
+        assert_eq!(edit["range"]["start"]["character"], start);
+    }
+}

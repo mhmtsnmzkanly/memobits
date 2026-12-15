@@ -13,8 +13,14 @@ additions and removals while running.
 
 The server supports full-document and ranged `didChange` updates. Change events
 are applied in order to the in-memory text before diagnostics are published;
-`didSave` reloads from disk, and `didClose` returns the document to its saved
-on-disk contents. Definition, completion and document formatting run
+stale versions are ignored. Open buffers survive `didSave`. On `didClose`
+the server reloads a tracked file from disk or clears its diagnostics if
+the workspace no longer contains it. Local file URI aliases share one
+canonical document. Responses use the open client's spelling and UTF-16
+offsets. The deepest matching root takes precedence. If dependencies are
+missing, navigation still uses the local project's source directory.
+
+Definition, completion, formatting, references, rename and semantic tokens run
 asynchronously and respond with JSON-RPC error `-32800` when canceled.
 `shutdown` and `exit` follow the LSP lifecycle.
 
@@ -45,9 +51,24 @@ asynchronously and respond with JSON-RPC error `-32800` when canceled.
   when formatting changes it, or no edits if the source is unchanged,
   unavailable or cannot be formatted.
 
+- `textDocument/references` returns sorted, unique source locations for
+  local bindings and resolved top-level symbols. The declaration is included
+  when requested. A use through an import alias counts as a reference.
+- `textDocument/rename` returns a workspace edit for supported bindings.
+  Explicit aliases keep their spelling. The server applies the proposed
+  edits to a temporary snapshot and checks resolution and types first.
+- `textDocument/semanticTokens/full` returns delta-encoded UTF-16 tokens.
+  Classification uses lexical and syntactic context, so highlighting can
+  work while a file contains errors. It does not infer receiver types.
+
 ## Limits and recovery
 
-References, rename and semantic tokens remain open. Cancellation cannot
+Rename returns null for unsupported or ambiguous targets, external or
+manifest-bound definitions, changes across packages, and unsafe pattern
+edits. A whole-word match for the requested name in an edited document
+can prevent a rename, including occurrences in comments or strings.
+References are limited to the active source graph and available buffers.
+Cancellation cannot
 interrupt loading a package graph, but the server suppresses the canceled
 result. A panic in an asynchronous request handler returns an internal error.
 If semantic analysis panics, the server logs the error on stderr and
@@ -61,4 +82,5 @@ They check initialization capabilities,
 import-aware workspace completion and definition in the presence of a duplicate
 name, local parameter/binding navigation and completion, semantic type
 diagnostics from an unsaved buffer, full and ranged text changes, virtual module
-resolution, document formatting and orderly shutdown.
+resolution, formatting, alias and folder changes, references, rename
+preflight, Unicode positions, cancellation and orderly shutdown.

@@ -622,3 +622,9 @@ mixes a String with other payloads may leave the String unbound. A tuple may hol
 String-owning enum, array or List. A nominal struct with a direct String or List field
 may also hold heap-owning (or plain) enum and tuple fields and moves by value into calls (F3).
 Range diagnostics echo a radix or separated literal as written (`0x1FF`, `-0b1000_0001`).
+
+## Editor integration
+
+Run `mb lsp` over stdio. The [language server](../../docs/language/lsp.md)
+supports incremental changes, diagnostics, definition, completion,
+document formatting, references, conservative rename and full semantic tokens.

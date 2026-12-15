@@ -140,9 +140,9 @@ guide/docs, all gates green.
 Dependency: DG-1. FW-01 and FW-06 covered diagnostic hints, formatter
 stability and session tests. The [language server](../../../crates/memobits-cli/src/lsp.rs)
 already supports `textDocument/formatting`, with [CLI test coverage](../../../crates/memobits-cli/tests/lsp.rs).
-Resolve URI and workspace consistency first. Then add rename, references
-and semantic tokens. Test multi-root workspaces, unsaved documents,
-Unicode offsets, cancellation, platform paths and package isolation.
+C1 covers canonical URIs, workspace changes, references, conservative
+rename and full semantic tokens. See the [supported scope](../../language/lsp.md)
+and tests for multiple roots, unsaved files, Unicode and cancellation.
 Preserve the CLI contract. Remote package distribution, version ranges
 and signatures need a separate security and identity design.
 

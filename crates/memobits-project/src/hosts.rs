@@ -167,6 +167,20 @@ impl File {
 }
 
 impl Manifest {
+    /// A source-only rename must preserve every target in the manifest.
+    pub fn names_definition(text: &str, definition: &str) -> Result<bool, Error> {
+        let file: File = toml::from_str(text).map_err(Error::Toml)?;
+        Ok(file
+            .exports
+            .values()
+            .chain(file.prelude.values())
+            .any(|s| s == definition)
+            || file.host.values().any(|target| {
+                target.entry.as_deref() == Some(definition)
+                    || target.exports.values().any(|s| s == definition)
+            }))
+    }
+
     pub fn entry_module(&self) -> Option<&str> {
         self.package
             .entry

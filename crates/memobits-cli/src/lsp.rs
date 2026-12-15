@@ -1,6 +1,9 @@
 use super::external_sources::ExternalSourceBuilds;
+#[path = "lsp_features.rs"]
+mod features;
 #[path = "file_uri.rs"]
 mod file_uri;
+use features::LocalIndex;
 use file_uri::{path_to_uri, uri_to_path};
 use memobits_diagnostics::{Diagnostic, Severity, SourceId, Span};
 use memobits_project::{discover_modules, Module as ProjectModule, PackageGraph, Project};
@@ -49,7 +52,9 @@ struct LocalSymbol {
 struct Server {
     roots: BTreeMap<String, PathBuf>,
     documents: BTreeMap<String, Document>,
-    open_documents: BTreeSet<String>,
+    // Key by file identity, reply with the spelling from didOpen.
+    open_documents: BTreeMap<String, String>,
+    published: BTreeMap<String, String>,
     shutdown: bool,
 }
 
@@ -143,7 +148,8 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     let mut server = Server {
         roots: BTreeMap::new(),
         documents: BTreeMap::new(),
-        open_documents: BTreeSet::new(),
+        open_documents: BTreeMap::new(),
+        published: BTreeMap::new(),
         shutdown: false,
     };
     let mut active_requests = 0usize;
@@ -192,7 +198,12 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             continue;
         };
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let mut params = message.get("params").cloned().unwrap_or(Value::Null);
+        if method != "textDocument/didOpen" {
+            if let Some(Value::String(uri)) = params.pointer_mut("/textDocument/uri") {
+                *uri = document_key(uri);
+            }
+        }
         let id = message.get("id").cloned();
         match method {
             "$/cancelRequest" => {
@@ -211,6 +222,9 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                                 "capabilities": {
                                     "textDocumentSync": { "openClose": true, "change": 2 },
                                     "definitionProvider": true,
+                                    "referencesProvider":true,
+                                    "renameProvider":true,
+                                    "semanticTokensProvider":{"full":true,"legend":{"tokenTypes":features::LEGEND,"tokenModifiers":[]}},
                                     "documentFormattingProvider": true,
                                     "completionProvider": { "triggerCharacters": [":"] },
                                     "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } }
@@ -263,25 +277,60 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             "textDocument/didClose" => {
                 if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) {
                     server.documents.remove(uri);
-                    server.open_documents.remove(uri);
+                    server.published.remove(uri);
+                    let client = server
+                        .open_documents
+                        .remove(uri)
+                        .unwrap_or_else(|| uri.to_owned());
                     if let Some(path) = uri_to_path(uri) {
-                        server.load_path(&path);
+                        if server
+                            .roots
+                            .values()
+                            .any(|root| server.inventory(root).contains_key(&canonical_path(&path)))
+                        {
+                            server.load_path(&path);
+                        }
                     }
                     write_message(
                         &mut output,
                         &json!({
                             "jsonrpc": "2.0",
                             "method": "textDocument/publishDiagnostics",
-                            "params": { "uri": uri, "diagnostics": [] }
+                            "params": { "uri": client, "diagnostics": [] }
                         }),
                     )
                     .map_err(|error| error.to_string())?;
                 }
+                server.publish_all(&mut output).map_err(|e| e.to_string())?;
             }
             "workspace/didChangeWorkspaceFolders" => {
                 server
                     .did_change_workspace_folders(&params, &mut output)
                     .map_err(|error| error.to_string())?;
+            }
+            "textDocument/references"
+            | "textDocument/rename"
+            | "textDocument/semanticTokens/full" => {
+                if let Some(id) = id {
+                    active_requests += 1;
+                    let canceled = cancellations.register(&id);
+                    let method = match method {
+                        "textDocument/references" => "textDocument/references",
+                        "textDocument/rename" => "textDocument/rename",
+                        _ => "textDocument/semanticTokens/full",
+                    };
+                    spawn_request(
+                        &server,
+                        &sender,
+                        id,
+                        method,
+                        params,
+                        canceled,
+                        move |server, params, canceled| {
+                            server.language_feature(method, params, canceled)
+                        },
+                    );
+                }
             }
             "textDocument/definition" => {
                 if let Some(id) = id {
@@ -348,7 +397,17 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
     }
 }
 
+fn document_key(uri: &str) -> String {
+    uri_to_path(uri)
+        .and_then(|path| path_to_uri(&path).ok())
+        .unwrap_or_else(|| uri.to_owned())
+}
+
 impl Server {
+    fn client_uri<'a>(&'a self, key: &'a str) -> &'a str {
+        self.open_documents.get(key).map_or(key, String::as_str)
+    }
+
     fn initialize(&mut self, params: &Value) {
         let mut roots = params
             .get("workspaceFolders")
@@ -356,12 +415,14 @@ impl Server {
             .into_iter()
             .flatten()
             .filter_map(|folder| folder.get("uri").and_then(Value::as_str))
-            .filter_map(|uri| uri_to_path(uri).map(|path| (uri.to_owned(), path)))
+            .filter_map(|uri| {
+                uri_to_path(uri).map(|path| (document_key(uri), canonical_path(&path)))
+            })
             .collect::<BTreeMap<_, _>>();
         if roots.is_empty() {
             if let Some(uri) = params.get("rootUri").and_then(Value::as_str) {
                 if let Some(path) = uri_to_path(uri) {
-                    roots.insert(uri.to_owned(), path);
+                    roots.insert(document_key(uri), canonical_path(&path));
                 }
             }
         }
@@ -371,16 +432,14 @@ impl Server {
     fn set_workspace_roots(&mut self, roots: BTreeMap<String, PathBuf>) {
         self.roots = roots;
         let roots = self.roots.values().cloned().collect::<Vec<_>>();
-        let open_documents = self.open_documents.clone();
-        self.documents.retain(|uri, _| {
-            open_documents.contains(uri)
-                || uri_to_path(uri)
-                    .is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
-        });
+        // Rebuild the disk inventory. A removed nested project is still
+        // below its parent directory but no longer belongs to its graph.
+        self.documents
+            .retain(|uri, _| self.open_documents.contains_key(uri));
         let mut paths = Vec::new();
         for root in &roots {
             if let Ok(project) = Project::load(root, None) {
-                if let Ok(graph) = PackageGraph::load(project) {
+                if let Ok(graph) = PackageGraph::declared(project) {
                     paths.extend(
                         graph
                             .compilation()
@@ -419,7 +478,7 @@ impl Server {
         if let Some(removed) = params.pointer("/event/removed").and_then(Value::as_array) {
             for folder in removed {
                 if let Some(uri) = folder.get("uri").and_then(Value::as_str) {
-                    self.roots.remove(uri);
+                    self.roots.remove(&document_key(uri));
                 }
             }
         }
@@ -427,7 +486,7 @@ impl Server {
             for folder in added {
                 if let Some(uri) = folder.get("uri").and_then(Value::as_str) {
                     if let Some(path) = uri_to_path(uri) {
-                        self.roots.insert(uri.to_owned(), path);
+                        self.roots.insert(document_key(uri), canonical_path(&path));
                     }
                 }
             }
@@ -435,6 +494,7 @@ impl Server {
         self.set_workspace_roots(self.roots.clone());
         let current_uris = self.documents.keys().cloned().collect::<BTreeSet<_>>();
         for uri in old_uris.difference(&current_uris) {
+            self.published.remove(uri);
             write_message(
                 output,
                 &json!({
@@ -449,7 +509,7 @@ impl Server {
 
     fn load_path(&mut self, path: &Path) {
         if let (Ok(uri), Ok(text)) = (path_to_uri(path), fs::read_to_string(path)) {
-            if self.open_documents.contains(&uri) {
+            if self.open_documents.contains_key(&uri) {
                 return;
             }
             self.documents.insert(
@@ -472,9 +532,10 @@ impl Server {
         ) else {
             return;
         };
-        self.open_documents.insert(uri.to_owned());
+        let key = document_key(uri);
+        self.open_documents.insert(key.clone(), uri.to_owned());
         self.documents.insert(
-            uri.to_owned(),
+            key,
             Document {
                 text: text.to_owned(),
                 version: document.get("version").and_then(Value::as_i64),
@@ -490,6 +551,15 @@ impl Server {
             return;
         };
         if let Some(document) = self.documents.get_mut(uri) {
+            let version = params
+                .pointer("/textDocument/version")
+                .and_then(Value::as_i64);
+            if version
+                .zip(document.version)
+                .is_some_and(|(next, prior)| next <= prior)
+            {
+                return;
+            }
             for change in changes {
                 let Some(text) = change.get("text").and_then(Value::as_str) else {
                     continue;
@@ -530,6 +600,14 @@ impl Server {
         let Some(path) = uri_to_path(uri) else {
             return;
         };
+        if self.open_documents.contains_key(uri) {
+            if let Some(text) = params.get("text").and_then(Value::as_str) {
+                if let Some(document) = self.documents.get_mut(uri) {
+                    document.text = text.to_owned();
+                }
+            }
+            return;
+        }
         if let Ok(text) = fs::read_to_string(path) {
             if let Some(document) = self.documents.get_mut(uri) {
                 document.text = text;
@@ -537,7 +615,7 @@ impl Server {
         }
     }
 
-    fn publish_all(&self, output: &mut impl Write) -> io::Result<()> {
+    fn publish_all(&mut self, output: &mut impl Write) -> io::Result<()> {
         // An internal compiler error must not take the server down: keep the
         // syntax diagnostics and report the failure on stderr (the client log).
         let mut semantic = panic::catch_unwind(AssertUnwindSafe(|| self.semantic_diagnostics()))
@@ -562,7 +640,19 @@ impl Server {
                     .map(|diagnostic| diagnostic_json(diagnostic, &document.text)),
             );
             diagnostics.extend(semantic.remove(uri).unwrap_or_default());
-            let mut params = json!({ "uri": uri, "diagnostics": diagnostics });
+            let client = self.client_uri(uri).to_owned();
+            let mut seen = BTreeSet::new();
+            diagnostics.retain(|d| seen.insert(d.to_string()));
+            if let Some(old) = self.published.remove(uri).filter(|old| old != &client) {
+                write_message(
+                    output,
+                    &json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":old,"diagnostics":[]}}),
+                )?;
+            }
+            if !diagnostics.is_empty() {
+                self.published.insert(uri.clone(), client.clone());
+            }
+            let mut params = json!({ "uri": client, "diagnostics": diagnostics });
             if let Some(version) = document.version {
                 params["version"] = json!(version);
             }
@@ -731,12 +821,18 @@ impl Server {
             .sort_by(|left, right| left.name.cmp(&right.name));
     }
 
-    fn collect_symbols(&self, canceled: Option<&AtomicBool>) -> Option<Vec<Symbol>> {
+    fn collect_symbols(&self, root: &Path, canceled: Option<&AtomicBool>) -> Option<Vec<Symbol>> {
+        let inventory = self.inventory(root);
         let mut symbols = Vec::new();
         for (uri, document) in &self.documents {
             if canceled.is_some_and(|canceled| canceled.load(Ordering::Relaxed)) {
                 return None;
             }
+            let Some(module) =
+                uri_to_path(uri).and_then(|path| self.module_in(root, &path, &inventory))
+            else {
+                continue;
+            };
             let parsed = memobits_syntax::parse(SourceId(0), &document.text);
             let tokens = memobits_syntax::lex(SourceId(0), &document.text).tokens;
             for item in &parsed.module.items {
@@ -757,20 +853,28 @@ impl Server {
                 }) else {
                     continue;
                 };
-                symbols.push(Symbol {
-                    name: name.clone(),
-                    module: uri_to_path(uri).and_then(|path| self.module_name(&path)),
-                    uri: uri.clone(),
-                    range: range_json(
-                        &document.text,
-                        Span {
-                            source: token.span.source,
-                            start: token.span.start,
-                            end: token.span.end,
-                        },
-                    ),
-                    kind,
-                });
+                let path = uri_to_path(uri).and_then(|p| canonicalize_file_path(&p));
+                let variants = path
+                    .as_ref()
+                    .and_then(|p| inventory.get(p))
+                    .map(Vec::as_slice)
+                    .unwrap_or(std::slice::from_ref(&module));
+                for module in variants {
+                    symbols.push(Symbol {
+                        name: name.clone(),
+                        module: Some(module.clone()),
+                        uri: uri.clone(),
+                        range: range_json(
+                            &document.text,
+                            Span {
+                                source: token.span.source,
+                                start: token.span.start,
+                                end: token.span.end,
+                            },
+                        ),
+                        kind,
+                    });
+                }
             }
         }
         symbols.sort_by(|left, right| (&left.name, &left.uri).cmp(&(&right.name, &right.uri)));
@@ -778,15 +882,7 @@ impl Server {
     }
 
     fn symbols_in_workspace(&self, root: &Path, canceled: &AtomicBool) -> Option<Vec<Symbol>> {
-        Some(
-            self.collect_symbols(Some(canceled))?
-                .into_iter()
-                .filter(|symbol| {
-                    uri_to_path(&symbol.uri)
-                        .is_some_and(|path| self.workspace_contains_path(root, &path))
-                })
-                .collect(),
-        )
+        self.collect_symbols(root, Some(canceled))
     }
 
     fn workspace_for_file(&self, path: &Path) -> Option<&Path> {
@@ -800,21 +896,7 @@ impl Server {
 
     fn workspace_contains_path(&self, root: &Path, path: &Path) -> bool {
         let path = canonical_path(path);
-        let root_path = canonical_path(root);
-        if path.starts_with(&root_path) {
-            return true;
-        }
-        Project::load(root, None)
-            .ok()
-            .and_then(|project| PackageGraph::load(project).ok())
-            .is_some_and(|graph| {
-                graph
-                    .compilation()
-                    .project
-                    .modules
-                    .iter()
-                    .any(|module| canonical_path(&module.path) == path)
-            })
+        self.workspace_root_for(&path) == Some(root) || self.inventory(root).contains_key(&path)
     }
 
     fn formatting(&self, params: &Value, canceled: &AtomicBool) -> Vec<Value> {
@@ -878,7 +960,7 @@ impl Server {
         {
             return declaration.map_or(
                 Value::Null,
-                |span| json!({ "uri": uri, "range": range_json(&document.text, span) }),
+                |span| json!({ "uri": self.client_uri(uri), "range": range_json(&document.text, span) }),
             );
         }
         let token = memobits_syntax::lex(SourceId(0), &document.text)
@@ -903,7 +985,7 @@ impl Server {
             })
             .max_by_key(|local| local.span.start)
         {
-            return json!({ "uri": uri, "range": range_json(&document.text, local.span) });
+            return json!({ "uri": self.client_uri(uri), "range": range_json(&document.text, local.span) });
         }
         if canceled.load(Ordering::Relaxed) {
             return Value::Null;
@@ -928,12 +1010,13 @@ impl Server {
                         if declared == &name
                 )
         });
+        let imports = ImportScope::new(workspace_root, module.as_deref());
         let qualified_target = qualified_path_at(
             &memobits_syntax::lex(SourceId(0), &document.text).tokens,
             token.span,
         )
         .filter(|path| path.len() > 1 && path.last() == Some(&name))
-        .and_then(|path| self.qualified_import_target(&parsed.module, &path, workspace_root));
+        .and_then(|path| imports.qualified_import_target(&parsed.module, &path));
         let target_module = if declaration {
             module.clone()
         } else {
@@ -941,7 +1024,8 @@ impl Server {
                 .as_ref()
                 .map(|(target, _)| target.clone())
                 .or_else(|| {
-                    self.imported_symbol(&parsed.module, &name, workspace_root)
+                    imports
+                        .imported_symbol(&parsed.module, &name)
                         .map(|(target, _)| target)
                 })
                 .or(module)
@@ -952,7 +1036,8 @@ impl Server {
             qualified_target
                 .map(|(_, target)| target)
                 .or_else(|| {
-                    self.imported_symbol(&parsed.module, &name, workspace_root)
+                    imports
+                        .imported_symbol(&parsed.module, &name)
                         .map(|(_, target)| target)
                 })
                 .unwrap_or_else(|| name.clone())
@@ -960,7 +1045,7 @@ impl Server {
         symbols
             .into_iter()
             .find(|symbol| symbol.name == target_name && symbol.module == target_module)
-            .map(|symbol| json!({ "uri": symbol.uri, "range": symbol.range }))
+            .map(|symbol| json!({ "uri": self.client_uri(&symbol.uri), "range": symbol.range }))
             .unwrap_or(Value::Null)
     }
 
@@ -1010,43 +1095,60 @@ impl Server {
                 let workspace_root =
                     uri_to_path(uri).and_then(|path| self.workspace_for_file(&path));
                 let current = uri_to_path(uri).and_then(|path| self.module_name(&path));
+                let imports = ImportScope::new(workspace_root, current.as_deref());
                 let mut names = current
                     .into_iter()
                     .collect::<std::collections::BTreeSet<_>>();
-                let mut aliases = BTreeMap::new();
+                let mut aliases = BTreeMap::<(String, String), BTreeSet<String>>::new();
                 for item in parsed.module.items {
                     if canceled.load(Ordering::Relaxed) {
                         return (names, aliases);
                     }
-                    if let ItemKind::Use {
+                    let ItemKind::Use {
                         path, alias, group, ..
                     } = item.kind
-                    {
-                        if !group.is_empty() {
-                            for member in group {
-                                let mut target = path.clone();
-                                target.push(member.name.clone());
-                                if let Some((module, name)) =
-                                    self.import_target(&target, workspace_root)
+                    else {
+                        continue;
+                    };
+                    if !group.is_empty() {
+                        for member in group {
+                            let mut target = path.clone();
+                            target.push(member.name.clone());
+                            if let Some(key) = imports.import_target(&target) {
+                                aliases
+                                    .entry(key)
+                                    .or_default()
+                                    .insert(member.alias.unwrap_or(member.name));
+                            }
+                        }
+                    } else if path.len() > 1 {
+                        if let Some(key) = imports.import_target(&path) {
+                            aliases
+                                .entry(key)
+                                .or_default()
+                                .insert(alias.unwrap_or_else(|| path.last().unwrap().clone()));
+                        }
+                    } else if !path.is_empty() {
+                        let namespace = imports.qualify(&path);
+                        if let Some(packages) = imports
+                            .compilation
+                            .as_ref()
+                            .filter(|p| p.package_namespaces.contains(&namespace))
+                        {
+                            for (public, target) in &packages.exports {
+                                if let (Some((owner, label)), Some((module, name))) =
+                                    (public.rsplit_once("::"), target.rsplit_once("::"))
                                 {
-                                    names.insert(module.clone());
-                                    aliases.insert(
-                                        (module, name),
-                                        member.alias.unwrap_or(member.name),
-                                    );
+                                    if owner == namespace {
+                                        aliases
+                                            .entry((module.to_owned(), name.to_owned()))
+                                            .or_default()
+                                            .insert(label.to_owned());
+                                    }
                                 }
                             }
-                        } else if path.len() > 1 {
-                            if let Some((module, name)) = self.import_target(&path, workspace_root)
-                            {
-                                names.insert(module.clone());
-                                aliases.insert(
-                                    (module, name),
-                                    alias.unwrap_or_else(|| path.last().unwrap().clone()),
-                                );
-                            }
-                        } else if !path.is_empty() {
-                            names.extend(self.imported_module_names(&path, workspace_root));
+                        } else {
+                            names.insert(namespace);
                         }
                     }
                 }
@@ -1065,14 +1167,13 @@ impl Server {
             let Some(module) = symbol.module.as_ref() else {
                 continue;
             };
-            if !imported.0.contains(module) {
-                continue;
+            if let Some(labels) = imported.1.get(&(module.clone(), symbol.name.clone())) {
+                for label in labels {
+                    items.push(json!({ "label": label, "kind": symbol.kind }));
+                }
+            } else if imported.0.contains(module) {
+                items.push(json!({ "label": symbol.name, "kind": symbol.kind }));
             }
-            let label = imported
-                .1
-                .get(&(module.clone(), symbol.name.clone()))
-                .unwrap_or(&symbol.name);
-            items.push(json!({ "label": label, "kind": symbol.kind }));
         }
         if let Some((document, offset)) =
             uri.and_then(|uri| self.documents.get(uri))
@@ -1099,9 +1200,13 @@ impl Server {
     }
 
     fn local_symbols(&self, document: &Document) -> Vec<LocalSymbol> {
+        self.local_index(document).declarations
+    }
+
+    fn local_index(&self, document: &Document) -> LocalIndex {
         let parsed = memobits_syntax::parse(SourceId(0), &document.text);
         let tokens = memobits_syntax::lex(SourceId(0), &document.text).tokens;
-        let mut locals = Vec::new();
+        let mut locals = LocalIndex::default();
         for item in &parsed.module.items {
             let ItemKind::Function {
                 parameters, body, ..
@@ -1111,6 +1216,7 @@ impl Server {
             };
             for parameter in parameters {
                 if let Some(span) = declaration_span(&tokens, &parameter.name, parameter.span) {
+                    locals.restricted.insert(span.start);
                     locals.push(LocalSymbol {
                         name: parameter.name.clone(),
                         span,
@@ -1125,47 +1231,91 @@ impl Server {
         locals
     }
 
-    fn module_name(&self, path: &Path) -> Option<String> {
-        let canonical_path = canonicalize_file_path(path)?;
-        for root in self.roots.values() {
-            let Ok(project) = Project::load(root, None) else {
-                continue;
-            };
-            let source_root = project.source_root.clone();
-            if let Ok(graph) = PackageGraph::load(project) {
-                if let Some(module) =
-                    graph
-                        .compilation()
-                        .project
-                        .modules
-                        .into_iter()
-                        .find(|module| {
-                            canonicalize_file_path(&module.path).as_ref() == Some(&canonical_path)
-                        })
-                {
-                    return Some(module.name);
+    fn inventory(&self, root: &Path) -> BTreeMap<PathBuf, Vec<String>> {
+        let mut result: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        let modules = match Project::load(root, None) {
+            Ok(project) => {
+                if let Ok(graph) = PackageGraph::declared(project.clone()) {
+                    for module in graph.source_modules() {
+                        result.entry(module.path).or_default().push(module.name);
+                    }
+                    return result;
                 }
+                project.modules
             }
-            if let Ok(relative) = path.strip_prefix(&source_root) {
-                let parts = relative
-                    .with_extension("")
-                    .components()
-                    .filter_map(|component| component.as_os_str().to_str())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                if !parts.is_empty() {
-                    return Some(parts.join("::"));
-                }
-            }
+            Err(_) => discover_modules(root).unwrap_or_default(),
+        };
+        for module in modules {
+            result.entry(module.path).or_default().push(module.name);
         }
-        None
+        result
+    }
+
+    fn module_in(
+        &self,
+        root: &Path,
+        path: &Path,
+        inventory: &BTreeMap<PathBuf, Vec<String>>,
+    ) -> Option<String> {
+        let path = canonicalize_file_path(path)?;
+        if let Some(module) = inventory.get(&path) {
+            return module.first().cloned();
+        }
+        if self.workspace_root_for(&path) != Some(root) {
+            return None;
+        }
+        let source = Project::load(root, None)
+            .map(|p| p.source_root)
+            .unwrap_or_else(|_| root.to_owned());
+        let relative = path.strip_prefix(source).ok()?;
+        Some(
+            relative
+                .with_extension("")
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect::<Vec<_>>()
+                .join("::"),
+        )
+    }
+
+    fn module_name(&self, path: &Path) -> Option<String> {
+        let root = self.workspace_for_file(path)?;
+        self.module_in(root, path, &self.inventory(root))
+    }
+}
+
+// One import context per request. A dependency can have the same local
+// module names as the root project or another dependency.
+struct ImportScope {
+    current: String,
+    compilation: Option<memobits_project::PackageCompilation>,
+}
+
+impl ImportScope {
+    fn new(root: Option<&Path>, current: Option<&str>) -> Self {
+        let compilation = root
+            .and_then(|r| Project::load(r, None).ok())
+            .and_then(|project| PackageGraph::declared(project).ok())
+            .map(|graph| graph.compilation());
+        Self {
+            current: current.unwrap_or_default().to_owned(),
+            compilation,
+        }
+    }
+
+    fn qualify(&self, path: &[String]) -> String {
+        self.compilation.as_ref().map_or_else(
+            || path.join("::"),
+            |packages| {
+                memobits_resolve::expand_package_path(&self.current, path, packages).join("::")
+            },
+        )
     }
 
     fn imported_symbol(
         &self,
         module: &memobits_syntax::Module,
         local_name: &str,
-        workspace_root: Option<&Path>,
     ) -> Option<(String, String)> {
         module.items.iter().find_map(|item| {
             let ItemKind::Use {
@@ -1179,7 +1329,7 @@ impl Server {
                     (member.alias.as_deref().unwrap_or(&member.name) == local_name).then(|| {
                         let mut target = path.clone();
                         target.push(member.name.clone());
-                        self.import_target(&target, workspace_root)
+                        self.import_target(&target)
                     })?
                 });
             }
@@ -1188,68 +1338,20 @@ impl Server {
             {
                 return None;
             }
-            self.import_target(path, workspace_root)
+            self.import_target(path)
         })
     }
 
-    fn import_target(
-        &self,
-        path: &[String],
-        workspace_root: Option<&Path>,
-    ) -> Option<(String, String)> {
-        let raw = path.join("::");
-        let roots = workspace_root
-            .map(|root| vec![root.to_path_buf()])
-            .unwrap_or_else(|| self.roots.values().cloned().collect());
-        let target = roots
-            .iter()
-            .find_map(|root| {
-                Project::load(root, None)
-                    .ok()
-                    .and_then(|project| PackageGraph::load(project).ok())
-                    .and_then(|graph| graph.compilation().exports.get(&raw).cloned())
-            })
-            .unwrap_or(raw);
-        let (module, name) = target.rsplit_once("::")?;
+    fn import_target(&self, path: &[String]) -> Option<(String, String)> {
+        let full = self.qualify(path);
+        let (module, name) = full.rsplit_once("::")?;
         Some((module.to_owned(), name.to_owned()))
-    }
-
-    fn imported_module_names(&self, path: &[String], workspace_root: Option<&Path>) -> Vec<String> {
-        let name = path.join("::");
-        let roots = workspace_root
-            .map(|root| vec![root.to_path_buf()])
-            .unwrap_or_else(|| self.roots.values().cloned().collect());
-        let mut modules = roots
-            .iter()
-            .find_map(|root| {
-                Project::load(root, None)
-                    .ok()
-                    .and_then(|project| PackageGraph::load(project).ok())
-            })
-            .map(|graph| {
-                graph
-                    .compilation()
-                    .project
-                    .modules
-                    .into_iter()
-                    .filter(|module| {
-                        module.name == name || module.name.starts_with(&format!("{name}::"))
-                    })
-                    .map(|module| module.name)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if modules.is_empty() {
-            modules.push(name);
-        }
-        modules
     }
 
     fn qualified_import_target(
         &self,
         module: &memobits_syntax::Module,
         path: &[String],
-        workspace_root: Option<&Path>,
     ) -> Option<(String, String)> {
         module.items.iter().find_map(|item| {
             let ItemKind::Use {
@@ -1269,7 +1371,7 @@ impl Server {
             }
             let mut target = imported.clone();
             target.extend_from_slice(&path[1..]);
-            self.import_target(&target, workspace_root)
+            self.import_target(&target)
         })
     }
 }
@@ -1324,7 +1426,7 @@ fn loop_binding_span(tokens: &[memobits_syntax::Token], name: &str, within: Span
 fn collect_block_locals(
     block: &memobits_syntax::Block,
     tokens: &[memobits_syntax::Token],
-    output: &mut Vec<LocalSymbol>,
+    output: &mut LocalIndex,
 ) {
     for statement in &block.statements {
         match &statement.kind {
@@ -1343,6 +1445,9 @@ fn collect_block_locals(
             StatementKind::Destructure { fields, value, .. } => {
                 for field in fields {
                     if let Some(span) = declaration_span(tokens, &field.binding, field.span) {
+                        if field.binding == field.field {
+                            output.restricted.insert(span.start);
+                        }
                         output.push(LocalSymbol {
                             name: field.binding.clone(),
                             span,
@@ -1434,12 +1539,15 @@ fn collect_block_locals(
             StatementKind::Break(_) | StatementKind::Continue(_) => {}
         }
     }
+    if let Some(tail) = &block.tail {
+        collect_expr_locals(tail, tokens, output);
+    }
 }
 
 fn collect_expr_locals(
     expression: &Expr,
     tokens: &[memobits_syntax::Token],
-    output: &mut Vec<LocalSymbol>,
+    output: &mut LocalIndex,
 ) {
     match &expression.kind {
         ExprKind::Array(values) => {
@@ -1507,7 +1615,11 @@ fn collect_expr_locals(
             for arm in arms {
                 let scope_start = arm.pattern.span.start;
                 let scope_end = arm.body.span.end;
+                let before = output.declarations.len();
                 collect_pattern_locals(&arm.pattern, scope_start, scope_end, tokens, output);
+                for binding in &output.declarations[before..] {
+                    output.restricted.insert(binding.span.start);
+                }
                 if let Some(guard) = &arm.guard {
                     collect_expr_locals(guard, tokens, output);
                 }
@@ -1532,8 +1644,12 @@ fn collect_expr_locals(
         | ExprKind::TypedNumber { .. }
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Path(_) => {}
+        | ExprKind::Bool(_) => {}
+        ExprKind::Path(path) => {
+            if let [name] = path.as_slice() {
+                output.uses.push((name.clone(), expression.span));
+            }
+        }
     }
 }
 
@@ -1542,7 +1658,7 @@ fn collect_pattern_locals(
     scope_start: usize,
     scope_end: usize,
     tokens: &[memobits_syntax::Token],
-    output: &mut Vec<LocalSymbol>,
+    output: &mut LocalIndex,
 ) {
     match &pattern.kind {
         PatternKind::Binding(name) => {
@@ -1593,7 +1709,7 @@ fn collect_tuple_binding_locals(
     visible_from: usize,
     scope: Span,
     tokens: &[memobits_syntax::Token],
-    output: &mut Vec<LocalSymbol>,
+    output: &mut LocalIndex,
 ) {
     for binding in bindings {
         if !binding.binding.is_empty() {
@@ -1773,11 +1889,7 @@ fn position_offset(text: &str, position: &Value) -> Option<usize> {
 }
 
 fn canonicalize_file_path(path: &Path) -> Option<PathBuf> {
-    if let Ok(path) = path.canonicalize() {
-        return Some(path);
-    }
-    let parent = path.parent()?.canonicalize().ok()?;
-    Some(parent.join(path.file_name()?))
+    file_uri::canonical_file(path).ok()
 }
 
 fn canonical_path(path: &Path) -> PathBuf {
@@ -1815,7 +1927,8 @@ mod tests {
         let server = Server {
             roots: BTreeMap::new(),
             documents: BTreeMap::new(),
-            open_documents: BTreeSet::new(),
+            open_documents: BTreeMap::new(),
+            published: BTreeMap::new(),
             shutdown: false,
         };
         let (sender, receiver) = mpsc::channel();

@@ -73,7 +73,7 @@ At this revision, ordinary functions, modules, records, enums, arrays, outcomes,
 | Capturing closures | `Partial` | Both short-lived borrowed and owned forms exist, with distinct escape/capture rules; fixed-memory environments consume pool space. |
 | Fixed-memory profile | `Partial` | Growth is disabled and pool reuse is implemented, but estimates do not guarantee dynamic allocation fits. |
 | CLI host profile / console | `Partial` | Only the typed `memobits:console` operations listed below are end-to-end supported; Component parity is narrower. |
-| LSP | `Partial` | Diagnostics/navigation/completion are bounded; rename, formatting, semantic tokens and full workspace resolution are not provided. |
+| LSP | `Partial` | Formatting, diagnostics, navigation, completion, references, conservative rename and full semantic tokens use [workspace snapshots](../language/lsp.md). |
 | Source dependency graph | `Stable` for local source use | Local source dependencies have a constrained manifest and package identity model. |
 | Embedded Core collections and `libraries/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; `KeyIdentity`, `KeySet`, and `KeyMap` are explicit source-package imports. Similar API purpose does not make their type identities interchangeable. |
 | Binary package ABI and Component Model exports | `Experimental` | Private/versioned adapters cover explicitly listed shapes; not a stable general external ABI. |

@@ -83,8 +83,8 @@ Add executable guide coverage before marking it shipped.
 
 ### C. Tooling
 
-1. Resolve LSP URI and workspace consistency, then add rename, references
-   and semantic tokens (L26, WP-07c). Preserve document formatting.
+1. Implemented [LSP workspace consistency, references, rename and semantic
+   tokens](language/lsp.md) with formatting preserved (L26, WP-07c).
 
 ### D. Architecture and optimization (last)
 

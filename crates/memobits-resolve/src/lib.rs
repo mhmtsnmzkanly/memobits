@@ -272,7 +272,8 @@ fn unselected_package_path(module: &str, path: &[String], packages: &PackageComp
             .contains_key(&format!("{namespace}::{name}"))
 }
 
-pub(crate) fn expand_package_path(
+/// Qualify a source path in the importing module's package namespace.
+pub fn expand_package_path(
     module: &str,
     path: &[String],
     packages: &PackageCompilation,

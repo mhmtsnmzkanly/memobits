@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B16 includes the manifest and runtime migration. C1 follows.
+  B16 includes the manifest and runtime migration. C1 covers workspace navigation and refactoring.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
   Ordered visits are implemented. Hashing remains conditional.
@@ -24,6 +24,24 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### C1 Editor services
+
+2026-12-15, baseline `f2182ca`. A file has a canonical identity and a client
+URI. Closing a removed workspace document clears diagnostics. Workspace
+fallback uses the declared source directory even with missing dependencies.
+Definition, references and completion qualify imports in the declaring
+package. Grouped aliases retain independent source locations. Rename checks
+the edited snapshot before returning edits and confines them to the selected
+project. Syntax-based token positions use UTF-16 deltas.
+See [scope and limitations](../../language/lsp.md) and the [stdio
+regressions](../../../crates/memobits-cli/tests/lsp.rs).
+
+Astra 6.3 High reviewed workspace identity, edit safety, token positions
+and cancellation. After revisions, `cargo test --locked -p memobits-cli --test lsp --bin mb --no-default-features --no-fail-fast`
+passed 52 binary tests and 18 integration tests. Formatting passed with
+`cargo fmt --all -- --check`. The preceding B16 change passed
+[Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49632649447).
 
 ### B16 Host selection and artifact execution
 
