@@ -58,6 +58,29 @@ fn nested_nominal_string_owning_tuple_temporaries_keep_the_existing_transport_ga
 }
 
 #[test]
+fn record_and_string_tuples_destructure_and_transfer_within_one_fixed_page() {
+    let fixture = project_fixture(
+        "memobits-tuple-record-string",
+        "[package]\nname='tuple-record-string'\nentry='main::main'\n\
+         [build]\nalloc=false\nfixed_heap_pages=1\n",
+        &[],
+    );
+    fixture.source(include_str!(
+        "fixtures/tuple_owned_temporaries/record_string_pair.mb"
+    ));
+
+    let source = fixture.run(&["run"]);
+    assert!(source.status.success(), "source failed: {source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+
+    let build = fixture.run(&["build", "--output", "tuple-record-string.wasm"]);
+    assert!(build.status.success(), "build failed: {build:?}");
+    let wasm = fixture.run(&["run", "tuple-record-string.wasm"]);
+    assert!(wasm.status.success(), "Wasm failed: {wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
+}
+
+#[test]
 fn nested_string_tuples_move_through_temporary_calls_and_destructure_in_source_and_wasm() {
     let fixture = make_fixture();
     fixture.source(include_str!(

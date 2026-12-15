@@ -166,9 +166,10 @@ fn main() -> i32 {
   another entry now has the same ID. Success returns `None`. Passing
   `None` does nothing and returns `None`.
 
-For keys containing owned strings, read the fields through `entry.0` and
-`entry.1` inside the `Some` branch. Destructuring a tuple containing such
-a record into separate owners is currently unsupported.
+For keys containing owned strings, `let (key, value) := entry;` splits the
+pair when the value is a String. When the value has no heap storage, such
+as `KeyMap<User, i32>`, destructuring is still TE017; read the fields
+through `entry.0` and `entry.1` inside the `Some` branch instead.
 
 ## Importing a queue from an explicit source dependency
 

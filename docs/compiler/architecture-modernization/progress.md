@@ -2340,3 +2340,37 @@ modules returned 42 with either import strategy.
   message now names mutable primitive references.
 - Next: TE017 nested owned tuple destructuring (handoff step 3), then scoped
   mutable access.
+
+### 2026-12-15 — TE017 record and String tuple destructuring and transfer
+
+- Scope: handoff step 3. Minimized with `type Note { id: u32, note: string }`
+  and `(Note, string)`: `let (key, value) := pair;` and an owned call
+  parameter of that type both reported TE017 ("nested String-owning
+  aggregates other than tuples"). The IR transport rule and the Wasm
+  validator already admit a tuple that owns a String directly, and lowering
+  already stages, extracts and releases such tuples like `(string, string)`.
+  Only the checker gate was stricter.
+- Change: the checker now admits a nominal record field accepted by the
+  shared `memobits_ir` transport rule when the tuple itself owns String,
+  List or Box storage directly, through a nested tuple, or through an
+  owning enum or array. Destructuring and owned call arguments share the
+  gate. Lowering, ownership and Wasm validation are unchanged; no owner is
+  registered twice (the analysis test asserts zero end markers for the
+  consumed tuple and one each for the record and the String).
+- Still TE017: tuples whose only heap owners are records, such as
+  `(Note, i32)` or `((Note, i32), string)`. Their by-value transport is
+  LE900 at the Wasm boundary, so admitting them needs an IR transport rule
+  change, not a checker change. `KeyMap<K, i32>` entries with String-owning
+  keys therefore still need `entry.0`/`entry.1`. Using a destructured local
+  tuple again is TE018 (IR validation), the same as for `(string, string)`.
+- Tests: `destructure.rs` (local, call, discards, nested tuple, cleanup
+  markers, `(Named, u32)` gate); `tuple_owned_temporaries.rs` runs 4,096
+  iterations of destructuring, discards, owned-call transfer and early
+  returns in one fixed page from source and standalone Wasm; guide
+  `tuples::destructure_record_and_string_tuples` and the KeyMap guide now
+  destructure a taken `(KeyedNote, string)` pair (311 guide tests).
+  Whole-pair retry through `try_insert_entry` is unchanged.
+- Compatibility: only previously rejected programs change. The message for
+  the remaining gate is unchanged.
+- Next: scoped exclusive mutable access (handoff step 2), or an IR transport
+  rule for record-only tuples if demand appears.

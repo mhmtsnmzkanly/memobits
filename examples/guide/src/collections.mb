@@ -113,10 +113,12 @@ test fn key_map_reads_values_without_removing_them() {
     let duplicate := KeyedNote { id: 7, note: "second key".concat("") };
     assert(notes.try_put(duplicate, "new".concat("")).is_none());
     assert(length_or(notes.read(query.borrow(), note_length), 0) == 3);
+    // A taken pair splits into its owned key and value.
     match notes.take(query.borrow()) {
         Some(entry) => {
-            assert(entry.0.note.starts_with("first key"));
-            assert(entry.1.starts_with("new"));
+            let (key, value) := entry;
+            assert(key.note.starts_with("first key"));
+            assert(value.starts_with("new"));
         }
         None => assert(false),
     }

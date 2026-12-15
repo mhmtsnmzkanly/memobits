@@ -286,3 +286,86 @@ fn only_owned_string_tuple_parameters_enter_heap_cleanup_tracking() {
         .iter()
         .any(|instruction| matches!(instruction.kind, InstructionKind::EndStructLocal { .. })));
 }
+
+const RECORD_PAIR: &str = "fn record_pair() -> (Named, string) { \
+    let text := \"key\".concat(\"\"); let value := \"value\".concat(\"\"); \
+    (Named { text: text, count: 7 }, value) } ";
+
+fn lower_with_pair(body: &str) -> Program {
+    let source = format!("{DECLS}{RECORD_PAIR} fn main() {{ {body} }}");
+    let program = lower_module(&parsed(&source), "test", &["main".into()])
+        .unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
+    program.validate().unwrap();
+    program
+}
+
+#[test]
+fn tuples_of_a_string_owning_record_and_a_string_destructure_into_separate_owners() {
+    for body in [
+        "let pair := record_pair(); let (named, value) := pair; let n := named.text.len() + value.len() + named.count;",
+        "let (named, value) := record_pair(); let n := named.text.len() + value.len();",
+        "let (named, _) := record_pair(); let n := named.text.len();",
+        "let (_, value) := record_pair(); let n := value.len();",
+        "let outer := (record_pair(), 1 as u32); let ((named, value), count) := outer; let n := named.count + count;",
+    ] {
+        let program = lower_with_pair(body);
+        let codes: Vec<String> = memobits_ownership::check_ownership(&program)
+            .iter()
+            .map(|d| d.code.to_string())
+            .collect();
+        assert!(codes.is_empty(), "{body}: {codes:?}");
+    }
+
+    // The tuple local is consumed by the extraction and never cleaned up
+    // itself; the record and the String each get exactly one owner.
+    let program = lower_with_pair("let pair := record_pair(); let (named, value) := pair;");
+    let function = program.functions.last().unwrap();
+    let local = |name: &str| {
+        function
+            .locals
+            .iter()
+            .position(|local| local.name == name)
+            .map(|index| memobits_ir::LocalId(index as u32))
+            .unwrap()
+    };
+    let ends = |target| {
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter(|instruction| {
+                matches!(instruction.kind,
+                    InstructionKind::EndStructLocal { local }
+                    | InstructionKind::EndStringLocal { local } if local == target)
+            })
+            .count()
+    };
+    assert_eq!(ends(local("pair")), 0);
+    assert_eq!(ends(local("named")), 1);
+    assert_eq!(ends(local("value")), 1);
+    let modes: Vec<UseMode> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| match &instruction.kind {
+            InstructionKind::Extract { base, .. } => Some(base.mode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(modes, vec![UseMode::Read, UseMode::Consume]);
+}
+
+#[test]
+fn record_tuples_without_direct_string_storage_keep_the_transport_gate() {
+    let source = format!(
+        "{DECLS} fn main() {{ let text := \"key\".concat(\"\"); \
+         let pair := (Named {{ text: text, count: 1 }}, 2 as u32); let (named, count) := pair; }}"
+    );
+    let found = lower_module(&parsed(&source), "test", &["main".into()]).expect_err(&source);
+    assert!(
+        found.iter().any(|d| d.code.to_string() == "TE017"
+            && d.message
+                .contains("nested String-owning aggregates other than tuples")),
+        "{found:?}"
+    );
+}
