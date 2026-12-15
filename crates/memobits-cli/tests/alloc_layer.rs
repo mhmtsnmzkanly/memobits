@@ -1413,3 +1413,128 @@ fn public_collections_handle_host_growth_limits() {
         }
     }
 }
+
+#[test]
+fn key_map_updates_are_exclusive_and_release_the_map_after_the_call() {
+    let project = collections_consumer(
+        "memobits-source-key-map-update",
+        "'api::KeyIdentity','api::KeyMap'",
+    );
+    let header = r#"use containers;
+use containers::{KeyIdentity, KeyMap};
+type User { id: u32, name: string }
+extend User of KeyIdentity {
+    fn key_id(borrow self) -> u32 { self.id }
+}
+fn increment(value: share i32) -> i32 {
+    value += 1;
+    return value.copy();
+}
+fn append(value: share string) -> u32 {
+    value.push_str("!");
+    value.len()
+}
+"#;
+    project.write(
+        "src/main.mb",
+        format!(
+            r#"{header}
+fn run() -> i32 {{
+    var counts: KeyMap<User, i32> = KeyMap::with_capacity(2);
+    let query := User {{ id: 1, name: "query" }};
+    let miss := User {{ id: 2, name: "miss" }};
+    counts.put(User {{ id: 1, name: "first" }}, 0);
+    let cap := counts.capacity();
+    loop i in 0..4096 {{
+        assert((counts.update(query.borrow(), increment) ?? 0) == i + 1);
+    }}
+    assert(counts.update(miss.borrow(), fn(v) => {{ assert(false); 0 }}).is_none());
+    assert(counts.len() == 1);
+    assert(counts.capacity() == cap);
+    assert((counts.read(query.borrow(), fn(v) => v.copy()) ?? 0) == 4096);
+    assert(counts.remove(query.borrow()));
+    var names: KeyMap<User, string> = KeyMap::new();
+    names.put(User {{ id: 1, name: "original" }}, "ok".concat(""));
+    assert((names.update(query.borrow(), append) ?? 0) == 3);
+    let suffix := "?";
+    let length := names.update(query.borrow(), fn(v) => {{ v.push_str(suffix); v.len() }});
+    assert((length ?? 0) == 4);
+    match names.take(query.borrow()) {{
+        Some(entry) => {{
+            assert(entry.0.name.starts_with("original"));
+            assert(entry.1.starts_with("ok!?"));
+        }},
+        None => assert(false),
+    }}
+    42
+}}"#
+        ),
+    );
+    let bytes = project.artifact("key-map-update.wasm");
+    assert!(!shape(&bytes).grows);
+    for args in [&["run"][..], &["run", "key-map-update.wasm"]] {
+        let run = project.run(args);
+        succeeds(&run);
+        assert_eq!(stdout(&run), "Result: i32(42)\n");
+    }
+    for body in [
+        "v.view(0, 1)",
+        "Some(v.view(0, 1))",
+        "[v.view(0, 1)]",
+        "({ view: v.view(0, 1) })",
+    ] {
+        project.write(
+            "src/main.mb",
+            format!(
+                r#"{header}
+fn run() -> i32 {{
+    var names: KeyMap<User, string> = KeyMap::new();
+    let query := User {{ id: 1, name: "lookup" }};
+    let result := names.update(query.borrow(), fn(v) => {body});
+    42
+}}"#
+            ),
+        );
+        fails_with(&project.run(&["check"]), "TE017");
+    }
+    project.write(
+        "src/main.mb",
+        format!(
+            r#"{header}
+fn rejected(counts: borrow KeyMap<User, i32>, query: borrow User) -> i32 {{
+    counts.update(query, increment) ?? 0
+}}
+fn run() -> i32 {{ 42 }}"#
+        ),
+    );
+    fails_with(&project.run(&["check"]), "TE017");
+    for (writer, code) in [
+        ("fn(v) => v", "TE017"),
+        ("fn(v) => ({ x: v })", "TE017"),
+        ("fn(v) => { v += 1; }", "TE017"),
+        ("fn(v) => counts.len()", "BE005"),
+        ("fn(v) => { counts.remove(query.borrow()); 0 }", "TE017"),
+        (
+            "fn(v) => { counts.put(User { id: 3, name: \"new\" }, 7); 0 }",
+            "TE017",
+        ),
+        (
+            "fn(v) => { counts.put(User { id: 1, name: \"replacement\" }, 7); 0 }",
+            "TE017",
+        ),
+    ] {
+        project.write(
+            "src/main.mb",
+            format!(
+                r#"{header}
+fn run() -> i32 {{
+    var counts: KeyMap<User, i32> = KeyMap::new();
+    let query := User {{ id: 1, name: "lookup" }};
+    let result := counts.update(query.borrow(), {writer});
+    42
+}}"#
+            ),
+        );
+        fails_with(&project.run(&["check"]), code);
+    }
+}

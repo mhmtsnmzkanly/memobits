@@ -201,9 +201,13 @@ fn validate_call_and_capture_shapes(
                     .len()
                     - captures.len();
                 for parameter in &heap_strings[closure.0 as usize].writes_heap {
-                    if parameter
-                        .checked_sub(declared)
-                        .and_then(|offset| captures.get(offset))
+                    // Declared parameters are checked at each Call below.
+                    // Only the trailing capture parameters have owners here.
+                    let Some(offset) = parameter.checked_sub(declared) else {
+                        continue;
+                    };
+                    if captures
+                        .get(offset)
                         .and_then(|capture| direct_share_owner(function, shares, capture))
                         .is_none()
                     {

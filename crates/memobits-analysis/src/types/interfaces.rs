@@ -27,7 +27,15 @@ impl Checker {
             return Ty::Error;
         };
         self.allow_array_value(base);
-        let receiver = read_type(self.expr(base, None));
+        let receiver = self.expr(base, None);
+        let borrowed = matches!(
+            receiver,
+            Ty::Reference {
+                access: IrAccess::Borrow,
+                ..
+            }
+        );
+        let receiver = read_type(receiver);
         let mut matching = self
             .extension_candidates
             .iter()
@@ -103,6 +111,9 @@ impl Checker {
         let (receiver_access, mut parameters, mut result, _method_span, mut function) =
             candidate.methods.get(method_name).cloned().unwrap();
         self.ensure(&receiver, &candidate.target, base.span);
+        if receiver_access == Access::Share && !self.check_share_receiver(base, borrowed) {
+            return Ty::Error;
+        }
         if receiver_access == Access::Owned {
             self.reject_extraction(base, &receiver);
         }

@@ -37,21 +37,22 @@ package also exports `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`. A custom
 key opts in with a stable `key_id() -> u32` projection; this is identity by
 that integer, not general equality or hashing. `KeyMap.take` transfers and
 removes an entry; `KeyMap.read` lends a stored value to a reader callback
-without removing it. MEM-01 is only partially verified: see
+without removing it. `KeyMap.update` lends it exclusively to a writer.
+MEM-01 is only partially verified. See
 [next steps](#next-steps) for the remaining acceptance checks. Platform
 namespaces remain open.
 
 ## Next steps
 
-These step numbers match the original collection plan. Steps 1 and 3 have
-local verification in the [ledger](progress.md) for scoped `KeyMap.read`,
-read-only loans of primitive projections, and destructuring and transfer of
+These step numbers match the original collection plan. Steps 1 through 3 have
+local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
+`KeyMap.update`, loans of primitive projections, and destructuring and transfer of
 `(record, string)` tuples. The remaining steps describe accepted directions
 with open design questions and acceptance checks.
 
 | Step | Work and completion evidence |
 | --- | --- |
-| 2. Mutable access | Scoped exclusive access, for example `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?`. A scratch version works for String values; `V = i32` needs a decision on mutable references to primitive fields and elements (`.share()` of a primitive projection is TE017). Reject overlapping reads, removal, growth or replacement while active. Verify later reuse and early returns. `put` remains the replacement path. |
+| 2. Mutable access | Implemented in [B13 step 2](progress.md#b13-step-2-scoped-mutation). The [guide](../../../examples/guide/src/collections.mb) and [fixed-pool tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover a writer receiving `share V`, missing keys, early return and later reuse. Primitive projection shares require an immediate argument. |
 | 4. General equality | Specify the L21 contract for stable reflexive, symmetric and transitive equality. `PartialEq` alone is insufficient. Test separate equal representations and unequal values. `Self` in interface declarations produces SE002. Keep ID-based compatibility. |
 | 5. Hashing | Conditional on step 4 and measured demand. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
 | 6. Iteration | Inventory existing List and array loops. Specify iteration by value or borrow, invalidation and cleanup on break and return. Check duplicate-free visits. Avoid promising order before step 7. |
@@ -263,7 +264,7 @@ Text keys compare exact UTF-8 bytes without normalization.
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
 | `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
-| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback without removing it. |
+| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback. `update` lends it exclusively for one writer call. |
 | `KeySet<T>` (source dependency) | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
 | `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
 | `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |

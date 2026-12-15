@@ -274,11 +274,11 @@ No new IR instruction and no new ownership rule were needed.
   in A3 any live reference to a sub-aggregate blocks writes anywhere in the
   root. A4 replaced this with projection paths: writing `l.b.x` while
   `l.a.borrow()` is live is now accepted (see the A4 checkpoint).
-- **References to primitive fields.** `l.a.x.share()` / `a[i].x.borrow()` stay
-  TE017, matching `m[i][j].share()` for arrays ("references to primitive
-  elements and struct fields are not supported"). The IR could express them,
-  but the rule is kept consistent across arrays and structs until the
-  field-disjoint loan work decides how element and field references are lent.
+- **References to primitive fields.** B13 permits an exclusive loan
+  such as `increase(l.a.x.share())` for an immediate share argument.
+  Read-only loans such as `a[i].x.borrow()` are supported. Storing
+  a mutable primitive projection still reports TE017. See the
+  [regressions](../../../crates/memobits-cli/tests/scoped_share.rs).
 
 ### Executes
 

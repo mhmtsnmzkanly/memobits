@@ -38,7 +38,7 @@ built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`, and Core 
 | Expression | Result | Layer | Behavior and rules |
 | --- | --- | --- | --- |
 | `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner or reference, including primitive fields, tuple slots and elements. A direct internal call can also borrow a supported temporary such as an owned call result or an interpolating literal. Deref-coerces `Box<T>` when `borrow T` is expected. |
-| `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a `var` owner, a `share` parameter or an aggregate field or element of one. Sharing primitive fields or elements fails with `TE017`. A direct internal call can share a supported temporary owner or projection for that call only. Deref-coerces `Box<T>` when `share T` is expected. |
+| `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a `var` owner, a `share` parameter or an aggregate field or element of one. Primitive fields, tuple slots and elements of a named owner can be shared only as immediate `share` arguments (TE017 otherwise). A direct internal call can share a supported temporary owner or projection for that call only. Deref-coerces `Box<T>` when `share T` is expected. |
 | `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Rejected for aggregates (`TE017`). |
 
 ## Text: `string`, `char`, and UTF-8 byte conversions

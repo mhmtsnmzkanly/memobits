@@ -1102,6 +1102,9 @@ struct Checker {
     share_field_assignment: bool,
     parameter_origins: HashSet<usize>,
     temporary_reference_argument: Option<usize>,
+    /// Only the immediate argument to a share parameter can lend a
+    /// primitive projection exclusively, including callback arguments.
+    share_projection_argument: Option<usize>,
     /// Field reads that already failed; they are not also reported as extractions.
     failed_fields: HashSet<usize>,
     /// Address of the path expression currently checked as an index or field base.
@@ -1486,7 +1489,31 @@ impl Checker {
             self.capture_writes.insert(origin);
         }
     }
-    /// `note_write` for the named local at the root of a place expression.
+    fn check_share_receiver(&mut self, base: &Expr, borrowed: bool) -> bool {
+        let borrowed_root = place_root(base)
+            .filter(|path| path.len() == 1)
+            .and_then(|path| self.lookup(&path[0]))
+            .is_some_and(|binding| {
+                matches!(
+                    binding.ty,
+                    Ty::Reference {
+                        access: IrAccess::Borrow,
+                        ..
+                    }
+                )
+            });
+        if borrowed || borrowed_root {
+            self.error(
+                17,
+                base.span,
+                "cannot call a share method through a borrow reference",
+            );
+            return false;
+        }
+        self.note_write_root(base);
+        true
+    }
+    /// Record a write to the named local at the root of a place expression.
     fn note_write_root(&mut self, place: &Expr) {
         if let Some(path) = place_root(place) {
             if path.len() == 1 {
@@ -3339,6 +3366,14 @@ impl Checker {
             BodyMode::Final { captures: &plan },
         );
         let result = body.result;
+        if self.contains_reference(&result, &mut HashSet::new()) {
+            self.error(
+                17,
+                expr.span,
+                "a closure result cannot contain a borrowed or shared reference",
+            );
+            return Ty::Error;
+        }
         if failed || result == Ty::Error {
             return Ty::Error;
         }
@@ -4229,7 +4264,12 @@ impl Checker {
             None
         };
         let argument_diagnostics_start = self.diagnostics.len();
+        let previous_share = self.share_projection_argument;
+        self.share_projection_argument = param
+            .filter(|p| p.access == IrAccess::Share)
+            .map(|_| arg as *const Expr as usize);
         let actual = self.expr(arg, expected_type);
+        self.share_projection_argument = previous_share;
         self.closure_context = None;
         if param.is_some_and(|parameter| parameter.access == IrAccess::Share)
             && matches!(&arg.kind, ExprKind::Path(path) if path.len() == 1)
@@ -5034,10 +5074,19 @@ impl Checker {
             return Ty::Error;
         }
         if is_row
-            && !(access == IrAccess::Borrow && matches!(base_ty, Ty::Primitive(_)))
+            && matches!(base_ty, Ty::Primitive(_))
+            && access == IrAccess::Share
+            && self.share_projection_argument != Some(expression as *const Expr as usize)
+        {
+            self.error(17, expression.span,
+                "mutable references to primitive elements and struct fields require an immediate share argument");
+            return Ty::Error;
+        }
+        if is_row
             && !matches!(
                 base_ty,
-                Ty::String
+                Ty::Primitive(_)
+                    | Ty::String
                     | Ty::Array(..)
                     | Ty::List(..)
                     | Ty::Box(..)
@@ -5051,7 +5100,7 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "borrow/share conversion of an element or field supports sub-aggregates (arrays and structs) and read-only `.borrow()` of primitives only; mutable references to primitive elements and struct fields are not supported",
+                "borrow/share conversion of an element or field requires a primitive or supported aggregate",
             );
             return Ty::Error;
         }
@@ -5281,6 +5330,12 @@ impl Checker {
             self.reject_extraction(&init.value, &actual);
             if let Some(want) = &expected_field {
                 self.ensure(&actual, want, init.value.span);
+            } else if matches!(actual, Ty::Reference { .. }) || actual == UNIT {
+                self.error(
+                    17,
+                    init.value.span,
+                    "an anonymous record field cannot store a reference or Unit",
+                );
             } else if expected_record.is_none() && actual != Ty::Error && actual != Ty::Never {
                 inferred.push((init.name.clone(), actual));
             }
@@ -5586,6 +5641,14 @@ impl Checker {
         id: Option<ExprId>,
         is_optional_chain: bool,
     ) -> Ty {
+        let borrowed = matches!(
+            receiver,
+            Ty::Reference {
+                access: IrAccess::Borrow,
+                ..
+            }
+        );
+        let receiver = read_type(receiver);
         // A box lends its value: the method is found on what it holds.
         let box_levels = box_depth(&receiver);
         let (receiver, boxed) = peel_boxes(receiver);
@@ -5674,8 +5737,8 @@ impl Checker {
             if receiver_access == Access::Owned {
                 self.reject_extraction(base, &receiver);
             }
-            if receiver_access == Access::Share {
-                self.note_write_root(base);
+            if receiver_access == Access::Share && !self.check_share_receiver(base, borrowed) {
+                return Ty::Error;
             }
         }
         if let Some(method) = &own_generics {
@@ -9748,7 +9811,7 @@ impl Checker {
                         candidate.interface.is_none() && candidate.methods.contains_key(name)
                     }) {
                         self.allow_array_value(base);
-                        let receiver = read_type(self.expr(base, None));
+                        let receiver = self.expr(base, None);
                         return self.resolve_inherent_method_call(
                             expr,
                             base,
@@ -10426,6 +10489,7 @@ fn check_standalone_once(
         share_field_assignment: false,
         parameter_origins: HashSet::new(),
         temporary_reference_argument: None,
+        share_projection_argument: None,
         failed_fields: HashSet::new(),
         index_base: 0,
         module: String::new(),
@@ -11996,6 +12060,7 @@ fn checker() -> Checker {
         share_field_assignment: false,
         parameter_origins: HashSet::new(),
         temporary_reference_argument: None,
+        share_projection_argument: None,
         failed_fields: HashSet::new(),
         index_base: 0,
         module: String::new(),

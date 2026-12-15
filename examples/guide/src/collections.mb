@@ -1188,3 +1188,21 @@ test fn list_try_push_moves_heap_owner_on_success() {
     assert(values.len() == 1);
     assert(values[0].len() == 10);
 }
+
+fn increment_count(value: share i32) -> i32 {
+    value += 1;
+    value.copy()
+}
+
+// update lends just the value for the callback. A miss skips the callback.
+test fn key_map_scoped_update() {
+    var counts: KeyMap<KeyedNote, i32> = KeyMap::new();
+    let key := KeyedNote { id: 1, note: "original" };
+    counts.put(key, 41);
+    let query := KeyedNote { id: 1, note: "lookup" };
+    let missing := KeyedNote { id: 2, note: "absent" };
+    assert((counts.update(query.borrow(), increment_count) ?? 0) == 42);
+    assert(counts.update(missing.borrow(), increment_count).is_none());
+    assert((counts.read(query.borrow(), fn(value) => value.copy()) ?? 0) == 42);
+    assert(counts.remove(query.borrow()));
+}

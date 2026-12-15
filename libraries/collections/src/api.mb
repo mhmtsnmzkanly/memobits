@@ -580,6 +580,18 @@ pub type KeyMap<K, V> where K: KeyIdentity { entries: List<(K, V)> } extend {
         None
     }
 
+    // Give one existing value to the writer for the duration of the call.
+    // A miss skips the writer. No entry moves or changes its key.
+    pub fn update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R? {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                return Some(writer(self.entries[i].1.share()));
+            }
+        }
+        None
+    }
+
     // Keep the first key object on replacement; only its mapped value changes.
     // If reserving a new entry fails, return both incoming owners to the caller.
     pub fn try_put(share self, key: K, value: V) -> (K, V)? {

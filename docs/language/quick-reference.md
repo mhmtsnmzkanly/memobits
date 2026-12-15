@@ -62,6 +62,10 @@ fn read(p: borrow Point) -> i32 { p.x }
 fn update(p: share Point) { p.x = 42; }
 ```
 
+For a mutable record, `increment(p.count.share())` lends the primitive
+field for one call to a `share` parameter. The same applies to tuple slots
+and indexed elements. The exclusive loan cannot be stored.
+
 Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`. String
 literals can also be passed directly to a `borrow string` parameter. An owned
 aggregate call result can be lent to a direct internal call with

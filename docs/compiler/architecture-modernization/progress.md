@@ -13,15 +13,49 @@ each change. A local pass applies only to the tested revision.
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
   B13 and C1 are the next independent tracks.
-- **Collections.** Scoped reads and transfer of record and String pairs
-  have local test coverage. Scoped mutation and full MEM-01 acceptance
-  remain open. See [Core and collections](core-and-collections.md#next-steps).
+- **Collections.** Scoped reads, updates and transfer of record and String
+  pairs have local test coverage. General equality is next. Full MEM-01
+  acceptance remains open. See [Core and collections](core-and-collections.md#next-steps).
 - **Earlier work.** The [archive through 2026-12-14](progress-through-2026-12-14.md)
   preserves the original plan, CI evidence, package history and Core baselines.
   The earlier review covered Phases 1–4 locally. Some FW-07 findings remain
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B13 step 2 scoped mutation
+
+2026-12-15, baseline `0e797dc`. Implement `KeyMap.update` with a scoped
+writer. Allow exclusive loans of primitive projections of named mutable
+owners for immediate share arguments. Preserve the checks on stored
+handles and overlapping access. Reject borrowed receivers of share
+methods, escaping callback loans and unsupported Unit optionals before
+IR validation. Validate a closure's writes through declared parameters
+at the call and its captured writers at closure creation. Astra 6.3 High
+checked all twelve primitive types, captures, aliasing, early returns,
+invalid results and 4096-iteration one-page reuse. See the
+[projection tests](../../../crates/memobits-cli/tests/scoped_share.rs)
+and [collection tests](../../../crates/memobits-cli/tests/alloc_layer.rs).
+The B12 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49598538734) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 154 CLI, 41 analysis and 133 IR and
+ownership tests passed, none ignored. The focused filters reran three
+CLI tests and five guide tests. Formatting and Clippy passed. The
+[guide](../../../examples/guide/README.md) passed 332 tests from source and
+standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
+`Ok(i32(42))`. The full MEM-01 checks remain separate.
+
+```sh
+cargo fmt --all -- --check
+cargo build --locked -j2 -p memobits-cli
+target/debug/mb test --project examples/guide/project.toml key_map_
+target/debug/mb fmt --check --project libraries/collections/project.toml
+cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
+cargo test --locked -p memobits-cli --test scoped_share --test alloc_layer --test f04_temporary_fields --test multiple_assignment --test wp20_s_gaps --test h1_function_values --test h2_closures --test h5_owned_closures --test h5b_function_ownership --no-fail-fast
+cargo test --locked -p memobits-analysis --test array_results --test array_calls --test structs
+cargo test --locked -p memobits-ownership -p memobits-ir
+cargo clippy --locked -p memobits-analysis -p memobits-ir --all-targets -- -D warnings
+```
 
 ### B12 contextual record literals
 

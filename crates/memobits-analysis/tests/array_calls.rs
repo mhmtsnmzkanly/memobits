@@ -232,7 +232,7 @@ fn unsupported_array_call_forms_report_gate_diagnostics() {
     for source in [
         // references to primitive elements
         "fn f(a: share array<i32, 2>) { let r := a[0].share(); }",
-        "fn g(x: share i32) {} fn f(a: share array<i32, 2>) { g(a[0].share()); }",
+        "fn g(x: share i32) {} fn f(a: borrow array<i32, 2>) { g(a[0].share()); }",
         // array references are not values
         "fn f(a: borrow array<i32, 2>) -> i32 { a }",
         "fn f(a: borrow array<i32, 2>) { let b := if true { a } else { a }; }",
@@ -242,4 +242,9 @@ fn unsupported_array_call_forms_report_gate_diagnostics() {
     ] {
         assert!(codes(source).contains(&"TE017".into()), "{source}");
     }
+}
+
+#[test]
+fn shared_array_forwards_a_primitive_element_for_one_call() {
+    lower("fn g(x: share i32) { x += 1; } fn f(a: share array<i32, 2>) { g(a[0].share()); a[0] += 1; }");
 }

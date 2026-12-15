@@ -369,14 +369,18 @@ records (`(Note, i32)`) cannot be destructured yet (TE017).
   owner or projection. The owner stays alive for the operation and is
   released afterwards, including on early exit.
 - `.borrow()` of a primitive field, tuple slot or element is a read-only loan
-  on its owner.
+  on its owner. A named mutable owner or a `share` parameter can lend a
+  primitive field, tuple slot or element exclusively via `.share()` as
+  the immediate argument of a `share T` parameter. This includes callback
+  calls. The loan lasts through the call. Overlapping reads and writes
+  are rejected. After return the owner is available again.
 - Composition is allowed by default: String-owning values may be placed in
   any aggregate once ownership facts and cleanup cover the placement. Only
   compositions that cannot be proven sound are rejected, each with its own
   diagnostic.
 
-**Limits.** `.share()` of a primitive field or element is rejected (TE017);
-mutable references to primitive projections need a decision. A temporary
+**Limits.** Storing or returning an exclusive loan of a primitive field
+or element is rejected (TE017). A temporary
 loan cannot be stored or returned. See [temporary ownership limits](known-limits.md#temporary-owners-f04)
 for field moves through `Box` and List indices.
 
@@ -462,6 +466,11 @@ in interface declarations is rejected (SE002).
   `Map<i32, i32>` are available without a dependency; `KeyIdentity`,
   `KeySet` and `KeyMap` come from the collections source package. Lookup is
   linear. `KeyMap.read` lends a stored value to a reader callback.
+  `KeyMap.update(key.borrow(), writer)` lends a matching value exclusively
+  to a `borrow fn(share V) -> R` writer and returns `Some(result)`. A miss
+  returns `None` without invoking the writer. Return an owned, non-Unit
+  result because `Unit?` is unsupported (TE017). The map stays exclusively
+  held, with the original key, length and capacity unchanged.
 
 **Limits.** No consuming iteration, no slices, no hashing, no general key
 equality (only a stable `u32` identity). `Box<T>` cannot cross the entry ABI.

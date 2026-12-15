@@ -918,6 +918,13 @@ impl TypeTable {
         ty: &Ty,
         span: Span,
     ) -> Result<(), TypeFailure> {
+        if template.id == TemplateId::Option && *ty == super::UNIT {
+            return Err(TypeFailure {
+                span,
+                code: 17,
+                message: "an optional payload must be a non-Unit value".into(),
+            });
+        }
         if self.is_borrow_option(ty)
             && !(matches!(template.id, TemplateId::Option | TemplateId::Array)
                 && self.borrowed_string_option_depth(ty).is_some())

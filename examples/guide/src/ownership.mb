@@ -760,8 +760,8 @@ test fn pub_use_reexports_symbol() {
 // `.borrow()` on a primitive field or element lends a read-only reference.
 // It is a loan on the owner: writing that place, moving the owner, or
 // changing the List (push, clear, remove) while the loan is live is BE005.
-// A disjoint sibling may still be written. `.share()` of a primitive field
-// or element stays gated (TE017); assign the place directly instead.
+// A disjoint sibling may still be written. Pass a primitive field or
+// element with `.share()` directly to a share parameter.
 type Gauge { level: i32, label: string }
 
 fn read_level(level: borrow i32) -> i32 { level + 0 }
@@ -779,4 +779,16 @@ test fn borrow_primitive_fields_and_elements() {
     let row := [3, 4];
     assert(read_level(row[1].borrow()) == 4);
     assert(gauge.label.len() == 4);
+}
+
+// A primitive field, tuple slot or element can be shared for a single call.
+fn increase_slot(slot: share i32) { slot += 1; }
+
+test fn share_primitive_places() {
+    var pair := (40, 41);
+    increase_slot(pair.1.share());
+    assert(pair.1 == 42);
+    var values := [41];
+    increase_slot(values[0].share());
+    assert(values[0] == 42);
 }

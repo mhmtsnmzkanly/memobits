@@ -157,6 +157,13 @@ fn main() -> i32 {
   returns: returning the borrowed value, mutating captures from the reader
   and copying a String with `.copy()` are TE017. Copy a primitive value out
   with `fn(value) => value.copy()`; owned values leave the map with `take`.
+- `update(query.borrow(), writer)` calls a `borrow fn(share V) -> R`
+  writer once on a hit and returns `Some(result)`. Return an owned,
+  non-Unit result such as `true` after a write. A miss returns `None`
+  without running the writer. The writer can change the stored value.
+  It cannot keep the loan, mutate captures or access the map again during
+  the call. The original key, length and capacity stay unchanged. Use
+  `put` to replace a value. See the [runnable example](../../examples/guide/src/collections.mb).
 - `try_put` returns `None` after insertion or replacement. An existing ID
   keeps its original key and needs no extra slot. If storage for a new
   entry is refused, the map stays unchanged and the caller gets

@@ -269,7 +269,7 @@ WP3 lets arrays of primitive elements cross internal function calls.
   array references; the external array ABI is not defined"). There is no
   external array ABI.
 
-Still gated: array results and array-valued `if`/block results (TE017), nested
+At this checkpoint the compiler still rejected array results and array-valued `if`/block results (TE017), nested
 arrays and non-primitive elements (TE017), element references (`a[0].share()`,
 TE017), borrowing a temporary (`[1, 2].borrow()`, TE017), rebinding a reference
 handle, and arrays/array references in exported signatures (LE900).
@@ -296,8 +296,8 @@ WP4 finishes fixed arrays for primitive and nested-array elements.
   or other temporary (`make()[0]`) is TE017 ("bind the array to a local
   first"). `m[i].borrow()` / `m[i].share()` are element references to a row
   with the same ownership requirements as `m.borrow()` / `m.share()` (a `let`
-  or `borrow` root cannot be shared: TE017); a reference to a primitive element
-  (`m[i][j].share()`) is still TE017. Constant indices are checked on every
+  or `borrow` root cannot be shared, TE017). B13 permits a primitive element
+  share such as `increase(m[i][j].share())` for one call. Constant indices are checked on every
   level (TE008). Extracting a row (`let r := m[i];`, `m[i] = m[j];`, passing
   `m[i]` as an owned argument, returning it, an expression statement `m[i];`)
   is TE022 exactly like a scalar element.
@@ -413,6 +413,6 @@ unchanged and generalised to mixed chains of `ElementAddr` and `FieldAddr`
 (`a[i].pts[j].x`). An element that is a struct is an aggregate element for the
 purposes of every rule above: `a[i] = P { .. }` replaces it in place, `a[i]`
 cannot be moved out (TE022), and `a[i].borrow()` / `a[i].share()` lend it. See
-the A3 checkpoint in `struct-implementation.md`. References to primitive
-elements (`m[i][j].share()`) remain gated, and so do references to primitive
-fields.
+the A3 checkpoint in `struct-implementation.md`. B13 permits immediate
+share arguments for primitive fields and elements of a named mutable owner.
+See the [language rules](../../language/rules.md).

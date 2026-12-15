@@ -65,7 +65,7 @@ Add executable guide coverage before marking it shipped.
 11. Implemented [B11 interpolation expressions](../examples/guide/src/text.mb) with formatting (L19).
 12. Implemented [B12 contextual record literals](../examples/guide/src/aggregates.mb) using nonempty field lists (TYPE-06).
 13. Continue the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
-    (L21, L22). Start with scoped mutation. Follow the documented dependencies
+    (L21, L22). Scoped mutation is implemented. Follow the documented dependencies
     for equality, hashing, iteration, ordering, measurement and MEM-01 acceptance.
 14. Spread in collection construction (L17), then comprehensions (L18).
     Requires ranges (B6) and collection iteration (B13, step 6).

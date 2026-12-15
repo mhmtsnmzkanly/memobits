@@ -50,7 +50,7 @@ Executable typed facts and lowering support primitive and nested-array elements,
 indexed reads and writes, whole-array moves, array-valued branches/results,
 internal owned/borrow/share calls, and row loans. Repetition `[e; N]` evaluates
 the initializer once per element; zero count evaluates it zero times. Moving an
-aggregate row out of an array, mutable references to primitive elements, and other
+aggregate row out of an array, storing mutable references to primitive elements and other
 unsupported array forms remain rejected. See the fixed-array implementation
 document for the complete supported boundary.
 
@@ -83,8 +83,9 @@ field access on a non-struct or an unknown field is TE024, field privacy (readin
 private field of another module's struct, or building such a struct from another
 module unless every field is `pub`) is TE025, and a struct that contains itself by value
 (or an alias cycle) is TE026. Still TE017: struct literals as temporaries or field
-bases, field access on a call result (`make().x`), mutable references to primitive
-fields (`p.x.share()`, like `m[i][j].share()`) and `p.copy()`. Read-only
+bases, field access on a call result (`make().x`), stored mutable references to primitive
+fields and `p.copy()`. Pass `p.x.share()` or `m[i][j].share()` directly
+to a `share` parameter for exclusive access during one call. Read-only
 `p.x.borrow()` and `m[i][j].borrow()` lend a loan on the owner.
 A3 (nesting) accepts struct-typed fields, array-typed fields and arrays of structs in
 every combination and depth. A place is a root local plus a chain of index and field
