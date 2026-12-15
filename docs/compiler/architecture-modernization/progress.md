@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B16 and C1 are the next independent tracks.
+  B16 includes the manifest and runtime migration. C1 follows.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
   Ordered visits are implemented. Hashing remains conditional.
@@ -24,6 +24,65 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B16 Host selection and artifact execution
+
+2026-12-15, baseline `1e1be04`. The [project contract](../../language/package-dependencies.md)
+selects a host before resolving dependencies. Inline, external and declared
+graphs retain the same source identity. Repeated manifests must agree on
+placement and selection. A manifest alias may differ from the local symbol.
+The [regressions](../../../crates/memobits-cli/tests/host_selection.rs) cover
+two aliases, a shared nominal type across a diamond, direct extension
+visibility, attempts to bypass selection, permission errors, stale sidecars
+and publication. Memory stress tests that deliberately change Wasm limits
+regenerate the locator using the same header and the new bytes.
+
+**WP-08a.** [Text I/O](../../../examples/apps/text-io/README.md) consumes
+console input and output. The [optional report](../../../examples/topics/optional-console/README.md)
+handles denial before any output. The runner fixes grants at startup.
+The standalone [runtime binary](../../../crates/memobits-runner/src/main.rs)
+shares artifact loading and has no compiler dependency. The release
+workflow packages both executables in default and lightweight modes.
+No additional file, clock or network service has an accepted consumer.
+
+**Earlier CI.** [Full CI at d47c405](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49620167962)
+passed Linux, Windows and macOS. Fast CI at 1e1be04 passed after
+the earlier B15-only run was superseded. The B16 migration changes
+artifact hashes and manifest syntax. Use a matching compiler and fixture
+revision for measurements.
+
+**Local checks.** On Linux x86-64 with Rust 1.99.0, the broad default run
+passed 2346 tests with six failures. The lightweight run passed 1237 with
+six failures. The remaining fixtures needed explicit grants, an updated
+locator for a deliberately invalid indirect call, the internal permission
+query signature or the unresolved import diagnostic. The affected targets were
+rerun after the fixes. Astra 6.3 High reviewed startup permissions,
+the command and runner paths, publication, aliases and the migration.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p memobits-cli -p memobits-runner --no-default-features --no-fail-fast
+cargo test --locked -p memobits-cli --test mini_games --test h1_function_values --no-fail-fast
+cargo test --locked -p memobits-cli --test mini_games --test h1_function_values --no-fail-fast --no-default-features
+cargo test --locked -p memobits-project -p memobits-resolve -p memobits-analysis --no-fail-fast
+cargo test --locked -p memobits-cli --test host_selection --test fixed_memory_packages --test cli --test lsp --test host_capability_cli --test check_cli --test byte_io --no-fail-fast
+cargo build --locked -p memobits-cli -p memobits-runner
+bash .github/scripts/cli-smoke.sh debug default
+cargo test --locked -p memobits-cli --no-default-features --test host_selection --test fixed_memory_packages --test cli --test lsp --test host_capability_cli --test check_cli --test byte_io --no-fail-fast
+cargo build --locked -p memobits-cli -p memobits-runner --no-default-features
+bash .github/scripts/cli-smoke.sh debug light
+cargo clippy --locked --workspace --all-targets -- -D warnings
+python3 -B docs/compiler/architecture-modernization/compare_maps.py target/debug/mb
+```
+
+All affected tests passed on rerun. The final targeted runs passed
+435 project, resolver and analysis checks, 501 default CLI tests and
+440 lightweight CLI tests. Clippy and both smoke scripts passed, including
+344 guide tests per configuration. Source and standalone test artifacts
+also passed 344 tests each. The two module engines and Wasmtime component
+returned Ok(42). All eight map comparison scenarios returned 512.
+The final broad rerun is delegated to Full CI.
 
 ### B16 Artifact codec
 
@@ -153,7 +212,7 @@ including six corpus tests. The following checks also passed.
 
 ### B13 step 8 collection measurements
 
-2026-12-15. Compare `0e797dc` (before the B13 changes on this branch)
+2026-12-15. Run the historical commands below at `d47c405`, before the host manifest migration. Compare `0e797dc` (before the B13 changes on this branch)
 and `3aa81a7`, then repeat with the Core source boundary in this change. The [harness](../../../crates/memobits-cli/tests/alloc_layer/measurement.rs)
 uses one project path for both compilers. The [513-byte input](../../../crates/memobits-cli/tests/fixtures/alloc_layer/map_reuse.mb)
 has SHA-256 `ce7d1869cc601f53f7277a74b8613ff51bf36da4a65c3ef481da0591791fd80c`.

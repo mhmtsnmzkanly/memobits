@@ -2,8 +2,13 @@
 
 B16 specifies two projections of the same artifact metadata. The
 [codec](../../crates/memobits-package-abi/src/artifact.rs) implements v1.
-Build and run integration is pending. The current CLI still uses the
-[package dependency contract](package-dependencies.md).
+The CLI and [standalone runner](../../crates/memobits-runner/src/lib.rs)
+share the loader. The [package dependency contract](package-dependencies.md)
+defines the binary interface. A locator is optional for a self-contained
+artifact. If present it must match. An external dependency requires the
+locator and the matching dependency directory. Rebuilding refuses to
+overwrite unrelated companions. The artifact header carries requests,
+and the runner grants access at startup only for the selected host.
 
 ## Encoding decision
 
@@ -57,7 +62,9 @@ field-order change requires a new version.
 The adjacent `<name>.json` has `format_version`, `module` and `dependencies`.
 Each location has `package`, `path` and lowercase hexadecimal `sha256`. Hash
 the final Wasm bytes including the header. Paths are relative to the
-locator. Limit the artifact filename to 255 UTF-8 bytes and the locator to
+locator. For non-UTF-8 names and the reserved prefix `~hex-`, encode the
+native filename bytes as lowercase hex after `~hex-`. Limit the resulting
+filename to 255 UTF-8 bytes and the locator to
 16 MiB. Bundled packages have a null path. Readers accept omitted optional
 paths and versions as null. External dependencies follow
 the existing `<file>.wasm.dependencies/dependency-0000.wasm` convention,

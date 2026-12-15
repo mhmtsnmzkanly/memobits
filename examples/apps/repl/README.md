@@ -1,7 +1,7 @@
 # Interactive Mini LISP REPL
 
 An interactive read-eval-print loop for a small prefix-notation (LISP-style)
-language, for the `[host] profile = "cli"` host. Each line of standard input is
+language, for the `[host.cli]` host. Each line of standard input is
 one expression. The REPL prints `mlisp> ` as a prompt, then the result as
 `=> N`. The session ends at `exit` or at end of input (EOF).
 
@@ -40,14 +40,13 @@ Run from the repository root. The REPL reads standard input, so pipe or redirect
 expressions, one per line:
 
 ```sh
-printf '(+ 10 20)\n42\nexit\n' | cargo run -p memobits-cli -- run --project examples/apps/repl/project.toml
+printf '(+ 10 20)\n42\nexit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/repl/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/repl/project.toml
-cargo run -p memobits-cli -- run examples/apps/repl/target/memobits/app.wasm --project examples/apps/repl/project.toml < expressions.txt
-cargo run -p memobits-cli -- exec examples/apps/repl/target/memobits/app.wasm --project examples/apps/repl/project.toml < expressions.txt
+cargo run -p memobits-cli -- run examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
+cargo run -p memobits-cli -- exec examples/apps/repl/target/cli/repl.wasm --allow console < expressions.txt
 ```
 
-The standalone Wasm artifact needs the project manifest for its CLI host
-imports, as the other interactive examples do.
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Tests
 
@@ -56,7 +55,7 @@ negative integers, subtraction and division, empty `+` and `*`, division by
 zero, overflow, an unknown operator, and several syntax errors.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/repl/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/repl/project.toml --allow console
 ```
 
 The report ends with:

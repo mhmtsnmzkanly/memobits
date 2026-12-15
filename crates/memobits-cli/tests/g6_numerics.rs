@@ -19,7 +19,7 @@ use project_support::project_fixture;
 fn make_fixture(source: &str) -> Fixture {
     project_fixture(
         "memobits-g6",
-        "[package]\nname='g6'\nentry='main::main'\n",
+        "[package]\nname='g6'\n[host.cli]\nentry='main::main'\n",
         &[("main", source)],
     )
 }

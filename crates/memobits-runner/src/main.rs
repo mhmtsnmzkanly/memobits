@@ -1,0 +1,85 @@
+//! Runtime-only distribution. This binary has no compiler or project dependency.
+use memobits_runner::{display_run_value, load, resolve};
+use memobits_runtime::{run_with_capabilities, RunOptions};
+use std::{env, path::PathBuf, process::ExitCode};
+
+#[cfg(not(feature = "wasmtime"))]
+const HELP: &str = "Usage: mb-runtime run FILE.wasm [--entry NAME] [--allow console|all] [--fuel N | --no-fuel-limit]";
+#[cfg(feature = "wasmtime")]
+const HELP: &str = "Usage: mb-runtime run|exec FILE.wasm [--entry NAME] [--allow console|all] [--fuel N | --no-fuel-limit]";
+
+fn execute() -> Result<(), String> {
+    let mut args = env::args_os().skip(1);
+    let exec = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("run") => false,
+        #[cfg(feature = "wasmtime")]
+        Some("exec") => true,
+        Some("-h" | "--help") => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        _ => return Err(HELP.into()),
+    };
+    let path = PathBuf::from(args.next().ok_or(HELP)?);
+    if matches!(path.to_str(), Some("--help" | "-h")) && args.next().is_none() {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if path.as_os_str().is_empty() || path.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        return Err(HELP.into());
+    }
+    let mut entry = None;
+    let mut granted = false;
+    let mut fuel = None;
+    while let Some(arg) = args.next() {
+        let mut next = || {
+            args.next()
+                .and_then(|a| a.into_string().ok())
+                .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                .ok_or(HELP)
+        };
+        match arg.to_str() {
+            Some("--entry") if entry.is_none() => entry = Some(next()?),
+            Some("--allow") if !granted && matches!(next()?.as_str(), "console" | "all") => {
+                granted = true
+            }
+            Some("--fuel") if fuel.is_none() => {
+                fuel = Some(Some(
+                    next()?.parse::<u64>().ok().filter(|n| *n > 0).ok_or(HELP)?,
+                ))
+            }
+            Some("--no-fuel-limit") if fuel.is_none() => fuel = Some(None),
+            _ => return Err(HELP.into()),
+        }
+    }
+    let (bytes, header) = load(&path, false).map_err(|e| e.to_string())?;
+    let header = header.ok_or("a memobits.artifact header is required")?;
+    let caps = resolve(&header.required, &header.optional, granted).map_err(|e| e.to_string())?;
+    let options = RunOptions {
+        fuel: fuel.unwrap_or(Some(memobits_runtime::DEFAULT_FUEL)),
+    };
+    let entry = entry.as_deref().unwrap_or("main");
+    let engine = if exec {
+        #[cfg(feature = "wasmtime")]
+        {
+            memobits_runtime::exec_with_capabilities
+        }
+        #[cfg(not(feature = "wasmtime"))]
+        unreachable!()
+    } else {
+        run_with_capabilities
+    };
+    let value = engine(&bytes, entry, &options, &caps).map_err(|e| e.to_string())?;
+    println!("Result: {}", display_run_value(value));
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match execute() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

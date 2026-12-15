@@ -12,14 +12,16 @@ an omitted version is the distinct unversioned identity. Names are not
 case-folded or inferred from directory names. A dependency table key is a
 local source alias and is the qualifier used by its importer. Two aliases may
 refer to one identity only when they resolve to the same canonical local
-manifest and select the same exports. Two different manifests with the same
+manifest, select the same exports and agree on inline or external placement.
+Mixing placements for one source manifest is a project error. Internal
+module paths cannot bypass the selected names. Two different manifests with the same
 identity are an error.
 
 `[dependencies.geometry]` exposes only the declarations selected by its
 `import` list. An empty list means all target paths in the dependency's
-`[export]` table. Listed paths select public definition targets, not the local
+`[exports]` table. Listed paths select public definition targets, not the local
 aliases in the importing manifest. Every selected name must exist and resolve to a public function or
-public type. In source, the dependency alias is the leading path segment:
+public type. Source packages may also export interfaces. In source, the dependency alias is the leading path segment:
 `use geometry::Point` and `use geometry::make_point()`.
 
 Package aliases activate only the explicitly imported package boundary.
@@ -30,12 +32,14 @@ the declaring package's exact identity and source module.
 
 ## Local dependency graph
 
-Dependency `src` paths are resolved relative to the containing manifest.
+Dependency `path` values are resolved relative to the containing manifest.
 `type = "source"` points to a directory containing `project.toml` (or directly
 to that manifest). `type = "binary"` points to a local Wasm artifact. Network
 URLs and implicit registry lookup are rejected. Source dependencies are
 recursively loaded; a cycle is rejected with the full alias path. Repeated
-references to the same canonical package may share one loaded node.
+references to the same canonical package share one definition for each
+function and type, including across a diamond of source dependencies.
+A module import through either alias makes the same public extensions visible.
 
 The first linker supports core Wasm modules only. It checks the complete
 selected interface before producing output: function parameter and result
@@ -108,8 +112,9 @@ artifact set. Remote fetching remains outside this local dependency contract.
 
 `external = false` (the default) bundles selected local dependencies into the
 root core Wasm module. Function and type identity remains package-qualified;
-dependency names are not rewritten to the root package identity. The output
-remains one atomically replaced Wasm file.
+dependency names are not rewritten to the root package identity. The compiler
+also writes a [JSON locator](artifact-header.md). A self-contained module
+can run without its locator.
 
 For core Wasm builds, `external = true` keeps a binary dependency separate. The
 build emits a deterministic dependency directory next to the root artifact,
@@ -119,8 +124,8 @@ fully written and validated before any destination is replaced; a failed build
 restores the previous artifact set. `mb run` and `mb exec` resolve those paths
 relative to the root artifact and reject missing or hash-mismatched dependencies
 before starting the guest. Sidecars from binary dependencies are flattened into
-the root artifact's sidecar, so the produced artifact can be moved with that
-single directory. Source dependencies with `external = true` remain
+the root artifact's sidecar. Move `name.wasm`, `name.json` and
+`name.wasm.dependencies/` together, including its `manifest.json`. Source dependencies with `external = true` remain
 supported for core Wasm builds: they are compiled bottom-up as versioned package
 artifacts, then their nested external dependency closure is flattened into the
 root sidecar manifest.
@@ -128,7 +133,7 @@ root sidecar manifest.
 Source packages inherit the root allocation policy. An explicit
 `alloc` conflict or a different explicit `fixed_heap_pages` under a
 root with an explicit page count is PE006. Inline source shares its
-enclosing module's pool. With `alloc = false` and an automatically
+enclosing module's pool. With `allocator = "fixed"` and an automatically
 sized root, each external source module has independent memory and
 can pin its own page count. A request for 20,000 `u32` elements fits an automatically
 sized pool but exhausts a single heap page in that separate module.
@@ -179,7 +184,9 @@ previous lock.
 
 Transitive policy is edge-local: `external = false` bundles that dependency
 into its parent artifact; `external = true` places the dependency in that
-parent's sidecar closure. The lock captures each choice at every edge. The
+parent's sidecar closure. The lock captures each choice at every edge.
+An identical root bundle can satisfy a child's external reference.
+The package identity and digest must both match. The
 existing sidecar manifest continues to hash the produced artifact bytes, while
 the project lock hashes package inputs. Remote fetching, registries, semantic
 version ranges and publisher signatures remain later distribution work.

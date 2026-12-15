@@ -364,7 +364,7 @@ impl FrameLayout {
 
 pub(super) fn stack_exceeded(what: &str, size: String, stack_size: u32) -> String {
     format!(
-        "{what} frame layout of {size} exceeds the configured stack size of {stack_size} bytes; raise [build].stack_size"
+        "{what} frame layout of {size} exceeds the configured stack size of {stack_size} bytes; raise [host.<name>].stack_size"
     )
 }
 

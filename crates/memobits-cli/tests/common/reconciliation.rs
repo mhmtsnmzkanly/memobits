@@ -4,7 +4,7 @@ pub(crate) fn reconciliation_fixture(prefix: &str, package: &str) -> Fixture {
     let fixture = Fixture::new(prefix);
     fixture.write(
         "project.toml",
-        format!("[package]\nname='{package}'\nentry='main::main'\n"),
+        format!("[package]\nname='{package}'\n[host.cli]\nentry='main::main'\n"),
     );
     fixture
 }

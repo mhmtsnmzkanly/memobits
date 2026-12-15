@@ -9,7 +9,7 @@ pub(super) fn assert_example_runs_in_both_modes(project: &str, expected: &[u8]) 
     let manifest = manifest.to_str().unwrap();
     // Build into an isolated directory so the standalone run uses only Wasm.
     let f = Fixture::new("memobits-cli");
-    let source = f.run(&["run", "--project", manifest]);
+    let source = f.run(&["run", "--project", manifest, "--allow", "console"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, expected);
 
@@ -43,7 +43,7 @@ pub(super) fn wasm_exports(bytes: &[u8]) -> Vec<String> {
 
 pub(super) fn run_both(f: &Fixture, source: &str) -> String {
     f.write("src/app.mb", source);
-    let direct = f.run(&["run"]);
+    let direct = f.run(&["run", "--allow", "console"]);
     assert!(
         direct.status.success(),
         "{}",
@@ -55,7 +55,7 @@ pub(super) fn run_both(f: &Fixture, source: &str) -> String {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert!(
         artifact.status.success(),
         "{}",

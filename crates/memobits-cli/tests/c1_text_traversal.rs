@@ -14,7 +14,7 @@ impl Fixture {
     fn project_with(&self, build: &str, source: &str) {
         self.write(
             "project.toml",
-            format!("[package]\nname='c1-text'\nentry='main::main'\n{build}"),
+            format!("[package]\nname='c1-text'\n[host.cli]\nentry='main::main'\n{build}"),
         );
         self.write("src/main.mb", source);
     }
@@ -184,7 +184,7 @@ fn early_exits_with_heap_text_release_it_under_a_capped_wasm_memory() {
     let filler = "x".repeat(TEXT_BYTES);
     let f = Fixture::new("memobits-c1-text");
     f.project_with(
-        "[build]\nstack_size=4096\n",
+        "stack_size=4096\n",
         &format!(
             "fn first_wide(text: borrow string) -> u32 {{\n\
                  loop ch in text {{ if ch == '€' {{ return 2; }} }}\n\
@@ -225,7 +225,7 @@ fn early_exits_with_heap_text_release_it_under_a_capped_wasm_memory() {
     );
     let wasm_path = f.0.join("c1.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "c1.wasm"]);
     assert!(wasm.status.success(), "Wasm failed: {}", text(&wasm.stderr));
     assert_eq!(text(&wasm.stdout), format!("Result: i32({expected})\n"));

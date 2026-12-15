@@ -1,6 +1,6 @@
 # B+Tree index with rollback
 
-An experimental transactional key-value index for the `[host] profile = "cli"`
+An experimental transactional key-value index for the `[host.cli]`
 host. It keeps a B+Tree in one flat arena of `u64` words, takes keys and values
 from standard input, and supports `BEGIN`, `COMMIT`, and `ROLLBACK` through an
 undo log. It is a stress test of the engine's ownership rules (`share`,
@@ -40,13 +40,12 @@ transaction is rolled back, then the session ends with `End of input.`.
 Run from the repository root and pipe commands through standard input:
 
 ```sh
-printf 'INSERT 1 100\nBEGIN\nINSERT 1 111\nROLLBACK\nSELECT 1\n' | cargo run -p memobits-cli -- run --project examples/apps/btree-tx/project.toml
+printf 'INSERT 1 100\nBEGIN\nINSERT 1 111\nROLLBACK\nSELECT 1\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/btree-tx/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/btree-tx/project.toml
-cargo run -p memobits-cli -- run examples/apps/btree-tx/target/memobits/app.wasm --project examples/apps/btree-tx/project.toml < commands.txt
+cargo run -p memobits-cli -- run examples/apps/btree-tx/target/cli/btree-tx.wasm --allow console < commands.txt
 ```
 
-The standalone Wasm artifact needs the project manifest for its CLI host
-imports, as the other interactive projects do.
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Design
 
@@ -89,7 +88,7 @@ imports, as the other interactive projects do.
 `test fn` items live in `src/btree.mb` and `src/tx.mb`.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/btree-tx/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/btree-tx/project.toml --allow console
 ```
 
 The report ends with:

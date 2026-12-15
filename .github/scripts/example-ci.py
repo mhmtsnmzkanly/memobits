@@ -51,16 +51,16 @@ def validate(root, artifact):
         raise ValueError(f"{root}: invalid documented test count {count}")
     run("fmt", "--check", "--project", project)
     run("check", "--project", project)
-    tests = run("test", "--project", project)
+    tests = run("test", "--project", project, "--allow", "console")
     if summary not in tests.splitlines():
         raise ValueError(f"{root}: expected test summary {summary!r}, got {tests!r}")
     run("build", "--project", project, "--output", artifact)
     for label, args in (
         ("source", ("run", "--project", project)),
-        ("Wasmi", ("run", artifact, "--project", project)),
-        ("Wasmtime", ("exec", artifact, "--project", project)),
+        ("Wasmi", ("run", artifact)),
+        ("Wasmtime", ("exec", artifact)),
     ):
-        actual = run(*args)
+        actual = run(*args, "--allow", "console")
         if actual != expected:
             raise ValueError(f"{root} {label}: expected {expected!r}, got {actual!r}")
     print(f"{root}: {summary}; source, Wasmi and Wasmtime match")

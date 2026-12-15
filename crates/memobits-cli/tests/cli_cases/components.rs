@@ -7,7 +7,7 @@ fn scalar_application_components_validate_and_execute() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-scalar'\nentry='main::main'\n",
+        "[package]\nname='component-scalar'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         ("fn main() -> i32 { 42 }", "Result: i32(42)\n"),
@@ -87,7 +87,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-gates'\nentry='main::main'\n",
+        "[package]\nname='component-gates'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("component.wasm", "preserve this artifact");
     f.write(
@@ -113,7 +113,7 @@ fn component_build_rejects_unsupported_targets_without_replacing_output() {
 #[test]
 fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='component-host'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
+    f.write("project.toml", "[package]\nname='component-host'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write(
         "src/main.mb",
         include_str!("../fixtures/cli/components/host/write_i32.mb"),
@@ -143,8 +143,8 @@ fn component_host_import_uses_wit_and_requires_the_manifest_capability() {
         let missing = f.run(&["exec", "component.wasm"]);
         assert!(!missing.status.success());
         assert!(missing.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("memobits:console/console"));
-        let exec = f.run(&["exec", "component.wasm", "--project", "project.toml"]);
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("--allow console"));
+        let exec = f.run(&["exec", "component.wasm", "--allow", "console"]);
         assert!(exec.status.success(), "{exec:?}");
         assert!(exec.stderr.is_empty());
         assert_eq!(exec.stdout, b"Host i32: 42\nResult: i32(7)\n");
@@ -157,7 +157,7 @@ fn component_runner_rejects_outcome_metadata_that_disagrees_with_wit_result() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-metadata-mismatch'\nentry='main::main'\n",
+        "[package]\nname='component-metadata-mismatch'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -189,7 +189,7 @@ fn scalar_components_report_missing_exports_traps_and_fuel_exhaustion() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-failures'\nentry='main::main'\n",
+        "[package]\nname='component-failures'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -228,7 +228,7 @@ fn component_checked_traps_and_stack_overflow_match_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-traps'\nentry='main::main'\n[build]\nstack_size=65536\n",
+        "[package]\nname='component-traps'\n[host.cli]\nentry='main::main'\nstack_size=65536\n",
     );
     for (source, expected) in [
         (
@@ -268,7 +268,7 @@ fn component_build_remains_available_without_wasmtime_execution() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-no-engine'\nentry='main::main'\n",
+        "[package]\nname='component-no-engine'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -288,7 +288,7 @@ fn component_build_remains_available_without_wasmtime_execution() {
 #[test]
 fn scalar_library_component_exports_selected_functions_with_wit_names() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='component-lib'\n[export]\naddNumbers='math::add'\nthe_answer='math::answer'\n");
+    f.write("project.toml", "[package]\nname='component-lib'\n[exports]\naddNumbers='math::add'\nthe_answer='math::answer'\n");
     f.write(
         "src/math.mb",
         include_str!("../fixtures/cli/components/library/scalar_exports.mb"),
@@ -348,7 +348,7 @@ fn library_string_component_uses_canonical_abi_and_cleans_results_after_repeated
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-strings'\n[export]\nroundTrip='text::round_trip'\nwelcome='text::welcome'\nlengthPlus='text::length_plus'\n",
+        "[package]\nname='component-strings'\n[exports]\nroundTrip='text::round_trip'\nwelcome='text::welcome'\nlengthPlus='text::length_plus'\n",
     );
     f.write(
         "src/text.mb",
@@ -444,7 +444,7 @@ fn library_component_copies_borrowed_string_results_into_owned_wit_options() {
     let f = Fixture::new("memobits-cli-borrowed-wit-string");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-wit-string'\n[export]\nprefix='text::prefix'\n",
+        "[package]\nname='borrowed-wit-string'\n[exports]\nprefix='text::prefix'\n",
     );
     f.write(
         "src/text.mb",
@@ -491,7 +491,7 @@ fn library_component_copies_nested_borrowed_string_results_into_wit_option_chain
     let f = Fixture::new("memobits-cli-nested-borrowed-wit-string");
     f.write(
         "project.toml",
-        "[package]\nname='nested-borrowed-wit-string'\n[export]\nprefix='text::nested'\n",
+        "[package]\nname='nested-borrowed-wit-string'\n[exports]\nprefix='text::nested'\n",
     );
     f.write(
         "src/text.mb",
@@ -549,7 +549,7 @@ fn application_string_component_exec_returns_utf8() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-string-app'\nentry='main::main'\n",
+        "[package]\nname='component-string-app'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -571,7 +571,7 @@ fn csv_example_scans_host_supplied_text_through_wit_string() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='csv-host-input'\nentry='main::main'\n[export]\ncountFields='main::count_fields_for_host'\n",
+        "[package]\nname='csv-host-input'\n[host.cli]\nentry='main::main'\n[exports]\ncountFields='main::count_fields_for_host'\n",
     );
     f.write(
         "src/main.mb",
@@ -609,7 +609,7 @@ fn library_component_round_trips_owned_primitive_lists() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-list'\nentry='main::main'\n[build]\nalloc=true\n[export]\nroundTrip='main::round_trip'\nwideValues='main::wide_values'\nshortValues='main::short_values'\nflags='main::flags'\nsumValues='main::sum_values'\n",
+        "[package]\nname='component-list'\n[host.cli]\nentry='main::main'\nallocator='growable'\n[exports]\nroundTrip='main::round_trip'\nwideValues='main::wide_values'\nshortValues='main::short_values'\nflags='main::flags'\nsumValues='main::sum_values'\n",
     );
     f.write(
         "src/main.mb",
@@ -714,7 +714,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-fixed-array'\n[build]\nalloc=true\n[export]\nroundTrip='main::round_trip'\nroundTripNested='main::round_trip_nested'\nroundTripStrings='main::round_trip_strings'\nroundTripLists='main::round_trip_lists'\nroundTripPoints='main::round_trip_points'\nroundTripStates='main::round_trip_states'\nroundTripSignals='main::round_trip_signals'\nroundTripNotices='main::round_trip_notices'\nroundTripListNotices='main::round_trip_list_notices'\nroundTripNestedNotices='main::round_trip_nested_notices'\nroundTripPackets='main::round_trip_packets'\n",
+        "[package]\nname='component-fixed-array'\n[host.cli]\nallocator='growable'\n[exports]\nroundTrip='main::round_trip'\nroundTripNested='main::round_trip_nested'\nroundTripStrings='main::round_trip_strings'\nroundTripLists='main::round_trip_lists'\nroundTripPoints='main::round_trip_points'\nroundTripStates='main::round_trip_states'\nroundTripSignals='main::round_trip_signals'\nroundTripNotices='main::round_trip_notices'\nroundTripListNotices='main::round_trip_list_notices'\nroundTripNestedNotices='main::round_trip_nested_notices'\nroundTripPackets='main::round_trip_packets'\n",
     );
     f.write(
         "src/main.mb",
@@ -1058,7 +1058,7 @@ fn library_component_round_trips_fixed_arrays_with_their_length() {
 
     f.write(
         "project.toml",
-        "[package]\nname='component-array-app'\nentry='main::main'\n",
+        "[package]\nname='component-array-app'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1084,7 +1084,7 @@ fn component_fixed_arrays_reject_zero_length_arrays() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-owned-array'\n[export]\nroundTrip='main::round_trip'\n",
+        "[package]\nname='component-owned-array'\n[exports]\nroundTrip='main::round_trip'\n",
     );
     f.write(
         "src/main.mb",
@@ -1105,7 +1105,7 @@ fn library_component_round_trips_three_nested_string_lists_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-list-string-depth-three'\n[export]\nroundTrip='main::round_trip'\n",
+        "[package]\nname='component-list-string-depth-three'\n[exports]\nroundTrip='main::round_trip'\n",
     );
     f.write(
         "src/main.mb",
@@ -1165,7 +1165,7 @@ fn library_component_round_trips_four_nested_lists_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-list-depth-four'\n[export]\nroundPrimitive='main::round_primitive'\nroundString='main::round_string'\n",
+        "[package]\nname='component-list-depth-four'\n[exports]\nroundPrimitive='main::round_primitive'\nroundString='main::round_string'\n",
     );
     f.write(
         "src/main.mb",
@@ -1291,7 +1291,7 @@ fn library_component_round_trips_sixteen_nested_primitive_lists_with_cleanup() {
     let string_ty = format!("{}string{}", "List<".repeat(16), ">".repeat(16));
     f.write(
         "project.toml",
-        "[package]\nname='component-list-depth-sixteen'\n[export]\nroundTrip='main::round_trip'\nroundString='main::round_string'\n",
+        "[package]\nname='component-list-depth-sixteen'\n[exports]\nroundTrip='main::round_trip'\nroundString='main::round_string'\n",
     );
     f.write(
         "src/main.mb",
@@ -1335,7 +1335,7 @@ fn component_list_adapter_rejects_nesting_beyond_sixteen_levels_without_replacin
     let ty = format!("{}u32{}", "List<".repeat(17), ">".repeat(17));
     f.write(
         "project.toml",
-        "[package]\nname='component-list-depth-seventeen'\n[export]\nroundTrip='main::round_trip'\n",
+        "[package]\nname='component-list-depth-seventeen'\n[exports]\nroundTrip='main::round_trip'\n",
     );
     f.write(
         "src/main.mb",
@@ -1358,7 +1358,7 @@ fn library_component_round_trips_three_nested_primitive_lists_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-list-depth-three'\n[export]\nroundTrip='main::round_trip'\n",
+        "[package]\nname='component-list-depth-three'\n[exports]\nroundTrip='main::round_trip'\n",
     );
     f.write(
         "src/main.mb",
@@ -1411,7 +1411,7 @@ fn library_component_round_trips_owned_string_lists_with_post_return_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-string-list'\n[export]\nechoValues='main::echo'\n",
+        "[package]\nname='component-string-list'\n[exports]\nechoValues='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -1458,7 +1458,7 @@ fn library_component_round_trips_nested_primitive_lists_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-nested-list'\nentry='main::main'\n[export]\nechoRows='main::echo'\nechoWide='main::echo_wide'\nechoFlags='main::echo_flags'\nechoNames='main::echo_names'\n",
+        "[package]\nname='component-nested-list'\n[host.cli]\nentry='main::main'\n[exports]\nechoRows='main::echo'\nechoWide='main::echo_wide'\nechoFlags='main::echo_flags'\nechoNames='main::echo_names'\n",
     );
     f.write(
         "src/main.mb",
@@ -1560,7 +1560,7 @@ fn library_component_round_trips_public_primitive_records_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-records'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-records'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -1618,7 +1618,7 @@ fn library_component_copies_borrowed_string_fields_in_record_results() {
     let f = Fixture::new("memobits-cli-borrowed-wit-record");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-wit-record'\n[export]\nview='text::view'\n",
+        "[package]\nname='borrowed-wit-record'\n[exports]\nview='text::view'\n",
     );
     f.write(
         "src/text.mb",
@@ -1738,7 +1738,7 @@ fn library_component_copies_multiple_borrowed_strings_in_array_results() {
     let f = Fixture::new("memobits-cli-borrowed-wit-array");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-wit-array'\nentry='text::main'\n[export]\nview='text::view'\n",
+        "[package]\nname='borrowed-wit-array'\n[host.cli]\nentry='text::main'\n[exports]\nview='text::view'\n",
     );
     f.write(
         "src/text.mb",
@@ -1808,7 +1808,7 @@ fn library_component_round_trips_public_string_records_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-string-records'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-string-records'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -1852,7 +1852,7 @@ fn library_component_round_trips_primitive_list_record_fields_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-record-lists'\n[export]\necho='main::echo'\nfirst='main::first'\nlistLen='main::list_len'\nlistLen2='main::list_len2'\n",
+        "[package]\nname='component-record-lists'\n[exports]\necho='main::echo'\nfirst='main::first'\nlistLen='main::list_len'\nlistLen2='main::list_len2'\n",
     );
     f.write(
         "src/main.mb",
@@ -1930,7 +1930,7 @@ fn library_component_round_trips_mixed_string_and_list_record_fields_with_cleanu
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-record-mixed-owners'\n[export]\necho='main::echo'\nlistLen='main::list_len'\nnameLen='main::name_len'\n",
+        "[package]\nname='component-record-mixed-owners'\n[exports]\necho='main::echo'\nlistLen='main::list_len'\nnameLen='main::name_len'\n",
     );
     f.write(
         "src/main.mb",
@@ -2002,7 +2002,7 @@ fn library_component_round_trips_string_lists_in_public_records_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-record-string-lists'\n[export]\necho='main::echo'\nlistLen='main::list_len'\n",
+        "[package]\nname='component-record-string-lists'\n[exports]\necho='main::echo'\nlistLen='main::list_len'\n",
     );
     f.write(
         "src/main.mb",
@@ -2062,7 +2062,7 @@ fn library_component_accepts_nested_primitive_list_record_inputs() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-record-nested-list-input'\n[export]\ncount='main::count'\necho='main::echo'\n",
+        "[package]\nname='component-record-nested-list-input'\n[exports]\ncount='main::count'\necho='main::echo'\n",
     );
     let mut deep_type = "u32".to_owned();
     for _ in 0..16 {
@@ -2176,7 +2176,7 @@ fn library_component_round_trips_nested_records_with_owned_fields() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-nested-records'\n[export]\necho='main::echo'\nscore='main::score'\n",
+        "[package]\nname='component-nested-records'\n[exports]\necho='main::echo'\nscore='main::score'\n",
     );
     f.write(
         "src/main.mb",
@@ -2249,7 +2249,7 @@ fn component_records_reject_private_fields_without_replacing_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-private-record'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-private-record'\n[exports]\necho='main::echo'\n",
     );
     f.write("records.wasm", b"preserve existing output");
     for (source, expected) in [
@@ -2285,7 +2285,7 @@ fn component_record_lists_reject_nesting_beyond_sixteen_without_replacing_output
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-record-list-depth'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-record-list-depth'\n[exports]\necho='main::echo'\n",
     );
     f.write("records.wasm", b"preserve existing output");
     let mut nested = "u32".to_owned();
@@ -2319,7 +2319,7 @@ fn library_component_round_trips_public_unit_enums() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enums'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enums'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -2372,7 +2372,7 @@ fn library_component_round_trips_primitive_enum_payloads() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-payloads'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enum-payloads'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -2411,7 +2411,7 @@ fn library_component_round_trips_string_enum_payloads_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-strings'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enum-strings'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -2453,7 +2453,7 @@ fn library_component_returns_borrowed_options_in_custom_enum_branches() {
     let f = Fixture::new("memobits-cli-borrowed-enum-component");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-enum-component'\n[export]\nmake='text::make'\n",
+        "[package]\nname='borrowed-enum-component'\n[exports]\nmake='text::make'\n",
     );
     f.write(
         "src/text.mb",
@@ -2532,7 +2532,7 @@ fn library_component_round_trips_owned_list_enum_payloads_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-lists'\n[export]\necho='main::echo'\nrows='main::echo_rows'\nnames='main::echo_names'\n",
+        "[package]\nname='component-enum-lists'\n[exports]\necho='main::echo'\nrows='main::echo_rows'\nnames='main::echo_names'\n",
     );
     f.write(
         "src/main.mb",
@@ -2615,7 +2615,7 @@ fn library_component_round_trips_primitive_record_enum_payloads() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-records'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enum-records'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -2659,7 +2659,7 @@ fn library_component_round_trips_owned_record_enum_payloads_with_cleanup() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-owned-records'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enum-owned-records'\n[exports]\necho='main::echo'\n",
     );
     f.write(
         "src/main.mb",
@@ -2716,7 +2716,7 @@ fn component_enum_exports_reject_payload_cases_without_replacing_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-payload'\n[export]\necho='main::echo'\n",
+        "[package]\nname='component-enum-payload'\n[exports]\necho='main::echo'\n",
     );
     f.write("enums.wasm", b"preserve existing output");
     for (source, expected) in [
@@ -2753,8 +2753,8 @@ fn library_outcomes_preserve_export_names_arguments_and_values() {
     use wasmtime::component::Val;
 
     let f = Fixture::new("memobits-cli");
-    let manifest = "[package]\nname='library-outcomes'\nentry='main::main'\n";
-    let exports = "[export]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nunitOutcome='main::unitOutcome'\nthe_scalar='main::scalar'\n";
+    let manifest = "[package]\nname='library-outcomes'\n[host.cli]\nentry='main::main'\n";
+    let exports = "[exports]\nmaybeValue='main::maybe'\ncheckedValue='main::checked'\noptionalValue='main::optional'\nunitOutcome='main::unitOutcome'\nthe_scalar='main::scalar'\n";
     let functions = include_str!("../fixtures/cli/components/library/outcome_exports.mb");
     let cases = [
         (
@@ -3023,7 +3023,7 @@ fn library_outcomes_reject_unsupported_signatures_without_replacing_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='library-outcomes'\n[build]\nalloc=true\n[export]\nwork='main::work'\n",
+        "[package]\nname='library-outcomes'\n[host.cli]\nallocator='growable'\n[exports]\nwork='main::work'\n",
     );
     let mut deep_list_type = "u32".to_owned();
     for _ in 0..17 {
@@ -3116,7 +3116,7 @@ fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
         .join(" + ");
     f.write(
         "project.toml",
-        "[package]\nname='component-arity-boundary'\n[export]\nsumValues='math::sum_values'\n",
+        "[package]\nname='component-arity-boundary'\n[exports]\nsumValues='math::sum_values'\n",
     );
     f.write(
         "src/math.mb",
@@ -3180,7 +3180,7 @@ fn library_component_accepts_the_canonical_limit_of_16_scalar_parameters() {
 #[test]
 fn library_component_rejects_normalized_name_collisions_without_overwrite() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='component-collision'\n[export]\nvalueOne='math::first'\nvalue_one='math::second'\n");
+    f.write("project.toml", "[package]\nname='component-collision'\n[exports]\nvalueOne='math::first'\nvalue_one='math::second'\n");
     f.write(
         "src/math.mb",
         include_str!("../fixtures/cli/components/library/normalized_export_collision.mb"),
@@ -3212,7 +3212,9 @@ fn component_names_reject_nonletter_kebab_segments_with_source_spans() {
     ] {
         f.write(
             "project.toml",
-            format!("[package]\nname='component-invalid-name'\n[export]\n{alias}='math::answer'\n"),
+            format!(
+                "[package]\nname='component-invalid-name'\n[exports]\n{alias}='math::answer'\n"
+            ),
         );
         f.write("library.wasm", "previous artifact");
         let output = f.run(&["build", "--lib", "--component", "--output", "library.wasm"]);
@@ -3239,7 +3241,7 @@ fn component_parameter_names_reject_normalized_collisions_without_overwrite() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-parameter-collision'\n[export]\nsum='math::sum'\n",
+        "[package]\nname='component-parameter-collision'\n[exports]\nsum='math::sum'\n",
     );
     f.write(
         "src/math.mb",
@@ -3270,7 +3272,7 @@ fn outcome_types_export_collision_does_not_replace_component_output() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-types-collision'\n[export]\ntypes='math::scalar'\nchecked='math::checked'\n",
+        "[package]\nname='component-types-collision'\n[exports]\ntypes='math::scalar'\nchecked='math::checked'\n",
     );
     f.write(
         "src/math.mb",
@@ -3295,7 +3297,7 @@ fn outcome_types_export_collision_does_not_replace_component_output() {
 #[test]
 fn component_host_then_trap_preserves_core_output_and_diagnostic() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='component-host-trap'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
+    f.write("project.toml", "[package]\nname='component-host-trap'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write(
         "src/main.mb",
         include_str!("../fixtures/cli/components/host/write_then_trap.mb"),
@@ -3307,8 +3309,8 @@ fn component_host_then_trap_preserves_core_output_and_diagnostic() {
         let build = f.run(args);
         assert!(build.status.success(), "{build:?}");
     }
-    let core = f.run(&["run", "core.wasm", "--project", "project.toml"]);
-    let component = f.run(&["exec", "component.wasm", "--project", "project.toml"]);
+    let core = f.run(&["run", "core.wasm", "--allow", "console"]);
+    let component = f.run(&["exec", "component.wasm", "--allow", "console"]);
     assert!(!core.status.success());
     assert_eq!(component.status.code(), core.status.code());
     assert_eq!(component.stdout, b"Host i32: 42\n");
@@ -3323,7 +3325,7 @@ fn component_standalone_options_match_source_and_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-option'\nentry='main::main'\n",
+        "[package]\nname='component-option'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected, wit) in [
         (
@@ -3429,7 +3431,7 @@ fn component_nested_scalar_options_match_source_core_and_component() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-nested-option'\nentry='main::main'\n",
+        "[package]\nname='component-nested-option'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         (
@@ -3523,7 +3525,7 @@ fn component_three_level_scalar_options_match_all_execution_modes() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-deep-option'\nentry='main::main'\n",
+        "[package]\nname='component-deep-option'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         ("fn main() -> ((i64?)?)? { None }", "Result: None\n"),
@@ -3607,7 +3609,7 @@ fn component_nested_scalar_options_support_thirty_two_levels_and_reject_thirty_t
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-option-depth'\nentry='main::main'\n",
+        "[package]\nname='component-option-depth'\n[host.cli]\nentry='main::main'\n",
     );
     let nested_type = |depth: usize| (0..depth).fold("i64".to_owned(), |ty, _| format!("({ty})?"));
 
@@ -3668,7 +3670,7 @@ fn component_root_outcomes_match_source_and_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-outcome'\nentry='main::main'\n",
+        "[package]\nname='component-outcome'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         (
@@ -3819,7 +3821,7 @@ fn component_outcomes_preserve_derived_error_fields_and_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-derived-error'\nentry='main::main'\n",
+        "[package]\nname='component-derived-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -3889,7 +3891,7 @@ fn component_outcomes_preserve_unit_enum_error_fields() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-enum-error'\nentry='main::main'\n",
+        "[package]\nname='component-enum-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -3972,7 +3974,7 @@ fn component_outcomes_preserve_primitive_payload_enum_error_fields() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-variant-error'\nentry='main::main'\n",
+        "[package]\nname='component-variant-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -4059,7 +4061,7 @@ fn component_outcomes_transfer_string_error_fields_and_clean_them_in_post_return
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-string-error'\nentry='main::main'\n",
+        "[package]\nname='component-string-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -4155,7 +4157,7 @@ fn component_outcomes_transfer_nested_record_error_fields_and_clean_them_in_post
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-nested-error'\nentry='main::main'\n",
+        "[package]\nname='component-nested-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -4215,7 +4217,7 @@ fn component_outcomes_transfer_fixed_array_error_fields_and_clean_them_in_post_r
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-array-error'\nentry='main::main'\n",
+        "[package]\nname='component-array-error'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -4277,7 +4279,7 @@ fn component_outcomes_transfer_primitive_list_error_fields_and_clean_them_in_pos
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+        "[package]\nname='component-list-error'\n[host.cli]\nentry='main::main'\nallocator='growable'\n",
     );
     f.write(
         "src/main.mb",
@@ -4336,7 +4338,7 @@ fn component_outcomes_transfer_string_list_error_fields_and_clean_them_in_post_r
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-string-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+        "[package]\nname='component-string-list-error'\n[host.cli]\nentry='main::main'\nallocator='growable'\n",
     );
     f.write(
         "src/main.mb",
@@ -4400,7 +4402,7 @@ fn component_outcomes_transfer_nested_string_lists_and_clean_them_in_post_return
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-nested-string-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+        "[package]\nname='component-nested-string-list-error'\n[host.cli]\nentry='main::main'\nallocator='growable'\n",
     );
     f.write(
         "src/main.mb",
@@ -4463,7 +4465,7 @@ fn component_error_lists_support_sixteen_levels_and_clean_recursive_storage() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-deep-list-error'\nentry='main::main'\n[build]\nalloc=true\n",
+        "[package]\nname='component-deep-list-error'\n[host.cli]\nentry='main::main'\nallocator='growable'\n",
     );
     let mut list_type = "List<string>".to_owned();
     let mut body =
@@ -4532,7 +4534,7 @@ fn library_component_outcomes_preserve_derived_error_fields_and_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='library-derived-error'\nentry='main::main'\n[build]\nalloc=true\n[export]\nchecked='main::checked'\n",
+        "[package]\nname='library-derived-error'\n[host.cli]\nentry='main::main'\nallocator='growable'\n[exports]\nchecked='main::checked'\n",
     );
     f.write(
         "src/main.mb",
@@ -4602,7 +4604,7 @@ fn component_optional_root_outcomes_match_source_and_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-optional-outcome'\nentry='main::main'\n",
+        "[package]\nname='component-optional-outcome'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         (
@@ -4701,7 +4703,7 @@ fn component_char_outcomes_match_source_and_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-char-outcome'\nentry='main::main'\n",
+        "[package]\nname='component-char-outcome'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected, optional) in [
         (
@@ -4795,7 +4797,7 @@ fn component_root_outcome_checked_traps_match_core() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-outcome-trap'\nentry='main::main'\n",
+        "[package]\nname='component-outcome-trap'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, message) in [
         (
@@ -4834,7 +4836,7 @@ fn component_root_outcome_reuses_instance_and_rejects_duplicate_metadata() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-outcome-reuse'\nentry='main::main'\n",
+        "[package]\nname='component-outcome-reuse'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -4880,7 +4882,7 @@ fn component_standalone_option_rejects_unsupported_types_without_replacing_outpu
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-option-gates'\nentry='main::main'\n",
+        "[package]\nname='component-option-gates'\n[host.cli]\nentry='main::main'\n",
     );
     for source in [
         include_str!("../fixtures/cli/components/gates/nominal_option.mb"),
@@ -4930,7 +4932,7 @@ fn component_standalone_option_reuses_result_cell_on_one_instance() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='component-option-reuse'\nentry='main::main'\n",
+        "[package]\nname='component-option-reuse'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",

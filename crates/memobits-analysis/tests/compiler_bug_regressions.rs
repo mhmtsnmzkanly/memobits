@@ -30,7 +30,7 @@ impl ProjectFixture {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("project.toml"),
-            "[package]\nname='test'\nentry='main::main'\n",
+            "[package]\nname='test'\n[host.cli]\nentry='main::main'\n",
         )
         .unwrap();
         fs::write(root.join("src/main.mb"), main).unwrap();

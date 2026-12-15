@@ -1,6 +1,6 @@
 # Genetic string evolver
 
-An interactive genetic algorithm for the `[host] profile = "cli"` host. The
+An interactive genetic algorithm for the `[host.cli]` host. The
 player types a target string, and a population of random printable ASCII
 strings (bytes 32 through 126) evolves toward it. Each progress line shows the
 best individual of the generation and its fitness, the number of positions that
@@ -29,13 +29,12 @@ Behavior notes:
 Run from the repository root:
 
 ```sh
-printf 'Hello\n' | cargo run -p memobits-cli -- run --project examples/apps/genetic-vm/project.toml
+printf 'Hello\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/genetic-vm/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/genetic-vm/project.toml
-cargo run -p memobits-cli -- run examples/apps/genetic-vm/target/memobits/app.wasm --project examples/apps/genetic-vm/project.toml < /dev/null
+cargo run -p memobits-cli -- run examples/apps/genetic-vm/target/cli/genetic-vm.wasm --allow console < /dev/null
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` does).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Tests
 
@@ -44,7 +43,7 @@ single mismatch, and a full mismatch, and mutation at rate `0` (no change) and
 rate `1000` (every gene changes).
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/genetic-vm/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/genetic-vm/project.toml --allow console
 ```
 
 The report ends with:

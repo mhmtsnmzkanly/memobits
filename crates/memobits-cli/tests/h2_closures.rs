@@ -23,7 +23,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h2",
-        &format!("[package]\nname='h2'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h2'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         &[("main", source)],
     )
 }
@@ -140,10 +140,10 @@ fn closures_work_in_test_functions_and_with_the_alloc_layer_off() {
     let source = include_str!("fixtures/h2_closures/test_functions_no_alloc.mb");
     // 2 * (0+1+2+3+4) = 20; no heap is involved.
     verify(
-        &fixture_using(source, "[build]\nalloc = false\n"),
+        &fixture_using(source, "allocator='fixed'\n"),
         1,
         20,
-        "alloc = false",
+        "allocator='fixed'",
     );
 }
 
@@ -337,12 +337,12 @@ fn main() -> u32 {{
 }
 
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = fixture_using(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "stack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let output = f.run(&["run", "capped.wasm"]);
     (f, output)
 }
@@ -357,7 +357,7 @@ fn heap_captures_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_program("", "");
-    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "stack_size=4096\n");
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success(),
@@ -642,7 +642,7 @@ fn temporary_list_owners_through_function_values_release_exactly_under_capped_me
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = list_owner_program("");
-    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "stack_size=4096\n");
     let source_run = f.run(&["run"]);
     assert!(
         source_run.status.success(),

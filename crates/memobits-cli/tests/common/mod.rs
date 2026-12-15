@@ -12,6 +12,13 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct Fixture(pub(crate) PathBuf);
 
 impl Fixture {
+    #[allow(dead_code)]
+    pub(crate) fn app_path(&self) -> String {
+        let text = fs::read_to_string(self.0.join("project.toml")).unwrap();
+        let manifest = memobits_project::Manifest::parse(&text).unwrap();
+        format!("target/cli/{}.wasm", manifest.package.name)
+    }
+
     pub(crate) fn new(prefix: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "{prefix}-{}-{}",
@@ -55,4 +62,17 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Tests deliberately change memory limits or replace an instruction.
+/// Publish a matching locator so the runner can still verify the artifact.
+#[allow(dead_code)]
+pub fn write_rewritten_wasm(path: &Path, bytes: Vec<u8>) {
+    let header = memobits_package_abi::artifact::Header::read(&bytes)
+        .unwrap()
+        .unwrap();
+    let filename = path.file_name().unwrap().to_str().unwrap();
+    let json = header.locator_json(filename, &bytes).unwrap();
+    fs::write(path, bytes).unwrap();
+    fs::write(path.with_extension("json"), json).unwrap();
 }

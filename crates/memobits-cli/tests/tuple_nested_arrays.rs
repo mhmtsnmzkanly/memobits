@@ -12,7 +12,7 @@ use std::fs;
 fn make_fixture() -> Fixture {
     project_fixture(
         "memobits-tuple-arrays",
-        "[package]\nname='tuple-array-placement'\nentry='main::main'\n",
+        "[package]\nname='tuple-array-placement'\n[host.cli]\nentry='main::main'\n",
         &[],
     )
 }

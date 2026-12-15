@@ -104,7 +104,7 @@ fn main() -> i32 ! Error {
 }
 ```
 
-With `[package] name = "hello"` and `entry = "main::main"`, this is a source application. The runner renders the value as `Result: Ok(i32(42))`; it does not use the result as the process exit code.
+With `[package] name = "hello"` and `[host.cli]` with `entry = "main::main"`, this is a source application. The runner renders the value as `Result: Ok(i32(42))`; it does not use the result as the process exit code.
 
 ## Project and command-line workflow
 
@@ -119,11 +119,13 @@ target/debug/mb --help
 
 The binary is named `mb`. The Cargo package is version `0.1.0`; do not assume `mb --version` exists. The CLI is available by adding `target/debug` to `PATH` or by using its full path. A normal build enables the Wasmtime feature; a build with `--no-default-features` omits `mb exec`.
 
-Create a project by making a directory with `project.toml` and a `src/` directory. The repository does not currently have a `new` or `init` command. Minimal manifest:
+Use `mb init hello` to create a project. A minimal manifest looks like this.
 
 ```toml
 [package]
 name = "hello"
+
+[host.cli]
 entry = "main::main"
 ```
 
@@ -134,7 +136,7 @@ hello/
     └── main.mb
 ```
 
-`src` defaults to `./src`; `main.mb` provides module `main`. The entry is `module::function`. Applications need an entry; a library instead declares `[export]` aliases. `version` is optional metadata, not a compiler/language version. Unknown or missing manifest fields are errors.
+`src` defaults to `./src`; `main.mb` provides module `main`. The entry is `module::function`. Applications need an entry; a library instead declares `[exports]` aliases. `version` is optional metadata, not a compiler/language version. Unknown or missing manifest fields are errors.
 
 ### Manifest build and host settings
 
@@ -142,24 +144,14 @@ hello/
 [package]
 name = "example"
 version = "0.1.0"
+
+[host.cli]
 entry = "main::main"
-src = "src"
-
-[build]
-alloc = true
-stack_size = 1048576
-
-[host]
-profile = "cli"
-
-[[host.imports]]
-module = "memobits:console"
-name = "write_str"
-params = ["string"]
-result = "unit"
+allocator = "growable"
+permissions.required = ["console"]
 ```
 
-`stack_size` defaults to 1 MiB, must be 4 KiB through 256 MiB and a multiple of 16 (`PE007`). `alloc = true` is the default and allows Wasm memory growth. With `alloc = false`, memory is fixed and generated code has no `memory.grow`; owned strings, lists, boxes, and closure environments can use a reusable pool. `fixed_heap_pages` optionally limits that pool (1–65,534 pages; each page 64 KiB, with total memory no more than 65,535 pages including stack/static data). An omitted fixed pool is estimated from known reachable allocations, but dynamic growth may still run out. Source dependencies inherit the root memory policy; incompatible settings and growable binary dependencies in a fixed build are rejected.
+`stack_size` defaults to 1 MiB, must be 4 KiB through 256 MiB and a multiple of 16 (`PE007`). `allocator = "growable"` is the default and allows Wasm memory growth. With `allocator = "fixed"`, memory is fixed and generated code has no `memory.grow`; owned strings, lists, boxes, and closure environments can use a reusable pool. `fixed_heap_pages` optionally limits that pool (1–65,534 pages; each page 64 KiB, with total memory no more than 65,535 pages including stack/static data). An omitted fixed pool is estimated from known reachable allocations, but dynamic growth may still run out. Source dependencies inherit the root memory policy; incompatible settings and growable binary dependencies in a fixed build are rejected.
 
 ### Exact CLI command purposes
 
@@ -172,8 +164,8 @@ result = "unit"
 | `mb analyze-project [--project PATH] [--lib]` | Type checks reachable modules; no ownership proof. | Isolate type checker. |
 | `mb ownership FILE` / `mb ownership-project ...` | Checks supported typed IR moves and loans. | Focus ownership diagnostics after type analysis. Success only covers its implemented subset. |
 | `mb check [--project PATH] [--lib] [--locked]` | Runs build stages, writes no artifact; checks all project modules and tests, including unreachable modules. | Validate the full project without artifact output. |
-| `mb build [--project PATH] [--lib] [--component] [--strip] [--locked] [--output PATH]` | Compiles the selected app/library to Wasm. Defaults beside manifest to `target/memobits/app.wasm` or `library.wasm`. `--strip` removes trap-location metadata. | Produce an executable artifact. |
-| `mb build --tests ...` | Builds a test artifact, default `target/memobits/tests.wasm`. Cannot combine with `--lib` or `--component`. | Inspect/package test functions. |
+| `mb build [--project PATH] [--lib] [--component] [--strip] [--locked] [--output PATH]` | Compiles the selected app/library to Wasm. Defaults beside manifest to `target/<host>/<name>.wasm` or `<name>.lib.wasm`. `--strip` removes trap-location metadata. | Produce an executable artifact. |
+| `mb build --tests ...` | Builds a test artifact, default `target/<host>/<name>.tests.wasm`. Cannot combine with `--lib` or `--component`. | Inspect/package test functions. |
 | `mb run [--project PATH] [--locked] [fuel options]` | Compiles source entry then runs through Wasmi. | Fast source workflow and host-compatible source run. |
 | `mb run FILE.wasm [--entry NAME] [--project PATH] [fuel options]` | Runs core Wasm through Wasmi. | Run generated or supplied core Wasm. |
 | `mb exec FILE.wasm ...` | Runs core Wasm or supported Component through Wasmtime. | Compare with a second engine; execute components. Requires Wasmtime-enabled CLI. |
@@ -185,7 +177,7 @@ result = "unit"
 
 The commands are not interchangeable. In particular, `check` writes no module and checks more source files than ordinary app `build`/`run`; `build` does not execute; `run` compiles source then uses Wasmi; `exec` takes an artifact and uses Wasmtime; `test` compiles tests and executes them in isolated instances. Normal `build`/`run` exclude tests. `check --tests` checks tests; `build --tests` emits them.
 
-Run with a positive fuel limit (default 10,000,000,000) using `--fuel N`, or explicitly remove it with `--no-fuel-limit`; they cannot be combined. The runner returns exit 1 on compilation/runtime/test failure; successful program result values are printed, not converted to process status. For host-imported artifacts pass `--project project.toml` so the runner uses the manifest's declarations/capabilities. Do not run an imported artifact without the matching host contract and expect imports to be guessed.
+Run with a positive fuel limit (default 10,000,000,000) using `--fuel N`, or explicitly remove it with `--no-fuel-limit`. Combining them is an error. Compilation, runtime and test failures exit with status 1. Successful runs print their result. Grant requested console access at startup with `--allow console`. The artifact header declares its requirements.
 
 ### A disciplined first project check
 
@@ -428,7 +420,7 @@ Use `List` instead of hand-writing a dynamic array. It does not provide a genera
 
 ### Box, outcomes, and numeric methods
 
-`Box<T>` is a Core single-owner heap pointer (one pointer word) and works with `alloc=true/false`. Use it for a recursive owned structure or indirection; do not recreate a box type. `Box` cannot contain `borrow`/`share` references, Unit, or gated reference payloads. Field access, assignment, indexing, methods, matches, `replace`, `swap`, and supported borrow/share coerce through a named box. `push_str`/`concat` do not forward through Box; `view` needs stable owner. Recursive Box drop uses iterative release.
+`Box<T>` is a Core single-owner heap pointer (one pointer word) and works with `allocator="growable"/false`. Use it for a recursive owned structure or indirection; do not recreate a box type. `Box` cannot contain `borrow`/`share` references, Unit, or gated reference payloads. Field access, assignment, indexing, methods, matches, `replace`, `swap`, and supported borrow/share coerce through a named box. `push_str`/`concat` do not forward through Box; `view` needs stable owner. Recursive Box drop uses iterative release.
 
 Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and preserve the value. `Option`/`Result` are suffix type constructors and match constructors are in [Errors and outcomes](#errors-and-outcomes). Error fields should be public if an external boundary needs them.
 
@@ -476,7 +468,7 @@ this repository's package, the manifest and source begin as follows:
 ```toml
 [dependencies.containers]
 type = "source"
-src = "../libraries/collections"
+path = "../libraries/collections"
 import = ["api::KeyIdentity", "api::KeySet", "api::KeyMap"]
 ```
 
@@ -562,9 +554,9 @@ Root-level `extern fn` declarations are required for CLI console imports. A chil
 
 ### Source and binary dependencies
 
-Each `[dependencies.NAME]` table accepts exactly `type`, `src`, `import`, and
-`external`; unknown fields are rejected. `type`, `src`, and `import` are
-required. `type` is `"source"` or `"binary"`; `src` identifies the local
+Each `[dependencies.NAME]` table accepts exactly `type`, `path`, `import`, and
+`external`; unknown fields are rejected. `type`, `path`, and `import` are
+required. `type` is `"source"` or `"binary"`; `path` identifies the local
 source package directory or binary artifact. `import` is a required array of
 selected exports. Use `import = []` to import every public export. `external`
 is optional and defaults to `false`. The dependency table does not accept
@@ -573,7 +565,7 @@ package identity or version fields. A minimal source dependency is:
 ```toml
 [dependencies.containers]
 type = "source"
-src = "../libraries/collections"
+path = "../libraries/collections"
 import = ["api::KeyIdentity", "api::KeySet"]
 ```
 
@@ -592,15 +584,15 @@ The empty-import form is still an explicit required field:
 ```toml
 [dependencies.some_package]
 type = "source"
-src = "../some-package"
+path = "../some-package"
 import = []
 ```
 
-The private package ABI and Component ABI are versioned implementation formats, not stable public compatibility promises. Supported package boundary types include bounded scalars, outcomes, owned String/List, nominal records/enums, arrays, and some borrowed String optional results. Shape/depth/visibility/parameter-count restrictions apply. Library exports must be explicitly listed in `[export]`; `pub` alone does not export a function. At most 16 flattened canonical parameters are accepted for supported library Component exports. Do not expose closures, Box, lexical references, generics as polymorphic ABI or unsupported aggregate layouts. Verify boundary behavior using Component/package integration tests and the matching runtime.
+The private package ABI and Component ABI are versioned implementation formats, not stable public compatibility promises. Supported package boundary types include bounded scalars, outcomes, owned String/List, nominal records/enums, arrays, and some borrowed String optional results. Shape/depth/visibility/parameter-count restrictions apply. Library exports must be explicitly listed in `[exports]`; `pub` alone does not export a function. At most 16 flattened canonical parameters are accepted for supported library Component exports. Do not expose closures, Box, lexical references, generics as polymorphic ABI or unsupported aggregate layouts. Verify boundary behavior using Component/package integration tests and the matching runtime.
 
 ### Host profiles and console
 
-Language code can declare `extern fn`; this does not make an implementation exist. The current end-to-end host profile is `cli`, module `memobits:console`. The project manifest must list the exact imported capability and type; runner rejects missing, unknown, or mismatched imports. Application selection should be: CLI tools use this profile; browser applications requiring DOM/fetch/storage are not supported by a shipped web profile; host-independent computational libraries avoid extern calls.
+Declare each typed console import with `extern fn`. Under `[host.cli]`, request `permissions.required = ["console"]` or `permissions.optional = ["console"]`. Optional calls return a `Permission` error on denial. Host-independent libraries avoid extern calls.
 
 | Capability | Source declaration | Behavior/constraint |
 |---|---|---|
@@ -608,9 +600,9 @@ Language code can declare `extern fn`; this does not make an implementation exis
 | `read_scalar` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 scalar; EOF sentinel `0x110000`; invalid/truncated UTF-8 errors. |
 | `write_scalar` | `extern fn write_scalar(value: u32);` | Emits one Unicode scalar; invalid scalar errors. |
 | `write_str` | `extern fn write_str(text: string);` (or borrow string) | Writes UTF-8 bytes without newline or guest allocation; validates bounds/UTF-8. Works with fixed-memory mode and views. |
-| `read_line` | `extern fn read_line() -> string?;` | Reads owned line without CR/LF, None only at EOF; empty line is Some(""); needs alloc=true. Shares input stream with scalar read. |
-| `read_into` | `extern fn read_into(buffer: share array<u8,N>) -> u32;` | One raw read into buffer; byte count, 0 EOF; no UTF-8 validation or allocation. Manifest type `bytes -> u32`. |
-| `read_line_into` | `extern fn read_line_into(buffer: share array<u8,N>) -> i32;` | Line without CR/LF; byte count, -1 EOF; too-long line errors and is consumed; no UTF-8 validation/allocation. Manifest `bytes -> i32`. |
+| `read_line` | `extern fn read_line() -> string?;` | Reads owned line without CR/LF, None only at EOF; empty line is Some(""); needs allocator="growable". Shares input stream with scalar read. |
+| `read_into` | `extern fn read_into(buffer: share array<u8,N>) -> u32;` | One raw read into buffer; byte count, 0 EOF; no UTF-8 validation or allocation. |
+| `read_line_into` | `extern fn read_line_into(buffer: share array<u8,N>) -> i32;` | Line without CR/LF; byte count, -1 EOF; too-long line errors and is consumed; no UTF-8 validation/allocation. |
 
 Other host services, standard input/output/error as separate streams, filesystem, network, process, GUI, browser APIs and arbitrary WASI are `Unsupported` in the inspected slice. The Component exposes WIT console imports only for the typed capabilities implemented (notably scalar console calls); `write_str` has a source/core Wasm path and fails closed in Component builds. Do not infer that the whole CLI host table automatically works in Components.
 
@@ -677,7 +669,7 @@ Practical isolation: save a minimal project manifest and only the failing module
 * **String API is byte-conscious:** byte offsets must be UTF-8 boundaries for views/slices; use `scalar_at`/scalar loop for Unicode semantics. No `String.contains` or `chars` shortcut.
 * **Type error vs host failure:** a valid extern signature may still lack a manifest capability. Declare and enable the exact CLI import, or remove host dependency.
 * **Component/package restrictions:** public visibility does not equal exportability. Change the API to supported boundary shapes or keep unsupported owner types internal. Do not claim a stable ABI.
-* **Fixed-memory exhaustion:** `alloc=false` is not allocation-free for String/List/Box/closures; it uses a bounded pool. Reserve/capacity/try APIs help for Lists, while many String constructors still trap on exhaustion. Pick alloc=true unless deployment requires fixed memory.
+* **Fixed-memory exhaustion:** `allocator="fixed"` is not allocation-free for String/List/Box/closures; it uses a bounded pool. Reserve/capacity/try APIs help for Lists, while many String constructors still trap on exhaustion. Pick allocator="growable" unless deployment requires fixed memory.
 
 ## Small working patterns
 
@@ -770,7 +762,7 @@ fn main() -> i32 {
 }
 ```
 
-The returned `i32` is a guest result printed by `mb run`; it is not a shell exit status. For input, use `read_line() -> string?` with `alloc=true`, or a fixed `array<u8,N>` and `read_line_into` then `view_str`/`validate_utf8` in fixed memory. Verify through `mb run --project project.toml`, not by assuming console host behavior from a compiler check.
+The returned `i32` is a guest result printed by `mb run`; it is not a shell exit status. For input, use `read_line() -> string?` with `allocator="growable"`, or a fixed `array<u8,N>` and `read_line_into` then `view_str`/`validate_utf8` in fixed memory. Verify through `mb run --project project.toml`, not by assuming console host behavior from a compiler check.
 
 ## Complete application: terminal task list
 
@@ -781,25 +773,11 @@ This small line-oriented task list uses only verified CLI console imports, owned
 ```toml
 [package]
 name = "task-list"
+
+[host.cli]
 entry = "main::main"
-
-[build]
-alloc = true
-
-[host]
-profile = "cli"
-
-[[host.imports]]
-module = "memobits:console"
-name = "read_line"
-params = []
-result = "string?"
-
-[[host.imports]]
-module = "memobits:console"
-name = "write_str"
-params = ["string"]
-result = "unit"
+allocator = "growable"
+permissions.required = ["console"]
 ```
 
 ### `src/main.mb`
@@ -913,11 +891,11 @@ mb resolve
 mb check
 mb fmt
 mb fmt --check
-mb test
-mb run
+mb test --allow console
+mb run --allow console
 mb build --output task-list.wasm
-mb run task-list.wasm --project project.toml
-mb exec task-list.wasm --project project.toml
+mb run task-list.wasm --allow console
+mb exec task-list.wasm --allow console
 ```
 
 Type `add Write the launch notes`, `list`, `done`, `list`, `quit`. The interaction should show the title once with `[ ]` and then `[x]`. This is an expected behavioral scenario, not a captured transcript; exact prompt interleaving is host/terminal dependent. Artifact runs pass the manifest to enable console imports. Source tests exercise storage/completion without stdin. The validation ledger below distinguishes these documented commands from commands actually executed while preparing this document.

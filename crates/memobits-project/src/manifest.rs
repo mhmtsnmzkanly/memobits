@@ -7,46 +7,37 @@ use std::{
 
 pub const DEFAULT_MANIFEST: &str = "project.toml";
 
-/// Default `[build].stack_size`: 1 MiB.
+/// Default `[host.<name>].stack_size`: 1 MiB.
 pub const DEFAULT_STACK_SIZE: u32 = 1024 * 1024;
-/// Smallest accepted `[build].stack_size`: 4 KiB.
+/// Smallest accepted `[host.<name>].stack_size`: 4 KiB.
 pub const MIN_STACK_SIZE: u32 = 4 * 1024;
-/// Largest accepted `[build].stack_size`: 256 MiB. Together with the reserved
+/// Largest accepted `[host.<name>].stack_size`: 256 MiB. Together with the reserved
 /// low addresses this stays far below the 4 GiB limit of a 32-bit memory and
 /// leaves room for static data and the heap.
 pub const MAX_STACK_SIZE: u32 = 256 * 1024 * 1024;
-/// `[build].stack_size` must be a multiple of this many bytes.
+/// `[host.<name>].stack_size` must be a multiple of this many bytes.
 pub const STACK_SIZE_ALIGNMENT: u32 = 16;
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub package: Package,
-    #[serde(default)]
     pub export: BTreeMap<String, String>,
-    #[serde(default)]
     pub prelude: BTreeMap<String, String>,
-    #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
-    #[serde(default)]
     pub build: Build,
-    #[serde(default)]
     pub host: Option<Host>,
 }
 
-/// Optional `[host]` table. The CLI profile admits only explicitly typed
-/// console imports; every other setting remains rejected by `deny_unknown_fields`.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+/// Selected host policy and available signatures.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
     pub profile: Option<String>,
-    #[serde(default)]
-    pub imports: Vec<HostImport>,
+    pub permissions: crate::Permissions,
+    pub strip: bool,
 }
 
 /// One typed host function import enabled by the selected profile.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostImport {
     pub module: String,
     pub name: String,
@@ -63,7 +54,7 @@ pub enum HostValueType {
     F32,
     F64,
     String,
-    /// An optional `string` (`string?`), written `"string?"` in the manifest.
+    /// An optional `string` (`string?`).
     #[serde(rename = "string?")]
     OptionString,
     /// A `share array<u8, N>` buffer the host fills; `N` comes from the
@@ -72,9 +63,8 @@ pub enum HostValueType {
     Unit,
 }
 
-/// Optional `[build]` table.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+/// Memory settings selected for one host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Build {
     /// Size of the stack in bytes. Kept signed so a negative value reaches
     /// validation with a clear message; see [`Manifest::stack_size`].
@@ -87,17 +77,12 @@ pub struct Build {
     pub fixed_heap_pages: Option<u32>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Package {
     pub name: String,
     pub version: Option<String>,
     pub entry: Option<String>,
-    #[serde(default = "default_src")]
     pub src: PathBuf,
-}
-fn default_src() -> PathBuf {
-    PathBuf::from("./src")
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -105,6 +90,7 @@ fn default_src() -> PathBuf {
 pub struct Dependency {
     #[serde(rename = "type")]
     pub kind: DependencyKind,
+    #[serde(rename = "path")]
     pub src: String,
     /// An empty list selects every public export; omission is an error.
     pub import: Vec<String>,
@@ -129,7 +115,7 @@ pub enum Error {
     },
     Toml(toml::de::Error),
     Invalid(String),
-    /// A `[build]` setting is out of range or malformed.
+    /// A host memory setting is out of range or malformed.
     Build(String),
 }
 impl fmt::Display for Error {
@@ -169,9 +155,7 @@ pub(crate) fn definition(s: &str) -> bool {
 }
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, Error> {
-        let manifest: Self = toml::from_str(text).map_err(Error::Toml)?;
-        manifest.validate()?;
-        Ok(manifest)
+        Self::parse_host(text, None)
     }
     /// The validated stack size in bytes, or the 1 MiB default.
     pub fn stack_size(&self) -> u32 {
@@ -180,7 +164,7 @@ impl Manifest {
             .and_then(|size| u32::try_from(size).ok())
             .unwrap_or(DEFAULT_STACK_SIZE)
     }
-    /// Whether the `alloc` layer is enabled (`[build] alloc`, default `true`).
+    /// Whether the `alloc` layer is enabled (growable by default).
     pub fn alloc(&self) -> bool {
         self.build.alloc.unwrap_or(true)
     }
@@ -191,15 +175,18 @@ impl Manifest {
         self.build.fixed_heap_pages.unwrap_or(1)
     }
     pub fn validate(&self) -> Result<(), Error> {
+        if let Some(host) = &self.host {
+            host.validate()?;
+        }
         if let Some(pages) = self.build.fixed_heap_pages {
             if self.alloc() {
                 return Err(Error::Build(
-                    "build.fixed_heap_pages requires alloc = false".into(),
+                    "fixed_heap_pages requires allocator = \"fixed\"".into(),
                 ));
             }
             if !(1..=65_534).contains(&pages) {
                 return Err(Error::Build(
-                    "build.fixed_heap_pages must be between 1 and 65534".into(),
+                    "fixed_heap_pages must be between 1 and 65534".into(),
                 ));
             }
         }
@@ -207,75 +194,18 @@ impl Manifest {
             let range = format!("{MIN_STACK_SIZE} to {MAX_STACK_SIZE}");
             if size <= 0 {
                 return Err(Error::Build(format!(
-                    "build.stack_size must be a positive number of bytes ({range}), got {size}"
+                    "stack_size must be a positive number of bytes ({range}), got {size}"
                 )));
             }
             if size < i64::from(MIN_STACK_SIZE) || size > i64::from(MAX_STACK_SIZE) {
                 return Err(Error::Build(format!(
-                    "build.stack_size {size} is outside the supported range of {range} bytes"
+                    "stack_size {size} is outside the supported range of {range} bytes"
                 )));
             }
             if size % i64::from(STACK_SIZE_ALIGNMENT) != 0 {
                 return Err(Error::Build(format!(
-                    "build.stack_size {size} must be a multiple of {STACK_SIZE_ALIGNMENT} bytes"
+                    "stack_size {size} must be a multiple of {STACK_SIZE_ALIGNMENT} bytes"
                 )));
-            }
-        }
-        if let Some(host) = &self.host {
-            match host.profile.as_deref() {
-                None => return Err(invalid("host.profile is required; supported profile: cli")),
-                Some("cli") => {}
-                Some(profile) => {
-                    return Err(invalid(format!(
-                        "unknown host profile {profile:?}; supported profile: cli"
-                    )));
-                }
-            }
-            let mut seen = std::collections::BTreeSet::new();
-            for import in &host.imports {
-                let key = (&import.module, &import.name);
-                if !seen.insert(key) {
-                    return Err(invalid(format!(
-                        "duplicate host import '{}.{}'",
-                        import.module, import.name
-                    )));
-                }
-                let supported = import.module == "memobits:console"
-                    && match import.name.as_str() {
-                        "write_i32" => {
-                            import.params == [HostValueType::I32]
-                                && import.result == HostValueType::Unit
-                        }
-                        "read_scalar" => {
-                            import.params.is_empty() && import.result == HostValueType::U32
-                        }
-                        "write_scalar" => {
-                            import.params == [HostValueType::U32]
-                                && import.result == HostValueType::Unit
-                        }
-                        "write_str" => {
-                            import.params == [HostValueType::String]
-                                && import.result == HostValueType::Unit
-                        }
-                        "read_into" => {
-                            import.params == [HostValueType::Bytes]
-                                && import.result == HostValueType::U32
-                        }
-                        "read_line_into" => {
-                            import.params == [HostValueType::Bytes]
-                                && import.result == HostValueType::I32
-                        }
-                        "read_line" => {
-                            import.params.is_empty() && import.result == HostValueType::OptionString
-                        }
-                        _ => false,
-                    };
-                if !supported {
-                    return Err(invalid(format!(
-                        "unsupported host import '{}.{}'; supported CLI console signatures are write_i32(i32) -> unit, read_scalar() -> u32, write_scalar(u32) -> unit, write_str(string) -> unit, read_line() -> string?, read_into(bytes) -> u32, and read_line_into(bytes) -> i32",
-                        import.module, import.name
-                    )));
-                }
             }
         }
         if self.package.name.trim().is_empty() {
@@ -289,11 +219,21 @@ impl Manifest {
         {
             return Err(invalid("package.version must not be empty"));
         }
+        use memobits_package_abi::artifact::valid_identity_atom;
+        if !valid_identity_atom(&self.package.name)
+            || self
+                .package
+                .version
+                .as_deref()
+                .is_some_and(|version| !valid_identity_atom(version))
+        {
+            return Err(invalid("package names and versions require ASCII letters, digits, '.', '_', '+' or '-' and cannot be '.' or '..'"));
+        }
         if self.package.src.as_os_str().is_empty() {
             return Err(invalid("package.src must not be empty"));
         }
         if self.package.entry.as_ref().is_some_and(|v| !definition(v)) {
-            return Err(invalid("package.entry must be a definition path"));
+            return Err(invalid("host entry must be a definition path"));
         }
         if self.package.entry.is_none() && self.export.is_empty() {
             return Err(invalid("package requires an entry or at least one export"));
@@ -313,7 +253,7 @@ impl Manifest {
             }
             if dependency.src.trim().is_empty() {
                 return Err(invalid(format!(
-                    "dependency {name:?} requires nonempty type and src"
+                    "dependency {name:?} requires nonempty type and path"
                 )));
             }
             let mut selected = std::collections::BTreeSet::new();

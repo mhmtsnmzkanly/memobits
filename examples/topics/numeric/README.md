@@ -15,7 +15,7 @@ The application returns `math::add(20, 22)` as `Ok(42)`; `test fn` items in
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/numeric/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/numeric/project.toml
-cargo run -p memobits-cli -- run examples/topics/numeric/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/numeric/target/cli/numeric-demo.wasm
 ```
 
 ## Tests

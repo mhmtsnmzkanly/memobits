@@ -1,8 +1,10 @@
 [package]
 name = "binary-package-app"
+
+[host.cli]
 entry = "main::run"
 
 [dependencies.codec]
 type = "binary"
-src = "codec.wasm"
+path = "codec.wasm"
 import = ["api::echo", "api::prefix", "api::nested_prefix", "api::has_prefix", "api::roundtrip", "api::Point"]

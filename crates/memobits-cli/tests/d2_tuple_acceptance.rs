@@ -10,7 +10,7 @@ impl Fixture {
     fn project(&self, source: &str, extra: &str) {
         self.write(
             "project.toml",
-            format!("[package]\nname='d2-tuple'\nentry='main::main'\n{extra}"),
+            format!("[package]\nname='d2-tuple'\n[host.cli]\nentry='main::main'\n{extra}"),
         );
         self.write("src/main.mb", source);
     }
@@ -98,7 +98,7 @@ fn tuple_exported_signatures_stay_rejected() {
             "exported signatures cannot return structs",
         ),
     ] {
-        f.project(source, &format!("[export]\n{export}\n"));
+        f.project(source, &format!("[exports]\n{export}\n"));
         let output = f.run(&["build", "--lib"]);
         assert_eq!(output.status.code(), Some(1));
         let message = String::from_utf8_lossy(&output.stderr);

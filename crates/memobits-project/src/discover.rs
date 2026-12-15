@@ -11,7 +11,7 @@ pub struct Module {
     /// Canonical source path.
     pub path: PathBuf,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Project {
     pub manifest_path: PathBuf,
     pub source_root: PathBuf,
@@ -19,9 +19,9 @@ pub struct Project {
     pub modules: Vec<Module>,
 }
 
-pub(crate) fn load_source_project(path: &Path) -> Result<Project, Error> {
+pub fn load_source_project(path: &Path, host: Option<&str>) -> Result<Project, Error> {
     if path.is_dir() {
-        return Project::load(path, None);
+        return Project::load_host(path, None, host);
     }
     let canonical = fs::canonicalize(path).map_err(|error| io(path, error))?;
     if !canonical.is_file() {
@@ -34,7 +34,7 @@ pub(crate) fn load_source_project(path: &Path) -> Result<Project, Error> {
     let name = canonical
         .file_name()
         .expect("canonical manifest has a filename");
-    Project::load(parent, Some(Path::new(name)))
+    Project::load_host(parent, Some(Path::new(name)), host)
 }
 
 impl Project {
@@ -44,12 +44,20 @@ impl Project {
         directory: impl AsRef<Path>,
         manifest_override: Option<&Path>,
     ) -> Result<Self, Error> {
+        Self::load_host(directory, manifest_override, None)
+    }
+
+    pub fn load_host(
+        directory: impl AsRef<Path>,
+        manifest_override: Option<&Path>,
+        requested: Option<&str>,
+    ) -> Result<Self, Error> {
         let selected = directory
             .as_ref()
             .join(manifest_override.unwrap_or(Path::new(DEFAULT_MANIFEST)));
         let manifest_path = fs::canonicalize(&selected).map_err(|e| io(&selected, e))?;
         let text = fs::read_to_string(&manifest_path).map_err(|e| io(&manifest_path, e))?;
-        let manifest = Manifest::parse(&text)?;
+        let manifest = Manifest::parse_host(&text, requested)?;
         let source = manifest_path
             .parent()
             .expect("canonical manifest has a parent")

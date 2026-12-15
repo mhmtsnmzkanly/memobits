@@ -9,7 +9,9 @@ mb=target/debug/mb
 for manifest in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml; do
   name=$(echo "$manifest" | sed 's|/project.toml||; s|/|__|g')
   for cmd in check test run; do
-    $mb $cmd --project "$manifest" >"$out/$name.$cmd.out" 2>"$out/$name.$cmd.err"
+    grant=()
+    if [ "$cmd" != check ]; then grant=(--allow console); fi
+    $mb $cmd --project "$manifest" "${grant[@]}" >"$out/$name.$cmd.out" 2>"$out/$name.$cmd.err"
     echo "exit $?" >>"$out/$name.$cmd.out"
   done
 done

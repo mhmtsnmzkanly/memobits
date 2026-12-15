@@ -133,7 +133,7 @@ fn project_mode_formats_every_source_module() {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("project.toml"),
-        "[package]\nname = \"fmtdemo\"\nversion = \"0.1.0\"\nentry = \"main\"\n",
+        "[package]\nname = \"fmtdemo\"\nversion = \"0.1.0\"\n[host.cli]\nentry = \"main\"\n",
     )
     .unwrap();
     fs::write(
@@ -287,7 +287,10 @@ fn formatting_scrambled_examples_preserves_behavior() {
         }
         let original_manifest = project.join("project.toml");
         let original_manifest = original_manifest.to_str().unwrap();
-        for command in [vec!["run"], vec!["test"]] {
+        for command in [
+            vec!["run", "--allow", "console"],
+            vec!["test", "--allow", "console"],
+        ] {
             let mut before = command.clone();
             before.extend(["--project", original_manifest]);
             let mut after = command.clone();

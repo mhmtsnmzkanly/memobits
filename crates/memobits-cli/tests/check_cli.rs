@@ -8,7 +8,7 @@ fn fixture(source: &str) -> Fixture {
     let f = Fixture::new("memobits-check");
     f.write(
         "project.toml",
-        "[package]\nname='checked'\nentry='main::main'\n",
+        "[package]\nname='checked'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", source);
     f
@@ -51,7 +51,7 @@ fn check_succeeds_without_writing_an_artifact() {
     assert!(!f.0.join("target").exists());
     // build still writes the artifact it always did.
     assert!(f.run(&["build"]).status.success());
-    assert!(f.0.join("target/memobits/app.wasm").exists());
+    assert!(f.0.join("target/cli/checked.wasm").exists());
 }
 
 #[test]

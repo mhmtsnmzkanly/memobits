@@ -112,11 +112,11 @@ fn project(f: &Fixture, build: &str, source: &str) {
     let build = if build.is_empty() {
         String::new()
     } else {
-        format!("[build]\n{build}\n")
+        format!("{build}\n")
     };
     f.write(
         "project.toml",
-        format!("[package]\nname='g4'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='g4'\n[host.cli]\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }
@@ -446,7 +446,7 @@ fn a_literal_without_placeholders_stays_a_static_literal() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = false",
+        "allocator='fixed'",
         "fn main() -> i32 { let s := \"{{}}\"; let t := \"a}}b{{c\"; if s.len() == 2 && t.len() == 5 { 42 } else { 1 } }\n",
     );
     run_source_and_wasm(&f, OK);
@@ -474,7 +474,7 @@ fn interpolation_uses_fixed_pool_without_memory_growth() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         "fn main() -> i32 { let n: i32 = -7; let f: f64 = 1.25; let yes := true; let text := \"n={n:>4}|f={f:.2}|{yes}\"; if text.len() == 18 && text.starts_with(\"n=  -7|f=1.25|true\") { 42 } else { 0 } }\n",
     );
     run_source_and_wasm(&f, OK);
@@ -499,7 +499,7 @@ fn fixed_memory_interpolation_releases_and_reuses_temporary_results() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         "fn main() -> u32 { var total: u32 = 0; loop i in 0..4096 { let text := \"{i:>16}\"; total += text.len(); } total }\n",
     );
     let source = f.run(&["run", "--no-fuel-limit"]);
@@ -783,7 +783,7 @@ fn main() -> u32 {{
     let f = Fixture::new("memobits-g4-interpolation");
     f.write(
         "project.toml",
-        "[package]\nname='g4-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='g4-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write("src/main.mb", &source);
     let source_run = f.run(&["run", "--no-fuel-limit"]);
@@ -808,7 +808,7 @@ fn main() -> u32 {{
         format!("Result: i32({expected})\n")
     );
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let capped_run = f.run(&["run", "g4-stress.wasm", "--no-fuel-limit"]);
     assert!(
         capped_run.status.success(),
@@ -835,7 +835,7 @@ fn allocation_failure_is_a_controlled_trap() {
     );
     let wasm_path = build_wasm(&f, "g4-oom.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let out = f.run(&["run", "g4-oom.wasm", "--no-fuel-limit"]);
     assert!(!out.status.success(), "{out:?}");
     assert!(
@@ -850,7 +850,7 @@ fn fixed_memory_interpolation_traps_on_pool_exhaustion_without_growth() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         "fn main() -> u32 { var text := \"0123456789abcdef\"; var i: u32 = 0; loop { if i == 30 { break; } text = \"{text}{text}\"; i += 1; } text.len() }\n",
     );
     let wasm_path = build_wasm(&f, "g4-fixed-oom.wasm");
@@ -893,7 +893,7 @@ fn interpolation_width_alignment_and_zero_fill_match_in_source_and_wasm() {
     );
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
     );
     run_source_and_wasm(&f, OK);
@@ -909,7 +909,7 @@ fn integer_radix_interpolation_matches_in_source_and_wasm() {
     );
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
     );
     run_source_and_wasm(&f, OK);
@@ -929,7 +929,7 @@ fn float_precision_interpolation_matches_rust_in_source_and_wasm() {
     );
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!("{AT}fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
     );
     run_source_and_wasm(&f, OK);
@@ -940,7 +940,7 @@ fn padded_interpolation_releases_each_result_under_capped_memory() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         "fn main() -> u32 { var i: u32 = 0; var total: u32 = 0; loop { if i == 4096 { break; } let s := \"{i:>64}\"; total += s.len(); i += 1; } total }\n",
     );
     let source = f.run(&["run", "--no-fuel-limit"]);
@@ -952,7 +952,7 @@ fn padded_interpolation_releases_each_result_under_capped_memory() {
     assert_eq!(source.stdout, b"Result: u32(262144)\n");
     let wasm_path = build_wasm(&f, "g4-padded-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "g4-padded-stress.wasm", "--no-fuel-limit"]);
     assert!(
         wasm.status.success(),
@@ -969,7 +969,7 @@ fn constant_interpolation_values_keep_the_requested_padding() {
     let check = expect("", "{N:04}", "0007");
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!(
             "{AT}const N: u32 = 7;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
         ),
@@ -987,7 +987,7 @@ fn constant_radix_interpolation_keeps_the_requested_padding() {
     );
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!("{AT}const N: u32 = 255;\nconst M: i32 = -255;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"),
     );
     run_source_and_wasm(&f, OK);
@@ -1003,7 +1003,7 @@ fn constant_float_precision_interpolation_matches_rust() {
     );
     project(
         &f,
-        "alloc = true",
+        "allocator='growable'",
         &format!(
             "{AT}const A: f32 = 0.1;\nconst B: f64 = 9.99;\nconst C: f64 = -1.5;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
         ),
@@ -1019,7 +1019,7 @@ fn interpolation_evaluates_expressions_once_in_order_with_formatting() {
         "{p.x /* ( /* : */ */ * 2:04}|{ twice(x: p.x) :x}|{next()}/{next()}|{opt ?? ANSWER}|{1 + 2}",
         "0042|2a|1/2|42|3",
     );
-    project(&f, "alloc = true", &format!("{AT}type Point {{ x: i32 }} const ANSWER: i32 = 42; fn twice(x: i32) -> i32 {{ x * 2 }} fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"));
+    project(&f, "allocator='growable'", &format!("{AT}type Point {{ x: i32 }} const ANSWER: i32 = 42; fn twice(x: i32) -> i32 {{ x * 2 }} fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"));
     run_source_and_wasm(&f, OK);
 }
 
@@ -1028,7 +1028,7 @@ fn interpolated_string_calls_release_owned_temporaries_under_fixed_memory() {
     let f = Fixture::new("memobits-g4-expr-fixed");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"
 fn word(n: i32) -> string { "item {n}" }
 fn main() -> i32 {
@@ -1085,7 +1085,7 @@ fn flattened_optional_string_fields_move_before_sibling_cleanup() {
     let f = Fixture::new("memobits-g4-expr-fields");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"
 type Entry { text: string?, extra: string }
 fn projected(v: Entry?) -> u32? {

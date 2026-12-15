@@ -5,7 +5,7 @@ Run from the repository root.
 ```sh
 cargo run -p memobits-cli -- run --project examples/apps/tree/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/tree/project.toml
-cargo run -p memobits-cli -- run examples/apps/tree/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/tree/target/cli/tree-demo.wasm
 ```
 
 `main` builds a binary search tree of five values (8, 4, 12, 2, 6), keeps it

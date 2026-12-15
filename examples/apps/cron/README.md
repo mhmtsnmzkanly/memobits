@@ -1,6 +1,6 @@
 # cron
 
-Zero-allocation five-field cron expression parser and next-run calculator (`[build] alloc = false`).
+Zero-allocation five-field cron expression parser and next-run calculator (`[host.cli] allocator = "fixed"`).
 
 Features exercised: `const` month and Sakamoto weekday-offset tables, bitmask
 fields (`u64` masks, `1u64 << v`), numeric suffixes (`0u32..64`, `0xDF_u8`),
@@ -11,9 +11,9 @@ leap-year / classic DOM-or-DOW cron semantics.
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/cron/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/cron/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/cron/project.toml
-cargo run -p memobits-cli -- run examples/apps/cron/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/cron/target/cli/cron.wasm --allow console
 ```
 
 ## Tests
@@ -21,7 +21,7 @@ cargo run -p memobits-cli -- run examples/apps/cron/target/memobits/app.wasm
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/cron/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/cron/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

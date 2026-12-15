@@ -18,7 +18,7 @@ use std::{
 fn make_fixture(source: &str) -> Fixture {
     project_fixture(
         "memobits-bk1",
-        "[package]\nname='bk1'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='bk1'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
         &[("main", source)],
     )
 }
@@ -32,7 +32,7 @@ impl Fixture {
         let path = self.0.join("bk1.wasm");
         if cap {
             let bytes = fs::read(&path).unwrap();
-            fs::write(&path, cap_memory(&bytes)).unwrap();
+            common::write_rewritten_wasm(&path, cap_memory(&bytes));
         }
         self.run(&["run", "bk1.wasm"])
     }

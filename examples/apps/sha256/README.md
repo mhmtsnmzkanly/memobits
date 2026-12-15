@@ -1,6 +1,6 @@
 # sha256
 
-Heap-free SHA-256 (`[build] alloc = false`) over UTF-8 strings of up to 119 bytes
+Heap-free SHA-256 (`[host.cli] allocator = "fixed"`) over UTF-8 strings of up to 119 bytes
 (one or two 64-byte blocks, fixed 128-byte buffer; longer input is rejected).
 
 Features exercised: `u32::rotate_right/rotate_left`, `wrapping_add`, const `u32` arrays
@@ -11,9 +11,9 @@ the fox strings and the 55/56/64-byte padding boundaries.
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/sha256/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/sha256/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/sha256/project.toml
-cargo run -p memobits-cli -- run examples/apps/sha256/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/sha256/target/cli/sha256.wasm --allow console
 ```
 
 ## Tests
@@ -21,7 +21,7 @@ cargo run -p memobits-cli -- run examples/apps/sha256/target/memobits/app.wasm
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/sha256/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/sha256/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

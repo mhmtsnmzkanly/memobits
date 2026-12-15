@@ -12,7 +12,7 @@ use std::fs;
 fn make_fixture() -> Fixture {
     project_fixture(
         "memobits-trap-cli",
-        "[package]\nname='traps'\nentry='app::main'\n",
+        "[package]\nname='traps'\n[host.cli]\nentry='app::main'\n",
         &[],
     )
 }
@@ -65,7 +65,7 @@ fn reports(source: &str, reason: &str, line: usize, column: usize) {
     fs::write(f.0.join("src/app.mb"), source).unwrap();
     let source_run = f.failure(&["run"]);
     assert!(build_ok(&f), "{source}");
-    let artifact = f.failure(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.failure(&["run", "target/cli/traps.wasm"]);
     for text in [&source_run, &artifact] {
         assert!(
             text.starts_with(&format!("error[RE007]: {reason}\n")),
@@ -86,7 +86,7 @@ fn reports(source: &str, reason: &str, line: usize, column: usize) {
     }
     assert_eq!(source_run, artifact);
 
-    let path = f.0.join("target/memobits/app.wasm");
+    let path = f.0.join("target/cli/traps.wasm");
     let bytes = fs::read(&path).unwrap();
     let stripped = strip_custom_section(&bytes, "memobits.traps");
     assert!(stripped.len() < bytes.len(), "section was present");
@@ -232,7 +232,7 @@ fn stack_overflow_keeps_its_own_code() {
     let f = make_fixture();
     fs::write(
         f.0.join("project.toml"),
-        "[package]\nname='traps'\nentry='app::main'\n[build]\nstack_size = 65536\n",
+        "[package]\nname='traps'\n[host.cli]\nentry='app::main'\nstack_size = 65536\n",
     )
     .unwrap();
     fs::write(
@@ -255,7 +255,7 @@ fn the_trap_reasons_agree_between_backend_and_runtime() {
     )
     .unwrap();
     assert!(build_ok(&f));
-    let bytes = fs::read(f.0.join("target/memobits/app.wasm")).unwrap();
+    let bytes = fs::read(f.0.join("target/cli/traps.wasm")).unwrap();
     let payload = memobits_runtime::custom_section(&bytes, memobits_wasm::TRAP_SECTION).unwrap();
     assert!(memobits_runtime::TrapTable::decode(payload).is_some());
     assert_eq!(memobits_wasm::TRAP_EXPORT, "__mb_trap");

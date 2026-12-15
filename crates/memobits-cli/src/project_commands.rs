@@ -1,7 +1,7 @@
 use super::args::{ensure_help_end, ensure_unique, is_help, set_flag, take_project, take_value};
 use super::artifacts::{
     default_build_output, default_test_output, include_external_dependency_closures,
-    validate_fixed_dependencies, write_atomically, write_build_artifact_set_atomically,
+    validate_fixed_dependencies, write_build_artifact_set_atomically,
 };
 use super::compiler::{
     backend_options, build_exports, compile_tests, compile_with_locations, package_interface,
@@ -21,6 +21,8 @@ pub(super) fn project_command(
     mut args: impl Iterator<Item = OsString>,
 ) -> CliResult<CommandOutcome> {
     if command != "project"
+        && command != "clean"
+        && command != "deps"
         && command != "lock"
         && command != "resolve"
         && command != "analyze-project"
@@ -34,6 +36,7 @@ pub(super) fn project_command(
         )));
     }
     let mut selected = None;
+    let mut host = None;
     let mut library = false;
     let mut tests = false;
     let mut component_output = false;
@@ -45,6 +48,10 @@ pub(super) fn project_command(
         if is_help(&arg) {
             ensure_help_end(args.next().is_some())?;
             return Ok(CommandOutcome::success(help()));
+        }
+        if arg == "--host" {
+            super::args::take_host(&mut host, &mut args)?;
+            continue;
         }
         if arg == "--lib"
             && (command == "resolve"
@@ -98,14 +105,34 @@ pub(super) fn project_command(
             "--component cannot be combined with --tests",
         ));
     }
-    let root_project = Project::load(".", selected.as_deref()).map_err(project_error)?;
-    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
-    let graph = PackageGraph::load_with_external_source_artifacts(
-        root_project,
-        _external_source_builds.artifacts(),
-    )
-    .map_err(project_error)?;
-    if command == "lock" {
+    let root_project =
+        Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
+    strip |= root_project
+        .manifest
+        .host
+        .as_ref()
+        .is_some_and(|target| target.strip);
+    if command == "clean" {
+        return super::project_files::clean(&root_project);
+    }
+    if command == "lock" || command == "deps" {
+        let graph = PackageGraph::declared(root_project).map_err(project_error)?;
+        if command == "deps" {
+            let lock = memobits_project::Lockfile::from_graph(&graph).map_err(project_error)?;
+            let mut output = format!("Dependencies ({})\n", lock.dependencies.len());
+            for edge in lock.dependencies {
+                let _ = writeln!(
+                    output,
+                    "{}::{} -> {} {} ({})",
+                    edge.parent.name,
+                    edge.alias,
+                    edge.target.name,
+                    edge.target.version.as_deref().unwrap_or("-"),
+                    edge.kind
+                );
+            }
+            return Ok(CommandOutcome::success(output));
+        }
         if lock_check {
             super::lockfile::validate(&graph, true)?;
             return Ok(CommandOutcome::success("Lock file is current\n".into()));
@@ -114,12 +141,19 @@ pub(super) fn project_command(
         return Ok(CommandOutcome::success("Updated memobits.lock\n".into()));
     }
     if command == "build" || command == "check" {
-        super::lockfile::validate(&graph, locked)?;
+        super::lockfile::validate_source(&root_project, locked)?;
     }
+    let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
+    let graph = PackageGraph::load_with_external_source_artifacts(
+        root_project,
+        _external_source_builds.artifacts(),
+    )
+    .map_err(project_error)?;
     let mut compilation = graph.compilation();
     let project = &compilation.project;
     if tests {
-        let (bytes, count) = compile_tests(&compilation)?;
+        include_external_dependency_closures(&mut compilation.binary_artifacts)?;
+        let (bytes, count) = compile_tests(&compilation, false)?;
         if command == "check" {
             let output = format!(
                 "Check passed: {}, {} bytes of Wasm validated; no artifact written\n",
@@ -129,7 +163,24 @@ pub(super) fn project_command(
             return Ok(CommandOutcome::success(output));
         }
         let output_path = output.unwrap_or_else(|| default_test_output(project));
-        write_atomically(&output_path, &bytes)?;
+        let bytes = if strip {
+            memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION)
+        } else {
+            bytes
+        };
+        let bytes = super::publication::describe(
+            project,
+            memobits_package_abi::artifact::Kind::Tests,
+            &bytes,
+            &compilation.binary_artifacts,
+        )?;
+        let external: Vec<_> = compilation
+            .binary_artifacts
+            .iter()
+            .filter(|d| d.external)
+            .cloned()
+            .collect();
+        write_build_artifact_set_atomically(&output_path, &bytes, &external)?;
         let output = format!(
             "Built {}: {}, {} bytes\n",
             output_path.display(),
@@ -249,7 +300,7 @@ pub(super) fn project_command(
                 // `check` covers the whole project: every module (reachable
                 // from the roots or not) and every test. `build` only
                 // compiles what the root reaches and ignores tests.
-                compile_tests(&compilation)?;
+                compile_tests(&compilation, false)?;
             }
             if command == "check" {
                 let output = format!(
@@ -259,6 +310,21 @@ pub(super) fn project_command(
                 );
                 return Ok(CommandOutcome::success(output));
             }
+            use memobits_package_abi::artifact::Kind;
+            bytes = super::publication::describe(
+                project,
+                if library {
+                    Kind::Library
+                } else {
+                    Kind::Application
+                },
+                &bytes,
+                if component_output {
+                    &[]
+                } else {
+                    &compilation.binary_artifacts
+                },
+            )?;
             let output_path = output
                 .clone()
                 .unwrap_or_else(|| default_build_output(project, library, component_output));
@@ -327,18 +393,19 @@ pub(super) fn project_command(
             output,
             "Host profile: {}{}",
             host.profile.as_deref().unwrap_or("<missing>"),
-            if host.imports.is_empty() {
+            if host.imports().is_empty() {
                 " (import-free)"
             } else {
                 ""
             }
         );
-        for import in &host.imports {
-            let _ = writeln!(
-                output,
-                "  import {}.{}({:?}) -> {:?}",
-                import.module, import.name, import.params, import.result
-            );
+        for (label, names) in [
+            ("Required", &host.permissions.required),
+            ("Optional", &host.permissions.optional),
+        ] {
+            if !names.is_empty() {
+                let _ = writeln!(output, "{label} capabilities: {}", names.join(", "));
+            }
         }
     }
     if let Some(version) = &manifest.package.version {
@@ -365,7 +432,7 @@ pub(super) fn project_command(
         };
         let _ = writeln!(
             output,
-            "  {name}: type={kind}, src={:?}, import={:?}, external={}",
+            "  {name}: type={kind}, path={:?}, import={:?}, external={}",
             dependency.src, dependency.import, dependency.external
         );
     }

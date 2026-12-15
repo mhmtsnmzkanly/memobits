@@ -1088,7 +1088,7 @@ impl Binding {
 
 #[derive(Clone)]
 struct Checker {
-    /// `[build] alloc`: heap-producing string operations are errors when false.
+    /// `host allocator`: heap-producing string operations are errors when false.
     alloc: bool,
     diagnostics: Vec<Diagnostic>,
     lowering: bool,
@@ -4457,7 +4457,7 @@ impl Checker {
                 33,
                 span,
                 format!(
-                    "{operation} allocates on the heap and is unavailable: the project sets `[build] alloc = false`"
+                    "{operation} allocates on the heap and is unavailable: the project sets `allocator='fixed'`"
                 ),
             );
         }

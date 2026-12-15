@@ -154,6 +154,8 @@ pub fn lookup_type(ty: &Type) -> Option<&'static Template> {
 
 /// Look up a short prelude variant and its index in the defining template.
 pub fn variant(name: &str) -> Option<(&'static Template, usize)> {
+    // Compiler-generated calls must not bind an identically named user local.
+    let name = name.strip_prefix("\0prelude:").unwrap_or(name);
     TEMPLATES
         .iter()
         .find_map(|template| template.variant_index(name).map(|index| (template, index)))

@@ -49,7 +49,7 @@ fn build_writes_valid_application_and_library_wasm_exports() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write("src/app.mb", "fn main() -> i32 { 42 }");
     let output = f.run(&["build", "--output", "app.wasm"]);
@@ -65,11 +65,11 @@ fn build_writes_valid_application_and_library_wasm_exports() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(f.0.join("target/memobits/app.wasm").is_file());
+    assert!(f.0.join(f.app_path()).is_file());
 
     f.write(
         "library/project.toml",
-        "[package]\nname='lib'\n[export]\nplus='math::add'\n",
+        "[package]\nname='lib'\n[exports]\nplus='math::add'\n",
     );
     f.write(
         "library/src/math.mb",
@@ -98,7 +98,7 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write(
         "src/app.mb",
@@ -114,7 +114,7 @@ fn failed_build_preserves_existing_artifact_and_rejects_type_exports() {
 
     f.write(
         "library/project.toml",
-        "[package]\nname='lib'\n[export]\nNumber='math::Number'\n",
+        "[package]\nname='lib'\n[exports]\nNumber='math::Number'\n",
     );
     f.write("library/src/math.mb", "pub type Number = i32;");
     let message = err(
@@ -140,7 +140,7 @@ fn source_and_artifact_run_use_the_same_wasm_runtime() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write("src/app.mb", "fn main() -> i32 { 42 }");
     let source = f.run(&["run"]);
@@ -205,7 +205,7 @@ fn run_reports_runtime_and_compile_failures_with_nonzero_status() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write(
         "src/app.mb",
@@ -250,7 +250,7 @@ fn library_build_excludes_same_module_entry_and_unrelated_bodies() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='main::main'\n[export]\nanswer='main::answer'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[exports]\nanswer='main::answer'\n",
     );
     f.write(
         "src/main.mb",

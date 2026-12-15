@@ -1,3 +1,5 @@
 [package]
 name = "hashing"
+
+[host.cli]
 entry = "main::run"

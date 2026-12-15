@@ -1,6 +1,6 @@
 [package]
 name = "byte_io"
 
-[export]
+[exports]
 ByteView = "api::ByteView"
 ByteCursor = "api::ByteCursor"

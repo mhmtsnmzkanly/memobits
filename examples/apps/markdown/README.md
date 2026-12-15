@@ -15,9 +15,9 @@ Features exercised: recursive `Box<List<Inline>>`, `List::insert`/`remove`, `T ?
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/markdown/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/markdown/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/markdown/project.toml
-cargo run -p memobits-cli -- run examples/apps/markdown/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/markdown/target/cli/markdown.wasm --allow console
 ```
 
 ## Tests
@@ -25,7 +25,7 @@ cargo run -p memobits-cli -- run examples/apps/markdown/target/memobits/app.wasm
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/markdown/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/markdown/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

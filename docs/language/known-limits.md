@@ -42,9 +42,9 @@ a code can have several causes.
   not unrestricted export of every internal type. See [package dependencies](package-dependencies.md)
   and the [Component contract](component-model-contract.md) for admitted
   parameters, results, nesting limits and cleanup.
-- To run an artifact with host imports, pass the matching `--project`.
+- To run an artifact that requests console access, grant `--allow console`.
   The [CLI console](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole)
-  provides text and byte input. `read_line` needs `alloc = true`. In fixed
+  provides text and byte input. `read_line` needs `allocator = "growable"`. In fixed
   memory use `read_into` or `read_line_into` with a `share array<u8, N>`.
   The host does not validate those bytes. `buffer.view_str(start, end)`
   checks UTF-8 and lends the range as a `string`. This view cannot be

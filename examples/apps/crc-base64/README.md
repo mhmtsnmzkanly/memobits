@@ -1,6 +1,6 @@
 # crc-base64
 
-Zero-allocation CRC-32 + Base64 + hex helpers (`[build] alloc = false`).
+Zero-allocation CRC-32 + Base64 + hex helpers (`[host.cli] allocator = "fixed"`).
 
 Features exercised: 256-entry `const` u32 table, `const` Base64 alphabet, numeric
 suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a derived error,
@@ -9,9 +9,9 @@ suffixes (`0xFF_u8`, `0u32..16`), `write_str`/`write_scalar`, `T ! E` with a der
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/crc-base64/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/crc-base64/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/crc-base64/project.toml
-cargo run -p memobits-cli -- run examples/apps/crc-base64/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/crc-base64/target/cli/crc-base64.wasm --allow console
 ```
 
 ## Tests
@@ -19,7 +19,7 @@ cargo run -p memobits-cli -- run examples/apps/crc-base64/target/memobits/app.wa
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/crc-base64/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/crc-base64/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

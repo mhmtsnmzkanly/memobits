@@ -14,11 +14,11 @@ preservation.
 Run it with input redirected from a file or pipe:
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/text-io/project.toml < input.txt
+cargo run -p memobits-cli -- run --project examples/apps/text-io/project.toml --allow console < input.txt
 ```
 
 The same declared CLI host capabilities are available to source runs and to
-core Wasm and Component artifacts executed with their project manifest.
+core Wasm and Component artifacts executed with `--allow console`.
 
 ## Tests
 

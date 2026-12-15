@@ -72,7 +72,7 @@ fn two_mebibyte_array_needs_a_larger_stack() {
     let message = &errors[0].message;
     assert!(message.contains("2097152 bytes"), "{message}");
     assert!(message.contains("configured stack size of 1048576 bytes"));
-    assert!(message.contains("[build].stack_size"));
+    assert!(message.contains("[host.<name>].stack_size"));
     assert_eq!(run(source, 4 * 1024 * 1024), 1);
 }
 

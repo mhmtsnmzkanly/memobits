@@ -19,15 +19,15 @@ fn checked_byte_ranges_are_private_and_require_compatible_loans() {
         "project.toml",
         r#"[package]
 name = "ranges"
+[host.cli]
+allocator = "fixed"
 entry = "app::main"
 
 [dependencies.byte_io]
 type = "source"
-src = "lib"
+path = "lib"
 import = ["api::ByteView", "api::ByteCursor"]
 
-[build]
-alloc = false
 "#,
     );
     let prelude = r#"use byte_io;

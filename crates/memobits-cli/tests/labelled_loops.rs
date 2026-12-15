@@ -8,7 +8,7 @@ fn targeted_breaks_and_continues_unwind_only_exited_scopes() {
     let f = app_fixture("memobits-labels", "labels");
     f.write(
         "project.toml",
-        "[package]\nname='labels'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='labels'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(
@@ -92,7 +92,7 @@ fn jumping_across_iteration_finishes_loans_before_owners() {
     let f = app_fixture("memobits-label-loans", "loans");
     f.write(
         "project.toml",
-        "[package]\nname='loans'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='loans'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(

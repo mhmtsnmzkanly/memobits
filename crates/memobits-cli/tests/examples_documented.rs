@@ -160,11 +160,11 @@ fn every_example_project_documents_and_matches_its_output() {
         let wasm_arg = wasm.to_str().unwrap();
 
         let check = mb(&["check", "--project", manifest_arg]);
-        let source = mb(&["run", "--project", manifest_arg]);
+        let source = mb(&["run", "--project", manifest_arg, "--allow", "console"]);
         let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
-        // The manifest is passed again so host-capability profiles apply.
-        let artifact = mb(&["run", wasm_arg, "--project", manifest_arg]);
-        let tests = mb(&["test", "--project", manifest_arg]);
+        // Use the artifact header alone for the requested capabilities.
+        let artifact = mb(&["run", wasm_arg, "--allow", "console"]);
+        let tests = mb(&["test", "--project", manifest_arg, "--allow", "console"]);
         let result = std::panic::catch_unwind(|| {
             check_clean_success(&format!("{name} check"), &check);
             check_clean_success(&format!("{name} build"), &build);
@@ -232,9 +232,22 @@ fn sample_session_examples_match_documented_output() {
         let wasm = temp.join(format!("{name}.wasm"));
         let wasm_arg = wasm.to_str().unwrap();
 
-        let source = run_with_stdin(&["run", "--project", manifest_arg], &stdin_data);
+        let source = run_with_stdin(
+            &["run", "--project", manifest_arg, "--allow", "console"],
+            &stdin_data,
+        );
         let build = mb(&["build", "--project", manifest_arg, "--output", wasm_arg]);
-        let artifact = run_with_stdin(&["run", wasm_arg, "--project", manifest_arg], &stdin_data);
+        let artifact = run_with_stdin(
+            &[
+                "run",
+                wasm_arg,
+                "--project",
+                manifest_arg,
+                "--allow",
+                "console",
+            ],
+            &stdin_data,
+        );
 
         let result = std::panic::catch_unwind(|| {
             check_clean_success(&format!("{name} sample build"), &build);

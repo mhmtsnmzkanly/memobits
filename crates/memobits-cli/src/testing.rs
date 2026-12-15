@@ -1,12 +1,12 @@
 use super::args::{ensure_help_end, is_help, set_flag, take_project, FuelArgs};
-use super::artifacts::read_bytes;
 use super::compiler::{compile_tests, TEST_EXPORT_PREFIX};
 use super::diagnostics::{project_error, runtime_error};
 use super::errors::{CliError, CliResult};
 use super::external_sources::ExternalSourceBuilds;
+use super::help;
 use super::outcome::{CommandOutcome, CommandReport};
+use super::permissions::Grants;
 use super::test_report::TestReport;
-use super::{help, host_capabilities};
 use memobits_project::{PackageGraph, Project};
 use memobits_runtime::HostCapability;
 use std::ffi::OsString;
@@ -45,6 +45,8 @@ fn run_test_artifact(
 pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport> {
     let mut selected = None;
     let mut fuel = FuelArgs::default();
+    let mut grants = Grants::default();
+    let mut host = None;
     let mut locked = false;
     let mut positional: Vec<String> = Vec::new();
     let mut args = arguments.into_iter();
@@ -53,7 +55,11 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
             ensure_help_end(args.next().is_some())?;
             return Ok(CommandReport::Plain(CommandOutcome::success(help())));
         }
-        if fuel.take(&arg, &mut args)? {
+        if grants.take(&arg, &mut args)? || fuel.take(&arg, &mut args)? {
+            continue;
+        }
+        if arg == "--host" {
+            super::args::take_host(&mut host, &mut args)?;
             continue;
         }
         if arg == "--locked" {
@@ -67,7 +73,7 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
         let text = arg.to_string_lossy().into_owned();
         if text.starts_with('-') && text != "-" {
             return Err(CliError::usage(format!(
-                "unexpected test argument '{text}'; test accepts --project, --locked, --fuel, --no-fuel-limit and a FILTER"
+                "unexpected test argument '{text}'; test accepts --project, --host, --allow, --locked, --fuel, --no-fuel-limit and a FILTER"
             )));
         }
         positional.push(text);
@@ -85,25 +91,32 @@ pub(super) fn test_command(arguments: Vec<OsString>) -> CliResult<CommandReport>
     }
     let filter = positional.get(filter_index).map(String::as_str);
     if let Some(wasm_path) = artifact {
+        if host.is_some() || locked {
+            return Err(CliError::usage(
+                "--host and --locked apply only to source targets",
+            ));
+        }
         let project = selected
             .as_deref()
             .map(|path| Project::load(".", Some(path)).map_err(project_error))
             .transpose()?;
-        let capabilities = host_capabilities(project.as_ref());
-        let bytes = read_bytes(&wasm_path)?;
+        let (bytes, header) = super::publication::load(std::path::Path::new(&wasm_path), true)?;
+        let capabilities = grants.resolve(project.as_ref(), header.as_ref())?;
         return run_test_artifact(&bytes, filter, &run_options, &capabilities);
     }
-    let root_project = Project::load(".", selected.as_deref()).map_err(project_error)?;
+    let root_project =
+        Project::load_host(".", selected.as_deref(), host.as_deref()).map_err(project_error)?;
+    super::lockfile::validate_source(&root_project, locked)?;
     let _external_source_builds = ExternalSourceBuilds::prepare(&root_project)?;
     let graph = PackageGraph::load_with_external_source_artifacts(
         root_project,
         _external_source_builds.artifacts(),
     )
     .map_err(project_error)?;
-    super::lockfile::validate(&graph, locked)?;
-    let compilation = graph.compilation();
+    let mut compilation = graph.compilation();
+    super::artifacts::include_external_dependency_closures(&mut compilation.binary_artifacts)?;
     let project = &compilation.project;
-    let (bytes, _) = compile_tests(&compilation)?;
-    let capabilities = host_capabilities(Some(project));
+    let (bytes, _) = compile_tests(&compilation, true)?;
+    let capabilities = grants.resolve(Some(project), None)?;
     run_test_artifact(&bytes, filter, &run_options, &capabilities)
 }

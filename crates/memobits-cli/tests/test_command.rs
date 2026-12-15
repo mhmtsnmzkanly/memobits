@@ -9,7 +9,7 @@ fn fixture(modules: &[(&str, &str)]) -> Fixture {
     fs::create_dir_all(f.0.join("src")).unwrap();
     f.write(
         "project.toml",
-        "[package]\nname='tested'\nentry='main::main'\n",
+        "[package]\nname='tested'\n[host.cli]\nentry='main::main'\n",
     );
     for (name, text) in modules {
         f.write(format!("src/{name}.mb"), text);
@@ -70,7 +70,7 @@ fn source_and_standalone_artifact_print_identical_reports() {
     // The default output path and a filter after the artifact.
     let default = f.run(&["build", "--tests"]);
     assert!(default.status.success(), "{default:?}");
-    assert!(f.0.join("target/memobits/tests.wasm").is_file());
+    assert!(f.0.join("target/cli/tested.tests.wasm").is_file());
     let filtered = f.run(&["test", &artifact, "passes"]);
     assert_eq!(filtered.status.code(), Some(0), "{filtered:?}");
     assert!(
@@ -325,7 +325,7 @@ fn tests_are_excluded_from_normal_artifacts() {
         let out = f.run(&["build"]);
         assert!(out.status.success(), "{out:?}");
         assert!(stdout(&out).contains("1 export(s)"), "{}", stdout(&out));
-        fs::read(f.0.join("target/memobits/app.wasm")).unwrap()
+        fs::read(f.0.join("target/cli/tested.wasm")).unwrap()
     };
     let with = app(&with_tests);
     let without_unused = {
@@ -350,13 +350,13 @@ fn tests_are_excluded_from_normal_artifacts() {
     )]);
     fs::write(
         library.0.join("project.toml"),
-        "[package]\nname='lib'\n[export]\none='lib::one'\n",
+        "[package]\nname='lib'\n[exports]\none='lib::one'\n",
     )
     .unwrap();
     let out = library.run(&["build", "--lib"]);
     assert!(out.status.success(), "{out:?}{}", stderr(&out));
     assert!(stdout(&out).contains("1 export(s)"));
-    let bytes = fs::read(library.0.join("target/memobits/library.wasm")).unwrap();
+    let bytes = fs::read(library.0.join("target/cli/lib.lib.wasm")).unwrap();
     assert_eq!(
         memobits_runtime::exported_functions(&bytes).unwrap(),
         ["one"]

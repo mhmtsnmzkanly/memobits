@@ -107,7 +107,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -329,7 +329,7 @@ fn main() -> u32 {{
     build_wasm(&f, "e1b-lists-stress.wasm");
     let wasm_path = f.0.join("e1b-lists-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "e1b-lists-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -455,7 +455,7 @@ fn lists_of_static_strings_work_in_fixed_memory() {
     let f = Fixture::new("memobits-e1b-lists");
     f.write(
         "project.toml",
-        "[package]\nname='e1b-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n",
+        "[package]\nname='e1b-no-alloc'\n[host.cli]\nentry='main::main'\nallocator='fixed'\n",
     );
     f.write(
         "src/main.mb",
@@ -495,7 +495,7 @@ fn main() -> i32 {
     );
     let wasm_path = build_wasm(&f, "insert-remove-cap.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     assert_capped_memory(&wasm_path, initial, maximum);
 
     let run = f.run(&["run", "insert-remove-cap.wasm"]);

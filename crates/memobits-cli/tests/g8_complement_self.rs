@@ -22,7 +22,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(modules: &[(&str, &str)]) -> Fixture {
     project_fixture(
         "memobits-g8",
-        "[package]\nname='g8'\nentry='main::main'\n",
+        "[package]\nname='g8'\n[host.cli]\nentry='main::main'\n",
         modules,
     )
 }

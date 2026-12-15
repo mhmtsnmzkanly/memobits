@@ -651,7 +651,10 @@ fn build_test_exports(
 
 /// Resolve every project module, check it with its tests, and compile the test
 /// artifact. Returns the Wasm bytes and the number of tests it exports.
-pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<u8>, usize)> {
+pub(super) fn compile_tests(
+    compilation: &PackageCompilation,
+    bundle_external: bool,
+) -> CliResult<(Vec<u8>, usize)> {
     let project = &compilation.project;
     super::artifacts::validate_fixed_dependencies(
         !project.manifest.alloc(),
@@ -670,7 +673,20 @@ pub(super) fn compile_tests(compilation: &PackageCompilation) -> CliResult<(Vec<
     .map_err(|diagnostics| source_error(diagnostics, &resolution))?;
     let exports = build_test_exports(&resolution, &program)?;
     let options = backend_options(project, &program, &exports)?;
-    let bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
+    let mut bytes = compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
+    for dep in compilation
+        .binary_artifacts
+        .iter()
+        .filter(|dep| bundle_external || !dep.external)
+    {
+        bytes = memobits_package_abi::append_bundled_dependency(
+            &bytes,
+            &dep.wasm_module,
+            &dep.selected_exports,
+            &dep.bytes,
+        )
+        .map_err(|e| CliError::export(e.to_string()))?;
+    }
     Ok((bytes, exports.len()))
 }
 

@@ -1,6 +1,6 @@
 # Interactive mini SQL REPL
 
-An interactive, in-memory table REPL for the `[host] profile = "cli"` host. It
+An interactive, in-memory table REPL for the `[host.cli]` host. It
 reads one statement per line from standard input, keeps rows of
 `(id, age, score)` in a `List<Row>`, and prints query results as a plain text
 table. This is an experiment in the engine's limits (structs in lists, enum
@@ -36,13 +36,12 @@ Run from the repository root. Input is read from standard input, so pipe a
 file of statements, one per line:
 
 ```sh
-printf 'INSERT 1, 30, 95\nINSERT 2, 18, 70\nSELECT * WHERE age > 20\nEXIT\n' | cargo run -p memobits-cli -- run --project examples/apps/minisql/project.toml
+printf 'INSERT 1, 30, 95\nINSERT 2, 18, 70\nSELECT * WHERE age --allow console > 20\nEXIT\n' | cargo run -p memobits-cli -- run --project examples/apps/minisql/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/minisql/project.toml
-cargo run -p memobits-cli -- run examples/apps/minisql/target/memobits/app.wasm --project examples/apps/minisql/project.toml < statements.sql
+cargo run -p memobits-cli -- run examples/apps/minisql/target/cli/minisql.wasm --allow console < statements.sql
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` and `hangman` do).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 Current limits: rows are not persisted between runs, there is no primary key
 (duplicate ids are accepted), and `SELECT` supports only `*` with at most one
@@ -55,7 +54,7 @@ Current limits: rows are not persisted between runs, there is no primary key
 and rejecting an unknown command.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/minisql/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/minisql/project.toml --allow console
 ```
 
 The report ends with:

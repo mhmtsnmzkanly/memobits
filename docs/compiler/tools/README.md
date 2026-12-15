@@ -19,7 +19,7 @@ MBBIN="$PWD/target/debug/mb" docs/compiler/tools/equivalence.sh /tmp/memobits-eq
 `equivalence.sh` removes and recreates `target/equivalence-work` during its
 run; do not store files there. It records individual command exit statuses in
 its output, so inspect those results as well as the directory diff. Standalone
-Wasm runs receive the source project's host profile via `--project`.
+Wasm runs use the artifact header. Runs and tests grant the requested console capability with `--allow console`.
 
 `wasm.sha256` records both normal (`*.wasm`) and test (`*.tests.wasm`) builds.
 Each `mb build --tests` runs twice in separate processes. For each example,

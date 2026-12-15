@@ -36,7 +36,7 @@ payloads. See the [enum checkpoints](../../../docs/compiler/features/enum-implem
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/enums/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/enums/project.toml
-cargo run -p memobits-cli -- run examples/topics/enums/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/enums/target/cli/enums-demo.wasm
 ```
 
 ## Tests

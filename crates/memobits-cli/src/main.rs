@@ -16,20 +16,21 @@ mod formatting;
 mod lockfile;
 mod lsp;
 mod outcome;
+mod permissions;
 mod presentation;
 mod project_commands;
+mod project_files;
+mod publication;
 mod standalone;
 mod test_report;
 mod testing;
 
 use args::{ensure_help_end, is_help};
 use errors::{CliError, CliResult};
-use memobits_project::Project;
-use memobits_runtime::HostCapability;
 use outcome::{CommandOutcome, CommandReport};
 use std::{ffi::OsString, process::ExitCode};
 
-const HELP: &str = "Memobits project tools\n\nUsage: mb project [--project PATH]\n       mb syntax FILE\n       mb analyze FILE\n       mb ownership FILE\n       mb resolve [--project PATH] [--lib]\n       mb analyze-project [--project PATH] [--lib]\n       mb ownership-project [--project PATH] [--lib]\n       mb build [--project PATH] [--lib] [--component] [--output PATH]\n       mb check [--project PATH] [--lib]\n       mb build --tests [--project PATH] [--output PATH]\n       mb check --tests [--project PATH]\n       mb run [--project PATH] [--fuel N | --no-fuel-limit]\n       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb fmt [--check] [--project PATH | FILE...]\n       mb --help\n\nCommands:\n  syntax FILE      Parse one source file (no semantic checking)\n  analyze FILE     Check standalone types and loop control (no ownership)\n  ownership FILE   Check supported typed IR moves and loans\n  analyze-project  Check types across reachable local modules (no ownership)\n  ownership-project Check supported typed IR moves and loans across modules\n  build            Compile the selected target to WebAssembly\n  check            Run every build stage without writing an artifact\n  run              Run the application entry or a Wasm artifact\n  test             Run the project's `test fn` items (or those in a test artifact)\n  fmt              Format source modules in place to the canonical style (see docs/language/formatting.md)\n  project          Display the manifest and sorted source-module inventory\n  resolve          Resolve reachable local modules and names from the target root\n\nOptions:\n  --project PATH   Select a manifest file (default: ./project.toml)\n  --check          fmt: list files that would change and exit 1 without writing\n  --lib            Resolve library exports instead of the application entry\n  --component      Build a supported application or library component\n  --strip          build: omit the trap location table (smaller artifact, traps report no source location)\n  --tests          Build or check the test artifact (every `test fn`) instead of the app or library\n  FILTER           Run only tests whose qualified name (module::name) contains FILTER\n  --output PATH    Write the Wasm artifact at PATH\n  --entry NAME     Select an export in a Wasm artifact (default: main)\n  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)\n  --no-fuel-limit  Run without an execution fuel limit\n  -h, --help       Show this help\n\nBuild defaults to target/memobits/app.wasm or target/memobits/library.wasm beside the selected manifest. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, scalar options through 32 levels, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support scalar signatures, primitive options and outcomes with owned scalar parameters, and supported aggregate and borrowed String result shapes. The CLI host profile supports typed console imports for integer output (`write_i32`), Unicode scalar input (`read_scalar`; EOF is 0x110000), Unicode scalar output (`write_scalar`), UTF-8 string output (`write_str`), line input as an owned string (`read_line`, needs the alloc layer), and alloc-free line or raw byte input into a fixed `array<u8, N>` buffer (`read_line_into`, `read_into`); text input rejects invalid and truncated UTF-8 (the buffer reads leave validation to `view_str`). Run compiles source and artifacts through the same WebAssembly runtime with a fuel budget and prints results without using them as the process exit code. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check runs the same stages as build (resolve, types, lowering, IR validation, Wasm layout gates) and reports the same diagnostics, but writes no artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/memobits/tests.wasm) and `mb test FILE.wasm` runs it with the same report.\n";
+const HELP: &str = "Memobits project tools\n\nUsage: mb project [--project PATH]\n       mb init [DIRECTORY]\n       mb info|deps|clean [--project PATH] [--host NAME]\n       mb check syntax|analyze|ownership FILE\n       mb check ownership-project|lock [--project PATH]\n       mb syntax FILE\n       mb analyze FILE\n       mb ownership FILE\n       mb resolve [--project PATH] [--lib]\n       mb analyze-project [--project PATH] [--lib]\n       mb ownership-project [--project PATH] [--lib]\n       mb build [--project PATH] [--lib] [--component] [--output PATH]\n       mb check [--project PATH] [--lib]\n       mb build --tests [--project PATH] [--output PATH]\n       mb check --tests [--project PATH]\n       mb run [--project PATH] [--fuel N | --no-fuel-limit]\n       mb run FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb test FILE.wasm [--project PATH] [--fuel N | --no-fuel-limit] [FILTER]\n       mb fmt [--check] [--project PATH | FILE...]\n       mb --help\n\nCommands:\n  init             Create a project and entry file\n  info             Display the selected project\n  deps             Show resolved dependency edges\n  clean            Remove verified default artifacts for the selected host\n  syntax FILE      Parse one source file (no semantic checking)\n  analyze FILE     Check standalone types and loop control (no ownership)\n  ownership FILE   Check supported typed IR moves and loans\n  analyze-project  Check types across reachable local modules (no ownership)\n  ownership-project Check supported typed IR moves and loans across modules\n  build            Compile the selected target to WebAssembly\n  check            Run every build stage without writing an artifact\n  run              Run the application entry or a Wasm artifact\n  test             Run the project's `test fn` items (or those in a test artifact)\n  fmt              Format source modules in place to the canonical style (see docs/language/formatting.md)\n  project          Display the manifest and sorted source-module inventory\n  resolve          Resolve reachable local modules and names from the target root\n\nOptions:\n  --host NAME      Select a source target (cli or core)\n  --allow LIST     Grant console or all requested capabilities for run, exec or test\n  --project PATH   Select a manifest file (default: ./project.toml)\n  --check          fmt: list files that would change and exit 1 without writing\n  --lib            Resolve library exports instead of the application entry\n  --component      Build a supported application or library component\n  --strip          build: omit the trap location table (smaller artifact, traps report no source location)\n  --tests          Build or check the test artifact (every `test fn`) instead of the app or library\n  FILTER           Run only tests whose qualified name (module::name) contains FILTER\n  --output PATH    Write the Wasm artifact at PATH\n  --entry NAME     Select an export in a Wasm artifact (default: main)\n  --fuel N         Run with at most N fuel units (positive integer; default 10000000000)\n  --no-fuel-limit  Run without an execution fuel limit\n  -h, --help       Show this help\n\nBuild defaults to target/<host>/<name>.wasm or target/<host>/<name>.lib.wasm beside the selected manifest. It supports the implemented primitive, fixed-array, struct and enum subset, internal calls and internal primitive/aggregate references; application entries can return primitive `T?`, scalar options through 32 levels, `T ! E` or `T ?! E` (rendered Some(v), None, Some(None), Some(Some(v)), Ok(v), Ok(Some(v)), Ok(None) or Err(...)). Library exports support scalar signatures, primitive options and outcomes with owned scalar parameters, and supported aggregate and borrowed String result shapes. The CLI host profile supports typed console imports for integer output (`write_i32`), Unicode scalar input (`read_scalar`; EOF is 0x110000), Unicode scalar output (`write_scalar`), UTF-8 string output (`write_str`), line input as an owned string (`read_line`, needs the alloc layer), and alloc-free line or raw byte input into a fixed `array<u8, N>` buffer (`read_line_into`, `read_into`); text input rejects invalid and truncated UTF-8 (the buffer reads leave validation to `view_str`). Run compiles source and artifacts through the same WebAssembly runtime with a fuel budget and prints results without using them as the process exit code. Ownership commands check the supported typed IR subset; success is not a complete language safety guarantee. Check runs the same stages as build (resolve, types, lowering, IR validation, Wasm layout gates) and reports the same diagnostics, but writes no artifact; unlike build and run it also checks every project module, reachable or not, and every test. A top-level `test fn name() { ... }` (no parameters, no result, never `pub`) is type-checked by check and test but never included in the application or library artifact, and build and run ignore tests. `mb test` compiles every test of every project module into a test artifact (exports named `test::<module>::<name>`), runs each test in a fresh instance under the normal fuel and stack limits, prints `test <module>::<name> ... ok` or `... FAILED` (with the trap reason and source location; a false `assert(condition)` traps with `assertion failed`), prints a summary line, and exits 1 if any test failed or the project did not compile (0 when all pass, including zero tests). `mb build --tests` writes the test artifact (default target/<host>/<name>.tests.wasm) and `mb test FILE.wasm` runs it with the same report.\n";
 
 fn help() -> String {
     let help = HELP
@@ -51,32 +52,9 @@ fn help() -> String {
             "  lsp              Start the Language Server Protocol over stdio\n  project          Display the manifest and sorted source-module inventory",
         );
     #[cfg(feature = "wasmtime")]
-    let help = help.replace("       mb test [--project", "       mb exec FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project")
-        .replace("  test             Run", "  exec             Run a core Wasm artifact using Wasmtime\n  test             Run");
+    let help = help.replace("       mb test [--project", "       mb exec [--project PATH] [--host NAME] [--allow LIST]\n       mb exec FILE.wasm [--entry NAME] [--project PATH] [--fuel N | --no-fuel-limit]\n       mb test [--project")
+        .replace("  test             Run", "  exec             Run source or an artifact using Wasmtime\n  test             Run");
     help
-}
-
-fn host_capabilities(project: Option<&Project>) -> Vec<HostCapability> {
-    project
-        .and_then(|project| project.manifest.host.as_ref())
-        .into_iter()
-        .flat_map(|host| &host.imports)
-        .filter_map(|import| {
-            if import.module != "memobits:console" {
-                return None;
-            }
-            match import.name.as_str() {
-                "write_i32" => Some(HostCapability::ConsoleWriteI32),
-                "read_scalar" => Some(HostCapability::ConsoleReadScalar),
-                "write_scalar" => Some(HostCapability::ConsoleWriteScalar),
-                "write_str" => Some(HostCapability::ConsoleWriteStr),
-                "read_line" => Some(HostCapability::ConsoleReadLine),
-                "read_into" => Some(HostCapability::ConsoleReadInto),
-                "read_line_into" => Some(HostCapability::ConsoleReadLineInto),
-                _ => None,
-            }
-        })
-        .collect()
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -84,13 +62,36 @@ fn plural(count: usize, noun: &str) -> String {
 }
 
 fn dispatch(args: impl IntoIterator<Item = OsString>) -> CliResult<CommandReport> {
-    let mut args = args.into_iter();
-    let command = args
+    let mut args = args.into_iter().peekable();
+    let mut command = args
         .next()
         .ok_or_else(|| CliError::usage("expected a command; use mb --help"))?;
     if is_help(&command) {
         ensure_help_end(args.next().is_some())?;
         return Ok(CommandReport::Plain(CommandOutcome::success(help())));
+    }
+    if command == "check"
+        && args.peek().is_some_and(|a| {
+            matches!(
+                a.to_str(),
+                Some("syntax" | "analyze" | "ownership" | "ownership-project" | "lock")
+            )
+        })
+    {
+        command = args.next().expect("peeked subcommand");
+        if command == "lock" {
+            return project_commands::project_command(
+                command,
+                std::iter::once(OsString::from("--check")).chain(args),
+            )
+            .map(CommandReport::Plain);
+        }
+    }
+    if command == "info" {
+        command = "project".into();
+    }
+    if command == "init" {
+        return project_files::init(args).map(CommandReport::Plain);
     }
     if command == "fmt" {
         return formatting::fmt_command(args.collect());

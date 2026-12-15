@@ -13,7 +13,7 @@ mutate them with a fixed-seed xorshift32 PRNG.
   (elitist selection), and the `test fn` checks.
 - [src/main.mb](src/main.mb): the stdin/stdout command loop built on the
   `memobits:console` host imports `read_scalar` and `write_scalar`, with
-  `[host] profile = "cli"` in [project.toml](project.toml). `main() -> i32`
+  `[host.cli]` in [project.toml](project.toml). `main() -> i32`
   returns the generation count.
 
 Commands (recognized by their first letter, the argument follows the word):
@@ -31,15 +31,15 @@ letter.
 Run from the repository root:
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/neuro-arena/project.toml
-cargo run -p memobits-cli -- run examples/apps/neuro-arena/target/memobits/app.wasm --project examples/apps/neuro-arena/project.toml
+cargo run -p memobits-cli -- run examples/apps/neuro-arena/target/cli/neuro-arena.wasm --allow console
 ```
 
 Feed a scripted session through a pipe to drive the arena:
 
 ```sh
-printf 'step 300\ninspect 1\nquit\n' | cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml
+printf 'step 300\ninspect 1\nquit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/neuro-arena/project.toml
 ```
 
 Without stdin input (for example `< /dev/null`) the arena sees end of input at
@@ -53,7 +53,7 @@ xorshift32 mutation (deterministic, changes some weights, and keeps every change
 within `MUT_SCALE`).
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/neuro-arena/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/neuro-arena/project.toml --allow console
 ```
 
 The report ends with:

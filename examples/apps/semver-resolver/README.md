@@ -14,9 +14,9 @@ Features exercised: `List::insert`/`remove`, `Box<ResolveStats>`, payload-free e
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/semver-resolver/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/semver-resolver/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/semver-resolver/project.toml
-cargo run -p memobits-cli -- run examples/apps/semver-resolver/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/semver-resolver/target/cli/semver-resolver.wasm --allow console
 ```
 
 ## Tests
@@ -24,7 +24,7 @@ cargo run -p memobits-cli -- run examples/apps/semver-resolver/target/memobits/a
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/semver-resolver/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/semver-resolver/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

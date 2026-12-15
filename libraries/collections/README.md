@@ -86,7 +86,7 @@ For a project beside `libraries`, add the following to its manifest.
 ```toml
 [dependencies.containers]
 type = "source"
-src = "../libraries/collections"
+path = "../libraries/collections"
 import = ["api::KeyIdentity", "api::KeySet"]
 ```
 
@@ -223,7 +223,7 @@ its project.toml. Adjust the relative path for other locations.
 ```toml
 [dependencies.containers]
 type = "source"
-src = "../libraries/collections"
+path = "../libraries/collections"
 import = ["api::Queue"]
 ```
 

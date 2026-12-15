@@ -1,13 +1,17 @@
 # mb
 
+Build the standalone runner with `cargo build --locked -p memobits-runner`.
+`mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` require a
+[versioned header](../../docs/language/artifact-header.md). Both accept
+`--allow console`, `--allow all`, `--entry NAME` and fuel options.
+
 `cargo run -p memobits-cli --bin mb -- project [--project PATH]` loads a
 `project.toml` manifest and prints its metadata and deterministic module inventory.
 The override is a manifest file, resolved relative to the current directory;
-source paths are resolved relative to that manifest. No source parsing,
-dependency loading, compilation, or execution is performed.
+source paths are resolved relative to that manifest. The command validates the dependency graph and prepares external source packages. It never runs the application.
 
 `cargo run -p memobits-cli --bin mb -- resolve [--project PATH] [--lib]`
-resolves reachable local modules from `package.entry` by default, or from
+resolves reachable local modules from the selected host entry by default, or from
 the manifest's exports with `--lib`. It parses those modules and checks local
 imports, visibility, and names. Unreachable source files are not parsed.
 Successful output lists the reachable modules in sorted order. Source errors
@@ -30,7 +34,7 @@ Errors use the shared diagnostics renderer with these stable project codes:
 | PE004 | Invalid command-line usage |
 | PE005 | Unused (formerly the unsupported check command) |
 | PE006 | Unsupported build target or export |
-| PE007 | Invalid `[build]` setting, such as a `stack_size` out of range or not a multiple of 16 |
+| PE007 | Invalid host memory setting, such as a `stack_size` out of range or not a multiple of 16 |
 | PE008 | `mb fmt` self-check failure: the formatter could not format a file safely and left it unchanged |
 
 The `MW` prefix is reserved for non-failing warnings, which render as
@@ -119,7 +123,7 @@ no exponent, `3` for 3.0, `-0`, `NaN`, `inf`, `-inf`; the formatter is in the
 artifact only when a float placeholder is reachable) and every other
 type TE017 "cannot interpolate a value of type". An interpolating literal is an
 owned heap `string` built with one length pass and one allocation, valid in
-any position that accepts a String value. Under `[build] alloc = false` it uses
+any position that accepts a String value. Under `[host.cli] allocator = "fixed"` it uses
 the fixed pool. A literal without placeholders stays a static literal.
 Module constants: `const NAME: T = expr;` and `pub const NAME: T = expr;` at module
 level. `T` is required (SE002 without it) and must be an integer type, `f32`, `f64`,
@@ -134,7 +138,7 @@ the declared type, TE007 operand types. LE004 is a cycle and names it
 `module::NAME`). LE005 is a non-constant initializer (a call, a function or type
 name, a block, `if`, `match`, an array or string interpolation). Errors are
 reported even for a constant nothing uses. Every use is replaced by the value (no
-storage, so string constants are static literals and work under `alloc = false`);
+storage, so string constants are static literals and work under `allocator = "fixed"`);
 uses are checked like a typed literal, so `let x: u32 = SMALL_U8` is TE002 and
 `TOP + 1` with `TOP: u8 = 255` is LE001. A `u32` constant can be an array length
 (`array<u8, SIZE>`), a nominal const argument (`Lane<SIZE>`) or a repeat count
@@ -215,7 +219,7 @@ tuple/array/List element, `T?`, owned argument) captures by move into a heap env
 owned by the value (`fn make_adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }`);
 primitives are copied, a String/List/Box/struct moves (the variable is BE001 afterwards),
 a `borrow`/`share` parameter or a second-class closure cannot be captured (TE017).
-With `[build] alloc = false`, the environment uses
+With `[host.cli] allocator = "fixed"`, the environment uses
 the fixed pool. The value owns its environment: moving,
 storing, returning, `replace` and scope end release it once; copying a closure with an
 environment is rejected (BE001; `List::get`/a field read are TE022: call in place with
@@ -241,7 +245,7 @@ imports are not captures. Named functions,
 parameter, function-valued field (a method of the same name wins), element or result,
 `f(x)`, `s.callback(x)`, `xs[i](x)`, `make()(x)`, and pass arguments by the target's
 access modes. A function value is a table slot plus an environment word inside an owning wrapper (H5b:
-move-only, no heap without captures, works with `alloc = false`), called with
+move-only, no heap without captures, works with `allocator = "fixed"`), called with
 `call_indirect` through a function table (a bad slot traps with reason 13); it has no
 equality and cannot be exported or returned by `main` (LE900).
 Closures (H2): `borrow fn(..)` / `share fn(..)` parameters (also inside function types)
@@ -256,7 +260,7 @@ mutating closure, or a `share fn` parameter, to a `borrow fn` parameter is TE017
 closure holds borrow/share loans on its captures (BE005 on conflicting access, free after
 its last use). Environment: addresses of the captured places in the creator's frame, in
 the high word of the function value; every indirect call passes it as a trailing hidden
-i32 and table entries are thunks (no heap, `alloc = false` works). List parameters and
+i32 and table entries are thunks (no heap, `allocator = "fixed"` works). List parameters and
 results are allowed in function types with direct-call rules.
 Follow-ups (F1): the non-receiver arguments of inherent, interface-selected (`of I`)
 and generic nominal methods follow the function-argument rules (owned structs, tuples,
@@ -335,7 +339,7 @@ to decode a Unicode scalar at a byte offset as `u32?`.
 `bytes.validate_utf8(length)` borrows a fixed `array<u8, N>` prefix and returns
 a scalar count or a typed error with a byte offset.
 `bytes.view_str(start, end)` validates a range and borrows it as a `string`
-without copying (it also works with `[build] alloc = false`).
+without copying (it also works with `[host.cli] allocator = "fixed"`).
 `bytes.to_utf8_string(length)` validates the same prefix and copies it
 into an owned String on success. Its Result uses the immediate consuming
 match rules for heap Strings. See the
@@ -395,29 +399,38 @@ zero-argument exports; `exec` can invoke supported Components.
 
 The CLI host profile supports the typed console imports `write_i32`,
 `read_scalar` (EOF is `0x110000`) and `write_scalar`; text input rejects invalid
-and truncated UTF-8. Imports must match the manifest declarations. The output
-is replaced atomically only after resolution, checking, lowering, and backend
-compilation succeed. By default, application builds write
-`target/memobits/app.wasm` and library builds write
-`target/memobits/library.wasm` relative to the manifest; `--output` is relative
-to the current directory.
+and truncated UTF-8. The application uses its package name for the default
+output at `target/<host>/<name>.wasm`. Libraries, Components and test artifacts
+add `.lib`, `.component` and `.tests` before the extension. Use `--output` for
+a path relative to the current directory. A JSON locator accompanies the
+Wasm. The [artifact contract](../../docs/language/artifact-header.md)
+specifies which fields appear in the module and its locator.
 
-`mb run [--project PATH]` lowers and compiles the selected application entry in
-memory, then executes its `main` WebAssembly export. `mb run FILE.wasm
-[--entry NAME] [--project PATH]` runs an existing artifact's export, defaulting
-to `main`. A project manifest can enable CLI console capabilities with `[host] profile = "cli"`
-and `[[host.imports]]` entries under `module = "memobits:console"`:
+Use `mb init [DIRECTORY]` to create a minimal CLI application, `mb info` to
+inspect the selected project and `mb deps` for the dependency graph.
+`mb clean` removes recognized default outputs of the selected project and
+host. It preserves unrelated files and custom output paths. Use
+`mb check syntax FILE`, `mb check analyze FILE`, `mb check ownership FILE`,
+`mb check ownership-project` and `mb check lock` or their original commands.
+
+The [manifest rules](../../docs/language/rules.md#1-programs-projects-and-builds)
+define host selection. Use `mb build --host core` for a declared freestanding
+target. Both `mb run` and `mb exec` compile from source in memory or take
+a Wasm path. The latter requires a Wasmtime-enabled build. Source and
+artifact commands require an explicit runner grant such as
+`--allow console` for console access. Request it under `[host.cli]` with
+`permissions.required = ["console"]`. The artifact cannot grant itself
+permission. Supported console declarations include
 `write_i32(i32) -> unit`, `read_scalar() -> u32`, `write_scalar(u32) -> unit`,
 `write_str(string) -> unit`, and `read_line() -> string?`. In project source, declare them with
 `extern fn` (for example `extern fn write_i32(value: i32);`,
 `extern fn write_str(text: string);`, or `extern fn write_str(text: borrow string);`).
 `write_str` writes UTF-8 bytes directly from guest linear memory without guest
-allocation (works with `[build] alloc = false`) and traps on out-of-bounds
-ranges or invalid UTF-8. `read_line` (`extern fn read_line() -> string?;`,
-manifest `result = "string?"`) returns one stdin line as an owned string without
+allocation (works with `[host.cli] allocator = "fixed"`) and traps on out-of-bounds
+ranges or invalid UTF-8. `read_line` (`extern fn read_line() -> string?;`) returns one stdin line as an owned string without
 its line ending, or `None` at EOF, and requires the alloc layer. `read_into` and
-`read_line_into` (manifest `params = ["bytes"]`, source `share array<u8, N>`) fill
-a caller-provided buffer with raw bytes, work with `[build] alloc = false`, and
+`read_line_into` (`share array<u8, N>`) fill
+a caller-provided buffer with raw bytes, work with `[host.cli] allocator = "fixed"`, and
 return a byte count (`0` / `-1` at EOF); a line longer than the buffer is an error. Imports must match the declared module, name, and
 signature; undeclared and unsupported imports fail before guest execution. Both
 forms use the same fuel-limited Wasm runtime; source execution does not use a
@@ -453,14 +466,14 @@ invalid outcome entry adapter. A checked failure (integer overflow, division by 
 reason and shows the source line and column, for source runs and built artifacts
 alike; an artifact without the `memobits.traps` section reports the generic trap.
 
-`[build].stack_size` (bytes, default 1048576, multiple of 16, 4096 to 268435456)
+`[host.cli].stack_size` (bytes, default 1048576, multiple of 16, 4096 to 268435456)
 sets the stack used by `mb build` and `mb run`. A function frame larger than the
 stack is an LE900 compile error; exhausting the stack at run time reports RE008.
 
-`[build] alloc = true|false` (default `true`) selects growable or fixed guest
+`allocator = "growable"` (default) or `"fixed"` under the selected host selects growable or fixed guest
 memory. Core provides `List<T>` and `Box<T>` without imports. Existing
 `use alloc::List;` and `use alloc::Box;` imports work in both modes.
-With `alloc = false`, List storage, Box payloads, captured closure environments,
+With `allocator = "fixed"`, List storage, Box payloads, captured closure environments,
 heap-producing String operations (`concat`, `push_str`, `slice`, `to_utf8_string`)
 and runtime interpolation share a reusable pool. Set `fixed_heap_pages` to
 choose its size in 64 KiB pages. If omitted, the compiler estimates known
@@ -470,7 +483,7 @@ String literals and read-only string operations (`len`, `byte_at`, `scalar_at`, 
 `validate_utf8`, `view_str`) do not allocate; literals without placeholders
 stay static. Fixed-memory modules omit `memory.grow` and set the memory
 maximum to its minimum. The setting applies to `check`, `build`, `run` and `test`
-and is independent of `[host] profile`. See `examples/topics/core-only` and
+for the selected target. See `examples/topics/core-only` and
 `examples/topics/fixed-list`.
 
 ## Binary package memory limits
@@ -484,7 +497,7 @@ application receiving the return value. A string argument descriptor
 needs a separate 12-byte reservation. The reported count excludes block
 headers, size rounding and other live allocations.
 
-With fixed memory, check `[build] fixed_heap_pages` in the affected
+With fixed memory, check `[host.cli] fixed_heap_pages` in the affected
 module's manifest and rebuild it. Increasing the caller's pool cannot
 enlarge an already compiled binary dependency. For nested values, `callee
 argument copy` identifies a failure while copying inputs into the package.
@@ -575,7 +588,7 @@ TE010 and a non-`bool` argument is TE002.
   normal fuel and `stack_size` limits, and prints a report to stdout. The
   FILTER is a substring of the qualified name `module::name`.
 - `mb build --tests [--project PATH] [--output PATH]` writes the test artifact
-  (default `target/memobits/tests.wasm`). It exports each test as
+  (default `target/<host>/<name>.tests.wasm`). It exports each test as
   `test::<module>::<name>`. `mb check --tests` compiles it without writing.
 - `mb test FILE.wasm [FILTER]` runs an existing test artifact and prints the
   same report as the source form (`--project` supplies host capabilities, as

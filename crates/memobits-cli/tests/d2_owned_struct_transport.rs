@@ -107,7 +107,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -186,7 +186,7 @@ fn main() -> u32 {{
     assert_eq!(source.stdout, b"Result: u32(33628160)\n");
     let wasm_path = build_wasm(&f, "owned-struct-memory-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "owned-struct-memory-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -202,7 +202,7 @@ fn owned_string_struct_transport_keeps_neighbouring_shapes_rejected() {
     let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
-        "[package]\nname='owned-struct-negatives'\nentry='main::main'\n",
+        "[package]\nname='owned-struct-negatives'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code, message) in [
         (
@@ -237,7 +237,7 @@ fn owned_string_struct_exported_signatures_and_plain_structs_are_supported() {
     let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
-        "[package]\nname='owned-struct-exports'\nentry='main::main'\n[export]\ncheck='main::check'\n",
+        "[package]\nname='owned-struct-exports'\n[host.cli]\nentry='main::main'\n[exports]\ncheck='main::check'\n",
     );
     f.write(
         "src/main.mb",
@@ -305,7 +305,7 @@ fn borrowed_heap_payload_enum_across_blocks_is_rejected_before_extraction() {
     let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
-        "[package]\nname='cross-block-probe'\nentry='main::main'\n",
+        "[package]\nname='cross-block-probe'\n[host.cli]\nentry='main::main'\n",
     );
     {
         let (body, code, message) = (
@@ -404,7 +404,7 @@ fn main() -> u32 {{
     assert_eq!(source.stdout, b"Result: u32(67174400)\n");
     let wasm_path = build_wasm(&f, "owned-struct-result-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "owned-struct-result-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -420,7 +420,7 @@ fn owned_string_struct_results_keep_neighbouring_shapes_rejected() {
     let f = Fixture::new("memobits-owned-struct");
     f.write(
         "project.toml",
-        "[package]\nname='owned-struct-result-negatives'\nentry='main::main'\n",
+        "[package]\nname='owned-struct-result-negatives'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",

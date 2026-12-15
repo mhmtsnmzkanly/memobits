@@ -5,7 +5,7 @@ fn explicit_drop_releases_owners_and_allows_reinitialization() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='explicit-drop'\nentry='main::main'\n",
+        "[package]\nname='explicit-drop'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -26,7 +26,7 @@ fn explicit_drop_checks_availability_loans_and_operand_shape() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='explicit-drop'\nentry='main::main'\n",
+        "[package]\nname='explicit-drop'\n[host.cli]\nentry='main::main'\n",
     );
     for (body, code, message) in [
         (
@@ -80,7 +80,7 @@ fn user_drop_function_takes_precedence() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='user-drop'\nentry='main::main'\n",
+        "[package]\nname='user-drop'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",

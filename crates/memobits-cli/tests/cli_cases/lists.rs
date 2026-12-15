@@ -6,7 +6,7 @@ fn list_replacement_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='replace-list'\nentry='main::main'\n",
+        "[package]\nname='replace-list'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -54,7 +54,7 @@ fn owned_list_returns_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-return'\nentry='main::main'\n",
+        "[package]\nname='list-return'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -75,7 +75,7 @@ fn discarded_list_returns_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-discard'\nentry='main::main'\n",
+        "[package]\nname='list-discard'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -96,7 +96,7 @@ fn collection_contains_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='contains'\nentry='main::main'\n",
+        "[package]\nname='contains'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -117,7 +117,7 @@ fn collection_index_of_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='index-of'\nentry='main::main'\n",
+        "[package]\nname='index-of'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -167,7 +167,7 @@ fn temporary_list_reads_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-temporary-read'\nentry='main::main'\n",
+        "[package]\nname='list-temporary-read'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -188,7 +188,7 @@ fn temporary_list_borrows_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-temporary-borrow'\nentry='main::main'\n",
+        "[package]\nname='list-temporary-borrow'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -288,7 +288,7 @@ fn list_returns_keep_temporary_gates_and_export_owned_list_results() {
 
     f.write(
         "project.toml",
-        "[package]\nname='list-return-abi'\nentry='main::main'\n[export]\nmake='main::make'\n",
+        "[package]\nname='list-return-abi'\n[host.cli]\nentry='main::main'\n[exports]\nmake='main::make'\n",
     );
     f.write(
         "src/main.mb",
@@ -311,7 +311,7 @@ fn owned_list_arguments_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='owned-list'\nentry='main::main'\n",
+        "[package]\nname='owned-list'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -350,7 +350,7 @@ fn owned_list_arguments_keep_move_loan_rules_and_export_metadata() {
     }
     f.write(
         "project.toml",
-        "[package]\nname='owned-list-abi'\nentry='main::main'\n[export]\ntake='main::take'\n",
+        "[package]\nname='owned-list-abi'\n[host.cli]\nentry='main::main'\n[exports]\ntake='main::take'\n",
     );
     f.write(
         "src/main.mb",
@@ -371,7 +371,7 @@ fn shared_list_push_updates_caller_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-share'\nentry='main::main'\n",
+        "[package]\nname='list-share'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -392,7 +392,7 @@ fn shared_list_replacement_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='share-list-replacement'\nentry='main::main'\n",
+        "[package]\nname='share-list-replacement'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -413,7 +413,7 @@ fn list_clear_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-clear'\nentry='main::main'\n",
+        "[package]\nname='list-clear'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -464,7 +464,7 @@ fn list_pop_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-pop'\nentry='main::main'\n",
+        "[package]\nname='list-pop'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -518,7 +518,7 @@ fn stored_list_share_updates_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-share-local'\nentry='main::main'\n",
+        "[package]\nname='list-share-local'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -595,7 +595,7 @@ fn list_shares_reject_conflicts_and_immutable_handle_replacement() {
 
     f.write(
         "project.toml",
-        "[package]\nname='list-share-abi'\nentry='main::main'\n[export]\nadd='main::add'\n",
+        "[package]\nname='list-share-abi'\n[host.cli]\nentry='main::main'\n[exports]\nadd='main::add'\n",
     );
     f.write(
         "src/main.mb",
@@ -616,7 +616,7 @@ fn borrowed_list_reads_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-borrows'\nentry='main::main'\n",
+        "[package]\nname='list-borrows'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -677,7 +677,7 @@ fn list_borrow_conflicts_and_call_boundaries_are_checked() {
 
     f.write(
         "project.toml",
-        "[package]\nname='list-borrow-abi'\nentry='main::main'\n[export]\ninspect='main::inspect'\n",
+        "[package]\nname='list-borrow-abi'\n[host.cli]\nentry='main::main'\n[exports]\ninspect='main::inspect'\n",
     );
     f.write(
         "src/main.mb",
@@ -698,7 +698,7 @@ fn list_get_reads_copied_values_after_growth_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-get'\nentry='main::main'\n",
+        "[package]\nname='list-get'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -734,7 +734,7 @@ fn list_push_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-push'\nentry='main::main'\n",
+        "[package]\nname='list-push'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -771,7 +771,7 @@ fn empty_lists_and_local_moves_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='empty-lists'\nentry='main::main'\n",
+        "[package]\nname='empty-lists'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -837,7 +837,7 @@ fn list_iteration_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-iteration'\nentry='main::main'\n",
+        "[package]\nname='list-iteration'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -858,7 +858,7 @@ fn list_insert_and_remove_work_for_scalars_and_owners_on_both_engines() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-insert-remove'\nentry='main::main'\n",
+        "[package]\nname='list-insert-remove'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -996,7 +996,7 @@ fn list_insert_and_remove_bounds_traps_on_both_engines() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='list-bounds'\nentry='main::main'\n",
+        "[package]\nname='list-bounds'\n[host.cli]\nentry='main::main'\n",
     );
     for (name, body) in [
         ("remove-empty", "var items: List<u32> = []; items.remove(0)"),

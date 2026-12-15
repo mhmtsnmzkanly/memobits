@@ -441,13 +441,13 @@ fn malformed_manifests_do_not_panic() {
         String::new(),
         "[package]".into(),
         "[package]\nname = \"\"\nversion = \"\"\n".into(),
-        "[package]\nname = \"a\"\nentry = \"::\"\n".into(),
-        "[package]\nname = \"a\"\nentry = \"main::main\"\n[build]\nstack_size = -1\n".into(),
-        "[package]\nname = \"a\"\n[build]\nstack_size = 9223372036854775807\n".into(),
-        "[package]\nname = \"a\"\n[build]\nalloc = false\nfixed_heap_pages = 0\n".into(),
+        "[package]\nname = \"a\"\n[host.cli]\nentry = \"::\"\n".into(),
+        "[package]\nname = \"a\"\n[host.cli]\nentry = \"main::main\"\nstack_size = -1\n".into(),
+        "[package]\nname = \"a\"\n[host.cli]\nstack_size = 9223372036854775807\n".into(),
+        "[package]\nname = \"a\"\n[host.cli]\nallocator='fixed'\nfixed_heap_pages = 0\n".into(),
         "[package]\nname = \"a\"\n[host]\nprofile = \"cli\"\n[[host.imports]]\n".into(),
         "[package]\nname = \"a\"\n[dependencies.x]\ntype = \"binary\"\n".into(),
-        "[package]\nname = \"a\"\n[export]\n\"\" = \"\"\n".into(),
+        "[package]\nname = \"a\"\n[exports]\n\"\" = \"\"\n".into(),
     ];
     for (index, path) in files.iter().enumerate() {
         let text = std::fs::read_to_string(path).unwrap();

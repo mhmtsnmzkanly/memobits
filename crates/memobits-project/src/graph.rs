@@ -122,6 +122,8 @@ pub struct PackageCompilation {
     pub binary_module_sources: BTreeMap<String, String>,
     pub package_for_module: BTreeMap<String, String>,
     pub namespace_for_module: BTreeMap<String, String>,
+    /// Alternate paths to the same source or binary package.
+    pub namespace_aliases: BTreeMap<String, String>,
     pub package_namespaces: std::collections::BTreeSet<String>,
     pub preludes: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -163,6 +165,20 @@ impl PackageGraph {
         Self::load_internal(root, source_overrides, external_source_artifacts, true)
     }
 
+    /// Inspect the declared source graph before external packages are built.
+    /// Preserve source identities and transitive edges for lock files and deps.
+    pub fn declared(root: Project) -> Result<Self, Error> {
+        Self::declared_with_overrides(root, BTreeMap::new())
+    }
+
+    /// Keep source edges visible while checking unsaved dependency exports.
+    pub fn declared_with_overrides(
+        root: Project,
+        overrides: BTreeMap<PathBuf, String>,
+    ) -> Result<Self, Error> {
+        Self::load_internal(root, overrides, BTreeMap::new(), false)
+    }
+
     fn load_internal(
         root: Project,
         source_overrides: BTreeMap<PathBuf, String>,
@@ -175,6 +191,7 @@ impl PackageGraph {
             loaded: BTreeMap::new(),
             identities: BTreeMap::new(),
             selections: BTreeMap::new(),
+            source_placement: BTreeMap::new(),
             source_overrides,
             external_source_artifacts,
             require_external_source_artifacts,
@@ -209,9 +226,34 @@ impl PackageGraph {
     /// Build the root project view used by the resolver. All source nodes are
     /// visible under deterministic alias-qualified module names.
     pub fn compilation(&self) -> PackageCompilation {
-        let modules = self.source_modules();
+        let mut modules = self.source_modules();
         let mut exports = BTreeMap::new();
         append_export_map(&self.root, "", &mut exports);
+
+        // A diamond or repeated alias can reach one source package twice.
+        // Keep every alias's selected exports, but lower each definition once.
+        let mut owners = BTreeMap::new();
+        let mut namespace_aliases = BTreeMap::new();
+        modules.retain(|module| {
+            let Some(node) = package_at_namespace(&self.root, &module.namespace) else {
+                return true;
+            };
+            let owner = owners
+                .entry(&node.project.manifest_path)
+                .or_insert_with(|| module.namespace.clone());
+            if *owner == module.namespace {
+                return true;
+            }
+            namespace_aliases.insert(module.namespace.clone(), owner.clone());
+            false
+        });
+        for (alias, target) in &mut exports {
+            if let Some((namespace, _)) = alias.rsplit_once("::") {
+                if let Some(owner) = namespace_aliases.get(namespace) {
+                    target.replace_range(..namespace.len(), owner);
+                }
+            }
+        }
         let mut binary_exports = Vec::new();
         append_binary_exports(&self.root, "", &mut binary_exports);
         binary_exports.sort_by(|left, right| left.path.cmp(&right.path));
@@ -237,6 +279,41 @@ impl PackageGraph {
             }
         }
         let binary_artifacts = unique_artifacts;
+        // Synthetic ABI modules also need one nominal and function identity.
+        let mut binary_owners = BTreeMap::new();
+        for (wasm_module, namespace, alias, path) in binary_exports
+            .iter()
+            .map(|e| {
+                (
+                    &e.wasm_module,
+                    &e.dependency_alias,
+                    &e.export_alias,
+                    &e.path,
+                )
+            })
+            .chain(binary_type_exports.iter().map(|e| {
+                (
+                    &e.wasm_module,
+                    &e.dependency_alias,
+                    &e.export_alias,
+                    &e.path,
+                )
+            }))
+        {
+            let owner = binary_owners
+                .entry(wasm_module.clone())
+                .or_insert_with(|| namespace.clone());
+            if owner != namespace {
+                namespace_aliases.insert(namespace.clone(), owner.clone());
+                exports.insert(
+                    format!("{namespace}::{alias}"),
+                    format!("{owner}{}", &path[namespace.len()..]),
+                );
+            }
+        }
+        binary_exports.retain(|export| !namespace_aliases.contains_key(&export.dependency_alias));
+        binary_type_exports
+            .retain(|export| !namespace_aliases.contains_key(&export.dependency_alias));
         let mut binary_module_sources = BTreeMap::<String, String>::new();
         let mut declared_binary_functions = std::collections::BTreeSet::new();
         let mut declared_binary_types = std::collections::BTreeSet::new();
@@ -423,6 +500,7 @@ impl PackageGraph {
                     .map(|(namespace, _)| namespace.to_owned())
             })
             .filter(|namespace| !namespace.is_empty())
+            .chain(namespace_aliases.keys().cloned())
             .chain(modules.iter().filter_map(|module| {
                 (!module.namespace.is_empty()).then_some(module.namespace.clone())
             }))
@@ -456,6 +534,7 @@ impl PackageGraph {
             package_for_module,
             namespace_for_module,
             package_namespaces,
+            namespace_aliases,
             preludes,
         }
     }
@@ -599,6 +678,7 @@ struct GraphLoader {
     active: Vec<(PathBuf, String)>,
     loaded: BTreeMap<PathBuf, Arc<PackageNode>>,
     identities: BTreeMap<PackageIdentity, PathBuf>,
+    source_placement: BTreeMap<PathBuf, bool>,
     selections: BTreeMap<PackageIdentity, std::collections::BTreeSet<String>>,
     source_overrides: BTreeMap<PathBuf, String>,
     external_source_artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
@@ -650,11 +730,25 @@ impl GraphLoader {
             let imports = dependency.import.clone();
             let loaded = match dependency.kind {
                 DependencyKind::Source => {
-                    let dependency_project = load_source_project(&dependency_path)?;
+                    let dependency_project =
+                        load_source_project(&dependency_path, project.manifest.host_name())?;
                     let identity = PackageIdentity {
                         name: dependency_project.manifest.package.name.clone(),
                         version: dependency_project.manifest.package.version.clone(),
                     };
+                    if self
+                        .source_placement
+                        .insert(
+                            dependency_project.manifest_path.clone(),
+                            dependency.external,
+                        )
+                        .is_some_and(|previous| previous != dependency.external)
+                    {
+                        return Err(invalid(format!(
+                            "source aliases for package '{}' mix inline and external placement",
+                            identity.name
+                        )));
+                    }
                     let selection: std::collections::BTreeSet<String> =
                         if dependency.import.is_empty() {
                             dependency_project
@@ -881,6 +975,39 @@ impl GraphLoader {
                 }
             };
             dependencies.insert(alias.clone(), loaded);
+        }
+        for target in project.manifest.prelude.values() {
+            let Some((alias, name)) = target.split_once("::") else {
+                continue;
+            };
+            let Some(dependency) = dependencies.get(alias) else {
+                continue;
+            };
+            let selected = match dependency {
+                PackageDependency::Source {
+                    package, imports, ..
+                } => package
+                    .project
+                    .manifest
+                    .export
+                    .get(name)
+                    .is_some_and(|path| imports.is_empty() || imports.contains(path)),
+                PackageDependency::Binary {
+                    interface, imports, ..
+                } => interface
+                    .exports
+                    .iter()
+                    .map(|e| (&e.alias, &e.target))
+                    .chain(interface.type_exports.iter().map(|e| (&e.alias, &e.target)))
+                    .any(|(item, path)| {
+                        item == name && (imports.is_empty() || imports.contains(path))
+                    }),
+            };
+            if !selected {
+                return Err(invalid(format!(
+                    "prelude target '{target}' is not a selected export"
+                )));
+            }
         }
         self.active.pop();
         let node = Arc::new(PackageNode {

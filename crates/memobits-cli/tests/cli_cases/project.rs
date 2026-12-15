@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf};
 #[test]
 fn inventory_is_sorted_and_does_not_compile_sources() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='demo'\nversion='1.2'\nentry='main::run'\n[export]\nZed='z::Zed'\nAlpha='a::Alpha'\n");
+    f.write("project.toml", "[package]\nname='demo'\nversion='1.2'\n[host.cli]\nentry='main::run'\n[exports]\nZed='z::Zed'\nAlpha='a::Alpha'\n");
     f.write("src/z.mb", "not valid source syntax");
     f.write("src/a/b.mb", "");
     f.write("src/ignored.txt", "");
@@ -12,7 +12,9 @@ fn inventory_is_sorted_and_does_not_compile_sources() {
     assert!(output.status.success(), "{:?}", output);
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("Package: demo\nVersion: 1.2\nEntry: main::run\n"));
+    assert!(text.contains(
+        "Package: demo\nHost profile: cli (import-free)\nVersion: 1.2\nEntry: main::run\n"
+    ));
     assert!(text.contains("Exports (2):\n  Alpha -> a::Alpha\n  Zed -> z::Zed\n"));
     assert!(text.contains(&format!(
         "Modules (2):\n  a::b -> {}\n  z -> z.mb\n",
@@ -26,7 +28,7 @@ fn local_lock_refresh_check_and_locked_build_validate_package_inputs() {
     let f = Fixture::new("memobits-cli-lock");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nversion='1.0.0'\nentry='main::run'\n",
+        "[package]\nname='demo'\nversion='1.0.0'\n[host.cli]\nentry='main::run'\n",
     );
     f.write("src/main.mb", "fn run() -> i32 { 42 }\n");
 
@@ -59,7 +61,7 @@ fn override_uses_manifest_parent_for_sources() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "nested/custom.toml",
-        "[package]\nname='override'\nentry='main::run'\nsrc='code'\n",
+        "[package]\nname='override'\nsrc='code'\n[host.cli]\nentry='main::run'\n",
     );
     f.write("nested/code/main.mb", "");
     let output = f.run(&["project", "--project", "nested/custom.toml"]);
@@ -80,11 +82,14 @@ fn typed_project_failures_have_stable_codes() {
     err(f.run(&["project"]), "PE001");
     f.write("project.toml", "this is not TOML");
     err(f.run(&["project"]), "PE002");
-    f.write("project.toml", "[package]\nname=''\nentry='main::run'\n");
+    f.write(
+        "project.toml",
+        "[package]\nname=''\n[host.cli]\nentry='main::run'\n",
+    );
     err(f.run(&["project"]), "PE003");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='main::run'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n",
     );
     err(f.run(&["project"]), "PE001");
     f.write("src/not-valid.mb", "");
@@ -96,13 +101,13 @@ fn local_source_dependency_cycles_fail_before_build_output_is_replaced() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.dep]\ntype='source'\nsrc='dep'\nimport=[]\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.dep]\ntype='source'\npath='dep'\nimport=[]\n",
     );
     f.write(
         "dep/project.toml",
-        "[package]\nname='dep'\nentry='main::run'\n\
-         [dependencies.app]\ntype='source'\nsrc='../'\nimport=[]\n",
+        "[package]\nname='dep'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.app]\ntype='source'\npath='../'\nimport=[]\n",
     );
     f.write("src/main.mb", "fn run() {}\n");
     f.write("dep/src/main.mb", "fn run() {}\n");
@@ -126,8 +131,8 @@ fn source_dependency_export_resolves_and_runs_through_its_alias() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\nimport=['api::answer']\n",
     );
     f.write(
         "src/main.mb",
@@ -135,8 +140,8 @@ fn source_dependency_export_resolves_and_runs_through_its_alias() {
     );
     f.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nentry='api::answer'\n\
-         [export]\nanswer='api::answer'\n",
+        "[package]\nname='geometry'\n[host.cli]\nentry='api::answer'\n\
+         [exports]\nanswer='api::answer'\n",
     );
     f.write("geometry/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
 
@@ -151,13 +156,13 @@ fn source_dependency_export_resolves_and_runs_through_its_alias() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\nimport=['api::answer']\n",
     );
     f.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nentry='api::answer'\n\
-         [export]\nanswer='api::answer'\n",
+        "[package]\nname='geometry'\n[host.cli]\nentry='api::answer'\n\
+         [exports]\nanswer='api::answer'\n",
     );
     f.write(
         "geometry/src/api.mb",
@@ -181,8 +186,8 @@ fn source_dependency_public_types_keep_their_package_identity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\n\
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\n\
          import=['api::Point', 'api::make_point']\n",
     );
     f.write(
@@ -192,8 +197,8 @@ fn source_dependency_public_types_keep_their_package_identity() {
     );
     f.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nentry='api::make_point'\n\
-         [export]\nPoint='api::Point'\nmake_point='api::make_point'\n",
+        "[package]\nname='geometry'\n[host.cli]\nentry='api::make_point'\n\
+         [exports]\nPoint='api::Point'\nmake_point='api::make_point'\n",
     );
     f.write(
         "geometry/src/api.mb",
@@ -225,8 +230,8 @@ fn transitive_source_exports_resolve_within_the_declaring_package_namespace() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\nimport=['api::answer']\n",
     );
     f.write(
         "src/main.mb",
@@ -234,9 +239,9 @@ fn transitive_source_exports_resolve_within_the_declaring_package_namespace() {
     );
     f.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nentry='api::answer'\n\
-         [export]\nanswer='api::answer'\n\
-         [dependencies.units]\ntype='source'\nsrc='../units'\nimport=['api::count']\n",
+        "[package]\nname='geometry'\n[host.cli]\nentry='api::answer'\n\
+         [exports]\nanswer='api::answer'\n\
+         [dependencies.units]\ntype='source'\npath='../units'\nimport=['api::count']\n",
     );
     f.write(
         "geometry/src/api.mb",
@@ -244,8 +249,8 @@ fn transitive_source_exports_resolve_within_the_declaring_package_namespace() {
     );
     f.write(
         "units/project.toml",
-        "[package]\nname='units'\nentry='api::count'\n\
-         [export]\ncount='api::count'\n",
+        "[package]\nname='units'\n[host.cli]\nentry='api::count'\n\
+         [exports]\ncount='api::count'\n",
     );
     f.write("units/src/api.mb", "pub fn count() -> i32 { 42 }\n");
 
@@ -270,7 +275,7 @@ fn library_build_emits_versioned_package_interface_metadata() {
     f.write(
         "project.toml",
         "[package]\nname='math'\nversion='1.2.3'\n\
-         [export]\nadd='api::add'\n",
+         [exports]\nadd='api::add'\n",
     );
     f.write(
         "src/api.mb",
@@ -318,7 +323,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
     let f = Fixture::new("memobits-cli");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\necho='api::echo'\nhas_prefix='api::has_prefix'\nroundtrip='api::roundtrip'\nPoint='api::Point'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\necho='api::echo'\nhas_prefix='api::has_prefix'\nroundtrip='api::roundtrip'\nPoint='api::Point'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -356,7 +361,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo', 'api::has_prefix', 'api::roundtrip', 'api::Point']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo', 'api::has_prefix', 'api::roundtrip', 'api::Point']\n",
     );
     f.write(
         "src/main.mb",
@@ -382,7 +387,7 @@ fn binary_package_string_and_record_boundary_copies_owned_values_for_both_engine
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo', 'api::has_prefix', 'api::roundtrip', 'api::Point']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo', 'api::has_prefix', 'api::roundtrip', 'api::Point']\nexternal=true\n",
     );
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
@@ -405,7 +410,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
     let f = Fixture::new("memobits-cli");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nroundtrip='api::roundtrip'\nMessage='api::Message'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nroundtrip='api::roundtrip'\nMessage='api::Message'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -428,7 +433,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::roundtrip', 'api::Message']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::roundtrip', 'api::Message']\n",
     );
     f.write(
         "src/main.mb",
@@ -454,7 +459,7 @@ fn binary_package_enum_boundary_copies_only_active_owned_payload_for_both_engine
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::roundtrip', 'api::Message']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::roundtrip', 'api::Message']\nexternal=true\n",
     );
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
@@ -477,7 +482,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
     let f = Fixture::new("memobits-cli");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nroundtrip='api::roundtrip'\nsum='api::sum'\nwith_record='api::with_record'\nRecord='api::Record'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nroundtrip='api::roundtrip'\nsum='api::sum'\nwith_record='api::with_record'\nRecord='api::Record'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -512,7 +517,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::roundtrip', 'api::sum', 'api::with_record', 'api::Record']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::roundtrip', 'api::sum', 'api::with_record', 'api::Record']\n",
     );
     f.write(
         "src/main.mb",
@@ -538,7 +543,7 @@ fn binary_package_fixed_arrays_cross_the_boundary_with_canonical_element_stride(
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::roundtrip', 'api::sum', 'api::with_record', 'api::Record']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::roundtrip', 'api::sum', 'api::with_record', 'api::Record']\nexternal=true\n",
     );
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
@@ -561,7 +566,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\ntext_len='api::text_len'\nnumber_next='api::number_next'\narray_sum='api::array_sum'\nrecord_value='api::record_value'\nlist_len='api::list_len'\nLabel='api::Label'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\ntext_len='api::text_len'\nnumber_next='api::number_next'\narray_sum='api::array_sum'\nrecord_value='api::record_value'\nlist_len='api::list_len'\nLabel='api::Label'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -610,7 +615,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::text_len', 'api::number_next', 'api::array_sum', 'api::record_value', 'api::list_len', 'api::Label']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::text_len', 'api::number_next', 'api::array_sum', 'api::record_value', 'api::list_len', 'api::Label']\n",
     );
     f.write(
         "src/main.mb",
@@ -632,7 +637,7 @@ fn binary_package_borrow_and_share_parameters_preserve_caller_ownership() {
     }
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::text_len', 'api::number_next', 'api::array_sum', 'api::record_value', 'api::list_len', 'api::Label']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::text_len', 'api::number_next', 'api::array_sum', 'api::record_value', 'api::list_len', 'api::Label']\nexternal=true\n",
     );
     let external_build = f.run(&["build", "--output", "external.wasm"]);
     assert!(external_build.status.success(), "{external_build:?}");
@@ -652,12 +657,12 @@ fn external_source_dependencies_build_and_flatten_nested_sidecars() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nversion='1'\n[export]\nvalue='api::value'\n",
+        "[package]\nname='geometry'\nversion='1'\n[exports]\nvalue='api::value'\n",
     );
     f.write("geometry/src/api.mb", "pub fn value() -> i32 { 42 }\n");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nanswer='api::answer'\n[dependencies.geometry]\ntype='source'\nsrc='../geometry'\nimport=['api::value']\nexternal=true\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nanswer='api::answer'\n[dependencies.geometry]\ntype='source'\npath='../geometry'\nimport=['api::value']\nexternal=true\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -665,7 +670,7 @@ fn external_source_dependencies_build_and_flatten_nested_sidecars() {
     );
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='source'\nsrc='codec'\nimport=['api::answer']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='source'\npath='codec'\nimport=['api::answer']\nexternal=true\n",
     );
     f.write(
         "src/main.mb",
@@ -707,7 +712,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\necho='api::echo'\necho_names='api::echo_names'\necho_nested='api::echo_nested'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\necho='api::echo'\necho_names='api::echo_names'\necho_nested='api::echo_nested'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -745,7 +750,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo', 'api::echo_names', 'api::echo_nested']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo', 'api::echo_names', 'api::echo_nested']\n",
     );
     f.write(
         "src/main.mb",
@@ -771,7 +776,7 @@ fn binary_package_list_boundary_deep_copies_and_cleans_owned_values() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo', 'api::echo_names', 'api::echo_nested']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo', 'api::echo_names', 'api::echo_nested']\nexternal=true\n",
     );
     let source_run = f.run(&["run"]);
     assert!(source_run.status.success(), "{source_run:?}");
@@ -802,8 +807,8 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::answer']\n",
     );
     f.write(
         "src/main.mb",
@@ -871,7 +876,7 @@ fn binary_package_function_import_runs_from_source_and_bundled_artifact() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::answer']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::answer']\nexternal=true\n",
     );
     let external_source_run = f.run(&["run"]);
     assert!(
@@ -961,7 +966,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
     let f = Fixture::new("memobits-cli-borrowed-package-result");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nprefix='api::prefix'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nprefix='api::prefix'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -988,7 +993,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::prefix']\n",
     );
     f.write(
         "src/main.mb",
@@ -1011,7 +1016,7 @@ fn binary_package_borrowed_string_results_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::prefix']\nexternal=true\n",
     );
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -1034,7 +1039,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
     let f = Fixture::new("memobits-cli-borrowed-package-record-result");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nview='api::view'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nview='api::view'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -1075,7 +1080,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::view']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::view']\n",
     );
     f.write(
         "src/main.mb",
@@ -1126,7 +1131,7 @@ fn binary_package_borrowed_string_record_results_keep_the_callers_source_alive()
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::view']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::view']\nexternal=true\n",
     );
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -1149,7 +1154,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
     let f = Fixture::new("memobits-cli-borrowed-package-array-result");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nviews='api::views'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nviews='api::views'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -1183,7 +1188,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::views']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::views']\n",
     );
     f.write(
         "src/main.mb",
@@ -1230,7 +1235,7 @@ fn binary_package_borrowed_string_arrays_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::views']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::views']\nexternal=true\n",
     );
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -1253,7 +1258,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
     let f = Fixture::new("memobits-cli-borrowed-package-enum-result");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nmake='api::make'\nViewResult='api::ViewResult'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nmake='api::make'\nViewResult='api::ViewResult'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -1293,7 +1298,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::make', 'api::ViewResult']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::make', 'api::ViewResult']\n",
     );
     f.write(
         "src/main.mb",
@@ -1338,7 +1343,7 @@ fn binary_package_borrowed_string_enum_results_keep_the_callers_source_alive() {
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::make', 'api::ViewResult']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::make', 'api::ViewResult']\nexternal=true\n",
     );
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -1358,7 +1363,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
     let f = Fixture::new("memobits-cli-nested-borrowed-package-result");
     f.write(
         "codec/project.toml",
-        "[package]\nname='codec'\nversion='1'\n[export]\nprefix='api::prefix'\n",
+        "[package]\nname='codec'\nversion='1'\n[exports]\nprefix='api::prefix'\n",
     );
     f.write(
         "codec/src/api.mb",
@@ -1386,7 +1391,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::prefix']\n",
     );
     f.write(
         "src/main.mb",
@@ -1409,7 +1414,7 @@ fn binary_package_nested_borrowed_string_options_keep_the_callers_source_alive()
 
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::prefix']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::prefix']\nexternal=true\n",
     );
     let external_run = f.run(&["run"]);
     assert!(external_run.status.success(), "{external_run:?}");
@@ -1440,8 +1445,8 @@ fn nested_binary_package_imports_are_bundled_and_instantiated_in_dependency_orde
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='binary'\nsrc='geometry.wasm'\nimport=['api::double']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='binary'\npath='geometry.wasm'\nimport=['api::double']\n",
     );
     f.write(
         "src/main.mb",
@@ -1557,7 +1562,7 @@ fn external_binary_sidecars_are_flattened_for_source_and_artifact_runs() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[dependencies.geometry]\ntype='binary'\nsrc='geometry.wasm'\nimport=['api::answer']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n[dependencies.geometry]\ntype='binary'\npath='geometry.wasm'\nimport=['api::answer']\nexternal=true\n",
     );
     f.write(
         "src/main.mb",
@@ -1706,7 +1711,7 @@ fn cli_host_profile_is_validated_before_import_free_execution() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='host-profile'\nentry='main::main'\n\n[host]\nprofile = \"cli\"\n",
+        "[package]\nname='host-profile'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "fn main() -> i32 { 42 }");
     let project = f.run(&["project"]);
@@ -1718,22 +1723,22 @@ fn cli_host_profile_is_validated_before_import_free_execution() {
 
     for (manifest, code, expected) in [
         (
-            "[package]\nname='missing-profile'\nentry='main::main'\n[host]\n",
+            "[package]\nname='missing-profile'\n[host.core]\nentry='main::main'\n",
             "PE003",
-            "host.profile is required",
+            "missing default host",
         ),
         (
-            "[package]\nname='unknown-profile'\nentry='main::main'\n[host]\nprofile = \"browser\"\n",
+            "[package]\nname='unknown-profile'\n[host.cli]\nentry='main::main'\n[host.browser]\nentry='main::run'\n",
             "PE003",
-            "unknown host profile",
+            "unsupported host",
         ),
         (
-            "[package]\nname='host-capability'\nentry='main::main'\n[host]\nprofile = \"cli\"\ncapability = \"clock\"\n",
+            "[package]\nname='host-capability'\n[host.cli]\nentry='main::main'\n[host]\nprofile = \"cli\"\ncapability = \"clock\"\n",
             "PE002",
             "invalid project manifest",
         ),
         (
-            "[package]\nname='host-import'\nentry='main::main'\n[host]\nprofile = \"cli\"\n[host.imports]\nclock = \"clock.now\"\n",
+            "[package]\nname='host-import'\n[host.cli]\nentry='main::main'\n[host]\nprofile = \"cli\"\n[host.imports]\nclock = \"clock.now\"\n",
             "PE002",
             "invalid project manifest",
         ),
@@ -1745,9 +1750,9 @@ fn cli_host_profile_is_validated_before_import_free_execution() {
 }
 
 #[test]
-fn project_inventory_labels_configured_host_imports() {
+fn project_inventory_lists_requested_capabilities() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='host-profile'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
+    f.write("project.toml", "[package]\nname='host-profile'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write("src/main.mb", "this is not valid Memobits source");
     let output = f.run(&["project"]);
     assert!(output.status.success(), "{output:?}");
@@ -1758,7 +1763,7 @@ fn project_inventory_labels_configured_host_imports() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("  import memobits:console.write_i32"),
+        stdout.contains("Required capabilities: console"),
         "{stdout}"
     );
 }

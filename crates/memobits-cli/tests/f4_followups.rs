@@ -107,7 +107,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -326,7 +326,7 @@ fn reassignment_loops_release_every_value_under_capped_memory() {
     );
     let wasm_path = f.0.join("f4-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "f4-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -545,7 +545,7 @@ fn consuming_self_can_move_an_owner_field_and_releases_the_rest() {
 
     let wasm_path = f.0.join("f4-consuming-self.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     assert_capped_memory(&wasm_path, initial, maximum);
     let wasm = f.run(&["run", "f4-consuming-self.wasm"]);
     assert!(

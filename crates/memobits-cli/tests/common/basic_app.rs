@@ -5,7 +5,7 @@ pub(crate) fn basic_app_fixture(prefix: &str, package: &str) -> Fixture {
     let fixture = Fixture::new(prefix);
     fixture.write(
         "project.toml",
-        format!("[package]\nname='{package}'\nentry='app::main'\n"),
+        format!("[package]\nname='{package}'\n[host.cli]\nentry='app::main'\n"),
     );
     fixture
 }
@@ -26,7 +26,7 @@ impl Fixture {
             "{source}: {}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
+        let from_artifact = self.run(&["run", &self.app_path()]);
         assert!(from_artifact.status.success());
         assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
         String::from_utf8(from_source.stdout).unwrap().trim().into()

@@ -6,13 +6,15 @@ mode=${2:?expected default or light}
 case "$profile" in debug|release) ;; *) exit 2 ;; esac
 case "$mode" in default|light) ;; *) exit 2 ;; esac
 
+target=${CARGO_TARGET_DIR:-target}
 if [[ "${RUNNER_OS:-}" == Windows ]]; then
-  mb="target/$profile/mb.exe"
+  mb="$target/$profile/mb.exe"
 else
-  mb="target/$profile/mb"
+  mb="$target/$profile/mb"
 fi
+runtime="$target/$profile/mb-runtime${mb##*mb}"
 project=examples/guide/project.toml
-artifact="target/ci-guide-$profile-$mode.wasm"
+artifact="$target/ci-guide-$profile-$mode.wasm"
 
 "$mb" --help
 "$mb" project --project "$project"
@@ -20,11 +22,13 @@ artifact="target/ci-guide-$profile-$mode.wasm"
 "$mb" build --project "$project" --output "$artifact"
 "$mb" run --project "$project"
 "$mb" run "$artifact"
+"$runtime" run "$artifact"
 "$mb" test --project "$project"
 "$mb" fmt --check --project "$project"
 
 if [[ "$mode" == default ]]; then
   "$mb" exec "$artifact"
+  "$runtime" exec "$artifact"
 else
   if output=$("$mb" exec "$artifact" 2>&1); then
     echo "exec unexpectedly succeeded without the wasmtime feature" >&2

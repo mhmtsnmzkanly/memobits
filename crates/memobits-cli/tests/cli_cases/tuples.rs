@@ -15,7 +15,7 @@ fn tuple_labels_are_occurrence_local_independently_of_function_order() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-label-scope'\nentry='main::main'\n",
+        "[package]\nname='tuple-label-scope'\n[host.cli]\nentry='main::main'\n",
     );
     for (index, source) in [
         include_str!(
@@ -47,7 +47,7 @@ fn user_type_named_tuple_marker_does_not_collide_with_synthetic_tuple_identity()
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-name-collision'\nentry='main::main'\n",
+        "[package]\nname='tuple-name-collision'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "type __Tuple { value: i32 } fn main() -> i32 { let value := __Tuple { value: 42 }; value.value }");
     let source = f.run(&["run"]);
@@ -92,7 +92,7 @@ fn tuples_preserve_order_across_internal_arguments_results_and_projections() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuples'\nentry='main::main'\n",
+        "[package]\nname='tuples'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -115,7 +115,7 @@ fn tuples_own_string_elements_locally_and_release_them() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-owners'\nentry='main::main'\n",
+        "[package]\nname='tuple-owners'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -136,7 +136,7 @@ fn tuple_destructuring_moves_owned_elements_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-destructure'\nentry='main::main'\n",
+        "[package]\nname='tuple-destructure'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -157,7 +157,7 @@ fn scalar_tuple_destructuring_runs_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-destructure-scalars'\nentry='main::main'\n",
+        "[package]\nname='tuple-destructure-scalars'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -178,7 +178,7 @@ fn nested_tuple_patterns_and_string_wildcards_transfer_cleanup_in_source_and_was
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-pattern-ownership'\nentry='main::main'\n",
+        "[package]\nname='tuple-pattern-ownership'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -199,7 +199,7 @@ fn nested_string_tuple_patterns_cover_final_binding_and_all_wildcards_in_source_
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-pattern-final-and-discard'\nentry='main::main'\n",
+        "[package]\nname='tuple-pattern-final-and-discard'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -220,7 +220,7 @@ fn owned_string_tuples_move_through_internal_calls_and_returns() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-owner-transport'\nentry='main::main'\n",
+        "[package]\nname='tuple-owner-transport'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -247,7 +247,7 @@ fn owned_string_tuple_transport_rejects_use_after_move_and_package_tuples() {
     );
     let moved = err(f.run(&["ownership", "move.mb"]), "BE001");
     assert!(moved.contains("pair"), "{moved}");
-    f.write("project.toml", "[package]\nname='nominal-owner-gate'\nentry='main::main'\n[export]\nforward='main::forward'\n");
+    f.write("project.toml", "[package]\nname='nominal-owner-gate'\n[host.cli]\nentry='main::main'\n[exports]\nforward='main::forward'\n");
     f.write("src/main.mb", "pub type Box { pub text: string } pub fn forward(value: Box) -> Box { value } fn main() {}");
     let nominal = f.run(&["build", "--lib", "--output", "record.wasm"]);
     assert!(nominal.status.success(), "{nominal:?}");
@@ -274,7 +274,7 @@ fn later_argument_early_return_cleans_staged_owned_tuple() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-owner-early-argument'\nentry='main::main'\n",
+        "[package]\nname='tuple-owner-early-argument'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -295,7 +295,7 @@ fn tuples_nest_in_struct_fields_and_enum_payloads() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='nested-tuples'\nentry='main::main'\n",
+        "[package]\nname='nested-tuples'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -316,7 +316,7 @@ fn labeled_tuple_initializer_reorders_written_values_to_local_alias_slots() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-labels'\nentry='main::main'\n",
+        "[package]\nname='tuple-labels'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -339,7 +339,7 @@ fn nested_tuple_identity_ignores_occurrence_local_labels_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='nested-tuple-labels'\nentry='main::main'\n",
+        "[package]\nname='nested-tuple-labels'\n[host.cli]\nentry='main::main'\n",
     );
     for (index, source_text) in [
         include_str!(

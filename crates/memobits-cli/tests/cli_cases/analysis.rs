@@ -5,7 +5,7 @@ fn ownership_project_checks_resolved_roots_and_imported_moves() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='main::main'\n[export]\nconsume='api::consume'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[exports]\nconsume='api::consume'\n",
     );
     f.write("src/api.mb", "pub fn consume(value: array<i32, 1>) {}");
     f.write(
@@ -35,7 +35,7 @@ fn ownership_project_accepts_supported_imported_calls() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n[prelude]\nother_add='math::add'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n[prelude]\nother_add='math::add'\n",
     );
     f.write("src/math.mb", "pub fn add(a: i32, b: i32) -> i32 { a + b }");
     f.write(
@@ -62,7 +62,7 @@ fn resolve_uses_target_roots_and_ignores_unreachable_sources() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "nested/project.toml",
-        "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n",
     );
     f.write(
         "nested/src/main.mb",
@@ -97,7 +97,7 @@ fn resolve_renders_source_diagnostics_and_root_errors() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='main::main'\n[export]\nadd='math::add'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n",
     );
     f.write("src/main.mb", "fn main() { unknown_name; }");
     f.write("src/math.mb", "fn add() {}");
@@ -111,7 +111,7 @@ fn resolve_renders_source_diagnostics_and_root_errors() {
     assert!(message.contains("main.mb:1:"), "{message}");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\n[export]\nadd='math::add'\n",
+        "[package]\nname='demo'\n[exports]\nadd='math::add'\n",
     );
     err(f.run(&["resolve"]), "ME001");
 }
@@ -203,7 +203,7 @@ fn project_analysis_checks_imported_call_types() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='test'\nentry='main::main'\n[export]\nadd='math::add'\n",
+        "[package]\nname='test'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n",
     );
     f.write("src/math.mb", "pub fn add(x: i32) -> i32 { x + 1 }");
     f.write("src/main.mb", "use math::add; fn main() -> i32 { add(2) }");

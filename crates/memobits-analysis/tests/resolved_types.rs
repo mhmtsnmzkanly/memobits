@@ -21,7 +21,7 @@ impl Fixture {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("project.toml"),
-            format!("[package]\nname='test'\nentry='main::main'\n{manifest_tail}"),
+            format!("[package]\nname='test'\n[host.cli]\nentry='main::main'\n{manifest_tail}"),
         )
         .unwrap();
         fs::write(root.join("src/main.mb"), main).unwrap();
@@ -214,7 +214,7 @@ fn lower_resolved_ownership_tracks_moves_across_modules() {
 #[test]
 fn library_lowering_has_only_export_roots_and_invalid_graph_returns_errors() {
     let f = Fixture::new(
-        "[export]\napi='math::api'\n",
+        "[exports]\napi='math::api'\n",
         "fn main() {}",
         "pub fn api() {}",
         "",

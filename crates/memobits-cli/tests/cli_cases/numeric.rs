@@ -13,7 +13,7 @@ fn u8_to_u32_cast_and_method_run_from_source_and_standalone_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u8-widening'\nentry='main::main'\n",
+        "[package]\nname='u8-widening'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -34,7 +34,7 @@ fn numeric_casts_reject_nonnumeric_types_and_to_u32_stays_u8_only() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u8-widening-errors'\nentry='main::main'\n",
+        "[package]\nname='u8-widening-errors'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code, message) in [
         (
@@ -69,7 +69,7 @@ fn numeric_casts_participate_in_constant_checks() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u8-widening-constants'\nentry='main::main'\n",
+        "[package]\nname='u8-widening-constants'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -131,7 +131,7 @@ fn numeric_cast_matrix_and_rust_boundaries_match_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='cast-matrix'\nentry='main::main'\n",
+        "[package]\nname='cast-matrix'\n[host.cli]\nentry='main::main'\n",
     );
     let types = [
         "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
@@ -287,7 +287,7 @@ fn u32_wrapping_add_and_mul_match_source_and_standalone_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u32-wrapping'\nentry='main::main'\n",
+        "[package]\nname='u32-wrapping'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -325,7 +325,7 @@ fn u32_wrapping_methods_reject_wrong_types_and_arity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u32-wrapping-errors'\nentry='main::main'\n",
+        "[package]\nname='u32-wrapping-errors'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code) in [
         (
@@ -348,7 +348,7 @@ fn u32_bitwise_and_shifts_match_source_and_standalone_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='u32-bit-ops'\nentry='main::main'\n",
+        "[package]\nname='u32-bit-ops'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",

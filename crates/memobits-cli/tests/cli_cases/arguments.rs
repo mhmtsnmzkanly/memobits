@@ -167,7 +167,7 @@ fn build_flags_and_command_specific_options_keep_their_rules() {
     usage_error(
         &f,
         &["run", "--entry", "main"],
-        "source run accepts only --project, --locked, --fuel, and --no-fuel-limit",
+        "source run accepts only --project, --host, --allow, --locked, --fuel, and --no-fuel-limit",
     );
     usage_error(
         &f,
@@ -214,7 +214,9 @@ fn exec_help_and_argument_errors_respect_the_feature_gate() {
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(output.stdout, root.stdout);
         assert!(output.stderr.is_empty());
-        usage_error(&f, &["exec"], "exec requires a core Wasm artifact path");
+        let missing = f.run(&["exec"]);
+        assert!(!missing.status.success());
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("project.toml"));
         usage_error(
             &f,
             &["exec", "app.wasm", "--entry"],
@@ -235,7 +237,7 @@ fn build_and_run_accept_native_output_paths_without_lossy_conversion() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project with spaces/project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write("project with spaces/src/app.mb", "fn main() -> i32 { 42 }");
     // Linux permits non-UTF-8 filenames on the CI filesystem. macOS APFS

@@ -69,7 +69,7 @@ fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
     f.write("src/main.mb", &main);
     f.write(
         "project.toml",
-        "[package]\nname='wp20'\nentry='main::main'\n[prelude]\nmarker='graphics::ping'\n",
+        "[package]\nname='wp20'\n[host.cli]\nentry='main::main'\n[prelude]\nmarker='graphics::ping'\n",
     );
     let stderr = f.rejects("TE007");
     assert!(stderr.contains(NO_EXTENSION), "{stderr}");
@@ -77,7 +77,7 @@ fn transitive_and_prelude_references_do_not_activate_an_interface_extension() {
     // Positive control: a direct module import activates it.
     f.write(
         "project.toml",
-        "[package]\nname='wp20'\nentry='main::main'\n",
+        "[package]\nname='wp20'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", format!("use graphics;\n{main}"));
     f.both("Result: i32(42)\n");

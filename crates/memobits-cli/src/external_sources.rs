@@ -5,11 +5,13 @@ use super::artifacts::{
 use super::compiler::{backend_options, build_exports, compile_with_locations, package_interface};
 use super::diagnostics::{print_warnings, project_error, source_error};
 use super::errors::{CliError, CliResult};
-use memobits_project::{DependencyKind, ExternalSourceArtifact, PackageGraph, Project};
+use memobits_project::{
+    ExternalSourceArtifact, PackageDependency, PackageGraph, PackageNode, Project,
+};
 use memobits_resolve::{resolve_packages, Target};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
@@ -20,7 +22,6 @@ pub(super) struct ExternalSourceBuilds {
     workspace: PathBuf,
     artifacts: BTreeMap<PathBuf, ExternalSourceArtifact>,
     source_overrides: BTreeMap<PathBuf, String>,
-    active: Vec<PathBuf>,
     visited: Vec<PathBuf>,
     next_artifact: u64,
 }
@@ -58,11 +59,15 @@ impl ExternalSourceBuilds {
             workspace,
             artifacts: BTreeMap::new(),
             source_overrides,
-            active: Vec::new(),
             visited: Vec::new(),
             next_artifact: 0,
         };
-        builds.visit_project(root, None)?;
+        // Check identity, selections and placement across the entire graph
+        // before replacing external source edges with their ABI artifacts.
+        let declared =
+            PackageGraph::declared_with_overrides(root.clone(), builds.source_overrides.clone())
+                .map_err(project_error)?;
+        builds.visit_project(&declared.root, None)?;
         Ok(builds)
     }
 
@@ -72,36 +77,28 @@ impl ExternalSourceBuilds {
 
     fn visit_project(
         &mut self,
-        project: &Project,
+        node: &PackageNode,
         inherited_policy: Option<MemoryPolicy>,
     ) -> CliResult<()> {
-        let policy = memory_policy_for_project(project, inherited_policy)?;
-        let manifest = project.manifest_path.clone();
-        if self.active.contains(&manifest) {
-            return Err(CliError::export(format!(
-                "package dependency cycle reaches {}",
-                manifest.display()
-            )));
-        }
+        let policy = memory_policy_for_project(&node.project, inherited_policy)?;
+        let manifest = node.project.manifest_path.clone();
         if self.visited.contains(&manifest) {
             return Ok(());
         }
-        self.active.push(manifest.clone());
-        let directory = manifest.parent().unwrap_or(Path::new("."));
-        for (alias, dependency) in &project.manifest.dependencies {
-            if dependency.kind != DependencyKind::Source {
+        for (alias, dependency) in &node.dependencies {
+            let PackageDependency::Source {
+                package, external, ..
+            } = dependency
+            else {
                 continue;
-            }
-            let child_path = directory.join(&dependency.src);
-            let child = load_source_project(&child_path).map_err(project_error)?;
-            self.visit_project(&child, Some(policy))?;
-            let child_manifest = child.manifest_path.clone();
-            if dependency.external && !self.artifacts.contains_key(&child_manifest) {
-                let built = self.build_package(child, alias, Some(policy))?;
-                self.artifacts.insert(child_manifest, built);
+            };
+            self.visit_project(package, Some(policy))?;
+            let child = &package.project;
+            if *external && !self.artifacts.contains_key(&child.manifest_path) {
+                let built = self.build_package(child.as_ref().clone(), alias, Some(policy))?;
+                self.artifacts.insert(child.manifest_path.clone(), built);
             }
         }
-        self.active.pop();
         self.visited.push(manifest);
         Ok(())
     }
@@ -151,6 +148,15 @@ impl ExternalSourceBuilds {
         let options = backend_options(project, &program, &exports)?;
         let mut bytes =
             compile_with_locations(&program, &exports, &options, &resolution, true, false)?;
+        if project
+            .manifest
+            .host
+            .as_ref()
+            .is_some_and(|target| target.strip)
+        {
+            bytes =
+                memobits_runtime::without_custom_section(&bytes, memobits_runtime::TRAP_SECTION);
+        }
         for dependency in compilation
             .binary_artifacts
             .iter()
@@ -206,7 +212,7 @@ fn memory_policy_for_project(
             .is_some_and(|child_alloc| child_alloc != parent_alloc)
         {
             return Err(CliError::export(format!(
-                "source package '{}' has a build.alloc setting that conflicts with its parent's memory policy",
+                "source package '{}' has an allocator setting that conflicts with its parent's memory policy",
                 project.manifest.package.name
             )));
         }
@@ -218,7 +224,7 @@ fn memory_policy_for_project(
                 .is_some_and(|configured| configured != pages)
             {
                 return Err(CliError::export(format!(
-                    "source package '{}' configures a different build.fixed_heap_pages value than its fixed-memory parent",
+                    "source package '{}' configures a different fixed_heap_pages value than its fixed-memory parent",
                     project.manifest.package.name
                 )));
             }
@@ -238,17 +244,4 @@ impl Drop for ExternalSourceBuilds {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.workspace);
     }
-}
-
-fn load_source_project(path: &Path) -> Result<Project, memobits_project::Error> {
-    if path.is_dir() {
-        return Project::load(path, None);
-    }
-    let canonical = fs::canonicalize(path).map_err(|error| memobits_project::Error::Io {
-        path: path.to_owned(),
-        source: error,
-    })?;
-    let parent = canonical.parent().expect("source manifest has a parent");
-    let filename = canonical.file_name().expect("source manifest has a name");
-    Project::load(parent, Some(Path::new(filename)))
 }

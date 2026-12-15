@@ -91,7 +91,7 @@ fn destructuring_respects_field_privacy_across_modules() {
     let f = make_fixture();
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='main::main'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/geom.mb",

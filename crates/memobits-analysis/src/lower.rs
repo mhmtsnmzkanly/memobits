@@ -388,20 +388,15 @@ fn lower_checked_project(
             {
                 continue;
             }
-            let root_module = project
-                .manifest
-                .package
-                .entry
-                .as_deref()
-                .unwrap_or("")
-                .split("::")
-                .next()
-                .unwrap_or("");
+            let root_module = project.manifest.entry_module().unwrap_or("");
+            let name = name
+                .strip_prefix(memobits_resolve::RAW_CONSOLE)
+                .unwrap_or(name);
             let declared = project
                 .manifest
                 .host
                 .as_ref()
-                .and_then(|host| host.imports.iter().find(|import| import.name == *name));
+                .and_then(|host| host.imports().iter().find(|import| import.name == name));
             let type_matches = |ty: &memobits_syntax::Type, expected: HostValueType| {
                 if expected == HostValueType::Bytes {
                     return ty.path.as_slice() == ["array"]
@@ -466,14 +461,14 @@ fn lower_checked_project(
             if name == "read_line" && signature_matches && !project.manifest.alloc() {
                 return Err(vec![error(
                     item.span,
-                    "read_line returns an owned string and is unavailable: the project sets `[build] alloc = false`",
+                    "read_line returns an owned string and is unavailable: the project sets `allocator='fixed'`",
                 )]);
             }
             if module_name != root_module || !signature_matches || declared.is_none() {
                 return Err(vec![error(
                     item.span,
                     format!(
-                        "external function '{name}' must use a supported CLI console signature, be declared in the application root, and match [host.imports]"
+                        "external function '{name}' must use a supported CLI console signature, be declared in the application root, and request the console capability"
                     ),
                 )]);
             }
@@ -722,30 +717,20 @@ fn lower_checked_project(
                 import.name.clone(),
             )
         } else if external {
-            let Some(import) = project
-                .manifest
-                .host
-                .as_ref()
-                .and_then(|host| host.imports.iter().find(|import| import.name == ir_name))
-            else {
+            let Some(import) = project.manifest.host.as_ref().and_then(|host| {
+                host.imports().iter().find(|import| {
+                    import.name
+                        == ir_name
+                            .strip_prefix(memobits_resolve::RAW_CONSOLE)
+                            .unwrap_or(&ir_name)
+                })
+            }) else {
                 return Err(vec![error(
                     fact.span,
-                    format!(
-                        "external function '{ir_name}' has no matching [host.imports] declaration"
-                    ),
+                    format!("external function '{ir_name}' requires a matching host capability"),
                 )]);
             };
-            if module_name
-                != project
-                    .manifest
-                    .package
-                    .entry
-                    .as_deref()
-                    .unwrap_or("")
-                    .split("::")
-                    .next()
-                    .unwrap_or("")
-            {
+            if module_name != project.manifest.entry_module().unwrap_or("") {
                 // External declarations are project-level ABI names, so only
                 // the target root may bind the manifest capability.
                 return Err(vec![error(

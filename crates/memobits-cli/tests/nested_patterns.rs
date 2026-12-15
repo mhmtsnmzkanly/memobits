@@ -13,7 +13,7 @@ fn make_fixture() -> Fixture {
     let fixture = Fixture::new("memobits-nested-patterns");
     fixture.write(
         "project.toml",
-        "[package]\nname='nested-patterns'\nentry='app::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='nested-patterns'\n[host.cli]\nentry='app::main'\nstack_size=4096\n",
     );
     fixture
 }
@@ -35,7 +35,7 @@ impl Fixture {
             "{source}: {}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let from_artifact = self.run(&["run", "target/memobits/app.wasm"]);
+        let from_artifact = self.run(&["run", &self.app_path()]);
         assert!(from_artifact.status.success());
         assert!(from_artifact.stderr.is_empty());
         assert_eq!(from_source.stdout, from_artifact.stdout, "{source}");
@@ -292,7 +292,7 @@ fn assert_capped_result(source: &str, expected: &str) {
     );
     let path = f.0.join("capped.wasm");
     let original = fs::read(&path).unwrap();
-    fs::write(&path, cap_memory(&original)).unwrap();
+    common::write_rewritten_wasm(&path, cap_memory(&original));
     let wasm = f.run(&["run", "capped.wasm"]);
     assert!(
         wasm.status.success(),

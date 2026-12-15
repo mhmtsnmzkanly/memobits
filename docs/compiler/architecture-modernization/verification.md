@@ -12,8 +12,8 @@ The [documented examples test](../../../crates/memobits-cli/tests/examples_docum
 covers the guide and each project directly under `examples/topics` or
 `examples/apps`, including [mini-games](../../../examples/apps/mini-games/README.md).
 It compares the project's documented test summary with `mb test` and its
-expected output with both source and standalone Wasm runs. The manifest
-supplies host permissions for standalone examples. Document the reason
+expected output with both source and standalone Wasm runs. The test harness
+grants requested console access with `--allow console`. Document the reason
 for any change in expected output.
 
 ```sh
@@ -31,10 +31,10 @@ cargo fmt --all -- --check
 cargo check --locked --workspace
 cargo clippy --locked --workspace --all-targets
 cargo test --locked --workspace --no-fail-fast
-cargo build --locked -p memobits-cli
+cargo build --locked -p memobits-cli -p memobits-runner
 bash .github/scripts/cli-smoke.sh debug default
-cargo test --locked -p memobits-cli --no-default-features --no-fail-fast
-cargo build --locked -p memobits-cli --no-default-features
+cargo test --locked -p memobits-cli -p memobits-runner --no-default-features --no-fail-fast
+cargo build --locked -p memobits-cli -p memobits-runner --no-default-features
 bash .github/scripts/cli-smoke.sh debug light
 ```
 

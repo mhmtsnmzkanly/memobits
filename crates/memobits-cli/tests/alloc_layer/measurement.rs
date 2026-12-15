@@ -112,8 +112,11 @@ fn repeated_map_replacements_survive_refusal_and_growth() {
     let baseline = env::var_os("MEMOBITS_BASELINE_CLI");
     let candidate = Path::new(env!("CARGO_BIN_EXE_mb"));
     for (policy, grow) in [
-        ("alloc=false\nfixed_heap_pages=1\nstack_size=10240", false),
-        ("alloc=true\nstack_size=10240", true),
+        (
+            "allocator='fixed'\nfixed_heap_pages=1\nstack_size=10240",
+            false,
+        ),
+        ("allocator='growable'\nstack_size=10240", true),
     ] {
         let project = make_fixture(policy, WORKLOAD);
         let mut reference = None;

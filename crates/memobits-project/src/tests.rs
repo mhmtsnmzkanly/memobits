@@ -139,7 +139,7 @@ impl TempDir {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("project.toml"),
-            format!("[package]\nname='{name}'\nentry='main::run'\n{extra}"),
+            format!("[package]\nname='{name}'\n[host.cli]\nentry='main::run'\n{extra}"),
         )
         .unwrap();
         fs::write(root.join("src/main.mb"), "fn run() {}\n").unwrap();
@@ -155,17 +155,17 @@ impl Drop for TempDir {
 
 #[test]
 fn mandatory_dependency_fields_and_defaults() {
-    let text = "[package]\nname='demo'\nentry='main::run'\n[dependencies.math]\ntype='binary'\nsrc='math.wasm'\nimport=[]\n";
+    let text = "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n[dependencies.math]\ntype='binary'\npath='math.wasm'\nimport=[]\n";
     let m = Manifest::parse(text).unwrap();
     assert_eq!(m.package.src, Path::new("./src"));
     assert!(!m.dependencies["math"].external);
-    for field in ["type='binary'\n", "src='math.wasm'\n", "import=[]\n"] {
+    for field in ["type='binary'\n", "path='math.wasm'\n", "import=[]\n"] {
         assert!(Manifest::parse(&text.replace(field, "")).is_err());
     }
 }
 #[test]
 fn dependency_imports_accept_qualified_names() {
-    let text = "[package]\nname='demo'\nentry='main::run'\n[dependencies.math]\ntype='binary'\nsrc='math.wasm'\nimport=['cmp::Compare']\n";
+    let text = "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n[dependencies.math]\ntype='binary'\npath='math.wasm'\nimport=['cmp::Compare']\n";
     assert!(Manifest::parse(text).is_ok());
     assert!(Manifest::parse(&text.replace("cmp::Compare", "cmp::")).is_err());
     assert!(Manifest::parse(&text.replace("binary", "unknown")).is_err());
@@ -177,8 +177,8 @@ fn loads_local_source_and_binary_dependency_nodes() {
     let dependency = temp.project(
         "geometry",
         "geometry",
-        "[export]\nPoint='math::Point'\n\
-             [dependencies.units]\ntype='source'\nsrc='../units'\nimport=[]\n",
+        "[exports]\nPoint='math::Point'\n\
+             [dependencies.units]\ntype='source'\npath='../units'\nimport=[]\n",
     );
     fs::write(dependency.join("src/math.mb"), "pub type Point = i32;\n").unwrap();
     temp.project("units", "units", "");
@@ -213,8 +213,8 @@ fn loads_local_source_and_binary_dependency_nodes() {
     let root = temp.project(
         "app",
         "app",
-        "[dependencies.geometry]\ntype='source'\nsrc='../geometry'\nimport=['math::Point']\n\
-             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=[]\nexternal=true\n",
+        "[dependencies.geometry]\ntype='source'\npath='../geometry'\nimport=['math::Point']\n\
+             [dependencies.codec]\ntype='binary'\npath='../codec.wasm'\nimport=[]\nexternal=true\n",
     );
     let project = Project::load(&root, None).unwrap();
     let graph = PackageGraph::load(project).unwrap();
@@ -326,12 +326,12 @@ fn rejects_source_dependency_cycles_and_duplicate_identities() {
     let root = temp.project(
         "root",
         "root",
-        "[dependencies.child]\ntype='source'\nsrc='../child'\nimport=[]\n",
+        "[dependencies.child]\ntype='source'\npath='../child'\nimport=[]\n",
     );
     temp.project(
         "child",
         "child",
-        "[dependencies.root]\ntype='source'\nsrc='../root'\nimport=[]\n",
+        "[dependencies.root]\ntype='source'\npath='../root'\nimport=[]\n",
     );
     let cycle = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
     assert!(cycle.to_string().contains("package dependency cycle"));
@@ -339,8 +339,8 @@ fn rejects_source_dependency_cycles_and_duplicate_identities() {
     let duplicate_root = temp.project(
         "duplicate-root",
         "duplicate-root",
-        "[dependencies.first]\ntype='source'\nsrc='../first'\nimport=[]\n\
-             [dependencies.second]\ntype='source'\nsrc='../second'\nimport=[]\n",
+        "[dependencies.first]\ntype='source'\npath='../first'\nimport=[]\n\
+             [dependencies.second]\ntype='source'\npath='../second'\nimport=[]\n",
     );
     temp.project("first", "same", "");
     temp.project("second", "same", "");
@@ -356,7 +356,7 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
     let dependency = temp.project(
         "dep",
         "dep",
-        "[export]\nValue='math::value'\nOther='math::other'\n",
+        "[exports]\nValue='math::value'\nOther='math::other'\n",
     );
     fs::write(
         dependency.join("src/math.mb"),
@@ -366,7 +366,7 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
     let missing_root = temp.project(
         "missing-root",
         "missing-root",
-        "[dependencies.dep]\ntype='source'\nsrc='../dep'\nimport=['math::absent']\n",
+        "[dependencies.dep]\ntype='source'\npath='../dep'\nimport=['math::absent']\n",
     );
     let missing = PackageGraph::load(Project::load(&missing_root, None).unwrap()).unwrap_err();
     assert!(missing
@@ -376,8 +376,8 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
     let selection_root = temp.project(
         "selection-root",
         "selection-root",
-        "[dependencies.first]\ntype='source'\nsrc='../dep'\nimport=[]\n\
-             [dependencies.second]\ntype='source'\nsrc='../dep'\nimport=['math::value']\n",
+        "[dependencies.first]\ntype='source'\npath='../dep'\nimport=[]\n\
+             [dependencies.second]\ntype='source'\npath='../dep'\nimport=['math::value']\n",
     );
     let mismatch = PackageGraph::load(Project::load(&selection_root, None).unwrap()).unwrap_err();
     assert!(mismatch.to_string().contains("select different exports"));
@@ -386,12 +386,12 @@ fn rejects_missing_or_inconsistent_source_export_selections() {
 #[test]
 fn source_dependencies_require_selected_exports_to_be_public_functions_types_or_interfaces() {
     let temp = TempDir::new();
-    let dependency = temp.project("dep", "dep", "[export]\nThing='api::Thing'\n");
+    let dependency = temp.project("dep", "dep", "[exports]\nThing='api::Thing'\n");
     fs::write(dependency.join("src/api.mb"), "type Thing = i32;\n").unwrap();
     let root = temp.project(
         "root",
         "root",
-        "[dependencies.dep]\ntype='source'\nsrc='../dep'\nimport=[]\n",
+        "[dependencies.dep]\ntype='source'\npath='../dep'\nimport=[]\n",
     );
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
     assert!(error.to_string().contains("declaration is private"));
@@ -428,7 +428,7 @@ fn external_source_dependencies_require_a_prebuilt_package_artifact() {
     let root = temp.project(
         "root",
         "root",
-        "[dependencies.dependency]\ntype='source'\nsrc='../dependency'\nimport=[]\nexternal=true\n",
+        "[dependencies.dependency]\ntype='source'\npath='../dependency'\nimport=[]\nexternal=true\n",
     );
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
     assert!(error
@@ -444,7 +444,7 @@ fn binary_dependencies_require_valid_metadata_and_selected_targets() {
     let root = temp.project(
         "root",
         "root",
-        "[dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=[]\n",
+        "[dependencies.codec]\ntype='binary'\npath='../codec.wasm'\nimport=[]\n",
     );
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
     assert!(error
@@ -470,8 +470,8 @@ fn binary_dependencies_require_valid_metadata_and_selected_targets() {
     fs::write(&binary, interface.append_to_wasm(&wasm).unwrap()).unwrap();
     fs::write(
         root.join("project.toml"),
-        "[package]\nname='root'\nentry='main::run'\n\
-             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=['api::missing']\n",
+        "[package]\nname='root'\n[host.cli]\nentry='main::run'\n\
+             [dependencies.codec]\ntype='binary'\npath='../codec.wasm'\nimport=['api::missing']\n",
     )
     .unwrap();
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
@@ -484,8 +484,8 @@ fn binary_dependencies_require_valid_metadata_and_selected_targets() {
     fs::write(&binary, mismatched.append_to_wasm(&wasm).unwrap()).unwrap();
     fs::write(
         root.join("project.toml"),
-        "[package]\nname='root'\nentry='main::run'\n\
-             [dependencies.codec]\ntype='binary'\nsrc='../codec.wasm'\nimport=['api::encode']\n",
+        "[package]\nname='root'\n[host.cli]\nentry='main::run'\n\
+             [dependencies.codec]\ntype='binary'\npath='../codec.wasm'\nimport=['api::encode']\n",
     )
     .unwrap();
     let error = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap_err();
@@ -496,15 +496,18 @@ fn binary_dependencies_require_valid_metadata_and_selected_targets() {
 #[test]
 fn validates_roots_aliases_and_typos() {
     assert!(Manifest::parse("[package]\nname='demo'").is_err());
-    assert!(Manifest::parse("[package]\nname='demo'\n[export]\nVector='math::Vec'").is_ok());
-    assert!(Manifest::parse("[package]\nname='demo'\nentry='main::' ").is_err());
-    assert!(Manifest::parse("[package]\nname='demo'\nentry='main::run'\nscr='src'").is_err());
+    assert!(Manifest::parse("[package]\nname='demo'\n[exports]\nVector='math::Vec'").is_ok());
+    assert!(Manifest::parse("[package]\nname='demo'\n[host.cli]\nentry='main::' ").is_err());
+    assert!(
+        Manifest::parse("[package]\nname='demo'\n[host.cli]\nentry='main::run'\nscr='src'")
+            .is_err()
+    );
 }
 #[test]
 fn build_stack_size_defaults_and_validates() {
-    let base = "[package]\nname='demo'\nentry='main::run'\n";
+    let base = "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n";
     assert_eq!(Manifest::parse(base).unwrap().stack_size(), 1_048_576);
-    let with = |v: &str| Manifest::parse(&format!("{base}[build]\nstack_size={v}\n"));
+    let with = |v: &str| Manifest::parse(&format!("{base}stack_size={v}\n"));
     assert_eq!(with("4194304").unwrap().stack_size(), 4_194_304);
     assert_eq!(with("4096").unwrap().stack_size(), 4096);
     assert_eq!(with("268435456").unwrap().stack_size(), MAX_STACK_SIZE);
@@ -513,11 +516,9 @@ fn build_stack_size_defaults_and_validates() {
     }
     assert!(matches!(with("'big'"), Err(Error::Toml(_))));
     assert!(matches!(with("1.5"), Err(Error::Toml(_))));
-    assert!(Manifest::parse(&format!("{base}[build]\nstack=1\n")).is_err());
+    assert!(Manifest::parse(&format!("{base}stack=1\n")).is_err());
     assert_eq!(
-        Manifest::parse(&format!("{base}[build]\n"))
-            .unwrap()
-            .stack_size(),
+        Manifest::parse(base).unwrap().stack_size(),
         DEFAULT_STACK_SIZE
     );
 }
@@ -525,7 +526,7 @@ fn build_stack_size_defaults_and_validates() {
 #[test]
 fn local_lock_is_stable_round_trips_and_tracks_source_inputs() {
     let temp = TempDir::new();
-    temp.project("geometry", "geometry", "[export]\npoint='main::point'\n");
+    temp.project("geometry", "geometry", "[exports]\npoint='main::point'\n");
     fs::write(
         temp.0.join("geometry/src/main.mb"),
         "pub fn point() -> i32 { 42 }\n",
@@ -534,7 +535,7 @@ fn local_lock_is_stable_round_trips_and_tracks_source_inputs() {
     let root = temp.project(
         "app",
         "app",
-        "[dependencies.geometry]\ntype='source'\nsrc='../geometry'\nimport=['main::point']\n",
+        "[dependencies.geometry]\ntype='source'\npath='../geometry'\nimport=['main::point']\n",
     );
     let graph = PackageGraph::load(Project::load(&root, None).unwrap()).unwrap();
     let lock = Lockfile::from_graph(&graph).unwrap();
@@ -572,22 +573,133 @@ fn local_lock_is_stable_round_trips_and_tracks_source_inputs() {
 
 #[test]
 fn fixed_heap_pages_are_only_for_fixed_memory() {
-    let base = "[package]\nname='demo'\nentry='main::run'\n[build]\n";
+    let base = "[package]\nname='demo'\n[host.cli]\nentry='main::run'\n";
     let parse = |v: &str| Manifest::parse(&format!("{base}{v}\n"));
-    assert_eq!(parse("alloc=false").unwrap().fixed_heap_pages(), 1);
+    assert_eq!(parse("allocator='fixed'").unwrap().fixed_heap_pages(), 1);
     assert_eq!(
-        parse("alloc=false\nfixed_heap_pages=2")
+        parse("allocator='fixed'\nfixed_heap_pages=2")
             .unwrap()
             .fixed_heap_pages(),
         2
     );
     for bad in [
         "fixed_heap_pages=1",
-        "alloc=true\nfixed_heap_pages=2",
-        "alloc=false\nfixed_heap_pages=0",
-        "alloc=false\nfixed_heap_pages=65535",
-        "alloc=false\nfixed_heap_pages=-1",
+        "allocator='growable'\nfixed_heap_pages=2",
+        "allocator='fixed'\nfixed_heap_pages=0",
+        "allocator='fixed'\nfixed_heap_pages=65535",
+        "allocator='fixed'\nfixed_heap_pages=-1",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn host_selection_keeps_shared_exports_and_isolates_per_host_edges() {
+    let source = r#"
+[package]
+name = "demo"
+default_host = "core"
+[exports]
+KeyIdentity = "api::KeyIdentity"
+[host.core]
+entry = "main::compute"
+allocator = "fixed"
+fixed_heap_pages = 2
+[host.cli]
+entry = "main::run"
+strip = true
+permissions.required = ["console"]
+[host.cli.dependencies.io]
+type = "source"
+path = "../io"
+import = ["io::show"]
+[host.cli.exports]
+Show = "io::show"
+"#;
+    let core = Manifest::parse(source).unwrap();
+    assert_eq!(core.package.entry.as_deref(), Some("main::compute"));
+    assert!(!core.alloc());
+    assert_eq!(core.fixed_heap_pages(), 2);
+    assert!(core.dependencies.is_empty());
+    assert_eq!(core.export.len(), 1);
+    let cli = Manifest::parse_host(source, Some("cli")).unwrap();
+    assert_eq!(cli.export.len(), 2);
+    assert!(cli.alloc());
+    assert_eq!(cli.dependencies["io"].src, "../io");
+    let host = cli.host.unwrap();
+    assert!(host.strip);
+    assert_eq!(host.permissions.required, ["console"]);
+    assert!(Manifest::parse_host(source, Some("missing")).is_err());
+    for change in [
+        source.replace("Show =", "KeyIdentity ="),
+        source.replace("path =", "src ="),
+        source.replace("required", "unknown"),
+        source.replace("strip = true", "permissions.optional = ['console']"),
+        source.replace("strip = true", "stack_size = 0"),
+        source.replace("default_host = \"core\"", "default_host = 'absent'"),
+    ] {
+        assert!(Manifest::parse(&change).is_err(), "{change}");
+    }
+}
+
+#[test]
+fn retired_manifest_tables_are_not_silently_accepted() {
+    for extra in [
+        "entry='main::run'",
+        "[build]\nalloc=true",
+        "[export]\nValue='api::value'",
+        "[host]\nprofile='cli'",
+        "[[host.imports]]\nname='write_str'",
+    ] {
+        let source = format!("[package]\nname='app'\n{extra}\n[host.cli]\nentry='main::run'");
+        assert!(Manifest::parse(&source).is_err(), "{extra}");
+    }
+}
+
+#[test]
+fn selected_host_reaches_source_dependencies_instead_of_using_their_default() {
+    let temp = TempDir::new();
+    let root = temp.project("root", "root",
+        "[host.core]\nentry='main::run'\n[dependencies.lib]\ntype='source'\npath='../lib'\nimport=['main::compute']\n");
+    temp.project(
+        "lib",
+        "lib",
+        "[host.cli.exports]\nStart='main::start'\n[host.core.exports]\nCompute='main::compute'\n",
+    );
+    fs::write(
+        temp.0.join("lib/src/main.mb"),
+        "pub fn compute() {}\npub fn start() {}\n",
+    )
+    .unwrap();
+    let core = Project::load_host(&root, None, Some("core")).unwrap();
+    let graph = PackageGraph::load(core).unwrap();
+    assert_eq!(
+        graph.compilation().project.manifest.host_name(),
+        Some("core")
+    );
+    let cli = Project::load(&root, None).unwrap();
+    assert!(PackageGraph::load(cli)
+        .unwrap_err()
+        .to_string()
+        .contains("missing export 'main::compute'"));
+}
+
+#[test]
+fn validate_selected_host_and_safe_identity_after_mutation() {
+    let library = "[package]\nname='api'\n[exports]\nX='api::X'";
+    for target in ["cli", "core"] {
+        let mut selected = Manifest::parse_host(library, Some(target)).unwrap();
+        assert_eq!(selected.host_name(), Some(target));
+        selected
+            .host
+            .as_mut()
+            .unwrap()
+            .permissions
+            .required
+            .push("unknown".into());
+        assert!(selected.validate().is_err());
+    }
+    for name in [".", "..", "../api", "api@1", "c:drive"] {
+        assert!(Manifest::parse(&library.replace("'api'", &format!("'{name}'"))).is_err());
     }
 }

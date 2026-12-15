@@ -7,7 +7,7 @@ fn scalar_fields_of_temporary_owners_run_in_source_and_wasm() {
     let f = Fixture::new("memobits-f04");
     f.write(
         "project.toml",
-        "[package]\nname='f04'\nentry='main::main'\n",
+        "[package]\nname='f04'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -33,7 +33,7 @@ fn temporary_fields_do_not_grant_owner_or_reference_access() {
     let f = Fixture::new("memobits-f04-negative");
     f.write(
         "project.toml",
-        "[package]\nname='f04-negative'\nentry='main::main'\n",
+        "[package]\nname='f04-negative'\n[host.cli]\nentry='main::main'\n",
     );
     for (body, code) in [
         ("let reference := make().x.borrow();", "TE017"),
@@ -62,7 +62,7 @@ fn heap_temporary_receivers_support_owned_and_borrowed_methods() {
     let f = Fixture::new("memobits-f04-method");
     f.write(
         "project.toml",
-        "[package]\nname='f04-method'\nentry='main::main'\n",
+        "[package]\nname='f04-method'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -91,7 +91,7 @@ fn temporary_box_receivers_support_borrow_share_and_owned_methods() {
     let f = Fixture::new("memobits-f04-box");
     f.write(
         "project.toml",
-        "[package]\nname='f04-box'\nentry='main::main'\n",
+        "[package]\nname='f04-box'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -121,7 +121,7 @@ fn temporary_boxed_text_and_list_support_read_methods() {
     let f = Fixture::new("memobits-f04-box-builtins");
     f.write(
         "project.toml",
-        "[package]\nname='f04-box-builtins'\nentry='main::main'\n",
+        "[package]\nname='f04-box-builtins'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -152,7 +152,7 @@ fn temporary_box_view_cannot_escape_or_mutate_borrowed_owner() {
     let f = Fixture::new("memobits-f04-box-builtins-negative");
     f.write(
         "project.toml",
-        "[package]\nname='f04-box-negative'\nentry='main::main'\n",
+        "[package]\nname='f04-box-negative'\n[host.cli]\nentry='main::main'\n",
     );
     for body in [
         "let v := text().view(0, 1);",
@@ -182,7 +182,7 @@ fn temporary_aggregate_borrow_arguments_run_without_escaping() {
     let f = Fixture::new("memobits-f04-temporary-borrow");
     f.write(
         "project.toml",
-        "[package]\nname='f04-borrow'\nentry='main::main'\n",
+        "[package]\nname='f04-borrow'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -208,7 +208,7 @@ fn temporary_borrow_handles_supported_aggregate_kinds_and_rejects_escape() {
     let f = Fixture::new("memobits-f04-borrow-kinds");
     f.write(
         "project.toml",
-        "[package]\nname='f04-borrow-kinds'\nentry='main::main'\n",
+        "[package]\nname='f04-borrow-kinds'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::Box;
@@ -267,7 +267,7 @@ fn temporary_aggregate_projections_can_be_read_without_moving_fields() {
     let f = Fixture::new("memobits-f04-projections");
     f.write(
         "project.toml",
-        "[package]\nname='f04-projections'\nentry='main::main'\n",
+        "[package]\nname='f04-projections'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::Box;
@@ -302,7 +302,7 @@ fn temporary_projected_owners_lend_for_match_and_iteration() {
     let f = Fixture::new("memobits-f04-projection-loans");
     f.write(
         "project.toml",
-        "[package]\nname='f04-projection-loans'\nentry='main::main'\n",
+        "[package]\nname='f04-projection-loans'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -338,7 +338,7 @@ fn indexing_owned_temporary_call_results_runs_in_source_and_wasm() {
     let f = Fixture::new("memobits-f04-index");
     f.write(
         "project.toml",
-        "[package]\nname='f04-index'\nentry='main::main'\n",
+        "[package]\nname='f04-index'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -366,7 +366,7 @@ fn temporary_collection_index_preserves_order_and_move_rules() {
     let f = Fixture::new("memobits-f04-index-rules");
     f.write(
         "project.toml",
-        "[package]\nname='f04-index-rules'\nentry='main::main'\n",
+        "[package]\nname='f04-index-rules'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::List;
@@ -409,7 +409,7 @@ fn temporary_lists_support_owned_mutation_results() {
     let f = Fixture::new("memobits-f04-list-mutation");
     f.write(
         "project.toml",
-        "[package]\nname='f04-list-mutation'\nentry='main::main'\n",
+        "[package]\nname='f04-list-mutation'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::Box;
@@ -442,7 +442,7 @@ fn literal_temporary_projections_run_in_source_and_wasm() {
     let f = Fixture::new("memobits-f04-literal");
     f.write(
         "project.toml",
-        "[package]\nname='f04-literal'\nentry='main::main'\n",
+        "[package]\nname='f04-literal'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -473,7 +473,7 @@ fn index_temporary_array_literals_and_repetitions() {
     let f = Fixture::new("memobits-f04-literal-index");
     f.write(
         "project.toml",
-        "[package]\nname='f04-literal-index'\nentry='main::main'\n",
+        "[package]\nname='f04-literal-index'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -504,7 +504,7 @@ fn project_conditional_and_block_temporary_owners() {
     let f = Fixture::new("memobits-f04-conditional");
     f.write(
         "project.toml",
-        "[package]\nname='f04-conditional'\nentry='main::main'\n",
+        "[package]\nname='f04-conditional'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -533,7 +533,7 @@ fn move_fields_from_temporary_structs_and_tuples() {
     let f = Fixture::new("memobits-f04-temporary-move");
     f.write(
         "project.toml",
-        "[package]\nname='f04-temporary-move'\nentry='main::main'\n",
+        "[package]\nname='f04-temporary-move'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -578,7 +578,7 @@ fn move_nested_fields_from_temporary_aggregate_chains() {
     let f = Fixture::new("memobits-f04-nested-move");
     f.write(
         "project.toml",
-        "[package]\nname='f04-nested-move'\nentry='main::main'\n",
+        "[package]\nname='f04-nested-move'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::List;
@@ -608,7 +608,7 @@ fn move_field_out_of_temporary_box() {
     let f = Fixture::new("memobits-f04-box-move");
     f.write(
         "project.toml",
-        "[package]\nname='f04-box-move'\nentry='main::main'\n",
+        "[package]\nname='f04-box-move'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::Box;
@@ -631,7 +631,7 @@ fn move_owned_elements_from_temporary_lists() {
     let f = Fixture::new("memobits-f04-list-move");
     f.write(
         "project.toml",
-        "[package]\nname='f04-list-move'\nentry='main::main'\n",
+        "[package]\nname='f04-list-move'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -669,7 +669,7 @@ fn borrow_fields_and_elements_of_temporary_owners_for_direct_calls() {
     let f = Fixture::new("memobits-f04-temporary-projection-borrow");
     f.write(
         "project.toml",
-        "[package]\nname='f04-temp-projection-borrow'\nentry='main::main'\n",
+        "[package]\nname='f04-temp-projection-borrow'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::List;
@@ -698,7 +698,7 @@ fn share_temporary_owners_and_projections_with_direct_calls() {
     let f = Fixture::new("memobits-f04-temporary-share");
     f.write(
         "project.toml",
-        "[package]\nname='f04-temp-share'\nentry='main::main'\n",
+        "[package]\nname='f04-temp-share'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", r#"
 use alloc::List;
@@ -736,7 +736,7 @@ fn string_fields_share_through_owned_and_forwarded_paths_without_aliasing() {
     let f = Fixture::new("memobits-f04-string-field-share");
     f.write(
         "project.toml",
-        "[package]\nname='f04-string-field-share'\nentry='main::main'\n",
+        "[package]\nname='f04-string-field-share'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -788,7 +788,7 @@ fn move_fields_through_temporary_list_indices_and_box_chains() {
     let f = Fixture::new("memobits-f04-chains");
     f.write(
         "project.toml",
-        "[package]\nname='f04-chains'\nentry='main::main'\n",
+        "[package]\nname='f04-chains'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -856,7 +856,7 @@ fn consuming_a_temporary_box_receiver_requires_one_box_level() {
     let f = Fixture::new("memobits-f04-nested-box");
     f.write(
         "project.toml",
-        "[package]\nname='nested-box'\nentry='main::main'\n",
+        "[package]\nname='nested-box'\n[host.cli]\nentry='main::main'\n",
     );
     let declarations = "type Point { x: i32 } extend { fn eat(self) -> i32 { self.x } }
 fn make() -> Box<Box<Point>> { Box(Box(Point { x: 42 })) }";

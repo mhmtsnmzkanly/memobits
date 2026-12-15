@@ -21,29 +21,34 @@ run only as Wasm.
 - The default manifest is `project.toml`; `--project PATH` selects another.
   Sources are rooted at `[package].src`, default `./src`, resolved relative to
   the manifest's directory. Source files map to modules by path.
-- `[package]` holds the name, optional version and the application entry.
-  Only code reachable from the selected roots (entry or exports) is compiled.
-- `[export]` maps external names to public internal definitions. Source
-  packages can export functions, types and interfaces. The
-  [binary package format](package-dependencies.md) has a narrower contract.
-  Exporting a private definition is an error. `[prelude]` maps short names
-  that every module can use without `use`.
-- Dependencies are declared under `[dependencies.<alias>]` with a mandatory
-  `type` (`source` or `binary`), `src` path and `import` list. `import = []`
-  selects every public export; listed paths name the dependency's internal
-  target paths (the right-hand side of its `[export]` table), not aliases.
-  `external = true` keeps a dependency as a separate artifact; the default
-  `false` bundles it. Package cycles are rejected.
-- `[build]` holds `stack_size` (bytes, default 1 MiB, a multiple of 16 from
-  4 KiB to 256 MiB), `alloc` (default `true`) and `fixed_heap_pages`.
-  Unknown manifest fields are rejected.
+- `[package]` holds `name`, optional `version`, `src` and `default_host`
+  (default `cli`). Names and versions use ASCII letters, digits, dots,
+  underscores, plus and minus. The components `.` and `..` are reserved.
+- `[host.cli]` and `[host.core]` can each select an application `entry`,
+  `allocator` (`"growable"` by default or `"fixed"`), `fixed_heap_pages`,
+  `stack_size` (default 1 MiB, multiple of 16 from 4 KiB through 256 MiB),
+  `strip` and `permissions`. The freestanding `core` host has no capabilities.
+  Select the build with `--host NAME`. Each source dependency inherits the
+  host selection. A library with only shared declarations works on either.
+- `[exports]` maps aliases to public function and type definitions. Source
+  packages can also export interfaces such as `KeyIdentity`. The
+  [binary contract](package-dependencies.md) has a narrower interface.
+  `[prelude]` provides short names to every module.
+- `[dependencies.<alias>]` requires `type` (`source` or `binary`), `path`
+  and `import`. Use `import = []` for all public exports or list internal
+  target paths. `external = true` keeps a separate artifact. Bundling is
+  the default. Cycles are rejected.
+- `[host.<name>.dependencies.<alias>]` and `[host.<name>.exports]` add
+  host-specific names. Duplicate aliases and unknown fields are errors.
+  The old `[build]`, `[package].entry`, `[export]`, dependency `src` and
+  `[[host.imports]]` forms are rejected.
 - Identifiers, diagnostics, comments and documentation are in English.
 - Builds are deterministic: the same input and compiler produce the same
   bytes. A failed build never replaces an existing artifact.
 
 **Limits.** Remote dependency fetching is not supported. There is no stable
 external ABI yet; package and Component ABIs are experimental and versioned.
-The manifest is being redesigned per host (see section 15).
+See the [artifact header](artifact-header.md) for the execution metadata.
 
 ## 2. Bindings and values
 
@@ -535,7 +540,7 @@ in interface declarations is rejected (SE002).
 **What it is.** One Wasm linear memory, laid out as reserved bytes, the
 stack, static data, then the heap. Core operations work with either memory
 setting, including operations that allocate. The alloc layer requires
-`alloc = true` and platform operations need a host.
+`allocator = "growable"` and platform operations need a host.
 
 **Rules.**
 
@@ -543,8 +548,8 @@ setting, including operations that allocate. The alloc layer requires
   IR and ownership analysis do not observe it.
 - A frame that cannot fit the configured stack is a compile error; dynamic
   stack exhaustion is a controlled trap (RE008).
-- `alloc = true` (default) lets memory grow within runtime limits.
-  `alloc = false` fixes memory at instantiation; Lists, Box values, owned
+- `allocator = "growable"` (default) lets memory grow within runtime limits.
+  `allocator = "fixed"` fixes memory at instantiation; Lists, Box values, owned
   closure environments and allocating String operations use a reusable pool
   of `fixed_heap_pages` pages (estimated from known capacities when omitted)
   and normally trap when it is exhausted. Automatic sizing recognizes
@@ -577,20 +582,36 @@ setting, including operations that allocate. The alloc layer requires
 **Rules.**
 
 - `mb run` and `mb test` use Wasmi (fuel limits, detailed trap reports);
-  `mb exec` runs built artifacts and Components with Wasmtime.
+  `mb exec` runs source projects, built artifacts and Components with Wasmtime.
 - A trap discards the instance; it is never caught or resumed. Traps carry a
   reason code and, unless stripped, a source location.
-- The CLI host profile (`[host] profile = "cli"`) provides typed console
+- The CLI host profile (`[host.cli]`) provides typed console
   imports: `write_i32`, `read_scalar`, `write_scalar`, `write_str` (no guest
   allocation), `read_line` (alloc layer) and the allocation-free
-  `read_into` / `read_line_into`. Host access is granted only through the
-  manifest.
+  `read_into` / `read_line_into`. Declare imports through `extern fn`. Set
+  `permissions.required = ["console"]` to request console access. The
+  runner fixes the granted set at startup using `--allow console` or
+  `--allow all`. A required capability without a grant stops execution
+  before the guest starts. The [header](artifact-header.md) carries requests.
+  The JSON locator carries paths and hashes.
+- With `permissions.optional = ["console"]`, each console declaration
+  in the entry module returns its usual value followed by `! Permission`.
+  For example, use `extern fn write_i32(n: i32) -> () ! Permission;`.
+  Without the grant the call returns `Err(Permission { code: 1 })`
+  without reading input, writing output or modifying a buffer. Arguments
+  are still evaluated. Granted calls return `Ok(value)`. EOF, malformed
+  input and host failures retain the existing operation-specific behavior.
+  A console target can query `Permission::console() -> bool` in its entry
+  module. See the [report example](../../examples/topics/optional-console/README.md).
+- `mb-runtime run FILE.wasm` and `mb-runtime exec FILE.wasm` use the
+  same artifact loader and grant checks. This runtime-only distribution
+  requires a versioned header. It accepts no project or source inputs.
 - The Component Model is the external ABI direction. `mb build --component`
   supports the shapes in the [Component contract](component-model-contract.md).
 - Warnings use a non-failing channel: they never change the exit status or
   hide errors.
 
-**Limits.** Artifacts with host imports need `--project`. File, network,
+**Limits.** File, network,
 clock and other capabilities are not available.
 
 ## 14. Tests and formatting
@@ -623,62 +644,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 - Contextual payload variants.
 - Collections continue from the
   [collection next steps](../compiler/architecture-modernization/core-and-collections.md#next-steps).
-
-**Project manifest per host.** The manifest becomes host-aware so one
-project can build for several hosts (for example `cli` and later `web`):
-
-- `[package]` keeps `name`, `version`, `src` (default `./src`, relative to the
-  manifest) and adds `default_host`.
-- `[host.<name>]` holds `entry`, `allocator`, `fixed_heap_pages`,
-  `stack_size`, `strip` and `permissions`. The `[build]` table and
-  `[package].entry` move here.
-- Shared `[dependencies.<alias>]` use `type`, `path` (renamed from `src`),
-  `import` (internal target paths) and `external`.
-  `[host.<name>.dependencies.<alias>]` adds host-specific dependencies.
-- `[exports]` (renamed from `[export]`) holds shared exports;
-  `[host.<name>.exports]` holds host-specific ones. Exports name functions
-  and types. Source packages can also export interfaces such as
-  `KeyIdentity` through the same tables.
-- Host function imports are derived from `extern fn` declarations; the
-  manifest lists only permissions. Types provided by a host are not
-  supported.
-- `mb build` builds `default_host`; `mb build --host X` builds another, into
-  `target/<host>/<name>.wasm`. A CLI flag overrides the manifest (for
-  example `--strip`).
-- The old schema is rejected outright; there is no migration path.
-
-**Host capability permissions.**
-
-- Permissions are granted per capability (`console`, `clock`, ...), not per
-  function. The artifact records what it requests, split into `required`
-  and `optional`; the runner grants with `--allow console,clock` or
-  `--allow all`. A capability is never granted by the artifact alone.
-- A missing `required` permission stops the program before it starts and
-  names the flag. A missing `optional` permission makes the capability's
-  calls return an error value instead of trapping; the language gains a
-  `Permission` type so a program can check what it was granted.
-- Fix the granted set once at startup for the entire run.
-
-**Self-describing artifacts.** An artifact carries a header (a Wasm custom
-section) with its package, kind (application or library), host, entry,
-memory settings, requested permissions and dependencies (name, version,
-content hash). It never contains URLs or file paths. `mb build` also writes an
-external manifest (`<name>.json`) beside the artifact that locates the
-module and its dependencies with hashes; permissions are not repeated there.
-The runner validates the Wasm, reads the header, resolves and hash-checks
-dependencies, checks permissions and then instantiates. Header and external
-manifest come from one serializable structure. The [header](artifact-header.md)
-uses postcard and the external locator uses JSON. ABI sections stay separate.
-
-**Command line.**
-
-- `mb run` and `mb exec` build first when given a project and run directly
-  when given a `.wasm` file; they differ only in the engine.
-- `analyze`, `ownership`, `ownership-project`, `syntax` and `lock` become
-  `mb check` subcommands or flags; their old names remain as aliases.
-- New commands: `mb init`, `mb info` (today `project`), `mb deps`, `mb clean`.
-- A runtime-only distribution contains only `run` and `exec` and relies on
-  the artifact header instead of a manifest.
 
 ## 16. Not adopted
 

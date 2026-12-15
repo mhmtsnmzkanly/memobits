@@ -15,7 +15,7 @@ pub use text::byte_length as reexported_byte_length;
 // name or a non-capturing literal is a fresh value at each mention, so
 // `apply(inc, 1)` twice needs no copy. Function values have no equality (`==`
 // is rejected), cannot be exported or returned by `main`, and capture-free ones
-// need no heap, so they work with `[build] alloc = false`.
+// need no heap, so they work with `[host.cli] allocator = "fixed"`.
 //
 // Anonymous functions that refer to a local of the enclosing function are
 // closures: non-escaping ones (`borrow fn(...)` / `share fn(...)` parameters)
@@ -415,7 +415,7 @@ test fn function_types_with_closures_and_lists() {
 // (a variant of a compiler-made enum per function signature), or is empty for a
 // function without captures: releasing it is then a no-op check. `fn` and `var
 // fn` of one signature share the representation. With
-// `[build] alloc = false`, owned captures use the configured reusable pool and
+// `[host.cli] allocator = "fixed"`, owned captures use the configured reusable pool and
 // trap if the environment cannot fit. Fixed-pool reuse and exhaustion are
 // covered by the CLI closure tests; a non-capturing function value never allocates.
 fn make_adder(n: i64) -> fn(i64) -> i64 { fn(x) => x + n }

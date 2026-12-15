@@ -22,7 +22,7 @@ fn make_fixture() -> Fixture {
     let fixture = Fixture::new("memobits-d1-nested");
     fixture.write(
         "project.toml",
-        "[package]\nname='d1-nested'\nentry='main::main'\n",
+        "[package]\nname='d1-nested'\n[host.cli]\nentry='main::main'\n",
     );
     fixture
 }

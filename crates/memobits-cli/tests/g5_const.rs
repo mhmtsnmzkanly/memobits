@@ -11,11 +11,11 @@ fn project(f: &Fixture, build: &str, source: &str) {
     let build = if build.is_empty() {
         String::new()
     } else {
-        format!("[build]\n{build}\n")
+        format!("{build}\n")
     };
     f.write(
         "project.toml",
-        format!("[package]\nname='g5'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='g5'\n[host.cli]\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }
@@ -191,7 +191,7 @@ fn string_constants_are_static_literals_without_the_alloc_layer() {
     let f = Fixture::new("memobits-g5-const");
     project(
         &f,
-        "alloc = false",
+        "allocator='fixed'",
         include_str!("fixtures/g5_const/no_alloc_strings.mb"),
     );
     run_source_and_wasm(&f);
@@ -614,7 +614,7 @@ fn const_arrays_work_from_source_wasm_and_no_alloc() {
     );
     project(
         &f,
-        "alloc = false",
+        "allocator='fixed'",
         "use tables::{LEN, WEIGHTS, GRID, FLAGS, LETTERS, REPEATED, EMPTY, FIRST_SECRET};\n\
          const DERIVED: i32 = GRID[1][2] + [10, 20][1];\n\
          const SCALES: array<f32, 2> = [1.5, 2.5];\n\
@@ -669,7 +669,7 @@ fn const_arrays_work_from_source_wasm_and_no_alloc() {
          }\n",
     );
     run_source_and_wasm(&f);
-    // Verify alloc = false produces no heap growth.
+    // Verify allocator='fixed' produces no heap growth.
     let wasm = fs::read(f.0.join("g5.wasm")).unwrap();
     if let Some(memory) = wasmparser::Parser::new(0)
         .parse_all(&wasm)

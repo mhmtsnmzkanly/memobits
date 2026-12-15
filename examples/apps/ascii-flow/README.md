@@ -1,6 +1,6 @@
 # Interactive ASCII flowchart renderer
 
-An experimental terminal tool for the `[host] profile = "cli"` host. Each line
+An experimental terminal tool for the `[host.cli]` host. Each line
 you type is a small Mermaid-like statement. The program keeps every node and
 edge it has seen and redraws the whole diagram as ASCII boxes and arrows.
 
@@ -35,13 +35,12 @@ Run from the repository root. Input comes from standard input, so pipe a file
 of statements, one per line:
 
 ```sh
-printf 'A[Start] --> B[Process]\nB[Process] --> C[Done]\nexit\n' | cargo run -p memobits-cli -- run --project examples/apps/ascii-flow/project.toml
+printf 'A[Start] --> B[Process]\nB[Process] --> C[Done]\nexit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/ascii-flow/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/ascii-flow/project.toml
-cargo run -p memobits-cli -- run examples/apps/ascii-flow/target/memobits/app.wasm --project examples/apps/ascii-flow/project.toml < statements.txt
+cargo run -p memobits-cli -- run examples/apps/ascii-flow/target/cli/ascii-flow.wasm --allow console < statements.txt
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` does).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Tests
 
@@ -49,7 +48,7 @@ project manifest for its CLI host imports (as `text-io` does).
 and rendering one edge between two nodes, checking the exact ASCII layout.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/ascii-flow/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/ascii-flow/project.toml --allow console
 ```
 
 The report ends with:

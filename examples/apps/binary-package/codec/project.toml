@@ -2,7 +2,7 @@
 name = "codec"
 version = "1.0.0"
 
-[export]
+[exports]
 echo = "api::echo"
 prefix = "api::prefix"
 nested_prefix = "api::nested_prefix"

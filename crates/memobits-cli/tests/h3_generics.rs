@@ -24,7 +24,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h3",
-        &format!("[package]\nname='h3'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h3'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         modules,
     )
 }
@@ -506,7 +506,7 @@ fn main() -> u32 {
     let f = make_fixture(&source);
     fs::write(
         f.0.join("project.toml"),
-        "[package]\nname='h3'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='h3'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     )
     .unwrap();
     let t = TEXT_BYTES as u64;
@@ -536,7 +536,7 @@ fn main() -> u32 {
     assert_eq!(text(&wasm.stdout), format!("Result: i32({expected})\n"));
     let path = f.0.join("owners.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "owners.wasm"]);
     assert!(
         wasm.status.success(),

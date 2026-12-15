@@ -10,7 +10,7 @@ use project_support::project_fixture;
 fn named_calls_preserve_evaluation_order_and_defaults() {
     let project = project_fixture(
         "memobits-named-order",
-        "[package]\nname='named-order'\nentry='main::main'\n",
+        "[package]\nname='named-order'\n[host.cli]\nentry='main::main'\n",
         &[(
             "main",
             r#"
@@ -39,7 +39,7 @@ fn main() -> i32 {
 fn reordered_owned_arguments_cannot_move_the_same_value_twice() {
     let project = project_fixture(
         "memobits-named-moves",
-        "[package]\nname='named-moves'\nentry='main::main'\n",
+        "[package]\nname='named-moves'\n[host.cli]\nentry='main::main'\n",
         &[(
             "main",
             r#"

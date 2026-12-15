@@ -95,7 +95,7 @@ fn assert_bounded(name: &str, source: &str, expected: u32) {
     let f = Fixture::new("memobits-fw07-memory");
     f.write(
         "project.toml",
-        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
     let run = f.run(&["run"]);
@@ -117,7 +117,7 @@ fn assert_bounded(name: &str, source: &str, expected: u32) {
     );
     let path = f.0.join("app.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "app.wasm"]);
     assert!(
         wasm.status.success(),

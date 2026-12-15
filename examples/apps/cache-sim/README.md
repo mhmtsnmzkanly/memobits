@@ -1,6 +1,6 @@
 # cache-sim
 
-Direct-mapped / set-associative LRU cache hit-rate simulator (`[build] alloc = false`).
+Direct-mapped / set-associative LRU cache hit-rate simulator (`[host.cli] allocator = "fixed"`).
 
 Modules: `cache.mb` (cache record of `array<u32, 64>` tags and LRU stamps, `access`, `hit_percent`),
 `trace.mb` (sequential, strided and LCG-random address traces), `main.mb` (report via `write_str`/`write_scalar`).
@@ -10,9 +10,9 @@ Line size is 16 bytes; `ways == 1` is direct-mapped. Features exercised: numeric
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/cache-sim/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/cache-sim/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/cache-sim/project.toml
-cargo run -p memobits-cli -- run examples/apps/cache-sim/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/cache-sim/target/cli/cache-sim.wasm --allow console
 ```
 
 ## Tests
@@ -20,7 +20,7 @@ cargo run -p memobits-cli -- run examples/apps/cache-sim/target/memobits/app.was
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/cache-sim/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/cache-sim/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

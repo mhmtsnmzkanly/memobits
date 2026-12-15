@@ -17,7 +17,7 @@ be `Err` codes are `assert` calls in each module's `test fn` items.
 cargo run -p memobits-cli -- project --project examples/topics/basics/project.toml
 cargo run -p memobits-cli -- run --project examples/topics/basics/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/basics/project.toml
-cargo run -p memobits-cli -- run examples/topics/basics/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/basics/target/cli/basics.wasm
 ```
 
 ## Tests

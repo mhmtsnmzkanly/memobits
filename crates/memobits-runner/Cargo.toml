@@ -1,0 +1,22 @@
+[package]
+name = "memobits-runner"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mb-runtime"
+path = "src/main.rs"
+
+[features]
+default = ["wasmtime"]
+wasmtime = ["memobits-runtime/wasmtime"]
+
+[dependencies]
+memobits-runtime = { path = "../memobits-runtime" }
+memobits-package-abi = { path = "../memobits-package-abi" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+
+[dev-dependencies]
+wat = "1.263.0"

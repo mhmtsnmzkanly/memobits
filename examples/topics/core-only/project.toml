@@ -1,8 +1,9 @@
 [package]
 name = "core-only"
 version = "0.1.0"
-entry = "main::main"
 
 # No growth. This program uses no heap operations.
-[build]
-alloc = false
+
+[host.cli]
+entry = "main::main"
+allocator = "fixed"

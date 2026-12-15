@@ -27,25 +27,51 @@ fn console_text_io_preserves_utf8_line_endings_and_eof_across_execution_modes() 
     let fixture = fixture();
     let expected = [TEXT, b"Result: i32(0)\n"].concat();
 
-    let source = fixture.run_with_stdin(&["run"], TEXT);
+    let source = fixture.run_with_stdin(&["run", "--allow", "console"], TEXT);
     assert_echo(&source, &expected, "source / Wasmi");
 
     let build = fixture.run(&["build", "--output", "core.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let core = fixture.run_with_stdin(&["run", "core.wasm", "--project", "project.toml"], TEXT);
+    let core = fixture.run_with_stdin(
+        &[
+            "run",
+            "core.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ],
+        TEXT,
+    );
     assert_echo(&core, &expected, "core Wasm / Wasmi");
 
     #[cfg(feature = "wasmtime")]
     {
-        let exec =
-            fixture.run_with_stdin(&["exec", "core.wasm", "--project", "project.toml"], TEXT);
+        let exec = fixture.run_with_stdin(
+            &[
+                "exec",
+                "core.wasm",
+                "--project",
+                "project.toml",
+                "--allow",
+                "console",
+            ],
+            TEXT,
+        );
         assert_echo(&exec, &expected, "core Wasm / Wasmtime");
 
         let component_build =
             fixture.run(&["build", "--component", "--output", "text.component.wasm"]);
         assert!(component_build.status.success(), "{component_build:?}");
         let component = fixture.run_with_stdin(
-            &["exec", "text.component.wasm", "--project", "project.toml"],
+            &[
+                "exec",
+                "text.component.wasm",
+                "--project",
+                "project.toml",
+                "--allow",
+                "console",
+            ],
             TEXT,
         );
         assert_echo(&component, &expected, "Component / Wasmtime");
@@ -90,7 +116,11 @@ fn console_text_io_rejects_invalid_and_truncated_utf8() {
 
     for (input, label) in [(&b"\xff"[..], "invalid"), (&b"\xe2\x82"[..], "truncated")] {
         for mode in &modes {
-            let args = mode.iter().map(String::as_str).collect::<Vec<_>>();
+            let args = mode
+                .iter()
+                .map(String::as_str)
+                .chain(["--allow", "console"])
+                .collect::<Vec<_>>();
             let output = fixture.run_with_stdin(&args, input);
             assert!(!output.status.success(), "{label}, {mode:?}: {output:?}");
             assert!(output.stdout.is_empty(), "{label}, {mode:?}: {output:?}");

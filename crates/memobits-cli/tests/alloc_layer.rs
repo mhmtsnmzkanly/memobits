@@ -10,32 +10,32 @@ use common::Fixture;
 use project_support::project_fixture;
 use std::{fs, process::Output};
 
-/// A project whose manifest has the given `[build]` body (may be empty).
+/// A project whose manifest has the given `[host.cli]` body (may be empty).
 fn make_fixture(build: &str, main: &str) -> Fixture {
     let build = if build.is_empty() {
         String::new()
     } else {
-        format!("[build]\n{build}\n")
+        format!("{build}\n")
     };
     project_fixture(
         "memobits-alloc-layer",
-        &format!("[package]\nname='layers'\nentry='main::main'\n{build}"),
+        &format!("[package]\nname='layers'\n[host.cli]\nentry='main::main'\n{build}"),
         &[("main", main)],
     )
 }
 
 impl Fixture {
-    /// Rewrite the manifest with another `[build]` body, keeping the sources
+    /// Rewrite the manifest with another `[host.cli]` body, keeping the sources
     /// (so artifacts compare byte for byte, trap metadata paths included).
     fn set_build(&self, build: &str) {
         let build = if build.is_empty() {
             String::new()
         } else {
-            format!("[build]\n{build}\n")
+            format!("{build}\n")
         };
         fs::write(
             self.0.join("project.toml"),
-            format!("[package]\nname='layers'\nentry='main::main'\n{build}"),
+            format!("[package]\nname='layers'\n[host.cli]\nentry='main::main'\n{build}"),
         )
         .unwrap();
     }
@@ -84,7 +84,7 @@ fn list_imports_work_in_every_form() {
             ),
         ),
     ] {
-        for build in ["", "alloc = true", "alloc = false"] {
+        for build in ["", "allocator='growable'", "allocator='fixed'"] {
             let project = make_fixture(build, &source);
             let run = project.run(&["run"]);
             succeeds(&run);
@@ -97,7 +97,7 @@ fn list_imports_work_in_every_form() {
 #[test]
 fn fixed_pool_works_in_source_standalone_tests_and_components() {
     let source = include_str!("../../../examples/topics/fixed-list/src/main.mb");
-    let project = make_fixture("alloc = false", source);
+    let project = make_fixture("allocator='fixed'", source);
     let bytes = project.artifact("list.wasm");
     let fixed = shape(&bytes);
     let (pages, max) = fixed.memory.unwrap();
@@ -126,11 +126,11 @@ fn fixed_pool_works_in_source_standalone_tests_and_components() {
         succeeds(&run);
         assert_eq!(stdout(&run), "Result: i32(100)\n");
     }
-    project.set_build("alloc = false\nfixed_heap_pages = 2");
+    project.set_build("allocator='fixed'\nfixed_heap_pages = 2");
     let larger = shape(&project.artifact("two.wasm"));
     assert_eq!(larger.memory, Some((pages + 1, Some(pages + 1))));
     assert!(!larger.grows);
-    project.set_build("alloc = true");
+    project.set_build("allocator='growable'");
     let growable = shape(&project.artifact("grow.wasm"));
     assert!(growable.grows);
     assert_eq!(growable.memory.unwrap().0 + 1, pages);
@@ -146,7 +146,7 @@ fn fixed_heap_sizes_known_list_capacity_requests_without_growth() {
             if first.capacity() >= CAPACITY && second.capacity() >= CAPACITY { 1 } else { 0 }
         }
     "#;
-    let project = make_fixture("alloc = false\nstack_size = 4096", source);
+    let project = make_fixture("allocator='fixed'\nstack_size = 4096", source);
     let bytes = project.artifact("auto.wasm");
     let fixed = shape(&bytes);
     assert!(!fixed.grows);
@@ -155,7 +155,7 @@ fn fixed_heap_sizes_known_list_capacity_requests_without_growth() {
     succeeds(&run);
     assert_eq!(stdout(&run), "Result: i32(1)\n");
 
-    project.set_build("alloc = false\nstack_size = 4096\nfixed_heap_pages = 1");
+    project.set_build("allocator='fixed'\nstack_size = 4096\nfixed_heap_pages = 1");
     let explicit = project.run(&["run"]);
     assert!(!explicit.status.success(), "{explicit:?}");
     assert!(
@@ -184,7 +184,7 @@ fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
             42
         }
     "#;
-    let project = make_fixture("alloc=false\nstack_size=4096", source);
+    let project = make_fixture("allocator='fixed'\nstack_size=4096", source);
     let bytes = project.artifact("auto.wasm");
     let layout = shape(&bytes);
     assert!(!layout.grows);
@@ -193,7 +193,7 @@ fn fixed_heap_counts_constant_capacities_forwarded_by_direct_calls() {
     let run = project.run(&["run", "auto.wasm"]);
     succeeds(&run);
     assert_eq!(stdout(&run), "Result: i32(42)\n");
-    project.set_build("alloc=false\nstack_size=4096\nfixed_heap_pages=1");
+    project.set_build("allocator='fixed'\nstack_size=4096\nfixed_heap_pages=1");
     let refused = project.run(&["run"]);
     fails_with(&refused, "RE007");
 }
@@ -210,7 +210,7 @@ fn fixed_heap_sizing_ignores_unreachable_capacity_constructors() {
             values.capacity()
         }
     "#;
-    let project = make_fixture("alloc = false\nstack_size = 4096", source);
+    let project = make_fixture("allocator='fixed'\nstack_size = 4096", source);
     let bytes = project.artifact("auto.wasm");
     assert_eq!(shape(&bytes).memory, Some((2, Some(2))));
     let run = project.run(&["run", "auto.wasm"]);
@@ -221,7 +221,7 @@ fn fixed_heap_sizing_ignores_unreachable_capacity_constructors() {
 #[test]
 fn fixed_heap_sizing_includes_allocator_rounding_and_headers() {
     let project = make_fixture(
-        "alloc = false\nstack_size = 4096",
+        "allocator='fixed'\nstack_size = 4096",
         "fn main() -> u32 { let values: List<u32> = List::with_capacity(16382); values.capacity() }",
     );
     let bytes = project.artifact("auto.wasm");
@@ -236,7 +236,7 @@ fn fixed_heap_sizing_includes_allocator_rounding_and_headers() {
 #[test]
 fn fixed_heap_sizing_does_not_treat_fallible_calls_as_capacity_requests() {
     let project = make_fixture(
-        "alloc = false\nstack_size = 4096",
+        "allocator='fixed'\nstack_size = 4096",
         "fn main() -> i32 { var values: List<u8> = []; let reserved := values.try_reserve(100000); let rejected := values.try_push(42); if !reserved && rejected.is_none() && values.len() == 1 { 0 } else { 1 } }",
     );
     let bytes = project.artifact("auto.wasm");
@@ -254,10 +254,10 @@ fn fixed_pool_exhaustion_traps_and_more_pages_allow_the_same_request() {
         bytes.push(1);
         bytes.len()
     }"#;
-    let project = make_fixture("alloc = false", source);
+    let project = make_fixture("allocator='fixed'", source);
     // Beyond 64 KiB, large blocks use exact sizes. The 8-byte header
     // and payload exactly fill two pages. One extra byte must fail.
-    let two = "alloc = false\nfixed_heap_pages = 2";
+    let two = "allocator='fixed'\nfixed_heap_pages = 2";
     let fits = make_fixture(two, &source.replace("65536", "131064"));
     succeeds(&fits.run(&["run"]));
     let over = make_fixture(two, &source.replace("65536", "131065"));
@@ -272,7 +272,10 @@ fn fixed_pool_exhaustion_traps_and_more_pages_allow_the_same_request() {
             "{output:?}"
         );
     }
-    for setting in ["alloc = false\nfixed_heap_pages = 2", "alloc = true"] {
+    for setting in [
+        "allocator='fixed'\nfixed_heap_pages = 2",
+        "allocator='growable'",
+    ] {
         project.set_build(setting);
         let run = project.run(&["run"]);
         succeeds(&run);
@@ -283,7 +286,7 @@ fn fixed_pool_exhaustion_traps_and_more_pages_allow_the_same_request() {
 #[test]
 fn fixed_pool_reuses_released_nested_lists() {
     let project = make_fixture(
-        "alloc = false",
+        "allocator='fixed'",
         r#"
         fn batch() -> u32 {
             var outer: List<List<u8>> = [];
@@ -314,7 +317,7 @@ fn core_box_works_in_fixed_memory_and_legacy_imports_still_work() {
         "fn main() -> i32 { let value: Box<i32> = Box(42); unbox(value) }",
         "use alloc::Box; fn main() -> i32 { let value: Box<i32> = Box(42); unbox(value) }",
     ] {
-        let project = make_fixture("alloc = false", source);
+        let project = make_fixture("allocator='fixed'", source);
         let run = project.run(&["run"]);
         succeeds(&run);
         assert_eq!(stdout(&run), "Result: i32(42)\n");
@@ -350,7 +353,7 @@ fn core_box_recursive_cleanup_reuses_fixed_pool() {
             sum
         }
     "#;
-    let project = make_fixture("alloc = false", source);
+    let project = make_fixture("allocator='fixed'", source);
     let bytes = project.artifact("recursive-box.wasm");
     let fixed = shape(&bytes);
     assert!(!fixed.grows);
@@ -364,7 +367,7 @@ fn core_box_recursive_cleanup_reuses_fixed_pool() {
 #[test]
 fn fixed_heap_sizes_a_large_box_payload_and_explicit_one_page_fails() {
     let source = "fn main() -> i32 { let first := Box([0u8; 40000]); let second := Box([0u8; 40000]); first[0] as i32 + second[0] as i32 + 42 }";
-    let project = make_fixture("alloc = false\nstack_size = 262144", source);
+    let project = make_fixture("allocator='fixed'\nstack_size = 262144", source);
     let bytes = project.artifact("large-box.wasm");
     let fixed = shape(&bytes);
     assert!(!fixed.grows);
@@ -374,7 +377,7 @@ fn fixed_heap_sizes_a_large_box_payload_and_explicit_one_page_fails() {
     succeeds(&run);
     assert_eq!(stdout(&run), "Result: i32(42)\n");
 
-    project.set_build("alloc = false\nstack_size = 262144\nfixed_heap_pages = 1");
+    project.set_build("allocator='fixed'\nstack_size = 262144\nfixed_heap_pages = 1");
     let failure = project.run(&["run"]);
     assert!(!failure.status.success(), "{failure:?}");
     assert!(
@@ -398,7 +401,7 @@ fn fixed_memory_string_heap_operations_run_without_memory_growth() {
             joined.len() + pushed.len() + sliced.len() + decoded.len() + formatted.len()
         }
     "#;
-    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", source);
+    let project = make_fixture("allocator='fixed'\nfixed_heap_pages = 1", source);
     let bytes = project.artifact("fixed-strings.wasm");
     let fixed = shape(&bytes);
     assert!(
@@ -433,7 +436,7 @@ fn fixed_memory_string_temporaries_release_and_reuse_pool_blocks() {
             total
         }
     "#;
-    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", source);
+    let project = make_fixture("allocator='fixed'\nfixed_heap_pages = 1", source);
     let bytes = project.artifact("reuse-strings.wasm");
     assert!(
         !shape(&bytes).grows,
@@ -448,7 +451,7 @@ fn fixed_memory_string_temporaries_release_and_reuse_pool_blocks() {
 fn fixed_memory_string_allocation_traps_when_pool_is_exhausted() {
     let suffix = "b".repeat(70_000);
     let source = format!("fn main() -> u32 {{ \"a\".concat(\"{suffix}\").len() }}");
-    let project = make_fixture("alloc = false\nfixed_heap_pages = 1", &source);
+    let project = make_fixture("allocator='fixed'\nfixed_heap_pages = 1", &source);
     let bytes = project.artifact("exhaust-string.wasm");
     assert!(
         !shape(&bytes).grows,
@@ -465,7 +468,7 @@ fn fixed_memory_string_allocation_traps_when_pool_is_exhausted() {
 #[test]
 fn fixed_heap_estimator_sizes_owned_closure_environments_once() {
     let source = "fn main() -> i32 { let payload: array<u8, 70000> = [65; 70000]; let read: fn() -> u8 = fn() -> u8 => payload[69999]; (read() as i32) - 65 + 42 }";
-    let project = make_fixture("alloc = false\nstack_size = 524288", source);
+    let project = make_fixture("allocator='fixed'\nstack_size = 524288", source);
     let automatic = shape(&project.artifact("auto-closure.wasm"));
     assert!(
         !automatic.grows,
@@ -479,7 +482,7 @@ fn fixed_heap_estimator_sizes_owned_closure_environments_once() {
     succeeds(&auto_run);
     assert_eq!(stdout(&auto_run), "Result: i32(42)\n");
 
-    project.set_build("alloc = false\nstack_size = 524288\nfixed_heap_pages = 1");
+    project.set_build("allocator='fixed'\nstack_size = 524288\nfixed_heap_pages = 1");
     let one_page = shape(&project.artifact("one-page-closure.wasm"));
     assert!(
         !one_page.grows,
@@ -537,7 +540,7 @@ fn shape(bytes: &[u8]) -> Shape {
 
 #[test]
 fn alloc_false_runs_a_core_only_program_without_an_allocator() {
-    let project = make_fixture("alloc = false", CORE_ONLY);
+    let project = make_fixture("allocator='fixed'", CORE_ONLY);
     succeeds(&project.run(&["check"]));
     let source = project.run(&["run"]);
     succeeds(&source);
@@ -548,17 +551,21 @@ fn alloc_false_runs_a_core_only_program_without_an_allocator() {
     assert_eq!(stdout(&standalone), stdout(&source));
 
     let core = shape(&artifact);
-    assert!(!core.grows, "alloc = false output must not grow memory");
+    assert!(!core.grows, "allocator='fixed' output must not grow memory");
     let (initial, maximum) = core.memory.expect("the program has a memory");
     assert_eq!(maximum, Some(initial), "memory must be fixed");
 
-    // The same program is byte-identical with an explicit `alloc = true` or
+    // Apart from the allocator in the header, code is identical with an explicit `allocator='growable'` or
     // no setting (the allocator is only emitted when a heap operation is
     // reachable).
-    project.set_build("alloc = true");
-    assert!(project.artifact("core.wasm") == artifact);
+    project.set_build("allocator='growable'");
+    let without_header = |bytes: &[u8]| {
+        memobits_runtime::without_custom_section(bytes, memobits_package_abi::artifact::SECTION)
+    };
+    let growable = project.artifact("core.wasm");
+    assert!(without_header(&growable) == without_header(&artifact));
     project.set_build("");
-    assert!(project.artifact("core.wasm") == artifact);
+    assert!(project.artifact("core.wasm") == growable);
 }
 
 #[test]
@@ -570,7 +577,7 @@ fn allocator_functions_exist_only_when_the_program_allocates() {
         "fn main() -> u32 ! Error { let joined := \"ab\".concat(\"cd\"); Ok(joined.len()) }",
     );
     let allocating = shape(&heap.artifact("heap.wasm"));
-    let core = shape(&make_fixture("alloc = false", CORE_ONLY).artifact("core.wasm"));
+    let core = shape(&make_fixture("allocator='fixed'", CORE_ONLY).artifact("core.wasm"));
     assert!(allocating.grows);
     let (initial, maximum) = allocating.memory.unwrap();
     assert!(maximum.is_none_or(|maximum| maximum > initial));
@@ -584,13 +591,13 @@ fn alloc_true_artifacts_do_not_depend_on_the_setting() {
     let source = format!("use alloc::List;\n{LIST_BODY}");
     let project = make_fixture("", &source);
     let default = project.artifact("a.wasm");
-    project.set_build("alloc = true");
+    project.set_build("allocator='growable'");
     assert!(project.artifact("a.wasm") == default);
 }
 
 #[test]
 fn mb_test_works_in_both_modes() {
-    let off = make_fixture("alloc = false", CORE_ONLY);
+    let off = make_fixture("allocator='fixed'", CORE_ONLY);
     let report = off.run(&["test"]);
     succeeds(&report);
     assert!(
@@ -599,7 +606,7 @@ fn mb_test_works_in_both_modes() {
         stdout(&report)
     );
     let on = make_fixture(
-        "alloc = true",
+        "allocator='growable'",
         include_str!("fixtures/alloc_layer/allocation_enabled_tests.mb"),
     );
     let report = on.run(&["test"]);
@@ -611,7 +618,7 @@ fn mb_test_works_in_both_modes() {
     );
     // Heap-producing String methods use the bounded fixed pool when growth is off.
     let off_again = make_fixture(
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         "fn main() -> i32 { 0 }
 test fn concat_len() {
     let joined := \"ab\".concat(\"cd\");
@@ -645,7 +652,7 @@ test fn interpolation_len() {
 #[test]
 fn a_bare_user_type_named_list_needs_no_import() {
     let project = make_fixture(
-        "alloc = false",
+        "allocator='fixed'",
         "type List { count: u32 }
 fn main() -> u32 ! Error { let items: List = List { count: 3 }; Ok(items.count) }",
     );
@@ -767,7 +774,7 @@ fn set_rejection_differs_from_duplicate() {
     );
     let project = project_fixture(
         "memobits-library-collections",
-        "[package]\nname='limited'\nentry='main::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='limited'\n[host.cli]\nentry='main::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
         &[("main", main)],
     );
     let bytes = project.artifact("collections.wasm");
@@ -780,7 +787,7 @@ fn set_rejection_differs_from_duplicate() {
 }
 
 fn collections_consumer(name: &str, imports: &str) -> Fixture {
-    collections_with_build(name, imports, "alloc=false\nfixed_heap_pages=1")
+    collections_with_build(name, imports, "allocator='fixed'\nfixed_heap_pages=1")
 }
 
 fn collections_with_build(name: &str, imports: &str, build: &str) -> Fixture {
@@ -796,8 +803,8 @@ fn collections_with_build(name: &str, imports: &str, build: &str) -> Fixture {
     project.write(
         "project.toml",
         format!(
-            "[package]\nname='app'\nentry='main::run'\n[build]\n{build}\n\
-         [dependencies.containers]\ntype='source'\nsrc='lib'\nimport=[{imports}]\n"
+            "[package]\nname='app'\n[host.cli]\nentry='main::run'\n{build}\n\
+         [dependencies.containers]\ntype='source'\npath='lib'\nimport=[{imports}]\n"
         ),
     );
     project
@@ -1046,7 +1053,7 @@ fn run() -> i32 {{
 #[test]
 fn core_collections_are_available_without_a_manifest_dependency() {
     let project = make_fixture(
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"type Sample [Empty, Full(IntSet)]
 fn count(items: borrow IntSet) -> u32 { items.len() }
 fn main() -> i32 {
@@ -1075,7 +1082,7 @@ fn main() -> i32 {
 #[test]
 fn outcome_predicates_release_owned_temporary_receivers_once() {
     let project = make_fixture(
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"fn item(value: string) -> string? { Some(value) }
 fn main() -> i32 {
     var map: Map<string, i32> = Map::with_capacity(1);
@@ -1102,7 +1109,7 @@ fn main() -> i32 {
 #[test]
 fn signed_key_collections_preserve_refusals_in_a_fixed_pool() {
     let project = make_fixture(
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"fn fill(n: u32, map: share Map<i32, i32>, set: share Set<i32>) -> bool {
     if n == 0 {
         let rejected := map.try_put(-999, 42);
@@ -1150,7 +1157,7 @@ fn main() -> i32 {
 #[test]
 fn string_key_collections_return_owned_keys_after_fixed_pool_refusal() {
     let project = make_fixture(
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         r#"fn refuse_growth(
     size: u32,
     map: share Map<string, i32>,
@@ -1356,7 +1363,7 @@ fn public_collections_handle_host_growth_limits() {
     let project = collections_with_build(
         "memobits-source-collections-growth",
         "'api::Queue','api::IntSet','api::IntMap'",
-        "alloc=true\nstack_size=10240",
+        "allocator='growable'\nstack_size=10240",
     );
     project.write(
         "src/main.mb",
@@ -1771,7 +1778,7 @@ fn collection_visits_reject_invalidation_and_writes_through_the_loan() {
 #[test]
 fn collection_visits_and_loops_release_owners_on_break_and_return() {
     let project = make_fixture(
-        "alloc=false\nfixed_heap_pages=1",
+        "allocator='fixed'\nfixed_heap_pages=1",
         r#"
 fn words() -> List<string> {
     var items: List<string> = [];

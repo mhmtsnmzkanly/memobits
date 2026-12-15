@@ -13,7 +13,7 @@ Conventions used in the tables below:
   or owned `self` (moves the receiver). Non-receiver parameters are owned unless
   marked `borrow` or `share`.
 - **Layer** indicates whether the operation is available with
-  `[build] alloc = false` (`core`) or requires an allocation-enabled build
+  `[host.cli] allocator = "fixed"` (`core`) or requires an allocation-enabled build
   (`alloc`). Core heap operations use the configured guest heap and can exhaust
   a fixed pool.
 
@@ -85,7 +85,7 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
   - Integer bases: `{n:b}` (binary), `{n:o}` (octal), `{n:x}` / `{n:X}` (hex),
     with optional `#` prefix (`{n:#x}`, `{n:#08X}`).
   - Float precision (0–1024 digits): `{f:.2}`.
-  With `[build] alloc = false`, runtime interpolation uses the configured fixed
+  With `[host.cli] allocator = "fixed"`, runtime interpolation uses the configured fixed
   heap pool and traps if the formatted result cannot fit. It emits no
   `memory.grow`.
 
@@ -99,7 +99,7 @@ Invalid UTF-8, negative `length` or `length > N` produces `Err(Utf8Error)`.
 | Method | Mode | Layer | Behavior and rules |
 | --- | --- | --- | --- |
 | `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
-| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of an `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[build] alloc = false`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
+| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of an `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[host.cli] allocator = "fixed"`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
 | `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `core` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 
 ## Collections: `List<T>` and `array<T, N>`
@@ -299,16 +299,20 @@ Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
 
 ### Manifest tables
 
-- `[package]`: `name`, optional `version`, optional `entry` (for example
-  `"main::main"`), optional `src` (defaults to `"./src"`). Either `entry` or at
-  least one `[export]` entry is required.
-- `[build]`:
+- `[package]` specifies `name`, optional `version`, optional `src` (default
+  `./src`) and optional `default_host` (default `cli`).
+- `[host.cli]` or `[host.core]` selects an application `entry` such as
+  `"main::main"`. Library packages can provide shared `[exports]`.
+  Host-specific exports and dependencies extend shared tables. A duplicate
+  name is an error. Select the target with `--host`.
+- The selected host table also accepts the following settings.
+  - `strip = true` omits source trap locations.
   - `stack_size`: bytes, default `1048576` (1 MiB), valid range `4096..=268435456`,
     must be a multiple of `16` (`PE007` otherwise).
-  - `alloc` defaults to `true`. With `false`, initial and maximum Wasm memory
+  - `allocator` defaults to `"growable"`. With `"fixed"`, initial and maximum Wasm memory
     sizes match and generated code contains no `memory.grow`. Lists, boxes
     and owned strings can reuse space in the fixed pool.
-  - `fixed_heap_pages` applies only with `alloc = false`. An explicit limit
+  - `fixed_heap_pages` applies only with `allocator = "fixed"`. An explicit limit
     is never raised. It must be 1–65,534 pages, with a total limit of
     65,535 pages including the stack and static data. Each page is 64 KiB.
     Modules without allocator helpers reserve no pool.
@@ -318,8 +322,8 @@ Primitive operators keep their fixed built-in semantics; `&&`, `||`, `=`, and
     when a pool is needed. It counts a construction site once, even inside a
     loop, and may count both sides of a branch. This estimate cannot guarantee
     that dynamic allocations will fit.
-- `[host]`: `profile = "cli"` and `[[host.imports]]` entries (`module`, `name`,
-  `params`, `result`).
+  - The CLI host accepts `permissions.required = ["console"]` or
+    `permissions.optional = ["console"]`. The core host has no console.
 
 Source dependencies inherit the root memory policy. Conflicting explicit
 settings are rejected. A fixed build rejects binary dependencies with a
@@ -332,47 +336,27 @@ The page count is per module, not a process-wide host limit.
 Declare the capability in `project.toml` and bind it in Memobits source with
 `extern fn`:
 
-| Import name | `project.toml` `params` / `result` | `extern fn` declaration | Behavior |
-| --- | --- | --- | --- |
-| `write_i32` | `params = ["i32"]`, `result = "unit"` | `extern fn write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
-| `read_scalar` | `params = []`, `result = "u32"` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
-| `write_scalar` | `params = ["u32"]`, `result = "unit"` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
-| `write_str` | `params = ["string"]`, `result = "unit"` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[build] alloc = false`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
-| `read_line` | `params = []`, `result = "string?"` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[build] alloc = false` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
-| `read_into` | `params = ["bytes"]`, `result = "u32"` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[build] alloc = false`) and no UTF-8 validation. `N` is the declared array length. |
-| `read_line_into` | `params = ["bytes"]`, `result = "i32"` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
+| Import name | `extern fn` declaration | Behavior |
+| --- | --- | --- |
+| `write_i32` | `extern fn write_i32(value: i32);` | Prints `Host i32: <value>` to stdout. |
+| `read_scalar` | `extern fn read_scalar() -> u32;` | Reads one UTF-8 Unicode scalar from stdin; returns `0x110000` at EOF. Errors on invalid or truncated UTF-8. |
+| `write_scalar` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
+| `write_str` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[host.cli] allocator = "fixed"`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
+| `read_line` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[host.cli] allocator = "fixed"` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
+| `read_into` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[host.cli] allocator = "fixed"`) and no UTF-8 validation. `N` is the declared array length. |
+| `read_line_into` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
 
 Example `project.toml` snippet:
 
 ```toml
 [package]
 name = "console-app"
+
+[host.cli]
 entry = "main::main"
-
-[build]
-alloc = true
+allocator = "growable"
 stack_size = 1048576
-
-[host]
-profile = "cli"
-
-[[host.imports]]
-module = "memobits:console"
-name = "read_scalar"
-params = []
-result = "u32"
-
-[[host.imports]]
-module = "memobits:console"
-name = "write_scalar"
-params = ["u32"]
-result = "unit"
-
-[[host.imports]]
-module = "memobits:console"
-name = "write_str"
-params = ["string"]
-result = "unit"
+permissions.required = ["console"]
 ```
 
 `read_line` uses a two-step core Wasm contract so the host never allocates in
@@ -382,7 +366,7 @@ and returns its UTF-8 byte length (-1 at EOF), then
 into storage the guest reserved from its own allocator. A compiler-generated
 wrapper hides both calls behind `read_line() -> string?`.
 
-The two buffer imports declare `params = ["bytes"]` in the manifest and a
+The two buffer imports declare a
 `share array<u8, N>` parameter in source; the generated wrapper passes the array
 address and `N` to the host as `(ptr, len)`.
 
@@ -399,7 +383,7 @@ fn main() -> u32 {
 }
 ```
 
-Example `extern fn write_str` usage (also works with `[build] alloc = false` for static strings and `.view(...)` slices):
+Example `extern fn write_str` usage (also works with `[host.cli] allocator = "fixed"` for static strings and `.view(...)` slices):
 
 ```memobits
 extern fn write_str(text: string);
@@ -411,7 +395,7 @@ fn main() -> i32 {
 ```
 
 When running or testing a prebuilt `.wasm` artifact that uses host imports, pass
-`--project project.toml` to `mb run`, `mb exec`, or `mb test`. See the
+`--allow console` to `mb run`, `mb exec`, or `mb test`. See the
 [CLI reference](../../crates/memobits-cli/README.md) and
 [host capability example](../../examples/topics/host-capability/README.md).
 
@@ -423,10 +407,10 @@ Diagnostics render as `error[XXnnn]: message` (or `warning[MWnnn]: message`).
 | --- | --- | --- |
 | `SE` | Syntax | Lexer and parser errors (`SE001` lexical/literal/interpolation syntax, `SE002` misplaced or unsupported syntax). |
 | `NE` | Name | Name resolution errors (`NE003` unknown name / missing `alloc` import, `NE004` unknown local variant, `NE006` duplicate variant). |
-| `TE` | Type | Type checking, arity (`TE010`), mutability (`TE004`), cast/operator (`TE007`), out-of-range literal/index (`TE008`), pattern errors (`TE030`–`TE032`), partial-move/extract (`TE022`), `alloc = false` heap operation (`TE033`), removed spelling (`TE001`). |
+| `TE` | Type | Type checking, arity (`TE010`), mutability (`TE004`), cast/operator (`TE007`), out-of-range literal/index (`TE008`), pattern errors (`TE030`–`TE032`), partial-move/extract (`TE022`), `allocator = "fixed"` heap operation (`TE033`), removed spelling (`TE001`). |
 | `BE` | Borrow | Ownership and loan errors (`BE001` use after move/drop, `BE005` overlapping live loan or non-disjoint `swap`). |
 | `ME` | Module | Module import, visibility (`ME007`) or missing export (`ME006`). Legacy Box imports resolve in either allocation mode. |
 | `LE` | StaticOperation | Compile-time evaluation and backend limits (`LE001` overflow, `LE002` division/rem by zero, `LE003` shift count, `LE004` const cycle, `LE005` non-const initializer, `LE006` const array/depth limit, `LE900` backend layout/frame/gate limit). |
-| `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[build]` setting, `PE008` `mb fmt` self-check). |
+| `PE` | Project | Manifest, CLI, and formatter errors (`PE001` I/O, `PE002` TOML, `PE003` validation, `PE004` CLI usage, `PE006` target/export, `PE007` `[host.<name>]` setting, `PE008` `mb fmt` self-check). |
 | `RE` | Runtime | Wasm runtime failures (`RE001` invalid Wasm, `RE002` unsupported host import, `RE003` instantiation, `RE004` missing export, `RE005` signature, `RE006` fuel exhausted, `RE007` guest trap such as overflow/bounds/`assert`, `RE008` stack overflow, `RE009` invalid outcome entry adapter). |
 | `MW` | Migration | Reserved non-failing warning channel (no warnings currently emitted; removed spellings fail with `TE001`). |

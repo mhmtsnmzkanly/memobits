@@ -6,6 +6,55 @@
 // add indirection without clarifying the code, so the lint is allowed here.
 #![allow(clippy::too_many_arguments)]
 
+// Both core engines use the same typed imports for a denied optional
+// console. Even a guest that skips its permission check cannot invoke I/O.
+macro_rules! link_console_permission {
+    ($linker:ident, $caps:ident, $error:expr) => {{
+        let denied = $caps.contains(&HostCapability::ConsoleDenied);
+        if denied || $caps.contains(&HostCapability::ConsoleGranted) {
+            $linker
+                .func_wrap("memobits:console", "console_granted", move || {
+                    i32::from(!denied)
+                })
+                .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        }
+        if denied {
+            for name in ["write_i32", "write_scalar"] {
+                $linker
+                    .func_wrap("memobits:console", name, |_: i32| -> Result<(), _> {
+                        Err($error)
+                    })
+                    .map_err(|e| RunError::Instantiate(e.to_string()))?;
+            }
+            for name in ["read_scalar", "read_line_len"] {
+                $linker
+                    .func_wrap("memobits:console", name, || -> Result<i32, _> {
+                        Err($error)
+                    })
+                    .map_err(|e| RunError::Instantiate(e.to_string()))?;
+            }
+            for name in ["write_str", "read_line_copy"] {
+                $linker
+                    .func_wrap(
+                        "memobits:console",
+                        name,
+                        |_: i32, _: i32| -> Result<(), _> { Err($error) },
+                    )
+                    .map_err(|e| RunError::Instantiate(e.to_string()))?;
+            }
+            for name in ["read_into", "read_line_into"] {
+                $linker
+                    .func_wrap(
+                        "memobits:console",
+                        name,
+                        |_: i32, _: i32| -> Result<i32, _> { Err($error) },
+                    )
+                    .map_err(|e| RunError::Instantiate(e.to_string()))?;
+            }
+        }
+    }};
+}
+
 #[cfg(feature = "wasmtime")]
 mod component_engine;
 #[cfg(feature = "wasmtime")]
@@ -70,6 +119,10 @@ pub struct RunOptions {
 /// Typed host capabilities that a caller explicitly enables for one run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostCapability {
+    /// Link the console query as false and install only trapping I/O stubs.
+    ConsoleDenied,
+    /// Answer the immutable console grant query. I/O requires its own imports.
+    ConsoleGranted,
     /// `memobits:console.write_i32(i32) -> unit` writes one signed integer to
     /// the host's standard output.
     ConsoleWriteI32,
@@ -335,7 +388,7 @@ pub enum RunError {
     FuelExhausted,
     /// The guest trapped while running.
     Trap(String),
-    /// The guest ran out of its configured stack (`[build].stack_size`).
+    /// The guest ran out of its configured stack (`[host.<name>].stack_size`).
     StackOverflow,
     /// A checked operation failed (overflow, division by zero, array bounds).
     /// `location` is known when the module carries a `memobits.traps` table.
@@ -370,7 +423,7 @@ impl std::fmt::Display for RunError {
                 }
             }
             Self::StackOverflow => f.write_str(
-                "stack overflow: the program exhausted its stack; raise [build].stack_size or reduce recursion depth",
+                "stack overflow: the program exhausted its stack; raise [host.<name>].stack_size or reduce recursion depth",
             ),
         }
     }
@@ -438,26 +491,7 @@ pub fn run_with_capabilities(
         Module::new(&engine, bytes).map_err(|error| RunError::Validate(error.to_string()))?;
 
     for import in module.imports() {
-        let enabled = (import.module() == "memobits:console"
-            && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
-                "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
-                    && ty.params() == [ValType::I32] && ty.results().is_empty(),
-                "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
-                    && ty.params().is_empty() && ty.results() == [ValType::I32],
-                "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
-                    && ty.params() == [ValType::I32] && ty.results().is_empty(),
-                "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
-                    && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
-                "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                    && ty.params().is_empty() && ty.results() == [ValType::I32],
-                "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                    && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
-                "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
-                    && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
-                "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
-                    && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
-                _ => false,
-            }))
+        let enabled = console_import_enabled(&import, capabilities)
             || (matches!(import.ty(), ExternType::Func(_))
                 && bundled_exports
                     .get(import.module())
@@ -523,6 +557,11 @@ pub fn run_with_capabilities(
             .map_err(|error| RunError::Instantiate(error.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
+    link_console_permission!(
+        linker,
+        capabilities,
+        WasmiError::new("console permission denied")
+    );
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         linker
             .func_wrap("memobits:console", "write_i32", |value: i32| {

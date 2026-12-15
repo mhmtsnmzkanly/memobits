@@ -25,7 +25,7 @@ Run from the repository root.
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/fixed-list/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/fixed-list/project.toml
-cargo run -p memobits-cli -- run examples/topics/fixed-list/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/fixed-list/target/cli/fixed-list.wasm
 ```
 
 ## Tests

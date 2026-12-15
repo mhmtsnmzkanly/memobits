@@ -100,7 +100,7 @@ fn run_capped(source: &str) -> (Fixture, Output) {
     );
     let path = f.0.join("capped.wasm");
     let original = fs::read(&path).unwrap();
-    fs::write(&path, cap_memory(&original)).unwrap();
+    common::write_rewritten_wasm(&path, cap_memory(&original));
     let output = f.run(&["run", "capped.wasm", "--no-fuel-limit"]);
     (f, output)
 }

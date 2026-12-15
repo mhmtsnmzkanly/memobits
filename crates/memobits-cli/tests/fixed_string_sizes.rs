@@ -11,7 +11,7 @@ use std::{fs, process::Output};
 fn fixture(main: &str) -> Fixture {
     project_fixture(
         "memobits-fixed-string-sizes",
-        "[package]\nname='string-sizes'\nentry='main::main'\n[build]\nalloc = false\nstack_size = 262144\n",
+        "[package]\nname='string-sizes'\n[host.cli]\nentry='main::main'\nallocator='fixed'\nstack_size = 262144\n",
         &[("main", main)],
     )
 }

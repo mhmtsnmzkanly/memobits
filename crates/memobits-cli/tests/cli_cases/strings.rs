@@ -6,7 +6,7 @@ fn nested_borrowed_string_option_results_keep_the_source_alive() {
     let f = Fixture::new("memobits-cli-nested-borrowed-result");
     f.write(
         "project.toml",
-        "[package]\nname='nested-borrowed-result'\nentry='main::main'\n",
+        "[package]\nname='nested-borrowed-result'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -46,7 +46,7 @@ fn borrowed_string_option_results_inside_records_keep_the_source_alive() {
     let f = Fixture::new("memobits-cli-borrowed-result-record");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-result-record'\nentry='main::main'\n",
+        "[package]\nname='borrowed-result-record'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -128,7 +128,7 @@ fn borrowed_string_options_in_custom_enum_branches_keep_the_source_alive() {
     let f = Fixture::new("memobits-cli-borrowed-result-enum");
     f.write(
         "project.toml",
-        "[package]\nname='borrowed-result-enum'\nentry='main::main'\n",
+        "[package]\nname='borrowed-result-enum'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -185,7 +185,7 @@ fn concat_accepts_aliased_inputs_and_keeps_outer_owners_across_nested_calls() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-aliases'\nentry='main::main'\n",
+        "[package]\nname='concat-aliases'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -206,7 +206,7 @@ fn heap_strings_reject_unbound_results_and_conflicting_loans() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat'\nentry='main::main'\n",
+        "[package]\nname='concat'\n[host.cli]\nentry='main::main'\n",
     );
     for (body, message) in [
         (
@@ -267,7 +267,7 @@ fn string_push_str_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='push-str'\nentry='main::main'\n",
+        "[package]\nname='push-str'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -324,7 +324,7 @@ fn share_string_replacement_preserves_caller_owned_storage() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='share-text'\nentry='main::main'\n",
+        "[package]\nname='share-text'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -376,7 +376,7 @@ fn heap_string_replacement_preserves_rhs_reads_and_handles_mixed_moves() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-replacement'\nentry='main::main'\n",
+        "[package]\nname='concat-replacement'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -397,7 +397,7 @@ fn multiple_heap_arguments_keep_order_and_can_return_an_owner() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-args'\nentry='main::main'\n",
+        "[package]\nname='concat-args'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -418,7 +418,7 @@ fn heap_returns_chain_through_immutable_locals_and_preserve_static_paths() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-returns'\nentry='main::main'\n",
+        "[package]\nname='concat-returns'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/text.mb",
@@ -443,7 +443,7 @@ fn discarded_heap_results_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-discard'\nentry='main::main'\n",
+        "[package]\nname='concat-discard'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -464,7 +464,7 @@ fn discarded_heap_call_preserves_trap_diagnostics() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-discard-trap'\nentry='main::main'\n",
+        "[package]\nname='concat-discard-trap'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -482,7 +482,7 @@ fn immediate_heap_string_reads_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-read'\nentry='main::main'\n",
+        "[package]\nname='concat-read'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -503,7 +503,7 @@ fn temporary_string_borrows_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-borrow'\nentry='main::main'\n",
+        "[package]\nname='concat-borrow'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -553,7 +553,7 @@ fn temporary_owned_string_arguments_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-owned-argument'\nentry='main::main'\n",
+        "[package]\nname='concat-owned-argument'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -597,7 +597,7 @@ fn owned_heap_arguments_forward_and_leave_literal_only_calls_available() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-calls'\nentry='main::main'\n",
+        "[package]\nname='concat-calls'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/text.mb",
@@ -622,7 +622,7 @@ fn concat_moves_across_nested_scopes_release_once_on_either_branch() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='concat-moves'\nentry='main::main'\n",
+        "[package]\nname='concat-moves'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -654,7 +654,7 @@ fn string_scope_exits_preserve_values_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='text'\nentry='main::main'\n",
+        "[package]\nname='text'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -675,7 +675,7 @@ fn strings_execute_from_source_and_artifact_with_private_utf8_data() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='strings'\nentry='main::main'\n",
+        "[package]\nname='strings'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/text.mb",
@@ -742,7 +742,7 @@ fn internal_static_string_results_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='string-result'\nentry='main::main'\n",
+        "[package]\nname='string-result'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -763,7 +763,7 @@ fn immediately_matched_heap_string_results_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='heap-string-result'\nentry='main::main'\n",
+        "[package]\nname='heap-string-result'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -784,7 +784,7 @@ fn returned_heap_string_results_run_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='heap-string-return'\nentry='main::main'\n",
+        "[package]\nname='heap-string-return'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -896,7 +896,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='strings'\nentry='main::main'\n[export]\ncheck='main::main'\n",
+        "[package]\nname='strings'\n[host.cli]\nentry='main::main'\n[exports]\ncheck='main::main'\n",
     );
     for (source, args, message) in [
         (
@@ -933,7 +933,7 @@ fn wasm_gates_string_exports_and_nested_storage() {
         f.write("src/main.mb", source);
         let diagnostic = err(f.run(args), "LE900");
         assert!(diagnostic.contains(message), "{diagnostic}");
-        assert!(!f.0.join("target/memobits/app.wasm").exists());
+        assert!(!f.0.join(f.app_path()).exists());
     }
     f.write("src/main.mb", "pub fn main(s: borrow string) {}\n");
     let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
@@ -951,7 +951,7 @@ fn wasm_gates_unsupported_string_struct_uses() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='labels'\nentry='main::main'\n",
+        "[package]\nname='labels'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code, message) in [
         (
@@ -998,7 +998,7 @@ fn owned_string_locals_move_into_struct_fields() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='labels'\nentry='main::main'\n",
+        "[package]\nname='labels'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1067,7 +1067,7 @@ fn string_struct_share_reads_keep_caller_ownership_and_artifact_parity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='string-struct-share'\nentry='main::main'\n",
+        "[package]\nname='string-struct-share'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1088,7 +1088,7 @@ fn string_struct_share_replaces_fields_with_caller_cleanup_and_parity() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='string-struct-share-write'\nentry='main::main'\n",
+        "[package]\nname='string-struct-share-write'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1109,7 +1109,7 @@ fn string_struct_share_keeps_storage_alias_and_mutation_gates() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='string-struct-share-gates'\nentry='main::main'\n",
+        "[package]\nname='string-struct-share-gates'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code, message) in [
         (
@@ -1173,7 +1173,7 @@ fn heap_owning_struct_parameters_forward_to_helpers() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='labels'\nentry='main::main'\n",
+        "[package]\nname='labels'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1228,7 +1228,7 @@ fn string_struct_reference_is_exported_with_canonical_record_layout() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='labels'\nentry='main::main'\n[export]\ninspect='main::inspect'\n",
+        "[package]\nname='labels'\n[host.cli]\nentry='main::main'\n[exports]\ninspect='main::inspect'\n",
     );
     f.write(
         "src/main.mb",
@@ -1495,7 +1495,7 @@ fn strict_utf8_construction_runs_from_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='utf8-construction'\nentry='main::main'\n",
+        "[package]\nname='utf8-construction'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -1556,7 +1556,7 @@ fn scalar_traversal_counts_scalars_separately_from_utf8_bytes_in_source_and_wasm
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='scalar-traversal'\nentry='main::main'\n",
+        "[package]\nname='scalar-traversal'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",

@@ -1,0 +1,6 @@
+[package]
+name = "optional-console"
+
+[host.cli]
+entry = "main::main"
+permissions.optional = ["console"]

@@ -21,7 +21,7 @@ items check each step. For the full operator set and generic limits see the
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/generics-operators/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/generics-operators/project.toml
-cargo run -p memobits-cli -- run examples/topics/generics-operators/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/generics-operators/target/cli/generics-operators.wasm
 ```
 
 ## Tests

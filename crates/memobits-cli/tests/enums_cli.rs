@@ -259,7 +259,7 @@ fn local_enum_entries_stay_gated_and_package_enums_are_exportable() {
     }
     f.write(
         "project.toml",
-        "[package]\nname='enums'\nentry='app::main'\n[export]\nmake='app::make'\n",
+        "[package]\nname='enums'\n[host.cli]\nentry='app::main'\n[exports]\nmake='app::make'\n",
     );
     f.write(
         "src/app.mb",
@@ -289,7 +289,7 @@ fn an_enum_frame_over_the_configured_stack_is_le900() {
     let f = make_fixture();
     f.write(
         "project.toml",
-        "[package]\nname='enums'\nentry='app::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='enums'\n[host.cli]\nentry='app::main'\nstack_size=4096\n",
     );
     let text = f.error(
         "type Big [ A(array<i64, 1000>), B ]\nfn main() -> i32 { let b := Big::B; 1 }",

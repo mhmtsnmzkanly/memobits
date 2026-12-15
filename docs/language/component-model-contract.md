@@ -16,7 +16,7 @@ behavior; they do not define a stable external ABI.
 ## Current boundary
 
 `mb build` emits a core module. Application `main` is a zero-argument export;
-library functions use manifest `[export]` aliases. A
+library functions use manifest `[exports]` aliases. A
 primitive application option or outcome, including one-to-thirty-two-level nested scalar options,
 uses a private entry adapter and metadata. Direct WIT `string`, lists, public
 records, enums and fixed arrays use canonical adapters within the limits below.
@@ -99,10 +99,9 @@ The world name and package above are illustrative: the component exposes an
 inspectable interface, but does not establish a stable package identity or
 versioning policy. These names do not establish a package-identity, versioning,
 registry, or stability policy. Do not derive a
-public package identity from an unchecked manifest string. Multiple artifacts
-or sidecars need an explicit output and atomicity contract before shipping.
-The initial output is one component file; its WIT world must be inspectable
-from the component. No standalone `.wit` sidecar is emitted in this slice.
+public package identity from an unchecked manifest string. The component embeds its inspectable
+WIT world. The companion [JSON locator](artifact-header.md) describes
+the component file. No standalone `.wit` file is emitted.
 
 ## Names and collisions
 
@@ -215,9 +214,11 @@ The CLI console capabilities are represented by WIT interface
 transports Unicode scalar values; input uses `0x110000` as an EOF sentinel and
 traps on invalid or truncated UTF-8. CR and LF are passed through unchanged.
 When reachable core code imports these functions, the component lowers the WIT
-functions into the core imports. The `cli` manifest profile must explicitly
-enable each typed capability at execution; missing, unknown or mismatched
-imports are rejected before guest execution. No other capability or WASI world
+functions into the core imports. A guest checking console access adds
+`console-granted: func() -> u32` (0 or 1). The CLI requires an explicit
+runner grant for I/O. A missing required grant, unknown import or
+signature mismatch stops startup. Denied optional operations return a
+Permission error in guest code. The raw denied I/O paths trap. No other capability or WASI world
 is implied. Further host capabilities and profiles require separate contracts.
 
 1. Pin the WIT/Component Model tooling and supported profile; validate the

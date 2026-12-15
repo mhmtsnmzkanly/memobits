@@ -59,7 +59,7 @@ cargo run -p memobits-cli -- run --project examples/apps/hashing/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/hashing/project.toml
 
 # Run compiled Wasm artifact
-cargo run -p memobits-cli -- run examples/apps/hashing/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/hashing/target/cli/hashing.wasm
 ```
 
 Both runs print the FNV-1a hash of `"Memobits"`. The `test fn` items verify all test vectors against known reference values (including empty inputs, single-character, and multi-byte inputs such as `"Memobits"`).

@@ -1,7 +1,7 @@
 # Zero-copy HTTP/1.1 request parser
 
-An interactive HTTP/1.1 request-head parser for the `[host] profile = "cli"`
-host. The project is built with `[build] alloc = false`, so the artifact has
+An interactive HTTP/1.1 request-head parser for the `[host.cli]`
+host. The project is built with `[host.cli] allocator = "fixed"`, so the artifact has
 no guest allocator and no heap. The parser never copies request bytes: every
 method, path, header name and header value is a byte offset into one fixed
 `array<u8, 512>` buffer.
@@ -38,7 +38,7 @@ checked by the parser; the loop reads whatever bytes follow the head.
 The design note sketched `parse_request(raw: borrow string)` and
 `header_value(...) -> (borrow string)? from raw`, a `List<HeaderSpan>`, and
 `HttpError` as a plain enum. The implementation keeps its original
-fixed-size storage under `[build] alloc = false`.
+fixed-size storage under `[host.cli] allocator = "fixed"`.
 
 - Headers use `array<HeaderSpan, 16>`. Core Lists also work with fixed
   memory, but this example needs no allocator or reusable pool.
@@ -49,8 +49,8 @@ fixed-size storage under `[build] alloc = false`.
 - `HttpError` must be a derived error with a field, so it wraps the
   `HttpErrorKind` enum in its `kind` field and always has `code` 1.
 
-The `[host] profile = "cli"` host does not need the heap, so the interactive
-loop runs in the same `alloc = false` build. No separate alloc-enabled wrapper
+The `[host.cli]` host does not need the heap, so the interactive
+loop runs in the same `allocator = "fixed"` build. No separate alloc-enabled wrapper
 is needed.
 
 ## Run it
@@ -59,13 +59,12 @@ Run from the repository root. Input comes from standard input; end it with
 EOF (Ctrl-D in a terminal) or pipe a file:
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/http11-parser/project.toml < input.txt
+cargo run -p memobits-cli -- run --project examples/apps/http11-parser/project.toml --allow console < input.txt
 cargo run -p memobits-cli -- build --project examples/apps/http11-parser/project.toml
-cargo run -p memobits-cli -- run examples/apps/http11-parser/target/memobits/app.wasm --project examples/apps/http11-parser/project.toml < input.txt
+cargo run -p memobits-cli -- run examples/apps/http11-parser/target/cli/http11-parser.wasm --allow console < input.txt
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` does).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 A sample input that parses a GET, a POST with a five-byte body, and one
 request with an unknown method:
@@ -92,7 +91,7 @@ the missing `Host` error, a bad `Content-Length`, hex chunk-size parsing, and a
 zero-copy header lookup.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/http11-parser/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/http11-parser/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

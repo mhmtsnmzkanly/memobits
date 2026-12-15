@@ -5,50 +5,51 @@ executing, or compiling source files. The default manifest is `project.toml`;
 `Project::load` accepts another manifest path (relative to its directory argument,
 or absolute). Relative source paths resolve against the selected manifest.
 
-The manifest schema below is implemented by the current CLI. A per-host
-redesign is on the [roadmap work list](../../docs/roadmap.md#work-list); it
-does not describe the current manifest.
+Use `Project::load_host` to override the default target. See the
+[language rules](../../docs/language/rules.md#1-programs-projects-and-builds)
+for shared and per-host settings.
 
 ```toml
 [package]
 name = "example"
-version = "0.1.0" # optional package metadata
-entry = "main::run" # optional for libraries with exports
-src = "./src" # optional; default shown
+version = "0.1.0"
+src = "./src"
+default_host = "cli"
 
-[export]
+[host.cli]
+entry = "main::run"
+stack_size = 1048576
+allocator = "growable"
+permissions.required = ["console"]
+
+[host.core]
+entry = "main::compute"
+allocator = "fixed"
+
+[exports]
 PublicName = "geometry::internal_name"
 
 [prelude]
 Point = "geometry::Point"
 
-[build]
-stack_size = 1048576 # optional bytes; default shown (1 MiB)
-alloc = true # optional; default shown; false removes the allocator and heap
-
-[dependencies.geometry]
-type = "binary" # source or binary
-src = "./geometry.wasm"
-import = [] # mandatory; empty selects all public exports
-external = false # optional; default shown
+[dependencies.math]
+type = "binary"
+path = "./math.wasm"
+import = []
+external = false
 ```
 
-`[build].stack_size` is the size of the stack in bytes. It must be a multiple of
-16 between 4096 and 268435456 (256 MiB); other values are rejected (PE007 in
-`mb`), and unknown `[build]` keys are rejected like other unknown fields.
-`[build].alloc` (default `true`) selects whether the guest allocator and heap are
-part of the build; see `Manifest::alloc`. With `alloc = false`, importing from the
-`alloc` module and heap-producing string operations are compile errors that name
-the setting. It is independent of `[host] profile`.
-An entry or at least one export is required. Unknown fields are rejected.
-`[package].src` is the initial schema placement of the accepted source-root
-setting. Export and prelude keys are ASCII identifiers, with `::`-separated
-identifier targets. Dependency `type`, `src`, and `import` are mandatory.
+The stack size in bytes must be a multiple of 16 between 4096 and
+268435456 (PE007). A fixed allocator can reuse a bounded memory pool.
+Each host needs an entry or at least one export. Unknown fields are
+rejected. Dependency `type`, `path` and `import` are mandatory.
+`PackageGraph::declared` retains the source graph, including packages
+marked external, for dependency inspection and lock verification.
 `Project::load` inventories the selected package without following dependencies.
 `PackageGraph::load` resolves local source and binary paths, shares repeated
 source package nodes, and rejects source cycles, duplicate package identities,
 conflicting alias selections, missing exports, and exports that are not public
-top-level functions or types. `PackageGraph::compilation` produces an
+top-level functions, types or source interfaces. `PackageGraph::compilation` produces an
 alias-qualified source module view, selected export mapping, package identities,
 and package-local preludes for the resolver. Core Wasm builds can resolve and
 bundle direct source package functions and types through that view. It also

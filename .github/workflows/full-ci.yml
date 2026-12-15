@@ -98,18 +98,18 @@ jobs:
       - name: CLI build (default features)
         id: default_build
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
-        run: cargo build --locked -p memobits-cli
+        run: cargo build --locked -p memobits-cli -p memobits-runner
       - name: CLI smoke tests (default features)
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' && steps.default_build.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/cli-smoke.sh debug default
       - name: CLI tests (no default features)
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
-        run: cargo test --locked -p memobits-cli --no-default-features --no-fail-fast
+        run: cargo test --locked -p memobits-cli -p memobits-runner --no-default-features --no-fail-fast
       - name: CLI build (no default features)
         id: light_build
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' }}
-        run: cargo build --locked -p memobits-cli --no-default-features
+        run: cargo build --locked -p memobits-cli -p memobits-runner --no-default-features
       - name: CLI smoke tests (no default features)
         if: ${{ !cancelled() && needs.scope.outputs.compiler == 'true' && steps.light_build.outcome == 'success' }}
         shell: bash
@@ -120,7 +120,7 @@ jobs:
           python-version: '3.12'
       - name: Build CLI for changed examples
         if: ${{ needs.scope.outputs.compiler != 'true' && needs.scope.outputs.examples == 'true' }}
-        run: cargo build --locked -p memobits-cli
+        run: cargo build --locked -p memobits-cli -p memobits-runner
       - name: Validate changed examples
         if: ${{ needs.scope.outputs.compiler != 'true' && needs.scope.outputs.examples == 'true' }}
         env:

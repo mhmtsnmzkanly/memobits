@@ -10,7 +10,7 @@ fn assert_source_and_wasm(source_text: &str, expected: u32) {
     let fixture = Fixture::new("memobits-nested-result");
     fixture.write(
         "project.toml",
-        "[package]\nname='nested-result'\nentry='main::main'\n",
+        "[package]\nname='nested-result'\n[host.cli]\nentry='main::main'\n",
     );
     fixture.write("src/main.mb", source_text);
     let source = fixture.run(&["run"]);

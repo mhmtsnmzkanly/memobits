@@ -5,7 +5,7 @@ fn bodyless_nominal_types_remain_distinct() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='bodyless-types'\nentry='main::main'\n",
+        "[package]\nname='bodyless-types'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -40,7 +40,7 @@ fn structs_run_from_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='app::main'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='app::main'\n",
     );
     let out = run_both(
         &f,
@@ -72,7 +72,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='app::main'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='app::main'\n",
     );
     let head = "type P { x: i32, y: i32 } ";
     for (body, code, text) in [
@@ -152,7 +152,7 @@ fn struct_diagnostics_are_rendered_with_stable_codes() {
     // Owned public nominal records have a package ABI and carry layout metadata.
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='app::main'\n[export]\nf='app::f'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='app::main'\n[exports]\nf='app::f'\n",
     );
     f.write(
         "src/app.mb",
@@ -174,7 +174,7 @@ fn structs_cross_module_boundaries_by_visibility() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='main::main'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/geom.mb",
@@ -194,7 +194,7 @@ fn structs_cross_module_boundaries_by_visibility() {
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("Result: i32(66)"));
     assert!(f.run(&["build"]).status.success());
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(source.stdout, artifact.stdout);
 
     // A struct with a private field cannot be built from another module, and

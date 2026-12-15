@@ -110,6 +110,19 @@ impl<'a> SourceLoader<'a> {
                 .items
                 .retain(|item| !matches!(item.kind, ItemKind::Function { test: true, .. }));
         }
+        if self.project.manifest.entry_module() == Some(module) {
+            if let Some(host) = &self.project.manifest.host {
+                if !host.imports().is_empty() && parsed.diagnostics.is_empty() {
+                    if let Err(error) = crate::permissions::install(
+                        id,
+                        &mut parsed.module,
+                        !host.permissions.optional.is_empty(),
+                    ) {
+                        parsed.diagnostics.push(error);
+                    }
+                }
+            }
+        }
         Ok(LoadedModule {
             id,
             path: candidate

@@ -167,7 +167,7 @@ fn local_struct_entries_stay_gated_and_package_structs_are_exportable() {
     }
     f.write(
         "project.toml",
-        "[package]\nname='structs'\nentry='app::main'\n[export]\nmake='app::make'\n",
+        "[package]\nname='structs'\n[host.cli]\nentry='app::main'\n[exports]\nmake='app::make'\n",
     );
     f.write(
         "src/app.mb",

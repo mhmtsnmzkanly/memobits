@@ -20,7 +20,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h4",
-        &format!("[package]\nname='h4'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h4'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         modules,
     )
 }
@@ -338,7 +338,7 @@ fn run_capped(source: &str) -> (Fixture, Output, Option<(u32, u32)>) {
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let output = f.run(&["run", "stress.wasm"]);
     (f, output, Some((initial, maximum)))
 }
@@ -979,7 +979,7 @@ fn main() -> i32 {
     );
     assert_eq!(text(&source_run.stdout), want);
 
-    let (capped_fixture, output, limits) = run_capped(source);
+    let (_capped_fixture, output, limits) = run_capped(source);
     assert!(
         output.status.success() && output.stderr.is_empty(),
         "capped Wasmi run failed: {}",
@@ -991,7 +991,7 @@ fn main() -> i32 {
 
     #[cfg(feature = "wasmtime")]
     {
-        let exec = capped_fixture.run(&["exec", "stress.wasm"]);
+        let exec = _capped_fixture.run(&["exec", "stress.wasm"]);
         assert!(
             exec.status.success() && exec.stderr.is_empty(),
             "capped Wasmtime run failed: {}",

@@ -6,7 +6,7 @@ fn a_user_type_named_bytes_is_an_ordinary_type_and_arrays_move() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='bytes'\nentry='main::main'\n",
+        "[package]\nname='bytes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/model.mb", "pub type Bytes = u8;");
     let source = "use self::model::Bytes;
@@ -81,7 +81,7 @@ fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='app::main'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='app::main'\n",
     );
     // The element expression runs once per slot, in order: elements are 1, 2, 3.
     let out = run_both(
@@ -103,7 +103,7 @@ fn array_mutation_repetition_and_moves_run_from_source_and_artifact() {
     assert_eq!(source.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
     assert!(f.run(&["build"]).status.success());
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
     // Compile-time rejections.
@@ -134,7 +134,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='app::main'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='app::main'\n",
     );
     f.write(
         "src/app.mb",
@@ -153,7 +153,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert!(
         artifact.status.success(),
         "{}",
@@ -175,7 +175,7 @@ fn array_programs_run_from_source_and_artifact_with_dynamic_bounds_traps() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
 
@@ -221,7 +221,7 @@ fn array_parameters_run_from_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='app::main'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='app::main'\n",
     );
     let sum = include_str!("../fixtures/cli/arrays/borrow_parameter_sum_helper.mb");
     let fill = include_str!("../fixtures/cli/arrays/share_parameter_fill_helper.mb");
@@ -261,7 +261,7 @@ fn array_parameters_run_from_source_and_artifact() {
     assert_eq!(source.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
     assert!(f.run(&["build"]).status.success());
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(artifact.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
 
@@ -305,7 +305,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='app::main'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='app::main'\n",
     );
     let sum = include_str!("../fixtures/cli/arrays/borrow_parameter_sum_helper.mb");
     // A repetition-built result consumed by a borrow-taking sum and an owned call.
@@ -353,7 +353,7 @@ fn array_results_if_values_and_nested_arrays_run_from_source_and_artifact() {
         assert_eq!(source.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&source.stderr).contains("RE007"));
         assert!(f.run(&["build"]).status.success());
-        let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+        let artifact = f.run(&["run", &f.app_path()]);
         assert_eq!(artifact.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&artifact.stderr).contains("RE007"));
     }
@@ -396,7 +396,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='main::main'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/vec.mb",
@@ -416,7 +416,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     );
     assert!(String::from_utf8_lossy(&source.stdout).contains("70"));
     assert!(f.run(&["build"]).status.success());
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert_eq!(source.stdout, artifact.stdout);
 
     // Mismatched array types across a module boundary are type errors.
@@ -430,7 +430,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     f.write("src/main.mb", "fn main() -> i32 { 0 }\n");
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='main::main'\n[export]\nfirst='vec::first'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='main::main'\n[exports]\nfirst='vec::first'\n",
     );
     let build = f.run(&["build", "--lib", "--output", "arrays.wasm"]);
     assert!(build.status.success(), "{build:?}");
@@ -442,7 +442,7 @@ fn array_parameters_cross_modules_and_stay_out_of_exported_signatures() {
     ));
     f.write(
         "project.toml",
-        "[package]\nname='arrays'\nentry='main::main'\n[export]\ntotal='vec::total'\n",
+        "[package]\nname='arrays'\n[host.cli]\nentry='main::main'\n[exports]\ntotal='vec::total'\n",
     );
     let build = f.run(&["build", "--lib", "--output", "borrowed.wasm"]);
     assert!(build.status.success(), "{build:?}");

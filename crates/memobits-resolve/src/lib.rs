@@ -15,6 +15,8 @@ pub use field_defaults::default_initializer;
 pub use field_defaults::PREFIX as FIELD_DEFAULT_PREFIX;
 mod loader;
 mod names;
+mod permissions;
+pub use permissions::RAW_CONSOLE;
 mod symbols;
 use loader::{virtual_source, SourceLoader};
 use memobits_diagnostics::{Category, Diagnostic, DiagnosticCode, Severity, SourceId, Span};
@@ -253,6 +255,21 @@ pub(crate) fn split(path: &str, project: &Project) -> Option<(String, String)> {
     }
     let (module, name) = path.rsplit_once("::")?;
     Some((module.into(), name.into()))
+}
+
+/// Dependency aliases expose selected names, never private module paths.
+fn unselected_package_path(module: &str, path: &[String], packages: &PackageCompilation) -> bool {
+    let [alias, name, ..] = path else {
+        return false;
+    };
+    let namespace = match packages.namespace_for_module.get(module) {
+        Some(parent) if !parent.is_empty() => format!("{parent}::{alias}"),
+        _ => alias.clone(),
+    };
+    packages.package_namespaces.contains(&namespace)
+        && !packages
+            .exports
+            .contains_key(&format!("{namespace}::{name}"))
 }
 
 pub(crate) fn expand_package_path(
@@ -591,14 +608,15 @@ fn resolve_with_packages(
         if reference.module_only {
             if let Some(from) = &reference.from {
                 let imports = result.module_imports.entry(from.clone()).or_default();
-                if packages.is_some_and(|packages| packages.package_namespaces.contains(&module)) {
-                    let prefix = format!("{module}::");
+                if let Some(packages) = packages.filter(|p| p.package_namespaces.contains(&module))
+                {
+                    let owner = packages.namespace_aliases.get(&module).unwrap_or(&module);
                     imports.extend(
-                        project
-                            .modules
+                        packages
+                            .namespace_for_module
                             .iter()
-                            .filter(|candidate| candidate.name.starts_with(&prefix))
-                            .map(|candidate| candidate.name.clone()),
+                            .filter(|(_, namespace)| *namespace == owner)
+                            .map(|(name, _)| name.clone()),
                     );
                 } else {
                     imports.insert(module.clone());
@@ -639,6 +657,17 @@ fn resolve_with_packages(
                 | ItemKind::Const { name, .. } => Some(name.clone()),
                 ItemKind::Extension { .. } | ItemKind::InherentExtension { .. } => None,
                 ItemKind::Use { path, alias, .. } => {
+                    if packages.is_some_and(|p| unselected_package_path(&module, path, p)) {
+                        result.diagnostics.push(error(
+                            2,
+                            format!(
+                                "unresolved name '{}': package import '{}' is not a selected export",
+                                path.last().expect("qualified import"), path.join("::")
+                            ),
+                            Some(item.span),
+                        ));
+                        continue;
+                    }
                     let expanded = packages
                         .map(|packages| expand_package_path(&module, path, packages))
                         .unwrap_or_else(|| path.clone())
@@ -862,8 +891,12 @@ fn resolve_with_packages(
         }
         if let Some(packages) = packages {
             for item in &mut parsed.module.items {
-                if let ItemKind::Use { path, .. } = &mut item.kind {
-                    *path = expand_package_path(&module, path, packages);
+                if let ItemKind::Use { path, alias, .. } = &mut item.kind {
+                    let expanded = expand_package_path(&module, path, packages);
+                    if alias.is_none() && expanded.last() != path.last() {
+                        *alias = path.last().cloned();
+                    }
+                    *path = expanded;
                 }
             }
         }
@@ -942,7 +975,23 @@ fn resolve_with_packages(
             .insert(module.clone(), module_prelude.clone());
         for (path, site, requires) in qualified {
             let span = site.span;
-            let path = expand(path);
+            if !site.expanded
+                && packages.is_some_and(|p| {
+                    unselected_package_path(
+                        &module,
+                        &path.split("::").map(str::to_owned).collect::<Vec<_>>(),
+                        p,
+                    )
+                })
+            {
+                result.diagnostics.push(error(
+                    2,
+                    format!("package path '{path}' is not a selected export"),
+                    Some(span),
+                ));
+                continue;
+            }
+            let path = if site.expanded { path } else { expand(path) };
             if !site.shadowed {
                 if let Some(target) = split(&path, project) {
                     symbol_uses.push((site, target));

@@ -94,11 +94,11 @@ fn project(f: &Fixture, build: &str, source: &str) {
     let build = if build.is_empty() {
         String::new()
     } else {
-        format!("[build]\n{build}\n")
+        format!("{build}\n")
     };
     f.write(
         "project.toml",
-        format!("[package]\nname='f3'\nentry='main::main'\n{build}"),
+        format!("[package]\nname='f3'\n[host.cli]\nentry='main::main'\n{build}"),
     );
     f.write("src/main.mb", source);
 }
@@ -588,7 +588,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
     let f = Fixture::new("memobits-f3-floats");
     f.write(
         "project.toml",
-        "[package]\nname='f3-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='f3-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write("src/main.mb", &source);
     let source_run = f.run(&["run", "--no-fuel-limit"]);
@@ -603,7 +603,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
     );
     let wasm_path = build_wasm(&f, "f3-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let capped_run = f.run(&["run", "f3-stress.wasm", "--no-fuel-limit"]);
     assert!(
         capped_run.status.success() && capped_run.stderr.is_empty(),
@@ -622,7 +622,7 @@ fn float_strings_in_loops_run_in_capped_memory_and_a_leak_would_trap() {
     f.write("src/main.mb", leaking);
     let leak_path = build_wasm(&f, "f3-leak.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&leak_path).unwrap());
-    fs::write(&leak_path, capped).unwrap();
+    common::write_rewritten_wasm(&leak_path, capped);
     let leak_run = f.run(&["run", "f3-leak.wasm", "--no-fuel-limit"]);
     assert!(!leak_run.status.success());
     let stderr = String::from_utf8_lossy(&leak_run.stderr);
@@ -634,7 +634,7 @@ fn float_placeholders_use_fixed_memory_and_other_types_stay_rejected() {
     let f = Fixture::new("memobits-f3-floats");
     project(
         &f,
-        "alloc = false\nfixed_heap_pages = 1",
+        "allocator='fixed'\nfixed_heap_pages = 1",
         "fn at(text: borrow string, index: u32, expected: u8) -> bool { match text.byte_at(index) { Some(value) => value == expected, None => false } }\nfn main() -> i32 { var total: u32 = 0; loop _ in 0..2048 { let value: f32 = 1.5; let text := \"{value:.2}\"; if text.len() != 4 || !at(text.borrow(), 0, 49) || !at(text.borrow(), 1, 46) || !at(text.borrow(), 2, 53) || !at(text.borrow(), 3, 48) { return 0; } total += text.len(); } if total == 8192 { 42 } else { 0 } }\n",
     );
     run_source_and_wasm(&f, OK);
@@ -758,7 +758,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
     let f = Fixture::new("memobits-f3-floats");
     f.write(
         "project.toml",
-        "[package]\nname='f3-transport'\nentry='main::main'\n[build]\nstack_size=8192\n",
+        "[package]\nname='f3-transport'\n[host.cli]\nentry='main::main'\nstack_size=8192\n",
     );
     f.write("src/main.mb", transport_program(false));
     let source_run = f.run(&["run", "--no-fuel-limit"]);
@@ -773,7 +773,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
     );
     let wasm_path = build_wasm(&f, "f3-transport.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let capped_run = f.run(&["run", "f3-transport.wasm", "--no-fuel-limit"]);
     assert!(
         capped_run.status.success() && capped_run.stderr.is_empty(),
@@ -791,7 +791,7 @@ fn a_struct_with_string_list_enum_and_tuple_fields_moves_into_calls_in_capped_me
     f.write("src/main.mb", transport_program(true));
     let leak_path = build_wasm(&f, "f3-transport-leak.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&leak_path).unwrap());
-    fs::write(&leak_path, capped).unwrap();
+    common::write_rewritten_wasm(&leak_path, capped);
     let leak_run = f.run(&["run", "f3-transport-leak.wasm", "--no-fuel-limit"]);
     assert!(!leak_run.status.success());
     let stderr = String::from_utf8_lossy(&leak_run.stderr);

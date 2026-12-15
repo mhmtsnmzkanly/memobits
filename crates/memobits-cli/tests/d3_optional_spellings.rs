@@ -10,7 +10,7 @@ use std::process::Output;
 fn project(f: &Fixture, source: &str) {
     f.write(
         "project.toml",
-        "[package]\nname='d3-optional'\nentry='main::main'\n",
+        "[package]\nname='d3-optional'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", source);
 }
@@ -118,7 +118,7 @@ fn option_spelling_in_an_imported_module_is_silent() {
     let f = Fixture::new("memobits-d3-optional");
     f.write(
         "project.toml",
-        "[package]\nname='d3-optional'\nentry='main::main'\n",
+        "[package]\nname='d3-optional'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/model.mb",

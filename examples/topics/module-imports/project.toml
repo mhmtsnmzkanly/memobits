@@ -1,3 +1,5 @@
 [package]
 name = "module-imports"
+
+[host.cli]
 entry = "main::run"

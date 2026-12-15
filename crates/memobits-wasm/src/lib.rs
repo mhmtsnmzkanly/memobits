@@ -110,7 +110,7 @@ pub fn compile(
     compile_with(program, exports, &CompileOptions::default())
 }
 
-/// Default stack size in bytes (1 MiB), matching `[build].stack_size`.
+/// Default stack size in bytes (1 MiB), matching `[host.<name>].stack_size`.
 pub const DEFAULT_STACK_SIZE: u32 = 1024 * 1024;
 
 /// Reserved low addresses: address zero stays unused and the stack begins at

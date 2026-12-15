@@ -336,7 +336,10 @@ pub fn encode(
             for import in imports.into_imports() {
                 let import = import.map_err(|e| e.to_string())?;
                 if import.module != "memobits:console"
-                    || !matches!(import.name, "write_i32" | "read_scalar" | "write_scalar")
+                    || !matches!(
+                        import.name,
+                        "write_i32" | "read_scalar" | "write_scalar" | "console_granted"
+                    )
                     || !matches!(import.ty, wasmparser::TypeRef::Func(_))
                     || !console_imports.insert(import.name.to_owned())
                 {
@@ -681,14 +684,21 @@ pub fn encode(
                     interface.export("write-i32", ComponentTypeRef::Func(function_index));
                     core_host_exports.push(("write_i32", function_index, import));
                 }
-                "read_scalar" => {
+                "read_scalar" | "console_granted" => {
                     interface
                         .ty()
                         .function()
                         .params([] as [(&str, ComponentValType); 0])
                         .result(Some(ComponentValType::Primitive(PrimitiveValType::U32)));
-                    interface.export("read-scalar", ComponentTypeRef::Func(function_index));
-                    core_host_exports.push(("read_scalar", function_index, import));
+                    interface.export(
+                        if import == "read_scalar" {
+                            "read-scalar"
+                        } else {
+                            "console-granted"
+                        },
+                        ComponentTypeRef::Func(function_index),
+                    );
+                    core_host_exports.push((import.as_str(), function_index, import));
                 }
                 "write_scalar" => {
                     interface
@@ -712,6 +722,7 @@ pub fn encode(
             let wit_name = match wit_name.as_str() {
                 "write_i32" => "write-i32",
                 "read_scalar" => "read-scalar",
+                "console_granted" => "console-granted",
                 "write_scalar" => "write-scalar",
                 _ => unreachable!(),
             };

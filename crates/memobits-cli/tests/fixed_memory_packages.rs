@@ -8,7 +8,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
     let fixture = Fixture::new("memobits-fixed-binary-echo");
     fixture.write(
         "codec/project.toml",
-        "[package]\nname='codec'\n[build]\nalloc=false\n[export]\necho='api::echo'\n",
+        "[package]\nname='codec'\n[host.cli]\nallocator='fixed'\n[exports]\necho='api::echo'\n",
     );
     fixture.write(
         "codec/src/api.mb",
@@ -26,7 +26,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
 
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo']\n",
     );
     fixture.write(
         "src/main.mb",
@@ -51,7 +51,7 @@ fn fixed_root_round_trips_a_string_through_a_binary_package() {
 
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo']\nexternal=true\n",
     );
     check_fixed_sidecar(&fixture, 42, 1);
 }
@@ -99,7 +99,7 @@ fn fixed_root_rejects_growable_binary_package() {
     let fixture = Fixture::new("memobits-fixed-binary-growth");
     fixture.write(
         "codec/project.toml",
-        "[package]\nname='codec'\n[export]\ncount='api::count'\n",
+        "[package]\nname='codec'\n[exports]\ncount='api::count'\n",
     );
     fixture.write(
         "codec/src/api.mb",
@@ -120,7 +120,7 @@ fn fixed_root_rejects_growable_binary_package() {
 
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::count']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::count']\n",
     );
     fixture.write(
         "src/main.mb",
@@ -129,7 +129,7 @@ fn fixed_root_rejects_growable_binary_package() {
     let output = fixture.run(&["run"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{output:?}");
-    assert!(stderr.contains("build.alloc = false"), "{stderr}");
+    assert!(stderr.contains("fixed allocator"), "{stderr}");
     assert!(stderr.contains("memory.grow"), "{stderr}");
 }
 
@@ -138,7 +138,7 @@ fn fixed_root_accepts_heap_free_binary_with_default_alloc_setting() {
     let fixture = Fixture::new("memobits-fixed-binary-heap-free");
     fixture.write(
         "codec/project.toml",
-        "[package]\nname='codec'\n[export]\nanswer='api::answer'\n",
+        "[package]\nname='codec'\n[exports]\nanswer='api::answer'\n",
     );
     fixture.write("codec/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let library = fixture.run(&[
@@ -156,7 +156,7 @@ fn fixed_root_accepts_heap_free_binary_with_default_alloc_setting() {
 
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::answer']\n",
     );
     fixture.write(
         "src/main.mb",
@@ -175,13 +175,13 @@ fn fixed_root_reports_source_package_policy_conflicts() {
         fixture.write(
             "project.toml",
             format!(
-                "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.dep]\ntype='source'\nsrc='dep'\nimport=[]\n{external_line}"
+                "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.dep]\ntype='source'\npath='dep'\nimport=[]\n{external_line}"
             ),
         );
         fixture.write("src/main.mb", "fn run() -> i32 { 42 }\n");
         fixture.write(
             "dep/project.toml",
-            "[package]\nname='dep'\n[build]\nalloc=true\n[export]\nvalue='api::value'\n",
+            "[package]\nname='dep'\n[host.cli]\nallocator='growable'\n[exports]\nvalue='api::value'\n",
         );
         fixture.write("dep/src/api.mb", "pub fn value() -> i32 { 1 }\n");
 
@@ -202,7 +202,7 @@ fn explicit_fixed_page_counts_must_agree_across_source_edges() {
         let fixture = Fixture::new("memobits-fixed-source-pages");
         fixture.write(
             "project.toml",
-            format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=2\n[dependencies.dep]\ntype='source'\nsrc='dep'\nimport=['api::answer']\nexternal={external}\n"),
+            format!("[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\nfixed_heap_pages=2\n[dependencies.dep]\ntype='source'\npath='dep'\nimport=['api::answer']\nexternal={external}\n"),
         );
         fixture.write(
             "src/main.mb",
@@ -212,14 +212,13 @@ fn explicit_fixed_page_counts_must_agree_across_source_edges() {
         for pages in [1, 2] {
             fixture.write(
                 "dep/project.toml",
-                format!("[package]\nname='dep'\n[build]\nalloc=false\nfixed_heap_pages={pages}\n[export]\nanswer='api::answer'\n"),
+                format!("[package]\nname='dep'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages={pages}\n[exports]\nanswer='api::answer'\n"),
             );
             let run = fixture.run(&["run"]);
             if pages == 1 {
                 assert!(!run.status.success(), "{run:?}");
                 assert!(
-                    String::from_utf8_lossy(&run.stderr)
-                        .contains("different build.fixed_heap_pages"),
+                    String::from_utf8_lossy(&run.stderr).contains("different fixed_heap_pages"),
                     "{run:?}"
                 );
             } else {
@@ -235,7 +234,7 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     let fixture = Fixture::new("memobits-fixed-source-list");
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='source'\nsrc='codec'\nimport=['api::count']\nexternal=true\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='source'\npath='codec'\nimport=['api::count']\nexternal=true\n",
     );
     fixture.write(
         "src/main.mb",
@@ -243,7 +242,7 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     );
     fixture.write(
         "codec/project.toml",
-        "[package]\nname='codec'\n[export]\ncount='api::count'\n",
+        "[package]\nname='codec'\n[exports]\ncount='api::count'\n",
     );
     fixture.write(
         "codec/src/api.mb",
@@ -260,7 +259,7 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     // can pin its own smaller pool, while inline code shares the root pool.
     fixture.write(
         "codec/project.toml",
-        "[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages=1\n[export]\ncount='api::count'\n",
+        "[package]\nname='codec'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages=1\n[exports]\ncount='api::count'\n",
     );
     let refused = fixture.run(&["run"]);
     assert!(!refused.status.success(), "{refused:?}");
@@ -268,7 +267,7 @@ fn fixed_root_builds_external_source_collection_with_fixed_memory() {
     assert!(diagnostic.contains("RE007"), "{diagnostic}");
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.codec]\ntype='source'\nsrc='codec'\nimport=['api::count']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.codec]\ntype='source'\npath='codec'\nimport=['api::count']\n",
     );
     let inline = fixture.run(&["run"]);
     assert!(inline.status.success(), "{inline:?}");
@@ -280,7 +279,7 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
     let fixture = Fixture::new("memobits-fixed-nested-binary-growth");
     fixture.write(
         "inner/project.toml",
-        "[package]\nname='inner'\nversion='1'\n[export]\ncount='api::count'\n",
+        "[package]\nname='inner'\nversion='1'\n[exports]\ncount='api::count'\n",
     );
     fixture.write(
         "inner/src/api.mb",
@@ -300,7 +299,7 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
 
     fixture.write(
         "outer/project.toml",
-        "[package]\nname='outer'\nversion='1'\n[build]\nalloc=false\n[export]\nanswer='api::answer'\n",
+        "[package]\nname='outer'\nversion='1'\n[host.cli]\nallocator='fixed'\n[exports]\nanswer='api::answer'\n",
     );
     fixture.write("outer/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let outer = fixture.run(&[
@@ -320,11 +319,29 @@ fn fixed_root_checks_growable_modules_nested_in_bundled_packages() {
         &inner_bytes,
     )
     .unwrap();
+    // Keep the envelope valid so this exercises the nested memory check.
+    use memobits_package_abi::artifact::{self, Header};
+    let mut header = Header::read(&outer_bytes).unwrap().unwrap();
+    header.dependencies.push(artifact::Dependency {
+        package: Header::read(&inner_bytes).unwrap().unwrap().package,
+        sha256: artifact::digest(&inner_bytes),
+        external: false,
+    });
+    let bundled = header
+        .append(&memobits_runtime::without_custom_section(
+            &bundled,
+            artifact::SECTION,
+        ))
+        .unwrap();
+    fixture.write(
+        "outer.json",
+        header.locator_json("outer.wasm", &bundled).unwrap(),
+    );
     fixture.write("outer.wasm", bundled);
 
     fixture.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\n[dependencies.outer]\ntype='binary'\nsrc='outer.wasm'\nimport=['api::answer']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\n[dependencies.outer]\ntype='binary'\npath='outer.wasm'\nimport=['api::answer']\n",
     );
     fixture.write(
         "src/main.mb",
@@ -466,11 +483,11 @@ fn check_echo_limits(
 ) {
     fixture.write(
             "codec/project.toml",
-            format!("[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages={callee}\n[export]\necho='api::echo'\n"),
+            format!("[package]\nname='codec'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages={callee}\n[exports]\necho='api::echo'\n"),
         );
     fixture.write(
             "project.toml",
-            format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages={caller}\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo']\n"),
+            format!("[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\nfixed_heap_pages={caller}\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo']\n"),
         );
     check_fixed_package(fixture, bytes, refused);
 }
@@ -595,11 +612,11 @@ fn check_owned_result(name: &str, api: &str, main: &str) {
     let fixture = Fixture::new("memobits-fixed-owned-result");
     fixture.write(
         "codec/project.toml",
-        format!("[package]\nname='codec'\n[build]\nalloc=false\nfixed_heap_pages=1\n[export]\necho='api::echo'\n{name}='api::{name}'\n"),
+        format!("[package]\nname='codec'\n[host.cli]\nallocator='fixed'\nfixed_heap_pages=1\n[exports]\necho='api::echo'\n{name}='api::{name}'\n"),
     );
     fixture.write(
         "project.toml",
-        format!("[package]\nname='app'\nentry='main::run'\n[build]\nalloc=false\nfixed_heap_pages=1\n[dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::echo','api::{name}']\n"),
+        format!("[package]\nname='app'\n[host.cli]\nentry='main::run'\nallocator='fixed'\nfixed_heap_pages=1\n[dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::echo','api::{name}']\n"),
     );
     // Twelve copies of this payload cannot fit in either one-page pool.
     fixture.write(

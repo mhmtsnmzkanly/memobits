@@ -9,7 +9,7 @@ fn spreads_evaluate_sources_once_in_order_and_release_partial_lists() {
     let f = app_fixture("memobits-spread", "spread");
     f.write(
         "project.toml",
-        "[package]\nname='spread'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='spread'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(
@@ -142,7 +142,7 @@ fn early_comprehension_returns_release_partial_owners_and_nested_lists() {
     let f = app_fixture("memobits-list-cleanup", "cleanup");
     f.write(
         "project.toml",
-        "[package]\nname='cleanup'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='cleanup'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(
@@ -198,7 +198,7 @@ fn invalid_comprehensions_report_source_errors() {
 #[test]
 fn propagated_payloads_reach_an_owner_before_collection_insertion() {
     let f = app_fixture("memobits-propagated-item", "propagation");
-    f.write("project.toml", "[package]\nname='propagation'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n");
+    f.write("project.toml", "[package]\nname='propagation'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n");
     let source = r#"fn build(i: i32) -> string? {
     if i == 2 { return None; }
     let s := "a".concat("b");
@@ -248,7 +248,7 @@ fn main() -> i32 {
 #[test]
 fn fixed_array_owns_early_elements_across_propagation() {
     let f = app_fixture("memobits-array-propagation", "array_owners");
-    f.write("project.toml", "[package]\nname='array_owners'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n");
+    f.write("project.toml", "[package]\nname='array_owners'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n");
     for (ty, init, read) in [
         ("string", r#""a".concat("b")"#, "xs[0].len()"),
         ("List<i32>", "[42, 1]", "xs[0].len()"),
@@ -285,7 +285,7 @@ fn nested_array_literals_bind_every_heap_owner() {
     let f = app_fixture("memobits-array-literal", "nested");
     f.write(
         "project.toml",
-        "[package]\nname='nested'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='nested'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(

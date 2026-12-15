@@ -7,7 +7,7 @@ fn anonymous_records_and_contextual_inline_enum_variants_run_in_source_and_wasm(
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-shapes'\nentry='main::main'\n",
+        "[package]\nname='d1-shapes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -42,7 +42,7 @@ fn anonymous_record_types_require_the_exact_shape() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-shape-rejection'\nentry='main::main'\n",
+        "[package]\nname='d1-shape-rejection'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -63,7 +63,7 @@ fn inline_anonymous_enum_declarations_keep_distinct_identity_in_projects() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-enum-identity'\nentry='main::main'\n",
+        "[package]\nname='d1-enum-identity'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -81,7 +81,7 @@ fn local_inline_enum_annotation_resolves_without_module_variant_declarations() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-local-enum'\nentry='main::main'\n",
+        "[package]\nname='d1-local-enum'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -116,7 +116,7 @@ fn field_bearing_nominal_with_trailing_extension_runs_in_source_and_wasm() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-field-extension'\nentry='main::main'\n",
+        "[package]\nname='d1-field-extension'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -151,7 +151,7 @@ fn payload_anonymous_enums_construct_and_extract_multi_field_payloads_in_source_
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-anonymous-payloads'\nentry='main::main'\n",
+        "[package]\nname='d1-anonymous-payloads'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -186,7 +186,7 @@ fn anonymous_payload_enum_identity_and_payload_types_are_checked() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-anonymous-payload-rejections'\nentry='main::main'\n",
+        "[package]\nname='d1-anonymous-payload-rejections'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -269,7 +269,7 @@ fn generic_nominal_trailing_methods_specialize_for_each_receiver_type() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-inherent'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-inherent'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -304,7 +304,7 @@ fn generic_nominal_method_specialization_reaches_mutual_method_calls() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-mutual-methods'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-mutual-methods'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -339,7 +339,7 @@ fn generic_nominal_method_can_instantiate_a_generic_free_function() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-method-function'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-method-function'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -374,7 +374,7 @@ fn generic_nominal_method_visibility_crosses_only_public_direct_imports() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-method-visibility'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-method-visibility'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/geometry.mb",
@@ -429,7 +429,7 @@ fn generic_nominal_method_specialization_limit_is_reported() {
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-method-limit'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-method-limit'\n[host.cli]\nentry='main::main'\n",
     );
     let mut source = String::new();
     for index in 0..257 {
@@ -462,7 +462,7 @@ fn generic_nominal_method_visibility_rejects_symbol_transitive_and_private_exten
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-generic-method-visibility-edges'\nentry='main::main'\n",
+        "[package]\nname='d1-generic-method-visibility-edges'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/geometry.mb",
@@ -518,7 +518,7 @@ fn cross_module_anonymous_enum_alias_qualified_variants_run_and_reject_unknown_v
     let f = Fixture::new("memobits-d1-shapes");
     f.write(
         "project.toml",
-        "[package]\nname='d1-cross-module-anon-enum'\nentry='main::main'\n",
+        "[package]\nname='d1-cross-module-anon-enum'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/defs.mb",

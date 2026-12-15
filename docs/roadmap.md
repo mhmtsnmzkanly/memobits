@@ -72,11 +72,14 @@ Add executable guide coverage before marking it shipped.
     in an expected List position (L17, L18).
 15. Implemented [checked byte views and endian cursors](../libraries/byte_io/README.md)
     for fixed byte arrays (L23). General collection slices remain unscheduled.
-16. Project manifest per host, permissions, self-describing artifacts and
-    CLI changes. The [header codec](language/artifact-header.md) is ready.
-    Integrate the postcard header and JSON locator, fix grants at startup
-    and preserve interface exports for source packages. Then select host capabilities from
-    real applications under [WP-08a](compiler/architecture-modernization/work-packages.md#wp-08a--application-driven-host-capabilities).
+16. Implemented per-host [manifests](language/package-dependencies.md),
+    [postcard headers and JSON locators](language/artifact-header.md),
+    startup grants and the [standalone runner](../crates/memobits-cli/README.md).
+    Source packages can export interfaces. The CLI console serves the
+    [text I/O app](../examples/apps/text-io/README.md) and
+    [optional report](../examples/topics/optional-console/README.md).
+    Further services require an application under
+    [WP-08a](compiler/architecture-modernization/work-packages.md#wp-08a--application-driven-host-capabilities).
 
 ### C. Tooling
 
@@ -106,7 +109,7 @@ Investigate and bring a recommendation; nothing here is accepted.
 | Function-local `static` (from IDEA-04) | What are the costs: initialization order, storage duration, reentrancy, test isolation, Wasm globals versus memory? Adopt if the disadvantages are small. |
 | `readonly` struct fields (from IDEA-05) | What does it add over private fields with accessor functions? |
 | `on_panic` host hook (IDEA-11) | Is there a real use case? A trapped instance must never resume. |
-| Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `alloc = false`. |
+| Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `allocator = "fixed"`. |
 | Transitive effect model (M03) | Conservative effect summaries over the call graph (allocation, release, host calls, traps), including generics, closures, indirect and imported calls. Prerequisite for M02 and useful for the optimizer. |
 
 ## On hold

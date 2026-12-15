@@ -73,8 +73,8 @@ fn linked_source_functions_and_types_keep_their_declaring_package_identity() {
     let temp = TempDir::new();
     temp.write(
         "project.toml",
-        "[package]\nname='app'\nversion='2.0.0'\nentry='main::run'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\n\
+        "[package]\nname='app'\nversion='2.0.0'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\n\
          import=['api::Point', 'api::make_point']\n",
     );
     temp.write(
@@ -84,8 +84,8 @@ fn linked_source_functions_and_types_keep_their_declaring_package_identity() {
     );
     temp.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nversion='1.4.2'\nentry='api::make_point'\n\
-         [export]\nPoint='api::Point'\nmake_point='api::make_point'\n",
+        "[package]\nname='geometry'\nversion='1.4.2'\n[host.cli]\nentry='api::make_point'\n\
+         [exports]\nPoint='api::Point'\nmake_point='api::make_point'\n",
     );
     temp.write(
         "geometry/src/api.mb",
@@ -142,8 +142,8 @@ fn selected_binary_function_exports_resolve_and_type_check_in_their_package_name
     let temp = TempDir::new();
     temp.write(
         "project.toml",
-        "[package]\nname='app'\nentry='main::run'\n\
-         [dependencies.codec]\ntype='binary'\nsrc='codec.wasm'\nimport=['api::double']\n",
+        "[package]\nname='app'\n[host.cli]\nentry='main::run'\n\
+         [dependencies.codec]\ntype='binary'\npath='codec.wasm'\nimport=['api::double']\n",
     );
     temp.write(
         "src/main.mb",

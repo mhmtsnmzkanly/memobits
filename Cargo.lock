@@ -507,6 +507,7 @@ dependencies = [
  "memobits-package-abi",
  "memobits-project",
  "memobits-resolve",
+ "memobits-runner",
  "memobits-runtime",
  "memobits-syntax",
  "memobits-wasm",
@@ -583,6 +584,18 @@ dependencies = [
  "memobits-diagnostics",
  "memobits-project",
  "memobits-syntax",
+]
+
+[[package]]
+name = "memobits-runner"
+version = "0.1.0"
+dependencies = [
+ "memobits-package-abi",
+ "memobits-runtime",
+ "serde",
+ "serde_json",
+ "sha2",
+ "wat",
 ]
 
 [[package]]

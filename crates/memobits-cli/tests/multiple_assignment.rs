@@ -48,7 +48,7 @@ fn multiple_assignment_moves_owners_and_cleans_up_on_early_return() {
     let f = app_fixture("memobits-multiple-owners", "owners");
     f.write(
         "project.toml",
-        "[package]\nname='owners'\nentry='app::main'\n[build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='owners'\n[host.cli]\nentry='app::main'\nallocator='fixed'\nfixed_heap_pages=1\n",
     );
     assert_eq!(
         f.result(

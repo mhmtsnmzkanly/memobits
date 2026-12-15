@@ -319,7 +319,7 @@ fn nested_aggregates_in_exported_signatures_build() {
     let f = make_fixture();
     f.write(
         "project.toml",
-        "[package]\nname='nesting'\nentry='app::main'\n[export]\nf='app::f'\ng='app::g'\n",
+        "[package]\nname='nesting'\n[host.cli]\nentry='app::main'\n[exports]\nf='app::f'\ng='app::g'\n",
     );
     f.write(
         "src/app.mb",
@@ -340,5 +340,5 @@ fn oversized_nested_frames_use_the_configured_stack_diagnostic() {
         "LE900",
     );
     assert!(message.contains("configured stack size"), "{message}");
-    assert!(message.contains("[build].stack_size"), "{message}");
+    assert!(message.contains("[host.<name>].stack_size"), "{message}");
 }

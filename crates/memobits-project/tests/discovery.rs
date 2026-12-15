@@ -31,7 +31,7 @@ impl Drop for Fixture {
 #[test]
 fn override_resolves_source_from_manifest_and_inventories_without_parsing() {
     let f = Fixture::new();
-    f.write("nested/custom.toml", "[package]\nname='demo'\nentry='main::run'\nsrc='../code'\n[export]\nPublic='nested::z::value'\n[prelude]\nValue='nested::z::value'\n");
+    f.write("nested/custom.toml", "[package]\nname='demo'\nsrc='../code'\n[host.cli]\nentry='main::run'\n[exports]\nPublic='nested::z::value'\n[prelude]\nValue='nested::z::value'\n");
     f.write(
         "code/nested/z.mb",
         "invalid syntax is intentionally not parsed",
@@ -55,7 +55,7 @@ fn default_manifest_and_source_root() {
     let f = Fixture::new();
     f.write(
         "project.toml",
-        "[package]\nname='library'\n[export]\nrun='lib::run'",
+        "[package]\nname='library'\n[exports]\nrun='lib::run'",
     );
     f.write("src/lib.mb", "");
     let p = Project::load(&f.0, None).unwrap();
@@ -73,80 +73,43 @@ fn missing_root_and_invalid_module_paths_are_errors() {
 }
 
 #[test]
-fn manifest_host_profile_is_parsed_and_validated() {
-    let valid =
-        Manifest::parse("[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n")
-            .unwrap();
-    assert_eq!(valid.host.unwrap().profile.as_deref(), Some("cli"));
-
-    let missing =
-        Manifest::parse("[package]\nname='hosted'\nentry='main::run'\n[host]\n").unwrap_err();
-    assert!(missing.to_string().contains("host.profile is required"));
-
-    let unknown =
-        Manifest::parse("[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='browser'\n")
-            .unwrap_err();
-    assert!(unknown.to_string().contains("unknown host profile"));
-
-    let capability = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\ncapability='clock'\n",
-    )
-    .unwrap_err();
-    assert!(capability.to_string().contains("invalid project manifest"));
-
-    let typed_import = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n",
-    )
-    .unwrap();
-    assert_eq!(typed_import.host.unwrap().imports.len(), 1);
-
-    let wrong_signature = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i64']\nresult='unit'\n",
-    )
-    .unwrap_err();
-    assert!(wrong_signature
-        .to_string()
-        .contains("unsupported host import"));
-
-    let write_str_import = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n",
-    )
-    .unwrap();
-    assert_eq!(write_str_import.host.unwrap().imports.len(), 1);
-
-    let read_line_import = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n",
-    )
-    .unwrap();
-    assert_eq!(read_line_import.host.unwrap().imports.len(), 1);
-
-    let wrong_read_line = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string'\n",
-    )
-    .unwrap_err();
-    assert!(wrong_read_line
-        .to_string()
-        .contains("unsupported host import"));
-
-    let sized = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_into'\nparams=['bytes']\nresult='u32'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='i32'\n",
-    )
-    .unwrap();
-    assert_eq!(sized.host.unwrap().imports.len(), 2);
-
-    let wrong_sized = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='u32'\n",
-    )
-    .unwrap_err();
-    assert!(wrong_sized.to_string().contains("unsupported host import"));
-
-    let wrong_write_str = Manifest::parse(
-        "[package]\nname='hosted'\nentry='main::run'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='i32'\n",
-    )
-    .unwrap_err();
-    assert!(wrong_write_str
-        .to_string()
-        .contains("unsupported host import"));
+fn host_permissions_control_the_available_console_signatures() {
+    let base = "[package]\nname='hosted'\n[host.cli]\nentry='main::run'\n";
+    let plain = Manifest::parse(base).unwrap();
+    assert_eq!(plain.host_name(), Some("cli"));
+    assert!(plain.host.unwrap().imports().is_empty());
+    let enabled = Manifest::parse(&format!("{base}permissions.required=['console']")).unwrap();
+    let host = enabled.host.unwrap();
+    let names = host
+        .imports()
+        .iter()
+        .map(|i| i.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "write_i32",
+            "read_scalar",
+            "console_granted",
+            "write_scalar",
+            "write_str",
+            "read_line",
+            "read_into",
+            "read_line_into"
+        ]
+    );
+    for invalid in [
+        "permissions.required=['unknown']",
+        "permissions.optional=['console','console']",
+        "permissions.capability='console'",
+        "[[host.cli.imports]]\nname='write_str'",
+        "[host.browser]\nentry='main::web'",
+    ] {
+        assert!(
+            Manifest::parse(&format!("{base}{invalid}")).is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -163,21 +126,15 @@ fn rejects_symlink_cycles() {
 #[test]
 fn build_alloc_defaults_to_true_and_parses_both_values() {
     use memobits_project::Manifest;
-    let base = "[package]\nname = 'a'\nentry = 'main::main'\n";
+    let base = "[package]\nname = 'a'\n[host.cli]\nentry = 'main::main'\n";
     assert!(Manifest::parse(base).unwrap().alloc());
-    assert!(Manifest::parse(&format!("{base}[build]\n"))
+    assert!(Manifest::parse(&format!("{base}allocator = 'growable'\n"))
         .unwrap()
         .alloc());
-    assert!(Manifest::parse(&format!("{base}[build]\nalloc = true\n"))
-        .unwrap()
-        .alloc());
-    let off = Manifest::parse(&format!(
-        "{base}[build]\nalloc = false\nstack_size = 8192\n"
-    ))
-    .unwrap();
+    let off = Manifest::parse(&format!("{base}allocator = 'fixed'\nstack_size = 8192\n")).unwrap();
     assert!(!off.alloc());
     assert_eq!(off.stack_size(), 8192);
-    // Only booleans are accepted.
-    assert!(Manifest::parse(&format!("{base}[build]\nalloc = 'no'\n")).is_err());
-    assert!(Manifest::parse(&format!("{base}[build]\nalloc = 0\n")).is_err());
+    // Only known allocator names are accepted.
+    assert!(Manifest::parse(&format!("{base}allocator = 'no'\n")).is_err());
+    assert!(Manifest::parse(&format!("{base}allocator = 0\n")).is_err());
 }

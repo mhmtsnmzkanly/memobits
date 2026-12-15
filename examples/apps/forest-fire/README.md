@@ -1,6 +1,6 @@
 # forest-fire
 
-Forest fire spread model on an 8x8 grid (`[build] alloc = false`): an LCG plants trees,
+Forest fire spread model on an 8x8 grid (`[host.cli] allocator = "fixed"`): an LCG plants trees,
 fire spreads to 4-neighbours with a given probability, burning cells turn to ash.
 
 Features exercised: `pub extend` with `share self` methods, const arrays (`GLYPHS: array<char, 4>`),
@@ -10,9 +10,9 @@ Features exercised: `pub extend` with `share self` methods, const arrays (`GLYPH
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/forest-fire/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/forest-fire/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/forest-fire/project.toml
-cargo run -p memobits-cli -- run examples/apps/forest-fire/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/forest-fire/target/cli/forest-fire.wasm --allow console
 ```
 
 ## Tests
@@ -20,7 +20,7 @@ cargo run -p memobits-cli -- run examples/apps/forest-fire/target/memobits/app.w
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/forest-fire/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/forest-fire/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

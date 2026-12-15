@@ -22,7 +22,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h1",
-        &format!("[package]\nname='h1'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h1'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         modules,
     )
 }
@@ -218,9 +218,9 @@ fn main() -> i32 {
 }
 "#,
         )],
-        "[host]\nprofile = \"cli\"\n[[host.imports]]\nmodule = \"memobits:console\"\nname = \"write_i32\"\nparams = [\"i32\"]\nresult = \"unit\"\n",
+        "permissions.required=['console']\n",
     );
-    let run = f.run(&["run"]);
+    let run = f.run(&["run", "--allow", "console"]);
     assert!(run.status.success(), "{}", text(&run.stderr));
     assert_eq!(
         text(&run.stdout),
@@ -368,9 +368,9 @@ fn main() -> i32 { apply(triple, 2) + apply(quad, 1) + apply(fn(x) => x + 1, 1) 
                 "pub fn triple(x: i32) -> i32 => x * 3\npub fn quad(x: i32) -> i32 { x * 4 }\n",
             ),
         ],
-        "[build]\nalloc = false\n",
+        "allocator='fixed'\n",
     );
-    verify(&f, 0, 6 + 4 + 2, "alloc=false");
+    verify(&f, 0, 6 + 4 + 2, "allocator='fixed'");
 }
 
 #[test]
@@ -388,7 +388,7 @@ fn an_invalid_function_value_traps_with_a_report() {
         .position(|pair| pair == [0x42, 0x01])
         .expect("function value constant");
     bytes[at + 1] = 0x00;
-    fs::write(f.0.join("t.wasm"), bytes).unwrap();
+    common::write_rewritten_wasm(&f.0.join("t.wasm"), bytes);
     let run = f.run(&["run", "t.wasm"]);
     assert!(!run.status.success());
     assert!(
@@ -554,7 +554,7 @@ fn main() -> u32 {
     // 4096-byte stack keeps the frame small so the heap dominates memory.
     fs::write(
         f.0.join("project.toml"),
-        "[package]\nname='h1'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='h1'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     )
     .unwrap();
     let t = TEXT_BYTES as u64;
@@ -588,7 +588,7 @@ fn main() -> u32 {
     assert_eq!(text(&wasm.stdout), format!("Result: i32({expected})\n"));
     let path = f.0.join("owners.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "owners.wasm"]);
     assert!(
         wasm.status.success(),
@@ -708,7 +708,7 @@ fn function_values_cannot_cross_the_exported_boundary() {
             "main",
             "pub fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }\nfn main() -> i32 { 0 }\n",
         )],
-        "[export]\napply = \"main::apply\"\n",
+        "[exports]\napply = \"main::apply\"\n",
     );
     let build = f.run(&["build", "--lib", "--output", "x.wasm"]);
     assert!(!build.status.success());

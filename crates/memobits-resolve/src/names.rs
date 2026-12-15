@@ -23,6 +23,8 @@ pub(crate) struct UseSite {
     /// Still check the imported definition, but the bound type parameter
     /// supplies this use in type analysis.
     pub shadowed: bool,
+    /// The import or prelude has already been qualified in its package.
+    pub expanded: bool,
 }
 
 type Qualified = (String, UseSite, Requires);
@@ -466,7 +468,7 @@ struct Checker<'a> {
     /// Uses that do not need a separate module visibility check.
     references: &'a mut Vec<(UseSite, String)>,
     unresolved: &'a mut Vec<(String, Diagnostic)>,
-    /// Whether `[build] alloc` enables compiler-known Box types.
+    /// Whether `host allocator` enables compiler-known Box types.
     alloc_enabled: bool,
     /// The module contains `use alloc;`, which permits `alloc::Box<T>`.
     alloc_module_imported: bool,
@@ -511,11 +513,13 @@ impl Checker<'_> {
             owner: self.owner,
             span,
             shadowed: false,
+            expanded: false,
         }
     }
 
     fn imported_type_site(&self, ty: &Type) -> UseSite {
         UseSite {
+            expanded: true,
             shadowed: self.type_parameter(&ty.path[0]),
             ..self.site(ty.span)
         }
@@ -765,13 +769,14 @@ impl Checker<'_> {
                 self.error(4, span, format!("unknown variant '{}'", path.join("::")));
             }
         } else {
+            let mut site = self.site(span);
             let expanded = if let Some(import) = self.imports.get(&full[0]) {
+                site.expanded = true;
                 format!("{}::{}", import, full[1..].join("::"))
             } else {
                 full.join("::")
             };
-            self.qualified
-                .push((expanded, self.site(span), Requires::Any));
+            self.qualified.push((expanded, site, Requires::Any));
         }
     }
     /// `Box<T>` is Core; the legacy `alloc::Box<T>` path remains supported.

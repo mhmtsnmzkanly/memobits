@@ -108,6 +108,19 @@ impl FuelArgs {
     }
 }
 
+pub(super) fn take_host(
+    host: &mut Option<String>,
+    args: &mut impl Iterator<Item = OsString>,
+) -> CliResult<()> {
+    ensure_unique(host.is_some(), "--host")?;
+    let name = take_value(args, "--host requires a target name")?;
+    *host = Some(
+        name.into_string()
+            .map_err(|_| CliError::usage("invalid host name"))?,
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

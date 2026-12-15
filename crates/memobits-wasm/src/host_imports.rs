@@ -24,7 +24,7 @@ impl ConsoleImport {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "write_i32" => Self::WriteI32,
-            "read_scalar" => Self::ReadScalar,
+            "read_scalar" | "console_granted" => Self::ReadScalar,
             "write_scalar" => Self::WriteScalar,
             "write_str" => Self::WriteStr,
             "read_into" => Self::ReadInto,

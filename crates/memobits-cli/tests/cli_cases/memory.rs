@@ -22,6 +22,7 @@ fn primitive_reference_checks_and_execution_work_in_cli() {
         "project.toml",
         r#"[package]
 name = "references"
+[host.cli]
 entry = "main::main"
 "#,
     );
@@ -47,7 +48,7 @@ entry = "main::main"
         "{}",
         String::from_utf8_lossy(&source.stderr)
     );
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert!(
         artifact.status.success(),
         "{}",
@@ -63,6 +64,7 @@ fn share_writes_are_visible_across_modules_in_source_and_artifact_runs() {
         "project.toml",
         r#"[package]
 name = "reference-result"
+[host.cli]
 entry = "main::main"
 "#,
     );
@@ -87,7 +89,7 @@ entry = "main::main"
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let artifact = f.run(&["run", "target/memobits/app.wasm"]);
+    let artifact = f.run(&["run", &f.app_path()]);
     assert!(
         artifact.status.success(),
         "{}",
@@ -101,7 +103,7 @@ fn primitive_copy_runs_from_source_and_artifact_and_is_checked() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='copies'\nentry='app::main'\n",
+        "[package]\nname='copies'\n[host.cli]\nentry='app::main'\n",
     );
     let out = run_both(
         &f,
@@ -138,7 +140,7 @@ fn implicit_primitive_copies_run_from_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='implicit'\nentry='app::main'\n",
+        "[package]\nname='implicit'\n[host.cli]\nentry='app::main'\n",
     );
     let out = run_both(
         &f,
@@ -157,7 +159,7 @@ fn implicit_primitive_copies_run_from_source_and_artifact() {
 fn stack_project(f: &Fixture, build: &str, source: &str) {
     f.write(
         "project.toml",
-        format!("[package]\nname='demo'\nentry='app::main'\n{build}"),
+        format!("[package]\nname='demo'\n[host.cli]\nentry='app::main'\n{build}"),
     );
     f.write("src/app.mb", source);
 }
@@ -169,10 +171,10 @@ fn build_stack_size_controls_frame_limits() {
     stack_project(&f, "", big);
     let text = err(f.run(&["run"]), "LE900");
     assert!(
-        text.contains("1048576") && text.contains("[build].stack_size"),
+        text.contains("1048576") && text.contains("[host.<name>].stack_size"),
         "{text}"
     );
-    stack_project(&f, "[build]\nstack_size = 4194304\n", big);
+    stack_project(&f, "stack_size = 4194304\n", big);
     let out = f.run(&["build"]);
     assert!(
         out.status.success(),
@@ -188,13 +190,13 @@ fn build_stack_size_controls_frame_limits() {
 fn stack_exhaustion_is_a_distinct_runtime_error() {
     let f = Fixture::new("memobits-cli");
     let source = include_str!("../fixtures/cli/memory/recursive_stack_exhaustion.mb");
-    stack_project(&f, "[build]\nstack_size = 65536\n", source);
+    stack_project(&f, "stack_size = 65536\n", source);
     let text = err(f.run(&["run"]), "RE008");
     assert!(text.contains("stack overflow"), "{text}");
     // A subsequent run of shallower work is unaffected.
     stack_project(
         &f,
-        "[build]\nstack_size = 65536\n",
+        "stack_size = 65536\n",
         &source.replace("rec(100000)", "rec(3)"),
     );
     let out = f.run(&["run"]);
@@ -208,16 +210,12 @@ fn stack_exhaustion_is_a_distinct_runtime_error() {
 fn invalid_build_settings_have_stable_codes() {
     let f = Fixture::new("memobits-cli");
     for value in ["0", "-16", "100", "4100", "999999999999"] {
-        stack_project(
-            &f,
-            &format!("[build]\nstack_size = {value}\n"),
-            "pub fn main() {}",
-        );
+        stack_project(&f, &format!("stack_size = {value}\n"), "pub fn main() {}");
         err(f.run(&["project"]), "PE007");
     }
-    stack_project(&f, "[build]\nstack_size = 'big'\n", "pub fn main() {}");
+    stack_project(&f, "stack_size = 'big'\n", "pub fn main() {}");
     err(f.run(&["project"]), "PE002");
-    stack_project(&f, "[build]\nstack = 4096\n", "pub fn main() {}");
+    stack_project(&f, "stack = 4096\n", "pub fn main() {}");
     err(f.run(&["project"]), "PE002");
 }
 
@@ -226,7 +224,7 @@ fn run_fuel_options_control_the_execution_budget() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write(
         "src/app.mb",
@@ -289,7 +287,7 @@ fn deep_recursion_with_frame_arrays_reports_stack_overflow_not_fuel() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='demo'\nentry='app::main'\n",
+        "[package]\nname='demo'\n[host.cli]\nentry='app::main'\n",
     );
     f.write(
         "src/app.mb",

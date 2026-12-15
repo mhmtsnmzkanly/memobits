@@ -104,7 +104,7 @@ fn assert_capped_memory(wasm_path: &PathBuf, initial: u32, maximum: u32) {
 fn project(f: &Fixture, name: &str, source: &str) {
     f.write(
         "project.toml",
-        format!("[package]\nname='{name}'\nentry='main::main'\n[build]\nstack_size=4096\n"),
+        format!("[package]\nname='{name}'\n[host.cli]\nentry='main::main'\nstack_size=4096\n"),
     );
     f.write("src/main.mb", source);
 }
@@ -232,7 +232,7 @@ fn main() -> u32 {{
     );
     let wasm_path = f.0.join("owner-placement-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "owner-placement-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -248,7 +248,7 @@ fn string_owner_placements_keep_neighbouring_shapes_rejected() {
     let f = Fixture::new("memobits-owner-placement");
     f.write(
         "project.toml",
-        "[package]\nname='owner-placement-negatives'\nentry='main::main'\n",
+        "[package]\nname='owner-placement-negatives'\n[host.cli]\nentry='main::main'\n",
     );
     let bind = r#"type Label { text: string, n: u32 }
 fn take(p: (Label, u32)) {}

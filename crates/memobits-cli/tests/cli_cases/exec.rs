@@ -32,7 +32,7 @@ fn exec_matches_run_for_the_same_outcome_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='exec-parity'\nentry='main::main'\n",
+        "[package]\nname='exec-parity'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "fn main() -> i32 ! Error { Ok(42) }");
     assert!(f.run(&["build", "--output", "app.wasm"]).status.success());
@@ -51,7 +51,7 @@ fn exec_parity_for_outcomes_traps_and_fuel() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='exec-cases'\nentry='main::main'\n",
+        "[package]\nname='exec-cases'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, expected) in [
         ("fn main() -> i32 { 42 }", "Result: i32(42)\n"),
@@ -109,7 +109,7 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='exec-stack'\nentry='main::main'\n[build]\nstack_size=65536\n",
+        "[package]\nname='exec-stack'\n[host.cli]\nentry='main::main'\nstack_size=65536\n",
     );
     f.write(
         "src/main.mb",
@@ -145,22 +145,36 @@ fn exec_parity_for_export_selection_invalid_input_and_stack_overflow() {
 #[test]
 fn exec_parity_for_typed_host_import() {
     let f = Fixture::new("memobits-cli");
-    f.write("project.toml", "[package]\nname='exec-host'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n");
+    f.write("project.toml", "[package]\nname='exec-host'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n");
     f.write(
         "src/main.mb",
         "extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); 7 }",
     );
     let build = f.run(&["build", "--output", "host.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let run = f.run(&["run", "host.wasm", "--project", "project.toml"]);
-    let exec = f.run(&["exec", "host.wasm", "--project", "project.toml"]);
+    let run = f.run(&[
+        "run",
+        "host.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
+    let exec = f.run(&[
+        "exec",
+        "host.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(exec.status.success(), "{exec:?}");
     assert_eq!(exec.stdout, b"Host i32: 42\nResult: i32(7)\n");
     assert_eq!(exec.stdout, run.stdout);
     assert_eq!(exec.stderr, run.stderr);
     let no_host = f.run(&["exec", "host.wasm"]);
     assert!(!no_host.status.success());
-    assert!(String::from_utf8_lossy(&no_host.stderr).contains("memobits:console.write_i32"));
+    assert!(String::from_utf8_lossy(&no_host.stderr).contains("--allow console"));
 }
 
 #[cfg(not(feature = "wasmtime"))]

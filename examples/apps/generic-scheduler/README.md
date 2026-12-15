@@ -36,9 +36,9 @@ Notes:
 Run from the repository root:
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/generic-scheduler/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/generic-scheduler/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/generic-scheduler/project.toml
-cargo run -p memobits-cli -- run examples/apps/generic-scheduler/target/memobits/app.wasm --project examples/apps/generic-scheduler/project.toml
+cargo run -p memobits-cli -- run examples/apps/generic-scheduler/target/cli/generic-scheduler.wasm --allow console
 ```
 
 ## Tests
@@ -47,7 +47,7 @@ cargo run -p memobits-cli -- run examples/apps/generic-scheduler/target/memobits
 instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/generic-scheduler/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/generic-scheduler/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by

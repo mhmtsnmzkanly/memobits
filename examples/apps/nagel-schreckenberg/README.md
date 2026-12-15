@@ -1,6 +1,6 @@
 # nagel-schreckenberg
 
-Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring (`[build] alloc = false`).
+Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring (`[host.cli] allocator = "fixed"`).
 Each step applies the four rules in parallel: accelerate, brake to the gap, random slowdown, move.
 
 Features exercised: `type` + `pub extend` with `share self`, `const` sizes, array aliases and
@@ -10,9 +10,9 @@ Features exercised: `type` + `pub extend` with `share self`, `const` sizes, arra
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/nagel-schreckenberg/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/nagel-schreckenberg/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/nagel-schreckenberg/project.toml
-cargo run -p memobits-cli -- run examples/apps/nagel-schreckenberg/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/nagel-schreckenberg/target/cli/nagel-schreckenberg.wasm --allow console
 ```
 
 ## Tests
@@ -20,7 +20,7 @@ cargo run -p memobits-cli -- run examples/apps/nagel-schreckenberg/target/memobi
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/nagel-schreckenberg/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/nagel-schreckenberg/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

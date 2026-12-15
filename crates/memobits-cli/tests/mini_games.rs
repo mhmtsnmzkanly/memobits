@@ -90,7 +90,10 @@ q
 q
 q
 ";
-    let output = run_with_stdin(&["run", "--project", &manifest], session);
+    let output = run_with_stdin(
+        &["run", "--project", &manifest, "--allow", "console"],
+        session,
+    );
     assert!(output.status.success(), "{output:?}");
     assert!(
         output.stderr.is_empty(),
@@ -139,7 +142,7 @@ fn mini_games_deterministic_completions_and_state_isolation_in_wasm() {
     // 3. Return to menu, launch Wordle (`13`) and solve (`trace\ncrane`).
     // 4. Exit cleanly (`q`).
     let session = "a\n10\nd\nq\n10\ndssasdwwdwdss\n6\n2416\n13\ntrace\ncrane\nq\n";
-    let output = run_with_stdin(&["run", wasm_arg, "--project", &manifest], session);
+    let output = run_with_stdin(&["run", wasm_arg, "--allow", "console"], session);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     let raw = String::from_utf8(output.stdout).unwrap();
@@ -158,7 +161,10 @@ fn mini_games_default_plain_startup_and_ansi_round_trip() {
     let manifest = manifest_path();
 
     // 1. Default startup + game + quit (`6\n2416\nq\n`): zero ESC bytes in entire stdout.
-    let plain_session = run_with_stdin(&["run", "--project", &manifest], "6\n2416\nq\n");
+    let plain_session = run_with_stdin(
+        &["run", "--project", &manifest, "--allow", "console"],
+        "6\n2416\nq\n",
+    );
     assert!(plain_session.status.success(), "{plain_session:?}");
     assert!(plain_session.stderr.is_empty());
     let plain_stdout = String::from_utf8(plain_session.stdout).unwrap();
@@ -171,7 +177,10 @@ fn mini_games_default_plain_startup_and_ansi_round_trip() {
 
     // 2. Startup (Plain, 0 ESC) -> `a` (ANSI) -> launch & quit game (`6\nq\n`) ->
     //    `p` (Plain) -> launch & solve game (`6\n2416\n`) -> quit (`q\n`).
-    let roundtrip = run_with_stdin(&["run", "--project", &manifest], "a\n6\nq\np\n6\n2416\nq\n");
+    let roundtrip = run_with_stdin(
+        &["run", "--project", &manifest, "--allow", "console"],
+        "a\n6\nq\np\n6\n2416\nq\n",
+    );
     assert!(roundtrip.status.success(), "{roundtrip:?}");
     assert!(roundtrip.stderr.is_empty());
     let raw = String::from_utf8(roundtrip.stdout).unwrap();
@@ -205,7 +214,7 @@ fn mini_games_default_plain_startup_and_ansi_round_trip() {
     assert!(after_plain.ends_with("Goodbye!\nResult: i32(0)\n"));
 
     // 3. Empty stdin (EOF) produces zero ESC bytes and exits cleanly.
-    let eof_out = run_with_stdin(&["run", "--project", &manifest], "");
+    let eof_out = run_with_stdin(&["run", "--project", &manifest, "--allow", "console"], "");
     assert!(eof_out.status.success(), "{eof_out:?}");
     assert!(eof_out.stderr.is_empty());
     let eof_raw = String::from_utf8(eof_out.stdout).unwrap();

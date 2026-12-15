@@ -11,7 +11,7 @@ use std::fs;
 fn make_fixture() -> Fixture {
     project_fixture(
         "memobits-tuple-temporary",
-        "[package]\nname='tuple-owned-temporary'\nentry='main::main'\n",
+        "[package]\nname='tuple-owned-temporary'\n[host.cli]\nentry='main::main'\n",
         &[],
     )
 }
@@ -61,8 +61,8 @@ fn nested_nominal_string_owning_tuple_temporaries_keep_the_existing_transport_ga
 fn record_and_string_tuples_destructure_and_transfer_within_one_fixed_page() {
     let fixture = project_fixture(
         "memobits-tuple-record-string",
-        "[package]\nname='tuple-record-string'\nentry='main::main'\n\
-         [build]\nalloc=false\nfixed_heap_pages=1\n",
+        "[package]\nname='tuple-record-string'\n[host.cli]\nentry='main::main'\n\
+         allocator='fixed'\nfixed_heap_pages=1\n",
         &[],
     );
     fixture.source(include_str!(

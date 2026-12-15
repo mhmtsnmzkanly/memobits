@@ -45,13 +45,13 @@ fn lsp_stdio_supports_workspace_navigation_diagnostics_and_incremental_sync() {
         .contains("Start the Language Server Protocol over stdio"));
     fixture.write(
         "project.toml",
-        "[package]\nname='lsp-demo'\nentry='main::main'\n\
-         [dependencies.geometry]\ntype='source'\nsrc='geometry'\nimport=['api::answer']\n",
+        "[package]\nname='lsp-demo'\n[host.cli]\nentry='main::main'\n\
+         [dependencies.geometry]\ntype='source'\npath='geometry'\nimport=['api::answer']\n",
     );
     fixture.write(
         "geometry/project.toml",
-        "[package]\nname='geometry'\nentry='api::answer'\n\
-         [export]\nanswer='api::answer'\n",
+        "[package]\nname='geometry'\n[host.cli]\nentry='api::answer'\n\
+         [exports]\nanswer='api::answer'\n",
     );
     fixture.write("geometry/src/api.mb", "pub fn answer() -> i32 { 42 }\n");
     let module_only_source = "use geometry;\nfn call() -> i32 { geometry::answer() }\n";
@@ -400,12 +400,12 @@ fn lsp_workspace_folder_replacement_reloads_workspace_documents() {
     let fixture = Fixture::new("memobits-lsp-folders");
     fixture.write(
         "first/project.toml",
-        "[package]\nname='first'\nentry='main::first'\n",
+        "[package]\nname='first'\n[host.cli]\nentry='main::first'\n",
     );
     fixture.write("first/src/main.mb", "fn first() -> i32 { 1 }\n");
     fixture.write(
         "second/project.toml",
-        "[package]\nname='second'\nentry='main::second'\n",
+        "[package]\nname='second'\n[host.cli]\nentry='main::second'\n",
     );
     fixture.write("second/src/main.mb", "fn second() -> i32 { 2 }\n");
     let first_root = path_to_uri(&fixture.0.join("first")).unwrap();
@@ -487,7 +487,7 @@ fn lsp_document_formatting_returns_edits_and_skips_unchanged() {
     let fixture = Fixture::new("memobits-lsp-format");
     fixture.write(
         "project.toml",
-        "[package]\nname='fmt_test'\nentry='main::main'\n",
+        "[package]\nname='fmt_test'\n[host.cli]\nentry='main::main'\n",
     );
     let unformatted = "fn main()->i32{1+2}\n";
     fixture.write("src/main.mb", unformatted);
@@ -540,7 +540,7 @@ fn lsp_reports_independent_type_and_ownership_errors_together() {
     let fixture = Fixture::new("memobits-lsp-independent-errors");
     fixture.write(
         "project.toml",
-        "[package]\nname='lsp-errors'\nentry='main::main'\n",
+        "[package]\nname='lsp-errors'\n[host.cli]\nentry='main::main'\n",
     );
     let source = r#"fn bad() -> i32 { let n := 1; let f := fn() -> i32 { n }; f(); true }
 fn take(value: string) {}
@@ -615,7 +615,7 @@ fn lsp_reports_deep_nesting_as_a_diagnostic() {
     let fixture = Fixture::new("memobits-lsp-deep");
     fixture.write(
         "project.toml",
-        "[package]\nname='deep'\nentry='main::main'\n",
+        "[package]\nname='deep'\n[host.cli]\nentry='main::main'\n",
     );
     let deep = 100_000;
     let source = format!(
@@ -674,7 +674,7 @@ fn lsp_reports_ownership_errors_beside_declaration_errors() {
     let fixture = Fixture::new("memobits-lsp-declaration-errors");
     fixture.write(
         "project.toml",
-        "[package]\nname='lsp-errors'\nentry='main::main'\n",
+        "[package]\nname='lsp-errors'\n[host.cli]\nentry='main::main'\n",
     );
     // `broken` has an invalid signature. Its dependents are skipped, so the
     // move in `dependent` is not reported; `main` is still analyzed.

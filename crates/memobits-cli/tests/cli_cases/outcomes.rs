@@ -6,7 +6,7 @@ fn compiler_error_root_executes_as_an_owned_value() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='errors'\nentry='main::main'\n",
+        "[package]\nname='errors'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -23,7 +23,7 @@ fn owned_outcomes_execute_once_through_imported_aliases_in_source_and_artifact()
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/model.mb",
@@ -53,7 +53,7 @@ fn project_outcomes_reject_invalid_error_argument_and_missing_context() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, diagnostic) in [
         ("fn main() { let value := Ok(7); }", "'T ! E' annotation"),
@@ -73,7 +73,7 @@ fn derived_errors_execute_across_modules_in_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='errors'\nentry='main::main'\n",
+        "[package]\nname='errors'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/origin.mb",
@@ -104,7 +104,7 @@ fn inherited_private_fields_keep_their_declaring_module() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='errors'\nentry='main::main'\n",
+        "[package]\nname='errors'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/origin.mb",
@@ -161,7 +161,7 @@ fn project_error_derivation_checks_base_visibility_and_cross_module_cycles() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='errors'\nentry='main::main'\n",
+        "[package]\nname='errors'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -193,7 +193,7 @@ fn outcome_entries_report_every_variant_from_source_and_standalone_artifacts() {
     let bare = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n[build]\nstack_size=65520\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\nstack_size=65520\n",
     );
     for (source, expected) in [
         (
@@ -247,7 +247,7 @@ fn whole_ancestor_share_stores_keep_the_leaf_identity_and_fields() {
     let bare = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/errors.mb",
@@ -276,7 +276,7 @@ fn outcome_entry_traps_keep_runtime_diagnostics() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -297,7 +297,7 @@ fn outcome_entry_stack_overflow_is_a_trap() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -314,7 +314,7 @@ fn outcome_entries_gate_aggregate_successes_parameters_and_unrelated_enums() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n[export]\nwork='main::work'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n[exports]\nwork='main::work'\n",
     );
     for (source, expected) in [
         (

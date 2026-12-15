@@ -21,7 +21,7 @@ fn make_fixture(source: &str) -> Fixture {
 fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h5",
-        &format!("[package]\nname='h5'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h5'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         &[("main", source)],
     )
 }
@@ -317,7 +317,7 @@ fn owned_closures_cannot_capture_borrowed_things() {
 fn fixed_memory_accepts_owned_closures_with_captures() {
     let owned =
         "fn adder(n: i32) -> fn(i32) -> i32 { fn(x) => x + n }\nfn main() -> i32 { adder(1)(2) }\n";
-    let f = fixture_using(owned, "[build]\nalloc = false\n");
+    let f = fixture_using(owned, "allocator='fixed'\n");
     verify(&f, 0, 3, "fixed-memory capturing closure");
     let wasm = fs::read(f.0.join("h5.wasm")).unwrap();
     assert!(
@@ -335,12 +335,7 @@ fn fixed_memory_accepts_owned_closures_with_captures() {
     assert_eq!(memory.maximum, Some(memory.initial));
     // A closure without captures and plain functions need no heap.
     let plain = "fn inc(x: i32) -> i32 { x + 1 }\nfn pick() -> fn(i32) -> i32 { fn(x) => x * 2 }\nfn main() -> i32 { pick()(inc(20)) }\n";
-    verify(
-        &fixture_using(plain, "[build]\nalloc = false\n"),
-        0,
-        42,
-        "plain",
-    );
+    verify(&fixture_using(plain, "allocator='fixed'\n"), 0, 42, "plain");
 }
 
 #[test]
@@ -351,7 +346,7 @@ fn fixed_memory_closure_environments_reuse_pool_blocks() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_closure_program("", "");
-    let f = fixture_using(&source, "[build]\nalloc = false\nstack_size = 4096\n");
+    let f = fixture_using(&source, "allocator='fixed'\nstack_size = 4096\n");
     let source_run = f.run(&["run", "--no-fuel-limit"]);
     assert!(source_run.status.success(), "{}", text(&source_run.stderr));
     assert_eq!(
@@ -475,12 +470,12 @@ fn main() -> u32 {{
 }
 
 fn run_capped_program(source: &str) -> (Fixture, Output) {
-    let f = fixture_using(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "stack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let output = f.run(&["run", "capped.wasm"]);
     (f, output)
 }
@@ -497,7 +492,7 @@ fn closure_environments_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_closure_program("", "");
-    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "stack_size=4096\n");
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source run: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));
@@ -548,7 +543,7 @@ fn fixed_memory_retained_capturing_closures_exhaust_the_pool_without_growth() {
     let source = "fn make(value: i32) -> fn() -> i32 { fn() -> i32 => value }\nfn main() -> i32 { var keep: List<fn() -> i32> = []; loop value in 0..10000 { keep.push(make(value)); } keep.len() as i32 }\n";
     let f = fixture_using(
         source,
-        "[build]\nalloc = false\nstack_size = 4096\nfixed_heap_pages = 1\n",
+        "allocator='fixed'\nstack_size = 4096\nfixed_heap_pages = 1\n",
     );
     let build = f.run(&["build", "--output", "fixed-oom.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));

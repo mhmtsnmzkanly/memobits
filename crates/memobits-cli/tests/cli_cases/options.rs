@@ -6,7 +6,7 @@ fn postfix_optional_type_runs_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='optional-sugar'\nentry='main::main'\n",
+        "[package]\nname='optional-sugar'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -27,7 +27,7 @@ fn postfix_optional_type_rejects_mismatched_and_uninferred_values() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='optional-errors'\nentry='main::main'\n",
+        "[package]\nname='optional-errors'\n[host.cli]\nentry='main::main'\n",
     );
     for (source, code, message) in [
         (
@@ -52,7 +52,7 @@ fn postfix_optional_some_evaluates_its_payload_once_in_source_and_wasm() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='optional-once'\nentry='main::main'\n",
+        "[package]\nname='optional-once'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -73,7 +73,7 @@ fn postfix_optional_reference_grouping_keeps_current_transport_gate() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='optional-reference-forms'\nentry='main::main'\n",
+        "[package]\nname='optional-reference-forms'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -98,7 +98,7 @@ fn option_some_value_roundtrips_through_match() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='option-roundtrip'\nentry='main::main'\n",
+        "[package]\nname='option-roundtrip'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/main.mb",
@@ -116,7 +116,7 @@ fn inferred_options_execute_payload_once_in_source_and_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write(
         "src/helper.mb",
@@ -145,7 +145,7 @@ fn unresolved_none_preserves_previous_artifact() {
     let f = Fixture::new("memobits-cli");
     f.write(
         "project.toml",
-        "[package]\nname='outcomes'\nentry='main::main'\n",
+        "[package]\nname='outcomes'\n[host.cli]\nentry='main::main'\n",
     );
     f.write("src/main.mb", "fn main() { let value := None; }");
     f.write("option.wasm", "existing artifact");

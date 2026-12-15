@@ -115,7 +115,7 @@ research.
 
 Acceptance covers API compatibility, moves and loans, iterative Box cleanup,
 capacity reuse and both engines. Exercise the
-[fixed and growable memory contract](core-and-collections.md#queue). With `alloc = false`, allow heap
+[fixed and growable memory contract](core-and-collections.md#queue). With `allocator = "fixed"`, allow heap
 operations within the fixed pool and verify that emitted code contains no
 `memory.grow`. Test refusal with recoverable values, exhaustion traps and
 reuse after release. With growth enabled, test host limits and failed growth.
@@ -129,7 +129,7 @@ from operations that allocate within fixed memory. Account separately for
 guest allocations, ABI copies and host allocations in package and Component
 adapters. Remove virtual definitions and duplicate
 paths only once parity is established. Acceptance: no reserved namespace
-spoofing, default/alloc=false identical output for known core-only fixture
+spoofing, default and fixed identical output for known core-only fixture
 where current contract requires; reproducible library loading, updated
 guide/docs, all gates green.
 

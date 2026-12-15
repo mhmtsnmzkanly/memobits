@@ -164,7 +164,7 @@ Separate three questions when reviewing library code.
    arrays can avoid allocation. Their elements or initializers may allocate.
    Owned String growth, List storage, Box payloads and owned closure
    environments can use the guest allocator in either memory mode.
-   With `alloc = false`, use the fixed reusable pool and emit no
+   With `allocator = "fixed"`, use the fixed reusable pool and emit no
    `memory.grow`. Check refusal and trap behavior against the
    [memory rules](../../language/rules.md#11-memory-and-platform-layers).
 3. **What does the host provide?** Neither memory mode grants access to a

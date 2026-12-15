@@ -15,7 +15,7 @@ uses a typed Rust registry for 34 integer methods, 12 String methods and seven
 built-ins. Core emits Wasm instructions during compilation. See the
 [extension contract](../../../crates/memobits-core/README.md) for the split
 between inline operations and specialized lowering. List storage helpers use the shared
-descriptor. Core Lists support a reusable fixed pool under `alloc = false`,
+descriptor. Core Lists support a reusable fixed pool under `allocator = "fixed"`,
 including `List::with_capacity(n)` construction from an expected `List<T>`
 type. The constructor delegates to checked reserve logic and initializes an
 empty owner before reservation, so failure cannot publish a partial List.
@@ -263,7 +263,7 @@ defines Wasm32 address, UTF-8 byte length and allocation header fields.
 `StringLen` reads the second field. A literal has a zero allocation header.
 `concat`, `push_str`, `slice`, `to_utf8_string` and runtime string
 interpolation allocate from the guest heap in both memory modes. With
-`[build] alloc = false`, they use the fixed reusable pool and trap on
+`allocator = "fixed"`, they use the fixed reusable pool and trap on
 exhaustion; they do not emit `memory.grow`. The host interface and memory
 limits are unchanged.
 

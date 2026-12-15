@@ -1,6 +1,6 @@
 # Q-learning agent in a key-door-bridge world
 
-An interactive tabular Q-learning agent for the `[host] profile = "cli"` host.
+An interactive tabular Q-learning agent for the `[host.cli]` host.
 The agent learns on an 8 x 8 grid to take the key, open the locked door,
 collect the plank, cross the river, and reach the treasure. The map is
 deterministic and training uses a fixed xorshift32 seed, so every run produces
@@ -37,13 +37,12 @@ End of input (EOF) ends the program cleanly with `Result: i32(0)`.
 Run from the repository root. Input is read from standard input:
 
 ```sh
-printf 'train 300\nwatch\nquit\n' | cargo run -p memobits-cli -- run --project examples/apps/rl-tool-agent/project.toml
+printf 'train 300\nwatch\nquit\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/rl-tool-agent/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/rl-tool-agent/project.toml
-printf 'train 300\nwatch\nquit\n' | cargo run -p memobits-cli -- run examples/apps/rl-tool-agent/target/memobits/app.wasm --project examples/apps/rl-tool-agent/project.toml
+printf 'train 300\nwatch\nquit\n' --allow console | cargo run -p memobits-cli -- run examples/apps/rl-tool-agent/target/cli/rl-tool-agent.wasm
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` and `hangman` do).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Tests
 
@@ -52,7 +51,7 @@ a plank, an untrained greedy policy failing to reach the treasure, and a trained
 agent collecting the key and plank and reaching the treasure with a +100 reward.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/rl-tool-agent/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/rl-tool-agent/project.toml --allow console
 ```
 
 The report ends with:

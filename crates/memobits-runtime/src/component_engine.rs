@@ -306,16 +306,20 @@ pub fn run(
     let component =
         Component::new(&engine, bytes).map_err(|e| RunError::Validate(e.to_string()))?;
     let ty = component.component_type();
+    let denied = capabilities.contains(&HostCapability::ConsoleDenied);
+    let enabled = |capability| denied || capabilities.contains(&capability);
     for (name, item) in ty.imports(&engine) {
         let valid = name == "memobits:console/console"
             && matches!(item, ComponentItem::ComponentInstance(ref interface) if {
                 let exports = interface.exports(&engine).collect::<Vec<_>>();
                 !exports.is_empty() && exports.iter().all(|(name, item)| match *name {
-                    "write-i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+                    "write-i32" => enabled(HostCapability::ConsoleWriteI32)
                         && component_func_matches(item, &[Type::S32], &[]),
-                    "read-scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+                    "console-granted" => enabled(HostCapability::ConsoleGranted)
                         && component_func_matches(item, &[], &[Type::U32]),
-                    "write-scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+                    "read-scalar" => enabled(HostCapability::ConsoleReadScalar)
+                        && component_func_matches(item, &[], &[Type::U32]),
+                    "write-scalar" => enabled(HostCapability::ConsoleWriteScalar)
                         && component_func_matches(item, &[Type::U32], &[]),
                     _ => false,
                 })
@@ -491,6 +495,30 @@ pub fn run(
     let mut console = linker
         .instance("memobits:console/console")
         .map_err(|error| RunError::Instantiate(error.to_string()))?;
+    if enabled(HostCapability::ConsoleGranted) {
+        console
+            .func_wrap("console-granted", move |_, (): ()| {
+                Ok((u32::from(!denied),))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }
+    if denied {
+        console
+            .func_wrap("write-i32", |_, _: (i32,)| -> wasmtime::Result<()> {
+                Err(wasmtime::Error::msg("console permission denied"))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        console
+            .func_wrap("write-scalar", |_, _: (u32,)| -> wasmtime::Result<()> {
+                Err(wasmtime::Error::msg("console permission denied"))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+        console
+            .func_wrap("read-scalar", |_, (): ()| -> wasmtime::Result<(u32,)> {
+                Err(wasmtime::Error::msg("console permission denied"))
+            })
+            .map_err(|e| RunError::Instantiate(e.to_string()))?;
+    }
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         console
             .func_wrap("write-i32", |_, (value,): (i32,)| {

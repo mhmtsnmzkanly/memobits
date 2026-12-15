@@ -16,7 +16,7 @@ fn main() -> i32 ! Error {
 ```
 
 Set `[package]` in project.toml with `name = "hello"` and
-`entry = "main::main"`; put the program in `src/main.mb`.
+`[host.cli]` with `entry = "main::main"`; put the program in `src/main.mb`.
 
 | Purpose | Current spelling |
 | --- | --- |
@@ -51,9 +51,9 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Import / re-export | `use model;`, `use model::Point;`, `pub use math::double as twice;`. Core `List` and `Box` need no import. |
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
-| CLI console | Declare each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) in `project.toml` under the `cli` profile and bind it with `extern fn`. |
+| CLI console | Request `permissions.required = ["console"]` under `[host.cli]`, bind each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) with `extern fn` and run with `--allow console`. |
 | Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
-| Line input | `extern fn read_line() -> string?;` needs `alloc = true`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
+| Line input | `extern fn read_line() -> string?;` needs `allocator = "growable"`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
 ## Ownership, collections and outcomes
 
@@ -147,7 +147,7 @@ mb exec app.wasm
 Use `mb fmt` to apply canonical formatting. `mb check` includes test bodies.
 Use `mb build --tests` for a test artifact. An ordinary application build
 skips type checking test bodies and excludes them from the artifact. Supply
-`--project project.toml` to run/exec an artifact requiring host imports.
+`--allow console` to run, exec or test a target requiring the console.
 `exec` requires a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
 for options and the [guide commands](../../examples/guide/README.md) for a
 source/core/Component example.

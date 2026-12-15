@@ -1,8 +1,10 @@
 [package]
 name = "component-example"
+
+[host.cli]
 entry = "main::main"
 
-[export]
+[exports]
 library_answer = "main::answer"
 library_optional = "main::maybe_answer"
 library_result = "main::checked_answer"

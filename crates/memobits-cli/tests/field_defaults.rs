@@ -105,7 +105,7 @@ fn main() -> i32 {{ let p := P {{ {fields} }}; p.x }}
             "{}",
             String::from_utf8_lossy(&built.stderr)
         );
-        for args in [&["run"][..], &["run", "target/memobits/app.wasm"]] {
+        for args in [&["run"][..], &["run", &f.app_path()]] {
             let out = f.run(args);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success() && stderr.contains(trap), "{stderr}");

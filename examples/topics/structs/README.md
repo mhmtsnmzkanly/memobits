@@ -35,13 +35,13 @@ Still gated: moving a sub-aggregate out (`let q := seg.to;`, TE022, implicit
 partial moves are deferred), nested or partial destructuring patterns,
 references to primitive fields (`s.width.share()`), whole-struct `.copy()`,
 field access on a call result (`make_size(1, 2).width`) and structs in `main`
-or `[export]` signatures. See `docs/compiler/features/struct-implementation.md` for the
+or `[exports]` signatures. See `docs/compiler/features/struct-implementation.md` for the
 A1 to A4 checkpoints.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/structs/project.toml
 cargo run -p memobits-cli -- build --project examples/topics/structs/project.toml
-cargo run -p memobits-cli -- run examples/topics/structs/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/topics/structs/target/cli/structs-demo.wasm
 ```
 
 ## Tests

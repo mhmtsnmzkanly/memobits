@@ -1,7 +1,10 @@
 use super::errors::{CliError, CliResult};
 use memobits_project::{BinaryPackageArtifact, Project};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+pub(super) use memobits_runner::{dependency_directory, load_external_dependencies};
+use memobits_runner::{
+    load_external_dependency_records, sha256_hex, ExternalDependencyManifest,
+    ExternalDependencyRecord, EXTERNAL_MANIFEST_VERSION,
+};
 use std::{
     fmt::Display,
     fs::{self, OpenOptions},
@@ -11,48 +14,28 @@ use std::{
 };
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-const EXTERNAL_MANIFEST_VERSION: u16 = 1;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ExternalDependencyManifest {
-    pub format_version: u16,
-    pub dependencies: Vec<ExternalDependencyRecord>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ExternalDependencyRecord {
-    pub module: String,
-    pub aliases: Vec<String>,
-    pub package: memobits_package_abi::PackageIdentity,
-    pub exports: Vec<String>,
-    pub path: String,
-    pub sha256: String,
-}
-
-fn default_output(project: &Project, filename: &str) -> PathBuf {
+fn default_output(project: &Project, suffix: &str) -> PathBuf {
     project
         .manifest_path
         .parent()
         .unwrap_or(Path::new("."))
         .join("target")
-        .join("memobits")
-        .join(filename)
+        .join(project.manifest.host_name().unwrap_or("cli"))
+        .join(format!("{}{suffix}.wasm", project.manifest.package.name))
 }
 
 pub(super) fn default_build_output(project: &Project, library: bool, component: bool) -> PathBuf {
-    let filename = match (library, component) {
-        (false, false) => "app.wasm",
-        (true, false) => "library.wasm",
-        (false, true) => "component.wasm",
-        (true, true) => "library-component.wasm",
+    let suffix = match (library, component) {
+        (false, false) => "",
+        (true, false) => ".lib",
+        (false, true) => ".component",
+        (true, true) => ".lib.component",
     };
-    default_output(project, filename)
+    default_output(project, suffix)
 }
 
 pub(super) fn default_test_output(project: &Project) -> PathBuf {
-    default_output(project, "tests.wasm")
+    default_output(project, ".tests")
 }
 
 pub(super) fn read_bytes(path: impl AsRef<Path>) -> CliResult<Vec<u8>> {
@@ -127,6 +110,8 @@ pub(super) fn write_build_artifact_set_atomically(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| CliError::file(parent.display(), error))?;
+    let locator = super::publication::locator(path, wasm)?;
+    super::publication::check_destination(path)?;
     let sidecar = dependency_directory(path);
     let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let stem = path
@@ -150,6 +135,11 @@ pub(super) fn write_build_artifact_set_atomically(
         std::process::id()
     ));
 
+    for temp in [&root_temp, &sidecar_temp, &root_backup, &sidecar_backup] {
+        if temp.exists() || temp.is_symlink() {
+            return Err(CliError::TemporaryOutput);
+        }
+    }
     let staged = (|| -> CliResult<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -255,161 +245,20 @@ pub(super) fn write_build_artifact_set_atomically(
             return Err(CliError::file(sidecar.display(), error));
         }
     }
+    if let Some(json) = locator {
+        if let Err(error) = write_atomically(&path.with_extension("json"), &json) {
+            let _ = fs::remove_file(path);
+            if !dependencies.is_empty() {
+                let _ = fs::remove_dir_all(&sidecar);
+            }
+            restore_backup(&root_backup, path, root_existed);
+            restore_backup(&sidecar_backup, &sidecar, sidecar_existed);
+            return Err(error);
+        }
+    }
     let _ = fs::remove_file(&root_backup);
     let _ = fs::remove_dir_all(&sidecar_backup);
     Ok(())
-}
-
-pub(super) fn load_external_dependencies(
-    artifact_path: &Path,
-) -> CliResult<Vec<memobits_package_abi::BundledDependency>> {
-    Ok(load_external_dependency_records(artifact_path)?
-        .into_iter()
-        .map(|loaded| loaded.dependency)
-        .collect())
-}
-
-struct LoadedExternalDependency {
-    dependency: memobits_package_abi::BundledDependency,
-    aliases: Vec<String>,
-    artifact_path: PathBuf,
-}
-
-fn load_external_dependency_records(
-    artifact_path: &Path,
-) -> CliResult<Vec<LoadedExternalDependency>> {
-    let sidecar = dependency_directory(artifact_path);
-    match fs::symlink_metadata(&sidecar) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
-        }
-        Err(error) => return Err(CliError::file(sidecar.display(), error)),
-        Ok(metadata) if !metadata.file_type().is_dir() => {
-            return Err(CliError::export(format!(
-                "dependency sidecar '{}' is not a directory",
-                sidecar.display()
-            )));
-        }
-        Ok(_) => {}
-    }
-    let manifest_path = sidecar.join("manifest.json");
-    let manifest_metadata = fs::symlink_metadata(&manifest_path)
-        .map_err(|error| CliError::file(manifest_path.display(), error))?;
-    if !manifest_metadata.file_type().is_file() {
-        return Err(CliError::export(format!(
-            "dependency manifest '{}' is not a regular file",
-            manifest_path.display()
-        )));
-    }
-    let manifest_bytes =
-        fs::read(&manifest_path).map_err(|error| CliError::file(manifest_path.display(), error))?;
-    let manifest: ExternalDependencyManifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|error| CliError::export(format!("invalid dependency manifest: {error}")))?;
-    if manifest.format_version != EXTERNAL_MANIFEST_VERSION {
-        return Err(CliError::export(format!(
-            "unsupported dependency manifest version {}",
-            manifest.format_version
-        )));
-    }
-    let mut dependencies = Vec::with_capacity(manifest.dependencies.len());
-    let mut seen_modules = std::collections::BTreeSet::new();
-    for record in manifest.dependencies {
-        let relative = Path::new(&record.path);
-        if relative.is_absolute()
-            || relative.components().count() != 1
-            || !matches!(
-                relative.components().next(),
-                Some(std::path::Component::Normal(_))
-            )
-        {
-            return Err(CliError::export(format!(
-                "invalid dependency artifact path {:?}",
-                record.path
-            )));
-        }
-        if !seen_modules.insert(record.module.clone()) {
-            return Err(CliError::export(format!(
-                "duplicate package dependency module '{}'",
-                record.module
-            )));
-        }
-        let mut aliases = record.aliases.clone();
-        aliases.sort();
-        if aliases.is_empty()
-            || aliases != record.aliases
-            || aliases.windows(2).any(|pair| pair[0] == pair[1])
-        {
-            return Err(CliError::export(format!(
-                "invalid aliases for dependency '{}'",
-                record.module
-            )));
-        }
-        let artifact_path = sidecar.join(relative);
-        let artifact_metadata = fs::symlink_metadata(&artifact_path)
-            .map_err(|error| CliError::file(artifact_path.display(), error))?;
-        if !artifact_metadata.file_type().is_file() {
-            return Err(CliError::export(format!(
-                "dependency artifact '{}' is not a regular file",
-                artifact_path.display()
-            )));
-        }
-        let wasm = fs::read(&artifact_path)
-            .map_err(|error| CliError::file(artifact_path.display(), error))?;
-        if sha256_hex(&wasm) != record.sha256 {
-            return Err(CliError::export(format!(
-                "SHA-256 mismatch for package dependency '{}'",
-                record.module
-            )));
-        }
-        let interface = memobits_package_abi::PackageInterface::from_wasm(&wasm)
-            .map_err(|error| CliError::export(error.to_string()))?;
-        interface
-            .validate_wasm(&wasm)
-            .map_err(|error| CliError::export(error.to_string()))?;
-        if interface.package != record.package {
-            return Err(CliError::export(format!(
-                "package identity mismatch for dependency '{}'",
-                record.module
-            )));
-        }
-        let mut exports = record.exports.clone();
-        exports.sort();
-        if exports != record.exports
-            || exports.windows(2).any(|pair| pair[0] == pair[1])
-            || exports.iter().any(|alias| {
-                !interface
-                    .exports
-                    .iter()
-                    .any(|interface_export| interface_export.alias == *alias)
-            })
-        {
-            return Err(CliError::export(format!(
-                "invalid selected exports for dependency '{}'",
-                record.module
-            )));
-        }
-        let expected_module = match &interface.package.version {
-            Some(version) => format!("memobits:package:{}@{version}", interface.package.name),
-            None => format!("memobits:package:{}", interface.package.name),
-        };
-        if record.module != expected_module {
-            return Err(CliError::export(format!(
-                "package module name mismatch for dependency '{}'",
-                record.module
-            )));
-        }
-        dependencies.push(LoadedExternalDependency {
-            dependency: memobits_package_abi::BundledDependency {
-                module: record.module,
-                exports,
-                wasm,
-            },
-            aliases: record.aliases,
-            artifact_path,
-        });
-    }
-    dependencies.sort_by(|left, right| left.dependency.module.cmp(&right.dependency.module));
-    Ok(dependencies)
 }
 
 /// Add each package artifact's external sidecar dependencies to the build
@@ -432,7 +281,21 @@ pub(super) fn include_external_dependency_closures(
         if !expanded_paths.insert(canonical_path.clone()) {
             continue;
         }
-        for loaded in load_external_dependency_records(&canonical_path)? {
+        let loaded_dependencies = load_external_dependency_records(&canonical_path)?;
+        if let Some(header) = memobits_package_abi::artifact::Header::read(&artifact.bytes)
+            .map_err(|e| CliError::export(e.to_string()))?
+        {
+            super::publication::verify(&canonical_path, &artifact.bytes, &header)?;
+            let bundled = memobits_package_abi::bundled_dependencies(&artifact.bytes)
+                .map_err(|e| CliError::export(e.to_string()))?;
+            super::publication::verify_linked(&header, &bundled, false)?;
+            let external: Vec<_> = loaded_dependencies
+                .iter()
+                .map(|item| item.dependency.clone())
+                .collect();
+            super::publication::verify_linked(&header, &external, true)?;
+        }
+        for loaded in loaded_dependencies {
             let dependency = loaded.dependency;
             if let Some(existing) = artifacts
                 .iter_mut()
@@ -463,7 +326,8 @@ pub(super) fn include_external_dependency_closures(
                 selected_exports: dependency.exports,
                 external: true,
                 bytes: dependency.wasm,
-                artifact_path: Some(loaded.artifact_path),
+                // Flattened sidecar members have no independent locator.
+                artifact_path: None,
             });
         }
     }
@@ -484,7 +348,7 @@ pub(super) fn validate_fixed_dependencies(
     for artifact in artifacts {
         if let Some(module) = find_growable_package(&artifact.wasm_module, &artifact.bytes)? {
             return Err(CliError::export(format!(
-                "build.alloc = false cannot use binary dependency '{}' because package '{}' declares growable memory or contains memory.grow; rebuild that package with allocation growth disabled",
+                "fixed allocator cannot use binary dependency '{}' because package '{}' declares growable memory or contains memory.grow; rebuild that package with allocation growth disabled",
                 artifact.dependency_alias, module
             )));
         }
@@ -546,25 +410,6 @@ fn module_can_grow(wasm: &[u8]) -> CliResult<bool> {
         }
     }
     Ok(can_grow)
-}
-
-fn dependency_directory(artifact_path: &Path) -> PathBuf {
-    let mut name = artifact_path
-        .file_name()
-        .unwrap_or_else(|| std::ffi::OsStr::new("artifact"))
-        .to_os_string();
-    name.push(".dependencies");
-    artifact_path.with_file_name(name)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut output, byte| {
-            let _ = write!(output, "{byte:02x}");
-            output
-        })
 }
 
 fn restore_backup(backup: &Path, destination: &Path, existed: bool) {

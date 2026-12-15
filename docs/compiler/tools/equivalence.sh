@@ -17,7 +17,7 @@ else
   MB=$MBBIN
 fi
 WORK=target/equivalence-work   # fixed path so printed paths are identical across runs
-rm -rf "$WORK"; mkdir -p "$WORK"
+rm -rf "$WORK"; mkdir -p "$WORK/repeat"
 cap() { # name, args...
   local n=$1; shift
   "$@" >"$OUT/$n.stdout" 2>"$OUT/$n.stderr"; echo $? >"$OUT/$n.exit"
@@ -26,15 +26,15 @@ cap() { # name, args...
 for p in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml; do
   d=$(echo "$(dirname "$p")" | tr / _)
   cap "$d.check" "$MB" check --project "$p"
-  cap "$d.run" "$MB" run --project "$p"
-  cap "$d.test" "$MB" test --project "$p"
+  cap "$d.run" "$MB" run --project "$p" --allow console
+  cap "$d.test" "$MB" test --project "$p" --allow console
   cap "$d.build" "$MB" build --project "$p" --output "$WORK/$d.wasm"
   if [ -f "$WORK/$d.wasm" ]; then
-    cap "$d.runwasm" "$MB" run "$WORK/$d.wasm" --project "$p"
+    cap "$d.runwasm" "$MB" run "$WORK/$d.wasm" --allow console
   fi
   cap "$d.buildtests" "$MB" build --tests --project "$p" --output "$WORK/$d.tests.wasm"
-  cap "$d.rebuildtests" "$MB" build --tests --project "$p" --output "$WORK/$d.repeat"
-  cap "$d.comparetests" cmp "$WORK/$d.tests.wasm" "$WORK/$d.repeat"
+  cap "$d.rebuildtests" "$MB" build --tests --project "$p" --output "$WORK/repeat/$d.tests.wasm"
+  cap "$d.comparetests" cmp "$WORK/$d.tests.wasm" "$WORK/repeat/$d.tests.wasm"
   for step in buildtests rebuildtests comparetests; do
     status=$(<"$OUT/$d.$step.exit")
     if [ "$status" != 0 ]; then

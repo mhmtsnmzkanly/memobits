@@ -25,7 +25,7 @@ target/debug/mb run target/numeric.wasm
 target/debug/mb exec target/numeric.wasm
 ```
 
-For library exports, inspect the numeric project's `[export]` table with
+For library exports, inspect the numeric project's `[exports]` table with
 `target/debug/mb resolve --project examples/topics/numeric/project.toml --lib`.
 See the [CLI reference](crates/memobits-cli/README.md) for inspection,
 analysis, formatting and execution commands.
@@ -78,6 +78,7 @@ and the tests that check their output.
 | `memobits-entry-abi` | Private metadata format for Wasm outcome entries |
 | `memobits-package-abi` | Private package interface metadata for Wasm dependencies |
 | `memobits-runtime` | Wasm execution host |
+| `memobits-runner` | Shared artifact loader and standalone `mb-runtime run` and `exec` |
 | `memobits-cli` | The `mb` command |
 
 ## Development

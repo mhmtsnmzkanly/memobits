@@ -7,9 +7,9 @@ Features exercised: `List<T>` (`push`, `insert`, `remove`), `Box<T>` (boxed `Sim
 Run from the repository root.
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/apps/nbody/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/nbody/project.toml --allow console
 cargo run -p memobits-cli -- build --project examples/apps/nbody/project.toml
-cargo run -p memobits-cli -- run examples/apps/nbody/target/memobits/app.wasm
+cargo run -p memobits-cli -- run examples/apps/nbody/target/cli/nbody.wasm --allow console
 ```
 
 ## Tests
@@ -17,7 +17,7 @@ cargo run -p memobits-cli -- run examples/apps/nbody/target/memobits/app.wasm
 `test fn` items check this project. `mb test` runs each one in a fresh instance; `mb build` and `mb run` leave them out of the artifact.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/nbody/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/nbody/project.toml --allow console
 ```
 
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):

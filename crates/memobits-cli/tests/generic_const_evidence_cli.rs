@@ -8,7 +8,7 @@ fn make_fixture() -> Fixture {
     let fixture = Fixture::new("memobits-generic-const-evidence");
     fixture.write(
         "project.toml",
-        "[package]\nname='generic-const-evidence'\nentry='app::main'\n",
+        "[package]\nname='generic-const-evidence'\n[host.cli]\nentry='app::main'\n",
     );
     fixture
 }
@@ -29,7 +29,7 @@ impl Fixture {
             "{source}: {}",
             String::from_utf8_lossy(&build.stderr)
         );
-        let wasm_run = self.run(&["run", "target/memobits/app.wasm"]);
+        let wasm_run = self.run(&["run", &self.app_path()]);
         assert!(
             wasm_run.status.success(),
             "{source}: {}",

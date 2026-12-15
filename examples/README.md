@@ -57,13 +57,14 @@ Interactive examples read standard input. The results below use empty input
 | [basics](topics/basics/README.md) | Arithmetic, loops and `string` basics as modules of one project | `Result: Ok(i32(462))` |
 | [arrays](topics/arrays/README.md) | Fixed arrays: locals, calls, results, nested arrays | `Result: Ok(i32(493))` |
 | [fixed-list](topics/fixed-list/README.md) | 100 guarded pushes in fixed memory | `Result: i32(100)` |
-| [core-only](topics/core-only/README.md) | `[build] alloc = false`: a program with no allocator or heap (arrays, literals, `match`) | `Result: Ok(i32(57911))` |
+| [core-only](topics/core-only/README.md) | `[host.cli] allocator = "fixed"`: a program with no allocator or heap (arrays, literals, `match`) | `Result: Ok(i32(57911))` |
 | [component](topics/component/README.md) | Import-free scalar WebAssembly Component | `Result: i32(42)` |
 | [enums](topics/enums/README.md) | Variants, `match`, exhaustiveness, aliases, state machine | `Result: Ok(i32(1094300))` |
 | [generics-operators](topics/generics-operators/README.md) | `core::ops` Add/Sub/PartialEq on a `Vec2`, multi-bound and higher-order generic functions | `Result: Ok(i32(41))` |
+| [optional-console](topics/optional-console/README.md) | Report a count with an optional console grant | `Result: Ok(i32(1))` without a grant |
 | [host-capability](topics/host-capability/README.md) | CLI host import declared in the manifest, bound with `extern fn` | `Host i32: 42` and `Result: i32(7)` |
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
-| [numeric](topics/numeric/README.md) | Minimal project with a library `[export]` | `Result: Ok(i32(42))` |
+| [numeric](topics/numeric/README.md) | Minimal project with a library `[exports]` | `Result: Ok(i32(42))` |
 | [structs](topics/structs/README.md) | Constructors, `share`/`borrow` parameters, nesting, disjoint loans | `Result: Ok(i32(63))` |
 | [binary-package](apps/binary-package/README.md) | Binary Wasm library dependency (`codec` + `app`) with cross-memory string and record transfer | `Result: i32(42)` |
 
@@ -75,7 +76,7 @@ Interactive examples read standard input. The results below use empty input
 | [csv](apps/csv/README.md) | CSV field scanning with UTF-8 byte spans | `Result: Ok(i32(4))` |
 | [diff](apps/diff/README.md) | Line diff with Myers and LCS algorithms and unified hunks | `Result: Ok(i32(0))` |
 | [enf-lexer](apps/enf-lexer/README.md) | Bounded ENF byte lexer fixture | `Result: Ok(i32(0))` |
-| [http11-parser](apps/http11-parser/README.md) | Zero-copy HTTP/1.1 request-head parser under `[build] alloc = false` with the CLI host (interactive) | `Result: i32(0)` |
+| [http11-parser](apps/http11-parser/README.md) | Zero-copy HTTP/1.1 request-head parser under `[host.cli] allocator = "fixed"` with the CLI host (interactive) | `Result: i32(0)` |
 | [ini-config](apps/ini-config/README.md) | INI configuration reader, layered resolver, editor, and schema validator (error tour) | `Result: Ok(i32(0))` |
 | [log-analyzer](apps/log-analyzer/README.md) | Structured log parser and UNIX-style `grep / sort / uniq -c` pipeline over `List<string>` | `Result: Ok(i32(0))` |
 | [markdown](apps/markdown/README.md) | Markdown to HTML converter with block and inline ASTs, HTML escaping, AST transforms, and strict error reporting | `Result: Ok(i32(0))` |
@@ -110,7 +111,7 @@ Interactive examples read standard input. The results below use empty input
 | [matrix-lu](apps/matrix-lu/README.md) | LU decomposition with pivoting: determinant, solve and inverse | `Result: Ok(i32(0))` |
 | [prng-harness](apps/prng-harness/README.md) | xorshift32, SplitMix64 and PCG32 checked against reference outputs | `Result: Ok(i32(42))` |
 | [rle-delta](apps/rle-delta/README.md) | Time-series encoder: delta, run-length and varint | `Result: Ok(i32(0))` |
-| [sha256](apps/sha256/README.md) | Heap-free SHA-256 with NIST vectors (`alloc = false`) | `Result: Ok(i32(0))` |
+| [sha256](apps/sha256/README.md) | Heap-free SHA-256 with NIST vectors (`allocator = "fixed"`) | `Result: Ok(i32(0))` |
 
 ### Simulation and models
 
@@ -120,7 +121,7 @@ Interactive examples read standard input. The results below use empty input
 | [cache-sim](apps/cache-sim/README.md) | Direct-mapped / set-associative LRU cache hit-rate simulator | `Result: Ok(i32(0))` |
 | [forest-fire](apps/forest-fire/README.md) | Forest fire spread model on an 8x8 grid with an LCG | `Result: Ok(i32(0))` |
 | [heat-wave](apps/heat-wave/README.md) | 1D and 2D finite-difference heat and wave solvers | `Result: Ok(i32(0))` |
-| [life](apps/life/README.md) | Game of Life (B3/S23) and HighLife (B36/S23) on an 8x8 torus, `[build] alloc = false` | `Result: Ok(i32(0))` |
+| [life](apps/life/README.md) | Game of Life (B3/S23) and HighLife (B36/S23) on an 8x8 torus, `[host.cli] allocator = "fixed"` | `Result: Ok(i32(0))` |
 | [monte-carlo](apps/monte-carlo/README.md) | Monte Carlo estimation of pi plus histogram and running-statistics helpers | `Result: Ok(i32(0))` |
 | [nagel-schreckenberg](apps/nagel-schreckenberg/README.md) | Nagel-Schreckenberg highway traffic cellular automaton on a 30-cell ring | `Result: Ok(i32(0))` |
 | [nbody](apps/nbody/README.md) | Fixed-point (Q43.20) 3D N-body gravity simulation | `Result: Ok(i32(0))` |

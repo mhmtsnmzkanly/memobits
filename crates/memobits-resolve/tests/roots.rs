@@ -16,7 +16,7 @@ impl Fixture {
         fs::create_dir_all(path.join("src")).unwrap();
         fs::write(
             path.join("project.toml"),
-            "[package]\nname='test'\nentry='main::main'\n[export]\nadd='math::add'\n",
+            "[package]\nname='test'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n",
         )
         .unwrap();
         fs::write(
@@ -115,7 +115,10 @@ fn list_is_a_core_type_and_legacy_alloc_imports_resolve_in_both_alloc_modes() {
     for alloc_enabled in [true, false] {
         fs::write(
             f.0.join("project.toml"),
-            format!("[package]\nname='test'\nentry='main::main'\n[build]\nalloc={alloc_enabled}\n"),
+            format!(
+                "[package]\nname='test'\n[host.cli]\nentry='main::main'\nallocator='{}'\n",
+                if alloc_enabled { "growable" } else { "fixed" }
+            ),
         )
         .unwrap();
         for source in [
@@ -136,7 +139,10 @@ fn list_is_a_core_type_and_legacy_alloc_imports_resolve_in_both_alloc_modes() {
     for alloc_enabled in [true, false] {
         fs::write(
             f.0.join("project.toml"),
-            format!("[package]\nname='test'\nentry='main::main'\n[build]\nalloc={alloc_enabled}\n"),
+            format!(
+                "[package]\nname='test'\n[host.cli]\nentry='main::main'\nallocator='{}'\n",
+                if alloc_enabled { "growable" } else { "fixed" }
+            ),
         )
         .unwrap();
         for source in [
@@ -493,7 +499,7 @@ fn extension_candidates_follow_direct_module_edges_and_public_visibility() {
 
     fs::write(
         f.0.join("project.toml"),
-        "[package]\nname='test'\nentry='main::main'\n[export]\nadd='math::add'\n[prelude]\nsum_add='math::add'\n",
+        "[package]\nname='test'\n[host.cli]\nentry='main::main'\n[exports]\nadd='math::add'\n[prelude]\nsum_add='math::add'\n",
     )
     .unwrap();
     fs::write(
@@ -516,7 +522,7 @@ fn extension_candidate_identity_includes_independent_package_name() {
         );
         fs::write(
             f.0.join("project.toml"),
-            format!("[package]\nname='{package}'\nentry='main::main'\n"),
+            format!("[package]\nname='{package}'\n[host.cli]\nentry='main::main'\n"),
         )
         .unwrap();
         fs::write(
@@ -673,7 +679,7 @@ fn imported_and_prelude_annotations_require_types() {
         };
         fs::write(
             f.0.join("project.toml"),
-            format!("[package]\nname='test'\nentry='main::main'\n{prelude}"),
+            format!("[package]\nname='test'\n[host.cli]\nentry='main::main'\n{prelude}"),
         )
         .unwrap();
         fs::write(
@@ -768,7 +774,7 @@ fn prelude_alias_cannot_hide_private_type_in_public_signature() {
     let f = Fixture::new("pub fn add() {}");
     fs::write(
         f.0.join("project.toml"),
-        "[package]\nname='test'\nentry='main::main'\n[prelude]\nH='self::main::Hidden'\n",
+        "[package]\nname='test'\n[host.cli]\nentry='main::main'\n[prelude]\nH='self::main::Hidden'\n",
     )
     .unwrap();
     fs::write(

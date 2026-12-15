@@ -1,6 +1,6 @@
 # Boids flocking simulation
 
-An interactive boids simulation for the `[host] profile = "cli"` host. Twelve
+An interactive boids simulation for the `[host.cli]` host. Twelve
 boids move on a 40 x 16 integer grid whose edges wrap around. Each step, every
 boid steers by three classic rules computed from the other boids:
 
@@ -38,13 +38,12 @@ Behavior notes and current limits:
 Run from the repository root:
 
 ```sh
-printf '\n5\nq\n' | cargo run -p memobits-cli -- run --project examples/apps/boids/project.toml
+printf '\n5\nq\n' --allow console | cargo run -p memobits-cli -- run --project examples/apps/boids/project.toml
 cargo run -p memobits-cli -- build --project examples/apps/boids/project.toml
-cargo run -p memobits-cli -- run examples/apps/boids/target/memobits/app.wasm --project examples/apps/boids/project.toml < steps.txt
+cargo run -p memobits-cli -- run examples/apps/boids/target/cli/boids.wasm --allow console < steps.txt
 ```
 
-Because the program is interactive, the standalone Wasm artifact also needs the
-project manifest for its CLI host imports (as `text-io` does).
+Run the standalone Wasm artifact with `--allow console` to grant console access.
 
 ## Tests
 
@@ -53,7 +52,7 @@ boids, the wrap of a boid that leaves the right edge and crosses the top edge,
 and a 60-step run that keeps all twelve boids inside the grid.
 
 ```sh
-cargo run -p memobits-cli -- test --project examples/apps/boids/project.toml
+cargo run -p memobits-cli -- test --project examples/apps/boids/project.toml --allow console
 ```
 
 The report ends with:

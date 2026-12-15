@@ -87,7 +87,7 @@ fn repeated_multi_string_tuple_destructuring_runs_within_wasm_memory_cap() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -113,7 +113,7 @@ fn repeated_multi_string_tuple_destructuring_runs_within_wasm_memory_cap() {
     let wasm_path = f.0.join("tuple-memory-stress.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
     let wasm = f.run(&["run", "tuple-memory-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -143,7 +143,7 @@ fn repeated_owned_string_tuple_temporaries_transfer_and_release_within_wasm_cap(
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-temporary-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-temporary-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -169,7 +169,7 @@ fn repeated_owned_string_tuple_temporaries_transfer_and_release_within_wasm_cap(
     let wasm_path = f.0.join("tuple-temporary-memory-stress.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
     let wasm = f.run(&["run", "tuple-temporary-memory-stress.wasm"]);
     assert!(
@@ -198,7 +198,7 @@ fn repeated_string_owning_tuple_enum_payloads_release_on_normal_and_early_exit()
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-enum-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-enum-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -223,7 +223,7 @@ fn repeated_string_owning_tuple_enum_payloads_release_on_normal_and_early_exit()
     );
     let path = f.0.join("tuple-enum-memory-stress.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "tuple-enum-memory-stress.wasm"]);
     assert!(
         wasm.status.success(),
@@ -251,7 +251,7 @@ fn ignored_string_owning_enum_tuple_payloads_are_released_under_wasm_cap() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='ignored-enum-tuples-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='ignored-enum-tuples-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -276,7 +276,7 @@ fn ignored_string_owning_enum_tuple_payloads_are_released_under_wasm_cap() {
     );
     let path = f.0.join("ignored-enum-tuples.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "ignored-enum-tuples.wasm"]);
     assert!(
         wasm.status.success(),
@@ -304,7 +304,7 @@ fn unused_string_result_payloads_are_released_under_wasm_cap() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='unused-result-string-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='unused-result-string-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -329,7 +329,7 @@ fn unused_string_result_payloads_are_released_under_wasm_cap() {
     );
     let path = f.0.join("unused-result-string.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "unused-result-string.wasm"]);
     assert!(
         wasm.status.success(),
@@ -358,7 +358,7 @@ fn enum_arrays_with_nested_string_tuple_arrays_release_on_normal_and_early_retur
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='enum-nested-string-tuple-array-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='enum-nested-string-tuple-array-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -383,7 +383,7 @@ fn enum_arrays_with_nested_string_tuple_arrays_release_on_normal_and_early_retur
     );
     let path = f.0.join("enum-nested-string-tuple-array.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "enum-nested-string-tuple-array.wasm"]);
     assert!(
         wasm.status.success(),
@@ -411,7 +411,7 @@ fn unused_heap_string_parameters_release_on_normal_and_early_returns_under_wasm_
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='unused-string-parameter-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='unused-string-parameter-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -436,7 +436,7 @@ fn unused_heap_string_parameters_release_on_normal_and_early_returns_under_wasm_
     );
     let path = f.0.join("unused-string-parameter.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "unused-string-parameter.wasm"]);
     assert!(
         wasm.status.success(),
@@ -464,7 +464,7 @@ fn repeated_later_argument_returns_release_staged_tuple_temporaries_under_wasm_c
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-temporary-early-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-temporary-early-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -490,7 +490,7 @@ fn repeated_later_argument_returns_release_staged_tuple_temporaries_under_wasm_c
     let wasm_path = f.0.join("tuple-temporary-early-stress.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
     let wasm = f.run(&["run", "tuple-temporary-early-stress.wasm"]);
     assert!(
@@ -519,7 +519,7 @@ fn repeated_nested_string_tuple_calls_release_all_owners_under_wasm_cap() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='nested-tuple-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='nested-tuple-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -545,7 +545,7 @@ fn repeated_nested_string_tuple_calls_release_all_owners_under_wasm_cap() {
     let wasm_path = f.0.join("nested-tuple-memory-stress.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
     let wasm = f.run(&["run", "nested-tuple-memory-stress.wasm"]);
     assert!(
@@ -574,7 +574,7 @@ fn unused_nested_string_tuple_parameters_release_on_normal_and_early_returns() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='unused-tuple-parameter-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='unused-tuple-parameter-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -600,7 +600,7 @@ fn unused_nested_string_tuple_parameters_release_on_normal_and_early_returns() {
     let wasm_path = f.0.join("unused-tuple-parameter.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
     let wasm = f.run(&["run", "unused-tuple-parameter.wasm"]);
     assert!(
@@ -629,7 +629,7 @@ fn nested_string_tuple_fields_in_local_records_release_under_wasm_cap() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-record-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-record-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -655,7 +655,7 @@ fn nested_string_tuple_fields_in_local_records_release_under_wasm_cap() {
     let wasm_path = f.0.join("tuple-record-memory-stress.wasm");
     let original = fs::read(&wasm_path).unwrap();
     let (capped, initial, maximum) = cap_memory(&original);
-    fs::write(&wasm_path, capped).unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
     let wasm = f.run(&["run", "tuple-record-memory-stress.wasm"]);
     assert!(
@@ -684,7 +684,7 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='nested-result-memory-stress'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='nested-result-memory-stress'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -710,7 +710,7 @@ fn nested_literal_results_in_owned_aggregates_coexist_with_released_heap_strings
     );
     let path = f.0.join("nested-result.wasm");
     let (capped, initial, maximum) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", "nested-result.wasm"]);
     assert!(
         wasm.status.success(),
@@ -736,7 +736,7 @@ fn tuple_call_and_try_destructuring_release_discarded_owners() {
     let f = Fixture::new("memobits-tuple-memory");
     f.write(
         "project.toml",
-        "[package]\nname='tuple-destructure-result'\nentry='main::main'\n[build]\nstack_size=4096\n",
+        "[package]\nname='tuple-destructure-result'\n[host.cli]\nentry='main::main'\nstack_size=4096\n",
     );
     f.write(
         "src/main.mb",
@@ -784,7 +784,7 @@ fn main() -> u32 {{
     assert!(build.status.success(), "{build:?}");
     let path = f.0.join(artifact);
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let wasm = f.run(&["run", artifact]);
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, format!("Result: i32({expected})\n").as_bytes());

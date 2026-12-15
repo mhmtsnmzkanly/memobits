@@ -74,13 +74,13 @@ pub extend Key64 of KeyEquality {
 """)
     (root / "project.toml").write_text("""[package]
 name='compare'
+[host.cli]
 entry='main::main'
-[build]
-alloc=false
+allocator='fixed'
 fixed_heap_pages=1
 [dependencies.containers]
 type='source'
-src='lib'
+path='lib'
 import=['api::KeyEquality','api::EqMap']
 """)
     for n in (5, 8, 64, 256):

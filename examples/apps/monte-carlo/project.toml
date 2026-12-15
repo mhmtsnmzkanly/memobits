@@ -1,13 +1,7 @@
 [package]
 name = "monte-carlo"
 version = "0.1.0"
+
+[host.cli]
 entry = "main::main"
-
-[host]
-profile = "cli"
-
-[[host.imports]]
-module = "memobits:console"
-name = "write_str"
-params = ["string"]
-result = "unit"
+permissions.required = ["console"]

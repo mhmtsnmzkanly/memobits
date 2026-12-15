@@ -6,7 +6,7 @@ root, as in the [guide](../../examples/guide/project.toml).
 ```toml
 [dependencies.byte_io]
 type = "source"
-src = "../../libraries/byte_io"
+path = "../../libraries/byte_io"
 import = ["api::ByteView", "api::ByteCursor"]
 ```
 

@@ -345,23 +345,28 @@ pub(super) fn console_import_enabled(
     import: &wasmi::ImportType<'_>,
     capabilities: &[HostCapability],
 ) -> bool {
+    let enabled = |capability| {
+        capabilities.contains(&capability) || capabilities.contains(&HostCapability::ConsoleDenied)
+    };
     import.module() == "memobits:console"
         && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
-            "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+            "write_i32" => enabled(HostCapability::ConsoleWriteI32)
                 && ty.params() == [ValType::I32] && ty.results().is_empty(),
-            "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+            "console_granted" => enabled(HostCapability::ConsoleGranted)
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
-            "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+            "read_scalar" => enabled(HostCapability::ConsoleReadScalar)
+                && ty.params().is_empty() && ty.results() == [ValType::I32],
+            "write_scalar" => enabled(HostCapability::ConsoleWriteScalar)
                 && ty.params() == [ValType::I32] && ty.results().is_empty(),
-            "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+            "write_str" => enabled(HostCapability::ConsoleWriteStr)
                 && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
-            "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+            "read_line_len" => enabled(HostCapability::ConsoleReadLine)
                 && ty.params().is_empty() && ty.results() == [ValType::I32],
-            "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
+            "read_line_copy" => enabled(HostCapability::ConsoleReadLine)
                 && ty.params() == [ValType::I32, ValType::I32] && ty.results().is_empty(),
-            "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+            "read_into" => enabled(HostCapability::ConsoleReadInto)
                 && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
-            "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+            "read_line_into" => enabled(HostCapability::ConsoleReadLineInto)
                 && ty.params() == [ValType::I32, ValType::I32] && ty.results() == [ValType::I32],
             _ => false,
         })

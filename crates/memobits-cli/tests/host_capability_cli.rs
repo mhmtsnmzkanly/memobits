@@ -51,7 +51,7 @@ fn guest_module_with_console_write() -> Vec<u8> {
     guest_module(0, &[0x00, 0x41, 0x2a, 0x10, 0x00, 0x41, 0x07, 0x0b])
 }
 
-const HOST_MANIFEST: &str = "[package]\nname='host-guest'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_i32'\nparams=['i32']\nresult='unit'\n";
+const HOST_MANIFEST: &str = "[package]\nname='host-guest'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n";
 
 #[test]
 fn cli_profile_links_one_typed_capability_for_wasm_guests() {
@@ -59,7 +59,14 @@ fn cli_profile_links_one_typed_capability_for_wasm_guests() {
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write("guest.wasm", guest_module_with_console_write());
 
-    let output = fixture.run(&["run", "guest.wasm", "--project", "project.toml"]);
+    let output = fixture.run(&[
+        "run",
+        "guest.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"Host i32: 42\nResult: i32(7)\n");
     assert!(output.stderr.is_empty());
@@ -74,13 +81,20 @@ fn source_extern_declaration_calls_typed_import_in_run_build_and_artifact_run() 
         b"extern fn write_i32(value: i32); fn main() -> i32 { write_i32(42); 7 }",
     );
 
-    let source = fixture.run(&["run"]);
+    let source = fixture.run(&["run", "--allow", "console"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(source.stdout, b"Host i32: 42\nResult: i32(7)\n");
 
     let build = fixture.run(&["build", "--output", "host-guest.wasm"]);
     assert!(build.status.success(), "{build:?}");
-    let artifact = fixture.run(&["run", "host-guest.wasm", "--project", "project.toml"]);
+    let artifact = fixture.run(&[
+        "run",
+        "host-guest.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(artifact.status.success(), "{artifact:?}");
     assert_eq!(artifact.stdout, source.stdout);
 }
@@ -90,23 +104,23 @@ fn source_extern_must_match_manifest_profile_and_signature() {
     let fixture = fixture();
     fixture.write(
         "project.toml",
-        b"[package]\nname='host-mismatch'\nentry='main::main'\n",
+        b"[package]\nname='host-mismatch'\n[host.cli]\nentry='main::main'\n",
     );
     fixture.write(
         "src/main.mb",
         b"extern fn write_i32(value: i32); fn main() { write_i32(42); }",
     );
-    let missing = fixture.run(&["run"]);
+    let missing = fixture.run(&["run", "--allow", "console"]);
     assert!(!missing.status.success(), "{missing:?}");
     assert!(missing.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("match [host.imports]"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("request the console capability"));
 
     fixture.write("project.toml", HOST_MANIFEST.as_bytes());
     fixture.write(
         "src/main.mb",
         b"extern fn write_i32(value: u32); fn main() { write_i32(42); }",
     );
-    let wrong_signature = fixture.run(&["run"]);
+    let wrong_signature = fixture.run(&["run", "--allow", "console"]);
     assert!(!wrong_signature.status.success(), "{wrong_signature:?}");
     assert!(wrong_signature.stdout.is_empty());
     assert!(
@@ -121,11 +135,18 @@ fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
     let fixture = fixture();
     fixture.write(
         "project.toml",
-        b"[package]\nname='no-host'\nentry='main::main'\n",
+        b"[package]\nname='no-host'\n[host.cli]\nentry='main::main'\n",
     );
     fixture.write("guest.wasm", guest_module_with_console_write());
 
-    let undeclared = fixture.run(&["run", "guest.wasm", "--project", "project.toml"]);
+    let undeclared = fixture.run(&[
+        "run",
+        "guest.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(!undeclared.status.success());
     assert!(undeclared.stdout.is_empty());
     assert!(String::from_utf8_lossy(&undeclared.stderr).contains("RE002"));
@@ -135,7 +156,14 @@ fn undeclared_and_mismatched_guest_imports_fail_before_guest_execution() {
     // result, then returns 7; the configured profile must reject the mismatch.
     let mismatched = guest_module(1, &[0x00, 0x10, 0x00, 0x1a, 0x41, 0x07, 0x0b]);
     fixture.write("mismatched.wasm", &mismatched);
-    let mismatch = fixture.run(&["run", "mismatched.wasm", "--project", "project.toml"]);
+    let mismatch = fixture.run(&[
+        "run",
+        "mismatched.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(!mismatch.status.success());
     assert!(mismatch.stdout.is_empty());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("RE002"));
@@ -149,15 +177,22 @@ fn guest_output_survives_a_later_runtime_trap_without_a_result_report() {
     let guest = guest_module(0, &[0x00, 0x41, 0x2a, 0x10, 0x00, 0x00, 0x0b]);
     fixture.write("trap.wasm", &guest);
 
-    let output = fixture.run(&["run", "trap.wasm", "--project", "project.toml"]);
+    let output = fixture.run(&[
+        "run",
+        "trap.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(output.stdout, b"Host i32: 42\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("RE007"));
 }
 
-const WRITE_STR_MANIFEST: &str = "[package]\nname='write-str-guest'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+const WRITE_STR_MANIFEST: &str = "[package]\nname='write-str-guest'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n";
 
-const WRITE_STR_NO_ALLOC_MANIFEST: &str = "[package]\nname='write-str-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+const WRITE_STR_NO_ALLOC_MANIFEST: &str = "[package]\nname='write-str-no-alloc'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
 
 fn wasm_has_memory_grow(bytes: &[u8]) -> bool {
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -201,30 +236,44 @@ fn main() -> i32 {
 
     let expected = "ASCII Merhaba dünya ğüşıöç 日本語 🚀\nheap:ok\nn=42\nvia-fn\nResult: i32(7)\n";
 
-    let source = fixture.run(&["run"]);
+    let source = fixture.run(&["run", "--allow", "console"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
     let build = fixture.run(&["build", "--output", "write-str.wasm"]);
     assert!(build.status.success(), "{build:?}");
 
-    let wasmi = fixture.run(&["run", "write-str.wasm", "--project", "project.toml"]);
+    let wasmi = fixture.run(&[
+        "run",
+        "write-str.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(wasmi.status.success(), "{wasmi:?}");
     assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
 
     #[cfg(feature = "wasmtime")]
     {
-        let wasmtime = fixture.run(&["exec", "write-str.wasm", "--project", "project.toml"]);
+        let wasmtime = fixture.run(&[
+            "exec",
+            "write-str.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ]);
         assert!(wasmtime.status.success(), "{wasmtime:?}");
         assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
     }
 
-    // Running a write_str artifact without --project must fail closed.
+    // Running a write_str artifact without a grant must fail closed.
     let no_project = fixture.run(&["run", "write-str.wasm"]);
     assert!(!no_project.status.success(), "{no_project:?}");
     assert!(no_project.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&no_project.stderr);
-    assert!(stderr.contains("RE002") && stderr.contains("memobits:console.write_str"));
+    assert!(stderr.contains("--allow console"));
 
     #[cfg(feature = "wasmtime")]
     {
@@ -232,7 +281,7 @@ fn main() -> i32 {
         assert!(!no_project_exec.status.success(), "{no_project_exec:?}");
         assert!(no_project_exec.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&no_project_exec.stderr);
-        assert!(stderr.contains("RE002") && stderr.contains("memobits:console.write_str"));
+        assert!(stderr.contains("--allow console"));
     }
 }
 
@@ -266,7 +315,7 @@ fn main() -> i32 {
 
     let expected = "hello-world!hello-world!helloResult: i32(0)\n";
 
-    let source = fixture.run(&["run"]);
+    let source = fixture.run(&["run", "--allow", "console"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
@@ -275,16 +324,30 @@ fn main() -> i32 {
     let wasm = fs::read(fixture.0.join("no-alloc-borrow.wasm")).unwrap();
     assert!(
         !wasm_has_memory_grow(&wasm),
-        "alloc = false write_str build must not emit memory.grow"
+        "allocator='fixed' write_str build must not emit memory.grow"
     );
 
-    let wasmi = fixture.run(&["run", "no-alloc-borrow.wasm", "--project", "project.toml"]);
+    let wasmi = fixture.run(&[
+        "run",
+        "no-alloc-borrow.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(wasmi.status.success(), "{wasmi:?}");
     assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
 
     #[cfg(feature = "wasmtime")]
     {
-        let wasmtime = fixture.run(&["exec", "no-alloc-borrow.wasm", "--project", "project.toml"]);
+        let wasmtime = fixture.run(&[
+            "exec",
+            "no-alloc-borrow.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ]);
         assert!(wasmtime.status.success(), "{wasmtime:?}");
         assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
     }
@@ -300,7 +363,7 @@ fn write_str_owned_static_literal_works_with_alloc_false() {
     );
 
     let expected = "static-only\nResult: i32(3)\n";
-    let source = fixture.run(&["run"]);
+    let source = fixture.run(&["run", "--allow", "console"]);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
@@ -309,16 +372,30 @@ fn write_str_owned_static_literal_works_with_alloc_false() {
     let wasm = fs::read(fixture.0.join("no-alloc-owned.wasm")).unwrap();
     assert!(
         !wasm_has_memory_grow(&wasm),
-        "alloc = false static write_str build must not emit memory.grow"
+        "allocator='fixed' static write_str build must not emit memory.grow"
     );
 
-    let wasmi = fixture.run(&["run", "no-alloc-owned.wasm", "--project", "project.toml"]);
+    let wasmi = fixture.run(&[
+        "run",
+        "no-alloc-owned.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(wasmi.status.success(), "{wasmi:?}");
     assert_eq!(String::from_utf8(wasmi.stdout).unwrap(), expected);
 
     #[cfg(feature = "wasmtime")]
     {
-        let wasmtime = fixture.run(&["exec", "no-alloc-owned.wasm", "--project", "project.toml"]);
+        let wasmtime = fixture.run(&[
+            "exec",
+            "no-alloc-owned.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ]);
         assert!(wasmtime.status.success(), "{wasmtime:?}");
         assert_eq!(String::from_utf8(wasmtime.stdout).unwrap(), expected);
     }
@@ -416,9 +493,24 @@ fn main() -> i32 {
     assert!(build.status.success(), "{build:?}");
     let wasm_path = fixture.0.join("no-leak.wasm");
     let capped = cap_memory(&fs::read(&wasm_path).unwrap());
-    fs::write(&wasm_path, capped).unwrap();
+    let header = memobits_package_abi::artifact::Header::read(&capped)
+        .unwrap()
+        .unwrap();
+    fs::write(
+        wasm_path.with_extension("json"),
+        header.locator_json("no-leak.wasm", &capped).unwrap(),
+    )
+    .unwrap();
+    common::write_rewritten_wasm(&wasm_path, capped);
 
-    let run = fixture.run(&["run", "no-leak.wasm", "--project", "project.toml"]);
+    let run = fixture.run(&[
+        "run",
+        "no-leak.wasm",
+        "--project",
+        "project.toml",
+        "--allow",
+        "console",
+    ]);
     assert!(run.status.success(), "{run:?}");
     let stdout = String::from_utf8(run.stdout).unwrap();
     assert!(stdout.ends_with("Result: i32(2000)\n"));
@@ -430,7 +522,7 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
     let fixture = fixture();
     fixture.write(
         "project.toml",
-        b"[package]\nname='no-write-str'\nentry='main::main'\n",
+        b"[package]\nname='no-write-str'\n[host.cli]\nentry='main::main'\n",
     );
     fixture.write(
         "src/main.mb",
@@ -438,7 +530,7 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
     );
     let missing = fixture.run(&["check"]);
     assert!(!missing.status.success(), "{missing:?}");
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("match [host.imports]"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("request the console capability"));
 
     fixture.write("project.toml", WRITE_STR_MANIFEST.as_bytes());
     for bad_decl in [
@@ -457,7 +549,7 @@ fn write_str_rejects_missing_manifest_and_wrong_signatures() {
     }
 }
 
-const READ_LINE_MANIFEST: &str = "[package]\nname='read-line-guest'\nentry='main::main'\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n[[host.imports]]\nmodule='memobits:console'\nname='write_str'\nparams=['string']\nresult='unit'\n";
+const READ_LINE_MANIFEST: &str = "[package]\nname='read-line-guest'\n[host.cli]\nentry='main::main'\npermissions.required=['console']\n";
 
 const READ_LINE_ECHO: &str = r#"extern fn read_line() -> string?;
 extern fn write_str(text: borrow string);
@@ -494,7 +586,7 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     let expected = format!("{output}Result: u32(2104)\n");
     let artifact_expected = format!("{output}Result: i32(2104)\n");
 
-    let source = fixture.run_with_stdin(&["run"], input);
+    let source = fixture.run_with_stdin(&["run", "--allow", "console"], input);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(String::from_utf8(source.stdout).unwrap(), expected);
 
@@ -502,7 +594,14 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     assert!(build.status.success(), "{build:?}");
 
     let wasmi = fixture.run_with_stdin(
-        &["run", "read-line.wasm", "--project", "project.toml"],
+        &[
+            "run",
+            "read-line.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ],
         input,
     );
     assert!(wasmi.status.success(), "{wasmi:?}");
@@ -511,7 +610,14 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     #[cfg(feature = "wasmtime")]
     {
         let wasmtime = fixture.run_with_stdin(
-            &["exec", "read-line.wasm", "--project", "project.toml"],
+            &[
+                "exec",
+                "read-line.wasm",
+                "--project",
+                "project.toml",
+                "--allow",
+                "console",
+            ],
             input,
         );
         assert!(wasmtime.status.success(), "{wasmtime:?}");
@@ -522,14 +628,14 @@ fn read_line_returns_owned_lines_without_endings_until_eof_across_engines() {
     }
 
     // Empty input is immediate EOF.
-    let empty = fixture.run_with_stdin(&["run"], b"");
+    let empty = fixture.run_with_stdin(&["run", "--allow", "console"], b"");
     assert!(empty.status.success(), "{empty:?}");
     assert_eq!(String::from_utf8(empty.stdout).unwrap(), "Result: u32(0)\n");
 
-    // Running the artifact without its manifest must fail closed.
+    // Running the artifact without a grant must fail closed.
     let no_project = fixture.run(&["run", "read-line.wasm"]);
     assert!(!no_project.status.success(), "{no_project:?}");
-    assert!(String::from_utf8_lossy(&no_project.stderr).contains("RE002"));
+    assert!(String::from_utf8_lossy(&no_project.stderr).contains("--allow console"));
 }
 
 #[test]
@@ -537,11 +643,11 @@ fn read_line_rejects_invalid_utf8_and_requires_the_alloc_layer() {
     let fixture = fixture();
     fixture.write("project.toml", READ_LINE_MANIFEST.as_bytes());
     fixture.write("src/main.mb", READ_LINE_ECHO.as_bytes());
-    let invalid = fixture.run_with_stdin(&["run"], b"ok\n\xff\xfe\n");
+    let invalid = fixture.run_with_stdin(&["run", "--allow", "console"], b"ok\n\xff\xfe\n");
     assert!(!invalid.status.success(), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid UTF-8"));
 
-    let no_alloc = "[package]\nname='read-line-no-alloc'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line'\nparams=[]\nresult='string?'\n";
+    let no_alloc = "[package]\nname='read-line-no-alloc'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
     fixture.write("project.toml", no_alloc.as_bytes());
     fixture.write(
         "src/main.mb",
@@ -549,7 +655,7 @@ fn read_line_rejects_invalid_utf8_and_requires_the_alloc_layer() {
     );
     let rejected = fixture.run(&["build", "--output", "no-alloc.wasm"]);
     assert!(!rejected.status.success(), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("alloc = false"));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("allocator='fixed'"));
 }
 
 #[test]
@@ -565,7 +671,7 @@ fn read_line_handles_a_long_loop_of_large_lines() {
     );
     let line = format!("{}\n", "x".repeat(4095));
     let input = line.repeat(40_000);
-    let run = fixture.run_with_stdin(&["run"], input.as_bytes());
+    let run = fixture.run_with_stdin(&["run", "--allow", "console"], input.as_bytes());
     assert!(run.status.success(), "{run:?}");
     assert_eq!(
         String::from_utf8(run.stdout).unwrap(),
@@ -573,7 +679,7 @@ fn read_line_handles_a_long_loop_of_large_lines() {
     );
 }
 
-const SIZED_READ_MANIFEST: &str = "[package]\nname='sized-read'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_into'\nparams=['bytes']\nresult='u32'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='i32'\n";
+const SIZED_READ_MANIFEST: &str = "[package]\nname='sized-read'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
 
 const SIZED_READ_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 16>) -> i32;
 extern fn read_into(buffer: share array<u8, 8>) -> u32;
@@ -598,7 +704,7 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
 
     // "AB" is 2 bytes (CRLF stripped, first byte 65) and "xyz" is read raw.
     let input = b"AB\r\nxyz";
-    let source = fixture.run_with_stdin(&["run"], input);
+    let source = fixture.run_with_stdin(&["run", "--allow", "console"], input);
     assert!(source.status.success(), "{source:?}");
     assert_eq!(
         String::from_utf8(source.stdout).unwrap(),
@@ -610,10 +716,20 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
     let wasm = fs::read(fixture.0.join("sized.wasm")).unwrap();
     assert!(
         !wasm_has_memory_grow(&wasm),
-        "alloc = false sized reads must not emit memory.grow"
+        "allocator='fixed' sized reads must not emit memory.grow"
     );
 
-    let wasmi = fixture.run_with_stdin(&["run", "sized.wasm", "--project", "project.toml"], input);
+    let wasmi = fixture.run_with_stdin(
+        &[
+            "run",
+            "sized.wasm",
+            "--project",
+            "project.toml",
+            "--allow",
+            "console",
+        ],
+        input,
+    );
     assert!(wasmi.status.success(), "{wasmi:?}");
     assert_eq!(
         String::from_utf8(wasmi.stdout).unwrap(),
@@ -622,8 +738,17 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
 
     #[cfg(feature = "wasmtime")]
     {
-        let wasmtime =
-            fixture.run_with_stdin(&["exec", "sized.wasm", "--project", "project.toml"], input);
+        let wasmtime = fixture.run_with_stdin(
+            &[
+                "exec",
+                "sized.wasm",
+                "--project",
+                "project.toml",
+                "--allow",
+                "console",
+            ],
+            input,
+        );
         assert!(wasmtime.status.success(), "{wasmtime:?}");
         assert_eq!(
             String::from_utf8(wasmtime.stdout).unwrap(),
@@ -632,7 +757,7 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
     }
 
     // EOF: read_line_into returns -1 and read_into returns 0.
-    let eof = fixture.run_with_stdin(&["run"], b"");
+    let eof = fixture.run_with_stdin(&["run", "--allow", "console"], b"");
     assert!(eof.status.success(), "{eof:?}");
     assert_eq!(
         String::from_utf8(eof.stdout).unwrap(),
@@ -640,7 +765,7 @@ fn sized_reads_fill_array_buffers_without_the_alloc_layer_across_engines() {
     );
 
     // A line longer than the buffer fails closed instead of truncating.
-    let long = fixture.run_with_stdin(&["run"], b"0123456789abcdefXYZ\n");
+    let long = fixture.run_with_stdin(&["run", "--allow", "console"], b"0123456789abcdefXYZ\n");
     assert!(!long.status.success(), "{long:?}");
     assert!(String::from_utf8_lossy(&long.stderr).contains("longer than the buffer"));
 }
@@ -665,7 +790,7 @@ fn sized_reads_reject_wrong_declarations() {
     }
 }
 
-const VIEW_STR_MANIFEST: &str = "[package]\nname='view-str'\nentry='main::main'\n[build]\nalloc=false\n[host]\nprofile='cli'\n[[host.imports]]\nmodule='memobits:console'\nname='read_line_into'\nparams=['bytes']\nresult='i32'\n";
+const VIEW_STR_MANIFEST: &str = "[package]\nname='view-str'\n[host.cli]\nentry='main::main'\nallocator='fixed'\npermissions.required=['console']\n";
 
 const VIEW_STR_SOURCE: &str = r#"extern fn read_line_into(buffer: share array<u8, 32>) -> i32;
 
@@ -704,25 +829,43 @@ fn view_str_processes_alloc_free_input_across_engines() {
     let wasm = fs::read(fixture.0.join("view.wasm")).unwrap();
     assert!(
         !wasm_has_memory_grow(&wasm),
-        "alloc = false view_str must not emit memory.grow"
+        "allocator='fixed' view_str must not emit memory.grow"
     );
     for (input, value) in cases {
-        let source = fixture.run_with_stdin(&["run"], input);
+        let source = fixture.run_with_stdin(&["run", "--allow", "console"], input);
         assert!(source.status.success(), "{source:?}");
         assert_eq!(
             String::from_utf8(source.stdout).unwrap(),
             format!("Result: u32({value})\n")
         );
-        let wasmi =
-            fixture.run_with_stdin(&["run", "view.wasm", "--project", "project.toml"], input);
+        let wasmi = fixture.run_with_stdin(
+            &[
+                "run",
+                "view.wasm",
+                "--project",
+                "project.toml",
+                "--allow",
+                "console",
+            ],
+            input,
+        );
         assert_eq!(
             String::from_utf8(wasmi.stdout).unwrap(),
             format!("Result: i32({value})\n")
         );
         #[cfg(feature = "wasmtime")]
         {
-            let wasmtime =
-                fixture.run_with_stdin(&["exec", "view.wasm", "--project", "project.toml"], input);
+            let wasmtime = fixture.run_with_stdin(
+                &[
+                    "exec",
+                    "view.wasm",
+                    "--project",
+                    "project.toml",
+                    "--allow",
+                    "console",
+                ],
+                input,
+            );
             assert_eq!(
                 String::from_utf8(wasmtime.stdout).unwrap(),
                 format!("Result: i32({value})\n")

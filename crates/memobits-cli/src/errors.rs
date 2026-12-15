@@ -109,6 +109,18 @@ pub(super) enum CliError {
     },
 }
 
+impl From<memobits_runner::LoadError> for CliError {
+    fn from(error: memobits_runner::LoadError) -> Self {
+        use memobits_runner::LoadError::*;
+        match error {
+            File(name, e) => Self::file(name, e),
+            Usage(s) => Self::usage(s),
+            Export(s) => Self::export(s),
+            Runtime(e) => Self::runtime(e),
+        }
+    }
+}
+
 impl CliError {
     pub(super) fn usage(message: impl Into<String>) -> Self {
         Self::Usage(message.into())

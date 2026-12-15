@@ -13,7 +13,7 @@ use std::fs;
 fn make_fixture() -> Fixture {
     project_fixture(
         "memobits-loan-diag",
-        "[package]\nname='diag'\nentry='app::main'\n",
+        "[package]\nname='diag'\n[host.cli]\nentry='app::main'\n",
         &[],
     )
 }

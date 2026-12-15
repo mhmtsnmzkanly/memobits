@@ -5,10 +5,12 @@
 mod abi_bridge;
 mod discover;
 mod graph;
+mod hosts;
+pub use hosts::Permissions;
 mod lock;
 mod manifest;
 
-pub use discover::{discover_modules, Module, Project};
+pub use discover::{discover_modules, load_source_project, Module, Project};
 pub use graph::{
     BinaryPackageArtifact, BinaryPackageExport, BinaryPackageTypeExport, ExternalSourceArtifact,
     PackageCompilation, PackageDependency, PackageGraph, PackageIdentity, PackageNode,

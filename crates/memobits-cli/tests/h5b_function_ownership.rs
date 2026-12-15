@@ -25,7 +25,7 @@ fn fixture_using(source: &str, extra_manifest: &str) -> Fixture {
 fn fixture_modules(modules: &[(&str, &str)], extra_manifest: &str) -> Fixture {
     project_fixture(
         "memobits-h5b",
-        &format!("[package]\nname='h5b'\nentry='main::main'\n{extra_manifest}"),
+        &format!("[package]\nname='h5b'\n[host.cli]\nentry='main::main'\n{extra_manifest}"),
         modules,
     )
 }
@@ -564,12 +564,12 @@ fn main() -> u32 {{
 }
 
 fn run_capped(source: &str) -> (Fixture, Output) {
-    let f = fixture_using(source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(source, "stack_size=4096\n");
     let build = f.run(&["build", "--output", "capped.wasm"]);
     assert!(build.status.success(), "{}", text(&build.stderr));
     let path = f.0.join("capped.wasm");
     let (capped, _, _) = cap_memory(&fs::read(&path).unwrap());
-    fs::write(&path, capped).unwrap();
+    common::write_rewritten_wasm(&path, capped);
     let output = f.run(&["run", "capped.wasm"]);
     (f, output)
 }
@@ -585,7 +585,7 @@ fn heap_environments_release_exactly_under_capped_memory() {
     let rounds = u64::from(ITERATIONS);
     let expected = (rounds / 2) * early + (rounds / 2) * late;
     let source = capped_program("", "");
-    let f = fixture_using(&source, "[build]\nstack_size=4096\n");
+    let f = fixture_using(&source, "stack_size=4096\n");
     let run = f.run(&["run"]);
     assert!(run.status.success(), "source run: {}", text(&run.stderr));
     assert_eq!(text(&run.stdout), format!("Result: u32({expected})\n"));

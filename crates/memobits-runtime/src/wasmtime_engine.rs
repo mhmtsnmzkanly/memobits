@@ -30,46 +30,7 @@ pub fn run_with_capabilities(
     let engine = Engine::new(&config).map_err(|e| RunError::Instantiate(e.to_string()))?;
     let module = Module::new(&engine, bytes).map_err(|e| RunError::Validate(e.to_string()))?;
     for import in module.imports() {
-        let enabled = (import.module() == "memobits:console"
-            && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
-                "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
-                    && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
-                    && ty.results().len() == 0,
-                "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
-                    && ty.params().len() == 0
-                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-                "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
-                    && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
-                    && ty.results().len() == 0,
-                "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
-                    && matches!(
-                        ty.params().collect::<Vec<_>>().as_slice(),
-                        [ValType::I32, ValType::I32]
-                    )
-                    && ty.results().len() == 0,
-                "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                    && ty.params().len() == 0
-                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-                "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
-                    && matches!(
-                        ty.params().collect::<Vec<_>>().as_slice(),
-                        [ValType::I32, ValType::I32]
-                    )
-                    && ty.results().len() == 0,
-                "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
-                    && matches!(
-                        ty.params().collect::<Vec<_>>().as_slice(),
-                        [ValType::I32, ValType::I32]
-                    )
-                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-                "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
-                    && matches!(
-                        ty.params().collect::<Vec<_>>().as_slice(),
-                        [ValType::I32, ValType::I32]
-                    )
-                    && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-                _ => false,
-            }))
+        let enabled = console_import_enabled(&import, capabilities)
             || (matches!(import.ty(), ExternType::Func(_))
                 && bundled_exports
                     .get(import.module())
@@ -128,6 +89,11 @@ pub fn run_with_capabilities(
             .map_err(|e| RunError::Instantiate(e.to_string()))?;
     }
     let mut linker = Linker::new(&engine);
+    link_console_permission!(
+        linker,
+        capabilities,
+        wasmtime::Error::msg("console permission denied")
+    );
     if capabilities.contains(&HostCapability::ConsoleWriteI32) {
         linker
             .func_wrap("memobits:console", "write_i32", |value: i32| {
@@ -1784,39 +1750,45 @@ fn console_import_enabled(
     import: &wasmtime::ImportType<'_>,
     capabilities: &[HostCapability],
 ) -> bool {
+    let enabled = |capability| {
+        capabilities.contains(&capability) || capabilities.contains(&HostCapability::ConsoleDenied)
+    };
     import.module() == "memobits:console"
         && matches!(import.ty(), ExternType::Func(ty) if match import.name() {
-            "write_i32" => capabilities.contains(&HostCapability::ConsoleWriteI32)
+            "write_i32" => enabled(HostCapability::ConsoleWriteI32)
                 && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
                 && ty.results().len() == 0,
-            "read_scalar" => capabilities.contains(&HostCapability::ConsoleReadScalar)
+            "console_granted" => enabled(HostCapability::ConsoleGranted)
                 && ty.params().len() == 0
                 && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "write_scalar" => capabilities.contains(&HostCapability::ConsoleWriteScalar)
+            "read_scalar" => enabled(HostCapability::ConsoleReadScalar)
+                && ty.params().len() == 0
+                && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
+            "write_scalar" => enabled(HostCapability::ConsoleWriteScalar)
                 && matches!(ty.params().collect::<Vec<_>>().as_slice(), [ValType::I32])
                 && ty.results().len() == 0,
-            "write_str" => capabilities.contains(&HostCapability::ConsoleWriteStr)
+            "write_str" => enabled(HostCapability::ConsoleWriteStr)
                 && matches!(
                     ty.params().collect::<Vec<_>>().as_slice(),
                     [ValType::I32, ValType::I32]
                 )
                 && ty.results().len() == 0,
-            "read_line_len" => capabilities.contains(&HostCapability::ConsoleReadLine)
+            "read_line_len" => enabled(HostCapability::ConsoleReadLine)
                 && ty.params().len() == 0
                 && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "read_line_copy" => capabilities.contains(&HostCapability::ConsoleReadLine)
+            "read_line_copy" => enabled(HostCapability::ConsoleReadLine)
                 && matches!(
                     ty.params().collect::<Vec<_>>().as_slice(),
                     [ValType::I32, ValType::I32]
                 )
                 && ty.results().len() == 0,
-            "read_into" => capabilities.contains(&HostCapability::ConsoleReadInto)
+            "read_into" => enabled(HostCapability::ConsoleReadInto)
                 && matches!(
                     ty.params().collect::<Vec<_>>().as_slice(),
                     [ValType::I32, ValType::I32]
                 )
                 && matches!(ty.results().collect::<Vec<_>>().as_slice(), [ValType::I32]),
-            "read_line_into" => capabilities.contains(&HostCapability::ConsoleReadLineInto)
+            "read_line_into" => enabled(HostCapability::ConsoleReadLineInto)
                 && matches!(
                     ty.params().collect::<Vec<_>>().as_slice(),
                     [ValType::I32, ValType::I32]

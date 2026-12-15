@@ -41,7 +41,7 @@ Internal primitive references execute using private linear-memory addresses.
 Address-taken owner locals use authoritative frame cells for reads and writes;
 reference reborrows reuse addresses. Typed loads preserve integer signedness and
 width. Per-invocation frames are restored on normal and early returns. The private
-stack starts at byte 16 and uses the configured `[build].stack_size` bytes
+stack starts at byte 16 and uses the configured `[host.<name>].stack_size` bytes
 (1 MiB by default). Exhaustion traps, and the runtime discards the instance.
 
 Reference parameters are supported only for internal calls. Fixed arrays of
@@ -61,7 +61,7 @@ representation is not a stable ABI.
 A struct local or value also owns an inline frame cell. Fields are laid out in
 declaration order at natural alignment (size and alignment of the struct are those of
 its largest field, size rounded up) using checked arithmetic; the cell shares the
-configured stack size (`[build].stack_size`) limit with arrays, and an oversized struct is a backend diagnostic.
+configured stack size (`[host.<name>].stack_size`) limit with arrays, and an oversized struct is a backend diagnostic.
 `StructNew` stores each field at its offset, in place in the destination local's cell
 when it is bound immediately (the array construction mechanism), and `FieldAddr` adds
 the constant field offset to the cell address (a struct owner's cell or a struct
@@ -69,7 +69,7 @@ reference's pointer), so `Load` is unchanged. Structs reuse the array aggregate 
 owned struct parameters are copied into the callee's cell, `borrow`/`share` parameters
 are the owner's address, results go through the hidden trailing pointer, struct block
 parameters are frame cells, and whole-struct `Assign`/`Capture`/`Store` are
-`memory.copy`. Raw `main` and `[export]` signatures with structs or struct references do not
+`memory.copy`. Raw `main` and `[exports]` signatures with structs or struct references do not
 have a direct core ABI; the CLI provides bounded package and Component adapters
 for supported public shapes. Aggregates nest (A3): a struct or array field
 is stored inline at its own natural alignment (written with `memory.copy` from the field
@@ -87,7 +87,7 @@ size aligned to the largest payload alignment of any variant, the size is the la
 variant extent rounded to the enum alignment, nested aggregates are inline, and all
 arithmetic is checked. The layout is internal. User-defined enums do not have a direct raw Wasm ABI; the CLI provides bounded
 package and Component adapters for supported public enum shapes. An enum frame over
-`[build].stack_size` triggers the usual stack diagnostic. In-crate tests read the tag and payload bytes through the
+`[host.<name>].stack_size` triggers the usual stack diagnostic. In-crate tests read the tag and payload bytes through the
 test-only `__test_memory` export.
 
 `match` on owned enums (B2): `EnumTag` loads the tag with its own width (`u8`/`u16`/`u32`,
