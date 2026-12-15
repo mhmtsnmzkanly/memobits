@@ -26,9 +26,10 @@ cancellation token while scanning workspace symbols and completion results.
 
 - Syntax errors and parser warnings are published for every tracked document.
 - Workspace diagnostics run package resolution, type checking, lowering and
-  ownership checking against the current in-memory text of open buffers. If
-  type errors are isolated to supported function or method bodies, validated
-  diagnostic IR also reports independent ownership errors in the same update.
+  ownership checking against the current in-memory text of open buffers. After
+  type errors in bodies or declarations, validated diagnostic IR also reports
+  ownership errors in functions that do not depend on the failed code in the
+  same update (see F38 in the known limits).
 - Source dependencies marked `external = true` are prebuilt for diagnostics;
   open-buffer overrides are used while compiling their package artifacts.
 - Newly opened `.mb` files under the project source root participate in

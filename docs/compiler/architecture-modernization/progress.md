@@ -2301,3 +2301,47 @@ modules returned 42 with either import strategy.
   exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
 - The full workspace, light build and remote CI remain unverified for this
   handoff. Start with a non-removing KeyMap read as described in the handoff.
+
+### 2026-12-15 — F38 recovery from declaration errors
+
+- Diagnostic recovery now attributes each type error to the innermost
+  declaration that contains it (function, method, extension header, type,
+  interface, constant or import) instead of accepting only body errors.
+  A body error skips that body. A declaration error marks the declaration
+  as failed and, by name, every declaration whose signature mentions it,
+  transitively; every body that mentions a failed name is skipped.
+  Method names match only after `.` or `::`, and binding positions are not
+  references. The approximation can skip independent code but does not
+  lower code that refers to a failed declaration.
+- Functions with failed declarations, including those without a
+  representable IR signature, keep their IDs as unreachable placeholders
+  without parameters. A body that still fails to lower or validate is
+  skipped too (bounded retry) and its errors are not reported. Ownership
+  analysis only runs on a program that validated; no artifact is emitted
+  and diagnostic codes are unchanged. The work lives in
+  `crates/memobits-analysis/src/lower/recovery.rs`.
+- Soundness of the name approximation: a value of a failed type can reach
+  a body only through a declaration whose signature names that type, and
+  that declaration is then failed as well. Calls name their callee, except
+  implicit interface dispatch (operators, iteration, interpolation); such a
+  call to a failed function reaches its placeholder, which has no
+  parameters, so IR validation rejects the caller and the retry skips it.
+  Signatures of body-only failures are valid, so they do not propagate.
+- The lowering retry stops when no further function can be skipped and
+  is bounded at four whole-program lowerings. Validation reports every
+  failing function at once, so one retry usually suffices. When the bound
+  runs out, no ownership diagnostics are added, as before this change.
+- Follow-up: replace the lexical scan with resolver `SymbolId` references
+  so that dependents are exact and same-named independent code is no
+  longer skipped.
+- Name-resolution and syntax errors still stop before type checking, and
+  diagnostics without a source location keep the phase gate.
+- New CLI tests cover a bad signature, a bad field type, a bad extension
+  header and a bad method signature beside an independent ownership error for
+  check, build, run, test and ownership-project, plus a two-module project in
+  which dependents of the broken declaration report nothing further. A new
+  LSP test publishes exactly the declaration error and the independent
+  ownership error.
+- Verified locally: `cargo test --locked -j2 --workspace` (2,156 passed),
+  Clippy with all targets, `cargo fmt --all -- --check`, and the guide
+  (307 passed). Remote CI was not run.
