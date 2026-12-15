@@ -2301,3 +2301,48 @@ modules returned 42 with either import strategy.
   exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
 - The full workspace, light build and remote CI remain unverified for this
   handoff. Start with a non-removing KeyMap read as described in the handoff.
+
+### 2026-12-15 — ICE audit: user-reachable panics
+
+- Triaged the `unwrap`, `expect` and `panic!` sites in code that reads user
+  input: project manifests, lexer, parser and formatter, resolver,
+  analysis front half, CLI arguments and files, and LSP message handling.
+  About 60 sites were read and kept as invariants. They follow length or
+  boundary checks, canonical paths, validated artifacts or checker facts.
+  Lowering `expect`s that depend on the checker are covered by the new
+  robustness test rather than rewritten.
+- Fixed the following confirmed internal compiler errors. Each has a
+  regression test:
+  - `mb analyze FILE` with a generic function panicked with
+    `Option::unwrap()` on `None` in the standalone checker. It now reports
+    TE015 "generic functions require module resolution; check them in a
+    project".
+  - Deep nesting, from about 200 to 300 levels in unoptimized builds,
+    overflowed the stack in the parser and later recursive passes and
+    aborted the process. Examples are parentheses, blocks, prefix
+    operators, long operator, call or `else if` chains, types and
+    patterns. The parser now limits nesting to `MAX_NESTING` (256) and
+    reports one SE002 "syntax nesting is too deep". The CLI runs commands
+    and LSP requests on a 256 MiB thread stack, so input just below the
+    limit passes check, run, fmt and ownership in debug builds.
+  - An LSP `Content-Length` of `usize::MAX` panicked the reader thread
+    with capacity overflow and left the server hanging. Messages over
+    64 MiB are now a read error, and `mb lsp` exits with it.
+  - A panic in an LSP request handler left the request unanswered and
+    blocked exit. Handlers now run under `catch_unwind` and answer with
+    JSON-RPC error -32603. A panic in semantic diagnostics keeps the
+    syntax diagnostics and logs to stderr.
+- `crates/memobits-analysis/tests/robustness.rs` runs deterministic
+  truncations and byte or token edits of every `examples/**/*.mb` file
+  through parse, format, constant folding, control flow, types, lowering
+  and ownership. It also mutates four example projects through package
+  loading, resolution, type checking and diagnostic lowering, runs
+  malformed `project.toml` files, and checks near-limit nesting through
+  every stage. It takes about 20 s.
+  - An exploration run with `MB_ROBUSTNESS_SCALE=6` covered all sources.
+    A run with `MB_ROBUSTNESS_SCALE=2` covered all 63 example projects.
+    Neither found further panics. Mutated mini-games modules take 10 to
+    20 s each in debug builds, which is slow but not a hang.
+- Workspace tests (2,174 passed, 0 failed), Clippy and fmt check passed.
+  Known limits document the nesting limit and the standalone generic
+  rule.

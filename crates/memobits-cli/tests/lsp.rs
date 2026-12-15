@@ -596,3 +596,75 @@ fn main() { let value := "hello".concat("!"); take(value); take(value); }
     );
     assert!(!fixture.0.join("target").exists());
 }
+
+#[test]
+fn lsp_rejects_an_oversized_message_instead_of_hanging() {
+    let fixture = Fixture::new("memobits-lsp-oversized");
+    let output = fixture.run_with_stdin(
+        &["lsp"],
+        format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX).as_bytes(),
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("exceeds"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+#[test]
+fn lsp_reports_deep_nesting_as_a_diagnostic() {
+    let fixture = Fixture::new("memobits-lsp-deep");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='deep'\nentry='main::main'\n",
+    );
+    let deep = 100_000;
+    let source = format!(
+        "pub fn main() -> i32 {{ {}1{} }}\n",
+        "(".repeat(deep),
+        ")".repeat(deep)
+    );
+    fixture.write("src/main.mb", &source);
+    let root = path_to_uri(&fixture.0).unwrap();
+    let uri = path_to_uri(&fixture.0.join("src/main.mb")).unwrap();
+    let mut input = Vec::new();
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootUri": root } }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": { "uri": uri, "languageId": "memobits", "version": 1, "text": source } } }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+            "params": { "textDocument": { "uri": uri } } }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": null }),
+        &mut input,
+    );
+    frame(
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+        &mut input,
+    );
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    let packets = packets(&output.stdout);
+    let diagnostics = packets
+        .iter()
+        .find(|packet| {
+            packet["method"] == "textDocument/publishDiagnostics" && packet["params"]["uri"] == uri
+        })
+        .unwrap();
+    let codes = diagnostics["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|diagnostic| diagnostic["code"].as_str())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"SE002"), "{diagnostics:#?}");
+    let formatting = packets.iter().find(|packet| packet["id"] == 2).unwrap();
+    assert!(formatting.get("result").is_some(), "{formatting:#?}");
+}

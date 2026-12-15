@@ -29,6 +29,6 @@ pub use ast::{
 use lexer::diagnostic;
 pub use lexer::lex;
 use memobits_diagnostics::{Diagnostic, SourceId, Span};
-pub use parser::parse;
 pub(crate) use parser::parse_surface;
+pub use parser::{parse, MAX_NESTING};
 use parser::{PResult, Parser};

@@ -4,6 +4,13 @@ use crate::templates;
 
 impl Parser {
     pub(crate) fn ty(&mut self) -> PResult<Type> {
+        self.enter_nesting()?;
+        let result = self.ty_unbounded();
+        self.depth -= 1;
+        result
+    }
+
+    fn ty_unbounded(&mut self) -> PResult<Type> {
         let start = self.current().span.start;
         let value = self.ty_postfix()?;
         if !self.eat("!") {
