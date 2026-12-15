@@ -137,10 +137,19 @@ impl Builder<'_> {
             } if (direct_string || direct_list || direct_aggregate_lend)
                 && matches!(parameter.access, Access::Borrow | Access::Share) =>
             {
+                let ref_access = self
+                    .expressions
+                    .get(&self.id(argument))
+                    .and_then(|fact| fact.builtin_method)
+                    .and_then(|method| match method {
+                        BuiltinMethod::Reference(access) => Some(access),
+                        _ => None,
+                    });
                 match &conversion.kind {
-                    ExprKind::Field { base, name }
-                        if ((name == "borrow" && parameter.access == Access::Borrow)
-                            || name == "share")
+                    ExprKind::Field { base, .. }
+                        if ((ref_access == Some(Access::Borrow)
+                            && parameter.access == Access::Borrow)
+                            || ref_access == Some(Access::Share))
                             && matches!(
                                 base.kind,
                                 ExprKind::Call { .. }
@@ -411,8 +420,7 @@ impl Builder<'_> {
         right: &Expr,
     ) -> Option<Operand> {
         let selected = self.selected_operators[&self.id(expr)].clone();
-        let negate_result =
-            matches!(expr.kind, ExprKind::Binary { ref operator, .. } if operator == "!=");
+        let negate_result = self.negated_operators.contains(&self.id(expr));
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let lhs = self.lower_expr(left)?;

@@ -85,7 +85,6 @@ pub(super) fn compound_assign_overload(operator: &str) -> Option<OperatorInterfa
     })
 }
 
-#[allow(dead_code)]
 pub(super) fn unary_overload(operator: &str) -> Option<OperatorInterface> {
     match operator {
         "-" => Some(op_iface("Neg", "neg", "Neg")),
@@ -93,7 +92,6 @@ pub(super) fn unary_overload(operator: &str) -> Option<OperatorInterface> {
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn comparison_overload(operator: &str) -> Option<OperatorInterface> {
     Some(match operator {
         "==" => op_iface("PartialEq", "eq", "PartialEq"),

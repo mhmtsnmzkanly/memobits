@@ -2607,3 +2607,69 @@ locals still swap (`local.set 6`/`7`) between runs, so a second
 hash-order dependency exists upstream of emission. Three builds of the
 same binary gave three different hashes, with the same size and about
 24 bytes differing.
+
+### 2026-12-15 — Typed analysis dispatch and compile_instruction split
+
+Branch `wp/analysis-typed-dispatch` from `cf3cf1e`. Behavior-preserving
+refactor with no language changes.
+
+- **Part B (`compile_instruction` split)**: Split
+  `crates/memobits-wasm/src/emit/instructions.rs` (2,621 lines) into
+  `crates/memobits-wasm/src/emit/instructions/` (`mod.rs`, `lifetime.rs`,
+  `scalar.rs`, `strings.rs`, `lists.rs`, `places.rs`, `calls.rs`)
+  grouped by instruction family, without changing any emitted bytes.
+- **Part A (typed analysis dispatch)**:
+  - Added `BuiltinMethod` in `crates/memobits-analysis/src/types/facts.rs`
+    and `builtin_method: Option<BuiltinMethod>` on `ExpressionFact`.
+    `crates/memobits-analysis/src/types.rs` now records the selected
+    built-in method (`to_u32`, `borrow`/`share`, `copy`, `validate_utf8`,
+    `to_utf8_string`, `view_str`, `contains`/`index_of`,
+    `is_some`/`is_none`/`is_ok`/`is_err`, `List` methods including
+    `List::len`, and `String::push_str`) once during type checking.
+  - Updated `crates/memobits-analysis/src/types/lists.rs` (`list_mutation`)
+    to dispatch on `BuiltinMethod` rather than re-matching method name
+    strings.
+  - Updated `crates/memobits-analysis/src/lower.rs` and
+    `crates/memobits-analysis/src/lower/calls.rs` to consume
+    `builtin_method` and `string_method` (including `StrOp::Concat` in
+    `is_concat_call` and `BuiltinMethod::Reference` in argument
+    forwarding), removing the string-keyed method dispatch in
+    `ExprKind::Call`, `lower_outcome_predicate`, `lower_collection_read`,
+    `lower_expression_statement`, `is_direct_string_call`,
+    `lower_with_temporary_owner`, and `StatementKind::Assign`.
+  - Reused `unary_overload` and `comparison_overload` from
+    `crates/memobits-analysis/src/types/operations.rs` in `types.rs` for
+    `Neg` and `PartialOrd`, added `negated_operators: Vec<ExprId>` on
+    `FunctionFacts` for overloaded `!=`, and replaced the duplicated
+    10-string compound-assignment lists in `lower.rs` with
+    `operator != "="` plus `selected_assignments`.
+- **Remaining string sites and why**:
+  - `types.rs` `integer_method` (`name: &str` parameter) and
+    `match_pattern_binding_type` (`binding == name`): diagnostic formatting
+    and pattern-variable identifier equality, not method/operator dispatch.
+  - `lower.rs` `operator == "="` / `operator != "="` and
+    `lower/operations.rs` `binary_op`/`unary_op`, plus `operator == "-"`
+    (negative integer minimum literal) and `"&&"`/`"||"` short-circuit
+    branching: syntax-level operator distinctions on `memobits-syntax`
+    AST nodes for primitive arithmetic/control flow (kept direct without
+    dynamic dispatch).
+  - `types.rs` `field_read` (`expr_impl` built-in method resolution):
+    initial name lookup on `ExprKind::Field` where built-in shadowing
+    and precedence are decided once.
+- **Byte identity**: All 63 `examples/**/project.toml` projects were
+  built as core, `--tests`, `--lib`, and `--component` with
+  `target/mb-base` and `target/debug/mb` after each of the 3 code steps.
+  Excluding the known nondeterministic `examples/guide/project.toml`
+  `--tests` artifact, all 251 attempts (158 Wasm produced, 93 rejected)
+  matched in sha256 hash and failure output after every step.
+- **Verification**:
+  - `cargo test --locked -j2 --workspace`: 164 test binaries, 2215 passed,
+    0 failed, 0 ignored.
+  - `cargo clippy --workspace --all-targets`: no warnings.
+  - `cargo fmt --all -- --check`: clean.
+  - `target/debug/mb test --project examples/guide/project.toml`:
+    313 passed, 0 failed.
+  - Guide run as source, standalone Wasm (build + run + exec, 3,700 bytes),
+    and component exec (4,066 bytes) all returned `Ok(i32(42))`.
+  - Not run: light (`--no-default-features`) build, smoke script, and
+    remote CI.
