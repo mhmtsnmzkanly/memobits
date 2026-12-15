@@ -1262,6 +1262,13 @@ impl Checker {
                 }
                 if matches!(ty, Ty::Struct(..) | Ty::Enum(..)) {
                     let _ = self.type_bound_evidence(ty, span, true);
+                    if let Some(arguments) = self.table.generic_arguments(*id) {
+                        for argument in &arguments {
+                            if let ResolvedArgument::Type(arg) = argument {
+                                self.check_type_bounds_walk(arg, span, seen);
+                            }
+                        }
+                    }
                 }
                 let info = self.table.info(*id);
                 for field in &info.fields {

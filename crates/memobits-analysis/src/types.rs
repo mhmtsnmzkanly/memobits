@@ -1229,6 +1229,28 @@ impl Checker {
         }
     }
 
+    fn contains_function(&self, ty: &Ty, visited: &mut HashSet<u32>) -> bool {
+        match ty {
+            Ty::Function(..) => true,
+            Ty::Array(element, _) => self.contains_function(element, visited),
+            Ty::Struct(id, _) | Ty::Tuple(id, _, _) | Ty::Enum(id, _) => {
+                if !visited.insert(*id) {
+                    return false;
+                }
+                let info = self.table.info(*id);
+                info.fields
+                    .iter()
+                    .any(|field| self.contains_function(&field.ty, visited))
+                    || info
+                        .variants
+                        .iter()
+                        .flat_map(|variant| &variant.payload)
+                        .any(|payload| self.contains_function(payload, visited))
+            }
+            _ => false,
+        }
+    }
+
     fn tuple_has_unsupported_nested_string_owner(&self, ty: &Ty) -> bool {
         let Ty::Tuple(id, _, _) = ty else {
             return false;
@@ -1478,7 +1500,7 @@ impl Checker {
         }
         let ty = &self.substitute_generic_arguments(ty);
         let resolved = self.report_type_resolution(ty, self.table.resolve_local(&self.module, ty));
-        if self.specialization_registry.is_some() && !ty.arguments.is_empty() {
+        if self.specialization_registry.is_some() {
             self.check_type_bounds(&resolved, ty.span);
         }
         resolved
@@ -1537,6 +1559,53 @@ impl Checker {
     fn validate_declared_type(&mut self, ty: &Type) {
         if let Ok(resolved) = self.table.resolve(&self.module, ty) {
             self.check_type_bounds(&resolved, ty.span);
+        }
+    }
+
+    fn type_mentions_generic_param(ty: &Type, generic_params: &HashSet<&str>) -> bool {
+        if ty
+            .path
+            .first()
+            .is_some_and(|first| generic_params.contains(first.as_str()))
+        {
+            return true;
+        }
+        ty.arguments.iter().any(|arg| match arg {
+            memobits_syntax::TypeArgument::Type(inner) => {
+                Self::type_mentions_generic_param(inner, generic_params)
+            }
+            memobits_syntax::TypeArgument::TupleField { ty: inner, .. } => {
+                Self::type_mentions_generic_param(inner, generic_params)
+            }
+            memobits_syntax::TypeArgument::Reference { referent, .. } => {
+                Self::type_mentions_generic_param(referent, generic_params)
+            }
+            memobits_syntax::TypeArgument::Const(name) => generic_params.contains(name.as_str()),
+            memobits_syntax::TypeArgument::Integer(_) => false,
+        })
+    }
+
+    /// Validates concrete generic instantiations inside a declared type while
+    /// skipping subtrees that mention in-scope generic parameters.
+    fn validate_declared_type_in_scope(&mut self, ty: &Type, generic_params: &HashSet<&str>) {
+        if !Self::type_mentions_generic_param(ty, generic_params) {
+            self.validate_declared_type(ty);
+            return;
+        }
+        for arg in &ty.arguments {
+            match arg {
+                memobits_syntax::TypeArgument::Type(inner) => {
+                    self.validate_declared_type_in_scope(inner, generic_params);
+                }
+                memobits_syntax::TypeArgument::TupleField { ty: inner, .. } => {
+                    self.validate_declared_type_in_scope(inner, generic_params);
+                }
+                memobits_syntax::TypeArgument::Reference { referent, .. } => {
+                    self.validate_declared_type_in_scope(referent, generic_params);
+                }
+                memobits_syntax::TypeArgument::Const(_)
+                | memobits_syntax::TypeArgument::Integer(_) => {}
+            }
         }
     }
     /// Splices the active generic substitution into the arguments of a written
@@ -2122,6 +2191,15 @@ impl Checker {
         }
     }
     fn block(&mut self, block: &Block, expected: Option<&Ty>) -> (Ty, bool) {
+        self.block_with_options(block, expected, false)
+    }
+
+    fn block_with_options(
+        &mut self,
+        block: &Block,
+        expected: Option<&Ty>,
+        allow_unit_tail: bool,
+    ) -> (Ty, bool) {
         self.scopes.push(HashMap::new());
         for statement in &block.statements {
             match &statement.kind {
@@ -2140,7 +2218,7 @@ impl Checker {
                                 ty,
                                 self.table.resolve_local(&self.module, ty),
                             );
-                            if self.specialization_registry.is_some() && !ty.arguments.is_empty() {
+                            if self.specialization_registry.is_some() {
                                 self.check_type_bounds(&resolved, ty.span);
                             }
                             resolved
@@ -2802,6 +2880,13 @@ impl Checker {
         };
         self.scopes.pop();
         let flow = flow_block(block);
+        if !flow.falls {
+            if let (Some(tail), Some(exp)) = (&block.tail, expected) {
+                if !matches!(exp, Ty::Never) && !(allow_unit_tail && tail_ty == UNIT) {
+                    self.ensure(&tail_ty, exp, tail.span);
+                }
+            }
+        }
         (if flow.falls { tail_ty } else { Ty::Never }, !flow.falls)
     }
     fn expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Ty {
@@ -3352,7 +3437,11 @@ impl Checker {
             self.allow_array_value(tail);
         }
         let expectation = (!infer_result).then(|| result.clone());
-        let (tail, returns) = self.block(&function.body, expectation.as_ref());
+        let (tail, returns) = self.block_with_options(
+            &function.body,
+            expectation.as_ref(),
+            function.default_result.is_some(),
+        );
         if infer_result {
             if returns || matches!(tail, Ty::Never | Ty::Error) {
                 if !matches!(tail, Ty::Error) {
@@ -7821,6 +7910,11 @@ impl Checker {
                     );
                 }
                 self.check_element_support(&element, expr.span);
+                let checked_element = if matches!(element, Ty::Never) {
+                    context.unwrap_or(&element)
+                } else {
+                    &element
+                };
                 if self.lowering
                     && self.contains_string_owner(&element, &mut HashSet::new())
                     && !matches!(value.kind, ExprKind::StringLiteral(_))
@@ -7829,6 +7923,12 @@ impl Checker {
                         17,
                         value.span,
                         "`[value; N]` would copy a String-owning element; owners are moved, never copied, so list each element in an array literal or build the array from separate named owners",
+                    );
+                } else if self.contains_function(checked_element, &mut HashSet::new()) {
+                    self.error(
+                        17,
+                        value.span,
+                        "`[value; N]` would copy a function-owning element; function values are move-only, so list each element in an array literal or build the array from separate values",
                     );
                 }
                 let count = self.array_count(count);
@@ -9526,7 +9626,14 @@ impl Checker {
             } => {
                 let cond = read_type(self.expr(condition, Some(&BOOL)));
                 self.ensure(&cond, &BOOL, condition.span);
-                let (then_ty, _) = self.block(then_branch, expected);
+                let (then_ty, _) = self.block(
+                    then_branch,
+                    if else_branch.is_some() {
+                        expected
+                    } else {
+                        Some(&UNIT)
+                    },
+                );
                 if matches!(then_ty, Ty::Reference { .. })
                     || (self.table.is_borrow_option(&then_ty)
                         && !self.is_borrow_string_option(&then_ty))
@@ -9538,7 +9645,10 @@ impl Checker {
                     );
                 }
                 if let Some(other) = else_branch {
-                    let else_ty = self.expr(other, expected.or(Some(&then_ty)));
+                    let else_ty = self.expr(
+                        other,
+                        expected.or(Some(&then_ty).filter(|ty| **ty != Ty::Never)),
+                    );
                     if matches!(else_ty, Ty::Reference { .. })
                         || (self.table.is_borrow_option(&else_ty)
                             && !self.is_borrow_string_option(&else_ty))
@@ -10183,7 +10293,8 @@ fn check_function_body(
     if let Some(tail) = &body.tail {
         c.allow_array_value(tail);
     }
-    let (tail, returns) = c.block(body, Some(&c.result.clone()));
+    let (tail, returns) =
+        c.block_with_options(body, Some(&c.result.clone()), default_result.is_some());
     if !returns && !(default_result.is_some() && tail == UNIT) {
         c.ensure(
             &tail,
@@ -10667,8 +10778,8 @@ fn check_resolved_mode_once(
             &signatures,
             &ids,
         );
-        // Declared types of non-generic items are checked against the `where`
-        // bounds of the generic types they instantiate.
+        // Declared types are checked against the `where` bounds of the concrete
+        // generic types they instantiate, including inside generic items.
         for item in &source.syntax.items {
             match &item.kind {
                 ItemKind::Function {
@@ -10676,47 +10787,123 @@ fn check_resolved_mode_once(
                     parameters,
                     result,
                     ..
-                } if generic_parameters.is_empty() => {
+                } => {
+                    let generic_params: HashSet<&str> = generic_parameters
+                        .iter()
+                        .map(|parameter| parameter.name.as_str())
+                        .collect();
                     for ty in parameters
                         .iter()
                         .map(|parameter| &parameter.ty)
                         .chain(result)
                     {
-                        c.validate_declared_type(ty);
+                        c.validate_declared_type_in_scope(ty, &generic_params);
                     }
                 }
                 ItemKind::Type {
                     generic_parameters,
                     definition,
                     ..
-                } if generic_parameters.is_empty() => match definition {
-                    memobits_syntax::TypeDefinition::Struct(fields) => {
-                        for field in fields {
-                            c.validate_declared_type(&field.ty);
-                        }
-                    }
-                    memobits_syntax::TypeDefinition::Enum(variants) => {
-                        for variant in variants {
-                            for ty in &variant.payload {
-                                c.validate_declared_type(ty);
+                } => {
+                    let generic_params: HashSet<&str> = generic_parameters
+                        .iter()
+                        .map(|parameter| parameter.name.as_str())
+                        .collect();
+                    match definition {
+                        memobits_syntax::TypeDefinition::Struct(fields) => {
+                            for field in fields {
+                                c.validate_declared_type_in_scope(&field.ty, &generic_params);
                             }
                         }
+                        memobits_syntax::TypeDefinition::Enum(variants) => {
+                            for variant in variants {
+                                for ty in &variant.payload {
+                                    c.validate_declared_type_in_scope(ty, &generic_params);
+                                }
+                            }
+                        }
+                        memobits_syntax::TypeDefinition::Alias(target) => {
+                            c.validate_declared_type_in_scope(target, &generic_params);
+                        }
+                        memobits_syntax::TypeDefinition::Bodyless => {}
                     }
-                    _ => {}
-                },
+                }
                 ItemKind::InherentExtension {
+                    target,
                     generic_parameters,
                     methods,
                     ..
-                } if generic_parameters.is_empty() => {
-                    for method in methods.iter().filter(|m| m.generic_parameters.is_empty()) {
+                } => {
+                    let ext_params: HashSet<&str> = generic_parameters
+                        .iter()
+                        .map(|parameter| parameter.name.as_str())
+                        .collect();
+                    c.validate_declared_type_in_scope(target, &ext_params);
+                    for method in methods {
+                        let mut method_params = ext_params.clone();
+                        method_params.extend(
+                            method
+                                .generic_parameters
+                                .iter()
+                                .map(|parameter| parameter.name.as_str()),
+                        );
                         for ty in method
                             .parameters
                             .iter()
                             .map(|parameter| &parameter.ty)
                             .chain(&method.result)
                         {
-                            c.validate_declared_type(ty);
+                            c.validate_declared_type_in_scope(ty, &method_params);
+                        }
+                    }
+                }
+                ItemKind::Extension {
+                    target,
+                    associated_types,
+                    methods,
+                    ..
+                } => {
+                    c.validate_declared_type(target);
+                    let self_only = HashSet::from(["Self"]);
+                    for binding in associated_types {
+                        if let Some(ty) = &binding.ty {
+                            c.validate_declared_type_in_scope(ty, &self_only);
+                        }
+                    }
+                    for method in methods {
+                        let mut method_params = HashSet::from(["Self"]);
+                        method_params.extend(
+                            method
+                                .generic_parameters
+                                .iter()
+                                .map(|parameter| parameter.name.as_str()),
+                        );
+                        for ty in method
+                            .parameters
+                            .iter()
+                            .map(|parameter| &parameter.ty)
+                            .chain(&method.result)
+                        {
+                            c.validate_declared_type_in_scope(ty, &method_params);
+                        }
+                    }
+                }
+                ItemKind::Interface { methods, .. } => {
+                    for method in methods {
+                        let mut method_params = HashSet::from(["Self"]);
+                        method_params.extend(
+                            method
+                                .generic_parameters
+                                .iter()
+                                .map(|parameter| parameter.name.as_str()),
+                        );
+                        for ty in method
+                            .parameters
+                            .iter()
+                            .map(|parameter| &parameter.ty)
+                            .chain(&method.result)
+                        {
+                            c.validate_declared_type_in_scope(ty, &method_params);
                         }
                     }
                 }
