@@ -22,6 +22,7 @@ mod interpolation;
 use interpolation::TakeFunctions;
 mod operations;
 mod patterns;
+mod recovery;
 use operations::{binary_op, primitive_type, unary_op};
 
 fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
@@ -293,75 +294,68 @@ pub fn lower_resolved_for_check(
         return lower_checked_project(project, resolution, typed, &Default::default());
     }
 
-    // Recover only when every error belongs to a body with a checked
-    // signature. Skip every specialization of an affected source body so
-    // that no invalid typed body is lowered into the diagnostic program.
-    let mut skipped = std::collections::HashSet::new();
-    for diagnostic in &diagnostics {
-        let Some(span) = diagnostic.span else {
-            return Err(diagnostics);
-        };
-        let affected: Vec<_> = typed
-            .functions
-            .iter()
-            .filter(|fact| {
-                fact.anonymous.is_none()
-                    && resolution.modules[&fact.source_module]
-                        .syntax
-                        .items
-                        .iter()
-                        .any(|item| {
-                            let contains = |body: &Block| {
-                                body.span.source == span.source
-                                    && body.span.start <= span.start
-                                    && span.end <= body.span.end
-                            };
-                            match &item.kind {
-                                ItemKind::Function {
-                                    body,
-                                    external: false,
-                                    ..
-                                } => item.span == fact.span && contains(body),
-                                ItemKind::Extension { methods, .. }
-                                | ItemKind::InherentExtension { methods, .. } => {
-                                    methods.iter().any(|method| {
-                                        method.span == fact.span
-                                            && method.body.as_ref().is_some_and(contains)
-                                    })
-                                }
-                                _ => false,
-                            }
-                        })
-            })
-            .map(|fact| fact.id)
-            .collect();
-        if affected.is_empty() {
-            return Err(diagnostics);
-        }
-        skipped.extend(affected);
-    }
+    // Skip the declarations each error affects and everything that depends
+    // on them; see `recovery`. Errors that cannot be attributed to a source
+    // declaration keep the phase gate.
+    let mut typed = typed;
+    let Some(mut skipped) = recovery::poisoned_functions(resolution, &mut typed, &diagnostics)
+    else {
+        return Err(diagnostics);
+    };
 
-    // Closure bodies are lowered with their enclosing function. When that
-    // function is unavailable, preserve every nested closure's ID with an
-    // unreachable placeholder as well.
-    loop {
-        let before = skipped.len();
-        for fact in &typed.functions {
-            if fact
-                .anonymous
-                .as_ref()
-                .is_some_and(|anonymous| skipped.contains(&anonymous.parent))
-            {
-                skipped.insert(fact.id);
+    // A body that still fails to lower or validate is skipped as well, and
+    // its errors are not reported: they can be consequences of the original
+    // errors. Ownership analysis only runs on a program that validated.
+    // Every retry skips at least one more function or stops. Validation
+    // reports all failing functions at once, so one retry usually suffices;
+    // the bound limits whole-program lowerings when early lowering checks
+    // reveal failures one at a time. Running out reports no ownership
+    // diagnostics, which is the previous phase-gated behavior.
+    const LOWERING_ATTEMPTS: usize = 4;
+    for _ in 0..LOWERING_ATTEMPTS {
+        // Closure bodies are lowered with their enclosing function. When that
+        // function is unavailable, preserve every nested closure's ID with an
+        // unreachable placeholder as well.
+        loop {
+            let before = skipped.len();
+            for fact in &typed.functions {
+                if fact
+                    .anonymous
+                    .as_ref()
+                    .is_some_and(|anonymous| skipped.contains(&anonymous.parent))
+                {
+                    skipped.insert(fact.id);
+                }
             }
+            if skipped.len() == before {
+                break;
+            }
+        }
+        let failures = match lower_checked_project(project, resolution, typed.clone(), &skipped) {
+            Ok(program) => {
+                diagnostics.extend(analyze(&program));
+                break;
+            }
+            Err(failures) => failures,
+        };
+        let before = skipped.len();
+        for span in failures.iter().filter_map(|failure| failure.span) {
+            skipped.extend(
+                typed
+                    .functions
+                    .iter()
+                    .filter(|fact| {
+                        fact.anonymous.is_none()
+                            && fact.span.source == span.source
+                            && fact.span.start <= span.start
+                            && span.end <= fact.span.end
+                    })
+                    .map(|fact| fact.id),
+            );
         }
         if skipped.len() == before {
             break;
         }
-    }
-
-    if let Ok(program) = lower_checked_project(project, resolution, typed, &skipped) {
-        diagnostics.extend(analyze(&program));
     }
     Err(diagnostics)
 }
@@ -565,6 +559,38 @@ fn lower_checked_project(
                 )]);
             };
             functions.push(function);
+            continue;
+        }
+        if fact.source_module == recovery::UNAVAILABLE_MODULE && skipped.contains(&fact.id) {
+            // Diagnostic recovery: a function whose signature failed to check.
+            // Every body that could call it is skipped as well.
+            if fact.id.0 as usize != functions.len() {
+                return Err(vec![error(
+                    fact.span,
+                    "typed project function ID differs from canonical program order",
+                )]);
+            }
+            functions.push(Function {
+                path: CanonicalFunction {
+                    package: resolution.package.clone(),
+                    module: vec!["$unavailable".to_owned()],
+                    name: format!("$unavailable${}", fact.id.0),
+                },
+                span: fact.span,
+                signature: fact.signature.clone(),
+                parameter_locals: Vec::new(),
+                locals: Vec::new(),
+                values: Vec::new(),
+                blocks: vec![IrBlock {
+                    parameters: Vec::new(),
+                    instructions: Vec::new(),
+                    terminator: Terminator {
+                        span: None,
+                        kind: TerminatorKind::Unreachable,
+                    },
+                }],
+                entry: BlockId(0),
+            });
             continue;
         }
         let Some(source) = resolution.modules.get(&fact.source_module) else {

@@ -259,3 +259,93 @@ fn main() {{ {calls} let value := "hello".concat("!"); take(value); take(value);
         }
     }
 }
+
+fn error_codes(text: &str) -> Vec<&str> {
+    text.match_indices("error[")
+        .map(|(start, _)| &text[start + 6..start + 11])
+        .collect()
+}
+
+#[test]
+fn declaration_errors_poison_only_their_dependents() {
+    // Each case pairs a declaration-level type error with an independent
+    // ownership error in `main`; the dependents of the broken declaration
+    // are skipped instead of being lowered from invalid declarations.
+    for (declarations, code) in [
+        // A bad function signature, used through another function.
+        (
+            r#"fn broken(var text: borrow string) -> i32 { 1 }
+fn dependent(text: borrow string) -> i32 { broken(text) }"#,
+            "TE017",
+        ),
+        // A bad field type, used through signatures and bodies.
+        (
+            r#"interface Measure { fn measure(borrow self) -> i32; }
+type Holder<T> where T: Measure { item: T }
+type Bad { holder: Holder<i32> }
+fn make(bad: Bad) -> Bad { bad }
+fn dependent(bad: Bad) -> i32 { let again := make(bad); 0 }"#,
+            "TE007",
+        ),
+        // A bad extension header and a bad method signature.
+        (
+            r#"interface Measure { fn measure(borrow self) -> i32; }
+type Holder<T> where T: Measure { item: T }
+extend Holder<i32> { fn size(borrow self) -> i32 { 1 } }
+type Counter { n: i32 }
+extend { fn view(borrow self, var other: borrow string) -> i32 { 1 } }
+fn dependent(counter: borrow Counter) -> i32 { counter.view("x") }"#,
+            "TE017",
+        ),
+    ] {
+        let source = format!(
+            r#"{declarations}
+fn take(value: string) {{}}
+fn main() {{
+    let value := "hello".concat(" world");
+    take(value);
+    take(value);
+}}"#
+        );
+        let f = fixture(&source);
+        for command in ["check", "build", "run", "test", "ownership-project"] {
+            let output = f.run(&[command]);
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let text = String::from_utf8(output.stderr).unwrap();
+            assert!(text.contains(code), "{command}: {text}");
+            assert!(text.contains("BE001"), "{command}: {text}");
+            assert!(!f.0.join("target").exists(), "{command}");
+        }
+    }
+}
+
+#[test]
+fn dependents_of_a_broken_declaration_report_nothing_more() {
+    // `dependent` and `indirect` rely on `broken`; analyzing them would
+    // report the move in `dependent` as well. Only the declaration error and
+    // the independent error in another module are reported.
+    let f = fixture(
+        r#"use helpers::take;
+fn broken(var text: borrow string) -> i32 { 1 }
+fn dependent() -> i32 { let owned := "a".concat("b"); take(owned); broken(owned.borrow()) }
+fn indirect() -> i32 { dependent() }
+fn main() -> i32 { 0 }"#,
+    );
+    f.write(
+        "src/helpers.mb",
+        r#"pub fn take(value: string) {}
+fn independent() {
+    let value := "hello".concat(" world");
+    take(value);
+    take(value);
+}"#,
+    );
+    for command in ["check", "build", "run", "test", "ownership-project"] {
+        let output = f.run(&[command]);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error_codes(&text), ["TE017", "BE001"], "{command}: {text}");
+        assert!(text.contains("helpers.mb:5:10"), "{command}: {text}");
+        assert!(!f.0.join("target").exists(), "{command}");
+    }
+}
