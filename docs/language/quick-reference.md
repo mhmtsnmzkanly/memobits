@@ -96,6 +96,10 @@ returns `false` without changing the List when the allocation cannot be served.
 `try_push(value)` returns `None` after appending or `Some(value)` when the
 List cannot grow, preserving the rejected value.
 
+In an expected List position, `[0, ..values, 9]` appends the values in
+order. `[loop n in 0..4 { n * n }]` builds a List of squares. Use
+`continue` to skip an element or `break` to stop early.
+
 Use `loop item in items` for arrays and Lists. For queues and sets call
 `items.visit(fn(item) => true)`. For maps use `map.visit(fn(k, v) => true)`.
 The callback borrows the entries in insertion order. Returning `false`

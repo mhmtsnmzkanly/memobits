@@ -475,3 +475,13 @@ fn coalescing_gaps_with_comments() {
         }
     }
 }
+
+#[test]
+fn expanded_comprehensions_never_gain_a_trailing_comma() {
+    for gap in ["\n", " // source\n", " /* a */\n"] {
+        let text = format!("fn collect() -> List<i32> {{ [{gap}loop n in 1..=10 {{ if n == 3 {{ continue; }} n * n }}] }}");
+        let formatted = format_source(SourceId(0), &text).unwrap();
+        assert!(!formatted.contains("},"));
+        assert_eq!(format_source(SourceId(0), &formatted).unwrap(), formatted);
+    }
+}

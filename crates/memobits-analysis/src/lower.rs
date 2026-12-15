@@ -1627,6 +1627,21 @@ impl<'a> Builder<'a> {
     /// has a direct binding and exact cleanup wherever it is consumed
     /// (tail, `return`, element, payload, field, argument).
     fn stage_fresh_call(&mut self, value: Operand, ty: &Type, span: Span) -> Operand {
+        self.stage_owner_result(value, ty, span, false)
+    }
+
+    fn needs_element_owner(&self, ty: &Type) -> bool {
+        matches!(ty, Type::String | Type::List(_) | Type::Box(_))
+            || (matches!(ty, Type::Array { .. }) && self.is_string_owner_struct(ty))
+    }
+
+    fn stage_owner_result(
+        &mut self,
+        value: Operand,
+        ty: &Type,
+        span: Span,
+        element: bool,
+    ) -> Operand {
         let owner = matches!(ty, Type::String | Type::List(_) | Type::Box(_))
             || self.is_string_owner_struct(ty);
         let Source::Value(id) = value.source else {
@@ -1635,23 +1650,35 @@ impl<'a> Builder<'a> {
         let (true, Some(current)) = (owner, self.current) else {
             return value;
         };
-        let fresh_call = self.function.blocks[current.0 as usize]
+        let producer = self.function.blocks[current.0 as usize]
             .instructions
             .iter()
             .rev()
-            .find(|instruction| instruction.output == Some(id))
-            .is_some_and(|instruction| matches!(&instruction.kind, InstructionKind::Call { .. }));
-        if !fresh_call {
-            return value;
-        }
-        let staged = self.hidden_local("call result", ty.clone(), span);
+            .find(|instruction| instruction.output == Some(id));
+        // A propagated payload, including one returned through a block
+        // tail, needs a local owner before insertion or fallible reserve.
+        let name = match producer.map(|instruction| &instruction.kind) {
+            Some(InstructionKind::Call { .. }) => "call result",
+            Some(InstructionKind::ArrayNew { .. }) if element => "nested array element",
+            Some(InstructionKind::VariantExtract { .. })
+                if element && self.needs_element_owner(ty) =>
+            {
+                "propagated element"
+            }
+            _ => return value,
+        };
+        let staged = self.hidden_local(name, ty.clone(), span);
         self.initialize_local(staged, consume(value), span);
         consume(op(Source::Local(staged), span))
     }
+    fn element_operand(&mut self, element: &Expr, element_ty: &Type) -> Option<Operand> {
+        let value = self.lower_expr(element)?;
+        Some(self.stage_owner_result(value, element_ty, element.span, true))
+    }
+
     /// Evaluate one element expression that moves into an array or List.
     fn owned_element(&mut self, element: &Expr, element_ty: &Type) -> Option<Operand> {
-        let value = self.lower_expr(element)?;
-        let value = self.stage_fresh_call(value, element_ty, element.span);
+        let value = self.element_operand(element, element_ty)?;
         if self.is_string_transport_owner(element_ty)
             || (matches!(element_ty, Type::Enum(_))
                 && self.is_string_owner_struct(element_ty)
@@ -1720,8 +1747,7 @@ impl<'a> Builder<'a> {
             unreachable!("checked List try_push receiver")
         };
         let element_ty = *element_ty;
-        let value_operand = self.lower_expr(value)?;
-        let value_operand = self.stage_fresh_call(value_operand, &element_ty, value.span);
+        let value_operand = self.element_operand(value, &element_ty)?;
         let value = if element_ty.is_scalar() {
             let value_operand = self.scalar(value_operand)?;
             self.owned(value_operand)?
@@ -4849,8 +4875,22 @@ impl<'a> Builder<'a> {
                     unreachable!("checked array literal type")
                 };
                 let mut operands = Vec::with_capacity(elements.len());
-                for element in elements {
-                    operands.push(self.owned_element(element, &element_ty)?);
+                for (index, element) in elements.iter().enumerate() {
+                    // A later element can branch or propagate an error. Keep
+                    // early owners in locals so those exits can drop them.
+                    let operand = if index + 1 < elements.len()
+                        && self.needs_element_owner(&element_ty)
+                    {
+                        let value = self.lower_expr(element)?;
+                        let value = self.owned_to(value, &element_ty)?;
+                        let local =
+                            self.hidden_local("array element", *element_ty.clone(), element.span);
+                        self.initialize_local(local, value, element.span);
+                        consume(op(Source::Local(local), element.span))
+                    } else {
+                        self.owned_element(element, &element_ty)?
+                    };
+                    operands.push(operand);
                 }
                 self.emit(
                     expr.span,

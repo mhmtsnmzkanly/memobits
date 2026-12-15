@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B14 and C1 are the next independent tracks.
+  B15 and C1 are the next independent tracks.
 - **Collections.** Scoped reads, updates and transfer of record and String
   pairs have local test coverage. General equality has separate source types.
   Ordered visits are implemented. Hashing remains conditional.
@@ -24,6 +24,33 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B14 List spread and comprehensions
+
+2026-12-15, baseline `d47c405`. The [guide](../../../examples/guide/src/collections.mb)
+exercises ordered spread and filtered comprehensions. Construction uses a
+private List local and ordinary iteration. Expected element types flow to
+insertions. A held loan prevents implicit transfer of a non-copy owner.
+Stage propagated owners before insertion and stage array elements across
+control-flow splits to avoid TE018 in nested initializers. The
+[regressions](../../../crates/memobits-cli/tests/list_builders.rs)
+cover early exits, invalid syntax, missing context, loans, nested owners
+and repeated execution with one fixed page. Astra 6.3 High reviewed
+spread, comprehension and array cleanup separately.
+
+The default CLI suite passed 460 tests with
+`cargo test --locked -p memobits-cli --test list_builders --test alloc_layer --test cli --test e1b_lists --test d2_nested_owner_transport --test d2_owner_placement --test tuple_nested_arrays --test labelled_loops --no-fail-fast`.
+The syntax corpus then exposed trailing commas in expanded comprehension
+layouts. Keep the closing bracket directly after the body, even when
+comments force a line break. Astra 6.3 High checked the fix against the
+parser. All 171 tests in
+`cargo test --locked -p memobits-syntax --no-fail-fast` passed after
+the change, including seven corpus tests.
+`cargo fmt --all -- --check` and
+`cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+The nine List builder tests passed again. The [guide commands](../../../examples/guide/README.md)
+passed all 340 source and standalone tests. Source, both core engines and
+the Wasmtime Component returned `Ok(i32(42))`. The guide format check passed.
 
 ### B13 step 9 MEM-01 verification
 

@@ -394,6 +394,14 @@ Fixed byte arrays `array<u8, N>` have `validate_utf8(length: i32) -> i32 ! Utf8E
 
 ### Core `List<T>` and fixed arrays
 
+In an expected List position, `let values: List<i32> = [1, ..pair, ..3..=5];`
+evaluates each source once from left to right. Use
+`let squares: List<i32> = [loop n in 1..9 step 2 { n * n }];`
+to transform a sequence. A `continue` skips insertion and `break` ends
+construction. The ordinary iteration rules apply. Reading a collection
+does not transfer its non-copy elements to the new List.
+
+
 `List<T>` is an owned, dynamic contiguous sequence in Core (`Stable` language feature). Empty `[]` needs contextual `List<T>` type and no storage until growth. It admits primitive and owned types including strings, records, tuples, enums, arrays, nested Lists, and supported function values. It owns elements and releases them on clear/drop/reassignment/scope exit.
 
 | API | Signature / semantics |

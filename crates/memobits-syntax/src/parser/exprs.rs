@@ -264,8 +264,16 @@ impl Parser {
         if self.eat("]") {
             return Ok(ExprKind::Array(Vec::new()));
         }
+        if self.at("loop") {
+            return self.comprehension();
+        }
+        let start = self.current().span.start;
+        let spread = self.eat("..");
         let first = self.expr(0)?;
         if self.eat(";") {
+            if spread {
+                return self.fail("a spread cannot be repeated with an array count");
+            }
             // A module `const` name is kept in `raw` and replaced by the
             // resolver; an unresolved name is reported there.
             // After `;` only an integer literal or a name can follow, so any
@@ -283,12 +291,13 @@ impl Parser {
                 count,
             })
         } else {
-            let mut elements = vec![first];
+            let mut elements = vec![(spread, first)];
             while self.eat(",") && !self.at("]") {
-                elements.push(self.expr(0)?);
+                let spread = self.eat("..");
+                elements.push((spread, self.expr(0)?));
             }
             self.expect("]")?;
-            Ok(ExprKind::Array(elements))
+            Ok(super::lists::elements(self.span(start), elements))
         }
     }
     /// `{ name: expression, ... }` after a struct literal's path.

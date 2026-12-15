@@ -494,6 +494,28 @@ in interface declarations is rejected (SE002).
   or replacement keeps its position. Removal preserves the remaining order,
   reinsertion appends, and capacity changes preserve order.
 
+- A collection literal containing a leading `..` on any element builds
+  a List in an expected `List<T>` position. For example
+  `let all: List<i32> = [0, ..prefix, ..3..=5];` appends 0, the elements
+  of `prefix` and then 3, 4, 5. Use parentheses around a source range
+  if helpful. Each source is evaluated once, left to right, and traversed
+  immediately as in `loop x in source`. This includes arrays, Lists,
+  integer ranges and named strings (Unicode scalar values). A range
+  with no spread prefix remains an ordinary element.
+- `let odds: List<i32> = [loop n in 1..9 step 2 { n * n }];`
+  appends the final expression of each iteration. The single loop
+  accepts the usual `step`, `reversed` and label rules. The block must
+  end in an expression. Use `continue` to skip the current element and
+  `break` to finish with the elements already collected.
+- Both forms start with an empty List and append through normal List
+  growth. A missing List context or a fixed-array destination gives
+  TE002. Neither form infers a fixed length. Primitive and payload-free
+  enum elements can be copied. A loan of another element cannot become
+  an owned List item (TE017). Use a comprehension to project a field
+  or construct a fresh value. Sources keep their ordinary loop loans.
+  An early return or propagated failure cleans up the partial result.
+  Allocation failure traps as for `push`.
+
 **Limits.** No consuming iteration, no slices, no hashing. `Box<T>` cannot cross the entry ABI.
 
 ## 11. Memory and platform layers
@@ -586,7 +608,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Spread in collection construction and comprehensions.
 - Contextual payload variants.
 - General byte views, cursors and endian reads and writes.
 - Collections continue from the

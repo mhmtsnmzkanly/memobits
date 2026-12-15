@@ -68,8 +68,8 @@ Add executable guide coverage before marking it shipped.
     (L21, L22). Scoped mutation, general equality and ordered visits
     are implemented. Hashing remains conditional on measured demand.
     See [measurements and MEM-01 verification](compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review).
-14. Spread in collection construction (L17), then comprehensions (L18).
-    Requires ranges (B6) and collection iteration (B13, step 6).
+14. Implemented [List spread and comprehensions](../examples/guide/src/collections.mb)
+    in an expected List position (L17, L18).
 15. Specify byte range boundaries, ownership and invalidation for byte views
     (L23), then add cursors and endian reads and writes. Reuse the iteration
     contract from B13. General collection slices have no separate scheduled step.

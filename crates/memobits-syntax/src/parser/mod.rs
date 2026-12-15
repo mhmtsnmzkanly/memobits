@@ -1,4 +1,5 @@
 mod exprs;
+mod lists;
 mod patterns;
 mod stmts;
 mod types;

@@ -2371,7 +2371,11 @@ impl Checker {
                     annotation,
                     value,
                 } => {
-                    let annotation = annotation.as_ref().map(|ty| self.type_path(ty));
+                    let annotation = if name == memobits_syntax::LIST_BUILDER {
+                        expected.cloned()
+                    } else {
+                        annotation.as_ref().map(|ty| self.type_path(ty))
+                    };
                     self.allow_array_value(value);
                     let previous = self.concat_destination;
                     self.concat_destination = Some(value as *const Expr as usize);
@@ -10116,6 +10120,19 @@ impl Checker {
                 target
             }
             ExprKind::Block(block) => {
+                if !matches!(expected, Some(Ty::List(_)))
+                    && matches!(
+                        block.statements.first().map(|stmt| &stmt.kind),
+                        Some(StatementKind::Binding { name, .. }) if name == memobits_syntax::LIST_BUILDER
+                    )
+                {
+                    self.error(
+                        2,
+                        expr.span,
+                        "this collection construction requires an expected List<T> type",
+                    );
+                    return Ty::Error;
+                }
                 let ty = self.block(block, expected).0;
                 if matches!(ty, Ty::Reference { .. })
                     || (self.table.is_borrow_option(&ty) && !self.is_borrow_string_option(&ty))

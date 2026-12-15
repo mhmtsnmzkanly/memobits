@@ -1626,7 +1626,10 @@ impl<'a> Formatter<'a> {
         // A parenthesized single item is a grouping, not a tuple: no comma.
         let repeat =
             (open + 1..close).any(|i| self.sym(i) == ";" && self.depth_is_top(open + 1, i));
-        let never_comma = (single && tuple_like && trailing.is_none()) || repeat;
+        // A comprehension ends immediately after its loop body, even when
+        // comments or line width force the surrounding brackets to expand.
+        let comprehension = self.sym(open) == "[" && self.word(open + 1) == Some("loop");
+        let never_comma = (single && tuple_like && trailing.is_none()) || repeat || comprehension;
         let mut inner = vec![sep.clone()];
         for (k, &(lo, hi)) in items.iter().enumerate() {
             if k > 0 {

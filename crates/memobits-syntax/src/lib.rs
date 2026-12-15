@@ -13,6 +13,8 @@ mod associated;
 mod ast;
 /// Internal callee path prefix preserving type-directed Self() lookup.
 pub const SELF_CONSTRUCTOR: &str = "\0self-constructor";
+/// An unspellable binding for a contextual List construction block.
+pub const LIST_BUILDER: &str = "\0list-builder";
 mod interpolation;
 mod lexer;
 pub mod numeric;

@@ -203,7 +203,7 @@ impl Parser {
         Ok(depth)
     }
 
-    fn statement(
+    pub(super) fn statement(
         &mut self,
         statements: &mut Vec<Statement>,
     ) -> PResult<(Option<Statement>, Option<Expr>)> {

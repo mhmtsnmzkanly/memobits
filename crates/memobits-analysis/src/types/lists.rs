@@ -242,7 +242,7 @@ impl Checker {
             self.ensure(&index, &index_type, arguments[0].span);
             let element = *element;
             self.allow_array_value(&arguments[1]);
-            let value = read_type(self.expr(&arguments[1], Some(&element)));
+            let value = self.expr(&arguments[1], Some(&element));
             self.reject_extraction(&arguments[1], &value);
             self.ensure(&value, &element, arguments[1].span);
             return if index == Ty::Never || value == Ty::Never {
@@ -253,7 +253,7 @@ impl Checker {
         }
         let element = *element;
         self.allow_array_value(&arguments[0]);
-        let value = read_type(self.expr(&arguments[0], Some(&element)));
+        let value = self.expr(&arguments[0], Some(&element));
         self.reject_extraction(&arguments[0], &value);
         self.ensure(&value, &element, arguments[0].span);
         if value == Ty::Never {
