@@ -14,7 +14,7 @@ pub(crate) struct FunctionValues<'a> {
 pub(crate) fn borrowed_result_calls(
     program: &Program,
     function: &Function,
-    indirect: &HashMap<u32, memobits_ir::Signature>,
+    indirect: &BTreeMap<u32, memobits_ir::Signature>,
 ) -> HashSet<u32> {
     function
         .blocks

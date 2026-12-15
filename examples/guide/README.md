@@ -7,7 +7,7 @@ split into topic modules under [`src/`](src): `numbers`, `text`, `tuples`,
 checks it with `test fn` items that use `assert`. [`src/main.mb`](src/main.mb) holds `main`, a
 small program that combines a few guide features and returns `Ok(42)`. The
 guide is the reference for current syntax, together with the accepted rules in
-[decisions](../../docs/language/decisions.md).
+[language rules](../../docs/language/rules.md).
 
 From the repository root, run the source and build the standalone artifact in
 a temporary directory:
@@ -67,7 +67,7 @@ The report lists every test as `test <module>::<name> ... ok` and ends with the
 summary line below (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 313 passed; 0 failed; 0 filtered out
+test result: ok. 314 passed; 0 failed; 0 filtered out
 ```
 
 `mb test` runs each test in a fresh instance and exits 1 if any fails. Add a

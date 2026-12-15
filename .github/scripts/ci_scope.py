@@ -1,4 +1,5 @@
 """Conservative CI routing for a complete Git change range."""
+from collections import deque
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -8,6 +9,9 @@ import tomllib
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path.cwd()
+INVENTORY = "docs/language/feature-inventory.md"
+STATUSES = {"Shipped", "Partial", "Accepted", "Planned", "Open", "Deferred", "Rejected", "Superseded"}
+LINK = re.compile(r"\[([^\]\n]*)\]\((<[^>]+>|[^)\s]+)(?:\s+[^)]*)?\)")
 
 
 def git(*args):
@@ -107,9 +111,8 @@ def project_manifests():
     return roots, dependencies
 
 
-def markdown_errors(path):
-    """Check simple local inline links and fenced blocks; no network access."""
-    errors = []
+def markdown_lines(path, errors):
+    """Yield lines outside code blocks, retaining inline code for heading text."""
     fence = None
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         marker = re.match(r"^ {0,3}(\x60{3,}|~{3,})(.*)$", line)
@@ -123,31 +126,129 @@ def markdown_errors(path):
                 continue
         if fence or line.startswith(("    ", "\t")):
             continue
-        # Strip inline code before checking ordinary Markdown inline links.
-        line = re.sub(r"(\x60+).*?\1", "", line)
-        for match in re.finditer(r"\[[^\]\n]*\]\((<[^>]+>|[^)\s]+)(?:\s+[^)]*)?\)", line):
-            target = match.group(1).strip("<>")
-            parsed = urlsplit(target)
-            if parsed.scheme or parsed.netloc or not parsed.path:
-                continue  # external URLs and same-document anchors
-            name = unquote(parsed.path)
-            dest = ROOT / name.lstrip("/") if name.startswith("/") else path.parent / name
-            if not dest.exists():
-                errors.append(f"{path.relative_to(ROOT)}:{n}: missing local target {target}")
+        yield n, line
     if fence:
         errors.append(f"{path.relative_to(ROOT)}:{fence[2]}: unclosed fenced block")
+
+
+def local_links(path, line):
+    for label, target in LINK.findall(re.sub(r"(\x60+).*?\1", "", line)):
+        parsed = urlsplit(target.strip("<>"))
+        if parsed.scheme or parsed.netloc:
+            continue
+        name = unquote(parsed.path)
+        dest = path
+        if name:
+            dest = ROOT / name.lstrip("/") if name.startswith("/") else path.parent / name
+        yield label, target, dest.resolve(), unquote(parsed.fragment)
+
+
+def markdown_errors(paths):
+    """Check local targets across the tree, including inbound links to renamed headings."""
+    errors = []
+    headings = {}
+    anchors = []
+    pending = deque(paths)
+    while pending:
+        path = pending.popleft()
+        if path in headings:
+            continue
+        slugs = set()
+        headings[path] = slugs
+        for n, line in markdown_lines(path, errors):
+            heading = re.match(r"^ {0,3}#{1,6}\s+(.+)", line)
+            if heading:
+                title = LINK.sub(r"\1", heading[1]).strip().lower()
+                slug = re.sub(r"[^\w -]", "", title).replace(" ", "-")
+                candidate = slug
+                index = 0
+                while candidate in slugs:
+                    index += 1
+                    candidate = f"{slug}-{index}"
+                slugs.add(candidate)
+            for _, target, dest, fragment in local_links(path, line):
+                where = f"{path.relative_to(ROOT)}:{n}"
+                if not dest.is_relative_to(ROOT) or not dest.exists():
+                    errors.append(f"{where}: missing local target {target}")
+                elif dest.suffix.lower() == ".md" and re.fullmatch(r"[\w-]+", fragment):
+                    # A local check may run before a newly linked document is staged.
+                    if dest.is_file() and dest not in headings:
+                        pending.append(dest)
+                    anchors.append((where, target, dest, fragment))
+    for where, target, dest, fragment in anchors:
+        if fragment not in headings.get(dest, set()):
+            errors.append(f"{where}: missing Markdown heading {target}")
+    return errors
+
+
+def test_names(path):
+    """Match guide tests or Rust #[test] declarations, excluding plain helpers."""
+    prefix = r"test\s+" if path.suffix == ".mb" else r"#\[test\]\s*(?:#\[.*\]\s*)*"
+    source = path.read_text(encoding="utf-8")
+    return set(re.findall(rf"(?m)^\s*{prefix}fn\s+(\w+)\s*\(", source))
+
+
+def inventory_errors():
+    """Check references to live tests even when only a source file changed."""
+    path = ROOT / INVENTORY
+    if not path.is_file():
+        return [f"Missing {INVENTORY}"]
+    errors = []
+    ids = set()
+    tests = {}
+    header = ["ID", "Status", "Supported scope", "Evidence"]
+    has_header = False
+    for n, line in markdown_lines(path, errors):
+        line = line.strip()
+        if not line.startswith("|") and not re.match(r"[A-Z]+-\d+\s*\|", line):
+            continue
+        where = f"{INVENTORY}:{n}"
+        row = line.removeprefix("|").removesuffix("|")
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", row)]
+        if cells == header:
+            has_header = True
+            continue
+        if len(cells) == 4 and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+            continue
+        if len(cells) != 4 or not re.fullmatch(r"[A-Z]+-\d+", cells[0]) or not cells[2]:
+            errors.append(f"{where}: malformed inventory row, expected {' | '.join(header)}")
+            continue
+        feature, status, _, evidence = cells
+        if feature in ids:
+            errors.append(f"{where}: duplicate feature {feature}")
+        ids.add(feature)
+        if status not in STATUSES:
+            errors.append(f"{where}: unknown feature status {status!r}")
+        supported = False
+        for label, target, dest, _ in local_links(path, evidence):
+            if not dest.is_relative_to(ROOT) or not dest.is_file():
+                continue  # markdown_errors reports broken targets
+            if dest.name == "README.md" and dest.is_relative_to(ROOT / "examples"):
+                lines = dest.read_text(encoding="utf-8").splitlines()
+                if dest.with_name("project.toml").is_file() and "## Expected output" in lines:
+                    supported = True
+                continue
+            if dest.suffix not in {".mb", ".rs"}:
+                continue
+            if dest not in tests:
+                tests[dest] = test_names(dest)
+            if label in tests[dest] or (dest.suffix == ".rs" and label == "tests" and tests[dest]):
+                supported = True
+            else:
+                errors.append(f"{where}: {feature} references missing test {label!r} in {target}")
+        if status in {"Shipped", "Partial"} and not supported:
+            errors.append(f"{where}: {feature} needs a test or example README link")
+    if not has_header or not ids:
+        errors.append(f"{INVENTORY}: missing feature table or rows")
     return errors
 
 
 def main():
     paths = None if os.environ.get("FORCE_COMPILER") == "true" else changed_paths()
     manifests, dependencies = project_manifests()
-    compiler, examples, analysis, docs = classify(paths, manifests, dependencies)
-    errors = []
-    for name in docs:
-        path = ROOT / name
-        if path.is_file():
-            errors.extend(markdown_errors(path))
+    compiler, examples, analysis, _ = classify(paths, manifests, dependencies)
+    docs = [ROOT / os.fsdecode(p) for p in git("ls-files", "-z", ":(icase)*.md").split(b"\0") if p]
+    errors = markdown_errors(docs) + inventory_errors()
     if errors:
         raise SystemExit("\n".join(errors))
     scope = {
@@ -159,7 +260,7 @@ def main():
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         for key, value in scope.items():
             print(f"{key}={value}", file=out)
-    print(f"CI scope: {scope}; checked {len(docs)} changed Markdown paths")
+    print(f"CI scope: {scope}; checked {len(docs)} Markdown files and feature evidence")
 
 
 if __name__ == "__main__":

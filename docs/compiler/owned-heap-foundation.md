@@ -2,10 +2,10 @@
 
 > **Design and implementation record.** “Current starting point” and staged
 > progression notes capture the heap as it was introduced. Check the
-> [roadmap](../roadmap.md) and [accepted decisions](../language/decisions.md) for the
+> [roadmap](../roadmap.md) and [language rules](../language/rules.md) for the
 > present implementation boundary.
 
-This proposal follows the [accepted memory layout and ownership decisions](../language/decisions.md).
+This proposal follows the [accepted memory layout and ownership language rules](../language/rules.md).
 Storage placement is private to the backend. Owned aggregate transfers move,
 borrows read, and shares grant exclusive mutable access. The heap follows
 static data and grows at the end of linear memory.

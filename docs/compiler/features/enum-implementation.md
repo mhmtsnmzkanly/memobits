@@ -3,11 +3,11 @@
 > **Checkpoint record, not a current feature checklist.** B1–B3 and their
 > “still gated” lists describe the state at those checkpoints; later stages
 > supersede some of those limits. Use the [roadmap](../../roadmap.md) and
-> [accepted decisions](../../language/decisions.md) for current support.
+> [language rules](../../language/rules.md) for current support.
 
 The accepted design uses nominal enums, `type Name [ Variant, Variant(T, U), ... ]`,
 with variants written `Type::Variant` and Rust-inspired semantics
-(`decisions.md`). Enums reuse the struct and array machinery: they are inline
+(`docs/language/rules.md`). Enums reuse the struct and array machinery: they are inline
 frame-cell aggregates that move as whole values. B1–B4 record the implementation
 sequence and checkpoint-specific gates; use the [roadmap](../../roadmap.md) for
 current support and open limits.
@@ -45,7 +45,7 @@ Implementation sequence and acceptance gates: `outcome-implementation.md`.
 The shared compiler registry supplies the templates. Analysis interns each
 concrete instance, so IR and Wasm use the ordinary enum pipeline.
 Type arguments such as `i32?` instantiate compiler-known types;
-user-defined generic declarations remain deferred, as required by `decisions.md`.
+user-defined generic declarations remain deferred, as required by the language rules.
 Prelude variants are `Some`/`None` and `Ok`/`Err`. `T ?! E` is exactly
 `T? ! E`: there is no separate three-state type, and `Done`, `Skipped` and
 `Failed` no longer exist (use `Ok(Some(v))`, `Ok(None)` and `Err(e)`).
@@ -405,7 +405,7 @@ escaping a payload reference (TE017).
 
 ## Nested patterns (N-PAT)
 
-Decision: "Nested patterns" in `decisions.md`. `match` arms nest variant and
+Rule: patterns in `docs/language/rules.md`. `match` arms nest variant and
 tuple patterns to any depth, with `_` and bindings in any position. A lone
 identifier is a bare variant when the matched enum has one by that name (`None`,
 an inline-enum variant) and a binding otherwise; at the top of an arm only `_`

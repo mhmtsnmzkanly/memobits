@@ -1,0 +1,307 @@
+# Core and collections
+
+Plan, operation inventory and next steps for the Core operation set, the
+allocation policy (MEM-01) and the List-backed collections. Replaces the former
+`CORE_GOAL.md`, `core-inventory.md` and `HANDOFF.md` (2026-12-15). Read the
+[execution plan](README.md), [progress ledger](progress.md) and
+[verification gates](verification.md) with it. The [language rules](../../language/rules.md)
+define current behavior and distinguish accepted directions from shipped
+features. Use the [roadmap](../../roadmap.md#work-list) for task order.
+
+## Implemented scope
+
+The [operation inventory](#operation-inventory) tracks the first migration. The compiler
+uses a typed Rust registry for 34 integer methods, 12 String methods and seven
+built-ins. Core emits Wasm instructions during compilation. See the
+[extension contract](../../../crates/memobits-core/README.md) for the split
+between inline operations and specialized lowering. List storage helpers use the shared
+descriptor. Core Lists support a reusable fixed pool under `alloc = false`,
+including `List::with_capacity(n)` construction from an expected `List<T>`
+type. The constructor delegates to checked reserve logic and initializes an
+empty owner before reservation, so failure cannot publish a partial List.
+`try_reserve(additional)` reports allocator refusal as `false` while preserving
+the List's prior descriptor and contents. `try_push(value)` uses the same
+reservation path and returns a rejected value in `Some` if capacity is refused.
+Box payloads, owned closure environments and allocating String operations
+also use the fixed pool when growth is disabled. Automatic sizing includes
+reachable known List constructor requests, Box payloads and selected String
+operations. It is not a bound on dynamic allocation or loop counts.
+The [guide collections](../../../examples/guide/src/collections.mb) demonstrate
+fallible operations on List-backed queues, integer sets and integer-keyed maps.
+The compiler embeds the same source for direct use of `Queue<T>`, `IntSet`,
+`IntMap<V>`, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
+`Map<i32, i32>` without a dependency declaration. See the
+[Core examples](../../../examples/guide/src/core_collections.mb).
+Existing List and Box imports stay valid. The explicit collections source
+package also exports `KeyIdentity`, `KeySet<T>` and `KeyMap<K, V>`. A custom
+key opts in with a stable `key_id() -> u32` projection; this is identity by
+that integer, not general equality or hashing. `KeyMap.take` transfers and
+removes an entry; `KeyMap.read` lends a stored value to a reader callback
+without removing it. MEM-01 is only partially verified: see
+[next steps](#next-steps) for the remaining acceptance checks. Platform
+namespaces remain open.
+
+## Next steps
+
+These step numbers match the original collection plan. Steps 1 and 3 have
+local verification in the [ledger](progress.md) for scoped `KeyMap.read`,
+read-only loans of primitive projections, and destructuring and transfer of
+`(record, string)` tuples. The remaining steps describe accepted directions
+with open design questions and acceptance checks.
+
+| Step | Work and completion evidence |
+| --- | --- |
+| 2. Mutable access | Scoped exclusive access, for example `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?`. A scratch version works for String values; `V = i32` needs a decision on mutable references to primitive fields and elements (`.share()` of a primitive projection is TE017). Reject overlapping reads, removal, growth or replacement while active. Verify later reuse and early returns. `put` remains the replacement path. |
+| 4. General equality | Specify the L21 contract for stable reflexive, symmetric and transitive equality. `PartialEq` alone is insufficient. Test separate equal representations and unequal values. `Self` in interface declarations produces SE002. Keep ID-based compatibility. |
+| 5. Hashing | Conditional on step 4 and measured demand. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
+| 6. Iteration | Inventory existing List and array loops. Specify iteration by value or borrow, invalidation and cleanup on break and return. Check duplicate-free visits. Avoid promising order before step 7. |
+| 7. Ordering | Decide whether order is observable after replacement, deletion, reinsertion and growth. Preserve Queue FIFO. Document and test any chosen guarantee. |
+| 8. Measurement | Compare identical fixtures at the baseline and candidate revisions. Record fixed pages, reuse, allocation refusal, growth under host limits, Wasm bytes/imports, execution engine, input sizes and repeated measurements. |
+| 9. MEM-01 acceptance | Check each MEM-01 criterion in the [queue](#queue) against current evidence, including allocation policy, legacy imports, bounded reuse, nested cleanup, binary ownership transfers, source-package settings, external and component paths. Record missing evidence and full verification results. Do not infer closure from the number of tests. |
+
+Tuples whose only heap owners are records, such as `(Note, i32)`, still
+report TE017; admitting them needs an IR transport rule change.
+
+## Design direction
+
+Memobits should provide one common `Core` operation set for ordinary programs.
+It covers primitive values and arithmetic, conversions and comparisons,
+strings and UTF-8, fixed arrays, slices and ranges, iteration, `Option` and
+`Result`, formatting, hashing and collections. The exact supported API surface
+must be inventoried before adding or moving operations. Keep compiler-owned
+representations, ownership enforcement, layout, checked arithmetic, and unsafe
+byte access in Rust until a separate proof and measurements justify a change.
+
+Host-facing operations belong in explicit platform namespaces:
+
+- `std::cli` for command-line programs, including console I/O, arguments,
+  clocks, environment, files, and paths.
+- `std::web` for web environments, initially browser-provided services such as
+  DOM access, events, and web storage. Keep server support unspecified.
+
+The [accepted host manifest design](../../language/rules.md#15-accepted-not-implemented)
+uses explicit permissions. The current `alloc` switch governs guest memory
+growth. It grants no host access. A host grant cannot turn on memory growth.
+
+Core and platform support should share the same language checks and typed
+contracts as user code, with narrowly audited compiler intrinsics where
+necessary. Read-only literal and view operations can avoid allocation.
+Owned string growth can use the allocator in either memory mode. Keep fixed
+`array<T, N>` distinct from variable-length collections such as `List<T>`.
+
+## Queue
+
+The [operation inventory](#operation-inventory) and [archived baselines](progress-through-2026-12-14.md#historical-core-reference)
+record the CORE-01 inventory, CORE-02 primitive pilot and initial CORE-03
+migration. As further families move, trace each operation from resolution
+and type checking through constant evaluation, ownership, typed IR and
+Wasm emission. Preserve trap sites, evaluation order, diagnostics and
+the separate user-defined `Add` path. Measure Wasm size and imports, and
+introduce shared helpers only where they have measurable value.
+
+- **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
+  embedded List-backed collections, migration diagnostics and fallible
+  collection operations are implemented in bounded slices. Finish verifying
+  the contract: precompute bounded storage where provable, preserve rejected
+  values, and test capacity guards, reuse, exhaustion and nested cleanup.
+  With growth disabled require fixed memory and no memory.grow across source,
+  bundled, external and component boundaries. With growth enabled respect
+  host limits and test failed growth. Recheck the existing
+  [package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+  for owned string transfers and conflicting source package settings.
+  See [next steps](#next-steps) for the open acceptance checks.
+- **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
+  checked numeric operations, conversions, comparisons, UTF-8 and character
+  operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
+  formatting, hashing, search, sorting, deque, priority queue, string builder,
+  and deterministic random operations. Split the work by API family and
+  document tradeoffs. Keep host entropy in platform APIs, not Core.
+- **STD-01 — Platform capability APIs.** Inventory and stage `std::cli` and
+  `std::web` host operations behind explicit, independently granted
+  capabilities. Start with application-backed console and clock needs, then
+  consider arguments, entropy, environment, files, paths, and network. Verify
+  denied capabilities fail clearly and permitted fixed-buffer console I/O
+  remains usable. Gate each service on its host contract and application
+  evidence.
+
+## Verification rules
+
+Run the [focused collection checks](#focused-verification) during development.
+Use the [verification contract](verification.md) and each package's acceptance
+criteria for closure. Record the tested revision and remaining gaps in the
+[ledger](progress.md).
+
+## Operation inventory
+
+### Current integer path
+
+All 34 integer method names are defined in the [registry](../../../crates/memobits-core/src/registry.rs).
+The checker in [types.rs](../../../crates/memobits-analysis/src/types.rs)
+selects a method after considering user extensions and records it in
+`ExpressionFact.core_method`. The [static evaluator](../../../crates/memobits-analysis/src/constants.rs)
+and [lowerer](../../../crates/memobits-analysis/src/lower.rs) consume that choice.
+The evaluator uses the input width even if the expression returns u32.
+All receivers are read as integer values. No method in this group allocates
+guest memory or imports a host function.
+
+| Family | Count | Result | Emission boundary |
+| --- | ---: | --- | --- |
+| Population, leading and trailing bit counts | 6 | u32 | Unary Core operation, [bit_count.rs](../../../crates/memobits-core/src/bit_count.rs) |
+| Rotations | 2 | Receiver | Binary Core operation, [rotate.rs](../../../crates/memobits-core/src/rotate.rs) |
+| Bitwise methods | 3 | Receiver | Binary Core operation shared with primitive operators, [lib.rs](../../../crates/memobits-core/src/lib.rs) |
+| Wrapping | 6 | Receiver | Unary and binary Core operations in [wrapping.rs](../../../crates/memobits-core/src/wrapping.rs) |
+| Saturating | 3 | Receiver | Typed arithmetic in [overflow.rs](../../../crates/memobits-core/src/overflow.rs) |
+| Checked | 8 | Optional receiver | Core emits flag and payload, [numerics.rs](../../../crates/memobits-wasm/src/numerics.rs) stores them |
+| Overflowing | 4 | Receiver and flag | Tuple construction and flag calculation during lowering |
+| Absolute value and power | 2 | Receiver | Core emits checks, backend supplies trap locations |
+
+The IR verifier rejects malformed inline receivers, argument counts, operand
+types and result types. The backend only sees typed operation identities.
+Primitive 8-, 16- and 32-bit addition, subtraction and multiplication use
+[arithmetic.rs](../../../crates/memobits-core/src/arithmetic.rs) to widen
+operands and check bounds. Source-located traps remain backend callbacks.
+The separate 64-bit, float and nominal operator paths retain their behavior.
+
+### String operations
+
+The [String catalog](../../../crates/memobits-core/src/string.rs) covers
+12 methods. Analysis resolves a name once, respects extension precedence,
+and records the selected String operation after separating `List.len()`.
+Lowering keeps temporary owners live until the read completes. It keeps a
+loan on the named source of a view. The explicit concatenation destination
+and mutation paths stay in analysis.
+
+The [descriptor](../../../crates/memobits-core/src/string_descriptor.rs)
+defines Wasm32 address, UTF-8 byte length and allocation header fields.
+`StringLen` reads the second field. A literal has a zero allocation header.
+`concat`, `push_str`, `slice`, `to_utf8_string` and runtime string
+interpolation allocate from the guest heap in both memory modes. With
+`[build] alloc = false`, they use the fixed reusable pool and trap on
+exhaustion; they do not emit `memory.grow`. The host interface and memory
+limits are unchanged.
+
+The [fixed pool estimator](../../../crates/memobits-wasm/src/fixed_string_sizes.rs)
+uses UTF-8 byte ranges for known text. For an append or concatenation it
+retains the byte length without materializing the result. Zero and the
+total length are always scalar boundaries, so a full slice adds a separate
+allocation. Interior boundaries on unknown text are not inferred.
+
+### List operations
+
+The [common descriptor](../../../crates/memobits-core/src/descriptor.rs)
+uses the same field offsets for String and List. A List counts elements.
+[Core List helpers](../../../crates/memobits-core/src/list_descriptor.rs)
+emit initialization, length, capacity, slot append, reserve and shrink.
+Capacity uses the allocation size divided by the element width, or the
+length for zero-width elements. An empty unallocated owner has zero capacity.
+
+[Module encoding](../../../crates/memobits-wasm/src/module_encode.rs)
+supplies allocation and release function indices, header size, the capacity
+reader and the address-space ceiling. It includes helpers only when needed.
+The allocator, runtime memory limits, element ownership and cleanup remain
+in their existing layers. Core Lists work without imports and retain legacy imports. Fixed-mode
+modules reserve a bounded reusable pool when needed. See the
+[fixed List example](../../../examples/topics/fixed-list/README.md).
+
+### List-backed Core collections
+
+The resolver makes [embedded collection types](../../../examples/guide/src/core_collections.mb)
+available on demand. The [explicit source dependency](../../../examples/guide/src/collections.mb)
+uses the same implementation. Both paths use ordinary type checking and
+method resolution. No extra host imports are required.
+
+In the [source package](../../../libraries/collections/README.md),
+`Set<i32>` and `Map<i32, i32>` use `new_i32()` and `with_capacity_i32(n)`.
+Other variants use `new()` and `with_capacity(n)`. Separate names avoid
+ME005 and preserve type inference for existing text constructors. Capacity
+constructors delegate to `List::with_capacity(n)` and start empty. For
+recoverable failure, use the matching empty constructor and `try_reserve(n)`.
+Text keys compare exact UTF-8 bytes without normalization.
+
+| Type | Representation and lookup | Refusal and ownership |
+| --- | --- | --- |
+| `IntMap<V>` | List of entries, linear `u32` key comparison | Replace in place. Reserve before constructing a new entry so refusal returns the original value. |
+| `KeyMap<K, V>` (source dependency) | Scan `KeyIdentity` IDs; `contains`, `take` and `remove` borrow the query | Keep the original key on replacement. `try_put` returns both incoming owners on refusal; `try_insert_entry` retries that pair. `take` removes and returns the stored pair. `read` lends a stored value to a reader callback without removing it. |
+| `KeySet<T>` (source dependency) | Compare stable `u32` identities from `KeyIdentity`; lookup and removal borrow a query | Duplicate insertion retains the first record. Refusal returns the incoming record. |
+| `Map<i32, i32>` | Linear search by signed integer equality | Replace in place. Refusal returns the integer value. |
+| `Set<i32>` | Linear search by signed integer equality | Duplicate insertion returns `Some(false)`. Refusal returns `None`. |
+| `Map<string, i32>` | Linear search with a borrowed string | Replace only the integer on a match. Return the incoming key on reserve refusal. |
+| `Set<string>` | Linear search with a borrowed string | A duplicate consumes the incoming string. Only refusal returns it to the caller. |
+| `IntSet` | List of distinct `u32` values, linear comparison | Check for duplicates before trying to append. Refusal is distinct from a duplicate. |
+| `Queue<T>` | List in insertion order, remove at index zero | Forward `try_push` to return an unconsumed owner on refusal. |
+
+The [one-page test](../../../crates/memobits-cli/tests/alloc_layer.rs)
+fills the queue and both integer collections in sequence, reusing released storage. The
+[host-limit test](../../../crates/memobits-wasm/tests/stack.rs) exercises
+both outcomes of a nested List insertion with the same growable Wasm.
+The package specializes the copying `get_or` helper for `IntMap<i32>`.
+A generic field read by value would reject `IntMap<string>` with TE022
+even when lookup is unused. The one-page test returns rejected owned text
+and replaces a value 4,096 times without reserving another slot.
+
+`KeyMap.try_insert_entry` takes the option returned by `try_put`. Passing
+`None` does nothing. Refusal or an intervening conflict returns the pending
+pair to the caller. All current maps and sets use linear scans. The
+[open collection steps](#next-steps) cover equality, hashing, mutation,
+iteration and ordering.
+
+### Other boundaries
+
+- The [intrinsic catalog](../../../crates/memobits-core/src/intrinsics.rs)
+  defines seven built-ins shared by syntax and analysis. The type checker
+  retains specialized ownership and type rules. Core emits the Unicode
+  scalar check for `char::from_u32`. The backend writes the validity tag
+  and payload for `InstructionKind::CharFromU32`.
+- Growth is selected through `CompileOptions.fixed_heap_pages`. The default
+  is `None`. Rust callers using struct literals must supply this field or
+  use `..Default::default()`. Existing element ownership checks remain in
+  analysis. No new platform namespaces are enabled.
+
+### Regression references
+
+- [G6 numerical tests](../../../crates/memobits-cli/tests/g6_numerics.rs)
+  cover widths, signedness, evaluation order, diagnostics and static checks.
+- [Backend tests](../../../crates/memobits-wasm/tests/backend.rs) and
+  [trap reports](../../../crates/memobits-cli/tests/trap_reports_cli.rs)
+  check runtime overflow and diagnostic locations.
+- [Guide](../../../examples/guide/src/numbers.mb) exercises the public syntax.
+
+### Rust integration changes
+
+The internal IR now carries typed Core operations. Rust consumers matching
+former per-method enum variants need to match the Core, Checked or Saturating
+variants instead. The syntax numeric module re-exports its previous public
+functions, including `rotate` and `bit_count`. Guest imports do not change.
+
+## Collection reference
+
+- The [resolver](../../../crates/memobits-resolve/src/lib.rs) and
+  [loader](../../../crates/memobits-resolve/src/loader.rs) embed the
+  [library source](../../../libraries/collections/src/api.mb). Rebuild the
+  CLI after library edits. Embedded and imported versions of the same type
+  have distinct identities. Keep them separate at module boundaries.
+- To use `KeyIdentity`, `KeySet` or `KeyMap`, declare a
+  [source dependency](../../../examples/guide/project.toml), import the package
+  for methods and select names as shown in the
+  [guide](../../../examples/guide/src/collections.mb). Check
+  [package validation](../../../crates/memobits-project/src/graph.rs) and
+  [its tests](../../../crates/memobits-project/src/tests.rs) for restrictions
+  on public interface exports.
+- For ownership changes, check [lowering](../../../crates/memobits-analysis/src/lower.rs),
+  [typed IR](../typed-ir.md) and [ownership validation](../../../crates/memobits-ownership/README.md).
+  Register each hidden owner exactly once.
+
+### Focused verification
+
+From the repository root with the default Cargo target directory, check
+the guide's `KeyMap` operations and the fixed-pool ownership tests.
+
+```sh
+cargo build --locked -j2 -p memobits-cli
+target/debug/mb test --project examples/guide/project.toml key_map_
+cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
+```
+
+Use the [archived collection history and pilot measurements](progress-through-2026-12-14.md#historical-core-reference)
+to reproduce earlier comparisons. Run the [full checks](verification.md#local-and-ci-checks)
+against the current revision before reporting verification.

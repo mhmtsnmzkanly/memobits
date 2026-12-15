@@ -33,22 +33,18 @@ Component adapter copies a valid view into owned canonical result storage,
 released with `post-return`. Source tests cover a valid prefix and an invalid
 boundary; a Component API test repeats calls on one instance.
 
-This example covers zero-argument application entries and explicitly exported
-library functions with up to 16 flattened canonical parameters. Library
-functions support scalar and Unit results, primitive options and outcomes
-with owned scalar parameters, and selected borrowed String Option results.
-Application options may nest through 32 levels. The example uses root `Error`;
-the Component contract also documents supported derived errors, direct String,
-List, record, enum and array shapes. The Component API boundary test calls an
-export with exactly 16 flattened canonical parameters; the 17-parameter negative test checks
-that the build rejects the signature without replacing an existing artifact.
-Additional tests cover normalized name collisions, the reserved outcome
-`types` name, deterministic repeated builds, and rejecting a component outcome
-marker that disagrees with the exported WIT result.
-The example's application entry returns `i32`; its library examples cover
-primitive options, root-Error outcomes, and a borrowed String Option result.
-The broader supported application and library forms are listed in the
-[Component Model contract](../../../docs/language/component-model-contract.md).
+The [Component Model contract](../../../docs/language/component-model-contract.md)
+lists the supported application and library signatures. This project's
+application returns `i32`. Its library exercises scalar options, outcomes
+with root `Error` and an optional borrowed string. Other supported forms
+include nested scalar options and outcomes with selected derived errors.
+
+Separate Component API tests exercise the limit of 16 flattened canonical
+parameters. A 17-parameter export fails to build and leaves the previous
+artifact intact. Other tests cover normalized name collisions, the reserved
+outcome name `types`, deterministic builds and mismatches between the
+outcome marker and the exported WIT result.
+
 `mb run` and `mb test` continue to use core Wasm.
 Recognized compiler-generated traps retain source diagnostics; unrecognized
 component traps use the generic Wasmtime diagnostic.

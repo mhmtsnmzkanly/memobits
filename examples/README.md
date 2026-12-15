@@ -1,7 +1,8 @@
 # Examples
 
-Every example is a Memobits project with its own `project.toml` and a README
-whose `## Expected output` section documents the exact stdout.
+Most examples have a `project.toml` and a README with the exact expected
+stdout. The `analysis/` inputs are single files. The binary-package example
+combines a library and an application.
 
 ## Layout
 
@@ -12,13 +13,12 @@ examples/
   apps/       larger programs built from several features
   analysis/   single-file inputs for the analyze and ownership commands
 ```
-(All 13 interactive console games now live in [`examples/apps/mini-games/`](apps/mini-games/README.md).)
 
 ## Start here
 
 A suggested reading path, from the language itself to larger programs:
 
-1. [guide](guide/README.md): every supported feature, one topic module each,
+1. [guide](guide/README.md): language features organized by topic,
    checked by `test fn`.
 2. [structs](topics/structs/README.md): owners, `borrow` and `share`
    parameters, disjoint loans.
@@ -35,15 +35,19 @@ A suggested reading path, from the language itself to larger programs:
 
 ## Catalog
 
-Run any example from the repository root with
+Run a topic or application from the repository root by passing its manifest.
+For example, to run the command-line argument parser, use
 
 ```sh
-cargo run -p memobits-cli -- run --project examples/<group>/<name>/project.toml
+cargo run -p memobits-cli -- run --project examples/apps/args/project.toml
 ```
 
-Examples marked interactive read standard input; the verified command feeds
-them `< /dev/null`, and their READMEs show piped sessions. The last column is
-the final line each example prints.
+The [guide](guide/README.md) uses `examples/guide/project.toml`. The
+[binary-package example](apps/binary-package/README.md) needs its codec
+built before you run the app.
+
+Interactive examples read standard input. The results below use empty input
+(`< /dev/null`). See each README for sample input or a session.
 
 ### Language topics
 
@@ -78,6 +82,7 @@ the final line each example prints.
 | [regex](apps/regex/README.md) | Bounded ASCII regex compiler with whole-input matching and substring search | `Result: Ok(i32(0))` |
 | [regex-dfa](apps/regex-dfa/README.md) | Regex to Thompson NFA, subset-construction DFA and Hopcroft minimization over flat arenas (interactive) | `Result: i32(0)` |
 | [semver-resolver](apps/semver-resolver/README.md) | SemVer parser, constraint matcher and dependency resolver | `Result: Ok(i32(0))` |
+| [text-io](apps/text-io/README.md) | UTF-8 echo using the scalar console API (interactive) | `Result: i32(0)` |
 | [utf8-validator](apps/utf8-validator/README.md) | Unicode scalar validation with byte offsets | `Result: Ok(i32(0))` |
 
 ### Data structures and storage
@@ -145,19 +150,22 @@ and Wordle) are consolidated into a single runnable CLI application:
 |---|---|---|
 | [mini-games](apps/mini-games/README.md) | Unified 13-game console suite with central menu, shared utilities, and per-game modules (interactive) | `Result: i32(0)` |
 
-`host-capability`, [mini-games](apps/mini-games/README.md), and every interactive example in `apps/` need the
-CLI host profile declared in their manifests; the others run with the default
-profile. Running a built `.wasm` of an interactive example also needs
-`--project`, as its README notes.
+Programs that use console imports need the CLI host profile, including
+output-only examples such as [args](apps/args/README.md). When running a
+built `.wasm`, pass the same manifest with `--project` so the CLI can
+provide the declared imports.
 
 ## How examples are verified
 
-`crates/memobits-cli/tests/examples_documented.rs` discovers every
-`project.toml` under `guide/`, `topics/*/` and `apps/*/`. For each project it
+`crates/memobits-cli/tests/examples_documented.rs` checks `guide/project.toml`,
+`topics/*/project.toml` and `apps/*/project.toml`. Nested manifests in the
+binary-package example are outside that scan. For each selected project it
 runs `mb check`, `mb build`, a source `mb run` and a standalone Wasm `mb run`,
 requires empty stderr, and compares both stdout streams to the first ```` ```text ````
 block after `## Expected output` in the project README. A project whose README
-lacks that block fails the test. The CLI integration tests additionally run the
+lacks that block fails the test. The suite also checks the `mb test` summary
+under `## Tests` (or `## Running the guide's tests` for the guide).
+The CLI integration tests additionally run the
 guide, `astar`, `enf-lexer` and `utf8-validator` in both modes.
 
 When a supported language feature changes, update the guide in the same change

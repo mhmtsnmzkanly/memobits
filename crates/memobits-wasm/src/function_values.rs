@@ -26,7 +26,8 @@ use memobits_ir::Signature;
 /// indirect call (per function: output value to erased signature).
 pub(super) struct Erased {
     pub(super) program: Program,
-    pub(super) calls: Vec<HashMap<u32, Signature>>,
+    // Encoding assigns Wasm type indices in output value order.
+    pub(super) calls: Vec<BTreeMap<u32, Signature>>,
 }
 
 fn erase_type(ty: &Type) -> Type {
@@ -106,7 +107,7 @@ pub(super) fn erase(program: &Program) -> Erased {
     }
     let mut calls = Vec::with_capacity(program.functions.len());
     for (original, function) in program.functions.iter().zip(&mut erased.functions) {
-        let mut indirect = HashMap::new();
+        let mut indirect = BTreeMap::new();
         for block in &original.blocks {
             for instruction in &block.instructions {
                 let InstructionKind::Call { callee, .. } = &instruction.kind else {

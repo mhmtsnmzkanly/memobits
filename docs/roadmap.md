@@ -1,12 +1,10 @@
 # Memobits roadmap and status
 
-Status updated: 2026-12-14. This page answers three questions: what is
+Status updated: 2026-12-15. This page answers three questions: what is
 happening now, what comes next, and what is deliberately later. Binding
-language rules live in [language/decisions.md](language/decisions.md); the
+language rules live in [language/rules.md](language/rules.md); the
 feature catalog is [language/feature-inventory.md](language/feature-inventory.md).
-Completed stages, verification history and the earlier P1–P3 priority tables
-are in the [status archive](status-archive.md). It is a planning guide, not a
-release schedule or a promise that every open idea will be implemented.
+Research items need a decision before scheduling.
 
 Memobits compiles programs to WebAssembly. `mb run` and `mb test` use Wasmi;
 `mb exec` uses Wasmtime. Components, local source and binary package graphs,
@@ -17,85 +15,106 @@ interfaces, not stable cross-language ABIs (see the
 
 ## Now
 
-The work follows the [modernization plan](compiler/architecture-modernization/README.md);
-the [progress ledger](compiler/architecture-modernization/progress.md) is the
-source of truth for package status. The [collection handoff](compiler/architecture-modernization/HANDOFF.md)
-records the current MEM-01 implementation and the next collection task.
-Problems found by the stress-test programs come before architecture work.
+Start with compiler correctness. The [progress ledger](compiler/architecture-modernization/progress.md)
+records completed work, local verification and the remaining stress-test
+findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
+tracks the open MEM-01 acceptance criteria. The [modernization plan](compiler/architecture-modernization/README.md)
+keeps Phases 5 and 6 behind decision gate DG-2.
 
-| Package | State (2026-12-14) |
+Check the [feature inventory](language/feature-inventory.md) before picking
+a task. Direct calls with named arguments and parameter defaults (LANG-17),
+optional member access (LANG-18), public symbol re-exports (PKG-02) and
+editor document formatting (TOOL-03) have executable coverage. Check the
+recorded boundaries before proposing an extension.
+
+## Work list
+
+Complete A first. B and C can then proceed independently, subject to the
+dependencies below. D follows measured need and the modernization gates.
+For each [accepted language change](language/rules.md#15-accepted-not-implemented),
+pin down syntax, evaluation order, ownership, diagnostics and failure cases.
+Add executable guide coverage before marking it shipped.
+
+### A. Compiler fixes and verification (do first)
+
+1. Fix the TE018 IR validation gaps: a block tail that moves a block-local
+   heap owner (`{ let x := pair(); x }`), a struct field
+   `array<List<u32>, N>`, and a tail `[]` List literal as a function result.
+2. Replace the lexical name scan in F38 error recovery with resolver
+   `SymbolId` references, so unrelated code with the same name is checked.
+3. Review the remaining FW-07/F04 temporary receiver restrictions against the
+   current tests.
+4. If demand appears, specify IR transport for tuples whose only heap owners
+   are records, such as `(Note, i32)` (TE017/LE900 today).
+
+### B. Language work
+
+1. Float literal shorthand suffix `f` (`1.5f`).
+2. Grouped bindings `let a := 1, b := 2;` (L04).
+3. Multiple assignment `a, b = b, a;` (L05), after 2.
+4. Labelled loops and targeted `break`/`continue` (L08).
+5. Increment and decrement updates.
+6. Stepped and reversed ranges in loop headers, then range values (L09).
+7. Contextual nominal enum unit variants; payload variants later.
+8. Value and construction syntax for bodyless types (TYPE-04).
+9. Struct field default values (IDEA-05).
+10. Optional coalescing `??` (L14), including lazy evaluation of the fallback.
+11. Interpolation beyond plain identifiers (L19).
+12. Contextual record literals versus blocks, with the `$` fallback only if
+    needed (TYPE-06).
+13. Continue the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)
+    (L21, L22). Start with scoped mutation. Follow the documented dependencies
+    for equality, hashing, iteration, ordering, measurement and MEM-01 acceptance.
+14. Spread in collection construction (L17), then comprehensions (L18).
+    Requires ranges (B6) and collection iteration (B13, step 6).
+15. Specify byte range boundaries, ownership and invalidation for byte views
+    (L23), then add cursors and endian reads and writes. Reuse the iteration
+    contract from B13. General collection slices have no separate scheduled step.
+16. Project manifest per host, permissions, self-describing artifacts and
+    CLI changes. Resolve the [header and manifest encoding](#research-list)
+    and preserve access to existing source-package interfaces such as
+    `KeyIdentity` during migration. Then select host capabilities from
+    real applications under [WP-08a](compiler/architecture-modernization/work-packages.md#wp-08a--application-driven-host-capabilities).
+
+### C. Tooling
+
+1. Resolve LSP URI and workspace consistency, then add rename, references
+   and semantic tokens (L26, WP-07c). Preserve document formatting.
+
+### D. Architecture and optimization (last)
+
+1. Remove remaining string-keyed dispatch in analysis where it duplicates
+   typed information.
+2. Inventory each family before adding common Core APIs (CORE-04).
+3. After DG-2 and measured demand, follow the [Phase 5 packages](compiler/architecture-modernization/work-packages.md#phase-5--verified-optimization-engine)
+   for the pass pipeline and effect model, constant folding, dead code,
+   inlining, bounds checks, copy and allocation elimination and tail calls.
+   Preserve trap order and compare with the baseline measurements.
+4. Physical Core and allocation library sources and trusted intrinsic
+   declarations (Phase 6) require DG-2, evidence of need and WP-05c
+   inlining from Phase 5 before WP-06a can start.
+5. Repeat the WP-09 final review at the final revision.
+
+## Research list
+
+Investigate and bring a recommendation; nothing here is accepted.
+
+| Topic | Question |
 | --- | --- |
-| WP-00 stabilize main | Merged |
-| FW-00 regression baseline | Verified |
-| FW-01 diagnostics and reference documents | Merged and closed (FW-01a–e) |
-| FW-02 small additions | Verified locally (FW-02a–d): LANG-16, LANG-13 (casts, suffixes), LANG-15, COL-08 (`List::remove`/`List::insert`) |
-| FW-03 language additions | Verified locally (FW-03a–d): LANG-10–12 and `char::from_u32` |
-| FW-04a read-only ownership audit | Verified locally (`audit/ownership-slice.md`) |
-| FW-04b ownership fix | Verified locally: dynamic-index `swap` for arrays and Lists; equal runtime indices are a no-op |
-| FW-05 control flow and propagation | Verified locally: LANG-09 (`loop if`) and LANG-14 (postfix `?`) |
-| FW-06 host and tooling | Verified locally: TOOL-04, TOOL-06, TOOL-07 and stdin extensions (see progress ledger) |
-| FW-07 stress-test fixes | Verified locally, partial; remaining findings are recorded in the progress ledger |
-| WP-07b library additions | Verified locally: `List::capacity`, `reserve`, `shrink`, and Queue/Set/Map |
-| MEM-01 collection slices | Verified locally: implicit Core Queue/IntSet/IntMap and concrete integer/text Map/Set; source KeyIdentity/KeySet/KeyMap. Full acceptance remains open; see the handoff. |
-| DG-1 / Phase 1–4 | DG-1 and Phase 1–4 work packages verified locally; Phase 5–6 deferred behind DG-2 |
+| Function-local `static` (from IDEA-04) | What are the costs: initialization order, storage duration, reentrancy, test isolation, Wasm globals versus memory? Adopt if the disadvantages are small. |
+| Wasm header and external manifest format | Which encoding for the artifact header (a custom section) and the external `<name>.json` manifest: JSON, a compact binary format (CBOR, postcard) or a custom one? Criteria: deterministic bytes, versioning, size, a Rust serde implementation, readability by other hosts, and keeping today's `memobits.*` sections separate or merging them. |
+| Permission check timing | Is the granted capability set fixed once at start (recommended, deterministic) or checked per call? How does a `required` capability avoid returning an error value? |
+| `readonly` struct fields (from IDEA-05) | What does it add over private fields with accessor functions? |
+| `on_panic` host hook (IDEA-11) | Is there a real use case? A trapped instance must never resume. |
+| Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `alloc = false`. |
+| Transitive effect model (M03) | Conservative effect summaries over the call graph (allocation, release, host calls, traps), including generics, closures, indirect and imported calls. Prerequisite for M02 and useful for the optimizer. |
 
-## Next
+## On hold
 
-1. Continue the [collection handoff](compiler/architecture-modernization/HANDOFF.md)
-   queue: the scoped KeyMap `read` shipped; scoped mutable access and TE017
-   tuple destructuring are next.
-2. Investigate the remaining F04 temporary receiver restrictions and define
-   safe owner lifetimes for any supported extension.
-3. Review the remaining findings and deferred work in the
-   [progress ledger](compiler/architecture-modernization/progress.md).
-
-## Later or conditional
-
-- Further architecture work remains conditional on the relevant owner decision;
-  Phase 1–4 work packages are recorded as locally verified above.
-- Optimization (phase 5) and standard-library layering (phase 6): deferred
-  behind DG-2, an owner decision.
-- Stage 5 S5-2c host capabilities: choose from concrete applications; file
-  access stays deferred until an application demonstrates the need. The
-  current CSV host-input path uses a Component `string` parameter; console
-  text input offers `read_scalar`, `read_line() -> string?` (alloc layer) and
-  alloc-free `read_into` / `read_line_into` buffers read through `view_str`.
-- Deferred language ideas (`after`, `@no_alloc` and others) are
-  tracked in [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07).
-
-## Known open items
-
-- Function-result `defaults` (LANG-06) is implemented. The 2026-12-07 review
-  added LANG-10 to LANG-16 (all
-  recorded shipped work is reflected in the feature inventory), COL-08,
-  OWN-08 and TOOL-04 to TOOL-07, now shipped (see
-  [decisions](language/decisions.md#review-of-pending-language-ideas-2026-12-07)).
-  Completed order (see the [modernization plan](compiler/architecture-modernization/README.md)):
-  WP-00 stabilization, then Phase F (FW-00 to FW-07: diagnostics and reference
-  documents, small additions, enum and constructor work, ownership fixes,
-  `loop if` and `?`, host and tooling), then the findings review gate DG-1 and
-  architecture work justified by the audit.
-- Integer APIs include `overflowing_add`, `overflowing_sub`,
-  `overflowing_mul` and `overflowing_neg`, returning the wrapping value and an
-  overflow flag, plus `pow(u32)` with checked overflow and signed-integer
-  `abs()` with minimum-value overflow checks, and modulo-width `rotate_left`
-  and `rotate_right`, plus `count_ones`, `count_zeros`, `leading_zeros`,
-  `trailing_zeros`, `leading_ones`, and `trailing_ones`, returning `u32`.
-- Borrowed String Option results are available for internal functions with an
-  explicit `from` source, including function-value calls and branch joins.
-  Nested Option chains preserve the source loan in source and core Wasm.
-  Library Components copy borrowed views into owned WIT options, including
-  nested chains, with canonical cleanup. Binary package core Wasm calls use
-  versioned source metadata and rehome nested Option descriptors to the
-  caller's original String, including record fields, fixed arrays, and a
-  selected custom enum payload. Untyped raw Wasm conventions remain open.
-- Additional WIT host capabilities and broader Component Model support remain
-  open beyond the shipped scalar, string, list, record, enum, array and outcome
-  slices.
-- MEM-01 is partially implemented. Core collections and explicit source-package
-  KeyIdentity, KeySet and KeyMap are available, but the original cross-boundary
-  allocation and ownership acceptance criteria remain to be verified. L21's
-  user key identity projection does not establish general equality or hashing.
+- JSON, a browser/JavaScript host, richer file, network and time APIs, remote
+  package distribution (L25). These need concrete consumers and security
+  contracts.
+- Tasks and parallel execution (IDEA-10): too early.
 
 ## Decisions and verification that apply across slices
 

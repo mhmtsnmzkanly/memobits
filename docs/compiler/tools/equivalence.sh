@@ -2,6 +2,7 @@
 # Usage: [MBBIN=<prebuilt mb>] [ROOT=<repo root>] docs/compiler/tools/equivalence.sh <outdir>
 # Captures check/run/test/build/standalone-run/syntax/analyze/ownership output and Wasm
 # hashes for every example project, to diff two compiler builds (`diff -r -x build.log A B`).
+# A second test build detects nondeterminism even within a single snapshot.
 # Always runs from ROOT so embedded source paths match. With MBBIN (e.g. a build of the
 # previous commit made in another directory) no build is done and that binary runs the
 # same example sources.
@@ -21,16 +22,28 @@ cap() { # name, args...
   local n=$1; shift
   "$@" >"$OUT/$n.stdout" 2>"$OUT/$n.stderr"; echo $? >"$OUT/$n.exit"
 }
+: >"$OUT/test-build-failures.txt"
 for p in examples/guide/project.toml examples/topics/*/project.toml examples/apps/*/project.toml; do
   d=$(echo "$(dirname "$p")" | tr / _)
-  cap "$d.check" $MB check --project "$p"
-  cap "$d.run" $MB run --project "$p"
-  cap "$d.test" $MB test --project "$p"
-  cap "$d.build" $MB build --project "$p" --output "$WORK/$d.wasm"
-  if [ -f "$WORK/$d.wasm" ]; then cap "$d.runwasm" $MB run "$WORK/$d.wasm"; fi
+  cap "$d.check" "$MB" check --project "$p"
+  cap "$d.run" "$MB" run --project "$p"
+  cap "$d.test" "$MB" test --project "$p"
+  cap "$d.build" "$MB" build --project "$p" --output "$WORK/$d.wasm"
+  if [ -f "$WORK/$d.wasm" ]; then
+    cap "$d.runwasm" "$MB" run "$WORK/$d.wasm" --project "$p"
+  fi
+  cap "$d.buildtests" "$MB" build --tests --project "$p" --output "$WORK/$d.tests.wasm"
+  cap "$d.rebuildtests" "$MB" build --tests --project "$p" --output "$WORK/$d.repeat"
+  cap "$d.comparetests" cmp "$WORK/$d.tests.wasm" "$WORK/$d.repeat"
+  for step in buildtests rebuildtests comparetests; do
+    status=$(<"$OUT/$d.$step.exit")
+    if [ "$status" != 0 ]; then
+      printf '%s %s %s\n' "$p" "$step" "$status" >>"$OUT/test-build-failures.txt"
+    fi
+  done
   m=$(dirname "$p")/src/main.mb
   if [ -f "$m" ]; then
-    for c in syntax analyze ownership; do cap "$d.$c" $MB $c "$m"; done
+    for c in syntax analyze ownership; do cap "$d.$c" "$MB" "$c" "$m"; done
   fi
 done
 (cd "$WORK" && sha256sum *.wasm 2>/dev/null) >"$OUT/wasm.sha256"

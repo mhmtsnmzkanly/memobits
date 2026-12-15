@@ -503,6 +503,7 @@ impl Parser {
                         type_arguments,
                         arguments,
                         argument_names,
+                        argument_order: Vec::new(),
                         interface: None,
                     },
                 };
@@ -547,6 +548,7 @@ impl Parser {
                         type_arguments: Vec::new(),
                         arguments,
                         argument_names,
+                        argument_order: Vec::new(),
                         interface: None,
                     },
                 };

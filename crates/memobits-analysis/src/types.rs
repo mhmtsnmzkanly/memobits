@@ -32,7 +32,7 @@ mod owned_fn;
 mod patterns;
 mod templates;
 mod typetable;
-pub(crate) use facts::{AnonymousInfo, CaptureFact, OwnedClosure};
+pub(crate) use facts::{AnonymousInfo, BuiltinMethod, CaptureFact, OwnedClosure};
 pub use facts::{
     ExprId, ExpressionFact, FieldFact, FunctionFacts, LocalFact, MatchArmFact, MatchFact,
     MatchPattern, OptionalChainFact, PathTarget, PathUse, PatternLiteral, SelectedCall,
@@ -47,7 +47,8 @@ use model::{
     ReferenceOrigin, TupleAliases, Ty,
 };
 use operations::{
-    binary_overload, compound_assign_overload, floating, int_limit, integer, numeric,
+    binary_overload, comparison_overload, compound_assign_overload, floating, int_limit, integer,
+    numeric, unary_overload,
 };
 use patterns::ConstructorNames;
 use templates::ResolvedArgument;
@@ -2897,7 +2898,15 @@ impl Checker {
         });
         let mut core_method = None;
         let mut string_method = None;
-        let ty = self.expr_impl(expr, expected, id, &mut core_method, &mut string_method);
+        let mut builtin_method = None;
+        let ty = self.expr_impl(
+            expr,
+            expected,
+            id,
+            &mut core_method,
+            &mut string_method,
+            &mut builtin_method,
+        );
         if let Some(facts) = self.facts.as_mut() {
             let depth = box_depth(&ty);
             if depth > 0 {
@@ -2908,6 +2917,7 @@ impl Checker {
             facts.expressions.push(ExpressionFact {
                 core_method,
                 string_method,
+                builtin_method,
                 id,
                 span: expr.span,
                 ty: if matches!(ty, Ty::Function(..))
@@ -3342,6 +3352,7 @@ impl Checker {
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -3885,7 +3896,7 @@ impl Checker {
             self.error(
                 17,
                 value.span,
-                "drop() requires a whole named owned String, List<u8>, or List<u32> local",
+                "drop() requires a whole named owned string, List<T>, or Box<T> local or parameter",
             );
             return Ty::Error;
         }
@@ -4239,6 +4250,7 @@ impl Checker {
         base: &Expr,
         (method, op): (&str, StrOp),
         selected: &mut Option<StrOp>,
+        builtin_method: &mut Option<BuiltinMethod>,
         arguments: &[Expr],
         receiver_hint: Option<Ty>,
     ) -> Ty {
@@ -4274,6 +4286,7 @@ impl Checker {
                 self.error(10, expression.span, "len() expects 0 arguments");
                 return Ty::Error;
             }
+            *builtin_method = Some(BuiltinMethod::ListLen);
             return Ty::Primitive("u32");
         }
         *selected = Some(op);
@@ -4538,7 +4551,14 @@ impl Checker {
         )
     }
 
-    fn byte_utf8(&mut self, expr: &Expr, base: &Expr, method: &str, arguments: &[Expr]) -> Ty {
+    fn byte_utf8(
+        &mut self,
+        expr: &Expr,
+        base: &Expr,
+        method: BuiltinMethod,
+        arguments: &[Expr],
+    ) -> Ty {
+        let name = method.name();
         self.allow_array_value(base);
         let input = read_type(self.expr(base, None));
         let mut diverges = input == Ty::Never;
@@ -4546,7 +4566,7 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                format!("{method}() requires a fixed byte array"),
+                format!("{name}() requires a fixed byte array"),
             );
         }
         for argument in arguments {
@@ -4558,7 +4578,7 @@ impl Checker {
             self.error(
                 10,
                 expr.span,
-                format!("{method}() expects one logical length"),
+                format!("{name}() expects one logical length"),
             );
             return Ty::Error;
         }
@@ -4566,7 +4586,7 @@ impl Checker {
             return Ty::Never;
         }
         let error = self.table.utf8_error_type(expr.span);
-        let success = if method == "to_utf8_string" {
+        let success = if method == BuiltinMethod::ToUtf8String {
             Ty::String
         } else {
             I32
@@ -4585,9 +4605,10 @@ impl Checker {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        method: &str,
+        method: BuiltinMethod,
         arguments: &[Expr],
     ) -> Ty {
+        let name = method.name();
         self.allow_array_value(base);
         let receiver = self.builtin_receiver(base, true);
         let mut diverges = receiver == Ty::Never;
@@ -4603,7 +4624,7 @@ impl Checker {
                 self.error(
                     17,
                     base.span,
-                    format!("{method}() on a List needs primitive elements and a local binding or direct internal call result; compare other element types in a `loop`"),
+                    format!("{name}() on a List needs primitive elements and a local binding or direct internal call result; compare other element types in a `loop`"),
                 );
                 None
             }
@@ -4612,7 +4633,7 @@ impl Checker {
                 self.error(
                     17,
                     base.span,
-                    format!("{method}() requires an array with numeric or Bool elements, or a List of primitives (local, reference binding, or direct internal call result)"),
+                    format!("{name}() requires an array with numeric or Bool elements, or a List of primitives (local, reference binding, or direct internal call result)"),
                 );
                 None
             }
@@ -4625,14 +4646,14 @@ impl Checker {
             diverges |= actual == Ty::Never;
         }
         if arguments.len() != 1 {
-            self.error(10, expr.span, format!("{method}() expects one value"));
+            self.error(10, expr.span, format!("{name}() expects one value"));
             return Ty::Error;
         }
         if diverges {
             Ty::Never
         } else if element.is_none() {
             Ty::Error
-        } else if method == "index_of" {
+        } else if method == BuiltinMethod::IndexOf {
             self.table.instantiate_enum(
                 registry::by_id(registry::TemplateId::Option),
                 vec![ResolvedArgument::Type(Ty::Primitive("u32"))],
@@ -5123,7 +5144,7 @@ impl Checker {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        name: &str,
+        method: BuiltinMethod,
         arguments: &[Expr],
     ) -> Option<Ty> {
         self.allow_array_value(base);
@@ -5139,12 +5160,13 @@ impl Checker {
             return None;
         };
         let template = self.table.enum_template(*id).map(|template| template.id)?;
-        let wants_option = matches!(name, "is_some" | "is_none");
+        let wants_option = matches!(method, BuiltinMethod::IsSome | BuiltinMethod::IsNone);
         let matches_receiver = match template {
             registry::TemplateId::Option => wants_option,
             registry::TemplateId::Result => !wants_option,
             _ => return None,
         };
+        let name = method.name();
         if !arguments.is_empty() {
             self.error(
                 10,
@@ -6705,7 +6727,7 @@ impl Checker {
     ) -> Vec<MatchPattern> {
         let mut rewritten = Vec::new();
         if twins {
-            let originals: Vec<(String, Binding)> = self
+            let mut originals: Vec<(String, Binding)> = self
                 .scopes
                 .last()
                 .map(|scope| {
@@ -6715,6 +6737,9 @@ impl Checker {
                         .collect()
                 })
                 .unwrap_or_default();
+            // Allocate guard locals in the original pattern's binding order.
+            // Scope hash order would otherwise leak into Wasm local indices.
+            originals.sort_unstable_by_key(|(_, binding)| binding.id.map(|id| id.0));
             let mut scope = HashMap::new();
             let mut map: HashMap<String, Option<LocalId>> = HashMap::new();
             for (name, binding) in originals {
@@ -7667,6 +7692,7 @@ impl Checker {
         id: Option<ExprId>,
         core_method: &mut Option<memobits_core::Method>,
         string_method: &mut Option<StrOp>,
+        builtin_method: &mut Option<BuiltinMethod>,
     ) -> Ty {
         match &expr.kind {
             ExprKind::Call {
@@ -8350,7 +8376,7 @@ impl Checker {
                         }
                     }
                 }
-                if operator == "-" {
+                if let Some(op_iface) = unary_overload(operator.as_str()) {
                     self.allow_array_value(operand);
                     let operand_ty = read_type(self.expr(operand, None));
                     if matches!(operand_ty, Ty::Struct(..) | Ty::Enum(..)) {
@@ -8359,7 +8385,7 @@ impl Checker {
                             &self.imports,
                             &Type {
                                 span: expr.span,
-                                path: vec!["core".into(), "ops".into(), "Neg".into()],
+                                path: vec!["core".into(), "ops".into(), op_iface.interface.into()],
                                 arguments: Vec::new(),
                             },
                         );
@@ -8375,7 +8401,7 @@ impl Checker {
                                 .filter(|candidate| {
                                     candidate.interface.as_deref() == Some(interface.as_str())
                                         && candidate.target == operand_ty
-                                        && candidate.methods.contains_key("neg")
+                                        && candidate.methods.contains_key(op_iface.method)
                                 })
                                 .cloned()
                                 .collect::<Vec<_>>()
@@ -8384,17 +8410,25 @@ impl Checker {
                             .iter()
                             .filter(|candidate| {
                                 candidate.visible
-                                    && (candidate.local || candidate.public_methods.contains("neg"))
+                                    && (candidate.local
+                                        || candidate.public_methods.contains(op_iface.method))
                             })
                             .cloned()
                             .collect::<Vec<_>>();
                         if applicable.len() > 1 {
-                            self.error(7, expr.span, "ambiguous Neg implementation for `-`");
+                            self.error(
+                                7,
+                                expr.span,
+                                format!(
+                                    "ambiguous {} implementation for `{operator}`",
+                                    op_iface.display
+                                ),
+                            );
                             return Ty::Error;
                         }
                         if let Some(candidate) = applicable.first() {
                             let (receiver_access, parameters, result, _, function) =
-                                candidate.methods.get("neg").cloned().unwrap();
+                                candidate.methods.get(op_iface.method).cloned().unwrap();
                             if receiver_access != Access::Owned || !parameters.is_empty() {
                                 self.error(
                                     7,
@@ -8891,6 +8925,9 @@ impl Checker {
                                 receiver_access,
                                 signature,
                             });
+                            if operator == "!=" {
+                                facts.negated_operators.push(expression);
+                            }
                         }
                         return BOOL;
                     }
@@ -8934,110 +8971,106 @@ impl Checker {
                     }
                     return BOOL;
                 }
-                if matches!(operator.as_str(), "<" | "<=" | ">" | ">=")
-                    && matches!(left_ty, Ty::Struct(..) | Ty::Enum(..))
-                    && left_ty != Ty::Error
+                if let Some(op_iface) =
+                    comparison_overload(operator.as_str()).filter(|op| op.interface == "PartialOrd")
                 {
-                    let method_name = match operator.as_str() {
-                        "<" => "lt",
-                        "<=" => "le",
-                        ">" => "gt",
-                        ">=" => "ge",
-                        _ => unreachable!(),
-                    };
-                    let interface_key = qualified_interface(
-                        &self.module,
-                        &self.imports,
-                        &Type {
-                            span: expr.span,
-                            path: vec!["core".into(), "ops".into(), "PartialOrd".into()],
-                            arguments: Vec::new(),
-                        },
-                    );
-                    let matching = self
-                        .generic_evidence
-                        .iter()
-                        .find(|evidence| {
-                            evidence.interface == interface_key
-                                && evidence.candidate.target == left_ty
-                        })
-                        .map(|evidence| vec![evidence.candidate.clone()])
-                        .unwrap_or_else(|| {
-                            self.extension_candidates
-                                .iter()
-                                .filter(|candidate| {
-                                    candidate.interface.as_deref() == Some(interface_key.as_str())
-                                        && candidate.target == left_ty
-                                        && candidate.methods.contains_key(method_name)
-                                })
-                                .cloned()
-                                .collect()
-                        });
-                    let applicable = matching
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.visible
-                                && (candidate.local
-                                    || candidate.public_methods.contains(method_name))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if applicable.len() > 1 {
+                    if matches!(left_ty, Ty::Struct(..) | Ty::Enum(..)) && left_ty != Ty::Error {
+                        let method_name = op_iface.method;
+                        let interface_key = qualified_interface(
+                            &self.module,
+                            &self.imports,
+                            &Type {
+                                span: expr.span,
+                                path: vec!["core".into(), "ops".into(), op_iface.interface.into()],
+                                arguments: Vec::new(),
+                            },
+                        );
+                        let matching = self
+                            .generic_evidence
+                            .iter()
+                            .find(|evidence| {
+                                evidence.interface == interface_key
+                                    && evidence.candidate.target == left_ty
+                            })
+                            .map(|evidence| vec![evidence.candidate.clone()])
+                            .unwrap_or_else(|| {
+                                self.extension_candidates
+                                    .iter()
+                                    .filter(|candidate| {
+                                        candidate.interface.as_deref()
+                                            == Some(interface_key.as_str())
+                                            && candidate.target == left_ty
+                                            && candidate.methods.contains_key(method_name)
+                                    })
+                                    .cloned()
+                                    .collect()
+                            });
+                        let applicable = matching
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.visible
+                                    && (candidate.local
+                                        || candidate.public_methods.contains(method_name))
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        if applicable.len() > 1 {
+                            self.error(
+                                7,
+                                expr.span,
+                                format!("ambiguous PartialOrd implementation for `{operator}`"),
+                            );
+                            return Ty::Error;
+                        }
+                        if let Some(candidate) = applicable.first() {
+                            let (receiver_access, parameters, result, _, function) =
+                                candidate.methods.get(method_name).cloned().unwrap();
+                            if receiver_access != Access::Borrow
+                                || parameters.len() != 1
+                                || parameters[0].access != IrAccess::Owned
+                                || parameters[0].ty != right_ty
+                                || result != BOOL
+                            {
+                                self.error(7, expr.span, "PartialOrd requires a borrowed receiver, an owned matching operand, and Bool result");
+                                return Ty::Error;
+                            }
+                            if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
+                                let signature = match ir_scalar_function(&Ty::Function(
+                                    vec![
+                                        FunctionParameter {
+                                            access: IrAccess::Borrow,
+                                            reassignable: false,
+                                            ty: left_ty.clone(),
+                                        },
+                                        parameters[0].clone(),
+                                    ],
+                                    Box::new(BOOL),
+                                    false,
+                                    None,
+                                )) {
+                                    Some(IrType::Function(signature)) => signature,
+                                    _ => return Ty::Error,
+                                };
+                                facts.selected_operators.push(SelectedCall {
+                                    expression,
+                                    function,
+                                    receiver_access,
+                                    signature,
+                                });
+                            }
+                            return BOOL;
+                        }
                         self.error(
                             7,
                             expr.span,
-                            format!("ambiguous PartialOrd implementation for `{operator}`"),
+                            if matching.is_empty() {
+                                "no visible PartialOrd implementation for this operand type"
+                            } else {
+                                "matching PartialOrd implementation is private or inactive"
+                            },
                         );
                         return Ty::Error;
                     }
-                    if let Some(candidate) = applicable.first() {
-                        let (receiver_access, parameters, result, _, function) =
-                            candidate.methods.get(method_name).cloned().unwrap();
-                        if receiver_access != Access::Borrow
-                            || parameters.len() != 1
-                            || parameters[0].access != IrAccess::Owned
-                            || parameters[0].ty != right_ty
-                            || result != BOOL
-                        {
-                            self.error(7, expr.span, "PartialOrd requires a borrowed receiver, an owned matching operand, and Bool result");
-                            return Ty::Error;
-                        }
-                        if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
-                            let signature = match ir_scalar_function(&Ty::Function(
-                                vec![
-                                    FunctionParameter {
-                                        access: IrAccess::Borrow,
-                                        reassignable: false,
-                                        ty: left_ty.clone(),
-                                    },
-                                    parameters[0].clone(),
-                                ],
-                                Box::new(BOOL),
-                                false,
-                                None,
-                            )) {
-                                Some(IrType::Function(signature)) => signature,
-                                _ => return Ty::Error,
-                            };
-                            facts.selected_operators.push(SelectedCall {
-                                expression,
-                                function,
-                                receiver_access,
-                                signature,
-                            });
-                        }
-                        return BOOL;
-                    }
-                    self.error(
-                        7,
-                        expr.span,
-                        if matching.is_empty() {
-                            "no visible PartialOrd implementation for this operand type"
-                        } else {
-                            "matching PartialOrd implementation is private or inactive"
-                        },
-                    );
-                    return Ty::Error;
                 }
                 match operator.as_str() {
                     "&&" | "||" => {
@@ -9242,6 +9275,7 @@ impl Checker {
                 }
                 if let ExprKind::Field { base, name } = &callee.kind {
                     if name == "to_u32" {
+                        *builtin_method = Some(BuiltinMethod::ToU32);
                         if !arguments.is_empty() {
                             self.error(7, expr.span, "to_u32() takes no arguments");
                             return Ty::Error;
@@ -9264,53 +9298,63 @@ impl Checker {
                         _ => None,
                     };
                     if let Some(access) = access {
+                        *builtin_method = Some(BuiltinMethod::Reference(access));
                         return self.reference_conversion(expr, base, arguments, access, expected);
                     }
                     if name == "copy" {
+                        *builtin_method = Some(BuiltinMethod::Copy);
                         return self.copy_conversion(expr, base, arguments);
                     }
                     if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
-                        return self.byte_utf8(expr, base, name, arguments);
+                        let method = if name == "to_utf8_string" {
+                            BuiltinMethod::ToUtf8String
+                        } else {
+                            BuiltinMethod::ValidateUtf8
+                        };
+                        *builtin_method = Some(method);
+                        return self.byte_utf8(expr, base, method, arguments);
                     }
                     if name == "view_str" {
+                        *builtin_method = Some(BuiltinMethod::ViewStr);
                         return self.byte_view_str(expr, base, arguments);
                     }
                     let user_receiver = self.user_method_receiver(base, name);
                     if matches!(name.as_str(), "contains" | "index_of") && !user_receiver {
-                        return self.collection_search(expr, base, name, arguments);
+                        let method = if name == "index_of" {
+                            BuiltinMethod::IndexOf
+                        } else {
+                            BuiltinMethod::Contains
+                        };
+                        *builtin_method = Some(method);
+                        return self.collection_search(expr, base, method, arguments);
                     }
-                    if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err")
-                        && !self.extension_candidates.iter().any(|candidate| {
+                    if let Some(method) = BuiltinMethod::resolve_outcome_predicate(name) {
+                        if !self.extension_candidates.iter().any(|candidate| {
                             candidate.interface.is_none() && candidate.methods.contains_key(name)
-                        })
-                    {
-                        if let Some(ty) = self.outcome_predicate(expr, base, name, arguments) {
-                            return ty;
+                        }) {
+                            if let Some(ty) = self.outcome_predicate(expr, base, method, arguments)
+                            {
+                                *builtin_method = Some(method);
+                                return ty;
+                            }
                         }
                     }
                     if name == "get" && !user_receiver {
+                        *builtin_method = Some(BuiltinMethod::ListGet);
                         return self.list_get(expr, base, arguments);
                     }
                     if name == "capacity" && !user_receiver {
+                        *builtin_method = Some(BuiltinMethod::ListCapacity);
                         return self.list_capacity(expr, base, arguments);
                     }
-                    if !user_receiver
-                        && matches!(
-                            name.as_str(),
-                            "push"
-                                | "try_push"
-                                | "pop"
-                                | "clear"
-                                | "remove"
-                                | "insert"
-                                | "reserve"
-                                | "try_reserve"
-                                | "shrink"
-                        )
-                    {
-                        return self.list_mutation(expr, base, name, arguments);
+                    if !user_receiver {
+                        if let Some(method) = BuiltinMethod::resolve_list_mutation(name) {
+                            *builtin_method = Some(method);
+                            return self.list_mutation(expr, base, method, arguments);
+                        }
                     }
                     if name == "push_str" {
+                        *builtin_method = Some(BuiltinMethod::StringPushStr);
                         return self.string_push_str(expr, base, arguments);
                     }
                     if let Some(op) = StrOp::resolve(name) {
@@ -9342,6 +9386,7 @@ impl Checker {
                                         base,
                                         (name, op),
                                         string_method,
+                                        builtin_method,
                                         arguments,
                                         Some(receiver),
                                     );
@@ -9353,6 +9398,7 @@ impl Checker {
                                 base,
                                 (name, op),
                                 string_method,
+                                builtin_method,
                                 arguments,
                                 None,
                             );
@@ -10247,6 +10293,7 @@ fn check_standalone_once(
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -10996,6 +11043,7 @@ fn check_resolved_mode_once(
                             temporary_index_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
+                            negated_operators: Vec::new(),
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
@@ -11127,6 +11175,7 @@ fn check_resolved_mode_once(
                             temporary_index_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
+                            negated_operators: Vec::new(),
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
@@ -11288,6 +11337,7 @@ fn check_resolved_mode_once(
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -11474,6 +11524,7 @@ fn check_resolved_mode_once(
                         temporary_index_extractions: Vec::new(),
                         selected_calls: Vec::new(),
                         selected_operators: Vec::new(),
+                        negated_operators: Vec::new(),
                         selected_assignments: Vec::new(),
                         matches: Vec::new(),
                         tuple_projections: Vec::new(),

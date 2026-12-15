@@ -37,8 +37,8 @@ built-in free functions (`assert`, `drop`, `replace`, `swap`, `unbox`, and Core 
 
 | Expression | Result | Layer | Behavior and rules |
 | --- | --- | --- | --- |
-| `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner/reference, or from an admitted direct owned call result or interpolating literal passed directly to an internal `borrow` parameter. Deref-coerces `Box<T>` when `borrow T` is expected. |
-| `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a named `var` owner, a `share` parameter, or a field/element projection of one. Deref-coerces `Box<T>` when `share T` is expected. |
+| `expr.borrow()` | `borrow T` | `core` | Creates a read-only loan from a named owner or reference, including primitive fields, tuple slots and elements. A direct internal call can also borrow a supported temporary such as an owned call result or an interpolating literal. Deref-coerces `Box<T>` when `borrow T` is expected. |
+| `expr.share()` | `share T` | `core` | Creates an exclusive mutable loan from a `var` owner, a `share` parameter or an aggregate field or element of one. Sharing primitive fields or elements fails with `TE017`. A direct internal call can share a supported temporary owner or projection for that call only. Deref-coerces `Box<T>` when `share T` is expected. |
 | `expr.copy()` | `T` | `core` | Explicit value copy for non-`Unit` primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`, `char`), reading through references if needed. Rejected for aggregates (`TE017`). |
 
 ## Text: `string`, `char`, and UTF-8 byte conversions
@@ -91,15 +91,15 @@ escapes literally without interpolation (escape a backtick as `` `` ``).
 
 ### UTF-8 operations on `array<u8, N>`
 
-Both methods operate on the prefix `0..length` of a fixed byte array `array<u8, N>`
-and return the compiler-known `Utf8Error` struct (derived from `Error`, with
-public fields `code: u32` and `offset: i32?`). Negative `length` or `length > N`
-produces an `Err(Utf8Error)`.
+`validate_utf8` and `to_utf8_string` operate on the prefix `0..length`.
+Invalid UTF-8, negative `length` or `length > N` produces `Err(Utf8Error)`.
+`Utf8Error` derives from `Error` and has public fields `code: u32` and
+`offset: i32?`. `view_str` takes a range and reports failure with `None`.
 
 | Method | Mode | Layer | Behavior and rules |
 | --- | --- | --- | --- |
 | `validate_utf8(length: i32) -> i32 ! Utf8Error` | `borrow self` | `core` | Validates UTF-8 in `bytes[0..length]` and returns the Unicode scalar count. |
-| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of a `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[build] alloc = false`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
+| `view_str(start: u32, end: u32) -> (borrow string)?` | `borrow self` | `core` | Lends the half-open byte range `[start, end)` of an `array<u8, N>` as a `string` without copying or allocating. `None` when `start > end`, `end > N` or the range is not valid UTF-8 (the whole range is validated). An empty range is `Some("")`. The receiver must be a stable named local or reference, and the array cannot be written while the view is live. A function cannot return such a view yet: `from` sources must be `string` parameters. Works with `[build] alloc = false`, so it connects `read_into` / `read_line_into` buffers to the `string` methods. |
 | `to_utf8_string(length: i32) -> string ! Utf8Error` | `borrow self` | `core` | Validates `bytes[0..length]` and copies it into an owned `string`; performs no heap allocation on `Err`. In fixed memory it uses the configured pool and traps if the copy cannot fit. |
 
 ## Collections: `List<T>` and `array<T, N>`
@@ -189,6 +189,8 @@ of the type.
 | `opt.is_none() -> bool` | `borrow self` | `core` | `true` for `None`. Receiver must be `T?`. Never moves receiver. |
 | `res.is_ok() -> bool` | `borrow self` | `core` | `true` for `Ok(_)`. Receiver must be `T ! E` or `T ?! E` (`TE007` on `T?`). Never moves receiver. |
 | `res.is_err() -> bool` | `borrow self` | `core` | `true` for `Err(_)`. Receiver must be `T ! E` or `T ?! E`. Never moves receiver. |
+| `opt?.field` or `opt?.method(args)` | — | `core` | Requires an optional receiver (`TE007` otherwise). `None` skips the access and arguments. An optional result passes through, and other results are wrapped in `Some`. |
+| `expr?` | — | `core` | Continues with the success value or returns `None` or `Err(e)` early from a function with a compatible result type. |
 | `try expr else name { handler }` | — | `core` | Unwraps `T ! E` (`name` binds owned `E` in `handler`) or `T?` (omit `name`; `TE030` if given). On `T ?! E`, unwraps only `!` and yields `T?`. `handler` must yield the success type or diverge (`return`/`break`/`continue`). Never catches traps. |
 | `try expr else { handler }` | — | `core` | Same as above without binding the error payload. |
 | `target = try expr;` | — | `core` | Installs success value into `target`; leaves `target` unchanged on `Err`/`None` (if RHS does not move it). |
@@ -329,6 +331,8 @@ Declare the capability in `project.toml` and bind it in Memobits source with
 | `write_scalar` | `params = ["u32"]`, `result = "unit"` | `extern fn write_scalar(value: u32);` | Writes one Unicode scalar to stdout without a trailing newline. Errors on invalid scalar values. |
 | `write_str` | `params = ["string"]`, `result = "unit"` | `extern fn write_str(text: string);` or `extern fn write_str(text: borrow string);` | Writes a UTF-8 string to stdout without a trailing newline and without guest allocation (works with `[build] alloc = false`, static literals, heap strings, and borrowed views). Traps on out-of-bounds memory or invalid UTF-8. |
 | `read_line` | `params = []`, `result = "string?"` | `extern fn read_line() -> string?;` | Reads one line from stdin and returns it as an owned `string` without its `\n` or `\r\n` ending, or `None` at EOF. An empty line is `Some("")`; a last line without an ending is still returned. Needs the alloc layer (`[build] alloc = false` is rejected) because the guest reserves the storage. Errors on invalid UTF-8. Shares stdin's buffer with `read_scalar`, so the two can be mixed. |
+| `read_into` | `params = ["bytes"]`, `result = "u32"` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[build] alloc = false`) and no UTF-8 validation. `N` is the declared array length. |
+| `read_line_into` | `params = ["bytes"]`, `result = "i32"` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
 
 Example `project.toml` snippet:
 
@@ -369,9 +373,6 @@ and returns its UTF-8 byte length (-1 at EOF), then
 `memobits:console.read_line_copy(ptr: i32, len: i32)` writes the pending line
 into storage the guest reserved from its own allocator. A compiler-generated
 wrapper hides both calls behind `read_line() -> string?`.
-
-| `read_into` | `params = ["bytes"]`, `result = "u32"` | `extern fn read_into(buffer: share array<u8, N>) -> u32;` | Fills the start of the buffer with raw stdin bytes using one read and returns the count; `0` means EOF. No allocation (works with `[build] alloc = false`) and no UTF-8 validation. `N` is the declared array length. |
-| `read_line_into` | `params = ["bytes"]`, `result = "i32"` | `extern fn read_line_into(buffer: share array<u8, N>) -> i32;` | Writes one stdin line without its `\n` or `\r\n` into the buffer and returns its byte count; `-1` means EOF. A line longer than `N` is an error (the line is consumed), never silently truncated. No allocation and no UTF-8 validation; bytes after the count are unchanged. |
 
 The two buffer imports declare `params = ["bytes"]` in the manifest and a
 `share array<u8, N>` parameter in source; the generated wrapper passes the array

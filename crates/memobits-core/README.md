@@ -46,7 +46,7 @@ for primitive addition, subtraction and multiplication. Nominal operator
 overloads still use the selected function. Adding a new result representation,
 memory effect or host operation needs explicit support at the relevant boundary.
 
-See the [migration inventory](../../docs/compiler/architecture-modernization/core-inventory.md)
+See the [migration inventory](../../docs/compiler/architecture-modernization/core-and-collections.md#operation-inventory)
 for locations and regression cases.
 
 ## Built-in functions

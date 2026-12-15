@@ -39,9 +39,9 @@ fn struct_field_index(definition: &TypeFact, name: &str) -> Option<usize> {
 }
 
 use crate::types::{
-    check_resolved_for_diagnostics, check_resolved_mode, check_typed_module, CheckMode, ExprId,
-    FunctionFacts, MatchFact, MatchPattern, PathTarget, PatternLiteral, SelectedCall, TypeFact,
-    TypedModule, VariantUse,
+    check_resolved_for_diagnostics, check_resolved_mode, check_typed_module, BuiltinMethod,
+    CheckMode, ExprId, FunctionFacts, MatchFact, MatchPattern, PathTarget, PatternLiteral,
+    SelectedCall, TypeFact, TypedModule, VariantUse,
 };
 
 /// The anonymous functions of one program. A parent's lowering lowers each
@@ -948,6 +948,7 @@ struct Builder<'a> {
     box_coercions: HashMap<usize, u32>,
     selected_calls: HashMap<ExprId, SelectedCall>,
     selected_operators: HashMap<ExprId, SelectedCall>,
+    negated_operators: HashSet<ExprId>,
     selected_assignments: HashMap<ExprId, SelectedCall>,
     matches: HashMap<ExprId, &'a MatchFact>,
     tuple_projections: HashMap<usize, u32>,
@@ -1168,6 +1169,7 @@ impl<'a> Builder<'a> {
             explicit_drops: facts.explicit_drops.iter().copied().collect(),
             explicit_asserts: facts.explicit_asserts.iter().copied().collect(),
             enum_equalities: facts.enum_equalities.iter().copied().collect(),
+            negated_operators: facts.negated_operators.iter().copied().collect(),
             char_from_u32: facts.char_from_u32.iter().copied().collect(),
             list_with_capacity: facts.list_with_capacity.iter().copied().collect(),
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
@@ -2099,8 +2101,8 @@ impl<'a> Builder<'a> {
         } = &expr.kind
         {
             let scope_start = self.owned_locals.len();
-            if let ExprKind::Field { base, name } = &callee.kind {
-                if name == "concat" {
+            if self.is_concat_call(expr) {
+                if let ExprKind::Field { base, .. } = &callee.kind {
                     let owner = self.hidden_local("discarded String", Type::String, expr.span);
                     self.lower_concat_initializer(owner, base, &arguments[0], expr.span);
                     self.end_owned_locals(scope_start, expr.span);
@@ -2124,6 +2126,12 @@ impl<'a> Builder<'a> {
         self.lower_expr(expr);
     }
 
+    fn is_concat_call(&self, expr: &Expr) -> bool {
+        self.expressions
+            .get(&self.id(expr))
+            .is_some_and(|fact| fact.string_method == Some(StrOp::Concat))
+    }
+
     fn is_direct_string_call(&self, expr: &Expr) -> bool {
         if matches!(expr.kind, ExprKind::Interpolation(_)) {
             return true;
@@ -2132,7 +2140,7 @@ impl<'a> Builder<'a> {
             return false;
         };
         match &callee.kind {
-            ExprKind::Field { name, .. } => name == "concat",
+            ExprKind::Field { .. } => self.is_concat_call(expr),
             // A call through a function value returns the same owned String.
             ExprKind::Path(_) | ExprKind::Index { .. } | ExprKind::Call { .. } => {
                 self.ty(expr) == Some(Type::String)
@@ -2154,17 +2162,19 @@ impl<'a> Builder<'a> {
             owner.mode = UseMode::Read;
             return Some(owner);
         }
-        if let ExprKind::Call {
-            callee, arguments, ..
-        } = &base.kind
-        {
-            if let ExprKind::Field { base: left, name } = &callee.kind {
-                if name == "concat" {
+        if self.is_concat_call(base) {
+            if let ExprKind::Call {
+                callee, arguments, ..
+            } = &base.kind
+            {
+                if let ExprKind::Field { base: left, .. } = &callee.kind {
                     let owner = self.hidden_local("String temporary", Type::String, base.span);
                     self.lower_concat_initializer(owner, left, &arguments[0], base.span)?;
                     return Some(op(Source::Local(owner), base.span));
                 }
             }
+        }
+        if let ExprKind::Call { .. } = &base.kind {
             if let Some(ty @ (Type::String | Type::List(_))) = self.ty(base) {
                 let result = self.lower_expr(base)?;
                 let owner = self.hidden_local("temporary owner", ty, base.span);
@@ -2183,7 +2193,7 @@ impl<'a> Builder<'a> {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        name: &str,
+        method: BuiltinMethod,
     ) -> Option<Option<Operand>> {
         let mut receiver = self.ty(base)?;
         while let Type::Reference { inner, .. } = receiver {
@@ -2192,11 +2202,12 @@ impl<'a> Builder<'a> {
         let Type::Enum(enum_id) = receiver else {
             return None;
         };
-        let variant = match name {
-            "is_some" => "Some",
-            "is_none" => "None",
-            "is_ok" => "Ok",
-            _ => "Err",
+        let variant = match method {
+            BuiltinMethod::IsSome => "Some",
+            BuiltinMethod::IsNone => "None",
+            BuiltinMethod::IsOk => "Ok",
+            BuiltinMethod::IsErr => "Err",
+            _ => unreachable!("checked outcome predicate"),
         };
         let index = self.types[enum_id.0 as usize]
             .variants
@@ -2402,13 +2413,16 @@ impl<'a> Builder<'a> {
         &mut self,
         expr: &Expr,
         base: &Expr,
-        method: &str,
+        builtin: Option<BuiltinMethod>,
         string: Option<StrOp>,
         arguments: &[Expr],
     ) -> Option<Operand> {
         let scope_start = self.owned_locals.len();
         let result = (|| {
-            let search = matches!(method, "contains" | "index_of");
+            let search = matches!(
+                builtin,
+                Some(BuiltinMethod::Contains | BuiltinMethod::IndexOf)
+            );
             let string_search = string.is_some_and(StrOp::searches);
             if string == Some(StrOp::View) {
                 // Keep the source loan attached to the named receiver. The IR
@@ -2468,7 +2482,7 @@ impl<'a> Builder<'a> {
             } else if search {
                 let value = self.lower_expr(&arguments[0])?;
                 InstructionKind::CollectionSearch {
-                    return_index: method == "index_of",
+                    return_index: builtin == Some(BuiltinMethod::IndexOf),
                     source: read(receiver),
                     value: read(self.scalar(value)?),
                 }
@@ -2476,11 +2490,11 @@ impl<'a> Builder<'a> {
                 InstructionKind::StringLen {
                     source: read(receiver),
                 }
-            } else if method == "len" {
+            } else if builtin == Some(BuiltinMethod::ListLen) {
                 InstructionKind::ListLen {
                     source: read(receiver),
                 }
-            } else if method == "get" {
+            } else if builtin == Some(BuiltinMethod::ListGet) {
                 let receiver = if matches!(receiver.source, Source::Local(_)) {
                     receiver
                 } else {
@@ -3001,10 +3015,8 @@ impl<'a> Builder<'a> {
                                     && matches!(&self.function.locals[local.0 as usize].ty,
                                         Type::Reference { access: Access::Share, inner }
                                             if **inner == Type::String)))
-                        || (matches!(
-                            operator.as_str(),
-                            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                        ) && self.selected_assignments.contains_key(&self.id(target)))
+                        || (operator != "="
+                            && self.selected_assignments.contains_key(&self.id(target)))
                     {
                         self.lower_place_assign(statement.span, target, operator, value);
                         continue;
@@ -3035,12 +3047,12 @@ impl<'a> Builder<'a> {
                         self.owned_locals.truncate(scope_start);
                         continue;
                     }
-                    if let ExprKind::Call {
-                        callee, arguments, ..
-                    } = &value.kind
-                    {
-                        if let ExprKind::Field { base, name } = &callee.kind {
-                            if name == "concat" {
+                    if self.is_concat_call(value) {
+                        if let ExprKind::Call {
+                            callee, arguments, ..
+                        } = &value.kind
+                        {
+                            if let ExprKind::Field { base, .. } = &callee.kind {
                                 let staged = self.hidden_local(
                                     "String replacement",
                                     Type::String,
@@ -3358,10 +3370,7 @@ impl<'a> Builder<'a> {
         value: &Expr,
     ) -> Option<()> {
         let (root, positions) = self.lower_place(target)?;
-        if matches!(
-            operator,
-            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-        ) {
+        if operator != "=" {
             if let Some(selected) = self.selected_assignments.get(&self.id(target)).cloned() {
                 let scope_start = self.owned_locals.len();
                 let result = (|| {
@@ -5035,21 +5044,9 @@ impl<'a> Builder<'a> {
             ExprKind::Call {
                 callee, arguments, ..
             } => {
-                if let ExprKind::Field { base, name } = &callee.kind {
-                    if name == "to_u32" {
-                        let source = self.lower_expr(base)?;
-                        let source = self.scalar(source)?;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::Cast {
-                                value: read(source),
-                                source: Primitive::U8,
-                                target: Primitive::U32,
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    if let Some(method) = self.expressions[&self.id(expr)].core_method {
+                if let ExprKind::Field { base, .. } = &callee.kind {
+                    let fact = self.expressions[&self.id(expr)];
+                    if let Some(method) = fact.core_method {
                         use memobits_core::Method::*;
                         let op = match method {
                             Overflowing(op) => {
@@ -5093,245 +5090,293 @@ impl<'a> Builder<'a> {
                             self.ty(expr),
                         );
                     }
-                    if name == "copy" {
-                        // Read the receiver (loading through a reference or
-                        // element address) and produce a fresh owned value.
-                        let source = self.lower_expr(base)?;
-                        let source = self.scalar(source)?;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::Copy {
-                                source: read(source),
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    if name == "view_str" {
-                        let source = self.lower_expr(base)?;
-                        let source = read(self.borrow(source, Access::Borrow)?);
-                        let start = self.lower_expr(&arguments[0])?;
-                        let start = read(self.scalar(start)?);
-                        let end = self.lower_expr(&arguments[1])?;
-                        let end = read(self.scalar(end)?);
-                        let loan = LoanId(self.next_loan);
-                        self.next_loan += 1;
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::StringView {
-                                loan,
-                                access: Access::Borrow,
-                                source,
-                                start,
-                                end,
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    if matches!(name.as_str(), "validate_utf8" | "to_utf8_string") {
-                        let source = self.lower_expr(base)?;
-                        let source = read(self.borrow(source, Access::Borrow)?);
-                        let length = self.lower_expr(&arguments[0])?;
-                        let length = read(self.scalar(length)?);
-                        return self.emit(
-                            expr.span,
-                            InstructionKind::ValidateUtf8 {
-                                source,
-                                length,
-                                construct_string: name == "to_utf8_string",
-                            },
-                            self.ty(expr),
-                        );
-                    }
-                    if matches!(name.as_str(), "is_some" | "is_none" | "is_ok" | "is_err") {
-                        if let Some(result) = self.lower_outcome_predicate(expr, base, name) {
-                            return result;
+                    if let Some(method) = fact.builtin_method {
+                        match method {
+                            BuiltinMethod::ToU32 => {
+                                let source = self.lower_expr(base)?;
+                                let source = self.scalar(source)?;
+                                return self.emit(
+                                    expr.span,
+                                    InstructionKind::Cast {
+                                        value: read(source),
+                                        source: Primitive::U8,
+                                        target: Primitive::U32,
+                                    },
+                                    self.ty(expr),
+                                );
+                            }
+                            BuiltinMethod::Copy => {
+                                // Read the receiver (loading through a reference or
+                                // element address) and produce a fresh owned value.
+                                let source = self.lower_expr(base)?;
+                                let source = self.scalar(source)?;
+                                return self.emit(
+                                    expr.span,
+                                    InstructionKind::Copy {
+                                        source: read(source),
+                                    },
+                                    self.ty(expr),
+                                );
+                            }
+                            BuiltinMethod::ViewStr => {
+                                let source = self.lower_expr(base)?;
+                                let source = read(self.borrow(source, Access::Borrow)?);
+                                let start = self.lower_expr(&arguments[0])?;
+                                let start = read(self.scalar(start)?);
+                                let end = self.lower_expr(&arguments[1])?;
+                                let end = read(self.scalar(end)?);
+                                let loan = LoanId(self.next_loan);
+                                self.next_loan += 1;
+                                return self.emit(
+                                    expr.span,
+                                    InstructionKind::StringView {
+                                        loan,
+                                        access: Access::Borrow,
+                                        source,
+                                        start,
+                                        end,
+                                    },
+                                    self.ty(expr),
+                                );
+                            }
+                            BuiltinMethod::ValidateUtf8 | BuiltinMethod::ToUtf8String => {
+                                let source = self.lower_expr(base)?;
+                                let source = read(self.borrow(source, Access::Borrow)?);
+                                let length = self.lower_expr(&arguments[0])?;
+                                let length = read(self.scalar(length)?);
+                                return self.emit(
+                                    expr.span,
+                                    InstructionKind::ValidateUtf8 {
+                                        source,
+                                        length,
+                                        construct_string: method == BuiltinMethod::ToUtf8String,
+                                    },
+                                    self.ty(expr),
+                                );
+                            }
+                            BuiltinMethod::IsSome
+                            | BuiltinMethod::IsNone
+                            | BuiltinMethod::IsOk
+                            | BuiltinMethod::IsErr => {
+                                if let Some(result) =
+                                    self.lower_outcome_predicate(expr, base, method)
+                                {
+                                    return result;
+                                }
+                            }
+                            BuiltinMethod::ListCapacity => {
+                                let scope_start = self.owned_locals.len();
+                                let receiver = self.lower_read_receiver(base)?;
+                                let result = self.emit(
+                                    expr.span,
+                                    InstructionKind::ListCapacity {
+                                        source: read(receiver),
+                                    },
+                                    self.ty(expr),
+                                );
+                                if result.is_some() {
+                                    self.end_owned_locals(scope_start, expr.span);
+                                }
+                                self.owned_locals.truncate(scope_start);
+                                return result;
+                            }
+                            BuiltinMethod::ListClear => {
+                                let place = self.list_place(base)?;
+                                let target = self.list_target(place, base.span)?;
+                                self.emit(expr.span, InstructionKind::ListClear { target }, None);
+                                return self.unit(expr.span);
+                            }
+                            BuiltinMethod::ListShrink => {
+                                let place = self.list_place(base)?;
+                                let target = self.list_target(place, base.span)?;
+                                self.emit(expr.span, InstructionKind::ListShrink { target }, None);
+                                return self.unit(expr.span);
+                            }
+                            BuiltinMethod::ListReserve | BuiltinMethod::ListTryReserve => {
+                                let place = self.list_place(base)?;
+                                let additional = self.lower_expr(&arguments[0])?;
+                                let additional = self.scalar(additional)?;
+                                let target = self.list_target(place, base.span)?;
+                                return if method == BuiltinMethod::ListTryReserve {
+                                    self.emit(
+                                        expr.span,
+                                        InstructionKind::ListTryReserve {
+                                            target,
+                                            additional: read(additional),
+                                        },
+                                        self.ty(expr),
+                                    )
+                                } else {
+                                    self.emit(
+                                        expr.span,
+                                        InstructionKind::ListReserve {
+                                            target,
+                                            additional: read(additional),
+                                        },
+                                        None,
+                                    );
+                                    self.unit(expr.span)
+                                };
+                            }
+                            BuiltinMethod::ListPop => {
+                                let place = self.list_place(base)?;
+                                let target = self.list_target(place, base.span)?;
+                                let ty = self.ty(expr);
+                                let result = self.emit(
+                                    expr.span,
+                                    InstructionKind::ListPop { target },
+                                    ty.clone(),
+                                )?;
+                                if let Some(ty) = ty.filter(|ty| self.is_string_owner_struct(ty)) {
+                                    // A returned Option can own its popped element.
+                                    // Track it across cleanup of the temporary List.
+                                    let owner = self.hidden_local("popped value", ty, expr.span);
+                                    self.initialize_local(owner, consume(result), expr.span);
+                                    return Some(consume(op(Source::Local(owner), expr.span)));
+                                }
+                                return Some(result);
+                            }
+                            BuiltinMethod::ListTryPush => {
+                                return self.lower_list_try_push(expr, base, &arguments[0]);
+                            }
+                            BuiltinMethod::ListPush => {
+                                // The place path (indices) is evaluated first, then the
+                                // element, then the checked address of the target list.
+                                let place = self.list_place(base)?;
+                                let mut receiver_ty = self.ty(base);
+                                // Look through a reference and any boxes to the List.
+                                while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
+                                    receiver_ty
+                                {
+                                    receiver_ty = Some(*inner);
+                                }
+                                let Some(Type::List(element_ty)) = receiver_ty else {
+                                    unreachable!("checked List push receiver")
+                                };
+                                let element_ty = *element_ty;
+                                let value = if element_ty.is_scalar() {
+                                    let value = self.lower_expr(&arguments[0])?;
+                                    read(self.scalar(value)?)
+                                } else {
+                                    self.owned_element(&arguments[0], &element_ty)?
+                                };
+                                let target = self.list_target(place, base.span)?;
+                                self.emit(
+                                    expr.span,
+                                    InstructionKind::ListPush { target, value },
+                                    None,
+                                );
+                                return self.unit(expr.span);
+                            }
+                            BuiltinMethod::ListRemove => {
+                                let place = self.list_place(base)?;
+                                let index = self.lower_expr(&arguments[0])?;
+                                let index = read(self.scalar(index)?);
+                                let target = self.list_target(place, base.span)?;
+                                let element_ty = self.ty(expr);
+                                let removed = self.emit(
+                                    expr.span,
+                                    InstructionKind::ListRemove { target, index },
+                                    element_ty.clone(),
+                                )?;
+                                if let Some(ty) = element_ty.filter(|ty| !ty.is_scalar()) {
+                                    let staged =
+                                        self.hidden_local("removed element", ty, expr.span);
+                                    self.initialize_local(staged, consume(removed), expr.span);
+                                    return Some(consume(op(Source::Local(staged), expr.span)));
+                                }
+                                return Some(removed);
+                            }
+                            BuiltinMethod::ListInsert => {
+                                let place = self.list_place(base)?;
+                                let mut receiver_ty = self.ty(base);
+                                while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
+                                    receiver_ty
+                                {
+                                    receiver_ty = Some(*inner);
+                                }
+                                let Some(Type::List(element_ty)) = receiver_ty else {
+                                    unreachable!("checked List insert receiver")
+                                };
+                                let element_ty = *element_ty;
+                                let index = self.lower_expr(&arguments[0])?;
+                                let index = read(self.scalar(index)?);
+                                let value = if element_ty.is_scalar() {
+                                    let value = self.lower_expr(&arguments[1])?;
+                                    read(self.scalar(value)?)
+                                } else {
+                                    self.owned_element(&arguments[1], &element_ty)?
+                                };
+                                let target = self.list_target(place, base.span)?;
+                                self.emit(
+                                    expr.span,
+                                    InstructionKind::ListInsert {
+                                        target,
+                                        index,
+                                        value,
+                                    },
+                                    None,
+                                );
+                                return self.unit(expr.span);
+                            }
+                            BuiltinMethod::StringPushStr => {
+                                return self.lower_string_push_str(expr, base, &arguments[0]);
+                            }
+                            BuiltinMethod::ListLen
+                            | BuiltinMethod::ListGet
+                            | BuiltinMethod::Contains
+                            | BuiltinMethod::IndexOf => {
+                                return self.lower_collection_read(
+                                    expr,
+                                    base,
+                                    Some(method),
+                                    None,
+                                    arguments,
+                                );
+                            }
+                            BuiltinMethod::Reference(access) => {
+                                let coerced = self
+                                    .box_coercions
+                                    .get(&(expr as *const Expr as usize))
+                                    .copied()
+                                    .unwrap_or(0);
+                                if coerced > 0 {
+                                    let (root, mut projections) = self.lower_place(base)?;
+                                    for _ in 0..coerced {
+                                        projections.push(Projection::Deref);
+                                    }
+                                    return self.address_chain(
+                                        root,
+                                        &projections,
+                                        access,
+                                        expr.span,
+                                    );
+                                }
+                                if matches!(
+                                    base.kind,
+                                    ExprKind::Index { .. } | ExprKind::Field { .. }
+                                ) {
+                                    // A row, element or field that is itself an aggregate: the
+                                    // chain of addresses is the reference, with `access` on
+                                    // every level.
+                                    let (root, projections) = self.lower_place(base)?;
+                                    return self.address_chain(
+                                        root,
+                                        &projections,
+                                        access,
+                                        expr.span,
+                                    );
+                                }
+                                let owner = self.lower_expr(base)?;
+                                return self.borrow(owner, access);
+                            }
                         }
                     }
-                    if name == "capacity" {
-                        let scope_start = self.owned_locals.len();
-                        let receiver = self.lower_read_receiver(base)?;
-                        let result = self.emit(
-                            expr.span,
-                            InstructionKind::ListCapacity {
-                                source: read(receiver),
-                            },
-                            self.ty(expr),
-                        );
-                        if result.is_some() {
-                            self.end_owned_locals(scope_start, expr.span);
-                        }
-                        self.owned_locals.truncate(scope_start);
-                        return result;
-                    }
-                    if name == "clear" {
-                        let place = self.list_place(base)?;
-                        let target = self.list_target(place, base.span)?;
-                        self.emit(expr.span, InstructionKind::ListClear { target }, None);
-                        return self.unit(expr.span);
-                    }
-                    if name == "shrink" {
-                        let place = self.list_place(base)?;
-                        let target = self.list_target(place, base.span)?;
-                        self.emit(expr.span, InstructionKind::ListShrink { target }, None);
-                        return self.unit(expr.span);
-                    }
-                    if name == "reserve" || name == "try_reserve" {
-                        let place = self.list_place(base)?;
-                        let additional = self.lower_expr(&arguments[0])?;
-                        let additional = self.scalar(additional)?;
-                        let target = self.list_target(place, base.span)?;
-                        return if name == "try_reserve" {
-                            self.emit(
-                                expr.span,
-                                InstructionKind::ListTryReserve {
-                                    target,
-                                    additional: read(additional),
-                                },
-                                self.ty(expr),
-                            )
-                        } else {
-                            self.emit(
-                                expr.span,
-                                InstructionKind::ListReserve {
-                                    target,
-                                    additional: read(additional),
-                                },
-                                None,
-                            );
-                            self.unit(expr.span)
-                        };
-                    }
-                    if name == "pop" {
-                        let place = self.list_place(base)?;
-                        let target = self.list_target(place, base.span)?;
-                        let ty = self.ty(expr);
-                        let result =
-                            self.emit(expr.span, InstructionKind::ListPop { target }, ty.clone())?;
-                        if let Some(ty) = ty.filter(|ty| self.is_string_owner_struct(ty)) {
-                            // A returned Option can own its popped element.
-                            // Track it across cleanup of the temporary List.
-                            let owner = self.hidden_local("popped value", ty, expr.span);
-                            self.initialize_local(owner, consume(result), expr.span);
-                            return Some(consume(op(Source::Local(owner), expr.span)));
-                        }
-                        return Some(result);
-                    }
-                    if name == "try_push" {
-                        return self.lower_list_try_push(expr, base, &arguments[0]);
-                    }
-                    if name == "push" {
-                        // The place path (indices) is evaluated first, then the
-                        // element, then the checked address of the target list.
-                        let place = self.list_place(base)?;
-                        let mut receiver_ty = self.ty(base);
-                        // Look through a reference and any boxes to the List.
-                        while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
-                            receiver_ty
-                        {
-                            receiver_ty = Some(*inner);
-                        }
-                        let Some(Type::List(element_ty)) = receiver_ty else {
-                            unreachable!("checked List push receiver")
-                        };
-                        let element_ty = *element_ty;
-                        let value = if element_ty.is_scalar() {
-                            let value = self.lower_expr(&arguments[0])?;
-                            read(self.scalar(value)?)
-                        } else {
-                            self.owned_element(&arguments[0], &element_ty)?
-                        };
-                        let target = self.list_target(place, base.span)?;
-                        self.emit(expr.span, InstructionKind::ListPush { target, value }, None);
-                        return self.unit(expr.span);
-                    }
-                    if name == "remove" {
-                        let place = self.list_place(base)?;
-                        let index = self.lower_expr(&arguments[0])?;
-                        let index = read(self.scalar(index)?);
-                        let target = self.list_target(place, base.span)?;
-                        let element_ty = self.ty(expr);
-                        let removed = self.emit(
-                            expr.span,
-                            InstructionKind::ListRemove { target, index },
-                            element_ty.clone(),
-                        )?;
-                        if let Some(ty) = element_ty.filter(|ty| !ty.is_scalar()) {
-                            let staged = self.hidden_local("removed element", ty, expr.span);
-                            self.initialize_local(staged, consume(removed), expr.span);
-                            return Some(consume(op(Source::Local(staged), expr.span)));
-                        }
-                        return Some(removed);
-                    }
-                    if name == "insert" {
-                        let place = self.list_place(base)?;
-                        let mut receiver_ty = self.ty(base);
-                        while let Some(Type::Reference { inner, .. } | Type::Box(inner)) =
-                            receiver_ty
-                        {
-                            receiver_ty = Some(*inner);
-                        }
-                        let Some(Type::List(element_ty)) = receiver_ty else {
-                            unreachable!("checked List insert receiver")
-                        };
-                        let element_ty = *element_ty;
-                        let index = self.lower_expr(&arguments[0])?;
-                        let index = read(self.scalar(index)?);
-                        let value = if element_ty.is_scalar() {
-                            let value = self.lower_expr(&arguments[1])?;
-                            read(self.scalar(value)?)
-                        } else {
-                            self.owned_element(&arguments[1], &element_ty)?
-                        };
-                        let target = self.list_target(place, base.span)?;
-                        self.emit(
-                            expr.span,
-                            InstructionKind::ListInsert {
-                                target,
-                                index,
-                                value,
-                            },
-                            None,
-                        );
-                        return self.unit(expr.span);
-                    }
-                    if name == "push_str" {
-                        return self.lower_string_push_str(expr, base, &arguments[0]);
-                    }
-                    let string = self.expressions[&self.id(expr)].string_method;
-                    if string.is_some_and(|op| op != StrOp::Concat)
-                        || matches!(name.as_str(), "len" | "get" | "contains" | "index_of")
-                    {
-                        return self.lower_collection_read(expr, base, name, string, arguments);
+                    let string = fact.string_method;
+                    if string.is_some_and(|op| op != StrOp::Concat) {
+                        return self.lower_collection_read(expr, base, None, string, arguments);
                     }
                     // Any other name is a call through a function-valued field.
-                    let access = match name.as_str() {
-                        "borrow" => Some(Access::Borrow),
-                        "share" => Some(Access::Share),
-                        _ => None,
-                    };
-                    if let Some(access) = access {
-                        let coerced = self
-                            .box_coercions
-                            .get(&(expr as *const Expr as usize))
-                            .copied()
-                            .unwrap_or(0);
-                        if coerced > 0 {
-                            let (root, mut projections) = self.lower_place(base)?;
-                            for _ in 0..coerced {
-                                projections.push(Projection::Deref);
-                            }
-                            return self.address_chain(root, &projections, access, expr.span);
-                        }
-                        if matches!(base.kind, ExprKind::Index { .. } | ExprKind::Field { .. }) {
-                            // A row, element or field that is itself an aggregate: the
-                            // chain of addresses is the reference, with `access` on
-                            // every level.
-                            let (root, projections) = self.lower_place(base)?;
-                            return self.address_chain(root, &projections, access, expr.span);
-                        }
-                        let owner = self.lower_expr(base)?;
-                        return self.borrow(owner, access);
-                    }
                 }
                 self.lower_call(expr, callee, arguments)
             }

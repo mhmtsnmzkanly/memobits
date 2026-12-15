@@ -54,21 +54,36 @@ impl Builder<'_> {
         let callee = self.capture(callee)?;
         let scope_start = self.owned_locals.len();
         let result = (|| {
-            let mut args = Vec::new();
-            for (index, (argument, parameter)) in
-                arguments.iter().zip(&signature.parameters).enumerate()
-            {
-                // A function value always names an internal function, so its
-                // arguments follow the same moves as a direct call's.
-                let direct = true;
-                let value = self.lower_call_argument(
-                    argument,
-                    parameter,
-                    direct,
-                    index + 1 < arguments.len(),
-                )?;
-                args.push(value);
-            }
+            let order = match &expr.kind {
+                ExprKind::Call { argument_order, .. } => argument_order.as_slice(),
+                _ => &[],
+            };
+            let args = if order.is_empty() {
+                let mut args = Vec::new();
+                for (index, (argument, parameter)) in
+                    arguments.iter().zip(&signature.parameters).enumerate()
+                {
+                    args.push(self.lower_call_argument(
+                        argument,
+                        parameter,
+                        true,
+                        index + 1 < arguments.len(),
+                    )?);
+                }
+                args
+            } else {
+                let mut args = vec![None; arguments.len()];
+                for (position, &index) in order.iter().enumerate() {
+                    let value = self.lower_call_argument(
+                        &arguments[index],
+                        &signature.parameters[index],
+                        true,
+                        position + 1 < order.len(),
+                    )?;
+                    args[index] = Some(value);
+                }
+                args.into_iter().collect::<Option<Vec<_>>>()?
+            };
             self.emit(
                 expr.span,
                 InstructionKind::Call {
@@ -137,10 +152,19 @@ impl Builder<'_> {
             } if (direct_string || direct_list || direct_aggregate_lend)
                 && matches!(parameter.access, Access::Borrow | Access::Share) =>
             {
+                let ref_access = self
+                    .expressions
+                    .get(&self.id(argument))
+                    .and_then(|fact| fact.builtin_method)
+                    .and_then(|method| match method {
+                        BuiltinMethod::Reference(access) => Some(access),
+                        _ => None,
+                    });
                 match &conversion.kind {
-                    ExprKind::Field { base, name }
-                        if ((name == "borrow" && parameter.access == Access::Borrow)
-                            || name == "share")
+                    ExprKind::Field { base, .. }
+                        if ((ref_access == Some(Access::Borrow)
+                            && parameter.access == Access::Borrow)
+                            || ref_access == Some(Access::Share))
                             && matches!(
                                 base.kind,
                                 ExprKind::Call { .. }
@@ -411,8 +435,7 @@ impl Builder<'_> {
         right: &Expr,
     ) -> Option<Operand> {
         let selected = self.selected_operators[&self.id(expr)].clone();
-        let negate_result =
-            matches!(expr.kind, ExprKind::Binary { ref operator, .. } if operator == "!=");
+        let negate_result = self.negated_operators.contains(&self.id(expr));
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let lhs = self.lower_expr(left)?;

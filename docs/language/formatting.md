@@ -2,7 +2,7 @@
 
 `mb fmt` rewrites Memobits sources to one canonical style. The style is the one
 the runnable guide already uses, made precise; the binding decision is in
-[decisions.md](decisions.md#source-formatting-2026-11-25-architect-default-stage-5-step-1).
+[language rules](rules.md#14-tests-and-formatting).
 Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md#formatting).
 
 ## Guarantees
@@ -35,7 +35,7 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
 | Indentation | 4 spaces; tabs never emitted. |
 | Width | Lines are at most 100 characters where a break is possible. A line holding a single unbreakable token (such as a long string literal) may exceed it. |
 | Braces | The opening brace stays on the line of its header. |
-| Spacing | One space around binary operators, `=`, `:=`, `=>`, `->`, after `,` `:` `;`; none before `,` `;` `:` or around `.` `::` `..` `..=`; none after a unary operator or inside brackets; `T?` and `T ! E` as in the guide; `<<` and `>>` as one operator. |
+| Spacing | One space around binary operators, `=`, `:=`, `=>`, `->` and after `,` `:` `;`. No space before `,` `;` `:`, around `.` `?.` `::` `..` `..=`, after a unary operator or inside brackets. Write `T?` and `T ! E` as in the guide. Keep `<<` and `>>` together. |
 | Generics | `Name<A, B>` with no inner spaces. A `<` that begins a generic argument list is told apart from a comparison using the syntax tree. |
 | Top-level items | One blank line between items. Consecutive items that are each written on one line and had no blank line between them stay adjacent (runs of `use` lines, one-line functions and types). Leading comments belong to the item below them. |
 | Blank lines in bodies | Preserved, collapsed to at most one, and removed at the start and end of a body. |
@@ -43,20 +43,20 @@ Usage and exit codes are in the [CLI README](../../crates/memobits-cli/README.md
 | Source-chosen expansion | A body, `match`, struct literal, struct type, record or array written over several lines (a newline right after its opening bracket) stays expanded; one written on a single line stays on one line when it fits and breaks otherwise. |
 | Blocks | `{ a; b }` stays inline when written inline and it fits (`fn apply(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }`); otherwise one statement per line. An `if`/`else` chain written inline is kept inline only if the whole chain fits, otherwise every block of the chain is expanded and each `}` is followed by ` else`. |
 | `match` | One arm per line when expanded. A comma follows every expression arm (including the last); no comma follows an arm whose body starts with `{`, `if` or `match`. |
-| Long expressions | Break before `&&` and `||` (or before `+`/`-` when there is no `&&`/`||`) with one extra indent. Call arguments and parameters break one per line. A closure or block as the last argument stays on the call line. |
-| Member chains | A chain stays on one line when it fits. When it does not, each member selector starts on its own line with one extra indent, for example `.map(...)`. |
+| Long expressions | Break before `&&` and `\|\|` (or before `+`/`-` when there is no `&&`/`\|\|`) with one extra indent. Call arguments and parameters break one per line. A closure or block as the last argument stays on the call line. |
+| Member chains | A chain stays on one line when it fits. A broken chain starts each `.` or `?.` selector on its own line with one extra indent. |
 | `where` | Stays where the source put it: on the header line, or on its own indented line. |
 | `type` with `extend` | `type Name { ... } extend {` and `type Name [ ... ] extend {` stay on one line. Enum variant lists have no inner spaces: `[A, B(i32)]`. |
 
 ### Before and after
 
 ```text
-fn  main( )->i32{let a:=1+2*3;  // keep me
+fn  main( )->i32 ! Error{let a:=1+2*3;  // keep me
     Ok( a )}
 ```
 
 ```text
-fn main() -> i32 {
+fn main() -> i32 ! Error {
     let a := 1 + 2 * 3; // keep me
     Ok(a)
 }
@@ -69,17 +69,6 @@ fn f() -> i32 {
     let total := combine(first_value_long_name, second_value_long_name, third_value_long_name, 4, 5);
     if first_condition_is_long(a) && second_condition_is_long(b) && third_condition_is_long(c) && fourth(d) { 1 } else { 0 }
 }
-```
-
-Long member chains break before each selector. String literal tokens remain
-byte-for-byte unchanged, so a single long literal can exceed the width limit:
-
-```text
-let result := source
-    .first_long_method()
-    .second_long_method()
-    .third_long_method();
-let message := "a single long literal stays intact even when its line exceeds the width limit...";
 ```
 
 ```text
@@ -99,6 +88,18 @@ fn f() -> i32 {
     } else {
         0
     }
+}
+```
+
+Long member chains break before each selector. A single long string
+literal stays intact even when it exceeds the width limit.
+
+```text
+fn f() {
+    let value := source
+        .first_long_method_name_for_more_width()
+        .second_long_method_name_for_more_width()
+        .third_long_method_name_for_more_width();
 }
 ```
 
@@ -194,10 +195,6 @@ reformatted.
 
 ## Known limits
 
-- `docs/ideas/proposed-language-guide.mb` is a historical proposal that does
-  not parse; `mb fmt` reports its syntax errors and leaves it alone.
 - Dense block comments inside an expression can move a line across the
   100-column limit between the first and second formatting pass; the
   self-check then reports PE008 instead of writing the file.
-- Method chains and string concatenations are not broken at `.`; only the
-  operators and lists above are break points.

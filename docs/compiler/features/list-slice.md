@@ -5,7 +5,7 @@
 > checkpoint sections are historical and retain limits that later work may
 > have removed. See the [roadmap](../../roadmap.md) for current status.
 
-[Accepted collection and ownership decisions](../../language/decisions.md) define `List<T>`
+[Accepted collection and ownership language rules](../../language/rules.md) define `List<T>`
 as a homogeneous dynamic collection and `array<T, N>` as fixed-length.
 A `let` owner cannot mutate its elements. Primitive elements can be read
 by value, `get` uses `Option` for absence, and later removal of an owned

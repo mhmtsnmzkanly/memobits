@@ -3,7 +3,7 @@
 Current executable syntax, checked against the December 2026 Phase F baseline.
 This is a compact reference, not a new specification. See the
 [builtins and standard operations](builtins-and-stdlib.md),
-[accepted decisions](decisions.md), [runnable guide](../../examples/guide/README.md)
+[language rules](rules.md), [runnable guide](../../examples/guide/README.md)
 and [known limits](known-limits.md). Snippets are illustrative fragments unless
 a complete program is shown; the linked guide contains executable tests.
 
@@ -23,22 +23,25 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Immutable / mutable binding | `let n := 1;` / `var n := 1;` |
 | Explicit type | `let n: u32 = 1;` (not `:=`) |
 | Module constant | `const N: u32 = 4;`; `const T: array<u8, N> = [1, 2, 3, 4];` |
-| Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }`; `fn f() -> i32 defaults 42 { return; }` evaluates the fallback on a valueless exit |
+| Function / tail result | `fn inc(n: i32) -> i32 { n + 1 }`. In `fn f() -> i32 defaults 42 { return; }` the fallback runs on a valueless exit. |
+| Direct call | `fn add(a: i32, b: i32 = 1) -> i32 { a + b }`. Both `add(41)` and `add(b: 2, a: 40)` return `42`. Positional arguments come first. |
 | Branch | `if n > 0 { 1 } else { 0 }` |
 | Loop | `loop { if done { break; } }`; `loop if cond { ... }`; `loop i in 0..5 { ... }` |
 | Record | `type Point { x: i32, y: i32 }`; `Point { x: 1, y: 2 }` |
 | Enum | `type State [Ready, Done]`; `State::Ready` (no trailing declaration semicolon; payload-free enums are `Copy` and `PartialEq`) |
 | Derived error | `type MyErr: Error { pub detail: u32 }`; `Err(MyErr { code: 1, detail: 2 })` |
 | Interface & extend | `interface Draw { fn draw(borrow self); }`; `extend Pt { ... }`; `extend Pt of Draw { ... }` (`Self`); `fn make(x: i32) -> Self` without `self` is an associated function, called `Pt::make(1)` |
-| Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`; `type Boxed<T> where T: Draw { ... }` |
+| Generics & bounds | `fn f<T, const N: u32>(x: array<T, N>) where T: Draw`, `type Boxed<T> where T: Draw { ... } extend { ... }` |
 | Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |
 | Optional / result | `i32?`, `i32 ! Error`, `i32 ?! Error` |
+| Optional access | `branch?.leaf?.value`, `branch?.leaf?.add(2)`. An absent receiver skips the access and its arguments. |
 | Heap box (Core) | `let b: Box<T> = Box(value);`; `let v := unbox(b);` (`use alloc::Box;` remains accepted) |
-| Import | `use alloc::List;`; `use model;`; `use model::Point;` |
+| Import / re-export | `use model;`, `use model::Point;`, `pub use math::double as twice;`. Core `List` and `Box` need no import. |
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
-| Build & host FFI | `[build] alloc = false`; `[host] profile = "cli"`; `extern fn read_scalar() -> u32;`; `extern fn write_str(text: string);`; `extern fn read_line() -> string?;`; `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` |
+| CLI console | Declare each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) in `project.toml` under the `cli` profile and bind it with `extern fn`. |
+| Line input | `extern fn read_line() -> string?;` needs `alloc = true`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
 ## Ownership, collections and outcomes
 
@@ -49,10 +52,10 @@ fn update(p: share Point) { p.x = 42; }
 
 Use `read(p.borrow())` and, for a mutable owner, `update(p.share())`. String
 literals can also be passed directly to a `borrow string` parameter. An owned
-aggregate call result can be passed to a direct internal `borrow` parameter
-with `make().borrow()` for the duration of that call.
+aggregate call result can be lent to a direct internal call with
+`make().borrow()` or `make().share()` for the duration of that call.
 The access mode follows the colon in named parameters. A bare type is owned;
-primitives copy, but aggregate owners move. Do not implicitly move a field
+primitives and payload-free enums copy, but other owners move. Do not implicitly move a field
 or indexed element out of its parent. For supported places, use
 `replace(place, value)` or `swap(a, b)`; same-collection dynamic indices are
 supported, and equal runtime indices make `swap` a no-op.
@@ -108,8 +111,9 @@ mb run app.wasm
 mb exec app.wasm
 ```
 
-Use `mb fmt` to apply canonical formatting. Build with `--tests` for a test
-artifact; an ordinary application build excludes tests. Supply
+Use `mb fmt` to apply canonical formatting. `mb check` includes test bodies.
+Use `mb build --tests` for a test artifact. An ordinary application build
+skips type checking test bodies and excludes them from the artifact. Supply
 `--project project.toml` to run/exec an artifact requiring host imports.
 `exec` requires a Wasmtime-enabled CLI. See the [CLI reference](../../crates/memobits-cli/README.md)
 for options and the [guide commands](../../examples/guide/README.md) for a

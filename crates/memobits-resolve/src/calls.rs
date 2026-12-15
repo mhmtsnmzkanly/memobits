@@ -362,6 +362,7 @@ impl CallDesugarer<'_> {
                 callee,
                 arguments,
                 argument_names,
+                argument_order,
                 ..
             } => {
                 self.expr(callee);
@@ -377,7 +378,14 @@ impl CallDesugarer<'_> {
                 if let Some((fn_name, params)) = resolved {
                     let has_defaults = params.iter().any(|p| p.default.is_some());
                     if !argument_names.is_empty() || has_defaults {
-                        self.desugar_call(span, &fn_name, &params, arguments, argument_names);
+                        self.desugar_call(
+                            span,
+                            &fn_name,
+                            &params,
+                            arguments,
+                            argument_names,
+                            argument_order,
+                        );
                     }
                 } else if !argument_names.is_empty() {
                     self.error(
@@ -404,8 +412,10 @@ impl CallDesugarer<'_> {
         params: &[Parameter],
         arguments: &mut Vec<Expr>,
         argument_names: &mut Vec<Option<String>>,
+        argument_order: &mut Vec<usize>,
     ) {
         let mut slots: Vec<Option<Expr>> = vec![None; params.len()];
+        let mut order = Vec::new();
         let mut seen_named = false;
         let mut had_error = false;
 
@@ -435,6 +445,7 @@ impl CallDesugarer<'_> {
                         continue;
                     }
                     slots[index] = Some(arg);
+                    order.push(index);
                 }
                 Some(name) => {
                     seen_named = true;
@@ -457,6 +468,7 @@ impl CallDesugarer<'_> {
                         continue;
                     }
                     slots[param_index] = Some(arg);
+                    order.push(param_index);
                 }
             }
         }
@@ -467,6 +479,7 @@ impl CallDesugarer<'_> {
                 reordered.push(arg);
             } else if let Some(default) = &params[index].default {
                 reordered.push(default.clone());
+                order.push(index);
             } else {
                 self.error(
                     10,
@@ -482,6 +495,9 @@ impl CallDesugarer<'_> {
 
         if !had_error {
             *arguments = reordered;
+            if !order.iter().copied().eq(0..params.len()) {
+                *argument_order = order;
+            }
         }
     }
 }

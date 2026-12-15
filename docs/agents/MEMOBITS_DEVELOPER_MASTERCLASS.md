@@ -1,18 +1,17 @@
 # Memobits Developer Masterclass
 
-> **Canonical agent learning resource.** This file teaches the shipped language and tools as verified at the revision below. It is not a promise that every implemented boundary is stable. When compiler, runtime, host, or library behavior changes, update this file in the same change; see [Maintenance and source map](#maintenance-and-source-map).
+> **Agent learning resource.** Start here for worked examples and development workflows. The [language rules](../language/rules.md) define accepted behavior. Check the [runnable guide](../../examples/guide/README.md) for tested examples and the [validation ledger](#validation-ledger-and-known-gaps) for the scope of past checks.
 
 ## Metadata and scope
 
 | Field | Value |
 |---|---|
 | Repository | `https://github.com/mhmtsnmzkanly/memobits` |
-| Branch inspected | `main` (`origin/HEAD`) |
-| Commit inspected | `b03eec0d1a6194eaaabcaf185dc3f28e4abf38b9` |
-| Commit date | 2026-12-14 |
+| Branch inspected | `main` |
+| Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Verified date | 2026-12-14 |
+| Last targeted review | 2026-12-15 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -232,7 +231,11 @@ Use `let x := expr;` for inference, `let x: T = expr;` for an explicit immutable
 
 ### Functions, parameters, and control flow
 
-Function declaration is `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-> R` for Unit. An owned parameter takes an aggregate; `borrow T` reads through a loan; `share T` mutates through an exclusive loan. Internal named functions and methods can use tail results. `if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds are evaluated once, left to right, before iteration; bounds share an integer type. `break` outside a loop reports `TE020`; `continue` outside a loop reports `TE021`.
+Declare a function with `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-> R` for Unit. An owned parameter takes an aggregate, `borrow T` reads through a loan, and `share T` mutates through an exclusive loan. Internal named functions and methods can use tail results.
+
+[Direct function calls](../language/rules.md#8-functions-and-closures) accept positional arguments followed by named arguments. Supply each parameter once or omit it if it has a default such as `c: i32 = 3`. In the [guide's ordered pair test](../../examples/guide/src/functions.mb), `ordered_pair(b: first, a: second)` evaluates the expression for `b` before the one for `a` and uses the default for `c`. Use positional arguments for methods and function values. A function's `defaults` expression supplies a missing return value.
+
+`if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds share an integer type and are evaluated once, left to right, before iteration. `break` outside a loop reports `TE020` and `continue` reports `TE021`.
 
 `match value { Pattern => expr, ... }` handles enums, outcomes, structs and supported primitive literals. Use a wildcard/binding when needed. Boolean matches must cover both values; other infinite literal domains need `_` or a binding. Guards (`pattern if condition => ...`) are checked but guarded arms do not establish exhaustiveness. Assignment inside a match arm needs a block. Pattern match is not an unrestricted destructuring/move facility: respect the ownership rules below.
 
@@ -242,7 +245,7 @@ Function declaration is `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-
 
 Module constants use an explicit type: `const MAX: u32 = 8;` or `pub const MAX: u32 = 8;`. Supported compile-time values are integer/floating primitives, bool, char and string, from literals/constants and admitted operators; calls, blocks, arrays other than supported const arrays, `if`, `match`, and interpolation of runtime values are not general constant expressions. `u32` constants may size arrays and generic const parameters. Cycles are `LE004`; unsupported constant expressions `LE005`; static overflow/division/shift failures use `LE001`–`LE003`. Constants are in the value namespace and imported/qualified like other public names.
 
-Integer literals default to `i32` when unconstrained (untyped bitwise expressions default `u32`); float literals default to `f64`. Decimal, `0x`, `0b`, `0o`, and underscores are supported. Current executable language accepts suffixes such as `42u32`, `0xFF_u8`, `1.5f32`; an older inventory claims suffixes are absent, but the current guide, quick reference and parser/test baseline affirm suffix support. Trust the executable tests. A literal with an impossible contextual range is rejected.
+Integer literals default to `i32` when unconstrained (untyped bitwise expressions default `u32`); float literals default to `f64`. Decimal, `0x`, `0b`, `0o`, and underscores are supported. Numeric suffixes such as `42u32`, `0xFF_u8` and `1.5f32` select a type. A literal with an impossible contextual range is rejected.
 
 Primitive match patterns support integer, bool, char, string, constants, alternatives `p | q`, and guards. Floats can be matched only by wildcard/binding, not a float literal; float constants are not patterns. Enum variants take precedence over a same-named constant. Alternative patterns must bind the same names/types.
 
@@ -326,7 +329,7 @@ Nested lists are supported and recursively release contents. `outer.push(inner)`
 
 ### Loan and move errors, and repairs
 
-* **`BE001` / `BE001`-class moved owner or `TE022` projection move:** after `let b = a;`, `a` is no longer usable if it was an owner. Pass `a.borrow()`/`a.share()` instead when ownership should stay. To take an element use `pop`/`remove` or `replace`.
+* **Moved owner (`BE001`) or projection move (`TE022`).** After `let b := a;`, `a` is no longer usable if it was an owner. Pass `a.borrow()`/`a.share()` instead when ownership should stay. To take an element use `pop`/`remove` or `replace`.
 * **`BE005` overlapping loan:** end the earlier loan's last use before mutating/moving the owner. Do not keep a read view live across a `share` call. For dynamic same-List/array indices, prefer `swap(a[i], a[j])`, which has a special checked implementation; equal runtime indices are a no-op. It does not make arbitrary overlapping loans valid.
 * **`TE017` on call argument/receiver (`SE002` in invalid declaration grammar):** put the mode after the colon (`item: borrow T`, `item: share T`) and convert at call site. Use a named binding where an unsupported temporary-borrow shape is involved. Direct internal borrows of supported aggregate call results exist, but do not assume every temporary or nested projection can escape.
 * **`BE005` after iteration:** a loop over non-copyable elements holds read-only element loans; collect indices first or use a while/range loop with mutation after each read's final use.
@@ -338,7 +341,9 @@ Minimal reproduction strategy: reduce to one owner, one conflicting operation, a
 
 `T?` means `Some(T)` or `None`; `T ! E` means `Ok(T)` or `Err(E)`; `T ?! E` is optional success inside a result (`Result<Option<T>, E>` shape), so `Ok(None)` differs from `Err(e)`. Constructors are `Some(v)`, `None`, `Ok(v)`, `Err(e)`. `Option<T>`, `Result<T,E>`, `Attempt<T,E>` are removed legacy spellings and produce `TE001` with replacement guidance.
 
-The built-in `Error` has public `code: u32`; derived errors use `type ParseError: Error { pub code: u32, pub offset: i32? }`. An ordinary enum is not a valid `E`. A derived error is nominal and may contain admitted fields; more complex owned/error boundary shapes remain constrained. `Utf8Error` is compiler-provided with `code` and optional `offset`.
+[Optional chaining](../language/rules.md#5-evaluation-order-and-expressions) requires an optional receiver. In the [guide](../../examples/guide/src/enums_outcomes.mb), `empty?.leaf?.add(bump(9))` skips `bump` and yields `None` if either receiver is absent. Each access evaluates its receiver once. A successful access wraps a plain result in `Some` and passes an optional result through unchanged.
+
+The built-in `Error` has a public `code: u32` field. A derived error such as `type ParseError: Error { pub line: u32 }` inherits it. Initialize both fields with `ParseError { code: 1, line: 7 }`. An ordinary enum cannot serve as `E`. `Utf8Error` is compiler-provided with `code` and optional `offset`.
 
 Outcome predicates `is_some`, `is_none`, `is_ok`, `is_err` borrow and do not move. `match` reads or consumes according to the matched place and bindings. `try expr else { fallback }` unwraps an optional/result in an expression; on failure the handler must yield the success type or diverge. `try expr else error { ... }` binds the owned error (only for `Result`). `try value;` as a statement discards a failure; `target = try expr;` installs success and leaves target unchanged on failure. Postfix `?` propagates `None` or `Err(e)` when compatible with the enclosing return outcome. It does not catch runtime traps. Use explicit `match` when the fallback differs by variant or when preserving `Ok(None)` matters.
 
@@ -470,46 +475,34 @@ fn main() -> i32 {
     var by_user: KeyMap<User, i32> = KeyMap::new();
     by_user.put(User { id: 7, revision: 2 }, 42);
     let query := User { id: 7, revision: 0 };
+    let score := by_user.read(query.borrow(), fn(value) => value.copy());
+    assert(score.is_some());
     let taken := by_user.take(query.borrow());
     assert(taken.is_some());
     42
 }
 ```
 
-The embedded and package-loaded versions of similarly named collections have
-distinct module/type identities. Do not pass a `Queue`, `Map`, or other type
-from one mechanism across a module boundary that expects the other. Keep the
-same type source on both sides of an API. `libraries/collections/README.md`
-and the guide's `core_collections` and `collections` test modules describe the
-current package's linear-scan behavior and specialized key/value shapes.
+Choose one source for a collection on both sides of a module boundary.
+A package-loaded `Queue` and an embedded `Queue` are distinct types, even
+when their source is identical. Maps and sets scan entries linearly.
 
-The external package also contains compatibility copies of some embedded
-collection source. The embedded collection names below do not need package
-imports; choose the external package copy only when the consuming graph
-intentionally imports that package's type identity.
-
-| Type | Available shape and important API |
+| Collection | Key operations and ownership |
 |---|---|
-| `Queue<T>` | `new`, `with_capacity`, `try_reserve`, `try_enqueue` (`T?`: None success, Some rejected value), `enqueue`, `dequeue` (removes first and shifts), `len`, `capacity`, `shrink`. |
-| `IntSet` | `u32` keys; `new`, `with_capacity`, `try_reserve`, `try_insert -> bool?` (Some(true) added, Some(false) duplicate, None allocation refused), `insert -> bool`, `contains`, `remove`, `len`, `capacity`, `shrink`. |
-| `IntMap<V>` | `u32` keys; `new`, `with_capacity`, `try_reserve`, `try_put(key,value) -> V?` (None success/replacement; Some(value) allocation refused), `put`, `remove`, `len`, `capacity`, `shrink`. Only `IntMap<i32>` adds copying `get_or(key,fallback) -> i32`; a generic non-removing value read is not provided. |
-| `Map<K,V>` | Despite the generic name, current source provides specializations for `string -> i32` and `i32 -> i32`, not general hashing/equality. `new`, `with_capacity`, contains/get_or/put/try_put/remove, reserve/capacity/len/shrink. String `try_put` returns displaced/rejected key in `string?`; integer version returns `i32?`. Inspect exact current source before depending on edge ownership semantics. |
-| `Set<T>` | Current specializations are `string` and `i32`, not arbitrary generic keys. String and integer constructors have `_i32` suffix for integer forms. `contains`, `insert`, `try_insert`, `remove`, reserve/capacity/len/shrink. String `try_insert` returns `(bool,string?)`; integer returns `bool?`. |
-| `KeyIdentity`, `KeySet<T>`, `KeyMap<K,V>` | User key abstraction. `KeyIdentity.key_id(borrow self) -> u32`; equal numeric IDs define identity, not general equality/hash. KeySet has insert/try_insert/contains/remove. KeyMap has put/try_put/try_insert_entry/contains/take/remove. `take` removes and returns stored `(K,V)`; there is no non-removing owned value read. |
+| `Queue<T>` | `try_enqueue` returns `None` on success or `Some(value)` on refusal. `dequeue` removes the first item and shifts the others. |
+| `IntSet`, `IntMap<V>` | Keys are `u32`. Set `try_insert` returns `Some(true)` for insertion, `Some(false)` for a duplicate or `None` on refusal. Map `try_put` returns the rejected value or `None` after insertion or replacement. Only `IntMap<i32>` has `get_or`. |
+| `Set<i32>`, `Map<i32,i32>` | Use `new_i32()` or `with_capacity_i32(n)` for signed keys. Refusal results match `IntSet` and `IntMap<i32>`. |
+| `Set<string>`, `Map<string,i32>` | Use `new()` or `with_capacity(n)`. Lookup borrows the key and compares UTF-8 bytes. Set `try_insert` returns an insertion flag and the rejected key on refusal. Map `try_put` returns `Some(key)` only on refusal. Replacement keeps the stored key and returns `None`. |
+| `KeySet<T>`, `KeyMap<K,V>` | Import these from the source package. Equal `KeyIdentity.key_id()` values identify one entry. `KeyMap.try_put` keeps the original key on replacement and returns the incoming pair on refusal. `try_insert_entry` can retry that pair. |
 
-Signatures and ownership details for the less familiar source types:
-
-* `Queue<T>`: `new()`, `with_capacity(u32)`, `try_reserve(share self,u32)->bool`, `try_enqueue(share self,T)->T?`, `enqueue(share self,T)`, `dequeue(share self)->T?`, `len(borrow self)->u32`, `capacity(borrow self)->u32`, `shrink(share self)`. Queue storage is FIFO; `dequeue` removes index zero and shifts the remaining elements.
-* `IntSet`: constructors `new()` and `with_capacity(u32)`; `try_insert(share self,u32)->bool?` encodes duplicate as `Some(false)` and allocation refusal as `None`; `insert(...)->bool`, `contains(borrow self,u32)->bool`, `remove(share self,u32)->bool`, and common reserve/capacity/len/shrink operations.
-* `IntMap<V>`: `new()`, `with_capacity(u32)`, `try_put(share self,u32,V)->V?`, `put(share self,u32,V)`, `remove(share self,u32)->bool`, and common reserve/capacity/len/shrink. `try_put` returns the incoming value on refused allocation, but returns None on insertion or replacement. `get_or(borrow self,u32,i32)->i32` exists only for `IntMap<i32>`; there is no general `get` returning `V`.
-* `Map<string,i32>`: `new()`, `with_capacity(u32)`, `contains(borrow self,borrow string)->bool`, `try_put(share self,string,i32)->string?`, `put(share self,string,i32)`, `get_or(borrow self,borrow string,i32)->i32`, and `remove(share self,borrow string)->bool`. Keys compare exact UTF-8 bytes without normalization. `try_put` returns the incoming key only when a new slot cannot be reserved; replacement drops the equal incoming key and updates the mapped integer.
-* `Map<i32,i32>`: `new_i32()`, `with_capacity_i32(u32)`, `contains(borrow self,i32)->bool`, `try_put(share self,i32,i32)->i32?`, `put(share self,i32,i32)`, `get_or(borrow self,i32,i32)->i32`, `remove(share self,i32)->bool`. Generic `Map<K,V>` also exposes `try_reserve(share self,u32)->bool`, `capacity/len(borrow self)->u32`, and `shrink(share self)`.
-* `Set<string>`: `new()`, `with_capacity(u32)`, `contains(borrow self,borrow string)->bool`, `insert(share self,string)->bool`, `try_insert(share self,string)->(bool,string?)`, and `remove(share self,borrow string)->bool`. `try_insert` returns `(false,Some(value))` on allocation refusal, `(false,None)` for duplicate, `(true,None)` on insertion.
-* `Set<i32>`: `new_i32()`, `with_capacity_i32(u32)`, `contains(borrow self,i32)->bool`, `insert(share self,i32)->bool`, `try_insert(share self,i32)->bool?` (`Some(false)` duplicate, `Some(true)` inserted, `None` allocation refusal), `remove(share self,i32)->bool`. Generic Set also exposes `try_reserve`, `capacity`, `len`, `shrink`.
-* `KeySet<T> where T: KeyIdentity`: `new()`, `with_capacity(u32)`, `try_reserve(share self,u32)->bool`, `capacity/len(borrow self)->u32`, `contains(borrow self,borrow T)->bool`, `try_insert(share self,T)->(bool,T?)`, `insert(share self,T)->bool`, `remove(share self,borrow T)->bool`, `shrink(share self)`. Identity is the implementor's `key_id()` value.
-* `KeyMap<K,V> where K: KeyIdentity`: `new()`, `with_capacity(u32)`, `try_reserve(share self,u32)->bool`, `capacity/len(borrow self)->u32`, `contains(borrow self,borrow K)->bool`, `try_put(share self,K,V)->(K,V)?`, `put(share self,K,V)`, `try_insert_entry(share self,(K,V)?)->(K,V)?`, `take(share self,borrow K)->(K,V)?`, `remove(share self,borrow K)->bool`, `shrink(share self)`. A failed insertion returns both incoming owners. `take` is the ownership-transferring read; there is no borrowed value getter.
-
-Before using any map/set API, inspect the signature table and choose the right key model. These are linear scans; they are suitable for small sets/maps and deterministic/simple use, not a claim of hash-table performance. Do not implement your own dynamic array: use List. Do not invent `HashMap`, generic `get`, `String.contains`, or UTF-8 APIs by familiar names; they are not provided under those names.
+`KeyMap.read(query.borrow(), reader)` lends the value to a
+`borrow fn(borrow V) -> R` callback and returns `Some(result)`. A miss returns
+`None` without calling the reader. The loan ends when the callback returns.
+Copy a primitive with `value.copy()` inside the reader or use `take` to
+remove and own the stored `(K,V)` pair. See the [collection API](../../libraries/collections/README.md)
+and the [embedded](../../examples/guide/src/core_collections.mb) and
+[package](../../examples/guide/src/collections.mb) examples for capacity,
+duplicate and retry behavior.
 
 ### `core::ops` reference
 
@@ -520,6 +513,13 @@ Operator mappings supported for user nominal types: `+ Add`, `- Sub`, `* Mul`, `
 ### Source modules and visibility
 
 Each `.mb` file under the configured source root is a module named by its relative path without extension (nested path segments form module paths). A module import can be `use model;`, `use model::Point;`, or grouped `use model::{Point, make};`; aliases are supported. Public names need `pub`, and a public type's fields each need their own `pub` for external reads/writes. Private items are module-local. `use module;` also brings public extensions into method resolution; selective names alone do not.
+
+To expose a public declaration through another module, use
+`pub use text::byte_length as reexported_byte_length;` as in
+[`functions.mb`](../../examples/guide/src/functions.mb). The
+[consumer](../../examples/guide/src/ownership.mb) calls
+`functions::reexported_byte_length("abc")`. A plain `use` stays private.
+See [modules and visibility](../language/rules.md#12-modules-and-visibility).
 
 Root-level `extern fn` declarations are required for CLI console imports. A child module can use root wrappers (`pub fn put(s: borrow string) { write_str(s); }`) and imports from root. Circular `use` between root and child is accepted for this wrapper pattern. Prefer a one-directional application design when possible, with host wrappers at the edge.
 
@@ -579,9 +579,18 @@ Other host services, standard input/output/error as separate streams, filesystem
 
 ### Core Wasm, Wasmtime, and Component Model
 
-`mb build` emits a core module by default; `mb run` executes core through Wasmi and `mb exec` executes core through Wasmtime. `mb build --component` emits a Component when Wasmtime/component support is compiled; `mb exec` can invoke supported Components. `mb run`/`mb test` do not select a component and continue to use core Wasm. A Component is not simply a core module with an implied WASI interface.
+`mb build` emits a core Wasm module by default. `mb run` and `mb test`
+use Wasmi. The default CLI also provides Wasmtime for `mb exec` and
+Component support for `mb build --component`. See the
+[Component example](../../examples/topics/component/README.md).
 
-The Component boundary is `Experimental`/bounded. Application entry is zero-argument. Supported results include Unit, primitives, primitive options through nesting depth 32, supported `T ! Error`/`T ?! Error` shapes, direct String/List through 16 nested List levels, supported public records/enums/fixed arrays. Library functions require explicit export aliases and only supported signatures; borrowed String optional results have narrowly defined `from` forms. WIT adapters copy/clean owned canonical values; unsupported visibility, generic, reference, Box/recursive, unit aggregate field, multi-field enum payload or deeper List shapes are rejected. CLI `mb exec` invokes supported zero-argument exports; use an external Component API host to call parameterized library exports. WIT package identity/versioning and a stable external ABI are not established. Check the Component manifest, validator, and end-to-end integration tests for the exact signature.
+The [Component contract](../language/component-model-contract.md) defines
+the supported signatures and limits. These include scalar options through
+32 levels, outcomes with root or supported derived errors, and selected
+String, List, record, enum and fixed-array shapes. Application entries
+take no arguments. Library functions require explicit export aliases.
+`mb exec` invokes supported zero-argument exports. Use an external
+Component host for parameterized library exports.
 
 ## Diagnostics, limits, and debugging
 
@@ -920,45 +929,34 @@ Type `add Write the launch notes`, `list`, `done`, `list`, `quit`. The interacti
 
 ## Validation ledger and known gaps
 
-### Claims validated by maintained repository evidence
+For current expectations, use the [guide README](../../examples/guide/README.md).
+It records the test summary and commands for checking source and standalone
+Wasm. The [examples catalog](../../examples/README.md) explains how the CLI
+suite checks each project's output.
 
-The shipped guide currently reports 307 tests. In this revision pass,
-`mb test --project examples/guide/project.toml` reran all 307 successfully.
-The CLI, API tables, Component contract, dependency contract, diagnostics,
-and limits were reconciled against implementation and maintained tests.
+### Review history
 
-### Examples in this document
+The 2026-12-15 review covered named argument evaluation, optional access,
+re-exports, `drop`, collection reads and Component limits. The external
+`containers` example returned `Result: i32(42)` in an isolated project.
+The guide passed its source and standalone Wasm tests. Source, Wasmi and
+Wasmtime runs returned `Result: Ok(i32(42))`.
 
-The generic `first_or` fragment is explicitly illustrative because its bound
-is intentionally undefined. The embedded collections, external `containers`
-package, small patterns, CLI output, and complete task-list source were
-checked in isolated temporary projects as summarized below.
+The earlier validation at `b03eec0d1a6194eaaabcaf185dc3f28e4abf38b9`
+on 2026-12-14 covered the examples below. The generic `first_or` fragment
+remains illustrative because its bound is intentionally undefined.
 
-| Item | Verified result in this revision |
+| Example | Earlier result |
 |---|---|
-| Guide source project | `mb test`: 307 passed; `mb check`, `mb fmt --check`, and source run passed. |
-| Guide test artifact | `mb build --tests` succeeded; standalone `mb test FILE.wasm`: 307 passed. |
-| Guide application artifacts | Core Wasm built; standalone `mb run` and `mb exec` each printed `Result: Ok(i32(42))`. |
-| `small_patterns` | `mb check`, `mb fmt --check`, `mb test` passed; 3 tests; source returned `Result: i32(42)`. |
-| `cli_interaction` | `mb check`, `mb fmt --check`, `mb test` passed; source printed `Hello from Memobits` and returned `Result: i32(0)`. |
-| Embedded Core collections | Minimal Core `Queue`/`IntSet` example checked and its test passed (1 test). An `import = []` source dependency manifest was parsed and checked. |
-| External `containers` example | `KeyIdentity`, `KeySet`, and `KeyMap` manifest/import/code checked; source run returned `Result: i32(42)`. |
-| Complete task-list application | `mb check`, `mb fmt --check`, and 2 tests passed. Source `mb run`, standalone `mb run`, and `mb exec` handled the documented stdin session and displayed the completed task. |
-| Components and all ABI shapes | Existing contract and integration tests reviewed; no claim that every documented boundary shape was independently executed in this pass. |
-
-The guide and independently tested Memobits projects account for 313 passing
-tests (307 guide + 3 small-pattern + 1 Core-collections + 2 task-list tests).
-The CLI interaction and external package example were compiled and run but
-contain no `test fn` assertions. `markdownlint-cli2` v0.24.2 reported zero
-issues with MD013 (line length), MD060 (table alignment), and MD004
-(unordered marker style) disabled for this reference's existing formatting.
-The document's 23 fenced blocks were balanced and all relative inline-link
-targets existed. `git diff --check` passed.
+| Guide | Source and standalone tests passed. Source, Wasmi and Wasmtime runs returned `Result: Ok(i32(42))`. |
+| `small_patterns` | Three tests passed and the source run returned `Result: i32(42)`. |
+| `cli_interaction` | The source run printed `Hello from Memobits` and returned `Result: i32(0)`. |
+| Embedded collections | The Core `Queue` and `IntSet` test passed. A source dependency with `import = []` passed project checks. |
+| Task-list application | Two tests passed. Source and standalone runs handled the documented input and displayed the completed task. |
 
 ### Known limits and unverified behavior
 
 * CLI crate version is `0.1.0`, but no independent language version is declared and `mb --version` is unsupported (`PE004`).
-* Numeric literal suffixes are supported (`LANG-13`, `TYPE-01` in the current feature inventory) and exercised by guide tests.
 * “Core” is not one conventional standard-library module: core intrinsics, `core::ops`, compiler-embedded collections, and the external source collection package have distinct availability and type identities.
 * No general web/browser, filesystem, network, arbitrary WASI, or native execution host is shipped. WebAssembly generation alone does not provide these capabilities.
 * This revision did not run the entire Cargo workspace suite or every Component/package ABI shape. Compiler `check`, selected crate tests, and successful examples do not establish behavior for every higher-order, generic, ownership, host, or backend combination.
@@ -1104,7 +1102,7 @@ subset.
 
 [`docs/compiler/architecture-modernization/README.md`](../compiler/architecture-modernization/README.md)
 is an execution plan, not evidence that its proposed architecture exists.
-Its `progress.md` ledger, `HANDOFF.md`, and `CORE_GOAL.md` record sequencing,
+Its `progress.md` ledger and `core-and-collections.md` record sequencing,
 current handoff, and constraints for that program. Read them for a compiler
 modernization task together with the root `AGENTS.md`, current architecture,
 accepted language decisions, and package-specific verification gates. The
@@ -1135,7 +1133,7 @@ The following references are for maintenance/traceability; an agent learning the
 | Types, generics, interfaces, intrinsics | `crates/memobits-analysis/`, `crates/memobits-core/src/intrinsics.rs`, `core::ops` registry/tests. |
 | Ownership, loans, move errors | `crates/memobits-ownership/`; ownership integration tests and `examples/guide/src/ownership.mb`. |
 | Typed IR and lowering | `crates/memobits-ir/`, `crates/memobits-analysis/src/lower.rs`; IR validation tests. |
-| Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/wasm-backend.md`, backend tests, artifact tests. |
+| Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/architecture.md` (backend reference), backend tests, artifact tests. |
 | Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and codegen helpers; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
 | Source collections | `libraries/collections/src/api.mb`, `libraries/collections/project.toml`, guide collection tests. |
 | CLI, build/test/run/fmt/lock/LSP | `crates/memobits-cli/src/main.rs`, `project_commands.rs`, `execution.rs`, `testing.rs`, `formatting.rs`, `lsp.rs`; CLI integration tests and README. |
@@ -1146,4 +1144,4 @@ The following references are for maintenance/traceability; an agent learning the
 | Component boundary | `crates/memobits-cli/src/component.rs`, entry/package ABI metadata and tests; `docs/language/component-model-contract.md`; `examples/topics/component/`. |
 | Tests and formatting rules | CLI `testing.rs`/`formatting.rs`; `examples/guide/README.md`, `docs/language/formatting.md`, guide topic test modules. |
 
-Use `docs/language/decisions.md` for accepted design intent and `docs/language/feature-inventory.md` / `known-limits.md` as cross-checks, but verify changed behavior against current implementation and tests. Roadmap proposals are not shipped features.
+Use `docs/language/rules.md` for the binding rules and `docs/language/feature-inventory.md` / `known-limits.md` as cross-checks, but verify changed behavior against current implementation and tests. Roadmap proposals are not shipped features.
