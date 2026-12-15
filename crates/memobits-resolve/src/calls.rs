@@ -5,14 +5,21 @@ use memobits_syntax::{
     Block, Expr, ExprKind, ItemKind, Parameter, Pattern, PatternKind, StatementKind,
 };
 
-use crate::Resolution;
+use crate::{field_defaults::Defaults, Resolution};
 
-pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
+pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution, defaults: &Defaults) {
     let mut signatures: BTreeMap<(String, String), Vec<Parameter>> = BTreeMap::new();
     let mut module_imports: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
 
     for (module_name, source) in &resolution.modules {
         let mut imports = BTreeMap::new();
+        if let Some(prelude) = resolution.module_preludes.get(module_name) {
+            for (alias, path) in prelude {
+                if let Some((module, name)) = path.rsplit_once("::") {
+                    imports.insert(alias.clone(), (module.to_owned(), name.to_owned()));
+                }
+            }
+        }
         for item in &source.syntax.items {
             match &item.kind {
                 ItemKind::Function {
@@ -38,46 +45,110 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
     let module_names: Vec<String> = resolution.modules.keys().cloned().collect();
     let mut diagnostics = Vec::new();
 
-    for module_name in module_names {
-        let imports = &module_imports[&module_name];
-        let reexports: BTreeMap<(String, String), (String, String)> = {
-            let mut map = BTreeMap::new();
-            for (mod_name, src) in &resolution.modules {
-                for item in &src.syntax.items {
-                    if let ItemKind::Use {
-                        public: true,
-                        path,
-                        alias,
-                        ..
-                    } = &item.kind
-                    {
-                        if path.len() >= 2 {
-                            let export_name = alias
-                                .clone()
-                                .unwrap_or_else(|| path.last().unwrap().clone());
-                            let target_mod = path[..path.len() - 1].join("::");
-                            let target_name = path.last().unwrap();
-                            if let Some(resolved) =
-                                resolution.resolve_reexport(&target_mod, target_name)
-                            {
-                                map.insert((mod_name.clone(), export_name), resolved);
-                            }
-                        }
+    let reexports: BTreeMap<(String, String), (String, String)> = {
+        let mut map = BTreeMap::new();
+        for (mod_name, src) in &resolution.modules {
+            for item in &src.syntax.items {
+                if let ItemKind::Use {
+                    public: true,
+                    path,
+                    alias,
+                    ..
+                } = &item.kind
+                {
+                    if path.len() >= 2 {
+                        let export_name = alias
+                            .clone()
+                            .unwrap_or_else(|| path.last().unwrap().clone());
+                        let target_mod = path[..path.len() - 1].join("::");
+                        let target_name = path.last().unwrap();
+                        let resolved = resolution
+                            .resolve_reexport(&target_mod, target_name)
+                            .unwrap_or_else(|| (target_mod, target_name.clone()));
+                        map.insert((mod_name.clone(), export_name), resolved);
                     }
                 }
             }
-            map
-        };
+        }
+        map
+    };
+    for module_name in module_names {
+        let imports = &module_imports[&module_name];
         let source = resolution.modules.get_mut(&module_name).unwrap();
         let mut desugarer = CallDesugarer {
             current_module: &module_name,
             imports,
+            defaults,
+            module_imports: &module_imports,
             signatures: &signatures,
             reexports: &reexports,
             scopes: Vec::new(),
             diagnostics: &mut diagnostics,
         };
-        for item in &mut source.syntax.items {
+        desugarer.module(&mut source.syntax);
+    }
+
+    resolution.diagnostics.extend(diagnostics);
+}
+
+struct CallDesugarer<'a> {
+    defaults: &'a Defaults,
+    module_imports: &'a BTreeMap<String, BTreeMap<String, (String, String)>>,
+    current_module: &'a str,
+    imports: &'a BTreeMap<String, (String, String)>,
+    signatures: &'a BTreeMap<(String, String), Vec<Parameter>>,
+    reexports: &'a BTreeMap<(String, String), (String, String)>,
+    scopes: Vec<BTreeSet<String>>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+}
+
+/// Prepare a standalone module for type checking and lowering, keeping
+/// the original syntax borrowed when no field defaults are present.
+pub fn expand_field_defaults(
+    module: &memobits_syntax::Module,
+) -> Result<std::borrow::Cow<'_, memobits_syntax::Module>, Vec<Diagnostic>> {
+    use memobits_syntax::TypeDefinition;
+    use std::borrow::Cow;
+    if !module.items.iter().any(|item| matches!(&item.kind,
+        ItemKind::Type { definition: TypeDefinition::Struct(fields), .. } if fields.iter().any(|field| field.default.is_some())
+    )) {
+        return Ok(Cow::Borrowed(module));
+    }
+    let mut expanded = module.clone();
+    let mut defaults = Defaults::default();
+    defaults.register("", &mut expanded);
+    let mut diagnostics = Vec::new();
+    let signatures = expanded
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Function {
+                name, parameters, ..
+            } => Some(((String::new(), name.clone()), parameters.clone())),
+            _ => None,
+        })
+        .collect();
+    CallDesugarer {
+        current_module: "",
+        imports: &BTreeMap::new(),
+        defaults: &defaults,
+        module_imports: &BTreeMap::new(),
+        signatures: &signatures,
+        reexports: &BTreeMap::new(),
+        scopes: Vec::new(),
+        diagnostics: &mut diagnostics,
+    }
+    .module(&mut expanded);
+    if diagnostics.is_empty() {
+        Ok(Cow::Owned(expanded))
+    } else {
+        Err(diagnostics)
+    }
+}
+
+impl CallDesugarer<'_> {
+    fn module(&mut self, module: &mut memobits_syntax::Module) {
+        for item in &mut module.items {
             match &mut item.kind {
                 ItemKind::Function {
                     parameters,
@@ -85,17 +156,17 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
                     default_result,
                     ..
                 } => {
-                    desugarer.scopes.push(
+                    self.scopes.push(
                         parameters
                             .iter()
                             .map(|parameter| parameter.name.clone())
                             .collect(),
                     );
                     if let Some(default) = default_result {
-                        desugarer.expr(default);
+                        self.expr(default);
                     }
-                    desugarer.block(body);
-                    desugarer.scopes.pop();
+                    self.block(body);
+                    self.scopes.pop();
                 }
                 ItemKind::Extension { methods, .. }
                 | ItemKind::InherentExtension { methods, .. } => {
@@ -107,12 +178,12 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
                                 .map(|parameter| parameter.name.clone())
                                 .collect();
                             scope.insert("self".to_owned());
-                            desugarer.scopes.push(scope);
+                            self.scopes.push(scope);
                             if let Some(default) = &mut method.default_result {
-                                desugarer.expr(default);
+                                self.expr(default);
                             }
-                            desugarer.block(body);
-                            desugarer.scopes.pop();
+                            self.block(body);
+                            self.scopes.pop();
                         }
                     }
                 }
@@ -120,20 +191,6 @@ pub(crate) fn desugar_named_and_default_calls(resolution: &mut Resolution) {
             }
         }
     }
-
-    resolution.diagnostics.extend(diagnostics);
-}
-
-struct CallDesugarer<'a> {
-    current_module: &'a str,
-    imports: &'a BTreeMap<String, (String, String)>,
-    signatures: &'a BTreeMap<(String, String), Vec<Parameter>>,
-    reexports: &'a BTreeMap<(String, String), (String, String)>,
-    scopes: Vec<BTreeSet<String>>,
-    diagnostics: &'a mut Vec<Diagnostic>,
-}
-
-impl CallDesugarer<'_> {
     fn error(&mut self, number: u16, span: Span, message: impl Into<String>) {
         self.diagnostics.push(Diagnostic {
             code: DiagnosticCode::new(Category::Type, number).expect("valid diagnostic code"),
@@ -329,10 +386,18 @@ impl CallDesugarer<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Struct { fields, .. } => {
-                for field in fields {
+            ExprKind::Struct { path, fields, .. } => {
+                for field in fields.iter_mut() {
                     self.expr(&mut field.value);
                 }
+                self.defaults.fill(
+                    self.current_module,
+                    path,
+                    fields,
+                    span,
+                    self.module_imports,
+                    self.reexports,
+                );
             }
             ExprKind::Block(body) => self.block(body),
             ExprKind::Function(function) => {

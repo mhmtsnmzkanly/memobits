@@ -578,3 +578,13 @@ impl Drop for Project2 {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn standalone_field_defaults_are_checked_and_lowered() {
+    lower("type P { x: i32 = 42 } fn main() -> i32 { let p := P {}; p.x }");
+    rejected(
+        "type P { x: i32 = false } fn main() {}",
+        "TE002",
+        "expected i32",
+    );
+}

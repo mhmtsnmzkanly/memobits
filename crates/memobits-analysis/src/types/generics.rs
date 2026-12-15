@@ -771,6 +771,7 @@ impl Checker {
         type_arguments: &[TypeArgument],
         arguments: &[Expr],
         expected: Option<&Ty>,
+        owner: Option<u32>,
     ) -> Ty {
         let ExprKind::Path(path) = &callee.kind else {
             unreachable!("guarded generic function path")
@@ -778,8 +779,29 @@ impl Checker {
         let Some(template) = self.generic_template_for(path) else {
             return Ty::Error;
         };
+        // Defaults on an alias use the already resolved arguments of its
+        // nominal target. Re-resolving written arguments here would use
+        // the construction site instead of the alias declaration scope.
+        let mut bindings = Bindings::default();
+        if template
+            .name
+            .starts_with(memobits_resolve::FIELD_DEFAULT_PREFIX)
+        {
+            if let Some(args) = owner.and_then(|id| self.table.generic_arguments(id)) {
+                for (param, arg) in template.generic_parameters.iter().zip(args) {
+                    match arg {
+                        ResolvedArgument::Type(ty) => {
+                            bindings.types.insert(param.name.clone(), ty);
+                        }
+                        ResolvedArgument::Integer(n) => {
+                            bindings.consts.insert(param.name.clone(), n);
+                        }
+                    }
+                }
+            }
+        }
         let Some(base) =
-            self.explicit_call_bindings(&template, Bindings::default(), type_arguments, expr.span)
+            self.explicit_call_bindings(&template, bindings, type_arguments, expr.span)
         else {
             for argument in arguments {
                 self.expr(argument, None);

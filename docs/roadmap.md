@@ -60,7 +60,7 @@ Add executable guide coverage before marking it shipped.
 6. Implemented [stepped and reversed loops and range values](../examples/guide/src/numbers.mb) (B6a and B6b, L09).
 7. Implemented [B7 contextual nominal enum unit variants](../examples/guide/src/enums_outcomes.mb). Payload variants remain later work.
 8. Implemented [B8 bodyless type construction](../examples/guide/src/aggregates.mb) with `Token()` (TYPE-04).
-9. Struct field default values (IDEA-05).
+9. Implemented [B9 per-instance struct field defaults](../examples/guide/src/aggregates.mb) (IDEA-05).
 10. Optional coalescing `??` (L14), including lazy evaluation of the fallback.
 11. Interpolation beyond plain identifiers (L19).
 12. Contextual record literals versus blocks, with the `$` fallback only if

@@ -7,8 +7,11 @@
 #![allow(clippy::too_many_arguments)]
 
 mod calls;
+pub use calls::expand_field_defaults;
 mod consts;
 mod extensions;
+mod field_defaults;
+pub use field_defaults::PREFIX as FIELD_DEFAULT_PREFIX;
 mod loader;
 mod names;
 mod symbols;
@@ -560,6 +563,7 @@ fn resolve_with_packages(
     let mut references = Vec::new();
     let mut symbol_uses = Vec::new();
     let mut unresolved_by_module = Vec::new();
+    let mut defaults = field_defaults::Defaults::default();
     let mut imports = BTreeMap::new();
     let loader = SourceLoader::new(project, packages, source_overrides, target);
     while let Some(reference) = pending.pop() {
@@ -624,6 +628,7 @@ fn resolve_with_packages(
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         };
+        defaults.register(&module, &mut parsed.module);
         let mut names = BTreeSet::new();
         for item in &parsed.module.items {
             let name = match &item.kind {
@@ -1115,7 +1120,7 @@ fn resolve_with_packages(
         result.diagnostics.extend(diagnostics);
     }
     result.modules.remove(templates::ALLOC_MODULE);
-    calls::desugar_named_and_default_calls(&mut result);
+    calls::desugar_named_and_default_calls(&mut result, &defaults);
     extensions::check_extension_conformance(project, &mut result, packages);
     let mut symbols = SymbolTable::from_resolution(&result);
     for (site, (module, name)) in symbol_uses {
@@ -1127,6 +1132,8 @@ fn resolve_with_packages(
 
 fn find_declaration(syntax: &Module, definition_name: &str) -> Option<(bool, bool, bool)> {
     syntax.items.iter().find_map(|item| match &item.kind {
+        // A generated initializer cannot be selected as an entry or export.
+        ItemKind::Function { name, .. } if name.starts_with(field_defaults::PREFIX) => None,
         // Test functions cannot be named from any source.
         ItemKind::Function { test: true, .. } => None,
         ItemKind::Const {

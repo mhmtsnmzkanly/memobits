@@ -12,6 +12,7 @@ a code can have several causes.
 | Situation | Current rule / alternative |
 | --- | --- |
 | SE002 on parameter access or binding | Write `name: borrow T`, `name: share T`; receiver mode precedes self. Use `let x := value` or `let x: T = value`. |
+| Struct defaults | A struct literal as a function parameter default still hits TE017. Construct it in an ordinary binding or pass it at the call site. For qualified generic literals, import the type before constructing it. |
 | Bodyless types | Construct `type Token;` with `Token()`. `Token {}` is TE023. An alias can construct the same value, but use the declared type name for associated functions such as `Token::make()`. |
 | SE002 on enum syntax | Write `type State [Ready, Done]` without a declaration semicolon; not pub enum. |
 | SE002 "syntax nesting is too deep" | Expressions, blocks, types and patterns nest at most 256 levels (`memobits_syntax::MAX_NESTING`). Every link of an operator, call, field or `else if` chain counts one level. Split the code into `let` bindings or helper functions. |

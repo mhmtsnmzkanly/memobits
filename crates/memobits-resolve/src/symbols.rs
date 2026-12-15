@@ -137,6 +137,7 @@ impl SymbolTable {
 
 fn declaration_info(kind: &ItemKind) -> Option<(SymbolKind, &str, bool)> {
     match kind {
+        ItemKind::Function { name, .. } if name.starts_with(crate::field_defaults::PREFIX) => None,
         ItemKind::Function {
             public,
             external,

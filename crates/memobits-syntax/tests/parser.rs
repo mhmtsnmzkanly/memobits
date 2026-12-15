@@ -1655,3 +1655,31 @@ fn postfix_updates_leave_adjacent_arithmetic_alone() {
         );
     }
 }
+
+#[test]
+fn field_default_expressions_round_trip() {
+    let source = "type P { x: i32, y: i32 = 1 + 2, z: i32 = compute(3), }";
+    let parsed = parse(SourceId(0), source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Type {
+        definition: memobits_syntax::TypeDefinition::Struct(fields),
+        ..
+    } = &parsed.module.items[0].kind
+    else {
+        panic!()
+    };
+    assert!(fields[0].default.is_none());
+    assert!(matches!(
+        fields[1].default.as_ref().unwrap().kind,
+        ExprKind::Binary { .. }
+    ));
+    assert!(matches!(
+        fields[2].default.as_ref().unwrap().kind,
+        ExprKind::Call { .. }
+    ));
+    let formatted = memobits_syntax::format::format_source(SourceId(0), source).unwrap();
+    assert_eq!(
+        memobits_syntax::format::format_source(SourceId(0), &formatted).unwrap(),
+        formatted
+    );
+}

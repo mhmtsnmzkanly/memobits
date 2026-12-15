@@ -2335,21 +2335,7 @@ impl Checker {
                     annotation,
                     value,
                 } => {
-                    let annotation = annotation.as_ref().map(|ty| {
-                        if ty.path.first().is_some_and(|part| part == "\0enum") {
-                            self.type_path(ty)
-                        } else {
-                            let ty = &self.substitute_generic_arguments(ty);
-                            let resolved = self.report_type_resolution(
-                                ty,
-                                self.table.resolve_local(&self.module, ty),
-                            );
-                            if self.specialization_registry.is_some() {
-                                self.check_type_bounds(&resolved, ty.span);
-                            }
-                            resolved
-                        }
-                    });
+                    let annotation = annotation.as_ref().map(|ty| self.type_path(ty));
                     self.allow_array_value(value);
                     let previous = self.concat_destination;
                     self.concat_destination = Some(value as *const Expr as usize);
@@ -3064,6 +3050,9 @@ impl Checker {
         (if flow.falls { tail_ty } else { Ty::Never }, !flow.falls)
     }
     fn expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Ty {
+        self.expr_in_field(expr, expected, None)
+    }
+    fn expr_in_field(&mut self, expr: &Expr, expected: Option<&Ty>, owner: Option<u32>) -> Ty {
         let id = self.facts.as_mut().map(|facts| {
             let id = ExprId(facts.next_expr);
             facts.next_expr += 1;
@@ -3073,6 +3062,7 @@ impl Checker {
         let mut string_method = None;
         let mut builtin_method = None;
         let ty = self.expr_impl(
+            owner,
             expr,
             expected,
             id,
@@ -7900,6 +7890,7 @@ impl Checker {
     }
     fn expr_impl(
         &mut self,
+        owner: Option<u32>,
         expr: &Expr,
         expected: Option<&Ty>,
         id: Option<ExprId>,
@@ -7925,7 +7916,7 @@ impl Checker {
                         .contains_key(expanded.strip_prefix("self::").unwrap_or(&expanded))
                 })) =>
             {
-                self.generic_identity_call(expr, callee, type_arguments, arguments, expected)
+                self.generic_identity_call(expr, callee, type_arguments, arguments, expected, owner)
             }
             ExprKind::Path(path)
                 if self.contextual_variant(path, expr.span, expected).is_some() =>
@@ -9888,6 +9879,15 @@ impl Checker {
                 let mut seen: Vec<&str> = Vec::new();
                 // Field initialisers are checked (and later evaluated) in source order.
                 for init in fields {
+                    if info.is_none()
+                        && matches!(&init.value.kind, ExprKind::Call { callee, .. }
+                        if matches!(&callee.kind, ExprKind::Path(path)
+                            if path.last().is_some_and(|name| name.starts_with(memobits_resolve::FIELD_DEFAULT_PREFIX))))
+                    {
+                        // The literal already failed resolution. A generated
+                        // default has no concrete type arguments to check.
+                        continue;
+                    }
                     let declared = info
                         .and_then(|info| info.fields.iter().find(|field| field.name == init.name));
                     if let Some(info) = info {
@@ -9915,7 +9915,11 @@ impl Checker {
                     if expected_field == Some(Ty::String) {
                         self.concat_destination = Some(&init.value as *const Expr as usize);
                     }
-                    let actual = self.expr(&init.value, expected_field.as_ref());
+                    let owner = match &target {
+                        Ty::Struct(id, _) => Some(*id),
+                        _ => None,
+                    };
+                    let actual = self.expr_in_field(&init.value, expected_field.as_ref(), owner);
                     self.concat_destination = previous_concat;
                     self.reject_extraction(&init.value, &actual);
                     if let Some(want) = &expected_field {
@@ -10037,13 +10041,18 @@ impl Checker {
 /// TE020 and TE021 belong to `check_control_flow`; ownership is not checked here.
 /// A function with a non-Unit result must have a tail value or provable returns.
 pub fn check_types(module: &Module) -> Vec<Diagnostic> {
-    check_standalone(module, CheckMode::Types).0
+    match memobits_resolve::expand_field_defaults(module) {
+        Ok(expanded) => check_standalone(&expanded, CheckMode::Types).0,
+        Err(diagnostics) => diagnostics,
+    }
 }
 
 /// Check a standalone module and retain canonical local and expression facts.
 /// This returns no facts if type or control-flow diagnostics exist.
 /// Unsupported array element storage, including references, reports TE017.
 pub fn check_typed_module(module: &Module) -> Result<TypedModule, Vec<Diagnostic>> {
+    let expanded = memobits_resolve::expand_field_defaults(module)?;
+    let module = expanded.as_ref();
     let (mut diagnostics, functions, types) = check_standalone(module, CheckMode::Execution);
     diagnostics.extend(crate::check_control_flow(module));
     if diagnostics.is_empty() {

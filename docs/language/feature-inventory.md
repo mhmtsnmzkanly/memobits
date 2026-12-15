@@ -98,7 +98,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 
 | ID | Status | Supported scope | Evidence |
 | --- | --- | --- | --- |
-| AGG-01 | Shipped | Complete struct literals, empty structs, field access, whole moves and internal calls. | [struct_pattern_shorthand_and_empty_record](../../examples/guide/src/aggregates.mb) |
+| AGG-01 | Shipped | Struct literals with per-instance defaults, empty structs, field access, whole moves and internal calls. | [field_defaults](../../examples/guide/src/aggregates.mb), [struct_pattern_shorthand_and_empty_record](../../examples/guide/src/aggregates.mb) |
 | AGG-02 | Shipped | Whole-struct destructuring checks field visibility and completeness. | [destructure_heap_owning_structs](../../examples/guide/src/ownership.mb) |
 | AGG-03 | Shipped | String-owning records support whole-owner transfer and cleanup in supported nested layouts. | [string_struct_with_nested_heap_owner_and_list](../../examples/guide/src/aggregates.mb) |
 | AGG-04 | Partial | Direct calls can borrow or share temporary records with owned strings. Stored temporary loans and indirect calls remain gated. | [borrow_string_struct](../../examples/guide/src/ownership.mb), [borrow_temporary_record_for_direct_call](../../examples/guide/src/aggregates.mb) |

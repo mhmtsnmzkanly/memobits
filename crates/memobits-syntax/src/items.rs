@@ -203,7 +203,13 @@ impl Parser {
                     let name = self.name()?;
                     self.expect(":")?;
                     let ty = self.ty()?;
+                    let default = if self.eat("=") {
+                        Some(self.expr(0)?)
+                    } else {
+                        None
+                    };
                     fields.push(Field {
+                        default,
                         span: self.span(start),
                         public,
                         name,

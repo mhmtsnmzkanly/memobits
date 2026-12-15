@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B9 and C1 are the next independent tracks.
+  B10 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,31 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B9 per-instance field defaults
+
+2026-12-15, baseline `8bb235c`. Evaluate explicit fields in source order,
+then omitted defaults in declaration order. Private initializers resolve
+in the defining module and receive concrete generic arguments. Generic
+defaults are checked at specialization. The [known limits](../../language/known-limits.md)
+cover construction syntax. Astra 6.3 High checked aliases, visibility,
+shadowing, generic types, ownership, repeated fixed-memory construction
+and duplicate declarations. The B8 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49590935746) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 47 CLI, 17 analysis, 67 parser and
+50 resolver tests passed, none ignored. Formatting and Clippy passed.
+The [guide](../../../examples/guide/README.md) passed 327 tests from
+source and standalone test Wasm. Source, Wasmi, Wasmtime and Component
+returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test field_defaults --test named_argument_order --test h3_generics --test bodyless_values --test lsp --no-fail-fast
+cargo test --locked -p memobits-analysis --test structs
+cargo test --locked -p memobits-syntax --test parser
+cargo test --locked -p memobits-resolve
+cargo clippy --locked -p memobits-syntax -p memobits-resolve -p memobits-analysis --all-targets -- -D warnings
+```
 
 ### B8 bodyless values
 

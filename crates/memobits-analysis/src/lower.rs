@@ -138,6 +138,8 @@ pub fn lower_module(
     package: &str,
     module_path: &[String],
 ) -> Result<Program, Vec<Diagnostic>> {
+    let expanded = memobits_resolve::expand_field_defaults(module)?;
+    let module = expanded.as_ref();
     let facts = check_typed_module(module)?;
     let constant_errors = crate::constants::check_module(module, &facts.functions);
     if !constant_errors.is_empty() {

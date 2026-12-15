@@ -66,6 +66,9 @@ pub(crate) fn resolve(module: &mut Module, diagnostics: &mut Vec<Diagnostic>) {
                     TypeDefinition::Struct(fields) => {
                         for field in fields {
                             resolver.ty(&mut field.ty);
+                            if let Some(default) = &mut field.default {
+                                resolver.expr(default);
+                            }
                         }
                     }
                     TypeDefinition::Enum(variants) => {

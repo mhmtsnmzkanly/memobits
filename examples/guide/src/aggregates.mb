@@ -29,6 +29,19 @@ test fn bodyless_values() {
     assert(moved.opaque_kind());
 }
 
+// Explicit fields override their defaults. Every instance gets a fresh List.
+type WorkQueue { capacity: i32 = 8, items: List<i32> = [] }
+
+test fn field_defaults() {
+    var first := WorkQueue {};
+    let second := WorkQueue { capacity: 16 };
+    assert(first.capacity == 8);
+    assert(second.capacity == 16);
+    first.items.push(42);
+    assert(first.items.len() == 1);
+    assert(second.items.len() == 0);
+}
+
 type GuideCounter { value: i32 } extend {
     fn doubled(borrow self) -> i32 { self.value * 2 }
 }

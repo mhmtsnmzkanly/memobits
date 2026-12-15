@@ -124,6 +124,16 @@ records and generics.
 - `type Name { fields }` declares a struct, `type Name [ variants ]` an enum,
   `type Name;` a bodyless nominal type and `type Name = Other;` an alias.
   Empty structs are allowed. Empty enums are rejected.
+- A named struct field may provide an initializer, as in
+  `type Settings { retries: i32 = 3 }`. Evaluate explicit fields in written
+  order, then omitted defaults in declaration order. Supplying a field skips
+  its default entirely. Each construction evaluates its own defaults and
+  owns the results. A default has the declared field type and resolves names
+  in the declaring module, with no implicit receiver or access to the
+  caller's locals. The same field visibility checks apply. Missing required
+  fields and duplicate initializers are TE023. Defaults create no implicit
+  `Type::default` method. A generic default is checked when a concrete
+  construction uses it, like a generic function specialization.
 - `type Token;` has one fieldless value, constructed as `Token()`. Each call
   produces an owned value with ordinary move and borrowing rules. Inside
   its extension, `Self()` constructs the extended type. Aliases
@@ -518,7 +528,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Struct field default values, evaluated per instance.
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;
   comprehensions.

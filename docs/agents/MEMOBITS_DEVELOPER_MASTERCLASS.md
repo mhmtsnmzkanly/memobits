@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `27a13e8` plus B8 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `8bb235c` plus B9 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -255,7 +255,7 @@ Primitive match patterns support integer, bool, char, string, constants, alterna
 
 `i8/i16/i32/i64`, `u8/u16/u32/u64`, `f32/f64`, `bool`, `char`, `Unit`, lowercase `string`, tuples `(A, B)`, fixed arrays `array<T, N>`, Lists `List<T>`, records, enums, optional/result forms, Box and function types are supported in described contexts. `char` is one Unicode scalar and distinct from `u32`; `char as u32` extracts a code point and `char::from_u32(n) -> char?` validates a code point.
 
-Struct syntax: `type Point { x: i32, y: i32 }`; construction initializes every field: `Point { x: 4, y: 2 }`. Fields and declarations are private by default; write `pub` for cross-module access. Type aliases use `type Row = array<i32, 3>;`. Empty records are constructible. Anonymous records/enums are supported in bounded type contexts; use named nominal types for public APIs and application data models. Reordered fields retain shape; nominal types retain identity.
+Struct syntax: `type Point { x: i32, y: i32 }`; construction initializes every field: `Point { x: 4, y: 2 }`. A field such as `y: i32 = 2` may be omitted. Explicit fields run first in written order, then omitted defaults run in declaration order in the declaring module. Each instance owns its own results. See [field_defaults](../../examples/guide/src/aggregates.mb) and [order tests](../../crates/memobits-cli/tests/field_defaults.rs). Fields and declarations are private by default; write `pub` for cross-module access. Type aliases use `type Row = array<i32, 3>;`. Empty records are constructible. Anonymous records/enums are supported in bounded type contexts; use named nominal types for public APIs and application data models. Reordered fields retain shape; nominal types retain identity.
 
 A bodyless declaration such as `type Token;` creates a distinct nominal type. Construct its single value with `Token()`, then move or borrow it like a struct. Empty structs use braces. See [bodyless_values](../../examples/guide/src/aggregates.mb) and [constructor tests](../../crates/memobits-cli/tests/bodyless_values.rs).
 

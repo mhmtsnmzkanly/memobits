@@ -166,6 +166,7 @@ pub struct Field {
     pub public: bool,
     pub name: String,
     pub ty: Type,
+    pub default: Option<Expr>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
