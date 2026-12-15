@@ -9,8 +9,10 @@ Record the revision, exact commands, results and remaining gaps for
 each change. A local pass applies only to the tested revision.
 
 - **Compiler.** [A1](#a1-owner-transfers) covers the three TE018 cases.
-  [A2](#a2-diagnostic-recovery) replaces the F38 name scan. Next is the
-  FW-07/F04 temporary receiver review in A3.
+  [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
+  [A3](#a3-temporary-receiver-review) records the receiver review.
+  A4 remains conditional on demand for record-only tuple transport.
+  B1 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -20,6 +22,50 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### A3 temporary receiver review
+
+2026-12-15. Compared FW-07 and F04 with the
+[ownership rules](../../language/rules.md#7-ownership-and-references),
+[guide](../../../examples/guide/src/aggregates.mb) and
+[receiver limits](../../language/known-limits.md#temporary-owners-f04).
+No receiver rule or lowering changed.
+
+- The [F04 suite](../../../crates/memobits-cli/tests/f04_temporary_fields.rs)
+  exercises owned, borrowed and shared methods, including boxed receivers.
+  The [memory suite](../../../crates/memobits-cli/tests/fw07_memory_stability.rs)
+  covers normal and early exits. Boxed List mutation and direct temporary
+  shares are supported, superseding the earlier F04d and projected-borrow
+  restrictions.
+- Negative cases now distinguish TE017 for unsupported temporary loans
+  from TE006 for writes to temporary places. Added stored and indirect
+  `share` cases. The nested Box test checks TE017 for a consuming receiver
+  and runs the explicit `unbox` form from source and Wasm.
+  Moving an owned fixed-array element or part of a named owner remains TE022.
+- The [List tests](../../../crates/memobits-cli/tests/cli_cases/lists.rs)
+  still gate some block-wrapped and indirect receivers. Discarding a block
+  ending in a fresh List call (`{ make() };`) is a separate TE018 limitation.
+  A1 covers moving a block-local owner into a consumer.
+
+Local verification covered compiler revision `c00c733` with the A3 tests
+on Linux, Rust 1.99.0, using the same settings as A2.
+
+- `cargo test --locked --workspace --no-fail-fast` passed 2,232 tests,
+  including all 25 F04 and 33 memory tests.
+- `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`
+  passed 1,151 tests. Both runs had zero failures and zero ignored tests.
+  The light build still warns about the unused `capped_fixture` in
+  `h4_box.rs`.
+- `cargo build --locked -p memobits-cli` and
+  `bash .github/scripts/cli-smoke.sh debug default` passed. The same build
+  with `--no-default-features` and
+  `bash .github/scripts/cli-smoke.sh debug light` passed, including the
+  expected PE004 for `exec`.
+- The [guide](../../../examples/guide/README.md) passed all 317 tests from
+  source and standalone test Wasm. Source, Wasmi, Wasmtime and Component
+  runs returned `Ok(i32(42))`. The executable language did not change.
+- The [documentation checks](../../../.github/CI.md#documentation-checks)
+  passed for 108 Markdown files and 9 routing tests.
 
 ### A2 diagnostic recovery
 

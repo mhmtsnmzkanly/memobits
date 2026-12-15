@@ -53,16 +53,22 @@ a code can have several causes.
 
 ### Temporary owners (F04)
 
-Direct calls can borrow or share temporary aggregates and their supported
-fields and elements. A temporary List can receive mutating methods. The
-owner is released after the operation, including on early exit. Store the
-owner in a local if a reference must survive the call.
+Temporary structs and boxed structs support owned, `borrow` and `share`
+methods. A temporary List, including one in a Box, can be mutated with
+methods such as `push` and `pop`. The owner stays alive through argument
+evaluation and is released on completion or early exit.
 
-An owned field can move through temporary reference-free structs or tuples,
-through boxed structs at any depth, and through one temporary List index.
-For example, `bag().items[i].name` can move the name out of a temporary
-List element. Fixed-array elements cannot move out of a temporary array.
-See the [temporary owner tests](../../crates/memobits-cli/tests/f04_temporary_fields.rs).
+| Operation | Current boundary and workaround |
+| --- | --- |
+| Call an owned method on nested Boxes | A by-value method consumes one Box level (TE017). For a `Box<Box<Point>>` result, use `unbox(make()).eat()` to remove the outer Box first. |
+| Lend a temporary owner, field or element | Use `.borrow()` or `.share()` as an immediate argument to a direct internal call. Primitive fields and elements allow only `.borrow()`. For a stored loan, an indirect call or a string view, bind the owner first (TE017). |
+| Assign to a temporary field or index | Bind the owner with `var` before assigning (TE006). |
+| Read a temporary List | `make().get(0)` works for a direct call returning a List of primitives. Bind the result first for `({ make() }).get(0)` or `indirect().get(0)` (TE017). |
+| Move a field | Reference-free temporary structs, tuples, nested Boxes and a temporary List index support moves such as `bag().items[i].name`. Named owners and fixed-array elements remain protected (TE022). Use whole-owner destructuring or `replace` on a mutable place. |
+
+See the [temporary owner tests](../../crates/memobits-cli/tests/f04_temporary_fields.rs),
+[List receiver cases](../../crates/memobits-cli/tests/cli_cases/lists.rs)
+and [bounded-memory tests](../../crates/memobits-cli/tests/fw07_memory_stability.rs).
 
 ### Overlapping loans (BE005)
 

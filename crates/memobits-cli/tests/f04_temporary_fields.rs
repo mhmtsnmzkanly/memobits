@@ -1,4 +1,4 @@
-//! Read scalar fields from temporary aggregate call results.
+//! Temporary owner reads, moves, method receivers and loan boundaries.
 mod common;
 use common::Fixture;
 
@@ -35,10 +35,10 @@ fn temporary_fields_do_not_grant_owner_or_reference_access() {
         "project.toml",
         "[package]\nname='f04-negative'\nentry='main::main'\n",
     );
-    for body in [
-        "let reference := make().x.borrow();",
-        "let reference := make().label.view(0, 1);",
-        "make().x = 5;",
+    for (body, code) in [
+        ("let reference := make().x.borrow();", "TE017"),
+        ("let reference := make().label.view(0, 1);", "TE017"),
+        ("make().x = 5;", "TE006"),
     ] {
         f.write(
             "src/main.mb",
@@ -53,7 +53,7 @@ fn main() {{ {body} }}
         let output = f.run(&["check"]);
         assert!(!output.status.success(), "accepted {body}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("TE0"), "{body}: {stderr}");
+        assert!(stderr.contains(code), "{body}: {stderr}");
     }
 }
 
@@ -235,6 +235,8 @@ fn main() -> u32 { tuple_sum(tuple().borrow()) + array_sum(array().borrow()) + s
 
     for body in [
         "let r := make().borrow();",
+        "let r := make().share();",
+        "let indirect := take; indirect(make().share());",
         "inspect({ make().borrow() });",
         "let indirect := inspect; indirect(make().borrow());",
         "inspect(other().borrow());",
@@ -256,7 +258,7 @@ fn main() {{ {body} }}
         let result = f.run(&["check"]);
         assert!(!result.status.success(), "accepted {body}");
         let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(stderr.contains("TE0"), "{body}: {stderr}");
+        assert!(stderr.contains("TE017"), "{body}: {stderr}");
     }
 }
 
@@ -381,7 +383,10 @@ fn main() -> u32 { var calls: u32 = 0; let value := values(calls.share())[index(
     assert!(wasm.status.success(), "{wasm:?}");
     assert_eq!(wasm.stdout, b"Result: i32(22)\n");
 
-    for body in ["let r := texts()[0].borrow();", "texts()[0] = \"x\";"] {
+    for (body, code) in [
+        ("let r := texts()[0].borrow();", "TE017"),
+        ("texts()[0] = \"x\";", "TE006"),
+    ] {
         f.write(
             "src/main.mb",
             format!(
@@ -395,7 +400,7 @@ fn main() {{ {body} }}
         let result = f.run(&["check"]);
         assert!(!result.status.success(), "accepted {body}");
         let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(stderr.contains("TE0"), "{body}: {stderr}");
+        assert!(stderr.contains(code), "{body}: {stderr}");
     }
 }
 
@@ -844,4 +849,37 @@ fn main() -> u32 {{
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(code), "{body}: {stderr}");
     }
+}
+
+#[test]
+fn consuming_a_temporary_box_receiver_requires_one_box_level() {
+    let f = Fixture::new("memobits-f04-nested-box");
+    f.write(
+        "project.toml",
+        "[package]\nname='nested-box'\nentry='main::main'\n",
+    );
+    let declarations = "type Point { x: i32 } extend { fn eat(self) -> i32 { self.x } }
+fn make() -> Box<Box<Point>> { Box(Box(Point { x: 42 })) }";
+    f.write(
+        "src/main.mb",
+        format!("{declarations} fn main() -> i32 {{ make().eat() }}"),
+    );
+    let rejected = f.run(&["check"]);
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        stderr.contains("TE017") && stderr.contains("consumes one Box level"),
+        "{stderr}"
+    );
+    f.write(
+        "src/main.mb",
+        format!("{declarations} fn main() -> i32 {{ unbox(make()).eat() }}"),
+    );
+    let source = f.run(&["run"]);
+    assert!(source.status.success(), "{source:?}");
+    assert_eq!(source.stdout, b"Result: i32(42)\n");
+    let build = f.run(&["build", "--output", "nested-box.wasm"]);
+    assert!(build.status.success(), "{build:?}");
+    let wasm = f.run(&["run", "nested-box.wasm"]);
+    assert!(wasm.status.success(), "{wasm:?}");
+    assert_eq!(wasm.stdout, source.stdout);
 }
