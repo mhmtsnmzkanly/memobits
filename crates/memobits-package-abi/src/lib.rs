@@ -4,6 +4,7 @@
 // add indirection without clarifying the code, so the lint is allowed here.
 #![allow(clippy::too_many_arguments)]
 
+pub mod artifact;
 mod codec;
 mod layout;
 mod model;

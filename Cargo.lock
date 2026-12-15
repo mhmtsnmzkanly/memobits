@@ -555,8 +555,10 @@ dependencies = [
 name = "memobits-package-abi"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde",
  "serde_json",
+ "sha2",
  "wasm-encoder 0.263.0",
  "wasmparser 0.263.0",
 ]

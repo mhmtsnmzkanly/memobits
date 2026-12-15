@@ -73,9 +73,9 @@ Add executable guide coverage before marking it shipped.
 15. Implemented [checked byte views and endian cursors](../libraries/byte_io/README.md)
     for fixed byte arrays (L23). General collection slices remain unscheduled.
 16. Project manifest per host, permissions, self-describing artifacts and
-    CLI changes. Resolve the [header and manifest encoding](#research-list)
-    and preserve access to existing source-package interfaces such as
-    `KeyIdentity` during migration. Then select host capabilities from
+    CLI changes. The [header codec](language/artifact-header.md) is ready.
+    Integrate the postcard header and JSON locator, fix grants at startup
+    and preserve interface exports for source packages. Then select host capabilities from
     real applications under [WP-08a](compiler/architecture-modernization/work-packages.md#wp-08a--application-driven-host-capabilities).
 
 ### C. Tooling
@@ -104,8 +104,6 @@ Investigate and bring a recommendation; nothing here is accepted.
 | Topic | Question |
 | --- | --- |
 | Function-local `static` (from IDEA-04) | What are the costs: initialization order, storage duration, reentrancy, test isolation, Wasm globals versus memory? Adopt if the disadvantages are small. |
-| Wasm header and external manifest format | Which encoding for the artifact header (a custom section) and the external `<name>.json` manifest: JSON, a compact binary format (CBOR, postcard) or a custom one? Criteria: deterministic bytes, versioning, size, a Rust serde implementation, readability by other hosts, and keeping today's `memobits.*` sections separate or merging them. |
-| Permission check timing | Is the granted capability set fixed once at start (recommended, deterministic) or checked per call? How does a `required` capability avoid returning an error value? |
 | `readonly` struct fields (from IDEA-05) | What does it add over private fields with accessor functions? |
 | `on_panic` host hook (IDEA-11) | Is there a real use case? A trapped instance must never resume. |
 | Allocation policies per module or scope (M02) | Precedence and inheritance; a nested scope must not loosen `alloc = false`. |

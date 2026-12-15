@@ -25,6 +25,18 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### B16 Artifact codec
+
+2026-12-15, baseline `163e249`. The owner chose the [postcard header
+and JSON locator](../../language/artifact-header.md), separate ABI
+sections, grants fixed at startup and source interfaces in `[exports]`.
+CLI integration follows separately. Astra 6.3 High reviewed the codec.
+Formatting, 38 tests and Clippy passed.
+
+```sh
+cargo fmt --all -- --check && cargo test --locked -p memobits-package-abi && cargo clippy --locked -p memobits-package-abi --all-targets -- -D warnings
+```
+
 ### B15 Byte views and endian cursors
 
 2026-12-15, baseline `c84e68d`. The [source package](../../../libraries/byte_io/README.md)

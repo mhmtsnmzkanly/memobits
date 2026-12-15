@@ -637,8 +637,8 @@ project can build for several hosts (for example `cli` and later `web`):
   `[host.<name>.dependencies.<alias>]` adds host-specific dependencies.
 - `[exports]` (renamed from `[export]`) holds shared exports;
   `[host.<name>.exports]` holds host-specific ones. Exports name functions
-  and types only. Before migration, resolve how source packages that
-  currently export interfaces such as `KeyIdentity` will work.
+  and types. Source packages can also export interfaces such as
+  `KeyIdentity` through the same tables.
 - Host function imports are derived from `extern fn` declarations; the
   manifest lists only permissions. Types provided by a host are not
   supported.
@@ -657,8 +657,7 @@ project can build for several hosts (for example `cli` and later `web`):
   names the flag. A missing `optional` permission makes the capability's
   calls return an error value instead of trapping; the language gains a
   `Permission` type so a program can check what it was granted.
-- Whether the granted set is fixed once at start or checked per call is open
-  (recommended: fixed at start, so runs stay deterministic).
+- Fix the granted set once at startup for the entire run.
 
 **Self-describing artifacts.** An artifact carries a header (a Wasm custom
 section) with its package, kind (application or library), host, entry,
@@ -668,8 +667,8 @@ external manifest (`<name>.json`) beside the artifact that locates the
 module and its dependencies with hashes; permissions are not repeated there.
 The runner validates the Wasm, reads the header, resolves and hash-checks
 dependencies, checks permissions and then instantiates. Header and external
-manifest come from one serializable structure. Their encoding is a
-[research item](../roadmap.md#research-list).
+manifest come from one serializable structure. The [header](artifact-header.md)
+uses postcard and the external locator uses JSON. ABI sections stay separate.
 
 **Command line.**
 
