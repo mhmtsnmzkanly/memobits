@@ -15,7 +15,10 @@ interfaces, not stable cross-language ABIs (see the
 
 ## Now
 
-Start with compiler correctness. The [progress ledger](compiler/architecture-modernization/progress.md)
+The [architecture review](compiler/architecture-modernization/final-report.md)
+covers the changes through D5. The next compiler investigation is the
+[remaining temporary receiver cases](language/known-limits.md#temporary-owners-f04).
+The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test
 findings. The [Core and collections plan](compiler/architecture-modernization/core-and-collections.md#next-steps)
 maps MEM-01 acceptance criteria to regression tests. The [modernization plan](compiler/architecture-modernization/README.md)
@@ -29,8 +32,8 @@ recorded boundaries before proposing an extension.
 
 ## Work list
 
-Complete A first. B and C can then proceed independently, subject to the
-dependencies below. D follows measured need and the modernization gates.
+A covered compiler correctness before the B language changes and C editor
+work. D follows measured need and the modernization gates.
 For each [accepted language change](language/rules.md#15-accepted-not-implemented),
 pin down syntax, evaluation order, ownership, diagnostics and failure cases.
 Add executable guide coverage before marking it shipped.
@@ -98,7 +101,7 @@ Add executable guide coverage before marking it shipped.
 4. [Deferred](compiler/architecture-modernization/progress.md#d4-physical-library-gate). Physical Core and allocation library sources and trusted intrinsic
    declarations (Phase 6) require DG-2, evidence of need and WP-05c
    inlining from Phase 5 before WP-06a can start.
-5. Repeat the WP-09 final review at the final revision.
+5. Completed the [WP-09 review](compiler/architecture-modernization/final-report.md) of the final code revision.
 
 ## Research list
 

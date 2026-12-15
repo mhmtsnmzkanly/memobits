@@ -60,6 +60,7 @@ and the tests that check their output.
 
 - [Documentation index](docs/README.md) and [language rules](docs/language/rules.md)
 - [Compiler architecture](docs/compiler/architecture.md) and [modernization plan](docs/compiler/architecture-modernization/README.md)
+- [Architecture review and measurements](docs/compiler/architecture-modernization/final-report.md)
 - [Roadmap and priorities](docs/roadmap.md#work-list)
 
 ## Workspace

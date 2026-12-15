@@ -195,6 +195,9 @@ regression tests when moving the implementation they cover.
 
 ## 5. Completion
 
+The [WP-09 report](final-report.md) compares the work list branch with
+its main baseline and records verification and remaining risks.
+
 The program is complete only when all mandatory packages are verified, every
 deferred candidate has an explicit status and reason, no temporary adapter
 remains without an owner/removal plan, main is green, and the final report

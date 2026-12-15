@@ -8,6 +8,9 @@ the [language rules](../../language/rules.md) for behavior and the
 Record the revision, exact commands, results and remaining gaps for
 each change. A local pass applies only to the tested revision.
 
+- **Review.** The [WP-09 report](final-report.md) compares main
+  `4db2049` and code revision `846965b`. [D3](#d3-optimization-gate) and
+  [D4](#d4-physical-library-gate) remain deferred under DG-2.
 - **Compiler.** [A1](#a1-owner-transfers) covers the three TE018 cases.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
@@ -24,6 +27,23 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### D5 Final review
+
+2026-12-15. The [WP-09 report](final-report.md) compares `4db2049`
+with the last code revision `846965b`.
+[Full and Release CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49634573799)
+passed on Linux, macOS and Windows. Each platform uploaded both CLI and
+runner builds. [Fast CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49635764145)
+also passed on documentation revision `1a1e900`. The changes following
+`846965b` are documentation and measurement data only.
+
+Astra 6.3 High reviewed the architecture, checked the seven CSV files
+and reproduced the duplication, timing, memory and binary size figures.
+The optimized Rust CLI rebuild median rose 11.7%. The pinned debug
+rebuild median was unchanged. The [setup investigation](final-report.md#direct-main-comparison)
+isolates the Wasmi timing difference. The branch remains separate
+from main. Repeat main validation after integration.
 
 ### D5 Documentation checks
 
