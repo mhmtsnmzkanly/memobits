@@ -2319,3 +2319,23 @@ modules returned 42 with either import strategy.
 - Separate pre-existing gap recorded in known limits: a block tail that
   moves a block-local heap owner (`{ let x := pair(); x }`) fails IR
   validation (TE018) for any binding.
+
+### 2026-12-15 — F04 index and Box chain field moves
+
+- The temporary owner chain for field moves (`temporary_owner_chain` in
+  `types/arrays.rs`) now continues through `Box` levels at any depth and
+  through one index of a temporary List, directly or as a List field moved
+  out of a temporary owner. Each Box level is unboxed through the existing
+  `take_box_value` path and each List level uses the existing checked
+  `ListRemove` path, so no new IR or cleanup registration was added.
+  Every level is reference-free and consumed whole; siblings, remaining
+  elements and Box storage are released once.
+- Still gated: named owners and named Boxes (TE022), fixed-array elements
+  of a temporary array (TE022; the IR has no array element extraction),
+  stored temporary borrows (TE017), writes to temporary places (TE006).
+  Moving a named Box into a branch result consumes it (BE001 on later use).
+- Regression tests: `f04_temporary_fields.rs`
+  (`move_fields_through_temporary_list_indices_and_box_chains`, source,
+  Wasm, RE007 bounds trap, negative codes) and a memory-capped loop with
+  an early exit inside the index in `fw07_memory_stability.rs`. Guide test
+  `aggregates::move_fields_through_temporary_indices_and_boxes`.

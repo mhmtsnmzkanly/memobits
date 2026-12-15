@@ -943,3 +943,32 @@ fn main() -> u32 {{
         .sum();
     assert_bounded("temporary-tuple-destructure", &source, expected);
 }
+
+#[test]
+fn field_moves_through_temporary_list_indices_and_box_chains_stay_bounded() {
+    let text = text();
+    let source = format!(
+        r#"type Item {{ name: string, n: u32 }}
+type Bag {{ items: List<Item>, label: string }}
+type Mid {{ item: Item, extra: string }}
+type Deep {{ mid: Box<Mid>, other: string }}
+fn heap() -> string {{ let s := "{text}".concat(""); s }}
+fn items() -> List<Item> {{ [Item {{ name: heap(), n: 1 }}, Item {{ name: heap(), n: 2 }}] }}
+fn bag() -> Bag {{ Bag {{ items: items(), label: heap() }} }}
+fn deep() -> Box<Deep> {{ Box(Deep {{ mid: Box(Mid {{ item: Item {{ name: heap(), n: 5 }}, extra: heap() }}), other: heap() }}) }}
+fn early() -> u32 {{ let s := bag().items[{{ return 7; 0 }}].name; s.len() }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    var i: u32 = 0;
+    loop if i < {ITERATIONS} {{
+        let a := items()[i % 2].name;
+        let b := bag().items[1].name;
+        let c := deep().mid.item.name;
+        total += a.len() + b.len() + c.len() - 3 * {TEXT_BYTES} + early();
+        i += 1;
+    }}
+    total
+}}"#
+    );
+    assert_bounded("temporary-chain-field-moves", &source, 7 * ITERATIONS);
+}
