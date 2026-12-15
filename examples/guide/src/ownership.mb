@@ -1,8 +1,8 @@
 use text::{byte_is, byte_length};
 use collections::make_words;
 
-// `drop` consumes a whole named owner (`string`, `List<T>`, `Box<T>`, or any
-// owning aggregate) and releases it immediately.
+// `drop` consumes a whole named string, List<T>, or Box<T> owner
+// and releases it immediately. It accepts owned locals and parameters.
 // A mutable binding can be assigned again. A loan must end before drop.
 // A user binding or function named drop takes precedence.
 test fn explicit_drop() {

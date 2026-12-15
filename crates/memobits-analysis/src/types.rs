@@ -3896,7 +3896,7 @@ impl Checker {
             self.error(
                 17,
                 value.span,
-                "drop() requires a whole named owned String, List<u8>, or List<u32> local",
+                "drop() requires a whole named owned string, List<T>, or Box<T> local or parameter",
             );
             return Ty::Error;
         }
