@@ -420,8 +420,7 @@ impl Builder<'_> {
         right: &Expr,
     ) -> Option<Operand> {
         let selected = self.selected_operators[&self.id(expr)].clone();
-        let negate_result =
-            matches!(expr.kind, ExprKind::Binary { ref operator, .. } if operator == "!=");
+        let negate_result = self.negated_operators.contains(&self.id(expr));
         let scope_start = self.owned_locals.len();
         let result = (|| {
             let lhs = self.lower_expr(left)?;

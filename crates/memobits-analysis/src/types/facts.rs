@@ -414,6 +414,8 @@ pub struct FunctionFacts {
     pub selected_calls: Vec<SelectedCall>,
     /// User-defined binary operator implementations selected for lowering.
     pub selected_operators: Vec<SelectedCall>,
+    /// Overloaded `!=` expressions that negate a selected `PartialEq::eq` call.
+    pub(crate) negated_operators: Vec<ExprId>,
     /// User-defined compound assignments selected for statement lowering.
     pub selected_assignments: Vec<SelectedCall>,
     /// `match` expressions over owned enums, with the pattern facts lowering needs.

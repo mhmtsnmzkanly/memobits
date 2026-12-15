@@ -948,6 +948,7 @@ struct Builder<'a> {
     box_coercions: HashMap<usize, u32>,
     selected_calls: HashMap<ExprId, SelectedCall>,
     selected_operators: HashMap<ExprId, SelectedCall>,
+    negated_operators: HashSet<ExprId>,
     selected_assignments: HashMap<ExprId, SelectedCall>,
     matches: HashMap<ExprId, &'a MatchFact>,
     tuple_projections: HashMap<usize, u32>,
@@ -1168,6 +1169,7 @@ impl<'a> Builder<'a> {
             explicit_drops: facts.explicit_drops.iter().copied().collect(),
             explicit_asserts: facts.explicit_asserts.iter().copied().collect(),
             enum_equalities: facts.enum_equalities.iter().copied().collect(),
+            negated_operators: facts.negated_operators.iter().copied().collect(),
             char_from_u32: facts.char_from_u32.iter().copied().collect(),
             list_with_capacity: facts.list_with_capacity.iter().copied().collect(),
             explicit_replaces: facts.explicit_replaces.iter().copied().collect(),
@@ -3013,10 +3015,8 @@ impl<'a> Builder<'a> {
                                     && matches!(&self.function.locals[local.0 as usize].ty,
                                         Type::Reference { access: Access::Share, inner }
                                             if **inner == Type::String)))
-                        || (matches!(
-                            operator.as_str(),
-                            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-                        ) && self.selected_assignments.contains_key(&self.id(target)))
+                        || (operator != "="
+                            && self.selected_assignments.contains_key(&self.id(target)))
                     {
                         self.lower_place_assign(statement.span, target, operator, value);
                         continue;
@@ -3370,10 +3370,7 @@ impl<'a> Builder<'a> {
         value: &Expr,
     ) -> Option<()> {
         let (root, positions) = self.lower_place(target)?;
-        if matches!(
-            operator,
-            "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-        ) {
+        if operator != "=" {
             if let Some(selected) = self.selected_assignments.get(&self.id(target)).cloned() {
                 let scope_start = self.owned_locals.len();
                 let result = (|| {

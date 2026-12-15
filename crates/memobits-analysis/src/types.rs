@@ -47,7 +47,8 @@ use model::{
     ReferenceOrigin, TupleAliases, Ty,
 };
 use operations::{
-    binary_overload, compound_assign_overload, floating, int_limit, integer, numeric,
+    binary_overload, comparison_overload, compound_assign_overload, floating, int_limit, integer,
+    numeric, unary_overload,
 };
 use patterns::ConstructorNames;
 use templates::ResolvedArgument;
@@ -3351,6 +3352,7 @@ impl Checker {
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -8371,7 +8373,7 @@ impl Checker {
                         }
                     }
                 }
-                if operator == "-" {
+                if let Some(op_iface) = unary_overload(operator.as_str()) {
                     self.allow_array_value(operand);
                     let operand_ty = read_type(self.expr(operand, None));
                     if matches!(operand_ty, Ty::Struct(..) | Ty::Enum(..)) {
@@ -8380,7 +8382,7 @@ impl Checker {
                             &self.imports,
                             &Type {
                                 span: expr.span,
-                                path: vec!["core".into(), "ops".into(), "Neg".into()],
+                                path: vec!["core".into(), "ops".into(), op_iface.interface.into()],
                                 arguments: Vec::new(),
                             },
                         );
@@ -8396,7 +8398,7 @@ impl Checker {
                                 .filter(|candidate| {
                                     candidate.interface.as_deref() == Some(interface.as_str())
                                         && candidate.target == operand_ty
-                                        && candidate.methods.contains_key("neg")
+                                        && candidate.methods.contains_key(op_iface.method)
                                 })
                                 .cloned()
                                 .collect::<Vec<_>>()
@@ -8405,17 +8407,25 @@ impl Checker {
                             .iter()
                             .filter(|candidate| {
                                 candidate.visible
-                                    && (candidate.local || candidate.public_methods.contains("neg"))
+                                    && (candidate.local
+                                        || candidate.public_methods.contains(op_iface.method))
                             })
                             .cloned()
                             .collect::<Vec<_>>();
                         if applicable.len() > 1 {
-                            self.error(7, expr.span, "ambiguous Neg implementation for `-`");
+                            self.error(
+                                7,
+                                expr.span,
+                                format!(
+                                    "ambiguous {} implementation for `{operator}`",
+                                    op_iface.display
+                                ),
+                            );
                             return Ty::Error;
                         }
                         if let Some(candidate) = applicable.first() {
                             let (receiver_access, parameters, result, _, function) =
-                                candidate.methods.get("neg").cloned().unwrap();
+                                candidate.methods.get(op_iface.method).cloned().unwrap();
                             if receiver_access != Access::Owned || !parameters.is_empty() {
                                 self.error(
                                     7,
@@ -8912,6 +8922,9 @@ impl Checker {
                                 receiver_access,
                                 signature,
                             });
+                            if operator == "!=" {
+                                facts.negated_operators.push(expression);
+                            }
                         }
                         return BOOL;
                     }
@@ -8955,110 +8968,106 @@ impl Checker {
                     }
                     return BOOL;
                 }
-                if matches!(operator.as_str(), "<" | "<=" | ">" | ">=")
-                    && matches!(left_ty, Ty::Struct(..) | Ty::Enum(..))
-                    && left_ty != Ty::Error
+                if let Some(op_iface) =
+                    comparison_overload(operator.as_str()).filter(|op| op.interface == "PartialOrd")
                 {
-                    let method_name = match operator.as_str() {
-                        "<" => "lt",
-                        "<=" => "le",
-                        ">" => "gt",
-                        ">=" => "ge",
-                        _ => unreachable!(),
-                    };
-                    let interface_key = qualified_interface(
-                        &self.module,
-                        &self.imports,
-                        &Type {
-                            span: expr.span,
-                            path: vec!["core".into(), "ops".into(), "PartialOrd".into()],
-                            arguments: Vec::new(),
-                        },
-                    );
-                    let matching = self
-                        .generic_evidence
-                        .iter()
-                        .find(|evidence| {
-                            evidence.interface == interface_key
-                                && evidence.candidate.target == left_ty
-                        })
-                        .map(|evidence| vec![evidence.candidate.clone()])
-                        .unwrap_or_else(|| {
-                            self.extension_candidates
-                                .iter()
-                                .filter(|candidate| {
-                                    candidate.interface.as_deref() == Some(interface_key.as_str())
-                                        && candidate.target == left_ty
-                                        && candidate.methods.contains_key(method_name)
-                                })
-                                .cloned()
-                                .collect()
-                        });
-                    let applicable = matching
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.visible
-                                && (candidate.local
-                                    || candidate.public_methods.contains(method_name))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if applicable.len() > 1 {
+                    if matches!(left_ty, Ty::Struct(..) | Ty::Enum(..)) && left_ty != Ty::Error {
+                        let method_name = op_iface.method;
+                        let interface_key = qualified_interface(
+                            &self.module,
+                            &self.imports,
+                            &Type {
+                                span: expr.span,
+                                path: vec!["core".into(), "ops".into(), op_iface.interface.into()],
+                                arguments: Vec::new(),
+                            },
+                        );
+                        let matching = self
+                            .generic_evidence
+                            .iter()
+                            .find(|evidence| {
+                                evidence.interface == interface_key
+                                    && evidence.candidate.target == left_ty
+                            })
+                            .map(|evidence| vec![evidence.candidate.clone()])
+                            .unwrap_or_else(|| {
+                                self.extension_candidates
+                                    .iter()
+                                    .filter(|candidate| {
+                                        candidate.interface.as_deref()
+                                            == Some(interface_key.as_str())
+                                            && candidate.target == left_ty
+                                            && candidate.methods.contains_key(method_name)
+                                    })
+                                    .cloned()
+                                    .collect()
+                            });
+                        let applicable = matching
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.visible
+                                    && (candidate.local
+                                        || candidate.public_methods.contains(method_name))
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        if applicable.len() > 1 {
+                            self.error(
+                                7,
+                                expr.span,
+                                format!("ambiguous PartialOrd implementation for `{operator}`"),
+                            );
+                            return Ty::Error;
+                        }
+                        if let Some(candidate) = applicable.first() {
+                            let (receiver_access, parameters, result, _, function) =
+                                candidate.methods.get(method_name).cloned().unwrap();
+                            if receiver_access != Access::Borrow
+                                || parameters.len() != 1
+                                || parameters[0].access != IrAccess::Owned
+                                || parameters[0].ty != right_ty
+                                || result != BOOL
+                            {
+                                self.error(7, expr.span, "PartialOrd requires a borrowed receiver, an owned matching operand, and Bool result");
+                                return Ty::Error;
+                            }
+                            if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
+                                let signature = match ir_scalar_function(&Ty::Function(
+                                    vec![
+                                        FunctionParameter {
+                                            access: IrAccess::Borrow,
+                                            reassignable: false,
+                                            ty: left_ty.clone(),
+                                        },
+                                        parameters[0].clone(),
+                                    ],
+                                    Box::new(BOOL),
+                                    false,
+                                    None,
+                                )) {
+                                    Some(IrType::Function(signature)) => signature,
+                                    _ => return Ty::Error,
+                                };
+                                facts.selected_operators.push(SelectedCall {
+                                    expression,
+                                    function,
+                                    receiver_access,
+                                    signature,
+                                });
+                            }
+                            return BOOL;
+                        }
                         self.error(
                             7,
                             expr.span,
-                            format!("ambiguous PartialOrd implementation for `{operator}`"),
+                            if matching.is_empty() {
+                                "no visible PartialOrd implementation for this operand type"
+                            } else {
+                                "matching PartialOrd implementation is private or inactive"
+                            },
                         );
                         return Ty::Error;
                     }
-                    if let Some(candidate) = applicable.first() {
-                        let (receiver_access, parameters, result, _, function) =
-                            candidate.methods.get(method_name).cloned().unwrap();
-                        if receiver_access != Access::Borrow
-                            || parameters.len() != 1
-                            || parameters[0].access != IrAccess::Owned
-                            || parameters[0].ty != right_ty
-                            || result != BOOL
-                        {
-                            self.error(7, expr.span, "PartialOrd requires a borrowed receiver, an owned matching operand, and Bool result");
-                            return Ty::Error;
-                        }
-                        if let Some((facts, expression)) = self.facts.as_mut().zip(id) {
-                            let signature = match ir_scalar_function(&Ty::Function(
-                                vec![
-                                    FunctionParameter {
-                                        access: IrAccess::Borrow,
-                                        reassignable: false,
-                                        ty: left_ty.clone(),
-                                    },
-                                    parameters[0].clone(),
-                                ],
-                                Box::new(BOOL),
-                                false,
-                                None,
-                            )) {
-                                Some(IrType::Function(signature)) => signature,
-                                _ => return Ty::Error,
-                            };
-                            facts.selected_operators.push(SelectedCall {
-                                expression,
-                                function,
-                                receiver_access,
-                                signature,
-                            });
-                        }
-                        return BOOL;
-                    }
-                    self.error(
-                        7,
-                        expr.span,
-                        if matching.is_empty() {
-                            "no visible PartialOrd implementation for this operand type"
-                        } else {
-                            "matching PartialOrd implementation is private or inactive"
-                        },
-                    );
-                    return Ty::Error;
                 }
                 match operator.as_str() {
                     "&&" | "||" => {
@@ -10281,6 +10290,7 @@ fn check_standalone_once(
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -11030,6 +11040,7 @@ fn check_resolved_mode_once(
                             temporary_index_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
+                            negated_operators: Vec::new(),
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
@@ -11161,6 +11172,7 @@ fn check_resolved_mode_once(
                             temporary_index_extractions: Vec::new(),
                             selected_calls: Vec::new(),
                             selected_operators: Vec::new(),
+                            negated_operators: Vec::new(),
                             selected_assignments: Vec::new(),
                             matches: Vec::new(),
                             tuple_projections: Vec::new(),
@@ -11322,6 +11334,7 @@ fn check_resolved_mode_once(
                     temporary_index_extractions: Vec::new(),
                     selected_calls: Vec::new(),
                     selected_operators: Vec::new(),
+                    negated_operators: Vec::new(),
                     selected_assignments: Vec::new(),
                     matches: Vec::new(),
                     tuple_projections: Vec::new(),
@@ -11508,6 +11521,7 @@ fn check_resolved_mode_once(
                         temporary_index_extractions: Vec::new(),
                         selected_calls: Vec::new(),
                         selected_operators: Vec::new(),
+                        negated_operators: Vec::new(),
                         selected_assignments: Vec::new(),
                         matches: Vec::new(),
                         tuple_projections: Vec::new(),
