@@ -1,6 +1,11 @@
 //! Canonical ABI adapter for public enums with primitive and owned payloads.
 
+use super::adapter_emit::{
+    header_realloc_body, load_primitive, reserve, store_primitive, HEADER_BYTES as HEADER,
+    RELEASE_IMPORT as RELEASE, RESERVE_IMPORT as RESERVE,
+};
 use super::align_up;
+use super::list_shape::list_shape;
 use memobits_ir::{Access, Function, Primitive, Program, Type, TypeDefKind};
 use memobits_resolve::Resolution;
 use wasm_encoder::{
@@ -9,9 +14,6 @@ use wasm_encoder::{
 };
 
 const MAIN: u32 = 0;
-const RELEASE: u32 = 1;
-const RESERVE: u32 = 2;
-const HEADER: i32 = 8;
 
 #[derive(Clone)]
 pub(super) struct Case {
@@ -510,7 +512,7 @@ pub(super) fn encode(
     let mut code = CodeSection::new();
     code.function(&body(function, &parameters, result_enum.as_ref(), helpers)?);
     if realloc {
-        code.function(&realloc_body());
+        code.function(&header_realloc_body(8));
     }
     if post_return {
         let mut release_result = WasmFunction::new([(1, ValType::I32)]);
@@ -912,7 +914,7 @@ fn body(
                                 .i32_const(guest_field)
                                 .i32_add()
                                 .local_get(flat_field);
-                            store_primitive(&mut output, *primitive);
+                            store_primitive(&mut output, *primitive, 0);
                         }
                         Type::String => {
                             let pointer = flat_field;
@@ -1096,7 +1098,7 @@ fn body(
                     .i32_const(HEADER + case.offset as i32)
                     .i32_add()
                     .local_get(flat_starts[parameter_index] + 1);
-                store_primitive(&mut output, primitive);
+                store_primitive(&mut output, primitive, 0);
                 output.instruction(&I::End);
             }
         }
@@ -1190,7 +1192,7 @@ fn body(
                         .local_get(result_block)
                         .i32_const(HEADER + case.offset as i32)
                         .i32_add();
-                    load_primitive(&mut output, primitive);
+                    load_primitive(&mut output, primitive, 0);
                     output.instruction(&I::LocalSet(result_payload_local));
                     output.instruction(&I::End);
                 }
@@ -1507,8 +1509,8 @@ fn body(
                                     .local_get(result_block)
                                     .i32_const(guest_field)
                                     .i32_add();
-                                load_primitive(&mut output, *primitive);
-                                store_primitive(&mut output, *primitive);
+                                load_primitive(&mut output, *primitive, 0);
+                                store_primitive(&mut output, *primitive, 0);
                             }
                             Type::String => {
                                 output
@@ -1614,7 +1616,7 @@ fn body(
                         .i32_const(HEADER + enumeration.canonical_payload_offset as i32)
                         .i32_add()
                         .local_get(result_payload_local);
-                    store_primitive(&mut output, primitive);
+                    store_primitive(&mut output, primitive, 0);
                     output.instruction(&I::End);
                 }
             }
@@ -1655,87 +1657,6 @@ fn body(
     Ok(output)
 }
 
-fn reserve(body: &mut WasmFunction, local: u32, bytes: i32) {
-    body.instructions()
-        .i32_const(bytes)
-        .call(RESERVE)
-        .local_tee(local)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end();
-}
-
-fn realloc_body() -> WasmFunction {
-    const OLD_PTR: u32 = 0;
-    const OLD_SIZE: u32 = 1;
-    const ALIGN: u32 = 2;
-    const NEW_SIZE: u32 = 3;
-    const BLOCK: u32 = 4;
-    const NEW_PTR: u32 = 5;
-    const COPY_LEN: u32 = 6;
-    let mut body = WasmFunction::new([(3, ValType::I32)]);
-    body.instructions()
-        .local_get(ALIGN)
-        .i32_eqz()
-        .local_get(ALIGN)
-        .i32_const(8)
-        .i32_gt_u()
-        .i32_or()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end()
-        .local_get(NEW_SIZE)
-        .i32_eqz()
-        .if_(BlockType::Result(ValType::I32))
-        .local_get(OLD_PTR)
-        .if_(BlockType::Empty)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER)
-        .i32_sub()
-        .call(RELEASE)
-        .end()
-        .i32_const(0)
-        .else_()
-        .local_get(NEW_SIZE)
-        .call(RESERVE)
-        .local_tee(BLOCK)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end()
-        .local_get(BLOCK)
-        .i32_const(HEADER)
-        .i32_add()
-        .local_set(NEW_PTR)
-        .local_get(OLD_SIZE)
-        .local_get(NEW_SIZE)
-        .i32_lt_u()
-        .if_(BlockType::Result(ValType::I32))
-        .local_get(OLD_SIZE)
-        .else_()
-        .local_get(NEW_SIZE)
-        .end()
-        .local_set(COPY_LEN)
-        .local_get(OLD_PTR)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .else_()
-        .local_get(NEW_PTR)
-        .local_get(OLD_PTR)
-        .local_get(COPY_LEN)
-        .memory_copy(0, 0)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER)
-        .i32_sub()
-        .call(RELEASE)
-        .end()
-        .local_get(NEW_PTR)
-        .end()
-        .end();
-    body
-}
-
 fn store_tag(body: &mut WasmFunction, bytes: u32) {
     match bytes {
         1 => body.instruction(&I::I32Store8(memarg(0, 0))),
@@ -1748,36 +1669,6 @@ fn load_tag(body: &mut WasmFunction, bytes: u32) {
         1 => body.instruction(&I::I32Load8U(memarg(0, 0))),
         2 => body.instruction(&I::I32Load16U(memarg(0, 1))),
         _ => body.instruction(&I::I32Load(memarg(0, 2))),
-    };
-}
-fn store_primitive(body: &mut WasmFunction, primitive: Primitive) {
-    match primitive {
-        Primitive::Bool | Primitive::I8 | Primitive::U8 => {
-            body.instruction(&I::I32Store8(memarg(0, 0)))
-        }
-        Primitive::I16 | Primitive::U16 => body.instruction(&I::I32Store16(memarg(0, 1))),
-        Primitive::I32 | Primitive::U32 | Primitive::Char => {
-            body.instruction(&I::I32Store(memarg(0, 2)))
-        }
-        Primitive::F32 => body.instruction(&I::F32Store(memarg(0, 2))),
-        Primitive::I64 | Primitive::U64 => body.instruction(&I::I64Store(memarg(0, 3))),
-        Primitive::F64 => body.instruction(&I::F64Store(memarg(0, 3))),
-        Primitive::Unit => unreachable!(),
-    };
-}
-fn load_primitive(body: &mut WasmFunction, primitive: Primitive) {
-    match primitive {
-        Primitive::Bool | Primitive::U8 => body.instruction(&I::I32Load8U(memarg(0, 0))),
-        Primitive::I8 => body.instruction(&I::I32Load8S(memarg(0, 0))),
-        Primitive::U16 => body.instruction(&I::I32Load16U(memarg(0, 1))),
-        Primitive::I16 => body.instruction(&I::I32Load16S(memarg(0, 1))),
-        Primitive::I32 | Primitive::U32 | Primitive::Char => {
-            body.instruction(&I::I32Load(memarg(0, 2)))
-        }
-        Primitive::F32 => body.instruction(&I::F32Load(memarg(0, 2))),
-        Primitive::I64 | Primitive::U64 => body.instruction(&I::I64Load(memarg(0, 3))),
-        Primitive::F64 => body.instruction(&I::F64Load(memarg(0, 3))),
-        Primitive::Unit => unreachable!(),
     };
 }
 fn zero(body: &mut WasmFunction, ty: ValType) {
@@ -1798,20 +1689,6 @@ fn zero(body: &mut WasmFunction, ty: ValType) {
     }
 }
 use super::abi_helpers::{memarg, primitive_core_type as core_type, primitive_layout as layout};
-fn list_shape(ty: &Type) -> (i32, i32, i32) {
-    let mut depth = 0;
-    let mut leaf = ty;
-    while let Type::List(element) = leaf {
-        depth += 1;
-        leaf = element;
-    }
-    let (width, strings) = match leaf {
-        Type::Primitive(primitive) => (layout(*primitive).0 as i32, 0),
-        Type::String => (0, 1),
-        _ => unreachable!("enum List payloads are validated before adapter generation"),
-    };
-    (depth, width, strings)
-}
 fn record_flat_types(enumeration: &Enum) -> Vec<ValType> {
     let mut flat = Vec::new();
     for field in

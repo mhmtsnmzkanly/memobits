@@ -1,6 +1,11 @@
 //! Canonical ABI adapter for public records with primitive and owned fields.
 
+use super::adapter_emit::{
+    load_primitive, reserve, store_primitive, HEADER_BYTES as HEADER, RELEASE_IMPORT as RELEASE,
+    RESERVE_IMPORT as RESERVE,
+};
 use super::align_up;
+use super::list_shape::{is_string_list, is_supported_element, list_depth, list_leaf, list_shape};
 use memobits_ir::{Access, Function, Primitive, Program, Type, TypeDefKind};
 use memobits_resolve::Resolution;
 use wasm_encoder::{
@@ -10,11 +15,8 @@ use wasm_encoder::{
 };
 
 const MAIN: u32 = 0;
-const RELEASE: u32 = 1;
-const RESERVE: u32 = 2;
 const ADAPTER: u32 = 3;
 const REALLOC: u32 = 4;
-const HEADER: i32 = 8;
 
 #[derive(Clone, Copy)]
 struct StringListHelpers {
@@ -99,7 +101,7 @@ fn record_inner(
                 }
                 Type::String => (12, 4, 8, 4, 2, Vec::new(), None),
                 Type::List(list_element)
-                    if is_supported_list_element(list_element) && list_depth(element) <= 16 =>
+                    if is_supported_element(list_element) && list_depth(element) <= 16 =>
                 {
                     (12, 4, 8, 4, 2, Vec::new(), None)
                 }
@@ -252,7 +254,7 @@ fn record_inner(
                 }
                 Type::String => (12, 4, 8, 4, 2, Vec::new()),
                 Type::List(element)
-                    if is_supported_list_element(element) && list_depth(&field.ty) <= 16 =>
+                    if is_supported_element(element) && list_depth(&field.ty) <= 16 =>
                 {
                     (12, 4, 8, 4, 2, Vec::new())
                 }
@@ -366,66 +368,8 @@ pub(super) fn flattened_fields(record: &Record) -> Vec<Field> {
     output
 }
 
-fn is_supported_list_element(ty: &Type) -> bool {
-    *ty == Type::String
-        || matches!(ty, Type::List(element) if is_supported_list_element(element))
-        || matches!(
-            ty,
-            Type::Primitive(
-                Primitive::Bool
-                    | Primitive::Char
-                    | Primitive::I8
-                    | Primitive::I16
-                    | Primitive::I32
-                    | Primitive::I64
-                    | Primitive::U8
-                    | Primitive::U16
-                    | Primitive::U32
-                    | Primitive::U64
-                    | Primitive::F32
-                    | Primitive::F64
-            )
-        )
-}
-
-fn list_depth(ty: &Type) -> usize {
-    let mut current = ty;
-    let mut depth = 0;
-    while let Type::List(element) = current {
-        current = element;
-        depth += 1;
-    }
-    depth
-}
-
-fn list_leaf(ty: &Type) -> &Type {
-    let mut current = ty;
-    while let Type::List(element) = current {
-        current = element;
-    }
-    current
-}
-
-fn list_shape(ty: &Type) -> (i32, i32, i32) {
-    let leaf = list_leaf(ty);
-    let width = match leaf {
-        Type::Primitive(primitive) => layout(*primitive).0 as i32,
-        Type::String => 0,
-        _ => unreachable!("supported Lists have primitive or String leaves"),
-    };
-    (
-        list_depth(ty) as i32,
-        width,
-        i32::from(*leaf == Type::String),
-    )
-}
-
 fn is_recursive_list(ty: &Type) -> bool {
-    list_depth(ty) >= 2 && list_depth(ty) <= 16 && is_supported_list_element(ty)
-}
-
-fn is_string_list(ty: &Type) -> bool {
-    matches!(ty, Type::List(element) if **element == Type::String)
+    list_depth(ty) >= 2 && list_depth(ty) <= 16 && is_supported_element(ty)
 }
 
 fn field_list_type(field: &Field) -> Option<&Type> {
@@ -1761,7 +1705,7 @@ fn body(
                     .i32_const(HEADER)
                     .i32_add()
                     .local_get(flat_starts[index] + field.flat_offset);
-                store(&mut output, primitive, field.guest_offset);
+                store_primitive(&mut output, primitive, field.guest_offset);
             } else if let Some(enumeration) = field.enum_layout.as_deref() {
                 let tag = flat_starts[index] + field.flat_offset;
                 if enumeration.has_payload {
@@ -1794,7 +1738,7 @@ fn body(
                             .i32_const(HEADER)
                             .i32_add()
                             .local_get(tag + 1);
-                        store(&mut output, primitive, field.guest_offset + case.offset);
+                        store_primitive(&mut output, primitive, field.guest_offset + case.offset);
                         output.instruction(&I::End);
                     }
                 }
@@ -1994,7 +1938,7 @@ fn body(
                                         .i32_const(HEADER + guest_offset as i32)
                                         .i32_add()
                                         .local_get(flat_offset);
-                                    store(&mut output, *primitive, 0);
+                                    store_primitive(&mut output, *primitive, 0);
                                 }
                                 Type::String => {
                                     let length = flat_offset + 1;
@@ -2363,7 +2307,9 @@ fn body(
                 .i32_const(HEADER)
                 .i32_add();
             match field.ty {
-                Type::Primitive(primitive) => load(&mut output, primitive, field.guest_offset),
+                Type::Primitive(primitive) => {
+                    load_primitive(&mut output, primitive, field.guest_offset)
+                }
                 Type::Enum(id) => {
                     let TypeDefKind::Enum { variants } = &program.types[id.0 as usize].kind else {
                         unreachable!("array enum shape was validated")
@@ -2405,8 +2351,8 @@ fn body(
                         .local_get(result_block_local)
                         .i32_const(HEADER)
                         .i32_add();
-                    load(&mut output, primitive, field.guest_offset);
-                    store(&mut output, primitive, field.canonical_offset);
+                    load_primitive(&mut output, primitive, field.guest_offset);
+                    store_primitive(&mut output, primitive, field.canonical_offset);
                 } else if let Some(depth) = field.borrowed_option_depth {
                     let view_descriptor_offset = borrowed_view_ordinal * 12;
                     borrowed_view_ordinal += 1;
@@ -2509,8 +2455,12 @@ fn body(
                                 .local_get(result_block_local)
                                 .i32_const(HEADER)
                                 .i32_add();
-                            load(&mut output, primitive, field.guest_offset + case.offset);
-                            store(&mut output, primitive, 0);
+                            load_primitive(
+                                &mut output,
+                                primitive,
+                                field.guest_offset + case.offset,
+                            );
+                            store_primitive(&mut output, primitive, 0);
                             output.instruction(&I::End);
                         }
                     }
@@ -2704,8 +2654,8 @@ fn body(
                                             .local_get(result_block_local)
                                             .i32_const(HEADER + guest_offset as i32)
                                             .i32_add();
-                                        load(&mut output, *primitive, 0);
-                                        store(&mut output, *primitive, 0);
+                                        load_primitive(&mut output, *primitive, 0);
+                                        store_primitive(&mut output, *primitive, 0);
                                     }
                                     Type::String => {
                                         output
@@ -3237,17 +3187,6 @@ fn body(
     Ok(output)
 }
 
-fn reserve(body: &mut WasmFunction, local: u32, bytes: i32) {
-    body.instructions()
-        .i32_const(bytes)
-        .call(RESERVE)
-        .local_tee(local)
-        .i32_eqz()
-        .if_(BlockType::Empty)
-        .unreachable()
-        .end();
-}
-
 use super::abi_helpers::{
     memarg_byte as memarg, primitive_core_type as core_type, primitive_layout as layout,
 };
@@ -3365,81 +3304,5 @@ fn load_enum_tag(body: &mut WasmFunction, offset: u32, tag_bytes: u32) {
         })),
         4 => body.instruction(&I::I32Load(argument)),
         _ => unreachable!("enum tag size is one, two, or four bytes"),
-    };
-}
-
-fn store(body: &mut WasmFunction, primitive: Primitive, offset: u32) {
-    let argument = memarg(offset);
-    match primitive {
-        Primitive::Bool | Primitive::I8 | Primitive::U8 => {
-            body.instruction(&I::I32Store8(MemArg {
-                align: 0,
-                ..argument
-            }))
-        }
-        Primitive::I16 | Primitive::U16 => body.instruction(&I::I32Store16(MemArg {
-            align: 1,
-            ..argument
-        })),
-        Primitive::I32 | Primitive::U32 | Primitive::Char => {
-            body.instruction(&I::I32Store(MemArg {
-                align: 2,
-                ..argument
-            }))
-        }
-        Primitive::I64 | Primitive::U64 => body.instruction(&I::I64Store(MemArg {
-            align: 3,
-            ..argument
-        })),
-        Primitive::F32 => body.instruction(&I::F32Store(MemArg {
-            align: 2,
-            ..argument
-        })),
-        Primitive::F64 => body.instruction(&I::F64Store(MemArg {
-            align: 3,
-            ..argument
-        })),
-        Primitive::Unit => unreachable!(),
-    };
-}
-
-fn load(body: &mut WasmFunction, primitive: Primitive, offset: u32) {
-    let argument = memarg(offset);
-    match primitive {
-        Primitive::Bool | Primitive::U8 => body.instruction(&I::I32Load8U(MemArg {
-            align: 0,
-            ..argument
-        })),
-        Primitive::I8 => body.instruction(&I::I32Load8S(MemArg {
-            align: 0,
-            ..argument
-        })),
-        Primitive::I16 => body.instruction(&I::I32Load16S(MemArg {
-            align: 1,
-            ..argument
-        })),
-        Primitive::U16 => body.instruction(&I::I32Load16U(MemArg {
-            align: 1,
-            ..argument
-        })),
-        Primitive::I32 | Primitive::U32 | Primitive::Char => {
-            body.instruction(&I::I32Load(MemArg {
-                align: 2,
-                ..argument
-            }))
-        }
-        Primitive::I64 | Primitive::U64 => body.instruction(&I::I64Load(MemArg {
-            align: 3,
-            ..argument
-        })),
-        Primitive::F32 => body.instruction(&I::F32Load(MemArg {
-            align: 2,
-            ..argument
-        })),
-        Primitive::F64 => body.instruction(&I::F64Load(MemArg {
-            align: 3,
-            ..argument
-        })),
-        Primitive::Unit => unreachable!(),
     };
 }

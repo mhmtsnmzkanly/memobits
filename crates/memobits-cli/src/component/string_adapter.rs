@@ -1,5 +1,8 @@
 //! Core adapter for owned Memobits String values at a canonical WIT boundary.
 
+use super::adapter_emit::{
+    header_realloc_body, reserve, HEADER_BYTES, RELEASE_IMPORT, RESERVE_IMPORT,
+};
 use memobits_ir::{Function, Primitive, Type, TypeDef};
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, Function as WasmFunction, FunctionSection,
@@ -7,9 +10,6 @@ use wasm_encoder::{
 };
 
 const MAIN_IMPORT: u32 = 0;
-const RELEASE_IMPORT: u32 = 1;
-const RESERVE_IMPORT: u32 = 2;
-const HEADER_BYTES: i32 = 8;
 const STRING_DESCRIPTOR_BYTES: i32 = 12;
 
 pub(super) struct Adapter {
@@ -140,7 +140,7 @@ pub(super) fn encode(
         borrowed_result_depth,
     )?);
     if has_string_parameter {
-        code.function(&realloc_body());
+        code.function(&header_realloc_body(4));
     }
     if has_string_result {
         code.function(&post_return_body(
@@ -345,80 +345,6 @@ fn index_of_string(strings: &[usize], parameter: usize) -> usize {
         .iter()
         .position(|index| *index == parameter)
         .expect("String parameter has a descriptor local")
-}
-
-fn realloc_body() -> WasmFunction {
-    const OLD_PTR: u32 = 0;
-    const OLD_SIZE: u32 = 1;
-    const ALIGN: u32 = 2;
-    const NEW_SIZE: u32 = 3;
-    const BLOCK: u32 = 4;
-    const NEW_PTR: u32 = 5;
-    const COPY_LEN: u32 = 6;
-    let mut body = WasmFunction::new([(3, ValType::I32)]);
-
-    body.instructions()
-        .local_get(ALIGN)
-        .i32_eqz()
-        .local_get(ALIGN)
-        .i32_const(4)
-        .i32_gt_u()
-        .i32_or()
-        .if_(wasm_encoder::BlockType::Empty)
-        .unreachable()
-        .end();
-
-    body.instructions()
-        .local_get(NEW_SIZE)
-        .i32_eqz()
-        .if_(wasm_encoder::BlockType::Result(ValType::I32));
-    body.instructions()
-        .local_get(OLD_PTR)
-        .if_(wasm_encoder::BlockType::Empty)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER_BYTES)
-        .i32_sub()
-        .call(RELEASE_IMPORT)
-        .end()
-        .i32_const(0)
-        .else_()
-        .local_get(NEW_SIZE)
-        .call(RESERVE_IMPORT)
-        .local_tee(BLOCK)
-        .i32_eqz()
-        .if_(wasm_encoder::BlockType::Empty)
-        .unreachable()
-        .end()
-        .local_get(BLOCK)
-        .i32_const(HEADER_BYTES)
-        .i32_add()
-        .local_set(NEW_PTR)
-        .local_get(OLD_SIZE)
-        .local_get(NEW_SIZE)
-        .i32_lt_u()
-        .if_(wasm_encoder::BlockType::Result(ValType::I32))
-        .local_get(OLD_SIZE)
-        .else_()
-        .local_get(NEW_SIZE)
-        .end()
-        .local_set(COPY_LEN)
-        .local_get(OLD_PTR)
-        .i32_eqz()
-        .if_(wasm_encoder::BlockType::Empty)
-        .else_()
-        .local_get(NEW_PTR)
-        .local_get(OLD_PTR)
-        .local_get(COPY_LEN)
-        .memory_copy(0, 0)
-        .local_get(OLD_PTR)
-        .i32_const(HEADER_BYTES)
-        .i32_sub()
-        .call(RELEASE_IMPORT)
-        .end()
-        .local_get(NEW_PTR)
-        .end();
-    body.instruction(&I::End);
-    body
 }
 
 fn post_return_body(borrowed_result: bool, borrowed_depth: u32) -> WasmFunction {
@@ -732,17 +658,6 @@ fn borrowed_result_body(function: &Function, borrowed_depth: u32) -> Result<Wasm
         .i32_add();
     body.instruction(&I::End);
     Ok(body)
-}
-
-fn reserve(body: &mut WasmFunction, local: u32, bytes: i32) {
-    body.instructions()
-        .i32_const(bytes)
-        .call(RESERVE_IMPORT)
-        .local_tee(local)
-        .i32_eqz()
-        .if_(wasm_encoder::BlockType::Empty)
-        .unreachable()
-        .end();
 }
 
 fn reserve_for_value(body: &mut WasmFunction, local: u32, size_local: u32) {
