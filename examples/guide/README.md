@@ -38,8 +38,8 @@ to distinguish a refused allocation from an ordinary operation.
 The set and map scan integer keys linearly. The map accepts owned values
 such as strings. Only `IntMap<i32>` exposes the copying `get_or` helper. Replacing an existing map entry
 needs no additional slot. The queue removes the first element and shifts
-the remaining elements. The compiler embeds the [collections](../../libraries/collections/README.md)
-and [byte I/O](../../libraries/byte_io/README.md) sources. The guide has no package
+the remaining elements. The compiler embeds the [collections](../../crates/memobits-core/packages/collections/README.md)
+and [byte I/O](../../crates/memobits-core/packages/byte_io/README.md) sources. The guide has no package
 dependencies. The [packet key example](src/core_collections.mb) combines a
 big-endian cursor and a custom key set. The `core_packet_keys_need_no_imports` test
 checks that path.

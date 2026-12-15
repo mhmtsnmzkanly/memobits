@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     src = root / "src"
     src.mkdir()
-    package = ROOT / "libraries/collections"
+    package = ROOT / "crates/memobits-core/packages/collections"
     shutil.copytree(package / "src", root / "lib/src")
     shutil.copy(package / "project.toml", root / "lib")
     for module in ("hash", "buckets", "hashmap"):

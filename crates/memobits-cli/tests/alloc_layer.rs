@@ -711,7 +711,7 @@ fn library_collections_recover_rejected_values_in_one_page() {
     // Exercise the library implementations with a host-independent cap.
     // Fill the backing lists directly to avoid quadratic duplicate checks.
     let main = concat!(
-        include_str!("../../../libraries/collections/src/api.mb"),
+        include_str!("../../memobits-core/packages/collections/src/api.mb"),
         r#"
 fn main() -> i32 {
     map_rejection_keeps_the_value();
@@ -797,11 +797,11 @@ fn collections_with_build(name: &str, imports: &str, build: &str) -> Fixture {
     let project = Fixture::new(name);
     project.write(
         "lib/project.toml",
-        include_str!("../../../libraries/collections/project.toml"),
+        include_str!("../../memobits-core/packages/collections/project.toml"),
     );
     project.write(
         "lib/src/api.mb",
-        include_str!("../../../libraries/collections/src/api.mb"),
+        include_str!("../../memobits-core/packages/collections/src/api.mb"),
     );
     project.write(
         "project.toml",

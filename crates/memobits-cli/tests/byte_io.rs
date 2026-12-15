@@ -9,11 +9,11 @@ fn checked_byte_ranges_are_private_and_require_compatible_loans() {
     let f = app_fixture("memobits-range", "ranges");
     f.write(
         "lib/project.toml",
-        include_str!("../../../libraries/byte_io/project.toml"),
+        include_str!("../../memobits-core/packages/byte_io/project.toml"),
     );
     f.write(
         "lib/src/api.mb",
-        include_str!("../../../libraries/byte_io/src/api.mb"),
+        include_str!("../../memobits-core/packages/byte_io/src/api.mb"),
     );
     f.write(
         "project.toml",

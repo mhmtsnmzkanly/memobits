@@ -527,7 +527,7 @@ in interface declarations is rejected (SE002).
   An early return or propagated failure cleans up the partial result.
   Allocation failure traps as for `push`.
 
-- Core embeds [byte I/O](../../libraries/byte_io/README.md) and provides
+- Core embeds [byte I/O](../../crates/memobits-core/packages/byte_io/README.md) and provides
   `ByteView<N>` for half-open byte ranges with `start <= end <= N`.
   A view stores checked offsets. Each operation borrows or shares an
   `array<u8, N>` for the call. It can use any buffer of that length.

@@ -23,9 +23,9 @@ They do not add names to the prelude.
 
 | Family | Available now | Decision before expansion |
 | --- | --- | --- |
-| Slices | UTF-8 string views and [byte windows](../../../libraries/byte_io/README.md) with checked offsets. | General slices need lifetime, mutation and overlap rules. The byte package borrows the array on each operation. |
+| Slices | UTF-8 string views and [byte windows](../../../crates/memobits-core/packages/byte_io/README.md) with checked offsets. | General slices need lifetime, mutation and overlap rules. The byte package borrows the array on each operation. |
 | Ranges | [Range values and loops](../../../examples/guide/src/numbers.mb), inclusive bounds, steps and reversal. | Preserve endpoint and overflow rules when composing traversals. |
-| Iterators | `loop`, List comprehensions and [ordered visits](../../../libraries/collections/README.md). | Compare scoped callbacks with stateful cursors before permitting a loan to escape a step. |
+| Iterators | `loop`, List comprehensions and [ordered visits](../../../crates/memobits-core/packages/collections/README.md). | Compare scoped callbacks with stateful cursors before permitting a loan to escape a step. |
 | Option | `T?`, matching, propagation, lazy `??`, `is_some` and `is_none`. | A new transformation must specify whether it transfers or lends the payload and when fallback code runs. |
 | Result | `T ! E`, optional success, `try`, propagation and predicates. | Specify error conversion, cleanup and short-circuit order for composition. |
 | Memory | [Fixed pools and growable storage](core-and-collections.md#mem-01-acceptance-review), fallible List operations, `Box` and explicit ownership. | Measure refusal, retained pages and release order on the same instance. Keep raw allocation private. |

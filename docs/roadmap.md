@@ -75,7 +75,7 @@ Add executable guide coverage before marking it shipped.
     See [measurements and MEM-01 verification](compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review).
 14. Implemented [List spread and comprehensions](../examples/guide/src/collections.mb)
     in an expected List position (L17, L18).
-15. Implemented [checked byte views and endian cursors](../libraries/byte_io/README.md)
+15. Implemented [checked byte views and endian cursors](../crates/memobits-core/packages/byte_io/README.md)
     in Core for fixed byte arrays (L23). General collection slices remain unscheduled.
 16. Implemented per-host [manifests](language/package-dependencies.md),
     [postcard headers and JSON locators](language/artifact-header.md),

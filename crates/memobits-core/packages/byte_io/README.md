@@ -1,7 +1,7 @@
 # Fixed-buffer byte I/O
 
 Core supplies `ByteView<N>` and `ByteCursor<N>` directly. The
-[guide](../../examples/guide/src/byte_io_examples.mb) uses them without imports.
+[guide](../../../../examples/guide/src/byte_io_examples.mb) uses them without imports.
 Neither type needs console access or allocation.
 
 ## Optional source dependency
@@ -13,13 +13,13 @@ from this package has a different identity from its embedded counterpart.
 ```toml
 [dependencies.byte_io]
 type = "source"
-path = "../../libraries/byte_io"
+path = "../../crates/memobits-core/packages/byte_io"
 import = ["api::ByteView", "api::ByteCursor"]
 ```
 
 Import the method scope with `use byte_io;` and the types with
 `use byte_io::{ByteView, ByteCursor};`. See the
-[packet example](../../examples/guide/src/byte_io_examples.mb).
+[packet example](../../../../examples/guide/src/byte_io_examples.mb).
 Run it from the repository root with
 `mb test --project examples/guide/project.toml byte_cursor`.
 
@@ -62,7 +62,7 @@ storage exists outside the view.
 ## Checking the source package
 
 ```sh
-mb analyze-project --project libraries/byte_io/project.toml --lib
+mb analyze-project --project crates/memobits-core/packages/byte_io/project.toml --lib
 ```
 
 This checks the source exports. Run the guide tests above for execution and

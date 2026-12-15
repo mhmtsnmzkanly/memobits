@@ -15,7 +15,7 @@ pub struct Module {
 // Keep the basic and custom-key collections independently loadable. Explicit
 // package users compile the same source as a single ordinary module.
 pub static MODULES: LazyLock<[Module; 3]> = LazyLock::new(|| {
-    let (basic, keys) = include_str!("../../../libraries/collections/src/api.mb")
+    let (basic, keys) = include_str!("../packages/collections/src/api.mb")
         .split_once("// Core key collections.")
         .expect("missing Core key collections boundary");
     [
@@ -42,7 +42,7 @@ pub static MODULES: LazyLock<[Module; 3]> = LazyLock::new(|| {
             path: "$core_byte_io",
             label: "Core byte I/O",
             names: &["ByteView", "ByteCursor"],
-            source: include_str!("../../../libraries/byte_io/src/api.mb"),
+            source: include_str!("../packages/byte_io/src/api.mb"),
         },
     ]
 });

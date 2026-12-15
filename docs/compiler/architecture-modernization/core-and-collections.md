@@ -53,7 +53,7 @@ local verification in the [ledger](progress.md) for scoped `KeyMap.read` and
 | 2. Mutable access | Implemented in [B13 step 2](progress.md#b13-step-2-scoped-mutation). The [guide](../../../examples/guide/src/collections.mb) and [fixed-pool tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover a writer receiving `share V`, missing keys, early return and later reuse. Primitive projection shares require an immediate argument. |
 | 4. General equality | Implemented in [B13 step 4](progress.md#b13-step-4-general-equality). `KeyEquality` uses an associated `Other = Self` because `Self` in an interface declaration produces SE002. The [rules](../../language/rules.md) require a stable equivalence relation. Existing ID collections retain their API. |
 | 5. Hashing | [Demand reviewed](#hashing-demand-decision). Deferred pending an application bottleneck. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
-| 6. Iteration | Implemented [scoped visits](../../../libraries/collections/README.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
+| 6. Iteration | Implemented [scoped visits](../../../crates/memobits-core/packages/collections/README.md#visiting-entries-in-order). List and array loops copy copyable elements and lend other supported elements. The [exit tests](../../../crates/memobits-cli/tests/alloc_layer.rs) cover invalidation, early stop, break, return and cleanup. |
 | 7. Ordering | Implemented [insertion order and FIFO](../../../examples/guide/src/core_collections.mb). Replacement preserves position, removal preserves relative order, reinsertion appends and capacity changes keep order. |
 | 8. Measurement | See [B13 step 8](progress.md#b13-step-8-collection-measurements) for repeated release builds and same-instance execution in Wasmi and Wasmtime. |
 | 9. MEM-01 acceptance | The [review](#mem-01-acceptance-review) covers source, bundled, external and component builds, including limits of automatic sizing. |
@@ -292,11 +292,11 @@ modules reserve a bounded reusable pool when needed. See the
 ### List-backed Core collections
 
 The resolver makes [embedded collection types](../../../examples/guide/src/core_collections.mb)
-available on demand. The [explicit source dependency](../../../libraries/collections/README.md)
+available on demand. The [explicit source dependency](../../../crates/memobits-core/packages/collections/README.md)
 uses the same implementation. Both paths use ordinary type checking and
 method resolution. No extra host imports are required.
 
-In the [source package](../../../libraries/collections/README.md),
+In the [source package](../../../crates/memobits-core/packages/collections/README.md),
 `Set<i32>` and `Map<i32, i32>` use `new_i32()` and `with_capacity_i32(n)`.
 Other variants use `new()` and `with_capacity(n)`. Separate names avoid
 ME005 and preserve type inference for existing text constructors. Capacity
@@ -362,8 +362,8 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 ## Collection reference
 
 - The [Core catalog](../../../crates/memobits-core/src/source.rs) supplies
-  [collections](../../../libraries/collections/src/api.mb) and
-  [byte I/O](../../../libraries/byte_io/src/api.mb) to the
+  [collections](../../../crates/memobits-core/packages/collections/src/api.mb) and
+  [byte I/O](../../../crates/memobits-core/packages/byte_io/src/api.mb) to the
   [resolver](../../../crates/memobits-resolve/src/lib.rs). Rebuild the CLI
   after library edits. The `Core key collections.` marker separates two
   independently loaded modules. The explicit package still uses the complete file.

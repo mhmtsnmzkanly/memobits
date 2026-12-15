@@ -61,8 +61,8 @@ and [permission wrappers](../../../crates/memobits-resolve/src/permissions.rs)
 each have a narrow phase-specific role. The former handles loop bounds and
 progression. The latter binds optional calls and the permission query before
 analysis. Keep these helpers private to their phases. The
-[byte package](../../../libraries/byte_io/README.md) uses ordinary source.
-The [collections](../../../libraries/collections/README.md) share definitions
+[byte package](../../../crates/memobits-core/packages/byte_io/README.md) uses ordinary source.
+The [collections](../../../crates/memobits-core/packages/collections/README.md) share definitions
 between the embedded subset and explicit imports. Moving these into a new
 trusted loader would need the evidence described in [D4](progress.md#d4-physical-library-gate).
 

@@ -8,12 +8,15 @@ Wasm instructions with no dynamic registry or separate Core binary.
 ## Embedded Memobits source
 
 The [source catalog](src/source.rs) embeds all public types and interfaces
-from [collections](../../libraries/collections/README.md) and
-[byte I/O](../../libraries/byte_io/README.md). The resolver loads the basic
+from [collections](packages/collections/README.md) and
+[byte I/O](packages/byte_io/README.md). The resolver loads the basic
 collections, custom-key collections and byte helpers independently on demand.
 Each uses ordinary Memobits type checking, ownership checks and code generation.
-Rebuild the compiler after editing library source. Explicit source dependencies
-remain supported and have their own nominal identities.
+Rebuild the compiler after editing the package sources. Existing applications
+using only Core names need no manifest changes. For an explicit source
+dependency, update its path relative to the consuming manifest to point into
+`crates/memobits-core/packages/`. Keep the imports for that dependency on
+both sides of a module boundary to preserve nominal identity.
 
 ## Extension contract
 

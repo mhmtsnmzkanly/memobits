@@ -3,8 +3,8 @@
 This local source package exports `Queue<T>`, `IntSet`, `IntMap<V>`, `Set`,
 `Map`, `KeyIdentity`, `KeySet<T>`, `KeyMap<K, V>`, `KeyEquality`, `EqSet<T>` and `EqMap<K, V>`.
 It uses Core List storage in the consuming application's allocation mode.
-The [guide manifest](../../examples/guide/project.toml) and
-[collection tests](../../examples/guide/src/collections.mb) are a runnable
+The [guide manifest](../../../../examples/guide/project.toml) and
+[collection tests](../../../../examples/guide/src/collections.mb) are a runnable
 consumer. From the repository root, run
 
 ```sh
@@ -16,7 +16,7 @@ mb test --project examples/guide/project.toml collections::
 All eleven public names above are available without a dependency or a `use`
 declaration. The compiler loads the basic collections and custom-key collections
 independently. Explicit package imports remain available for existing clients.
-See the [standalone declarations in the guide](../../examples/guide/src/core_collections.mb).
+See the [standalone declarations in the guide](../../../../examples/guide/src/core_collections.mb).
 A local type or explicit import with the same name takes priority.
 
 When a collection crosses a module boundary, use the same type source on
@@ -81,12 +81,12 @@ distinct even when their display names match. The set scans the identifiers
 linearly. Never use a hash that can collide as the identifier, since the
 set does no further comparison.
 
-To use the optional source package in a project beside `libraries`, add the following to its manifest.
+To use the optional source package in a project beside `crates`, add the following to its manifest.
 
 ```toml
 [dependencies.containers]
 type = "source"
-path = "../libraries/collections"
+path = "../crates/memobits-core/packages/collections"
 import = ["api::KeyIdentity", "api::KeySet"]
 ```
 
@@ -163,7 +163,7 @@ fn main() -> i32 {
   without running the writer. The writer can change the stored value.
   It cannot keep the loan, mutate captures or access the map again during
   the call. The original key, length and capacity stay unchanged. Use
-  `put` to replace a value. See the [runnable example](../../examples/guide/src/collections.mb).
+  `put` to replace a value. See the [runnable example](../../../../examples/guide/src/collections.mb).
 - `try_put` returns `None` after insertion or replacement. An existing ID
   keeps its original key and needs no extra slot. If storage for a new
   entry is refused, the map stays unchanged and the caller gets
@@ -181,7 +181,7 @@ through `entry.0` and `entry.1` inside the `Some` branch instead.
 ## Comparing keys directly
 
 Only for an explicit dependency, import `"api::KeyEquality"`, `"api::EqSet"` and `"api::EqMap"` from the
-source package. The [ticket example](../../examples/guide/src/collections.mb)
+source package. The [ticket example](../../../../examples/guide/src/collections.mb)
 compares every bit of a 64-bit number and ignores the display label.
 Implement `KeyEquality` with `type Other = Self;` and a `key_eq` method
 taking two borrowed keys of that type. Use a deterministic, reflexive,
@@ -212,18 +212,18 @@ moves and each live entry is visited once unless the callback stops.
 Queues visit oldest first. Sets and maps visit in insertion order.
 A duplicate or replacement keeps its position. Removing an entry leaves
 the rest in order. Inserting it again appends it. Reserve, growth and
-shrink preserve the order. See the [Core checks](../../examples/guide/src/core_collections.mb)
-and [ticket example](../../examples/guide/src/collections.mb).
+shrink preserve the order. See the [Core checks](../../../../examples/guide/src/core_collections.mb)
+and [ticket example](../../../../examples/guide/src/collections.mb).
 
 ## Importing a queue from an explicit source dependency
 
-For a project beside the `libraries` directory, add this dependency to
+For a project beside the `crates` directory, add this dependency to
 its project.toml. Adjust the relative path for other locations.
 
 ```toml
 [dependencies.containers]
 type = "source"
-path = "../libraries/collections"
+path = "../crates/memobits-core/packages/collections"
 import = ["api::Queue"]
 ```
 
@@ -267,7 +267,7 @@ Each type has `new`, `with_capacity`, `capacity`, `len`, `try_reserve` and
 ## Checking the source package
 
 ```sh
-mb analyze-project --project libraries/collections/project.toml --lib
+mb analyze-project --project crates/memobits-core/packages/collections/project.toml --lib
 ```
 
 This checks the source exports. Run the guide tests above for execution and

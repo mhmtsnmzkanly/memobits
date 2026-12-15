@@ -75,7 +75,7 @@ At this revision, ordinary functions, modules, records, enums, arrays, outcomes,
 | CLI host profile / console | `Partial` | Only the typed `memobits:console` operations listed below are end-to-end supported; Component parity is narrower. |
 | LSP | `Partial` | Formatting, diagnostics, navigation, completion, references, conservative rename and full semantic tokens use [workspace snapshots](../language/lsp.md). |
 | Source dependency graph | `Stable` for local source use | Local source dependencies have a constrained manifest and package identity model. |
-| Embedded Core collections and `libraries/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; Core also supplies `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`. Similar API purpose does not make their type identities interchangeable. |
+| Embedded Core collections and `crates/memobits-core/packages/collections` | `Stable` for documented local use | Core `Queue`, `IntSet`, `IntMap`, `Map`, and `Set` are compiler-provided; Core also supplies `KeyIdentity`, `KeySet`, `KeyMap`, `KeyEquality`, `EqSet` and `EqMap`. Similar API purpose does not make their type identities interchangeable. |
 | Binary package ABI and Component Model exports | `Experimental` | Private/versioned adapters cover explicitly listed shapes; not a stable general external ABI. |
 | Web/browser, filesystem, network, arbitrary WASI, native execution | `Unsupported` | No end-to-end host/runtime integration is shipped in the inspected repository. |
 | `use alloc::List` / `use alloc::Box` spellings | `Deprecated` compatibility | List and Box are Core; prefer direct unqualified Core types. |
@@ -426,7 +426,7 @@ Outcome APIs: `.is_some()`, `.is_none()`, `.is_ok()`, `.is_err()` borrow and pre
 
 Numeric method inventory: bitwise helpers; checked/wrapping/saturating/overflowing arithmetic; checked shifts; rotations; bit counts; power; signed absolute value. Exact methods and behavior are in [Numeric operations and casts](#numeric-operations-and-casts). Prefer these built-ins to hand-written overflow logic.
 
-Core supplies [ByteView and ByteCursor](../../libraries/byte_io/README.md)
+Core supplies [ByteView and ByteCursor](../../crates/memobits-core/packages/byte_io/README.md)
 without a package dependency or import.
 For a four-byte array, write `let view: ByteView<4> = ByteView::all();`,
 then `var cursor := view.cursor();`. A call such as
@@ -461,13 +461,13 @@ Use `KeyIdentity`, `KeySet<T>` and `KeyMap<K,V>` directly for records
 keyed by a stable `u32` identity. The following example illustrates the
 optional source package path. Its `import` list selects exports. `use containers;`
 also makes public extensions from the module available to method resolution.
-For an application directory whose sibling `libraries` directory contains
-this repository's package, the manifest and source begin as follows:
+For an application beside the repository's `crates` directory, the manifest
+and source begin as follows:
 
 ```toml
 [dependencies.containers]
 type = "source"
-path = "../libraries/collections"
+path = "../crates/memobits-core/packages/collections"
 import = ["api::KeyIdentity", "api::KeySet", "api::KeyMap"]
 ```
 
@@ -527,7 +527,7 @@ mutable owner can be passed directly to a share parameter, as in
 `borrow fn(borrow V) -> R` callback and returns `Some(result)`. A miss returns
 `None` without calling the reader. The loan ends when the callback returns.
 Copy a primitive with `value.copy()` inside the reader or use `take` to
-remove and own the stored `(K,V)` pair. See the [collection API](../../libraries/collections/README.md)
+remove and own the stored `(K,V)` pair. See the [collection API](../../crates/memobits-core/packages/collections/README.md)
 and the [embedded](../../examples/guide/src/core_collections.mb) and
 [package](../../examples/guide/src/collections.mb) examples for capacity,
 duplicate and retry behavior.
@@ -564,7 +564,7 @@ package identity or version fields. A minimal source dependency is:
 ```toml
 [dependencies.containers]
 type = "source"
-path = "../libraries/collections"
+path = "../crates/memobits-core/packages/collections"
 import = ["api::KeyIdentity", "api::KeySet"]
 ```
 
@@ -988,8 +988,8 @@ instructions take precedence over this overview.
 ### Repository orientation
 
 The Cargo workspace is declared in the root `Cargo.toml`; active Rust crates
-are under `crates/`, the source collection package is under
-`libraries/collections/`, runnable Memobits projects are under `examples/`,
+are under `crates/`, the embedded Memobits packages are under
+`crates/memobits-core/packages/`, runnable Memobits projects are under `examples/`,
 and user-facing/architectural documentation is under `docs/`.
 
 | Responsibility | Main implementation location |
@@ -1006,7 +1006,7 @@ and user-facing/architectural documentation is under `docs/`.
 | Entry and package boundary metadata | `crates/memobits-entry-abi/`, `crates/memobits-package-abi/` |
 | Wasmi/Wasmtime engines, host bridges, traps | `crates/memobits-runtime/` |
 | CLI orchestration, `mb` commands, LSP, Component adapter | `crates/memobits-cli/` |
-| Embedded collection source | `crates/memobits-resolve/` templates and `libraries/collections/` |
+| Embedded collection source | `crates/memobits-core/src/source.rs` and `crates/memobits-core/packages/collections/` |
 
 ### Compiler architecture and behavior tracing
 
@@ -1149,7 +1149,7 @@ The following references are for maintenance/traceability; an agent learning the
 | Typed IR and lowering | `crates/memobits-ir/`, `crates/memobits-analysis/src/lower.rs`; IR validation tests. |
 | Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/architecture.md` (backend reference), backend tests, artifact tests. |
 | Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and codegen helpers; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
-| Source collections | `libraries/collections/src/api.mb`, `libraries/collections/project.toml`, guide collection tests. |
+| Source collections | `crates/memobits-core/packages/collections/src/api.mb`, `crates/memobits-core/packages/collections/project.toml`, guide collection tests. |
 | CLI, build/test/run/fmt/lock/LSP | `crates/memobits-cli/src/main.rs`, `project_commands.rs`, `execution.rs`, `testing.rs`, `formatting.rs`, `lsp.rs`; CLI integration tests and README. |
 | Wasmi/Wasmtime and traps | `crates/memobits-runtime/`, `crates/memobits-cli/src/execution.rs`; runtime integration tests. |
 | CLI host capabilities | `memobits-cli` host binding and `memobits-runtime` host modules; `examples/topics/host-capability/`, fixed-buffer example and host tests. |

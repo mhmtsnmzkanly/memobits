@@ -2057,7 +2057,7 @@ claims in the CLI documentation and formatted the prior error message test.
 ### 2026-12-13 — MEM-01 reusable collection source package
 
 Starting at bundle tip 13bd0ee, moved the guide implementations into
-[libraries/collections](../../../libraries/collections/README.md).
+[crates/memobits-core/packages/collections](../../../crates/memobits-core/packages/collections/README.md).
 Queue<T>, IntSet and IntMap<V> use Core List storage. Import the package
 for methods and select public types through its manifest. IntSet and IntMap
 retain u32 keys. Generic key equality and hashing remain open. No compiler

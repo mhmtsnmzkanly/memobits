@@ -28,6 +28,26 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### Core package location
+
+2026-12-15, baseline `6586635`. All 13 public names are available through
+Core. The [collections](../../../crates/memobits-core/packages/collections/README.md)
+and [byte helpers](../../../crates/memobits-core/packages/byte_io/README.md)
+now live inside the Core crate. The source and manifests are unchanged.
+The guide and formatter fixtures need no copy of either dependency.
+Explicit package consumers must update paths relative to their manifests.
+Commands below use the current paths for those packages.
+
+Local verification with the default CLI passed all 60 tests in
+`cargo test --locked -p memobits-cli --test alloc_layer --test byte_io --test s5_fmt --no-fail-fast`.
+Both source packages passed formatting and project analysis. The guide
+passed 346 tests from source and standalone Wasm. Its source, Wasmi,
+Wasmtime and Component runs returned `Ok(i32(42))`. A copy of the guide
+from `d3bab4d` with just the two package paths updated passed all 345 tests.
+[The map comparison](compare_maps.py) ran all eight cases. An offline
+`cargo package --allow-dirty -p memobits-core` built the extracted crate
+with both packages inside it.
+
 ### Compiler architecture research
 
 2026-12-15, baseline `1c95e0b`. The [study](compiler-options.md) and
@@ -59,8 +79,8 @@ features, incremental compilation disabled and debug info disabled.
 ```sh
 cargo test --locked -p memobits-core -p memobits-resolve -p memobits-analysis --no-fail-fast
 cargo test --locked -p memobits-cli --test byte_io --test alloc_layer --test examples_documented --no-fail-fast
-mb analyze-project --project libraries/collections/project.toml --lib
-mb analyze-project --project libraries/byte_io/project.toml --lib
+mb analyze-project --project crates/memobits-core/packages/collections/project.toml --lib
+mb analyze-project --project crates/memobits-core/packages/byte_io/project.toml --lib
 mb test --project examples/guide/project.toml
 ```
 
@@ -291,7 +311,7 @@ cargo fmt --all -- --check && cargo test --locked -p memobits-package-abi && car
 
 ### B15 Byte views and endian cursors
 
-2026-12-15, baseline `c84e68d`. The [source package](../../../libraries/byte_io/README.md)
+2026-12-15, baseline `c84e68d`. The [source package](../../../crates/memobits-core/packages/byte_io/README.md)
 uses private checked offsets and a fresh array loan per call. The
 [guide](../../../examples/guide/src/byte_io_examples.mb) covers empty
 and invalid ranges, ordered visits, unaligned access, byte order and
@@ -302,7 +322,7 @@ the view and cursor separately.
 ```sh
 cargo test --locked -p memobits-cli --test byte_io --test list_builders --test alloc_layer --test check_cli --no-fail-fast
 cargo build --locked -p memobits-cli
-target/debug/mb fmt --check --project libraries/byte_io/project.toml
+target/debug/mb fmt --check --project crates/memobits-core/packages/byte_io/project.toml
 target/debug/mb check --project examples/guide/project.toml
 target/debug/mb test --project examples/guide/project.toml byte_cursor
 cargo clippy --locked -p memobits-cli --tests -- -D warnings
@@ -392,7 +412,7 @@ including six corpus tests. The following checks also passed.
 - `cargo test --locked -p memobits-cli --test fixed_memory_packages --test alloc_layer --no-fail-fast`
   and `cargo test --locked -p memobits-cli --no-default-features --no-fail-fast`
   (72 targeted default tests and 1,215 light CLI tests).
-- `mb fmt --check --project libraries/collections/project.toml` and the
+- `mb fmt --check --project crates/memobits-core/packages/collections/project.toml` and the
   [guide commands](../../../examples/guide/README.md). The guide passed
   all 338 tests from source and from emitted Wasm. Source, core Wasm
   on both engines and the Wasmtime Component returned `Ok(i32(42))`.
@@ -496,7 +516,7 @@ retained. Neither engine needed more pages after the first call.
 ### B13 steps 6 and 7 ordered visits
 
 2026-12-15, baseline `948000b`. Preserve array and List loops, including
-temporary owner cleanup on break and return. Add [visitors](../../../libraries/collections/README.md#visiting-entries-in-order)
+temporary owner cleanup on break and return. Add [visitors](../../../crates/memobits-core/packages/collections/README.md#visiting-entries-in-order)
 for all eleven queue, set and map variants. A visitor may update independent
 captures. It borrows each item or key/value pair until callback return.
 A false result stops traversal. Reserve and shrink preserve insertion
@@ -526,7 +546,7 @@ cargo test --locked -p memobits-wasm
 cargo clippy --locked -p memobits-wasm --all-targets -- -D warnings
 cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb fmt --check --project libraries/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
 target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
 target/debug/mb test --project examples/apps/lru-cache/project.toml | tail -1
 cargo test --locked -p memobits-cli --test alloc_layer collection_visits
@@ -595,7 +615,7 @@ not performance guarantees.
 ### B13 step 4 general equality
 
 2026-12-15, baseline `fcfb69d`. Add `KeyEquality`, `EqSet` and `EqMap` to
-the explicit [source package](../../../libraries/collections/README.md).
+the explicit [source package](../../../crates/memobits-core/packages/collections/README.md).
 Use an associated type for the second borrowed operand. The implementer
 guarantees stable equivalence. Preserve the separate ID path. Check
 unequal high bits, equal representations, original key retention,
@@ -618,7 +638,7 @@ cargo fmt --all -- --check
 cargo test --locked -j2 -p memobits-cli --test alloc_layer
 cargo clippy --locked -p memobits-cli --test alloc_layer -- -D warnings
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb fmt --check --project libraries/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
 target/debug/mb test --project examples/guide/project.toml collections:: | tail -1
 cargo test --locked -p memobits-cli --test alloc_layer equality_keys
 ```
@@ -649,7 +669,7 @@ standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
 cargo fmt --all -- --check
 cargo build --locked -j2 -p memobits-cli
 target/debug/mb test --project examples/guide/project.toml key_map_
-target/debug/mb fmt --check --project libraries/collections/project.toml
+target/debug/mb fmt --check --project crates/memobits-core/packages/collections/project.toml
 cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
 cargo test --locked -p memobits-cli --test scoped_share --test alloc_layer --test f04_temporary_fields --test multiple_assignment --test wp20_s_gaps --test h1_function_values --test h2_closures --test h5_owned_closures --test h5b_function_ownership --no-fail-fast
 cargo test --locked -p memobits-analysis --test array_results --test array_calls --test structs
