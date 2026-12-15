@@ -572,3 +572,17 @@ test fn lazy_function_result_defaults() {
     assert(default_on_completion(calls.share()) == 2);
     assert(calls == 2);
 }
+
+fn ordered_pair(a: i32, b: i32, c: i32 = 3) -> i32 {
+    a * 100 + b * 10 + c
+}
+
+test fn named_arguments_evaluate_in_source_order() {
+    var n := 0;
+    let result := ordered_pair(b: { n += 1; n }, a: { n += 1; n });
+    assert(result == 213);
+    assert(n == 2);
+    let snapshot := ordered_pair(b: n, a: { n += 1; n });
+    assert(snapshot == 323);
+    assert(n == 3);
+}

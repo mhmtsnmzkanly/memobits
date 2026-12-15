@@ -296,6 +296,8 @@ pub enum ExprKind {
         /// Optional argument names (`f(a: 1, b: 2)`). Empty when all arguments
         /// are positional; otherwise has the same length as `arguments`.
         argument_names: Vec<Option<String>>,
+        /// Parameter indices in source evaluation order after call resolution.
+        argument_order: Vec<usize>,
         interface: Option<Type>,
     },
     Field {

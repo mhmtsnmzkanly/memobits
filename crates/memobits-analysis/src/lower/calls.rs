@@ -54,21 +54,36 @@ impl Builder<'_> {
         let callee = self.capture(callee)?;
         let scope_start = self.owned_locals.len();
         let result = (|| {
-            let mut args = Vec::new();
-            for (index, (argument, parameter)) in
-                arguments.iter().zip(&signature.parameters).enumerate()
-            {
-                // A function value always names an internal function, so its
-                // arguments follow the same moves as a direct call's.
-                let direct = true;
-                let value = self.lower_call_argument(
-                    argument,
-                    parameter,
-                    direct,
-                    index + 1 < arguments.len(),
-                )?;
-                args.push(value);
-            }
+            let order = match &expr.kind {
+                ExprKind::Call { argument_order, .. } => argument_order.as_slice(),
+                _ => &[],
+            };
+            let args = if order.is_empty() {
+                let mut args = Vec::new();
+                for (index, (argument, parameter)) in
+                    arguments.iter().zip(&signature.parameters).enumerate()
+                {
+                    args.push(self.lower_call_argument(
+                        argument,
+                        parameter,
+                        true,
+                        index + 1 < arguments.len(),
+                    )?);
+                }
+                args
+            } else {
+                let mut args = vec![None; arguments.len()];
+                for (position, &index) in order.iter().enumerate() {
+                    let value = self.lower_call_argument(
+                        &arguments[index],
+                        &signature.parameters[index],
+                        true,
+                        position + 1 < order.len(),
+                    )?;
+                    args[index] = Some(value);
+                }
+                args.into_iter().collect::<Option<Vec<_>>>()?
+            };
             self.emit(
                 expr.span,
                 InstructionKind::Call {
