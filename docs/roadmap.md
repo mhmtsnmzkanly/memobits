@@ -90,12 +90,12 @@ Add executable guide coverage before marking it shipped.
 
 1. Reused [typed dispatch in analysis](compiler/architecture-modernization/progress.md#d1-typed-dispatch)
    for selected methods, outcomes, host results and operators.
-2. Inventory each family before adding common Core APIs (CORE-04).
-3. After DG-2 and measured demand, follow the [Phase 5 packages](compiler/architecture-modernization/work-packages.md#phase-5--verified-optimization-engine)
+2. Completed the [common Core API inventory](compiler/architecture-modernization/core-api-inventory.md) (CORE-04).
+3. [Deferred](compiler/architecture-modernization/progress.md#d3-optimization-gate) until DG-2 approval and measured demand. Follow the [Phase 5 packages](compiler/architecture-modernization/work-packages.md#phase-5--verified-optimization-engine)
    for the pass pipeline and effect model, constant folding, dead code,
    inlining, bounds checks, copy and allocation elimination and tail calls.
    Preserve trap order and compare with the baseline measurements.
-4. Physical Core and allocation library sources and trusted intrinsic
+4. [Deferred](compiler/architecture-modernization/progress.md#d4-physical-library-gate). Physical Core and allocation library sources and trusted intrinsic
    declarations (Phase 6) require DG-2, evidence of need and WP-05c
    inlining from Phase 5 before WP-06a can start.
 5. Repeat the WP-09 final review at the final revision.

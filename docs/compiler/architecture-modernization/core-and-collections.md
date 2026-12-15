@@ -197,7 +197,7 @@ introduce shared helpers only where they have measurable value.
   [package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
   cover owned string transfers and conflicting source package settings.
   See the [acceptance review](#mem-01-acceptance-review) for limits.
-- **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
+- **CORE-04 — Remaining common APIs.** See the [family inventory](core-api-inventory.md) before adding math,
   checked numeric operations, conversions, comparisons, UTF-8 and character
   operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
   formatting, hashing, search, sorting, deque, priority queue, string builder,

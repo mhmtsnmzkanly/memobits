@@ -25,6 +25,48 @@ each change. A local pass applies only to the tested revision.
 
 ## Implementation records
 
+### D2 Common Core inventory
+
+2026-12-15, baseline `783f841`. The [CORE-04 inventory](core-api-inventory.md) records existing operations,
+consumer examples and the decisions needed before each family can grow.
+It introduces no APIs. Astra 6.3 High reviewed the inventory and the two
+gate decisions below independently of implementation.
+
+### D3 Optimization gate
+
+The [Phase 5 packages](work-packages.md#phase-5--verified-optimization-engine)
+remain deferred. The [earlier DG-2 review](progress-through-2026-12-14.md#dg-2--wp-09--final-architectural-review-2026-12-09)
+requires an owner decision and a measured case. In the
+[B13 experiment](progress.md#b13-step-8-collection-measurements) the
+repeatable cost was parsing and checking source during compilation.
+Narrowing the source inclusion boundary brought build medians within
+the review threshold. The Wasmtime variation occurred on byte-identical
+input. Neither result identifies a guest pass that would pay for a new
+optimizer. The [EqMap crossover](core-and-collections.md#hashing-demand-decision) concerns the choice of data structure.
+
+Reopen with a reproducible problem measured against the WP-01c baseline, a reference implementation, a target
+metric and DG-2 approval. Start with WP-05a effects and an identity pipeline.
+Require proof of trap order and resource behavior before WP-05b folding and
+dead code, WP-05c inlining, WP-05d bounds checks or WP-05e copy, allocation
+and tail-call changes. No pass or public switch is enabled by this review.
+
+### D4 Physical library gate
+
+The [Phase 6 packages](work-packages.md#wp-06a--physical-library-loader-and-trusted-intrinsic-contract)
+remain deferred. The [Core and collection inventory](core-and-collections.md)
+identifies one shared source for the built-in collections and the explicit
+source package. The byte helpers already work as a regular source package.
+The remaining specialized operations have compiler responsibilities such
+as validating ownership, scalar widths and guest layout. The string method
+collision in [D1](#d1-typed-dispatch) calls for using the existing typed selection in lowering.
+Moving the declarations into a trusted library would leave that bug intact.
+
+A new WP-01d finding must identify duplicated behavior or a dependency
+constraint that requires physical sources. WP-06a additionally needs
+DG-2 approval and verified WP-05c inlining. Without these prerequisites
+the compiler keeps its existing namespaces and introduces no trusted
+intrinsic declarations. Reassess WP-06b through WP-06d after WP-06a.
+
 ### D1 Typed dispatch
 
 2026-12-15, baseline `96bc1a6`. The [guide regression](../../../examples/guide/src/generics.mb)
