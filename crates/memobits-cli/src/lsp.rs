@@ -12,6 +12,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, BufRead, BufReader, Write},
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -59,7 +60,8 @@ enum LoopEvent {
     RequestFinished {
         id: Value,
         method: String,
-        result: Value,
+        /// `Err` carries the message of a panic in the request handler.
+        result: Result<Value, String>,
         canceled: Arc<AtomicBool>,
     },
 }
@@ -166,14 +168,18 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
             } => {
                 active_requests = active_requests.saturating_sub(1);
                 cancellations.finish(&id);
-                let response = if canceled.load(Ordering::Relaxed) {
-                    json!({ "jsonrpc": "2.0", "id": id,
-                        "error": { "code": -32800, "message": "Request cancelled" } })
-                } else if method == "textDocument/completion" {
-                    json!({ "jsonrpc": "2.0", "id": id,
-                        "result": { "isIncomplete": false, "items": result } })
-                } else {
-                    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+                let response = match result {
+                    _ if canceled.load(Ordering::Relaxed) => {
+                        json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32800, "message": "Request cancelled" } })
+                    }
+                    Err(message) => json!({ "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32603, "message": message } }),
+                    Ok(result) if method == "textDocument/completion" => {
+                        json!({ "jsonrpc": "2.0", "id": id,
+                            "result": { "isIncomplete": false, "items": result } })
+                    }
+                    Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 };
                 write_message(&mut output, &response).map_err(|error| error.to_string())?;
                 if (exit_requested || input_eof) && active_requests == 0 {
@@ -281,66 +287,49 @@ pub(super) fn run(arguments: Vec<OsString>) -> Result<(), String> {
                 if let Some(id) = id {
                     active_requests += 1;
                     let canceled = cancellations.register(&id);
-                    let snapshot = server.clone();
-                    let request_sender = sender.clone();
-                    let params = params.clone();
-                    thread::spawn(move || {
-                        let result = if canceled.load(Ordering::Relaxed) {
-                            Value::Null
-                        } else {
-                            snapshot.definition(&params, &canceled)
-                        };
-                        let _ = request_sender.send(LoopEvent::RequestFinished {
-                            id,
-                            method: "textDocument/definition".into(),
-                            result,
-                            canceled,
-                        });
-                    });
+                    spawn_request(
+                        &server,
+                        &sender,
+                        id,
+                        "textDocument/definition",
+                        params,
+                        canceled,
+                        |server, params, canceled| server.definition(params, canceled),
+                    );
                 }
             }
             "textDocument/completion" => {
                 if let Some(id) = id {
                     active_requests += 1;
                     let canceled = cancellations.register(&id);
-                    let snapshot = server.clone();
-                    let request_sender = sender.clone();
-                    let params = params.clone();
-                    thread::spawn(move || {
-                        let result = if canceled.load(Ordering::Relaxed) {
-                            Value::Null
-                        } else {
-                            Value::Array(snapshot.completion(&params, &canceled))
-                        };
-                        let _ = request_sender.send(LoopEvent::RequestFinished {
-                            id,
-                            method: "textDocument/completion".into(),
-                            result,
-                            canceled,
-                        });
-                    });
+                    spawn_request(
+                        &server,
+                        &sender,
+                        id,
+                        "textDocument/completion",
+                        params,
+                        canceled,
+                        |server, params, canceled| {
+                            Value::Array(server.completion(params, canceled))
+                        },
+                    );
                 }
             }
             "textDocument/formatting" => {
                 if let Some(id) = id {
                     active_requests += 1;
                     let canceled = cancellations.register(&id);
-                    let snapshot = server.clone();
-                    let request_sender = sender.clone();
-                    let params = params.clone();
-                    thread::spawn(move || {
-                        let result = if canceled.load(Ordering::Relaxed) {
-                            Value::Null
-                        } else {
-                            Value::Array(snapshot.formatting(&params, &canceled))
-                        };
-                        let _ = request_sender.send(LoopEvent::RequestFinished {
-                            id,
-                            method: "textDocument/formatting".into(),
-                            result,
-                            canceled,
-                        });
-                    });
+                    spawn_request(
+                        &server,
+                        &sender,
+                        id,
+                        "textDocument/formatting",
+                        params,
+                        canceled,
+                        |server, params, canceled| {
+                            Value::Array(server.formatting(params, canceled))
+                        },
+                    );
                 }
             }
             _ if id.is_some() => {
@@ -549,7 +538,16 @@ impl Server {
     }
 
     fn publish_all(&self, output: &mut impl Write) -> io::Result<()> {
-        let mut semantic = self.semantic_diagnostics();
+        // An internal compiler error must not take the server down: keep the
+        // syntax diagnostics and report the failure on stderr (the client log).
+        let mut semantic = panic::catch_unwind(AssertUnwindSafe(|| self.semantic_diagnostics()))
+            .unwrap_or_else(|payload| {
+                eprintln!(
+                    "mb lsp: {}",
+                    internal_error("semantic diagnostics", payload.as_ref())
+                );
+                BTreeMap::new()
+            });
         for (uri, document) in &self.documents {
             let parsed = memobits_syntax::parse(SourceId(0), &document.text);
             let mut diagnostics = parsed
@@ -1583,6 +1581,58 @@ fn collect_tuple_binding_locals(
     }
 }
 
+/// Largest accepted JSON-RPC message body (64 MiB).
+const MAX_MESSAGE_BYTES: usize = 64 << 20;
+
+/// Answer a request on its own thread. A panic in the handler becomes a
+/// JSON-RPC internal error response instead of a request that never ends.
+fn spawn_request(
+    server: &Server,
+    sender: &mpsc::Sender<LoopEvent>,
+    id: Value,
+    method: &'static str,
+    params: Value,
+    canceled: Arc<AtomicBool>,
+    handler: impl FnOnce(&Server, &Value, &AtomicBool) -> Value + Send + 'static,
+) {
+    let snapshot = server.clone();
+    let request_sender = sender.clone();
+    let failure_id = id.clone();
+    let spawned = thread::Builder::new()
+        .stack_size(super::COMPILER_STACK_SIZE)
+        .spawn(move || {
+            let result = if canceled.load(Ordering::Relaxed) {
+                Ok(Value::Null)
+            } else {
+                panic::catch_unwind(AssertUnwindSafe(|| handler(&snapshot, &params, &canceled)))
+                    .map_err(|payload| internal_error(method, payload.as_ref()))
+            };
+            let _ = request_sender.send(LoopEvent::RequestFinished {
+                id,
+                method: method.into(),
+                result,
+                canceled,
+            });
+        });
+    if let Err(error) = spawned {
+        let _ = sender.send(LoopEvent::RequestFinished {
+            id: failure_id,
+            method: method.into(),
+            result: Err(format!("{method}: cannot start a request thread: {error}")),
+            canceled: Arc::new(AtomicBool::new(false)),
+        });
+    }
+}
+
+fn internal_error(context: &str, payload: &(dyn std::any::Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".into());
+    format!("internal compiler error in {context}: {message}")
+}
+
 fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let mut length = None;
     loop {
@@ -1603,6 +1653,14 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
             "missing Content-Length",
         ));
     };
+    // The header comes from the client: refuse sizes that cannot be a
+    // reasonable message instead of aborting on allocation.
+    if length > MAX_MESSAGE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Content-Length {length} exceeds the {MAX_MESSAGE_BYTES}-byte message limit"),
+        ));
+    }
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
     serde_json::from_slice(&body)
@@ -1698,4 +1756,58 @@ fn identifier(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_content_length_is_a_read_error() {
+        for length in [usize::MAX.to_string(), (1u64 << 40).to_string()] {
+            let input = format!("Content-Length: {length}\r\n\r\n{{}}");
+            let error = read_message(&mut input.as_bytes()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains("exceeds"), "{error}");
+        }
+    }
+
+    #[test]
+    fn truncated_body_is_a_read_error() {
+        let error = read_message(&mut "Content-Length: 10\r\n\r\n{}".as_bytes()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn panicking_request_is_answered_with_an_internal_error() {
+        let server = Server {
+            roots: BTreeMap::new(),
+            documents: BTreeMap::new(),
+            open_documents: BTreeSet::new(),
+            shutdown: false,
+        };
+        let (sender, receiver) = mpsc::channel();
+        spawn_request(
+            &server,
+            &sender,
+            json!(7),
+            "textDocument/definition",
+            Value::Null,
+            Arc::new(AtomicBool::new(false)),
+            |_, _, _| panic!("simulated internal compiler error"),
+        );
+        let event = receiver
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the request finishes");
+        let LoopEvent::RequestFinished { id, result, .. } = event else {
+            panic!("expected a finished request");
+        };
+        assert_eq!(id, json!(7));
+        let message = result.unwrap_err();
+        assert!(
+            message.contains("internal compiler error in textDocument/definition")
+                && message.contains("simulated internal compiler error"),
+            "{message}"
+        );
+    }
 }
