@@ -101,10 +101,7 @@ also invokes supported Components.
 ## Editor support
 
 Configure an LSP client to launch `mb lsp` over stdio and use the project
-directory as its workspace root. The first server version provides syntax and
-in-memory semantic diagnostics, newly opened source modules in workspace
-resolution, same-module and direct/grouped/module-only import go-to-definition,
-imported-symbol completion, visible function-local navigation/completion and
-full or ranged document synchronization. Rename, formatting, semantic tokens,
-and full cross-module lexical scope resolution remain open. See the
+directory as its workspace root. The server supports diagnostics, navigation,
+completion, formatting, references, rename and full semantic tokens.
+For supported bindings and limits on workspace edits, see the
 [LSP contract](../../docs/language/lsp.md).

@@ -3,8 +3,7 @@
 //! heading. This test runs each project from source and as a standalone Wasm
 //! artifact and compares stdout to that block. The README's `## Tests` heading
 //! is followed by a ```text block holding the exact `mb test` summary line,
-//! which must appear in the report; every project except those listed in
-//! `WITHOUT_TESTS` must also run at least one test.
+//! which must appear in the report. Every project must run at least one test.
 #[path = "common/command.rs"]
 mod command_support;
 // These suites use absolute paths, so only the directory guard is needed.
@@ -19,9 +18,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
-
-/// Projects with no `test fn` items: the host import needs a host profile.
-const WITHOUT_TESTS: &[&str] = &["host-capability", "text-io"];
 
 /// Returns the first ```text fenced block after the `## Expected output`
 /// heading, or `None` when either part is missing.
@@ -174,14 +170,10 @@ fn every_example_project_documents_and_matches_its_output() {
                 tests.lines().any(|line| line == summary),
                 "{name}: documented summary `{summary}` not in the report:\n{tests}"
             );
-            if WITHOUT_TESTS.contains(&name) {
-                assert_eq!(passed_count(summary), 0, "{name}: documented count");
-            } else {
-                assert!(
-                    passed_count(summary) >= 1,
-                    "{name}: needs at least one test"
-                );
-            }
+            assert!(
+                passed_count(summary) >= 1,
+                "{name}: needs at least one test"
+            );
             let source = artifact_stdout(&format!("{name} source run"), &source);
             let artifact = artifact_stdout(&format!("{name} wasm run"), &artifact);
             assert_eq!(source, expected, "{name}: source stdout");
@@ -355,4 +347,45 @@ fn console_examples_handle_full_buffers_and_long_input() {
     );
     assert!(pattern.contains("error: line too long"));
     assert!(pattern.contains("regex> MATCH"));
+}
+
+#[test]
+fn binary_package_builds_from_sources_in_a_clean_directory() {
+    let fixture = Fixture::new("binary-example");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/binary-package");
+    for file in [
+        "codec/project.toml",
+        "codec/src/api.mb",
+        "app/project.toml",
+        "app/src/main.mb",
+    ] {
+        fixture.write(file, fs::read(root.join(file)).unwrap());
+    }
+    let path = |name: &str| fixture.0.join(name).to_str().unwrap().to_owned();
+    let codec = path("codec/project.toml");
+    let library = path("app/target/codec.wasm");
+    let app = path("app/project.toml");
+    let wasm = path("app/target/app.wasm");
+    check_clean_success(
+        "codec",
+        &mb(&["build", "--lib", "--project", &codec, "--output", &library]),
+    );
+    check_clean_success("lock", &mb(&["lock", "--project", &app]));
+    for manifest in [&codec, &app] {
+        check_clean_success("format", &mb(&["fmt", "--check", "--project", manifest]));
+        let tests = artifact_stdout("package tests", &mb(&["test", "--project", manifest]));
+        assert!(tests.contains("test result: ok. 1 passed;"), "{tests}");
+    }
+    let expected = expected_output(&fs::read_to_string(root.join("README.md")).unwrap()).unwrap();
+    let source = mb(&["run", "--locked", "--project", &app]);
+    assert_eq!(artifact_stdout("source", &source), expected);
+    check_clean_success(
+        "bundle",
+        &mb(&["build", "--locked", "--project", &app, "--output", &wasm]),
+    );
+    fs::remove_file(library).unwrap();
+    assert_eq!(
+        artifact_stdout("standalone", &mb(&["run", &wasm])),
+        expected
+    );
 }

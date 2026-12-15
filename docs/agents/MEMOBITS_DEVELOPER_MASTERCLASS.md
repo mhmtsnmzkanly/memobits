@@ -898,7 +898,7 @@ mb run task-list.wasm --allow console
 mb exec task-list.wasm --allow console
 ```
 
-Type `add Write the launch notes`, `list`, `done`, `list`, `quit`. The interaction should show the title once with `[ ]` and then `[x]`. This is an expected behavioral scenario, not a captured transcript; exact prompt interleaving is host/terminal dependent. Artifact runs pass the manifest to enable console imports. Source tests exercise storage/completion without stdin. The validation ledger below distinguishes these documented commands from commands actually executed while preparing this document.
+Type `add Write the launch notes`, `list`, `done`, `list`, `quit`. The interaction should show the title once with `[ ]` and then `[x]`. This is an expected behavioral scenario, not a captured transcript; exact prompt interleaving is host/terminal dependent. The artifact header declares the console requirement. Both runs grant it with `--allow console`. Source tests exercise storage/completion without stdin. The validation ledger below distinguishes these documented commands from commands actually executed while preparing this document.
 
 ## How an AI Agent Should Develop Applications in Memobits
 

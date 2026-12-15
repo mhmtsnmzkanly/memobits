@@ -36,7 +36,7 @@ extend Vec2 of Weigh {
 interface Scale { fn scale(borrow self) -> i32; }
 
 // One owned T parameter with one interface bound.
-fn weigh_twice<T>(value: T) -> i32 where T: Weigh {
+fn weight_plus_one<T>(value: T) -> i32 where T: Weigh {
     value.weight() of Weigh + 1
 }
 
@@ -65,7 +65,7 @@ fn main() -> i32 ! Error {
     let sum := Vec2 { x: 1, y: 2 } + Vec2 { x: 10, y: 20 };
     let diff := sum - Vec2 { x: 1, y: 2 };
     let merged := combine(diff, Vec2 { x: 5, y: 5 });
-    Ok(weigh_twice(merged))
+    Ok(weight_plus_one(merged))
 }
 
 // The checks are `test fn` items: `mb check` and `mb test` compile them and
@@ -88,8 +88,8 @@ test fn combine_uses_the_selected_add_evidence() {
     assert(merged.y == 25);
 }
 
-test fn weigh_twice_adds_one_to_the_weight() {
-    assert(weigh_twice(Vec2 { x: 15, y: 25 }) == 41);
+test fn weight_plus_one_includes_the_bonus() {
+    assert(weight_plus_one(Vec2 { x: 15, y: 25 }) == 41);
 }
 
 test fn weigh_scaled_selects_each_bound() {

@@ -3,7 +3,7 @@
 Run from the repository root:
 
 ```sh
-cargo run -p memobits-cli -- analyze examples/analysis/numeric.mb
+cargo run -p memobits-cli -- check analyze examples/analysis/numeric.mb
 ```
 
 The example exercises typed parameters, branches, integer limits, mutation,
@@ -24,18 +24,16 @@ argument evaluation, and shows that primitive reads are copied implicitly (they
 never move):
 
 ```sh
-cargo run -p memobits-cli -- ownership examples/analysis/ownership.mb
+cargo run -p memobits-cli -- check ownership examples/analysis/ownership.mb
 ```
 
-`ownership` lowers one module to IR. Its output reports that owned moves and
-primitive loans were checked and that internal primitive references are
-supported. External reference signatures are not supported, and a passing check
-is not a complete borrow-safety guarantee. Copied to `src/main.mb` of a project
-whose manifest has `entry = "main::main"`, `mb run --project PATH` prints
+`mb check ownership` checks supported moves, loans and aggregate access.
+Copied to `src/main.mb` of a project
+whose `[host.cli]` table has `entry = "main::main"`, `mb run --project PATH` prints
 `Result: i32(82)`.
 
 `references.mb` exercises primitive share updates, borrow reads, and last-use
-release. Check it with `mb ownership examples/analysis/references.mb`. Internal
+release. Check it with `mb check ownership examples/analysis/references.mb`. Internal
 primitive references also compile and run: copied to `src/main.mb` of a project
-whose manifest has `entry = "main::main"`, `mb run --project PATH` prints
+whose `[host.cli]` table has `entry = "main::main"`, `mb run --project PATH` prints
 `Result: i32(64)`.

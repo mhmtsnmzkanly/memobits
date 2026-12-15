@@ -59,7 +59,9 @@ jobs:
         run: cargo test --locked -p memobits-project -p memobits-syntax --lib
       - name: Quick CLI integration tests
         if: ${{ steps.scope.outputs.compiler == 'true' }}
-        run: cargo test --locked -p memobits-cli --no-default-features --test check_cli
+        run: |
+          cargo test --locked -p memobits-cli --no-default-features --test check_cli
+          cargo test --locked -p memobits-cli --no-default-features --test examples_documented binary_package_builds_from_sources_in_a_clean_directory -- --exact
       - name: Build CLI for changed examples
         if: ${{ steps.scope.outputs.examples == 'true' }}
         run: cargo build --locked -p memobits-cli

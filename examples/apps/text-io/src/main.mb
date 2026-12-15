@@ -3,11 +3,20 @@
 extern fn read_scalar() -> u32;
 extern fn write_scalar(value: u32);
 
+fn at_eof(value: u32) -> bool {
+    value == 0x11_0000
+}
+
 fn main() -> i32 {
     loop {
         let value := read_scalar();
-        if value == 0x11_0000 { break; }
+        if at_eof(value) { break; }
         write_scalar(value);
     }
     0
+}
+
+test fn last_unicode_scalar_is_not_eof() {
+    assert(!at_eof(0x10_FFFF));
+    assert(at_eof(0x11_0000));
 }

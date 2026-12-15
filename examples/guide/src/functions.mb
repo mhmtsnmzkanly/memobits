@@ -240,21 +240,10 @@ test fn generic_function_values() {
 // parameters; one that mutates only by `share fn`. Strings, structs and Lists
 // are read and mutated in place; nothing is moved.
 //
-// Closures are second-class, like every reference: the callee may call the
-// parameter and pass it on to another `borrow fn` / `share fn` parameter (a
-// `share fn` only to a `share fn`), or capture it in a closure that is itself
-// passed down, but it cannot store it, return it or put it in a field or a
-// collection. A closure that captures variables can only be written directly
-// as an argument, or bound with an immutable `let` and then only called or
-// passed on (no `var`, no copy, no return, no storage). While a closure is live
-// (from its creation to its last use) it holds a borrow or share loan on each
-// captured variable: using the variable in a conflicting way is a borrow error
-// (BE005), and the variable is free again after the closure's last use.
-//
-// Representation: the environment is a record of the captured places'
-// addresses in the creating function's frame (no heap, so `alloc = false` is
-// fine). The environment pointer is the high word of the function value, and
-// every indirect call passes it as a trailing hidden argument.
+// These callbacks borrow their captures. The callee may call them or forward
+// them within the loan, but cannot store or return them. While a callback is
+// live, conflicting uses of captured places are rejected (BE005). Each loan
+// ends at the last use. Owned closures can escape with their owned captures.
 fn visit(f: share fn(i32), n: i32) { loop i in 0..n { f(i); } }
 fn probe(f: borrow fn(i32) -> i32, x: i32) -> i32 { f(x) }
 fn weigh(f: borrow fn(borrow string) -> u32, s: borrow string) -> u32 { f(s) }

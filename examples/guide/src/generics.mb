@@ -176,8 +176,8 @@ test fn generic_structs() {
 // `Self` names the extended type, with its generic and const arguments:
 // `Self` in `extend Pair<T>` is `Pair<T>`. It works in parameter and result
 // types, `let` annotations, struct literals (`Self { ... }`) and enum variant
-// paths (`Self::Variant`, also in patterns). Outside `extend` blocks, and in
-// interface declarations (not supported yet), `Self` is a compile error.
+// paths (`Self::Variant`, also in patterns). See the interface examples below for
+// associated types and implementation bounds.
 type SwapPair<T> { left: T, right: T } extend {
     fn swapped(self) -> Self { Self { left: self.right, right: self.left } }
     fn left_value(borrow self) -> T { self.left }
@@ -452,8 +452,7 @@ test fn type_declarations_with_where_bounds() {
 // struct, enum, or generic type. Methods support all three receiver modes:
 // `borrow self` (read-only), `share self` (in-place mutation), and owned `self`
 // (consumes the value), and `Self` refers to the extended type.
-// Receiverless associated functions (e.g. `Type::new(...)` in `extend`) are
-// planned (LANG-11 / FW-03) and not yet shipped.
+// Call receiverless associated functions as `Type::name(...)`.
 type StepCounter { count: i32 }
 
 extend StepCounter {

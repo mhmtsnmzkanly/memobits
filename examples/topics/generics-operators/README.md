@@ -7,7 +7,7 @@ and `!=` work on `Vec2` values. It also declares a user interface `Weigh` and
 generic functions: two with one owned `T` parameter and one interface bound,
 and two that use several type parameters and a higher-order helper:
 
-- `weigh_twice<T>(value: T) -> i32 where T: Weigh`
+- `weight_plus_one<T>(value: T) -> i32 where T: Weigh`
 - `combine<T>(left: T, right: T::Rhs) -> T::Output where T: Add`
 - `weigh_scaled<T, U>(value: T, factor: U) -> i32 where T: Weigh + Scale, U: Scale`
   (two type parameters, two bounds on `T`, one evidence per bound)

@@ -16,7 +16,8 @@ interfaces, not stable cross-language ABIs (see the
 ## Now
 
 The [architecture review](compiler/architecture-modernization/final-report.md)
-covers the changes through D5. The next compiler investigation is the
+covers the changes through D5. Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49649958148)
+at `a6b0400`. The next compiler investigation is the
 [remaining temporary receiver cases](language/known-limits.md#temporary-owners-f04).
 The [progress ledger](compiler/architecture-modernization/progress.md)
 records completed work, local verification and the remaining stress-test

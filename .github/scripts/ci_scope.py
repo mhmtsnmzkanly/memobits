@@ -53,6 +53,10 @@ def classify(paths, manifests, has_dependencies=False):
         if p.suffix.lower() == ".md":
             docs.add(name)
         if name.startswith("examples/"):
+            if name.startswith("examples/apps/binary-package/"):
+                # A Rust fixture builds the nested codec before loading the app.
+                compiler = True
+                continue
             if name == "examples/README.md":
                 continue
             if len(p.parts) >= 3 and p.parts[1] == "analysis":

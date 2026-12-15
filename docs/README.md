@@ -44,10 +44,11 @@ docs/
 | [known-limits.md](language/known-limits.md) | Current rules, unshipped features, engine boundaries and reported gaps. |
 | [rules.md](language/rules.md) | The binding language rules by topic: what each feature does, what it must do, and its limits; accepted but unimplemented work; ideas not adopted. |
 | [feature-inventory.md](language/feature-inventory.md) | Stable feature IDs, implementation status, supported scope and links to tests or checked examples. |
+| [artifact-header.md](language/artifact-header.md) | Artifact metadata, host requirements and JSON sidecars. |
 | [package-dependencies.md](language/package-dependencies.md) | Local source and binary dependencies, package identity and `memobits.lock`. |
 | [component-model-contract.md](language/component-model-contract.md) | Which Memobits shapes cross the WebAssembly Component boundary and how. |
 | [formatting.md](language/formatting.md) | The canonical style enforced by `mb fmt`. |
-| [lsp.md](language/lsp.md) | The `mb lsp` language server: launch, diagnostics, navigation, completion. |
+| [lsp.md](language/lsp.md) | The `mb lsp` language server: launch, diagnostics, navigation, completion, references, rename, formatting and semantic tokens. |
 
 ## compiler/ — working on `crates/`
 
@@ -58,7 +59,7 @@ docs/
 | [typed-ir.md](compiler/typed-ir.md) | The typed intermediate representation between analysis and the backend. |
 | [owned-heap-foundation.md](compiler/owned-heap-foundation.md) | The owned heap: allocator, ownership of strings and lists. |
 | [features/](compiler/features/) | One implementation record per feature: `box`, `list-slice`, `utf8-text-slice`, `enum-`, `struct-`, `fixed-array-` and `outcome-implementation`. |
-| [architecture-modernization/](compiler/architecture-modernization/README.md) | Staged refactoring program: open work packages, verification contract, progress ledger and the Core and collections plan. |
+| [architecture-modernization/](compiler/architecture-modernization/README.md) | Verification contract, progress ledger, [Core and collections](compiler/architecture-modernization/core-and-collections.md) and [architecture review](compiler/architecture-modernization/final-report.md). |
 | [tools/](compiler/tools/README.md) | Helper scripts used while developing the compiler. |
 
 Use the [progress ledger](compiler/architecture-modernization/progress.md)

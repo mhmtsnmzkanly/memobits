@@ -24,8 +24,8 @@ can load `math` names, but does not activate its extensions.
 The grouped import in `math` (`use self::main::{Point, Draw};`) imports only
 those symbols. `math` can refer to the local extension declaration, while
 `main` sees it through its explicit direct module edge. Transitive module loads
-do not activate extensions. The current project loader handles modules in one
-project; loading another package is outside this feature slice.
+do not activate extensions. For imports from another package, see
+[binary-package](../../apps/binary-package/README.md).
 
 ## Tests
 

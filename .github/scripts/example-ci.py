@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 
 MB = Path("target/debug/mb.exe" if os.name == "nt" else "target/debug/mb").resolve()
-WITHOUT_TESTS = {"host-capability", "text-io"}
 
 
 def run(*args):
@@ -47,7 +46,7 @@ def validate(root, artifact):
     expected = text_block(readme, {"## Expected output"})
     summary = text_block(readme, {"## Tests", "## Running the guide's tests"}).strip()
     count = int(summary.removeprefix("test result: ok. ").split(" ")[0])
-    if (root.name in WITHOUT_TESTS and count != 0) or (root.name not in WITHOUT_TESTS and count < 1):
+    if count < 1:
         raise ValueError(f"{root}: invalid documented test count {count}")
     run("fmt", "--check", "--project", project)
     run("check", "--project", project)

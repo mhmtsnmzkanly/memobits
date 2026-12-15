@@ -26,6 +26,12 @@ class ScopeTests(unittest.TestCase):
             (False, ["examples/apps/mini-games"], False, ["examples/apps/mini-games/README.md"]),
         )
 
+    def test_binary_package_requires_the_cli_fixture(self):
+        for file in ("codec/src/api.mb", "app/project.toml", "README.md"):
+            path = "examples/apps/binary-package/" + file
+            docs = [path] if file.endswith(".md") else []
+            self.assertEqual(classify([path], self.projects), (True, [], False, docs))
+
     def test_fixture_and_mixed_changes(self):
         self.assertEqual(
             classify(

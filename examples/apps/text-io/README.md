@@ -22,12 +22,16 @@ core Wasm and Component artifacts executed with `--allow console`.
 
 ## Tests
 
-This project has no source `test fn` items. The CLI integration tests exercise
+```sh
+mb test --project examples/apps/text-io/project.toml --allow console
+```
+
+The source test distinguishes the last Unicode scalar from EOF. The CLI integration tests exercise
 EOF, Unicode, CRLF and LF preservation, final unterminated text, invalid UTF-8,
 and truncated UTF-8 across the supported execution modes.
 
 ```text
-test result: ok. 0 passed; 0 failed; 0 filtered out
+test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

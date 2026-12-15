@@ -360,7 +360,8 @@ speedup or specialization-count claim follows.
 
 ## Next step
 
-Recheck Full CI on the merged main revision after branch review. The
+Main passed [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49649958148)
+at `a6b0400` after integration. The
 next compiler task is to reproduce the remaining [temporary receiver
 limits](../../language/known-limits.md#temporary-owners-f04) with a concrete
 consumer and a failing test. Preserve the existing loan and cleanup

@@ -135,7 +135,7 @@ work around a reported gap.
 - Additional WIT host capabilities and broader Component Model support remain
   open beyond the shipped scalar, string, list, record, enum, array and outcome
   slices.
-- MEM-01 is partially implemented. Core collections and explicit source-package
-  KeyIdentity, KeySet and KeyMap are available, but the original cross-boundary
-  allocation and ownership acceptance criteria remain to be verified. L21's
-  user key identity projection does not establish general equality or hashing.
+- The [MEM-01 acceptance review](../compiler/architecture-modernization/core-and-collections.md#mem-01-acceptance-review)
+  records the tested allocation and ownership boundaries. `KeyIdentity` uses
+  a `u32` projection. Use `KeyEquality` for pairwise comparison. Neither API
+  provides general hashing.

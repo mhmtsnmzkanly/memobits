@@ -14,7 +14,7 @@ type Size {
 
 // A constructor: a struct result is an owned value.
 fn make_size(width: i32, height: i32) -> Size {
-    Size { scale: 2, square: true, height: height, width: width }
+    { scale: 2, square: true, height: height, width: width }
 }
 
 // `share` gives exclusive mutable access: the caller sees the writes.
@@ -94,4 +94,13 @@ test fn grow_is_visible_to_the_caller() {
 test fn area_includes_the_scale_bonus() {
     let size := make_size(3, 4);
     assert(area(size.borrow()) == 13);
+}
+
+fn increment(value: share i32) { value += 1; }
+
+test fn lend_a_field_for_one_call() {
+    var size := make_size(1, 2);
+    increment(size.width.share());
+    assert(size.width == 2);
+    assert(make_size(1, 2).width == 1);
 }

@@ -1,5 +1,9 @@
 use codec::{echo, prefix, nested_prefix, has_prefix, roundtrip, Point};
 
+fn equals(value: borrow string, expected: borrow string) -> bool {
+    value.len() == expected.len() && value.starts_with(expected)
+}
+
 fn run() -> i32 {
     let first: string = echo("Aé🙂");
     let second: string = echo("β");
@@ -11,20 +15,14 @@ fn run() -> i32 {
         match prefix(prefix_source.borrow(), 3) {
             Some(value) => {
                 if value.len() == 3 && value.starts_with("Aé") {
-                    valid_prefix_calls += 1;
+                    valid_prefix_calls++;
                 }
             }
             None => {}
         }
     }
-    let invalid_prefix := match prefix(prefix_source.borrow(), 2) {
-        Some(_) => false,
-        None => true,
-    };
-    let nested_none := match nested_prefix(prefix_source.borrow(), 3, 0) {
-        None => true,
-        Some(_) => false,
-    };
+    let invalid_prefix := prefix(prefix_source.borrow(), 2).is_none();
+    let nested_none := nested_prefix(prefix_source.borrow(), 3, 0).is_none();
     let nested_some_none := match nested_prefix(prefix_source.borrow(), 3, 1) {
         None => false,
         Some(value) => match value {
@@ -40,14 +38,11 @@ fn run() -> i32 {
         }
     };
     let point: Point = roundtrip(Point { x: 40, label: "from binary" });
-    if first
-        .starts_with("Aé🙂")
-        && second
-        .starts_with("β")
+    if equals(first.borrow(), "Aé🙂")
+        && equals(second.borrow(), "β")
         && empty
-        .starts_with("")
-        && moved
-        .starts_with("Aé")
+        .len() == 0
+        && equals(moved.borrow(), "Aé")
         && valid_prefix_calls == 100
         && invalid_prefix
         && nested_none
@@ -56,11 +51,13 @@ fn run() -> i32 {
         && has_prefix("é🙂")
         && point
         .x == 40
-        && point
-        .label
-        .starts_with("from binary") {
+        && equals(point.label.borrow(), "from binary") {
         42
     } else {
         0
     }
+}
+
+test fn bundled_values_round_trip() {
+    assert(run() == 42);
 }

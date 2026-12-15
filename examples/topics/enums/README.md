@@ -23,15 +23,14 @@ It demonstrates:
   matched again; primitive payloads are copied, aggregate payloads would be
   read-only borrows (writing through a match is not allowed).
 
-Patterns nest to any depth (`Ok(Some(v))`, `Shape::Pair(Point::Origin, other)`, tuples
-in payloads); see the guide's `nested_patterns` check.
+Patterns can nest up to the syntax limit of 256 levels. See the guide’s
+`nested_patterns` check for `Link::Direct(Spot::At(x, y))`.
 
-Literal, constant and or-patterns and `if` guards are covered by the language guide
-(`enums_outcomes.mb`). Still gated: `@` bindings, `==` on enums (use `match`), and
-user-defined enums in Wasm entry or library export signatures. The separate
-[application outcome adapter](../../../docs/compiler/features/outcome-implementation.md)
-supports compiler-known `T ! E` and `T ?! E` entries with primitive success
-payloads. See the [enum checkpoints](../../../docs/compiler/features/enum-implementation.md).
+The expected type in `var job: Job = Waiting;` selects the unit variant.
+Payload-free enums support equality. Use `match` to inspect payloads.
+The [guide](../../guide/src/enums_outcomes.mb) also covers guards, or-patterns
+and `name @ pattern` bindings. See the [Component example](../component/README.md)
+for the separate rules on types that can cross an application boundary.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/enums/project.toml

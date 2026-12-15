@@ -28,3 +28,9 @@ pub fn nested_prefix(text: borrow string, end: u32, mode: u32) -> ((borrow strin
 pub fn has_prefix(value: string) -> bool {
     value.starts_with("é")
 }
+
+test fn prefix_checks_utf8_boundaries() {
+    let text := "Aé";
+    assert(prefix(text.borrow(), 2).is_none());
+    assert(prefix(text.borrow(), 3).is_some());
+}

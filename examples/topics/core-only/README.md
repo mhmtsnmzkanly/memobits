@@ -13,9 +13,8 @@ pool with the same setting, see [fixed-list](../fixed-list/README.md).
 This example itself needs no heap. With `allocator = "fixed"`, `concat`, `push_str`,
 `slice`, `to_utf8_string` and runtime string interpolation can use the
 configured reusable fixed-memory pool; they trap if an allocation cannot fit.
-They do not grow linear memory. See the runnable guide's fixed-memory String
-tests and the fixed-pool CLI regressions for construction, exhaustion and
-cleanup reuse.
+They do not grow linear memory. The [guide](../../guide/src/text.mb)
+shows string operations with a growable heap.
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/core-only/project.toml

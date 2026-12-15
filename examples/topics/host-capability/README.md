@@ -18,18 +18,13 @@ target/debug/mb build --component --project examples/topics/host-capability/proj
 target/debug/mb exec "$artifact_dir/host-component.wasm" --allow console
 ```
 
-Each invocation calls the typed host import, prints `Host i32: 42`, and reports
-`Result: i32(7)`. This project is exempt from the `i32 ! Error` convention
-used by the other examples: `main` returns a bare `i32` because the H1 host
-capability acceptance evidence pins that exact `Result: i32(7)` output. The current source declaration supports this one owned `i32`
-argument and unit result. The component imports the WIT interface `memobits:console/console`, whose
-`write-i32` takes `s32` and returns no value. The CLI profile rejects undeclared,
-unknown, or signature-mismatched imports before guest code starts. Both the source run and the artifact run (with `--allow console`) print the output below. Other hosts, reference
-parameters, and source-level multi-module host declarations are not supported.
+Each run calls `write_i32` and returns a bare `i32`. In a Component the
+corresponding import is `write-i32(s32)` on `memobits:console/console`.
+Without `--allow console`, the missing required permission prevents startup.
 
 ## Tests
 
-This project has no `test fn` items: its only function is the host-import call, which needs the explicit console grant. `mb test` still compiles the project and reports zero tests.
+The test checks the startup grant and the entry point's return value.
 
 ```sh
 cargo run -p memobits-cli -- test --project examples/topics/host-capability/project.toml --allow console
@@ -38,7 +33,7 @@ cargo run -p memobits-cli -- test --project examples/topics/host-capability/proj
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 0 passed; 0 failed; 0 filtered out
+test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -31,12 +31,12 @@ It demonstrates:
 - destructuring (A4): `let Segment { from: start, to: end } := seg;` consumes
   `seg` and binds every field (here two structs) to a new local.
 
-Still gated: moving a sub-aggregate out (`let q := seg.to;`, TE022, implicit
-partial moves are deferred), nested or partial destructuring patterns,
-references to primitive fields (`s.width.share()`), whole-struct `.copy()`,
-field access on a call result (`make_size(1, 2).width`) and structs in `main`
-or `[exports]` signatures. See `docs/compiler/features/struct-implementation.md` for the
-A1 to A4 checkpoints.
+The expected return type supplies the record type in `make_size`. Read a
+primitive field directly on a temporary with `make_size(1, 2).width`.
+A mutable owner can lend a field to a call with `increment(size.width.share())`.
+The exclusive loan ends when the call returns. A field of a named owner cannot move out
+implicitly. Destructure the whole owner or use `replace` on a mutable field. For a public
+record crossing a package boundary, see [binary-package](../../apps/binary-package/README.md).
 
 ```sh
 cargo run -p memobits-cli -- run --project examples/topics/structs/project.toml
@@ -55,7 +55,7 @@ cargo run -p memobits-cli -- test --project examples/topics/structs/project.toml
 The report ends with this summary line (checked by `crates/memobits-cli/tests/examples_documented.rs`):
 
 ```text
-test result: ok. 2 passed; 0 failed; 0 filtered out
+test result: ok. 3 passed; 0 failed; 0 filtered out
 ```
 
 ## Expected output

@@ -147,7 +147,7 @@ test fn key_map_reads_copyable_values() {
 }
 
 // List is a Core type. Legacy imports and the qualified spelling below
-// still work. See examples/topics/fixed-list for an alloc = false build.
+// still work. See examples/topics/fixed-list for a fixed-memory build.
 // If fixed_heap_pages is omitted, that build estimates reachable compile-time
 // List::with_capacity requests. Dynamic growth still uses the configured pool.
 // The fixed pool can run out. reserve() may trap if it cannot fit the block.
@@ -1064,7 +1064,7 @@ test fn queue_preserves_fifo_after_failed_reservation() {
 }
 
 // The library constructors reserve Core List storage. For the fixed pool
-// setup see examples/topics/fixed-list/project.toml. With alloc = false,
+// setup see examples/topics/fixed-list/project.toml. With allocator = "fixed",
 // omit fixed_heap_pages for automatic sizing of constant direct requests.
 // An explicit one-page pool cannot hold these 20,000 u32 elements.
 test fn library_collections_start_empty_with_reserved_capacity() {

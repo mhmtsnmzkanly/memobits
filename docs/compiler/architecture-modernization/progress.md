@@ -42,8 +42,9 @@ Astra 6.3 High reviewed the architecture, checked the seven CSV files
 and reproduced the duplication, timing, memory and binary size figures.
 The optimized Rust CLI rebuild median rose 11.7%. The pinned debug
 rebuild median was unchanged. The [setup investigation](final-report.md#direct-main-comparison)
-isolates the Wasmi timing difference. The branch remains separate
-from main. Repeat main validation after integration.
+isolates the Wasmi timing difference. Main now includes this work at
+`a6b0400`. [Full CI](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49649958148)
+passed on all three platforms.
 
 ### D5 Documentation checks
 

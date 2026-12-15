@@ -7,8 +7,8 @@ array, moves it, then combines that with array calls and a 2 x 3 nested array.
 
 It covers the supported array subset: literals `[1, 2, 3]`, repetition
 `[0; 8]`, the `array<i32, 8>` annotation, element assignment and compound
-updates (`a[i] = v`, `a[i] += v`), element reads inside arithmetic, `loop` with
-`if cond { break; }`, and whole-array moves (`let b := a;`). Through functions:
+updates (`a[i] = v`, `a[i] += v`), element reads inside arithmetic, half-open range loops
+(`loop i in 0..8`), and whole-array moves (`let b := a;`). Through functions:
 a `borrow array<i32, 3>` parameter (`sum`), a `share array<i32, 3>` parameter
 that the caller observes (`scale`), and an array result (`make`). Nested:
 `[[0; 3]; 2]`, `grid[r][c]` reads and writes, whole-row replacement

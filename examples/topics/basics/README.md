@@ -7,7 +7,7 @@ internal calls, loops and `string` operations. Its application root is
 | Module | Shows | Result | Tests |
 |---|---|---|---|
 | `src/arithmetic.mb` | `add`, `subtract`, `multiply`, `divide` chained into `order_total()` | 265 | 2 |
-| `src/loops.mb` | `loop`/`break` with `factorial(5) == 120` and `sum_to(10) == 55` in `combined()` | 175 | 2 |
+| `src/loops.mb` | inclusive `1..=count` loops with `factorial(5) == 120` and `sum_to(10) == 55` in `combined()` | 175 | 2 |
 | `src/text.mb` | owned and borrowed `string` operations: concat, borrow, share, push_str and a struct-owned label in `combined_length()` | 22 | 4 |
 
 `main` returns `Ok(265 + 175 + 22)`, that is `Ok(462)`. The facts that used to

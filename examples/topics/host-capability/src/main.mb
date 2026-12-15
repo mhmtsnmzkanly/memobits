@@ -4,3 +4,8 @@ fn main() -> i32 {
     write_i32(42);
     7
 }
+
+test fn console_is_granted_at_startup() {
+    assert(Permission::console());
+    assert(main() == 7);
+}

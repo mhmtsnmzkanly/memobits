@@ -169,16 +169,20 @@ ranges and error propagation.
 
 ## How examples are verified
 
-`crates/memobits-cli/tests/examples_documented.rs` checks `guide/project.toml`,
-`topics/*/project.toml` and `apps/*/project.toml`. Nested manifests in the
-binary-package example are outside that scan. For each selected project it
-runs `mb check`, `mb build`, a source `mb run` and a standalone Wasm `mb run`,
-requires empty stderr, and compares both stdout streams to the first ```` ```text ````
-block after `## Expected output` in the project README. A project whose README
-lacks that block fails the test. The suite also checks the `mb test` summary
-under `## Tests` (or `## Running the guide's tests` for the guide).
-The CLI integration tests additionally run the
-guide, `astar`, `enf-lexer` and `utf8-validator` in both modes.
+[The CLI integration suite](../crates/memobits-cli/tests/examples_documented.rs)
+checks the guide and each direct project under `topics/` and `apps/`.
+Every project must have at least one `test fn`. Its README supplies two
+expectations in fenced `text` blocks.
+
+- Under `## Expected output`, give the complete stdout for both the source
+  and standalone Wasm runs. Both runs must also have empty stderr.
+- Under `## Tests` (or `## Running the guide's tests` for the guide), give
+  the exact final `mb test` summary.
+
+A separate test builds the [binary package](apps/binary-package/README.md)
+in a clean directory, locks the dependency and runs the bundle after
+removing the library. The [analysis inputs](analysis/README.md) have their
+own single-file commands.
 
 When a supported language feature changes, update the guide in the same change
-(see `AGENTS.md`).
+(see [AGENTS.md](../AGENTS.md)).
