@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `fd8dc7a` plus B6a |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -235,7 +235,7 @@ Declare a function with `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-
 
 [Direct function calls](../language/rules.md#8-functions-and-closures) accept positional arguments followed by named arguments. Supply each parameter once or omit it if it has a default such as `c: i32 = 3`. In the [guide's ordered pair test](../../examples/guide/src/functions.mb), `ordered_pair(b: first, a: second)` evaluates the expression for `b` before the one for `a` and uses the default for `c`. Use positional arguments for methods and function values. A function's `defaults` expression supplies a missing return value.
 
-`if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds share an integer type and are evaluated once, left to right, before iteration. `break` outside a loop reports `TE020` and `continue` reports `TE021`.
+`if condition { value } else { other }` is an expression when both branches yield compatible values. `loop { ... }`, `loop if condition { ... }`, `loop i in start..end { ... }` (half-open), and `..=` (inclusive) are available. Range bounds and the optional positive step share an integer type and are evaluated once, left to right, before iteration. `loop i in 1..9 step 3 reversed { ... }` visits 7, 4, 1. Either modifier may appear alone. See [stepped_ranges](../../examples/guide/src/numbers.mb) and [the CLI regression tests](../../crates/memobits-cli/tests/g3_ranges.rs). `break` outside a loop reports `TE020` and `continue` reports `TE021`.
 
 `match value { Pattern => expr, ... }` handles enums, outcomes, structs and supported primitive literals. Use a wildcard/binding when needed. Boolean matches must cover both values; other infinite literal domains need `_` or a binding. Guards (`pattern if condition => ...`) are checked but guarded arms do not establish exhaustiveness. Assignment inside a match arm needs a block. Pattern match is not an unrestricted destructuring/move facility: respect the ownership rules below.
 
@@ -605,7 +605,7 @@ Diagnostics use category codes, English message, file/line/column and source car
 | `TE002` | Type mismatch or insufficient generic inference. | Add a type annotation or numeric suffix; fix branch/initializer types. |
 | `TE004` | Assignment/call requires mutable binding/place. | Use `var` or a `share` parameter; call mutating closure only through mutable slot. |
 | `TE007` | Unsupported operator/bound/method, missing generic evidence, invalid projection. | Import/implement correct interface; avoid unsupported type/method combination. |
-| `TE008` | Out-of-range literal, array index, or constant size. | Correct bound and use the exact integer type. |
+| `TE008` | Out-of-range literal, nonpositive step literal, array index, or constant size. | Correct bound and use the exact integer type. |
 | `TE017` | Unsupported type or operation shape (often aggregate copy, bad List method element type, closure escape, invalid numeric operation). | Read the stated restriction; use in-place projection, List indexing/replace/pop or named function. |
 | `TE020` / `TE021` | `break` / `continue` used outside a loop. | Put the control transfer inside a supported loop; these are type-analysis diagnostics, not `SE002`. |
 | `TE022` | Move-out of non-copyable field/List/array element or read path requires place. | Borrow/read in place; use `replace`, `pop`, `remove`, or `unbox` when taking ownership. |

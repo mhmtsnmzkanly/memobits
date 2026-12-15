@@ -175,7 +175,15 @@ Facts about the shipped behavior; no new decisions.
   full expression (so `a + 1..b * 2` is `(a + 1)..(b * 2)`); a range is parsed
   only directly in the header. Anywhere else (`let r := 0..5`, `..5`, an
   argument, parentheses, a chain `0..3..5`) it is SE002 "a range ... is not a
-  value". There is no `step` and no reverse range; `5..0` is empty.
+  value". Descending bounds such as `5..0` are empty.
+- B6a adds optional `step expression` and `reversed` in that order.
+  [Progression lowering](../../crates/memobits-analysis/src/lower/ranges.rs)
+  checks positivity and computes the unsigned distance between captured
+  endpoints. For ordered bounds it counts advances by dividing the distance
+  (minus one for exclusive bounds) by the stride. A separate live flag
+  distinguishes empty ranges from singletons. This represents even a full
+  inclusive 64-bit range. Reverse traversal starts at the final aligned value
+  and subtracts the stride. Plain headers keep the original G3 lowering.
 - Typing: both bounds must have one integer type. An untyped integer literal
   bound takes the other bound's type (with two literals the type is `i32`);
   mismatched types are TE002, float, bool or other bounds are TE017 "range

@@ -249,10 +249,17 @@ impl Resolver {
                     self.block(body);
                 }
                 StatementKind::RangeLoop {
-                    start, end, body, ..
+                    start,
+                    end,
+                    step,
+                    body,
+                    ..
                 } => {
                     self.expr(start);
                     self.expr(end);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.block(body);
                 }
                 StatementKind::Break(_) | StatementKind::Continue(_) => {}

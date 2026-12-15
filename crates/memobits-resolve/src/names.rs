@@ -864,11 +864,15 @@ impl Checker<'_> {
                     binding,
                     start,
                     end,
+                    step,
                     body,
                     ..
                 } => {
                     self.expr(start);
                     self.expr(end);
+                    if let Some(step) = step {
+                        self.expr(step);
+                    }
                     self.scopes.push(BTreeSet::from([binding.clone()]));
                     self.block(body);
                     self.scopes.pop();

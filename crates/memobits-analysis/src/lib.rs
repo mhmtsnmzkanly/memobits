@@ -69,10 +69,17 @@ fn check_block(block: &Block, loop_depth: usize, diagnostics: &mut Vec<Diagnosti
                 check_block(body, loop_depth + 1, diagnostics);
             }
             StatementKind::RangeLoop {
-                start, end, body, ..
+                start,
+                end,
+                step,
+                body,
+                ..
             } => {
                 check_expr(start, loop_depth, diagnostics);
                 check_expr(end, loop_depth, diagnostics);
+                if let Some(step) = step {
+                    check_expr(step, loop_depth, diagnostics);
+                }
                 check_block(body, loop_depth + 1, diagnostics);
             }
             StatementKind::Break(depth) if *depth >= loop_depth => {

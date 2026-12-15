@@ -108,7 +108,23 @@ fn ranges_outside_a_loop_header_are_rejected_clearly() {
 }
 
 #[test]
-fn step_syntax_is_not_part_of_ranges() {
-    let (_, messages) = parse_body("fn f() { loop i in 0..10 step 2 { } }");
+fn step_and_reverse_modifiers_follow_the_bounds() {
+    for header in [
+        "0..10 step 2",
+        "0..=10 reversed",
+        "-2..n step stride() reversed",
+    ] {
+        let source = format!("fn f() {{ loop i in {header} {{ }} }}");
+        range(&source);
+        let formatted = memobits_syntax::format::format_source(SourceId(0), &source).unwrap();
+        assert!(formatted.contains(header), "{formatted}");
+    }
+    let (_, messages) = parse_body("fn f() { loop i in 0..10 reversed step 2 { } }");
+    assert!(!messages.is_empty());
+}
+
+#[test]
+fn step_needs_an_expression() {
+    let (_, messages) = parse_body("fn f() { loop i in 0..10 step ; { } }");
     assert!(!messages.is_empty());
 }

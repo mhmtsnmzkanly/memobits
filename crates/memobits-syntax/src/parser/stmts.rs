@@ -325,11 +325,20 @@ impl Parser {
                         self.advance();
                         let end = self.expr(0);
                         self.no_struct = saved;
+                        let end = end?;
+                        let step = if self.eat("step") {
+                            Some(Box::new(self.before_block()?))
+                        } else {
+                            None
+                        };
+                        let reversed = self.eat("reversed");
                         StatementKind::RangeLoop {
                             binding,
                             start,
-                            end: end?,
+                            end,
                             inclusive,
+                            step,
+                            reversed,
                             body: self.loop_body(label)?,
                         }
                     }

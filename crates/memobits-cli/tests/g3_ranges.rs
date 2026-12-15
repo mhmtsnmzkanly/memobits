@@ -205,6 +205,17 @@ fn boundary_functions() -> String {
     loop i in lo..lo {{ assert(false); }}
     loop i in hi..=lo {{ assert(false); }}
     loop i in hi..lo {{ assert(false); }}
+    loop i in hi..lo step 2 reversed {{ assert(false); }}
+    loop i in lo..lo reversed {{ assert(false); }}
+    loop i in lo..=hi reversed {{ assert(i == hi); break; }}
+    loop i in lo..hi step 2 reversed {{ assert(i == hi - 1); break; }}
+    count = 0;
+    loop i in hi - 3..=hi step 2 {{ count += 1; last = i; }}
+    assert(count == 2);
+    assert(last == hi - 1);
+    loop i in lo..=lo + 3 step 2 reversed {{ count += 1; last = i; }}
+    assert(count == 4);
+    assert(last == lo);
     7
 }}
 "#
@@ -336,9 +347,27 @@ fn range_loop_misuse_is_rejected() {
     rejects(&f, &wrap("loop i in (0..5) { }"), "SE002", "is not a value");
     rejects(
         &f,
-        &wrap("loop i in 0..9 step 2 { }"),
-        "SE002",
-        "expected '{'",
+        &wrap("loop i in 0..9 step 0 { }"),
+        "TE008",
+        "range step must be positive",
+    );
+    rejects(
+        &f,
+        &wrap("loop i in 0..9 step +0 { }"),
+        "TE008",
+        "range step must be positive",
+    );
+    rejects(
+        &f,
+        &wrap("loop i in 0..9 step -2 { }"),
+        "TE008",
+        "range step must be positive",
+    );
+    rejects(
+        &f,
+        &wrap("loop i in 0..9 step 2u8 { }"),
+        "TE002",
+        "expected i32, found u8",
     );
     rejects(
         &f,
@@ -352,4 +381,62 @@ fn range_loop_misuse_is_rejected() {
         "TE020",
         "'break' is only allowed inside a loop",
     );
+}
+
+#[test]
+fn step_is_captured_after_bounds_and_reverse_preserves_alignment() {
+    let f = Fixture::new("memobits-stepped");
+    project(
+        &f,
+        "stepped",
+        r#"
+fn bound(trace: share u32, digit: u32) -> i32 {
+    trace = trace * 10 + digit;
+    digit as i32
+}
+fn borrowed(start: borrow u64) -> u64 {
+    var result: u64 = 0;
+    loop i in start..9 step 3 { result = i; }
+    result
+}
+fn change(limit: share u64) -> u64 { limit = 99; 3 }
+fn main() -> u32 {
+    var trace: u32 = 0;
+    var digits := 0;
+    loop outer: i in bound(trace.share(), 1)..bound(trace.share(), 9) step bound(trace.share(), 3) reversed {
+        loop { digits = digits * 10 + i; continue outer; }
+    }
+    assert(digits == 741);
+    assert(trace == 193);
+    loop i in bound(trace.share(), 5)..bound(trace.share(), 2) step bound(trace.share(), 4) { assert(false); }
+    let start := 2u64;
+    assert(borrowed(start.borrow()) == 8);
+    var limit: u64 = 9;
+    var last: u64 = 0;
+    loop i in 1..limit step change(limit.share()) { last = i; }
+    assert(last == 7);
+    let step := 2;
+    let reversed := 8;
+    loop i in -3..=reversed step step reversed { digits = i; }
+    assert(digits == -3);
+    trace
+}
+"#,
+    );
+    run_main(&f, "stepped.wasm", 193524);
+}
+
+#[test]
+fn dynamic_nonpositive_step_traps_even_for_an_empty_range() {
+    for step in ["0", "-1"] {
+        let f = Fixture::new("memobits-invalid-step");
+        project(&f, "bad-step", &format!("fn main() -> u32 {{ let stride := {step}; loop i in 3..1 step stride reversed {{ }} 0 }}"));
+        build_wasm(&f, "invalid.wasm");
+        for args in [&["run"][..], &["run", "invalid.wasm"]] {
+            let output = f.run(args);
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("assertion failed"), "{error}");
+        }
+    }
 }

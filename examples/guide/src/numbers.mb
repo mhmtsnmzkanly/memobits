@@ -323,9 +323,8 @@ test fn labelled_loop_exits() {
 // includes `b`. Both bounds are evaluated once, left to right, before the
 // first iteration, and must have one integer type (an untyped literal takes
 // the other bound's type, otherwise i32). The variable `i` is immutable. An
-// empty range (`a >= b`, or `a > b` for `..=`) runs zero times and there are no
-// reverse ranges or steps. `..=` ending at the type's maximum terminates
-// without overflow. Ranges are not values: they only appear in this header.
+// empty range (`a >= b`, or `a > b` for `..=`) runs zero times. An inclusive
+// range ending at the type's maximum terminates without overflow.
 test fn range_loops() {
     var sum := 0;
     loop i in 0..5 { sum += i; }
@@ -357,6 +356,20 @@ test fn range_loops() {
     var last: u8 = 0;
     loop i in 250..=top { last = i; }
     assert(last == 255);
+}
+
+// A positive step uses the bounds' type. Reversing visits the same values
+// in reverse order, even if the last step falls short of the upper bound.
+test fn stepped_ranges() {
+    var digits := 0;
+    loop i in 1..9 step 3 { digits = digits * 10 + i; }
+    assert(digits == 147);
+    digits = 0;
+    loop i in 1..9 step 3 reversed { digits = digits * 10 + i; }
+    assert(digits == 741);
+    digits = 0;
+    loop i in 1..=3 reversed { digits = digits * 10 + i; }
+    assert(digits == 321);
 }
 
 // Integer arithmetic and array indexing are checked. Proven invalid cases

@@ -1394,6 +1394,7 @@ fn collect_block_locals(
                 binding,
                 start,
                 end,
+                step,
                 body,
                 ..
             } => {
@@ -1408,6 +1409,9 @@ fn collect_block_locals(
                 }
                 collect_expr_locals(start, tokens, output);
                 collect_expr_locals(end, tokens, output);
+                if let Some(step) = step {
+                    collect_expr_locals(step, tokens, output);
+                }
                 collect_block_locals(body, tokens, output);
             }
             StatementKind::Assign { target, value, .. } => {

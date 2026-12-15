@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B6 and C1 are the next independent tracks.
+  B6b and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,29 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B6a stepped and reversed loop headers
+
+2026-12-15, baseline `fd8dc7a`. The original header rejected `step` with
+SE002. Capture bounds and stride in written order, guard dynamic strides
+and compute the exact last aligned element using an unsigned distance.
+Use an owned scalar copy for borrowed inputs to avoid TE018 on a forward
+`u64` cursor. Reject `+0` at compile time along with other zero literals.
+Astra 6.3 High checked 256 cases across eight widths and confirmed the
+borrowed-input and zero-step regressions on the rebuilt CLI. The B5
+[Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49583592286) passed.
+
+Linux, Rust 1.99.0, B1 settings. Formatting and Clippy passed. All 72 syntax
+and 21 CLI tests passed, none ignored. The [guide](../../../examples/guide/README.md)
+passed 323 tests from source and standalone test Wasm. Source, Wasmi,
+Wasmtime and Component returned `Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked -p memobits-syntax --test parser --test g3_ranges
+cargo test --locked -p memobits-cli --test g3_ranges --test labelled_loops --test lsp --no-fail-fast
+```
 
 ### B5 postfix updates
 

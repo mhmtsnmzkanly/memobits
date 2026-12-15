@@ -436,10 +436,17 @@ fn check_block(
                 check_block(body, types, diagnostics);
             }
             StatementKind::RangeLoop {
-                start, end, body, ..
+                start,
+                end,
+                step,
+                body,
+                ..
             } => {
                 check_expr(start, types, diagnostics);
                 check_expr(end, types, diagnostics);
+                if let Some(step) = step {
+                    check_expr(step, types, diagnostics);
+                }
                 check_block(body, types, diagnostics);
             }
         }

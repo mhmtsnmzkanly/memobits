@@ -230,13 +230,15 @@ pub enum StatementKind {
         body: Block,
     },
     /// `loop name in start..end { ... }` (half-open) or
-    /// `loop name in start..=end { ... }` (inclusive). Ranges are not values;
-    /// they exist only in this header.
+    /// `loop name in start..=end { ... }` (inclusive), optionally followed
+    /// by a positive step and reverse traversal before the body.
     RangeLoop {
         binding: String,
         start: Expr,
         end: Expr,
         inclusive: bool,
+        step: Option<Box<Expr>>,
+        reversed: bool,
         body: Block,
     },
     /// Number of inner loops skipped by the jump. Zero is the nearest loop.

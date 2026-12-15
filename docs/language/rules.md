@@ -221,6 +221,17 @@ work, section 15).
   iteration), `loop i in a..b` / `a..=b` (bounds evaluated once, in order),
   and `loop x in collection`. `break` and `continue` work in all forms.
   There is no `while`.
+- Integer loop headers accept an optional `step expression` followed by
+  an optional `reversed`. Both words remain valid identifiers. Evaluate
+  the lower bound, upper bound and step once in that order, even for an
+  empty range. The bounds determine one integer type and the step must
+  match it. The default step is one. A nonpositive literal step, including
+  an inlined literal constant, is TE008. A dynamic nonpositive step fails
+  a runtime assertion before iteration.
+  Each step starts from the preceding element and stops before crossing
+  the endpoint, without overflow. Reversal visits the same elements in
+  reverse order. For example, `1..9 step 3 reversed` visits 7, 4, 1.
+  Descending bounds remain empty.
 - Any loop accepts an identifier and colon after `loop`, for example
   `loop row: i in 0..5 { ... }`. Inside its body, `break row;` exits
   that loop and `continue row;` starts its next iteration, including the
@@ -474,7 +485,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Stepped and reversed ranges and range values.
+- Range values.
 - Struct field default values, evaluated per instance.
 - Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;

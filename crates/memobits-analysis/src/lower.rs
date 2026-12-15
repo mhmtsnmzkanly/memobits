@@ -19,6 +19,7 @@ use memobits_syntax::{
 mod arrays;
 mod calls;
 mod interpolation;
+mod ranges;
 use interpolation::TakeFunctions;
 mod operations;
 mod patterns;
@@ -3145,6 +3146,9 @@ impl<'a> Builder<'a> {
                 }
                 StatementKind::ForEach { items, body, .. } => {
                     self.lower_for_each(statement, items, body);
+                }
+                StatementKind::RangeLoop { step, reversed, .. } if step.is_some() || *reversed => {
+                    self.lower_progression(statement);
                 }
                 StatementKind::RangeLoop {
                     start,

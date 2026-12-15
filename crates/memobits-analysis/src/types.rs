@@ -473,6 +473,7 @@ fn constant_index(expr: &Expr) -> Option<i128> {
         ExprKind::TypedNumber { raw, ty } if !ty.path.iter().any(|p| p.starts_with('f')) => {
             raw.parse().ok()
         }
+        ExprKind::Unary { operator, operand } if operator == "+" => constant_index(operand),
         ExprKind::Unary { operator, operand } if operator == "-" => {
             constant_index(operand)?.checked_neg()
         }
@@ -555,9 +556,14 @@ fn flow_block(block: &Block) -> Flow {
                 flow_expr(items).then(Flow::loop_body(body, true))
             }
             StatementKind::RangeLoop {
-                start, end, body, ..
+                start,
+                end,
+                step,
+                body,
+                ..
             } => flow_expr(start)
                 .then(flow_expr(end))
+                .then(step.as_deref().map_or(Flow::NEXT, flow_expr))
                 .then(Flow::loop_body(body, true)),
             StatementKind::Break(depth) => Flow {
                 falls: false,
@@ -958,11 +964,15 @@ fn parameter_cell_is_reassigned(body: &Block, name: &str) -> bool {
                     binding,
                     start,
                     end,
+                    step,
                     body,
                     ..
                 } => {
                     expr_has(start, name, shadowed)
                         || expr_has(end, name, shadowed)
+                        || step
+                            .as_deref()
+                            .is_some_and(|step| expr_has(step, name, shadowed))
                         || block_has(body, name, shadowed || binding == name)
                 }
                 StatementKind::Break(_) | StatementKind::Continue(_) => false,
@@ -2966,10 +2976,18 @@ impl Checker {
                     binding,
                     start,
                     end,
+                    step,
                     body,
                     ..
                 } => {
                     let ty = self.range_bounds_type(start, end);
+                    if let Some(step) = step {
+                        let actual = read_type(self.expr(step, Some(&ty)));
+                        self.ensure(&actual, &ty, step.span);
+                        if constant_index(step).is_some_and(|n| n <= 0) {
+                            self.error(8, step.span, "range step must be positive");
+                        }
+                    }
                     let origin = statement as *const Statement as usize;
                     let id = self.register_local(
                         binding,
