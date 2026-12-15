@@ -130,7 +130,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | STR-03 | Shipped | Concatenation, capacity-reusing `push_str` and replacement. Fixed pools can run out. | [text_repeated_push_str](../../examples/guide/src/text.mb), [fixed_memory_string_heap_operations_run_without_memory_growth](../../crates/memobits-cli/tests/alloc_layer.rs) |
 | STR-04 | Shipped | A `char` is one Unicode scalar. Iterating over text visits scalars. | [character_literals](../../examples/guide/src/text.mb), [text_loop](../../examples/guide/src/text.mb) |
 | STR-05 | Shipped | `slice` copies a half-open byte range or returns absence on invalid boundaries. | [string_scalar_steps_and_slices](../../examples/guide/src/text.mb) |
-| STR-06 | Partial | Identifier interpolation with escaped braces, padding, radix and precision. General expressions remain pending. | [interpolation_alignment_radix_and_precision](../../examples/guide/src/text.mb) |
+| STR-06 | Shipped | Single-line expression interpolation with escaped braces, padding, radix and precision. | [interpolation_expressions](../../examples/guide/src/text.mb), [interpolation_alignment_radix_and_precision](../../examples/guide/src/text.mb) |
 | STR-07 | Deferred | Alternative string representations require measurements and a value-semantics contract. | [optimization gates](../compiler/architecture-modernization/work-packages.md) |
 | STR-08 | Shipped | `starts_with`, `ends_with` and `find` with UTF-8 byte offsets. | [string_prefix_and_find](../../examples/guide/src/text.mb), [string_ends_with](../../examples/guide/src/text.mb) |
 | STR-09 | Shipped | `split_next` reports field boundaries and delimiter presence, retaining empty fields. | [delimiter_splitting](../../examples/guide/src/text.mb) |

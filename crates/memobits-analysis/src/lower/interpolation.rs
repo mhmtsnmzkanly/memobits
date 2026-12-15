@@ -241,7 +241,7 @@ fn read_value(value: ValueId, span: Span) -> Operand {
 
 impl Builder<'_> {
     /// Lower `"text {a} text {b}"` to a call of the synthesized function. The
-    /// identifiers are read left to right, once each: a String is borrowed
+    /// expressions are evaluated left to right, once each: a String is borrowed
     /// for the call, a primitive is copied.
     pub(super) fn lower_interpolation(
         &mut self,
@@ -255,16 +255,16 @@ impl Builder<'_> {
                 SyntaxPart::Text(text) => shape.push(Shape::Text(text.clone())),
                 SyntaxPart::Value(value) | SyntaxPart::FormattedValue(value, _) => {
                     let ty = self.ty(value)?;
-                    let operand = self.lower_expr(value)?;
                     let inner = match &ty {
                         Type::Reference { inner, .. } => (**inner).clone(),
                         other => other.clone(),
                     };
                     if inner == Type::String {
-                        let mut reference = self.borrow(operand, Access::Borrow)?;
+                        let mut reference = self.lower_read_receiver(value)?;
                         reference.mode = access_mode(Access::Borrow);
                         arguments.push(reference);
                     } else {
+                        let operand = self.lower_expr(value)?;
                         let scalar = self.scalar(operand)?;
                         arguments.push(self.owned(scalar)?);
                     }

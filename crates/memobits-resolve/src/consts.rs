@@ -341,6 +341,7 @@ fn module_names_repeat_count(module: &Module) -> bool {
             ExprKind::RepeatArray { value, count } => {
                 !count.raw.bytes().all(|b| b.is_ascii_digit() || b == b'_') || expr(value)
             }
+            ExprKind::Interpolation(parts) => parts.iter().filter_map(|p| p.value()).any(expr),
             ExprKind::Array(items) => items.iter().any(expr),
             ExprKind::Tuple(items) => items.iter().any(|i| expr(&i.value)),
             ExprKind::Index { base, index } => expr(base) || expr(index),
@@ -2095,7 +2096,12 @@ impl Rewriter<'_, '_> {
                             push_text(&mut merged, &text);
                         }
                         (Some(text), InterpolationPart::Text(_)) => push_text(&mut merged, &text),
-                        (None, part) => merged.push(part),
+                        (None, mut part) => {
+                            if let Some(value) = part.value_mut() {
+                                self.expr(value);
+                            }
+                            merged.push(part);
+                        }
                     }
                 }
                 if changed

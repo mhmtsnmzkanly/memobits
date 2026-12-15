@@ -517,7 +517,7 @@ fn fixed_memory_interpolation_releases_and_reuses_temporary_results() {
 }
 
 #[test]
-fn brace_and_identifier_errors_are_lexical_diagnostics() {
+fn brace_and_format_errors_are_lexical_diagnostics() {
     let f = Fixture::new("memobits-g4-interpolation");
     project(&f, "", "fn main() {}\n");
     for (literal, message) in [
@@ -529,14 +529,7 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
         ("}", "unmatched `}`"),
         ("}{", "unmatched `}`"),
         ("{n}}", "unmatched `}`"),
-        ("{ n }", "only a plain identifier"),
-        ("{n.len}", "only a plain identifier"),
-        ("{n + 1}", "only a plain identifier"),
-        ("{f(n)}", "only a plain identifier"),
         ("{n:q}", "format specifier"),
-        ("{1}", "only a plain identifier"),
-        ("{a b}", "only a plain identifier"),
-        ("{n{m}}", "only a plain identifier"),
     ] {
         rejects(
             &f,
@@ -546,18 +539,18 @@ fn brace_and_identifier_errors_are_lexical_diagnostics() {
         );
     }
     // The span points at the offending braces, not at the whole literal.
-    let line = "fn main() -> i32 { let n: i32 = 1; let s := \"ab {n.len} cd\"; 0 }\n";
+    let line = "fn main() -> i32 { let n: i32 = 1; let s := \"ab {n:q} cd\"; 0 }\n";
     f.write("src/main.mb", line);
     let out = f.run(&["check"]);
     let text = String::from_utf8_lossy(&out.stderr);
-    let column = line.find("{n.len").unwrap() + 1;
+    let column = line.find("{n:q").unwrap() + 1;
     assert!(
         text.replace('\\', "/")
             .contains(&format!("src/main.mb:1:{column}")),
         "{text}"
     );
     assert!(
-        text.contains("^^^^^^^\n") && !text.contains("^^^^^^^^"),
+        text.contains("^^^^^\n") && !text.contains("^^^^^^"),
         "{text}"
     );
 }
@@ -1014,6 +1007,100 @@ fn constant_float_precision_interpolation_matches_rust() {
         &format!(
             "{AT}const A: f32 = 0.1;\nconst B: f64 = 9.99;\nconst C: f64 = -1.5;\nfn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"
         ),
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn interpolation_evaluates_expressions_once_in_order_with_formatting() {
+    let f = Fixture::new("memobits-g4-expressions");
+    let check = expect(
+        "let p := Point { x: 21 }; var n := 0; let next := fn() -> i32 { n += 1; n }; let opt: i32? = None;",
+        "{p.x /* ( /* : */ */ * 2:04}|{ twice(x: p.x) :x}|{next()}/{next()}|{opt ?? ANSWER}|{1 + 2}",
+        "0042|2a|1/2|42|3",
+    );
+    project(&f, "alloc = true", &format!("{AT}type Point {{ x: i32 }} const ANSWER: i32 = 42; fn twice(x: i32) -> i32 {{ x * 2 }} fn main() -> i32 {{ if {{ {check} }} {{ 42 }} else {{ 0 }} }}"));
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn interpolated_string_calls_release_owned_temporaries_under_fixed_memory() {
+    let f = Fixture::new("memobits-g4-expr-fixed");
+    project(
+        &f,
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"
+fn word(n: i32) -> string { "item {n}" }
+fn main() -> i32 {
+    loop i in 0..4096 {
+        let line := "[{word(i):>12}]";
+        assert(line.len() == 14);
+    }
+    42
+}
+"#,
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn expression_interpolation_borrows_places_and_holds_extracted_string_owners() {
+    let f = Fixture::new("memobits-g4-expr-owners");
+    project(
+        &f,
+        "",
+        r#"
+type Entry { text: string, other: string }
+fn get() -> Entry { Entry { text: "abc", other: "extra" } }
+fn projected(v: Entry?) -> u32? {
+    let result := "{v?.text?}";
+    Some(result.len())
+}
+fn size(v: string?) -> u32? { Some((v?).len()) }
+fn show(v: string?) -> string? {
+    let line := "{v?}";
+    Some(line)
+}
+fn main() -> i32 {
+    assert((projected(Some(get())) ?? 0) == 3);
+    assert(projected(None).is_none());
+    assert((size(Some("abc")) ?? 0) == 3);
+    let p := get();
+    let s := "{p.text} {get().text}";
+    assert(s.starts_with("abc abc"));
+    assert(p.text.len() == 3);
+    let v: string? = Some("yes");
+    assert(show(None).is_none());
+    let result := show(v) ?? "missing";
+    assert(result.starts_with("yes"));
+    42
+}
+"#,
+    );
+    run_source_and_wasm(&f, OK);
+}
+
+#[test]
+fn flattened_optional_string_fields_move_before_sibling_cleanup() {
+    let f = Fixture::new("memobits-g4-expr-fields");
+    project(
+        &f,
+        "alloc = false\nfixed_heap_pages = 1",
+        r#"
+type Entry { text: string?, extra: string }
+fn projected(v: Entry?) -> u32? {
+    let result := "{v?.text?}";
+    Some(result.len())
+}
+fn main() -> i32 {
+    loop i in 0..2048 {
+        let x := "abc".concat("def");
+        let entry := Entry { text: Some(x), extra: "extra {i}" };
+        assert((projected(Some(entry)) ?? 0) == 6);
+    }
+    42
+}
+"#,
     );
     run_source_and_wasm(&f, OK);
 }

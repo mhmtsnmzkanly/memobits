@@ -318,8 +318,12 @@ fn check_expr(expr: &Expr, types: &HashMap<usize, StaticFact>, diagnostics: &mut
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
         | ExprKind::Bool(_)
-        | ExprKind::Path(_)
-        | ExprKind::Interpolation(_) => {}
+        | ExprKind::Path(_) => {}
+        ExprKind::Interpolation(parts) => {
+            for value in parts.iter().filter_map(|part| part.value()) {
+                check_expr(value, types, diagnostics);
+            }
+        }
         ExprKind::Array(elements) => {
             for element in elements {
                 check_expr(element, types, diagnostics);

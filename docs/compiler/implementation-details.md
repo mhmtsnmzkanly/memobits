@@ -207,16 +207,13 @@ Facts about the shipped behavior; no new decisions.
 
 ### Shipped G4 details (2026-11-24)
 
-- Grammar: a string literal body is split at lex time. `{{` and `}}` are
-  literal braces; `{name}` is a placeholder where `name` is one identifier
-  (a letter or `_`, then letters, digits or `_`; Unicode letters allowed). G4-02
-  adds `{name:WIDTH}`, `{name:<WIDTH}`, `{name:>WIDTH}`, `{name:^WIDTH}` and
-  `{name:0WIDTH}`; integer radix suffixes `b`, `o` and `x` can follow these
-  forms. A
-  lone `}`, an unterminated `{`, an empty `{}` and anything else inside the
-  braces (spaces, expressions, field access, calls, unsupported format
-  specifiers, nested braces, string literals) is a lexical error SE001 whose span covers
-  the offending braces. Backslash escapes were outside the G4 slice. See the
+- The lexer checks escaped braces, placeholder boundaries and format
+  specifiers. B11 extends the original identifier form to single-line
+  expressions. The parser reads each expression with the enclosing nesting
+  budget and byte offsets. Syntax errors inside a placeholder point to
+  the original token. Empty placeholders, unbalanced braces and invalid
+  formats produce SE001. Bind nested strings and brace-delimited expressions
+  to locals first. See the
   [current literal syntax](features/utf8-text-slice.md#executable-literals-and-ownership).
   A literal
   without placeholders is exactly the old static literal (`{{`/`}}` become
@@ -224,7 +221,7 @@ Facts about the shipped behavior; no new decisions.
   byte-identically (checked on all 14 example artifacts and 112 command
   outputs with `docs/compiler/tools/equivalence.sh`). The AST node is
   `ExprKind::Interpolation(Vec<InterpolationPart>)` with `Text` and
-  `Value(Path)` parts.
+  `Value(Expr)` or `FormattedValue(Expr, format)` parts.
 - Typing: the identifier is read like any value read (NE001 unknown name, BE001
   after a move, BE005 while it is exclusively shared). Supported value types
   are all integer widths, floats (F3), `bool`, `char` and `string` (also through
@@ -247,7 +244,7 @@ Facts about the shipped behavior; no new decisions.
   do not move). Its parameters are the values (`borrow string` for strings,
   by value for primitives) and its body is the new IR instruction
   `InitInterpolatedString`, followed by the usual capture, scope end and
-  return. A literal lowers to an ordinary call: identifiers are read left to
+  return. A literal lowers to an ordinary call: expressions run left to
   right, once each (a String is borrowed for the call, a primitive is copied);
   the call result is staged in a named owner local so every consumer sees a
   plain String move, with exact cleanup on every path (early return,
@@ -267,7 +264,7 @@ Facts about the shipped behavior; no new decisions.
   interpolation is reachable. Text pieces use the same static data table as
   string literals.
 - Limits: other format
-  specifiers beyond G4-03; interpolating expressions or fields (bind a local first);
+  specifiers beyond G4-03, nested brace expressions,
   interpolation in `const` initializers (a later step); raw literals.
 
 ### Shipped G4-02 details (2026-12-05)

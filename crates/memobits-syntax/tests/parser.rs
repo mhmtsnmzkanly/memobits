@@ -515,11 +515,11 @@ fn malformed_string_literals_report_lexical_errors_and_recover() {
 
 #[test]
 fn interpolation_diagnostics_after_an_escape_cover_original_bytes() {
-    let source = r#"fn f() { "é\n{bad expression}"; }"#;
+    let source = r#"fn f() { "é\n{bad:q}"; }"#;
     let lexed = lex(SourceId(0), source);
     assert_eq!(lexed.diagnostics.len(), 1);
     let span = lexed.diagnostics[0].span.unwrap();
-    assert_eq!(&source[span.start..span.end], "{bad expression}");
+    assert_eq!(&source[span.start..span.end], "{bad:q}");
 }
 
 #[test]

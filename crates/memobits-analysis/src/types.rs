@@ -590,8 +590,11 @@ fn flow_expr(expr: &Expr) -> Flow {
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
         | ExprKind::Bool(_)
-        | ExprKind::Path(_)
-        | ExprKind::Interpolation(_) => Flow::NEXT,
+        | ExprKind::Path(_) => Flow::NEXT,
+        ExprKind::Interpolation(parts) => parts
+            .iter()
+            .filter_map(|part| part.value())
+            .fold(Flow::NEXT, |flow, value| flow.then(flow_expr(value))),
         ExprKind::Array(elements) => elements
             .iter()
             .fold(Flow::NEXT, |flow, element| flow.then(flow_expr(element))),
@@ -8403,7 +8406,11 @@ impl Checker {
                         InterpolationPart::Text(_) => continue,
                     };
                     self.allow_array_value(value);
+                    let previous = self
+                        .concat_destination
+                        .replace(value as *const Expr as usize);
                     let ty = read_type(self.expr(value, None));
+                    self.concat_destination = previous;
                     match &ty {
                         Ty::String | Ty::Error | Ty::Never => {}
                         Ty::Primitive(kind)

@@ -360,6 +360,11 @@ impl CallDesugarer<'_> {
     fn expr(&mut self, expr: &mut Expr) {
         let span = expr.span;
         match &mut expr.kind {
+            ExprKind::Interpolation(parts) => {
+                for value in parts.iter_mut().filter_map(|part| part.value_mut()) {
+                    self.expr(value);
+                }
+            }
             ExprKind::Array(items) => {
                 for item in items {
                     self.expr(item);
@@ -476,7 +481,6 @@ impl CallDesugarer<'_> {
             | ExprKind::StringLiteral(_)
             | ExprKind::CharLiteral(_)
             | ExprKind::Bool(_)
-            | ExprKind::Interpolation(_)
             | ExprKind::Path(_) => {}
         }
     }

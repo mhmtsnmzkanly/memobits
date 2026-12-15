@@ -367,10 +367,25 @@ pub struct AnonymousParameter {
 pub enum InterpolationPart {
     /// Literal text, never empty.
     Text(String),
-    /// An identifier read (a `Path` expression with one segment).
+    /// An expression evaluated at this position.
     Value(Expr),
-    /// An identifier with byte-width padding.
+    /// An expression with a format specifier.
     FormattedValue(Expr, InterpolationFormat),
+}
+
+impl InterpolationPart {
+    pub fn value(&self) -> Option<&Expr> {
+        match self {
+            Self::Text(_) => None,
+            Self::Value(v) | Self::FormattedValue(v, _) => Some(v),
+        }
+    }
+    pub fn value_mut(&mut self) -> Option<&mut Expr> {
+        match self {
+            Self::Text(_) => None,
+            Self::Value(v) | Self::FormattedValue(v, _) => Some(v),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

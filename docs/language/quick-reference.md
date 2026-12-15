@@ -51,6 +51,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Method receiver | `fn inspect(borrow self)`; `fn update(share self)` |
 | Test | `test fn arithmetic() { assert(2 + 2 == 4); }` |
 | CLI console | Declare each [host import](builtins-and-stdlib.md#supported-cli-console-capabilities-memobitsconsole) in `project.toml` under the `cli` profile and bind it with `extern fn`. |
+| Interpolation | `"{n + 1:04} {label.len()}"` evaluates expressions left to right. Escape braces as `{{` and `}}`. |
 | Line input | `extern fn read_line() -> string?;` needs `alloc = true`. `extern fn read_line_into(buffer: share array<u8, 64>) -> i32;` works in either memory mode. |
 
 ## Ownership, collections and outcomes

@@ -211,13 +211,18 @@ type.
   reads a scalar at a byte offset; `loop ch in text` visits scalars in
   order. Integer indexing of strings is not supported. Byte views validate
   UTF-8 before producing a `string` (`view_str`).
-- String interpolation `"x = {x}"` reads in-scope identifiers without moving
-  them, supports width and alignment formatting, and escapes braces as `{{`
-  and `}}`. It allocates.
+- String interpolation evaluates each placeholder expression once, left
+  to right. For example, `"{point.x + 1:04} {label.len()}"` pads the first
+  result to four bytes. A top-level colon introduces formatting. Qualified
+  paths retain `::`. Escape literal braces as `{{` and `}}`. Integers, floats,
+  bool, char and string are supported (TE017 for other types). Scalars
+  are copied and strings borrowed through formatting. Calls inside a
+  placeholder retain their usual argument ownership rules. Runtime
+  interpolation allocates an owned string.
 
 **Limits.** No integers wider than 64 bits, no SIMD, no target-width
-integers. Interpolation accepts identifiers only (expressions are accepted
-work, section 15).
+integers. Keep placeholders on one line. Bind expressions containing braces
+and quoted strings to locals before interpolating them.
 
 ## 5. Evaluation order and expressions
 
@@ -539,8 +544,7 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Interpolation of expressions; spread in collection construction;
-  comprehensions.
+- Spread in collection construction and comprehensions.
 - Contextual payload variants and contextual
   record literals versus blocks (`$` marker only if needed).
 - General byte views, cursors and endian reads and writes.

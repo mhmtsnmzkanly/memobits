@@ -132,6 +132,52 @@ enum TryArms {
     Assign(Expr),
 }
 impl Parser {
+    // Keep the enclosing nesting budget and source coordinates. Formatter
+    // token indices inside a literal belong only to this temporary stream.
+    pub(crate) fn placeholder(&mut self, literal: Span, start: usize, text: &str) -> PResult<Expr> {
+        let offset = literal.start + 1 + start;
+        let mut lexed = lex(literal.source, text);
+        let shift = |span: &mut Span| {
+            span.start += offset;
+            span.end += offset;
+        };
+        if !lexed.diagnostics.is_empty() {
+            for mut diagnostic in lexed.diagnostics {
+                if let Some(span) = &mut diagnostic.span {
+                    shift(span);
+                }
+                self.diagnostics.push(diagnostic);
+            }
+            return Err(());
+        }
+        for token in &mut lexed.tokens {
+            shift(&mut token.span);
+            if matches!(token.kind, TokenKind::RawStringLiteral(_)) {
+                self.diagnostics.push(diagnostic(
+                    2,
+                    token.span,
+                    "bind a raw string to a local before interpolation",
+                ));
+                return Err(());
+            }
+        }
+        let tokens = std::mem::replace(&mut self.tokens, lexed.tokens);
+        let pos = std::mem::take(&mut self.pos);
+        let no_struct = std::mem::take(&mut self.no_struct);
+        let operators = self.coalescing.len();
+        let result = self.expr(0).and_then(|expr| {
+            if self.eof() {
+                Ok(expr)
+            } else {
+                self.fail("expected the end of the interpolation expression")
+            }
+        });
+        self.tokens = tokens;
+        self.pos = pos;
+        self.no_struct = no_struct;
+        self.coalescing.truncate(operators);
+        result
+    }
     pub(crate) fn current(&self) -> &Token {
         &self.tokens[self.pos]
     }

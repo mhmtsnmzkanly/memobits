@@ -1,6 +1,5 @@
 use super::{PResult, Parser};
 use crate::ast::{Expr, ExprKind, Node, Pattern, PatternKind, StructPatternField, TokenKind};
-use crate::interpolation::string_expression;
 
 impl Parser {
     /// One pattern at any nesting depth, with `|` alternatives.
@@ -175,7 +174,7 @@ impl Parser {
             TokenKind::StringLiteral(text) => {
                 let literal = self.current().span;
                 self.advance();
-                match string_expression(literal, text) {
+                match self.string_expression(literal, text)? {
                     ExprKind::Interpolation(_) => {
                         return self.fail("a string pattern cannot contain `{name}` placeholders; write `{{` and `}}` for literal braces");
                     }

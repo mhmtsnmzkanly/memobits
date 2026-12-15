@@ -1,6 +1,5 @@
 use crate::ast::{
-    Expr, ExprKind, InterpolationAlignment, InterpolationFormat, InterpolationPart,
-    InterpolationRadix,
+    ExprKind, InterpolationAlignment, InterpolationFormat, InterpolationPart, InterpolationRadix,
 };
 use memobits_diagnostics::Span;
 
@@ -8,8 +7,8 @@ use memobits_diagnostics::Span;
 #[derive(Debug, PartialEq)]
 pub(crate) enum RawPart {
     Text(String),
-    /// An identifier with its byte range inside the literal body.
-    Name(String, usize, usize, Option<InterpolationFormat>),
+    /// An expression with its starting byte offset inside the literal body.
+    Expression(String, usize, Option<InterpolationFormat>),
 }
 
 pub(crate) struct InterpolationError {
@@ -18,7 +17,7 @@ pub(crate) struct InterpolationError {
     pub(crate) message: &'static str,
 }
 
-/// Split a literal body into text and `{identifier[:width]}` placeholders.
+/// Split a literal body into text and `{expression[:format]}` placeholders.
 /// `{{` and `}}` are literal braces. Unsupported brace contents, a lone `}`
 /// and an unterminated `{` are errors.
 pub(crate) fn split_interpolation(body: &str) -> Result<Vec<RawPart>, InterpolationError> {
@@ -53,28 +52,16 @@ pub(crate) fn split_interpolation(body: &str) -> Result<Vec<RawPart>, Interpolat
                     });
                 };
                 let placeholder = &body[start..close];
-                let (name, specifier) = placeholder
-                    .split_once(':')
-                    .map_or((placeholder, None), |(name, specifier)| {
-                        (name, Some(specifier))
-                    });
-                let mut name_chars = name.chars();
-                let valid = name_chars
-                    .next()
-                    .is_some_and(|first| first == '_' || first.is_alphabetic())
-                    && name_chars.all(|c| c == '_' || c.is_alphanumeric());
-                if name.is_empty() {
+                let (name, specifier) = split_format(placeholder);
+                if name.trim().is_empty() || name.contains(['{', '"']) {
                     return Err(InterpolationError {
                         start: offset,
                         end: close + 1,
-                        message: "empty `{}` in string literal; name a value inside the braces or write `{{` for a literal brace",
-                    });
-                }
-                if !valid {
-                    return Err(InterpolationError {
-                        start: offset,
-                        end: close + 1,
-                        message: "only a plain identifier and supported width specifier are allowed inside `{}` in a string literal; write `{{` for a literal brace",
+                        message: if name.trim().is_empty() {
+                            "empty `{}` in string literal; write an expression or escape the braces"
+                        } else {
+                            "nested braces and string literals are not supported in an interpolation expression"
+                        },
                     });
                 }
                 let format = specifier
@@ -88,12 +75,7 @@ pub(crate) fn split_interpolation(body: &str) -> Result<Vec<RawPart>, Interpolat
                 if !text.is_empty() {
                     parts.push(RawPart::Text(std::mem::take(&mut text)));
                 }
-                parts.push(RawPart::Name(
-                    name.into(),
-                    start,
-                    start + name.len(),
-                    format,
-                ));
+                parts.push(RawPart::Expression(name.into(), start, format));
                 while chars.peek().is_some_and(|(next, _)| *next <= close) {
                     chars.next();
                 }
@@ -105,6 +87,62 @@ pub(crate) fn split_interpolation(body: &str) -> Result<Vec<RawPart>, Interpolat
         parts.push(RawPart::Text(text));
     }
     Ok(parts)
+}
+
+// A format starts at a top-level colon outside a qualified path.
+// Calls may themselves contain named arguments.
+fn split_format(input: &str) -> (&str, Option<&str>) {
+    let mut depth = 0usize;
+    let mut chars = input.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '/' if chars.peek().is_some_and(|(_, next)| *next == '/') => break,
+            '/' if chars.peek().is_some_and(|(_, next)| *next == '*') => {
+                chars.next();
+                let mut comments = 1usize;
+                while let Some((_, c)) = chars.next() {
+                    match (c, chars.peek()) {
+                        ('/', Some((_, '*'))) => {
+                            chars.next();
+                            comments += 1;
+                        }
+                        ('*', Some((_, '/'))) => {
+                            chars.next();
+                            comments -= 1;
+                            if comments == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            '\'' => {
+                while let Some((_, c)) = chars.next() {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == '\'' {
+                        break;
+                    }
+                }
+            }
+            ':' if depth == 0 => {
+                if input[i..]
+                    .strip_prefix("::")
+                    .and_then(|s| s.trim_start().chars().next())
+                    .is_some_and(|c| c == '_' || c.is_alphabetic())
+                {
+                    chars.next();
+                } else {
+                    return (&input[..i], Some(&input[i + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    (input, None)
 }
 
 fn parse_interpolation_format(specifier: &str) -> Result<InterpolationFormat, ()> {
@@ -195,37 +233,39 @@ pub(crate) fn string_escape(character: char) -> Option<char> {
 /// Build the expression for a string literal token. A literal without
 /// placeholders stays a plain literal (with `{{`/`}}` unescaped); an invalid
 /// body was already reported by the lexer and keeps its raw text.
-pub(crate) fn string_expression(literal: Span, text: String) -> ExprKind {
-    let Ok(parts) = split_interpolation(&text) else {
-        return ExprKind::StringLiteral(text);
-    };
-    if !parts.iter().any(|part| matches!(part, RawPart::Name(..))) {
-        return ExprKind::StringLiteral(match parts.into_iter().next() {
-            Some(RawPart::Text(text)) => decode_string_escapes(&text),
-            _ => String::new(),
-        });
-    }
-    ExprKind::Interpolation(
-        parts
-            .into_iter()
-            .map(|part| match part {
+impl crate::parser::Parser {
+    pub(crate) fn string_expression(
+        &mut self,
+        literal: Span,
+        text: String,
+    ) -> crate::parser::PResult<ExprKind> {
+        let Ok(parts) = split_interpolation(&text) else {
+            return Ok(ExprKind::StringLiteral(text));
+        };
+        if !parts
+            .iter()
+            .any(|part| matches!(part, RawPart::Expression(..)))
+        {
+            return Ok(ExprKind::StringLiteral(match parts.into_iter().next() {
+                Some(RawPart::Text(text)) => decode_string_escapes(&text),
+                _ => String::new(),
+            }));
+        }
+        let mut result = Vec::with_capacity(parts.len());
+        for part in parts {
+            result.push(match part {
                 RawPart::Text(text) => InterpolationPart::Text(decode_string_escapes(&text)),
-                RawPart::Name(name, start, end, format) => {
-                    let value = Expr {
-                        span: Span {
-                            source: literal.source,
-                            start: literal.start + 1 + start,
-                            end: literal.start + 1 + end,
-                        },
-                        kind: ExprKind::Path(vec![name]),
-                    };
-                    format.map_or(InterpolationPart::Value(value.clone()), |format| {
-                        InterpolationPart::FormattedValue(value, format)
-                    })
+                RawPart::Expression(text, start, format) => {
+                    let value = self.placeholder(literal, start, &text)?;
+                    match format {
+                        Some(format) => InterpolationPart::FormattedValue(value, format),
+                        None => InterpolationPart::Value(value),
+                    }
                 }
-            })
-            .collect(),
-    )
+            });
+        }
+        Ok(ExprKind::Interpolation(result))
+    }
 }
 
 fn decode_string_escapes(text: &str) -> String {

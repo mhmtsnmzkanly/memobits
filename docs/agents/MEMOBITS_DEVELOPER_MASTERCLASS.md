@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `270b721` plus B10 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `6e7e76b` plus B11 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -386,7 +386,7 @@ User-defined same-named identifiers can shadow built-ins. Do not name project he
 | `concat` | `(borrow string suffix) -> string`; creates new owner. |
 | `push_str` | `share self, borrow string suffix -> Unit`; appends in place, may grow/trap. Does not forward through Box. |
 
-There is no String `is_empty`, `contains`, or `chars`: use `s.len() == 0`, `s.find(needle).is_some()`, and `loop ch in s`. String interpolation accepts an identifier (not arbitrary expression) for integer, float, bool, char, or string. Braces can be escaped `{{`/`}}`; alignment/width, integer base and float precision forms are supported within bounded widths. Interpolation of runtime values allocates; constant-only interpolation can fold to a static literal.
+There is no String `is_empty`, `contains`, or `chars`: use `s.len() == 0`, `s.find(needle).is_some()`, and `loop ch in s`. String interpolation accepts single-line expressions yielding an integer, float, bool, char or string. `"{n + 1:04} {label.len()}"` evaluates each expression once in order. Use locals for quoted strings and expressions containing braces. See [expression tests](../../crates/memobits-cli/tests/g4_interpolation.rs). Braces can be escaped `{{`/`}}`; alignment/width, integer base and float precision forms are supported within bounded widths. Interpolation of runtime values allocates; constant-only interpolation can fold to a static literal.
 
 Fixed byte arrays `array<u8, N>` have `validate_utf8(length: i32) -> i32 ! Utf8Error`, `view_str(start,end) -> (borrow string)?`, and `to_utf8_string(length) -> string ! Utf8Error`. Validation covers the selected byte range and rejects invalid/truncated UTF-8. Views allocate nothing; the byte array cannot be mutated while a view lives. A buffer read from host is raw bytes until validated. `view_str` view cannot yet be returned from a function.
 

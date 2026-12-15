@@ -281,6 +281,11 @@ impl Resolver {
     fn expr(&mut self, expr: &mut Expr) {
         let span = expr.span;
         match &mut expr.kind {
+            ExprKind::Interpolation(parts) => {
+                for value in parts.iter_mut().filter_map(|part| part.value_mut()) {
+                    self.expr(value);
+                }
+            }
             ExprKind::Array(items) => items.iter_mut().for_each(|item| self.expr(item)),
             ExprKind::Tuple(items) => items.iter_mut().for_each(|item| self.expr(&mut item.value)),
             ExprKind::RepeatArray { value, .. } | ExprKind::ConstArray(value) => self.expr(value),
@@ -292,8 +297,7 @@ impl Resolver {
             | ExprKind::TypedNumber { .. }
             | ExprKind::StringLiteral(_)
             | ExprKind::CharLiteral(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Interpolation(_) => {}
+            | ExprKind::Bool(_) => {}
             ExprKind::Path(path) => {
                 if path.first().map(String::as_str) == Some("Self") {
                     if path.len() == 1 {

@@ -239,8 +239,6 @@ fn malformed_braces_are_lexical_errors() {
         ("{", "unterminated `{`"),
         ("{}", "empty `{}`"),
         ("}", "unmatched `}`"),
-        ("{a.b}", "only a plain identifier"),
-        ("{ a }", "only a plain identifier"),
         ("{a}}", "unmatched `}`"),
     ] {
         let (_, messages) = initializer(literal);
@@ -265,4 +263,52 @@ fn malformed_braces_are_lexical_errors() {
             "{literal:?}: {messages:?}"
         );
     }
+}
+
+#[test]
+fn expression_placeholders_keep_paths_named_arguments_and_original_offsets() {
+    let source = r#"fn f() { let s := "é\n{ util::sum(x: n + 1):04x} {a ?? b}"; }"#;
+    let parsed = parse(SourceId(2), source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let ItemKind::Function { body, .. } = &parsed.module.items[0].kind else {
+        panic!()
+    };
+    let StatementKind::Binding { value, .. } = &body.statements[0].kind else {
+        panic!()
+    };
+    let ExprKind::Interpolation(parts) = &value.kind else {
+        panic!()
+    };
+    let InterpolationPart::FormattedValue(expr, _) = &parts[1] else {
+        panic!()
+    };
+    assert_eq!(
+        &source[expr.span.start..expr.span.end],
+        "util::sum(x: n + 1)"
+    );
+    assert!(matches!(expr.kind, ExprKind::Call { .. }));
+    let out = memobits_syntax::format::format_source(SourceId(2), source).unwrap();
+    assert!(out.contains("{a ?? b}"));
+}
+
+#[test]
+fn invalid_expression_points_into_original_literal() {
+    let source = r#"fn f() { let s := "é\n{a b}"; }"#;
+    let parsed = parse(SourceId(2), source);
+    let span = parsed.diagnostics[0].span.unwrap();
+    assert_eq!(&source[span.start..span.end], "b");
+    let source = r#"fn f() { let s := "é\n{a @ b}"; }"#;
+    let parsed = parse(SourceId(2), source);
+    let span = parsed.diagnostics[0].span.unwrap();
+    assert_eq!(&source[span.start..span.end], "@");
+}
+
+#[test]
+fn raw_strings_require_a_local_but_backtick_characters_work() {
+    let parsed = parse(SourceId(2), "fn f() { let s := \"{`abc`}\"; }");
+    assert!(parsed
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("raw string")));
+    assert!(initializer("{'`'}").1.is_empty());
 }

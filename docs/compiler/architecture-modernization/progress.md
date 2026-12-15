@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B11 and C1 are the next independent tracks.
+  B12 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,33 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B11 interpolation expressions
+
+2026-12-15, baseline `6e7e76b`. Parse single-line expressions inside
+placeholders with the original source offsets and nesting limit. Run
+normal resolution and constant checks. Capture scalars and borrow String
+places in order. Stage propagated Strings for immediate reads. Fix TE018
+when extracting an owning optional field, including a flattened optional
+with heap-owning siblings. Astra 6.3 High verified the fixes and ran 21
+one-page tests with 8192 iterations each. Bind expressions containing
+braces or quoted strings before interpolation. See the
+[regression tests](../../../crates/memobits-cli/tests/g4_interpolation.rs).
+The B10 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49594629486) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 116 syntax, 89 CLI and 21 analysis
+tests passed, none ignored. Formatting and Clippy passed. The
+[guide](../../../examples/guide/README.md) passed 329 tests from source
+and standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
+`Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-syntax --test g4_interpolation --test parser --test format_cases --test nesting_limit --no-fail-fast
+cargo test --locked -p memobits-cli --test g4_interpolation --test g5_const --test f04_temporary_fields --test coalescing --test g2_try --test lsp --test named_argument_order --no-fail-fast
+cargo test --locked -p memobits-analysis --test structs --test control_flow
+cargo clippy --locked -p memobits-analysis -p memobits-resolve -p memobits-syntax --all-targets -- -D warnings
+```
 
 ### B10 optional coalescing
 

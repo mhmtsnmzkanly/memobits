@@ -108,8 +108,12 @@ fn check_expr(expr: &Expr, loop_depth: usize, diagnostics: &mut Vec<Diagnostic>)
         | ExprKind::StringLiteral(_)
         | ExprKind::CharLiteral(_)
         | ExprKind::Bool(_)
-        | ExprKind::Path(_)
-        | ExprKind::Interpolation(_) => {}
+        | ExprKind::Path(_) => {}
+        ExprKind::Interpolation(parts) => {
+            for value in parts.iter().filter_map(|part| part.value()) {
+                check_expr(value, loop_depth, diagnostics);
+            }
+        }
         ExprKind::Array(elements) => {
             for element in elements {
                 check_expr(element, loop_depth, diagnostics);

@@ -3,7 +3,6 @@ use crate::ast::{
     Access, AnonymousFunction, AnonymousParameter, Block, Expr, ExprKind, FieldInit,
     IntegerLiteral, Node, StatementKind, Token, TokenKind, TupleElement, TypeArgument,
 };
-use crate::interpolation::string_expression;
 
 impl Parser {
     pub(crate) fn expression_body(&mut self) -> PResult<Block> {
@@ -472,7 +471,7 @@ impl Parser {
                 TokenKind::StringLiteral(text) => {
                     let literal = self.current().span;
                     self.advance();
-                    string_expression(literal, text)
+                    self.string_expression(literal, text)?
                 }
                 TokenKind::RawStringLiteral(text) => {
                     self.advance();

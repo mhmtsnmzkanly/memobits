@@ -62,7 +62,7 @@ Add executable guide coverage before marking it shipped.
 8. Implemented [B8 bodyless type construction](../examples/guide/src/aggregates.mb) with `Token()` (TYPE-04).
 9. Implemented [B9 per-instance struct field defaults](../examples/guide/src/aggregates.mb) (IDEA-05).
 10. Implemented [B10 optional coalescing](../examples/guide/src/enums_outcomes.mb) with lazy fallback evaluation (L14).
-11. Interpolation beyond plain identifiers (L19).
+11. Implemented [B11 interpolation expressions](../examples/guide/src/text.mb) with formatting (L19).
 12. Contextual record literals versus blocks, with the `$` fallback only if
     needed (TYPE-06).
 13. Continue the [collection steps](compiler/architecture-modernization/core-and-collections.md#next-steps)

@@ -2179,7 +2179,11 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        if let ExprKind::Call { .. } = &base.kind {
+        // A propagated String payload, like a call result, needs an owner
+        // before a read-only method or interpolation can borrow it.
+        if matches!(base.kind, ExprKind::Call { .. })
+            || (matches!(base.kind, ExprKind::Propagate(_)) && self.ty(base) == Some(Type::String))
+        {
             if let Some(ty @ (Type::String | Type::List(_))) = self.ty(base) {
                 let result = self.lower_expr(base)?;
                 let owner = self.hidden_local("temporary owner", ty, base.span);
@@ -2842,7 +2846,6 @@ impl<'a> Builder<'a> {
         let Type::Struct(id) = self.operand_type(source)? else {
             return None;
         };
-        let fields = self.types[id.0 as usize].fields.clone();
         let selected = self
             .tuple_projections
             .get(&(expression as *const Expr as usize))
@@ -2850,6 +2853,18 @@ impl<'a> Builder<'a> {
             .or_else(|| struct_field_index(&self.types[id.0 as usize], name))?;
         let owner = self.hidden_local("temporary extracted owner", Type::Struct(id), span);
         self.initialize_local(owner, consume(source), span);
+        self.extract_owned_field(owner, id, selected, span)
+    }
+
+    /// Retire an aggregate as a unit, including unselected heap fields.
+    fn extract_owned_field(
+        &mut self,
+        owner: LocalId,
+        id: memobits_ir::TypeId,
+        selected: usize,
+        span: Span,
+    ) -> Option<Operand> {
+        let fields = self.types[id.0 as usize].fields.clone();
         let mut result = None;
         for (index, field) in fields.iter().enumerate() {
             let mut source = op(Source::Local(owner), span);
@@ -4262,7 +4277,7 @@ impl<'a> Builder<'a> {
             Some(payload_ty.clone()),
         )?;
         let payload_local = self.hidden_local("optional chain payload", payload_ty.clone(), span);
-        self.bind_local(payload_local, extracted, span);
+        self.bind_local(payload_local, consume(extracted), span);
         let payload_scope = self.owned_locals.len();
         let payload_is_owned_heap =
             matches!(payload_ty, Type::String | Type::List(_) | Type::Box(_))
@@ -4296,17 +4311,21 @@ impl<'a> Builder<'a> {
                         .position(|field| field.name == name)
                         .expect("checked struct field") as u32
                 };
-            let field_ty = self.types[struct_id.0 as usize].fields[field_index as usize]
-                .ty
-                .clone();
-            self.emit(
-                span,
-                InstructionKind::Extract {
-                    base: consume(op(Source::Local(payload_local), span)),
-                    field: field_index,
-                },
-                Some(field_ty),
-            )
+            if payload_is_owned_heap {
+                self.extract_owned_field(payload_local, *struct_id, field_index as usize, span)
+            } else {
+                let field_ty = self.types[struct_id.0 as usize].fields[field_index as usize]
+                    .ty
+                    .clone();
+                self.emit(
+                    span,
+                    InstructionKind::Extract {
+                        base: consume(op(Source::Local(payload_local), span)),
+                        field: field_index,
+                    },
+                    Some(field_ty),
+                )
+            }
         } else {
             let mut projections = Vec::new();
             let mut cur_ty = &payload_ty;
@@ -4345,10 +4364,12 @@ impl<'a> Builder<'a> {
                     Some(Type::Enum(result_enum_id)),
                 )?
             };
-            self.end_owned_locals(payload_scope, span);
-            self.owned_locals.truncate(payload_scope);
             if let Some(sink) = &sink {
                 self.deliver_to_sink(sink, out_val, span)?;
+            }
+            self.end_owned_locals(payload_scope, span);
+            self.owned_locals.truncate(payload_scope);
+            if sink.is_some() {
                 self.goto(join_block, Vec::new(), span);
             } else {
                 self.join(join_block, out_val, span);
