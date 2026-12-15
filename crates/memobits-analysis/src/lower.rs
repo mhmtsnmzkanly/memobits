@@ -2911,9 +2911,11 @@ impl<'a> Builder<'a> {
         self.return_from_body(returned, body.span);
     }
 
-    /// Whether `value` is the output of a `StructNew` in the current block
-    /// (a literal, not a captured or called value).
-    fn is_struct_literal_value(&self, value: Operand) -> bool {
+    /// Fresh owner literals need a whole local before the return capture.
+    fn is_owner_result_literal(&self, value: Operand, result: &Type) -> bool {
+        if !matches!(result, Type::List(_) | Type::Struct(_)) || !self.owns_storage(result) {
+            return false;
+        }
         let (Source::Value(id), Some(current)) = (value.source, self.current) else {
             return false;
         };
@@ -2923,20 +2925,19 @@ impl<'a> Builder<'a> {
             .rev()
             .find(|instruction| instruction.output == Some(id))
             .is_some_and(|instruction| {
-                matches!(instruction.kind, InstructionKind::StructNew { .. })
+                matches!(
+                    instruction.kind,
+                    InstructionKind::EmptyList | InstructionKind::StructNew { .. }
+                )
             })
     }
-    /// `owned_to` for a function result. A freshly built String-owning
-    /// aggregate (a struct or record literal, a call result) is staged in a
-    /// hidden local first so its construction has a direct binding.
+    /// Stage fresh calls, owning struct literals and empty Lists in a whole
+    /// local for both explicit returns and function tails.
     fn owned_result(&mut self, value: Operand, result: &Type) -> Option<Operand> {
         let value = self.stage_fresh_call(value, result, self.function.span);
         let value = self.owned_to(value, result)?;
 
-        if matches!(result, Type::Struct(_))
-            && self.is_string_owner_struct(result)
-            && self.is_struct_literal_value(value)
-        {
+        if self.is_owner_result_literal(value, result) {
             let staged = self.hidden_local("result value", result.clone(), self.function.span);
             self.initialize_local(staged, value, self.function.span);
             return Some(consume(op(Source::Local(staged), self.function.span)));
@@ -3122,34 +3123,6 @@ impl<'a> Builder<'a> {
                             let result = self.function.signature.result.as_ref().clone();
                             self.lower_expr(expr)
                                 .and_then(|value| self.owned_result(value, &result))
-                                .map(|value| {
-                                    // A list literal such as `[]` is bound to a
-                                    // named local first: a list result must
-                                    // leave as a whole local.
-                                    if matches!(expr.kind, ExprKind::Array(_))
-                                        && matches!(result, Type::List(_))
-                                        && !matches!(value.source, Source::Local(_))
-                                    {
-                                        let local = self.hidden_local(
-                                            "returned list",
-                                            result.clone(),
-                                            expr.span,
-                                        );
-                                        self.emit(
-                                            expr.span,
-                                            InstructionKind::Assign {
-                                                target: local,
-                                                value: consume(value),
-                                                initialize: true,
-                                            },
-                                            None,
-                                        );
-                                        self.owned_locals.push(local);
-                                        op(Source::Local(local), expr.span)
-                                    } else {
-                                        value
-                                    }
-                                })
                         }
                         None => {
                             let result = self.function.signature.result.as_ref().clone();
@@ -3201,15 +3174,25 @@ impl<'a> Builder<'a> {
         } else {
             None
         };
-        let value = if sink.is_some() {
-            value
-        } else {
-            value.and_then(|value| self.preserve_scope_result(value, scope_start))
-        };
-        if self.current.is_some() {
-            self.end_owned_locals(scope_start, block.span);
+        // Keep a block-local tail as a whole owner until its consumer moves
+        // it. Only a function return needs a capture. Move its cleanup into
+        // the parent scope without reordering the other locals.
+        let mut cleanup_start = scope_start;
+        if let Some(Operand {
+            source: Source::Local(local),
+            ..
+        }) = value
+        {
+            let locals = &mut self.owned_locals[scope_start..];
+            if let Some(index) = locals.iter().position(|id| *id == local) {
+                locals[..=index].rotate_right(1);
+                cleanup_start += 1;
+            }
         }
-        self.owned_locals.truncate(scope_start);
+        if self.current.is_some() {
+            self.end_owned_locals(cleanup_start, block.span);
+        }
+        self.owned_locals.truncate(cleanup_start);
         value
     }
     /// Address one element of an array operand. The bounds check is part of the

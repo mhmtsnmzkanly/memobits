@@ -88,9 +88,8 @@ Destructure the whole owner instead of a projected field or element. A
 tuple that owns a `string`, `List` or `Box` directly or through a nested
 tuple can also contain string-owning records. If only its records own
 heap data, as in `(Record, u32)`, destructuring or passing it by value
-still fails with TE017. A block that returns a block-local heap owner as
-its tail expression (`{ let x := pair(); x }`) can fail validation with
-TE018 even outside destructuring.
+still fails with TE017. A [block-local tuple](../../examples/guide/src/tuples.mb)
+can move out through the block's tail and be destructured by the caller.
 
 ### Numeric inference in match arms (F40)
 

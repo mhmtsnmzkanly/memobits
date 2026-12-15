@@ -972,3 +972,61 @@ fn main() -> u32 {{
     );
     assert_bounded("temporary-chain-field-moves", &source, 7 * ITERATIONS);
 }
+
+#[test]
+fn block_tail_moves_local_tuple_before_cleanup() {
+    let source = format!(
+        r#"fn pair() -> (u32, string) {{
+    let text := "a".concat("b");
+    (40, text)
+}}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    loop i in 0u32..{ITERATIONS}u32 {{
+        let (n, text) := {{
+            let x := pair();
+            let other := "c".concat("d");
+            x
+        }};
+        total += n + text.len();
+    }}
+    total
+}}"#
+    );
+    assert_bounded("block-tail", &source, 42 * ITERATIONS);
+}
+
+#[test]
+fn struct_owns_fixed_array_of_lists() {
+    let source = format!(
+        r#"type Grid {{ rows: array<List<u32>, 2> }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    loop i in 0u32..{ITERATIONS}u32 {{
+        let first: List<u32> = [40];
+        let second: List<u32> = [2];
+        let grid := Grid {{ rows: [first, second] }};
+        total += grid.rows[0][0] + grid.rows[1][0];
+    }}
+    total
+}}"#
+    );
+    assert_bounded("list-array-field", &source, 42 * ITERATIONS);
+}
+
+#[test]
+fn empty_list_tail_returns_a_mutable_owner_to_the_caller() {
+    let source = format!(
+        r#"fn empty() -> List<u32> {{ [] }}
+fn main() -> u32 {{
+    var total: u32 = 0;
+    loop i in 0u32..{ITERATIONS}u32 {{
+        var items := empty();
+        items.push(42);
+        total += items[0];
+    }}
+    total
+}}"#
+    );
+    assert_bounded("empty-list-tail", &source, 42 * ITERATIONS);
+}

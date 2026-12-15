@@ -37,9 +37,9 @@ Add executable guide coverage before marking it shipped.
 
 ### A. Compiler fixes and verification (do first)
 
-1. Fix the TE018 IR validation gaps: a block tail that moves a block-local
-   heap owner (`{ let x := pair(); x }`), a struct field
-   `array<List<u32>, N>`, and a tail `[]` List literal as a function result.
+1. Completed [A1](compiler/architecture-modernization/progress.md#a1-owner-transfers).
+   Block tails can move local owners, structs can own fixed arrays of Lists,
+   and functions returning a List can end in `[]`.
 2. Replace the lexical name scan in F38 error recovery with resolver
    `SymbolId` references, so unrelated code with the same name is checked.
 3. Review the remaining FW-07/F04 temporary receiver restrictions against the

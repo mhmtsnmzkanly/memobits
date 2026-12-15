@@ -304,6 +304,26 @@ pub fn make_words(first: u32) -> List<u32> {
     words
 }
 
+// The result type gives the empty literal its element type.
+fn empty_words() -> List<u32> { [] }
+
+test fn empty_list_result() {
+    var words := empty_words();
+    assert(words.len() == 0);
+    words.push(42);
+    assert(words[0] == 42);
+}
+
+type WordGrid { rows: array<List<u32>, 2> }
+
+test fn array_of_lists_in_a_struct() {
+    let first := make_words(40);
+    let second := make_words(2);
+    let grid := WordGrid { rows: [first, second] };
+    assert(grid.rows[0][0] == 40);
+    assert(grid.rows[1][0] == 2);
+}
+
 fn replace_words(items: share List<u32>, value: u32) {
     items = make_words(value);
 }

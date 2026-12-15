@@ -213,6 +213,17 @@ fn temporary_tuple_pair() -> (u32, string) {
     (40, text)
 }
 
+// The block moves its local pair out before releasing its other owners.
+test fn move_block_local_tuple() {
+    let pair := {
+        let local := temporary_tuple_pair();
+        local
+    };
+    let (count, text) := pair;
+    assert(count == 40u32);
+    assert(text.len() == 2);
+}
+
 fn temporary_tuple_result(ok: bool) -> (u32, string) ! Error {
     if ok {
         return Ok(temporary_tuple_pair());

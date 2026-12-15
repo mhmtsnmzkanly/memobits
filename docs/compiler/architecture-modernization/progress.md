@@ -8,10 +8,9 @@ the [language rules](../../language/rules.md) for behavior and the
 Record the revision, exact commands, results and remaining gaps for
 each change. A local pass applies only to the tested revision.
 
-- **Compiler.** Start with the TE018 cases in the roadmap. The two ordering
-  issues in the [backend investigation](#backend-investigation) have regression
-  coverage. The [latest verification](#call-order-and-reproducible-test-builds)
-  describes the tested scope.
+- **Compiler.** [A1](#a1-owner-transfers) covers the three TE018 cases.
+  Next is A2, replacing the lexical scan in F38 recovery with resolver
+  `SymbolId` references.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -21,6 +20,26 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### A1 owner transfers
+
+2026-12-15, based on `4db2049`. Each of the three new
+[regression tests](../../../crates/memobits-cli/tests/fw07_memory_stability.rs)
+failed with TE018 before the fixes. Each repeats 2,048 times from source
+and in standalone Wasm capped at one page above its initial memory.
+
+- A block keeps its local result available as a whole owner in the enclosing
+  scope. Other owners still end in reverse order. The consumer can move the
+  result directly, including into a tuple destructuring binding.
+- Struct construction accepts a consumed local of the exact fixed array
+  type when the elements are Lists and the enclosing owner is admitted.
+  Moving an element out of a live array remains gated.
+- Both `return [];` and a tail `[]` use the same whole List local before
+  the return capture. The caller can push into the returned List.
+
+The [guide](../../../examples/guide/README.md) covers these cases in
+`tuples::move_block_local_tuple`, `collections::array_of_lists_in_a_struct`
+and `collections::empty_list_result`. No language rule changed.
 
 ### Call order and reproducible test builds
 

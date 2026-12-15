@@ -800,7 +800,7 @@ impl EscapeChecker<'_> {
                         }
                         let is_array = element != &definition.ty;
                         let admitted_element = match element {
-                            Type::String => is_array && enclosing_owner,
+                            Type::String | Type::List(_) => is_array && enclosing_owner,
                             Type::Struct(nested) => {
                                 let nested_is_tuple = self
                                     .program

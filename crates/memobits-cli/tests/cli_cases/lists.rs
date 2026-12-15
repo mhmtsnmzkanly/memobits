@@ -801,6 +801,14 @@ fn empty_lists_and_local_moves_run_from_source_and_wasm() {
 #[test]
 fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
     let f = Fixture::new("memobits-cli");
+    for body in ["[]", "return [];"] {
+        f.write(
+            "lists.mb",
+            format!("use alloc::List; fn main() -> List<u32> {{ {body} }}"),
+        );
+        let output = f.run(&["ownership", "lists.mb"]);
+        assert!(output.status.success(), "{output:?}");
+    }
     for (source, code) in [
         (
             "use alloc::List; fn main() { let items: List<u8> = []; let moved := items; items.len(); }",
@@ -818,7 +826,6 @@ fn empty_list_diagnostics_keep_moves_and_boundaries_checked() {
             "use alloc::List; fn main() { let items: List<u8> = []; items.share(); }",
             "TE017",
         ),
-        ("use alloc::List; fn main() -> List<u32> { [] }", "TE018"),
     ] {
         f.write("lists.mb", source);
         err(f.run(&["ownership", "lists.mb"]), code);
