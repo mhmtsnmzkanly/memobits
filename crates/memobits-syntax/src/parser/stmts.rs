@@ -657,6 +657,20 @@ impl Parser {
                     },
                 },
             ),
+            TryArms::Coalesce(fallback) => (
+                MatchArm {
+                    span,
+                    pattern: marker("$coalesce", vec![binding(VALUE)]),
+                    guard: None,
+                    body: value_path(),
+                },
+                MatchArm {
+                    span: fallback.span,
+                    pattern: marker("$try_err", Vec::new()),
+                    guard: None,
+                    body: fallback,
+                },
+            ),
             TryArms::Discard => (
                 MatchArm {
                     span,

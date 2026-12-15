@@ -334,6 +334,34 @@ impl Parser {
         Ok(expr)
     }
 
+    // Preserve consecutive postfix propagation at an expression boundary.
+    // Before an ambiguous continuation (x?? - 1, x??[i]), a gap before
+    // the pair selects coalescing. Parentheses can always disambiguate.
+    fn coalescing_ahead(&self) -> bool {
+        if !self.at("?")
+            || !self.next_at("?")
+            || self.current().span.end != self.tokens[self.pos + 1].span.start
+        {
+            return false;
+        }
+        let spaced = self.tokens[self.pos - 1].span.end < self.current().span.start;
+        match &self.tokens[self.pos + 2].kind {
+            TokenKind::Eof => false,
+            TokenKind::Word(w) => match w.as_str() {
+                "as" | "else" => false,
+                "step" | "reversed" if self.no_struct => spaced,
+                _ => true,
+            },
+            TokenKind::Symbol(s) => match s.as_str() {
+                "-" | "+" | "(" | "[" => spaced,
+                "{" => !self.no_struct,
+                "!" | "~" => true,
+                _ => false,
+            },
+            _ => true,
+        }
+    }
+
     fn expr_unbounded(&mut self, minimum: u8) -> PResult<Expr> {
         let start = self.current().span.start;
         if self.at("..") || self.at("..=") {
@@ -518,6 +546,17 @@ impl Parser {
                         target,
                     },
                 };
+                continue;
+            }
+            if self.coalescing_ahead() {
+                if minimum > 0 {
+                    break;
+                }
+                self.coalescing.push(self.pos);
+                self.advance();
+                self.advance();
+                let fallback = self.expr(0)?;
+                left = Self::try_match(self.span(start), left, TryArms::Coalesce(fallback));
                 continue;
             }
             if minimum <= 15 && self.eat("?") {

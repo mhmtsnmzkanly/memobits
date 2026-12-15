@@ -225,6 +225,17 @@ work, section 15).
 
 - Call arguments and binary operands evaluate left to right; `&&` and `||`
   short-circuit. Optimization never changes observable order.
+- `value ?? fallback` evaluates the left operand once. It requires
+  `T?` (TE029), unwraps one level on `Some` and evaluates the fallback
+  only on `None`. The fallback must yield `T` (TE013) or diverge. The
+  surrounding result type can supply `T`. Ownership follows a two-arm
+  match, including moves of owned payloads and reads of copyable locals.
+  Coalescing groups to the right and binds below arithmetic and logic.
+  Parenthesize mixed range and coalescing expressions for clarity.
+  Write spaces around `??`. Before `-`, `+`, `(` or `[`, an attached
+  pair keeps double propagation (`v?? + 1`). Write `v ?? -1` for a
+  negative fallback. In a control-flow header, keep a space before `??`
+  when the fallback is named `step` or `reversed`. Type suffixes such as `i32??` keep their meaning.
 - `value?.field` and `value?.method(args)` evaluate the optional receiver
   once. A non-optional receiver is an error (TE007).
   `None` skips the access, including any method arguments, and yields
@@ -528,7 +539,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Optional coalescing `??`.
 - Interpolation of expressions; spread in collection construction;
   comprehensions.
 - Contextual payload variants and contextual

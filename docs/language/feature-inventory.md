@@ -46,7 +46,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | LANG-15 | Shipped | Module-level constant arrays, repetition and lookup. | [const_array_nested_and_repeat](../../examples/guide/src/numbers.mb) |
 | LANG-16 | Shipped | Non-consuming option and outcome predicates. | [predicates_leave_the_receiver_usable](../../examples/guide/src/enums_outcomes.mb) |
 | LANG-17 | Partial | Named arguments and default parameters on direct functions (L01, L02). Explicit arguments evaluate once in written order. | [named_and_default_parameters](../../examples/guide/src/functions.mb), [named_arguments_evaluate_in_source_order](../../examples/guide/src/functions.mb) |
-| LANG-18 | Partial | Optional field and method access `?.` (L15) skips the remaining chain on absence. Coalescing `??` is separate. | [optional_chaining_fields_methods_and_short_circuit](../../examples/guide/src/enums_outcomes.mb) |
+| LANG-18 | Shipped | Optional access `?.` (L15) skips the remaining chain on absence. `??` (L14) evaluates its fallback only on absence. | [optional_chaining_fields_methods_and_short_circuit](../../examples/guide/src/enums_outcomes.mb), [optional_coalescing](../../examples/guide/src/enums_outcomes.mb) |
 
 ## Types, numerics and functions as values
 

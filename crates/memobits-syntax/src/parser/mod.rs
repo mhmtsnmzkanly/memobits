@@ -11,16 +11,16 @@ use memobits_diagnostics::{Diagnostic, DiagnosticCode, Severity, SourceId, Span}
 /// Parse declarations, recovering at declaration and statement boundaries.
 /// SE002 denotes an unexpected token or a missing required token.
 pub fn parse(source: SourceId, text: &str) -> ParseResult {
-    parse_with(source, text, true)
+    parse_with(source, text, true).0
 }
 
 /// The tree as written, without rewriting associated functions into module
 /// functions; the formatter needs the source layout.
-pub(crate) fn parse_surface(source: SourceId, text: &str) -> ParseResult {
+pub(crate) fn parse_surface(source: SourceId, text: &str) -> (ParseResult, Vec<usize>) {
     parse_with(source, text, false)
 }
 
-fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
+fn parse_with(source: SourceId, text: &str, rewrite: bool) -> (ParseResult, Vec<usize>) {
     let lexed = lex(source, text);
     let mut p = Parser {
         tokens: lexed.tokens,
@@ -28,6 +28,7 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
         no_struct: false,
         loop_labels: Vec::new(),
         label_spans: Vec::new(),
+        coalescing: Vec::new(),
         diagnostics: lexed.diagnostics,
         warnings: Vec::new(),
         pending: Vec::new(),
@@ -83,12 +84,15 @@ fn parse_with(source: SourceId, text: &str, rewrite: bool) -> ParseResult {
     if rewrite {
         associated::resolve(&mut module, &mut p.diagnostics);
     }
-    ParseResult {
-        loop_labels: p.label_spans,
-        module,
-        diagnostics: p.diagnostics,
-        warnings: p.warnings,
-    }
+    (
+        ParseResult {
+            loop_labels: p.label_spans,
+            module,
+            diagnostics: p.diagnostics,
+            warnings: p.warnings,
+        },
+        p.coalescing,
+    )
 }
 pub(crate) struct Parser {
     pub(crate) tokens: Vec<Token>,
@@ -96,6 +100,8 @@ pub(crate) struct Parser {
     /// A following brace starts a control-flow block. Struct literals need parentheses.
     pub(crate) no_struct: bool,
     loop_labels: Vec<Option<(String, Span)>>,
+    /// First token of each infix ?? for the formatter.
+    coalescing: Vec<usize>,
     label_spans: Vec<(Span, Option<Span>)>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) warnings: Vec<Diagnostic>,
@@ -116,6 +122,7 @@ pub(crate) type PResult<T> = Result<T, ()>;
 pub const MAX_NESTING: usize = 256;
 /// How a parsed `try` is lowered to match arms.
 enum TryArms {
+    Coalesce(Expr),
     /// `try e else [name] { handler }`.
     Handler((Option<String>, Block)),
     /// `try e;` discards a failure and the success value.
@@ -314,6 +321,7 @@ mod warning_channel_tests {
             no_struct: false,
             loop_labels: Vec::new(),
             label_spans: Vec::new(),
+            coalescing: Vec::new(),
             diagnostics: lexed.diagnostics,
             warnings: Vec::new(),
             pending: Vec::new(),

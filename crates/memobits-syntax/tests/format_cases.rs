@@ -335,3 +335,13 @@ fn fw05_loop_if_and_postfix_propagate_format_idempotently() {
     assert_eq!(fmt(&formatted), formatted);
     assert!(formatted.contains("x?"));
 }
+
+#[test]
+fn coalescing_keeps_postfix_propagation_and_nested_option_types() {
+    let out = fmt(
+        "fn f(a:i32??, b:i32?) -> i32? {let v:=a??; let w:=b??v;let n:=b ?? -1;Some(b ?? (w+n))}",
+    );
+    for part in ["a: i32??", "a??;", "b ?? v", "b ?? -1", "b ?? (w + n)"] {
+        assert!(out.contains(part), "{out}");
+    }
+}

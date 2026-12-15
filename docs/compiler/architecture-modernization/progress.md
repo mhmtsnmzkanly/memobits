@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B10 and C1 are the next independent tracks.
+  B11 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,29 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B10 optional coalescing
+
+2026-12-15, baseline `270b721`. Lower `a ?? b` to an exhaustive optional
+match. Evaluate the fallback only on absence. Select generated outcome
+patterns by their intrinsic variant even when a local shadows a constructor.
+Preserve double postfix propagation and nested optional type syntax.
+Astra 6.3 High found shadowing and contextual identifier cases, now covered
+by [CLI regressions](../../../crates/memobits-cli/tests/coalescing.rs).
+The B9 [Fast CI run](https://github.com/mhmtsnmzkanly/memobits/actions/runs/49593188057) passed.
+
+Linux, Rust 1.99.0, B1 settings. All 40 CLI and 113 syntax tests passed,
+none ignored. Formatting and Clippy passed. The
+[guide](../../../examples/guide/README.md) passed 328 tests from source
+and standalone test Wasm. Source, Wasmi, Wasmtime and Component returned
+`Ok(i32(42))`.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p memobits-cli --test coalescing --test wp20_s_gaps --test d3_optional_spellings --test g2_try --test lsp --no-fail-fast
+cargo test --locked -p memobits-syntax --test parser --test format_cases --test g2_try --test nesting_limit
+cargo clippy --locked -p memobits-analysis -p memobits-syntax --all-targets -- -D warnings
+```
 
 ### B9 per-instance field defaults
 

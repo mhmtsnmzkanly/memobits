@@ -1255,3 +1255,17 @@ test fn match_literals_use_later_numeric_context() {
     assert(expression == 42u32);
     assert(calls == 1);
 }
+
+// The first present value wins. A fallback runs only on None.
+test fn optional_coalescing() {
+    let empty: i32? = None;
+    var calls := 0;
+    let fallback := fn() -> i32 {
+        calls += 1;
+        21
+    };
+    assert((empty ?? make_branch(42)?.leaf?.value ?? fallback()) == 42);
+    assert((empty ?? fallback()) == 21);
+    assert(calls == 1);
+    assert((empty ?? -1) == -1);
+}

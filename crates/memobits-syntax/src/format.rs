@@ -30,13 +30,13 @@ pub enum FormatError {
 
 /// Format one source text. Returns the canonical text.
 pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError> {
-    let parsed = crate::parse_surface(source, text);
+    let (parsed, coalescing) = crate::parse_surface(source, text);
     if !parsed.diagnostics.is_empty() {
         return Err(FormatError::Syntax(parsed.diagnostics));
     }
-    let mut output = Formatter::new(source, text, &parsed.module).format();
+    let mut output = Formatter::new(source, text, &parsed.module, coalescing).format();
     for _ in 0..8 {
-        let current = crate::parse_surface(source, &output);
+        let (current, coalescing) = crate::parse_surface(source, &output);
         if !current.diagnostics.is_empty() {
             return Err(FormatError::Internal(format!(
                 "formatted output does not parse: {}",
@@ -48,7 +48,7 @@ pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError
                 "formatting changed the syntax tree".into(),
             ));
         }
-        let next = Formatter::new(source, &output, &current.module).format();
+        let next = Formatter::new(source, &output, &current.module, coalescing).format();
         if next == output {
             break;
         }
@@ -59,7 +59,7 @@ pub fn format_source(source: SourceId, text: &str) -> Result<String, FormatError
 }
 
 fn verify(source: SourceId, input: &str, module: &Module, output: &str) -> Result<(), FormatError> {
-    let again = crate::parse_surface(source, output);
+    let (again, coalescing) = crate::parse_surface(source, output);
     if !again.diagnostics.is_empty() {
         return Err(FormatError::Internal(format!(
             "formatted output does not parse: {}",
@@ -74,7 +74,7 @@ fn verify(source: SourceId, input: &str, module: &Module, output: &str) -> Resul
     if comment_texts(source, input) != comment_texts(source, output) {
         return Err(FormatError::Internal("formatting changed a comment".into()));
     }
-    let second = Formatter::new(source, output, &again.module).format();
+    let second = Formatter::new(source, output, &again.module, coalescing).format();
     if second != output {
         return Err(FormatError::Internal("formatting is not idempotent".into()));
     }
@@ -757,6 +757,7 @@ struct Formatter<'a> {
     text: &'a str,
     tokens: Vec<Token>,
     info: Vec<Info>,
+    coalescing: Vec<bool>,
     generic: Vec<bool>,
     in_type: Vec<bool>,
     close: Vec<usize>,
@@ -825,7 +826,7 @@ fn is_keyword(word: &str) -> bool {
 }
 
 impl<'a> Formatter<'a> {
-    fn new(source: SourceId, text: &'a str, module: &Module) -> Self {
+    fn new(source: SourceId, text: &'a str, module: &Module, operators: Vec<usize>) -> Self {
         let tokens = lex(source, text).tokens;
         let info = build_info(text, &tokens);
         let count = tokens.len();
@@ -844,7 +845,12 @@ impl<'a> Formatter<'a> {
                 }
             }
         }
+        let mut coalescing = vec![false; count];
+        for i in operators {
+            coalescing[i] = true;
+        }
         let mut formatter = Formatter {
+            coalescing,
             text,
             tokens,
             info,
@@ -1199,7 +1205,10 @@ impl<'a> Formatter<'a> {
                 | TokenKind::StringLiteral(_)
                 | TokenKind::RawStringLiteral(_)
                 | TokenKind::CharLiteral(_) => true,
-                TokenKind::Symbol(s) => s == "?" || (s == ">" && self.generic[i]),
+                TokenKind::Symbol(s) => {
+                    (s == "?" && !(i > 0 && self.coalescing[i - 1]))
+                        || (s == ">" && self.generic[i])
+                }
                 TokenKind::Eof => false,
             },
         }
@@ -1248,6 +1257,12 @@ impl<'a> Formatter<'a> {
         }
         if matches!(p, "." | "?." | "::" | ".." | "..=") && matches!(st.prev, Prev::Tok(_)) {
             return false;
+        }
+        if cur > 0 && self.coalescing[cur - 1] {
+            return false;
+        }
+        if self.coalescing[cur] || (cur >= 2 && self.coalescing[cur - 2]) {
+            return true;
         }
         if !is_group && c == "?" {
             return self.sym(cur + 1) == "!"

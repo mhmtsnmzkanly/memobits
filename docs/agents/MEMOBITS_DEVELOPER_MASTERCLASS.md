@@ -11,7 +11,7 @@
 | Review baseline | `d1faeba3dacf26debfbbee0924ed5faa19723984` plus the working tree changes to named argument evaluation |
 | Memobits language version | No independent language version is declared in the inspected source. |
 | CLI crate version | `0.1.0` (`crates/memobits-cli/Cargo.toml`); the CLI has no `--version` command. |
-| Last targeted review | 2026-12-15, `feat/worklist-language` at `8bb235c` plus B9 |
+| Last targeted review | 2026-12-15, `feat/worklist-language` at `270b721` plus B10 |
 | Scope | Current source language, compiler pipeline, CLI, Core operations, embedded collection source, project manifests, Wasm/Component execution and bounded CLI host. |
 | Known unverified areas | No non-CLI host profile, general-purpose filesystem/network APIs, stable cross-language package ABI, or complete set of possible type/ownership/backend combinations. Component and package boundaries are explicitly bounded. Exact examples below are identified as executed or unverified in the validation ledger at the end. |
 
@@ -344,6 +344,8 @@ Minimal reproduction strategy: reduce to one owner, one conflicting operation, a
 `T?` means `Some(T)` or `None`; `T ! E` means `Ok(T)` or `Err(E)`; `T ?! E` is optional success inside a result (`Result<Option<T>, E>` shape), so `Ok(None)` differs from `Err(e)`. Constructors are `Some(v)`, `None`, `Ok(v)`, `Err(e)`. `Option<T>`, `Result<T,E>`, `Attempt<T,E>` are removed legacy spellings and produce `TE001` with replacement guidance.
 
 [Optional chaining](../language/rules.md#5-evaluation-order-and-expressions) requires an optional receiver. In the [guide](../../examples/guide/src/enums_outcomes.mb), `empty?.leaf?.add(bump(9))` skips `bump` and yields `None` if either receiver is absent. Each access evaluates its receiver once. A successful access wraps a plain result in `Some` and passes an optional result through unchanged.
+
+Use `a ?? b ?? fallback()` for the first present payload. The [coalescing tests](../../crates/memobits-cli/tests/coalescing.rs) cover evaluation order and propagation. Write `n ?? -1` with spaces to select a negative fallback. An attached `n?? + 1` propagates twice before adding.
 
 The built-in `Error` has a public `code: u32` field. A derived error such as `type ParseError: Error { pub line: u32 }` inherits it. Initialize both fields with `ParseError { code: 1, line: 7 }`. An ordinary enum cannot serve as `E`. `Utf8Error` is compiler-provided with `code` and optional `offset`.
 

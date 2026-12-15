@@ -256,10 +256,14 @@ fn reference_access_matches(actual: &Ty, access: IrAccess) -> bool {
 /// Parser-built `try` variant markers (see `Parser::try_match`).
 const TRY_OK: &str = "$try_ok";
 const TRY_ERR: &str = "$try_err";
+const COALESCE: &str = "$coalesce";
 fn is_try_match(arms: &[MatchArm]) -> bool {
+    has_marker(arms, TRY_OK) || has_marker(arms, COALESCE)
+}
+fn has_marker(arms: &[MatchArm], marker: &str) -> bool {
     matches!(
         arms.first().map(|arm| &arm.pattern.kind),
-        Some(PatternKind::Variant { path, .. }) if path.as_slice() == [TRY_OK]
+        Some(PatternKind::Variant { path, .. }) if path.as_slice() == [marker]
     )
 }
 /// Most uncovered example patterns a non-exhaustive `match` names.
@@ -6606,7 +6610,38 @@ impl Checker {
         expected: Option<&Ty>,
     ) -> Ty {
         self.allow_array_value(scrutinee);
-        let scrutinee_ty = self.expr(scrutinee, None);
+        let coalescing = has_marker(arms, COALESCE);
+        let context = expected
+            .filter(|ty| coalescing && !matches!(ty, Ty::Error | Ty::Never))
+            .map(|ty| {
+                self.table.instantiate_enum(
+                    registry::by_id(registry::TemplateId::Option),
+                    vec![ResolvedArgument::Type(ty.clone())],
+                    scrutinee.span,
+                )
+            });
+        let scrutinee_ty = self.expr(scrutinee, context.as_ref());
+        if coalescing {
+            match read_type(scrutinee_ty.clone()) {
+                Ty::Enum(id, _)
+                    if self
+                        .table
+                        .enum_template(id)
+                        .is_some_and(|t| t.id == registry::TemplateId::Option) => {}
+                Ty::Never | Ty::Error => {}
+                other => {
+                    self.error(
+                        29,
+                        scrutinee.span,
+                        format!(
+                            "left operand of `??` must be optional, found {}",
+                            name(&other)
+                        ),
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
         // A box lends its value: a borrowed box is matched through a borrow of
         // what it holds, an owned one by its (moved or placed) contents.
         let mut owned_box = false;
@@ -6831,7 +6866,13 @@ impl Checker {
                 None => ty,
                 Some(previous) => {
                     if !compatible(&ty, &previous) && !compatible(&previous, &ty) {
-                        let message = if is_try {
+                        let message = if coalescing {
+                            format!(
+                                "`??` fallback must produce {}, found {}",
+                                name(&previous),
+                                name(&ty)
+                            )
+                        } else if is_try {
                             format!(
                                 "`try` handler must produce {} or exit (return, break, continue), found {}",
                                 name(&previous),
@@ -7356,6 +7397,11 @@ impl Checker {
             }
             PatternKind::Variant { path, slots } => {
                 if let [marker] = path.as_slice() {
+                    let marker = if marker == COALESCE {
+                        TRY_OK
+                    } else {
+                        marker.as_str()
+                    };
                     if marker == TRY_OK || marker == TRY_ERR {
                         return self.check_try_pattern(
                             pattern, marker, slots, expected, borrowed, names, tainted,
@@ -7786,7 +7832,20 @@ impl Checker {
         let table = Rc::clone(&self.table);
         let span = pattern.span;
         let expected_enum = matches!(expected, Ty::Enum(..)).then_some(expected);
-        let contextual = self.contextual_variant(path, span, expected_enum);
+        // Compiler-generated arms select the checked outcome's intrinsic
+        // variants even when a local shadows Some, None, Ok or Err.
+        let contextual = match (&pattern.kind, expected) {
+            (PatternKind::Variant { path: marker, .. }, Ty::Enum(id, _)) if matches!(marker.as_slice(), [m] if m == COALESCE || m == TRY_OK || m == TRY_ERR) =>
+            {
+                let index = table
+                    .info(*id)
+                    .variants
+                    .iter()
+                    .position(|v| v.name == path[0]);
+                Some((expected.clone(), index.map(|i| i as u32)))
+            }
+            _ => self.contextual_variant(path, span, expected_enum),
+        };
         let resolved = if contextual.is_some() {
             contextual
         } else if let Some((template, _)) = self.prelude_variant(path) {

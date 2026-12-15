@@ -219,7 +219,7 @@ fn unary_plus_not_complement_range_update_and_optional_have_no_overload() {
         ("!x", "TE002"),
         ("~x", "TE007"),
         ("x++", "SE002"),
-        ("x ?? y", "SE002"),
+        ("x ?? y", "TE029"),
         ("x..y", "TE017"),
         ("x..=y", "TE017"),
     ];

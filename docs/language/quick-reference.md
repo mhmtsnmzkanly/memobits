@@ -44,6 +44,7 @@ Set `[package]` in project.toml with `name = "hello"` and
 | Function & closure | `fn(i32) -> i32`, `var fn() -> u64`; `fn(x) => x + 1`; `fn(x: i32) -> i32 { ... }` |
 | Alias / tuple / array | `type Row = array<i32, 3>;`; `(1, true)`; `[1, 2, 3]` |
 | Optional / result | `i32?`, `i32 ! Error`, `i32 ?! Error` |
+| Optional fallback | `value ?? 42` unwraps one level and evaluates `42` only on `None`. Use spaces around `??`. |
 | Optional access | `branch?.leaf?.value`, `branch?.leaf?.add(2)`. An absent receiver skips the access and its arguments. |
 | Heap box (Core) | `let b: Box<T> = Box(value);`; `let v := unbox(b);` (`use alloc::Box;` remains accepted) |
 | Import / re-export | `use model;`, `use model::Point;`, `pub use math::double as twice;`. Core `List` and `Box` need no import. |
