@@ -443,6 +443,32 @@ fn numeric_literal_separators_are_removed_before_wasm_encoding() {
 }
 
 #[test]
+fn guard_locals_and_indirect_call_types_are_reproducible() {
+    // Re-run lowering too: the guard introduces a second set of locals for
+    // the pattern, and the calls need two distinct indirect signatures.
+    let source = r#"
+        fn inc(x: i32) -> i32 { x + 1 }
+        fn sum(x: i32, y: i32, z: i32) -> i32 { x + y + z }
+        fn apply(f: fn(i32) -> i32, g: fn(i32, i32, i32) -> i32) -> i32 {
+            match (10, 11, 20) {
+                (a, b, c) if a < b && b < c => f(g(a, b, c)),
+                _ => 0,
+            }
+        }
+        fn main() -> i32 { apply(inc, sum) }
+    "#;
+    let build = || memobits_wasm::compile(&lower(source), &exports("main", 3)).unwrap();
+    let expected = build();
+    wasmparser::validate(&expected).unwrap();
+    for _ in 0..12 {
+        assert!(
+            build() == expected,
+            "identical inputs produced different Wasm"
+        );
+    }
+}
+
+#[test]
 fn indirect_calls_through_function_values_compile_and_exported_ones_are_rejected() {
     use memobits_ir::{
         Access, Block, CanonicalFunction, Function, Instruction, InstructionKind, Local, Operand,

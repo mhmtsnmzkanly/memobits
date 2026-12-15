@@ -6727,7 +6727,7 @@ impl Checker {
     ) -> Vec<MatchPattern> {
         let mut rewritten = Vec::new();
         if twins {
-            let originals: Vec<(String, Binding)> = self
+            let mut originals: Vec<(String, Binding)> = self
                 .scopes
                 .last()
                 .map(|scope| {
@@ -6737,6 +6737,9 @@ impl Checker {
                         .collect()
                 })
                 .unwrap_or_default();
+            // Allocate guard locals in the original pattern's binding order.
+            // Scope hash order would otherwise leak into Wasm local indices.
+            originals.sort_unstable_by_key(|(_, binding)| binding.id.map(|id| id.0));
             let mut scope = HashMap::new();
             let mut map: HashMap<String, Option<LocalId>> = HashMap::new();
             for (name, binding) in originals {

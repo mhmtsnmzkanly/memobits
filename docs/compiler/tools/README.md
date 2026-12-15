@@ -18,6 +18,16 @@ MBBIN="$PWD/target/debug/mb" docs/compiler/tools/equivalence.sh /tmp/memobits-eq
 
 `equivalence.sh` removes and recreates `target/equivalence-work` during its
 run; do not store files there. It records individual command exit statuses in
-its output, so inspect those results as well as the directory diff.
+its output, so inspect those results as well as the directory diff. Standalone
+Wasm runs receive the source project's host profile via `--project`.
+
+`wasm.sha256` records both normal (`*.wasm`) and test (`*.tests.wasm`) builds.
+Each `mb build --tests` runs twice in separate processes. For each example,
+check `*.buildtests.exit` and `*.rebuildtests.exit` for build failures.
+`*.comparetests.exit` records the byte comparison (`0` for identical builds,
+`1` for different bytes, greater than `1` for an error such as a missing file).
+`test-build-failures.txt` lists each failed test build or comparison with
+its project, step and exit code. Check that it is empty even if the two
+snapshots are identical.
 
 The one-off spelling migration scripts (`migrate_types.py`, `migrate_alloc_list.py`) were removed; the old spellings are compile errors now. They remain in git history (commit `7e4a3f9`).
