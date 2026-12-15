@@ -1104,7 +1104,7 @@ subset.
 
 [`docs/compiler/architecture-modernization/README.md`](../compiler/architecture-modernization/README.md)
 is an execution plan, not evidence that its proposed architecture exists.
-Its `progress.md` ledger, `HANDOFF.md`, and `CORE_GOAL.md` record sequencing,
+Its `progress.md` ledger and `core-and-collections.md` record sequencing,
 current handoff, and constraints for that program. Read them for a compiler
 modernization task together with the root `AGENTS.md`, current architecture,
 accepted language decisions, and package-specific verification gates. The
@@ -1135,7 +1135,7 @@ The following references are for maintenance/traceability; an agent learning the
 | Types, generics, interfaces, intrinsics | `crates/memobits-analysis/`, `crates/memobits-core/src/intrinsics.rs`, `core::ops` registry/tests. |
 | Ownership, loans, move errors | `crates/memobits-ownership/`; ownership integration tests and `examples/guide/src/ownership.mb`. |
 | Typed IR and lowering | `crates/memobits-ir/`, `crates/memobits-analysis/src/lower.rs`; IR validation tests. |
-| Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/wasm-backend.md`, backend tests, artifact tests. |
+| Wasm layout/backend | `crates/memobits-wasm/`; `docs/compiler/architecture.md` (backend reference), backend tests, artifact tests. |
 | Core String/List/Box/numeric APIs | `crates/memobits-core/` intrinsic registry and codegen helpers; `docs/language/builtins-and-stdlib.md`; guide `text`, `collections`, `numbers`, `core_collections`. |
 | Source collections | `libraries/collections/src/api.mb`, `libraries/collections/project.toml`, guide collection tests. |
 | CLI, build/test/run/fmt/lock/LSP | `crates/memobits-cli/src/main.rs`, `project_commands.rs`, `execution.rs`, `testing.rs`, `formatting.rs`, `lsp.rs`; CLI integration tests and README. |
@@ -1146,4 +1146,4 @@ The following references are for maintenance/traceability; an agent learning the
 | Component boundary | `crates/memobits-cli/src/component.rs`, entry/package ABI metadata and tests; `docs/language/component-model-contract.md`; `examples/topics/component/`. |
 | Tests and formatting rules | CLI `testing.rs`/`formatting.rs`; `examples/guide/README.md`, `docs/language/formatting.md`, guide topic test modules. |
 
-Use `docs/language/decisions.md` for accepted design intent and `docs/language/feature-inventory.md` / `known-limits.md` as cross-checks, but verify changed behavior against current implementation and tests. Roadmap proposals are not shipped features.
+Use `docs/language/rules.md` for the binding rules and `docs/language/feature-inventory.md` / `known-limits.md` as cross-checks, but verify changed behavior against current implementation and tests. Roadmap proposals are not shipped features.

@@ -1,0 +1,511 @@
+# Memobits language rules
+
+This is the binding description of how Memobits behaves. Each topic says
+what a feature does, the rules it must follow, and its current limits.
+When code, tests or another document disagree with this page, this page
+wins and the disagreement is a bug to fix. The
+[feature inventory](feature-inventory.md) lists what is shipped, partial or
+planned; [known limits](known-limits.md) lists practical workarounds; the
+[roadmap](../roadmap.md) orders future work. The dated decision log that this
+page replaces is in git history (`docs/language/decisions.md`, before
+2026-12-15); per-slice implementation records are in
+[implementation details](../compiler/implementation-details.md).
+
+A change to a rule here needs an owner decision. Record it by editing the
+relevant topic, not by appending a dated section. Syntax in sections marked
+**Accepted, not implemented** is a proposal until it ships.
+
+## 1. Programs, projects and builds
+
+**What it is.** A Memobits program is a project: a `project.toml` manifest
+and a source tree. The compiler checks it and produces WebAssembly; programs
+run only as Wasm.
+
+**Rules.**
+
+- The default manifest is `project.toml`; `--project PATH` selects another.
+  Sources are rooted at `[package].src`, default `./src`, resolved relative to
+  the manifest's directory. Source files map to modules by path.
+- `[package]` holds the name, optional version and the application entry.
+  Only code reachable from the selected roots (entry or exports) is compiled.
+- `[export]` maps external names to public internal definitions; exporting a
+  private definition is an error. `[prelude]` maps short names that every
+  module can use without `use`.
+- Dependencies are declared under `[dependencies.<alias>]` with a mandatory
+  `type` (`source` or `binary`), `src` path and `import` list. `import = []`
+  selects every public export; listed paths name the dependency's internal
+  target paths (the right-hand side of its `[export]` table), not aliases.
+  `external = true` keeps a dependency as a separate artifact; the default
+  `false` bundles it. Package cycles are rejected.
+- `[build]` holds `stack_size` (bytes, default 1 MiB, a multiple of 16 from
+  4 KiB to 256 MiB), `alloc` (default `true`) and `fixed_heap_pages`.
+  Unknown manifest fields are rejected.
+- Identifiers, diagnostics, comments and documentation are in English.
+- Builds are deterministic: the same input and compiler produce the same
+  bytes. A failed build never replaces an existing artifact.
+
+**Limits.** Remote dependency fetching is not supported. There is no stable
+external ABI yet; package and Component ABIs are experimental and versioned.
+The manifest is being redesigned per host (see section 15).
+
+## 2. Bindings and values
+
+**What it is.** `let` and `var` introduce named values.
+
+**Rules.**
+
+- `let` bindings cannot be reassigned or mutated through; `var` bindings can
+  change but keep their type. Every binding needs an initializer. `:=` infers
+  the type; `name: T = value` annotates it. Shadowing creates a new binding.
+- Primitive values (integers, floats, `bool`, `char`) are copied implicitly
+  when bound, assigned, passed or returned.
+- Aggregate values (structs, tuples, enums, arrays, `string`, `List`, `Box`,
+  function values) move on owned assignment, owned parameters and returns.
+  A moved-from binding cannot be used (BE001).
+- Copying an aggregate is explicit: `expr.copy()` reads its receiver and
+  yields a fresh owned value, only for copyable types. It is also accepted on
+  primitives, where it is never required.
+- Module-level `const NAME: T = expr;` (and `pub const`) is evaluated at
+  compile time with checked arithmetic and inlined at every use. Constant
+  arrays of scalars and nested constant arrays are allowed up to 4096
+  elements, depth 8 and expression depth 64.
+
+**Limits.** Aggregate `.copy()` and copy-on-write are not implemented. There
+is no global mutable storage or `static`.
+
+## 3. Types
+
+**What it is.** Built-in value types, user nominal types, tuples, anonymous
+records and generics.
+
+**Rules.**
+
+- Built-in value types are lowercase: `i8`–`i64`, `u8`–`u64`, `f32`, `f64`,
+  `bool`, `char`, `string` and the fixed array `array<T, N>`. `List<T>` and
+  `Box<T>` are library types and keep capital names. Unit is `()`.
+- Outcome types are type operators, not named types:
+  - `T?` may be absent: `Some(T)` or `None`.
+  - `T ! E` is a value or an error: `Ok(T)` or `Err(E)`; `E` must be `Error`
+    or derived from it.
+  - `T ?! E` is exactly `T? ! E`, matched as `Ok(Some(v))`, `Ok(None)` and
+    `Err(e)`.
+  - `?` binds tighter than `!`; parentheses group (`(u32 ! E)?`,
+    `(borrow T)?`). Grouping never widens what references may do.
+- Removed spellings are errors (TE001) that name the replacement:
+  `Option<T>`, `Result<T, E>`, `Attempt<T, E>`, `Bool`, `Char`, `String`,
+  `Array<T, N>`. `Bytes` does not exist; byte buffers are `array<u8, N>`.
+- `type Name { fields }` declares a struct, `type Name [ variants ]` an enum,
+  `type Name;` a bodyless nominal type and `type Name = Other;` an alias.
+  Empty structs are allowed; empty enums are rejected. A bodyless type is
+  distinct from an empty struct and cannot yet be constructed (TE023).
+- Methods attach with a trailing `extend { ... }` block or a standalone
+  `extend Type { ... }`. `Self` names the extended type inside `extend`.
+  Associated functions without `self` are called as `Type::name(...)`.
+- Payload-free enums are automatically copyable and comparable with `==`.
+  Enums with payloads move and need a `PartialEq` implementation to compare.
+- Tuples keep positional identity: `(a,)`, `(a, b)`, projections `.0`, `.1`.
+  Labels are occurrence-local aliases for positions; initializers evaluate in
+  written order. Anonymous records have exact, order-independent field shape.
+- Generic functions, methods and nominal types take type and `u32` const
+  parameters with `where` bounds (`where T: A + B, U: C`). Explicit generic
+  arguments use `callee<T, 4>(...)` with the callee and `<` adjacent, and must
+  supply every parameter. Associated types are projected with an explicit
+  interface at each step (`T::Outer::Element::Inner::Item`), and `where`
+  clauses may bound a projection.
+- Errors form a hierarchy rooted in the compiler-known `Error`, which has a
+  public `code: u32` field. `type ParseError: Error { line: u32 }` derives a
+  new error; ancestor fields come first and are initialized explicitly. The
+  concrete error identity is recorded in every error value. A borrow or share
+  of an error is accepted where an ancestor borrow or share is expected.
+  Derivation exists only for errors; there is no general inheritance.
+
+**Limits.** Generic specialization is capped at 256 instances. Owned
+conversion of an error to an ancestor has no spelling yet. Trailing inherent
+extensions on generic types are gated. User-defined enums with generic
+parameters are matched only through an expected concrete type.
+
+## 4. Numbers and text
+
+**What it is.** Integer, float, `char` and `string` values and operations.
+
+**Rules.**
+
+- Unconstrained integer literals default to `i32`, floats to `f64`.
+  Contextual literals are range-checked. Literals accept `0x`, `0b`, `0o`,
+  `_` separators and explicit suffixes (`1u64`, `0xFF_u8`, `1.5f32`).
+- Integer arithmetic is checked in every build: statically proven overflow or
+  division failure is a compile error, dynamic failure is a controlled trap.
+  `wrapping_*`, `saturating_*`, `checked_*` (returning `T?`) and
+  `overflowing_*` are the explicit alternatives. Signed `MIN % -1` is `0`.
+- Shifts take a `u32` count; a count at or above the bit width is a compile
+  error when constant and a trap otherwise. Signed `>>` is arithmetic.
+- `as` converts between every pair of numeric types (Rust semantics: integer
+  narrowing keeps low bits, float-to-integer truncates and saturates, NaN
+  becomes 0) and `char as u32`. There are no implicit numeric conversions.
+- Floats follow IEEE 754, including NaN, infinities and signed zero.
+- `char` is one Unicode scalar value. `char::from_u32(n)` returns `char?`.
+- `string` holds valid UTF-8. `.len()` counts bytes; `.scalar_at(offset)`
+  reads a scalar at a byte offset; `loop ch in text` visits scalars in
+  order. Integer indexing of strings is not supported. Byte views validate
+  UTF-8 before producing a `string` (`view_str`).
+- String interpolation `"x = {x}"` reads in-scope identifiers without moving
+  them, supports width and alignment formatting, and escapes braces as `{{`
+  and `}}`. It allocates.
+
+**Limits.** No integers wider than 64 bits, no SIMD, no target-width
+integers. Interpolation accepts identifiers only (expressions are accepted
+work, section 15).
+
+## 5. Evaluation order and expressions
+
+**Rules.**
+
+- Call arguments and binary operands evaluate left to right; `&&` and `||`
+  short-circuit. Optimization never changes observable order.
+- A block's trailing expression without a semicolon is its value; `return`
+  exits early. Unit-returning functions may omit `-> ()`.
+- `a[i] = value` evaluates the base and indices left to right, then the
+  right-hand side, then checks bounds just before the store. Compound
+  assignment captures the target place once, reads it, evaluates the
+  right-hand side, then stores.
+- Functions may declare `defaults <expr>` after an explicit result type: a
+  bare `return` or valueless completion yields the default, evaluated only
+  when needed; it sees parameters but not body locals. It is not error
+  recovery.
+- A struct literal cannot appear directly as an `if` condition or `match`
+  scrutinee; parenthesize it.
+
+## 6. Control flow and patterns
+
+**Rules.**
+
+- Loops: `loop { }`, `loop if cond { }` (condition checked before every
+  iteration), `loop i in a..b` / `a..=b` (bounds evaluated once, in order),
+  and `loop x in collection`. `break` and `continue` work in all forms.
+  There is no `while`.
+- `match` is exhaustive. Missing cases are errors with an example; duplicate
+  and unreachable arms are errors. Patterns nest at any depth and include
+  literals, or-patterns (`A | B`, bindings must agree), `_`, bindings and
+  `if` guards (guarded arms do not count for exhaustiveness). Arms are
+  separated by commas, optional after a block body.
+- An owned scrutinee is consumed: bound payloads move into the arm, unbound
+  owned parts are released once. A scrutinee that cannot be moved (a
+  reference, field, element or other place) is matched in place: primitive
+  payloads are copied and aggregate payloads are read-only borrows. A named
+  local `T?` with primitive `T` is read in place. A consuming match may bind a
+  `var fn` payload as mutable.
+- `try e else [name] { ... }` handles the `Err` (or `None`) case; the handler
+  must produce the success type or exit. Without `else`, an error is
+  discarded. Postfix `e?` is shorthand for `try e else { return ... }` with
+  the same error. Neither catches traps.
+- Whole-value destructuring: `let Type { field, field: alias } := value;`
+  names every accessible field. Tuples destructure positionally, including
+  nested patterns and wildcards, from named locals, calls, `try`/`?` results
+  and owned `if`, `match`, block or tuple-literal results.
+
+**Limits.** No `@` pattern bindings, no mutable matching. Destructuring from
+field or index projections is rejected. Tuples whose only heap owners are
+records (`(Note, i32)`) cannot be destructured yet (TE017).
+
+## 7. Ownership and references
+
+**What it is.** Every aggregate value has one owner; access is lent with
+`borrow` (read-only) or `share` (exclusive, mutable).
+
+**Rules.**
+
+- A parameter's access is fixed by its signature: `T` takes ownership,
+  `borrow T` reads, `share T` mutates exclusively. Call sites cannot change
+  it. A `share` parameter needs no `var`; an owned parameter needs `var` to
+  be mutated. `share` is not shared ownership.
+- `owner.borrow()` and `owner.share()` create loans. A `let` owner cannot be
+  shared. A loan lives until its last use; a temporary argument loan starts
+  when evaluated and lasts until the call ends.
+- Conflicting access while a loan is live is BE005: writing, moving or
+  growing the owner. Read-only loans coexist. Proven disjoint fields, constant
+  indices and fields below `Box` or dynamic List indices may be lent
+  independently; uncertain dynamic places count as overlapping (except in
+  `swap`).
+- References are second-class: they exist as parameters and local loans only.
+  Functions cannot return general references, and references cannot be stored
+  in structs, tuples, arrays or enums. There are no lifetime parameters. The
+  one exception is an internal function returning `(borrow string)? from
+  param`, with the source checked through calls and joins.
+- No implicit partial moves: a field, element or payload cannot be moved out
+  of a live owner. Use `replace(place, value)` (returns the old value),
+  `swap(a, b)` (two disjoint places of the same type, dynamic indices allowed;
+  equal indices are a no-op), `pop()`, or whole-owner destructuring. A
+  consuming `self` method may move its direct fields.
+- Temporaries: a call result's fields can be read, matched, indexed and
+  iterated, a temporary may receive a user method, `.borrow()` it as an
+  immediate internal call argument, and field moves may chain through `Box`
+  levels and one List index. The temporary stays alive for the operation and
+  is released afterwards, including on early exit.
+- `.borrow()` of a primitive field, tuple slot or element is a read-only loan
+  on its owner.
+- Composition is allowed by default: String-owning values may be placed in
+  any aggregate once ownership facts and cleanup cover the placement. Only
+  compositions that cannot be proven sound are rejected, each with its own
+  diagnostic.
+
+**Limits.** `.share()` of a primitive field or element is rejected (TE017);
+mutable references to primitive places need a decision. Storing or sharing a
+temporary borrow is gated. Moving an owned `string` parameter into a struct
+field is LE900.
+
+## 8. Functions and closures
+
+**Rules.**
+
+- Function types are `fn(T1, T2) -> R`, with access modes in the type
+  (`fn(borrow string) -> u32`). Named functions may use `=> expr` bodies.
+  Anonymous functions are `fn(x: i32) -> i32 => ...` or with a block; with a
+  known expected type, parameter and result types may be omitted.
+- An owned `fn` value can be stored, returned and moved, and captures by move.
+  A `borrow fn` parameter accepts any function value, including closures that
+  borrow captures, and cannot be stored or returned. A `share fn` parameter
+  also accepts closures that mutate captures. Captures are inferred from use.
+- `var fn(...)` is an owned function value whose environment may change when
+  called; it is called through a mutable place. A `fn` value is accepted where
+  `var fn` is expected, not the reverse. `fn` values lend to `borrow fn` and
+  `share fn`; `var fn` only to `share fn`.
+
+**Limits.** Function values cannot be exported or returned by the entry
+function.
+
+## 9. Interfaces, extensions and operators
+
+**Rules.**
+
+- Interfaces declare receiver access (`borrow self`, `share self`, owned
+  `self`). Anyone can extend any type or interface. Candidates come from local
+  extensions, public extensions of directly imported modules and the core;
+  importing a single symbol or a prelude name does not activate extensions.
+  Ambiguous candidates are an error; `value.method() of Interface` selects
+  one explicitly.
+- Generic calls select evidence at the caller and forward it through nested
+  generic calls.
+- Operators on nominal types select `core::ops` interfaces: `Add`, `Sub`,
+  `Mul`, `Div`, `Rem`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr` (owned
+  operands, associated `Rhs` and `Output`), `Neg` (unary `-`), `PartialEq`
+  (`==`; `!=` negates it), `PartialOrd` (`lt`, `le`, `gt`, `ge`, never
+  derived from equality) and the compound `*Assign` interfaces (`share self`,
+  owned `Rhs`, the target captured once and the right-hand side evaluated
+  before the call). A local interface with the same name does not affect
+  operator selection.
+- Primitive operators stay built in and checked; nominal operators never
+  replace them.
+- On a named local of a user type, a user method named like a built-in
+  (`get`, `push`, `len`, ...) wins over the built-in.
+
+**Limits.** Generic projected or indexed compound targets are gated. `Self`
+in interface declarations is rejected (SE002).
+
+## 10. Collections and Box
+
+**Rules.**
+
+- `array<T, N>` has a fixed length; `List<T>` grows. Both accept any element
+  type. Indexing is bounds-checked: constant violations are compile errors,
+  dynamic ones are traps. `items[i]` is a place: copyable elements read by
+  copy, others are usable only in place.
+- `get(i) -> T?` exists only for copyable `T`. `pop`, `remove`, `insert`,
+  `replace` and `swap` move elements explicitly.
+- A live element loan blocks `push`, `pop`, `clear`, `remove`, `insert` and
+  replacement of that owner.
+- `loop x in items` binds copies for copyable elements and read-only loans
+  otherwise. With an expected `List<T>`, `[a, b]` builds a List.
+- `List` is available without an import (legacy `use alloc::List;` still
+  works). `reserve` traps if capacity cannot be supplied; `try_reserve`
+  returns `false` and `try_push` returns the rejected value, both leaving the
+  List unchanged.
+- `Box(value)` builds a single-owner heap box; `unbox(b)` empties it. Field
+  access, methods and `match` see through a box. Recursive types require a
+  `Box` (directly, in `T?` or in a `List`).
+- Queue, IntSet, IntMap, `Set<string>`, `Map<string, i32>`, `Set<i32>` and
+  `Map<i32, i32>` are available without a dependency; `KeyIdentity`,
+  `KeySet` and `KeyMap` come from the collections source package. Lookup is
+  linear. `KeyMap.read` lends a stored value to a reader callback.
+
+**Limits.** No consuming iteration, no slices, no hashing, no general key
+equality (only a stable `u32` identity). `Box<T>` cannot cross the entry ABI.
+
+## 11. Memory and platform layers
+
+**What it is.** One Wasm linear memory, laid out as reserved bytes, the
+stack, static data, then the heap. Library features are layered like Rust:
+core needs no heap, alloc needs the guest allocator, platform needs a host.
+
+**Rules.**
+
+- Storage placement (stack or heap) is a backend decision; language rules,
+  IR and ownership analysis do not observe it.
+- A frame that cannot fit the configured stack is a compile error; dynamic
+  stack exhaustion is a controlled trap (RE008).
+- `alloc = true` (default) lets memory grow within runtime limits.
+  `alloc = false` fixes memory at instantiation; Lists, Box values, owned
+  closure environments and allocating String operations use a reusable pool
+  of `fixed_heap_pages` pages (estimated from known capacities when omitted)
+  and trap when it is exhausted. Neither setting grants host access.
+- Enum tags use the smallest unsigned width that fits; tag width and field
+  layout are not a stable ABI.
+
+## 12. Modules and visibility
+
+**Rules.**
+
+- `use` imports; grouped `use a::{B, C};` equals two imports. Declarations
+  are module-private unless `pub`.
+- Struct fields are private by default. Outside its module a private field
+  cannot be read, written, named in a literal or destructured, so a type with
+  a private field cannot be built there. A `pub` field is readable and
+  writable through a `var` owner or a `share`.
+
+**Limits.** No module re-export yet (accepted, section 15).
+
+## 13. Execution, traps and the host
+
+**Rules.**
+
+- `mb run` and `mb test` use Wasmi (fuel limits, detailed trap reports);
+  `mb exec` runs built artifacts and Components with Wasmtime.
+- A trap discards the instance; it is never caught or resumed. Traps carry a
+  reason code and, unless stripped, a source location.
+- The CLI host profile (`[host] profile = "cli"`) provides typed console
+  imports: `write_i32`, `read_scalar`, `write_scalar`, `write_str` (no guest
+  allocation), `read_line` (alloc layer) and the allocation-free
+  `read_into` / `read_line_into`. Host access is granted only through the
+  manifest.
+- The Component Model is the external ABI direction. `mb build --component`
+  supports the shapes in the [Component contract](component-model-contract.md).
+- Warnings use a non-failing channel: they never change the exit status or
+  hide errors.
+
+**Limits.** Artifacts with host imports need `--project`. File, network,
+clock and other capabilities are not available.
+
+## 14. Tests and formatting
+
+**Rules.**
+
+- `test fn name() { ... }` declares a test: no parameters, Unit result,
+  module visibility. Tests are type-checked by `check`, `build` and `test`
+  and excluded from normal artifacts. `mb test` runs each in a fresh instance
+  and reports by qualified name; a substring filter selects tests.
+- `assert(cond)` traps with "assertion failed" and the source location when
+  false. An in-scope name `assert` takes precedence over the built-in.
+- `mb fmt` produces one canonical style: 4-space indentation, same-line
+  braces, spaces around binary operators, at most one blank line, width 100
+  with one item per line and trailing commas when broken, comments kept.
+  Formatting never changes meaning and is idempotent; `--check` writes
+  nothing and fails when a file would change.
+
+## 15. Accepted, not implemented
+
+The owner accepted these directions; each needs syntax, evaluation order,
+ownership, diagnostics, negative cases and guide tests before it ships. The
+[roadmap](../roadmap.md#work-list) orders them.
+
+**Language.**
+
+- Float literal shorthand suffix `f` (`1.5f`); its exact type is part of the
+  specification.
+- Grouped bindings `let a := 1, b := 2;` and multiple assignment
+  `a, b = b, a;` (every right-hand side first, no silent owner copies, no
+  overlapping places).
+- Labelled loops with targeted `break`/`continue`; stepped and reversed
+  ranges and range values; increment and decrement updates.
+- Named arguments and default parameter values (distinct from result
+  `defaults`); struct field default values, evaluated per instance.
+- Optional coalescing `??` and optional member access `?.`.
+- Interpolation of expressions; spread in collection construction;
+  comprehensions.
+- Bodyless type construction; contextual nominal enum variants; contextual
+  record literals versus blocks (`$` marker only if needed).
+- Byte views, cursors and endian reads and writes; module re-export.
+- Collections continue from the
+  [collection next steps](../compiler/architecture-modernization/core-and-collections.md#next-steps).
+
+**Project manifest per host.** The manifest becomes host-aware so one
+project can build for several hosts (for example `cli` and later `web`):
+
+- `[package]` keeps `name`, `version`, `src` (default `./src`, relative to the
+  manifest) and adds `default_host`.
+- `[host.<name>]` holds `entry`, `allocator`, `fixed_heap_pages`,
+  `stack_size`, `strip` and `permissions`. The `[build]` table and
+  `[package].entry` move here.
+- Shared `[dependencies.<alias>]` use `type`, `path` (renamed from `src`),
+  `import` (internal target paths) and `external`.
+  `[host.<name>.dependencies.<alias>]` adds host-specific dependencies.
+- `[exports]` (renamed from `[export]`) holds shared exports;
+  `[host.<name>.exports]` holds host-specific ones. Exports name functions
+  and types only.
+- Host function imports are derived from `extern fn` declarations; the
+  manifest lists only permissions. Types provided by a host are not
+  supported.
+- `mb build` builds `default_host`; `mb build --host X` builds another, into
+  `target/<host>/<name>.wasm`. A CLI flag overrides the manifest (for
+  example `--strip`).
+- The old schema is rejected outright; there is no migration path.
+
+**Host capability permissions.**
+
+- Permissions are granted per capability (`console`, `clock`, ...), not per
+  function. The artifact records what it requests, split into `required`
+  and `optional`; the runner grants with `--allow console,clock` or
+  `--allow all`. A capability is never granted by the artifact alone.
+- A missing `required` permission stops the program before it starts and
+  names the flag. A missing `optional` permission makes the capability's
+  calls return an error value instead of trapping; the language gains a
+  `Permission` type so a program can check what it was granted.
+- Whether the granted set is fixed once at start or checked per call is open
+  (recommended: fixed at start, so runs stay deterministic).
+
+**Self-describing artifacts.** An artifact carries a header (a Wasm custom
+section) with its package, kind (application or library), host, entry,
+memory settings, requested permissions and dependencies (name, version,
+content hash). It never contains URLs or file paths. `mb build` also writes an
+external manifest (`<name>.json`) beside the artifact that locates the
+module and its dependencies with hashes; permissions are not repeated there.
+The runner validates the Wasm, reads the header, resolves and hash-checks
+dependencies, checks permissions and then instantiates. Header and external
+manifest come from one serializable structure. Their encoding is a
+[research item](../roadmap.md#research-list).
+
+**Command line.**
+
+- `mb run` and `mb exec` build first when given a project and run directly
+  when given a `.wasm` file; they differ only in the engine.
+- `analyze`, `ownership`, `ownership-project`, `syntax` and `lock` become
+  `mb check` subcommands or flags; their old names remain as aliases.
+- New commands: `mb init`, `mb info` (today `project`), `mb deps`, `mb clean`.
+- A runtime-only distribution contains only `run` and `exec` and relies on
+  the artifact header instead of a manifest.
+
+## 16. Not adopted
+
+| Idea | Reason |
+| --- | --- |
+| `while`, `loop until`, `loop when` | `loop if cond` covers them. |
+| `defer`, one-time loop `after` blocks | Owned locals are already cleaned up once; no demonstrated need. |
+| Refinement types, properties and accessors | A private field with a validating associated function gives the same invariant explicitly. |
+| Type unions `i32 \| f64 \| string` | Tagged enums cover the need with named variants. |
+| Exponentiation `**` | The checked integer `pow` method exists. |
+| `borrow`/`share` blocks | `.borrow()`/`.share()` with lexical loans already state access and extent. |
+| `@no_alloc` annotation | The project allocator switch is sufficient; finer policies are research items. |
+| Dynamic tuple `.nth()`, tuple swap | Projections, destructuring and `swap` cover the need. |
+| Delayed `T?` declarations, implicit `None`, `.unwrap()` | Declarations require initializers; absence is explicit. |
+| `when`, ternary, `_ => self` shorthand | `if` expressions and exhaustive `match` cover them. |
+| `array(T; N)` spelling | `array<T, N>` is the only spelling. |
+| Named lifetimes, general reference returns, borrowed fields | References stay second-class (section 7). |
+| General classes and inheritance | Only the `Error` hierarchy derives. |
+| Implicit numeric conversions, implicit aggregate cloning | Conversions and copies are explicit. |
+| Trap-catching `try/catch` | Traps discard the instance; `try` handles typed outcomes only. |
+
+**Evaluating a new idea.** Ask what concrete code it simplifies, which
+existing feature already covers it, whether it is orthogonal to other
+constructs, how ownership, evaluation order and cleanup work, whether it
+allocates in the guest or host, and what ABI, diagnostic, test and
+performance cost it adds. An idea may be rejected, postponed, written as a
+library function or reduced to syntax sugar. New ideas go to the
+[roadmap research list](../roadmap.md#research-list).

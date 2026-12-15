@@ -1,11 +1,11 @@
 # `Box<T>` implementation notes (H4)
 
 > **Implementation record.** The representation and limits below describe H4
-> as shipped. Use the [roadmap](../../roadmap.md) and [accepted decisions](../../language/decisions.md)
+> as shipped. Use the [roadmap](../../roadmap.md) and [language rules](../../language/rules.md)
 > for current support and open limitations.
 
 `Box<T>` is Core's single-owner heap box; the guest allocator backs it in either
-allocation mode. `use alloc::Box;` remains accepted for compatibility. The language rules are in `decisions.md` ("Stage 4" and "Shipped H4 details"); this
+allocation mode. `use alloc::Box;` remains accepted for compatibility. The language rules are in `docs/language/rules.md` (collections and Box); this
 file records how the compiler realizes them.
 
 ## Representation

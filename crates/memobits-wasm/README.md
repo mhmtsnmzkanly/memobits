@@ -34,7 +34,7 @@ mapping guarantee is implied.
 Runtime checks trap with Wasm `unreachable` after storing a reason code and
 location id in the exported `__mb_trap` global; `compile_traced` also returns the
 source span of each location id so a driver can emit the `memobits.traps` custom
-section. The protocol is described in `docs/compiler/wasm-backend.md` ("Trap
+section. The protocol is described in `docs/compiler/architecture.md` ("Trap
 reporting").
 
 Internal primitive references execute using private linear-memory addresses.

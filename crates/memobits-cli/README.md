@@ -223,7 +223,7 @@ non-capturing literal is a fresh value at each mention, and calling or lending t
 accepted only in `var fn` positions (TE017 with a note otherwise) and called through a
 mutable place (`var` binding or parameter, `share fn` parameter, field or element of a
 mutable owner, temporary; TE004 otherwise, at compile time). `fn` converts to `var fn`, not
-the reverse; `var fn` lends only to `share fn`. See decisions.md "Shipped H5b details".
+the reverse; `var fn` lends only to `share fn`. See `docs/language/rules.md` (functions and closures).
 Function values (H1): `fn(T1, borrow T2) -> R` is a type (`fn(i32)` has a Unit result),
 usable in parameters, results, locals, struct, tuple and record fields, array and List
 elements, enum payloads and `T?` (write `(fn(i32) -> i32)?`). A top-level function

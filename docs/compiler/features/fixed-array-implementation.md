@@ -2,7 +2,7 @@
 
 > **Checkpoint record.** The syntax and WP1–WP4 sections retain the original
 > staged plan and historical gates. They are not a complete current support
-> list; consult the [roadmap](../../roadmap.md) and [accepted decisions](../../language/decisions.md).
+> list; consult the [roadmap](../../roadmap.md) and [language rules](../../language/rules.md).
 
 `array<u8, N>` is the byte-buffer type. It accepts nonnegative integer literal
 lengths, including zero, and uses ordinary array literals, with the usual

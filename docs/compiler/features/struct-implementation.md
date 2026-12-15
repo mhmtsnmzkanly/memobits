@@ -3,7 +3,7 @@
 > **Checkpoint record, not a current feature checklist.** The A1–A4 sections
 > below preserve the staged implementation history, including gates that later
 > work may have opened. For current support and known limits, use the
-> [roadmap](../../roadmap.md) and [accepted decisions](../../language/decisions.md).
+> [roadmap](../../roadmap.md) and [language rules](../../language/rules.md).
 
 The accepted design uses nominal structs, `type Name { field: Type, ... }`, with
 struct literals `Name { field: value }`, field reads `p.field`, and per-field
@@ -34,7 +34,7 @@ of arrays.
 
 **A4 — destructuring and field-disjoint loans (implemented; see the A4 checkpoint).**
 Whole-value destructuring `let P { x, y: alias } := p;` (and `var` for mutable
-bindings), which names every accessible field, as decided in `decisions.md`.
+bindings), which names every accessible field, as the language rules require.
 Field-disjoint loans: borrowing two different proven fields of one struct
 independently, and likewise distinct constant array indices.
 
@@ -69,7 +69,7 @@ independently, and likewise distinct constant array indices.
   paths conflict, while proven disjoint fields may be borrowed independently;
   dynamic array indices remain overlapping. The A1–A3 checkpoints used a
   conservative whole-struct root, superseded by A4's projection-path analysis.
-- **Primitive copies.** `decisions.md` says primitive fields are copied
+- **Primitive copies.** The language rules say primitive fields are copied
   implicitly, so `let q := p.x;` is valid. See the implicit primitive copy
   checkpoint below.
 
@@ -166,7 +166,7 @@ the remaining array-only checks (`is_aggregate`, `aggregate_bytes`).
 
 ### Lowering and evaluation order
 
-Per `decisions.md`, a field write evaluates the base, then the right-hand side,
+Per the language rules, a field write evaluates the base, then the right-hand side,
 then performs the store: `FieldAddr(Share)` and `Store` are adjacent and come
 after the right-hand side's instructions. A compound write reads the field first
 (`FieldAddr(Borrow)` + `Load`), then evaluates the right-hand side, then stores.

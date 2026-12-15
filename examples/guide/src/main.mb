@@ -72,8 +72,8 @@ use text::byte_length;
 //   write_scalar(u32), UTF-8 write_str(string) -> unit, and line-input
 //   read_line / read_line_into / read_into imports; see
 //   examples/topics/host-capability and examples/apps/text-io. Type exports are unsupported.
-// - docs/ideas/proposed-language-guide.mb (a historical proposal) explores
-//   target syntax. Default arguments and aggregate `.copy()` remain gated.
+// - docs/roadmap.md lists planned syntax. Default arguments and aggregate
+//   `.copy()` remain gated.
 
 // A zero-argument application entry can return primitive `T?`, exactly
 // `(i32?)?`, `T ! E`, or `T ?! E` with a primitive success payload. Both

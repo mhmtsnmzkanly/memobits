@@ -3,7 +3,7 @@
 Current executable syntax, checked against the December 2026 Phase F baseline.
 This is a compact reference, not a new specification. See the
 [builtins and standard operations](builtins-and-stdlib.md),
-[accepted decisions](decisions.md), [runnable guide](../../examples/guide/README.md)
+[language rules](rules.md), [runnable guide](../../examples/guide/README.md)
 and [known limits](known-limits.md). Snippets are illustrative fragments unless
 a complete program is shown; the linked guide contains executable tests.
 

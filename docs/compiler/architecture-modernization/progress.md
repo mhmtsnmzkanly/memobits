@@ -609,7 +609,7 @@ or equivalence script.
 - Baseline SHA: `b645f03` (verified against `crates/memobits-ownership/`,
   `crates/memobits-wasm/src/layout.rs` and `validation.rs`,
   `crates/memobits-ir/src/scoped_string.rs`, and `crates/memobits-analysis/`).
-- Deliverable: [audit/ownership-slice.md](audit/ownership-slice.md), recording
+- Deliverable: audit/ownership-slice.md, recording
   exact file/function/line maps, root causes, guardrails, and minimal
   reproducers for F08 (all 5 variants), F09 (`validation.rs` whole-struct
   forwarding `LE900`), F31 (`layout.rs`/`scoped_string.rs` mixed `List` + plain
@@ -643,7 +643,7 @@ or equivalence script.
     `crates/memobits-resolve/tests/roots.rs` and
     `crates/memobits-cli/tests/d1_anonymous_shapes.rs`.
 - Remaining triaged dispositions (preserved in [known-limits.md](../../language/known-limits.md)
-  and [audit/ownership-slice.md](audit/ownership-slice.md)):
+  and audit/ownership-slice.md):
   - **F08, F09, F31, F32**: audited in FW-04a, queued for FW-04b.
   - **F04**: `(a * b).sum()` on primitive structs already compiles; temporary
     field/borrow/`Box`/heap-owning receivers remain gated pending OWN-01/IFACE-03.
@@ -1413,7 +1413,7 @@ The RHS is staged before replacement; capped-memory tests cover caller cleanup.
 
 ### Core pilot — in progress (base 65ca865)
 
-See [goal](CORE_GOAL.md) and [inventory](core-inventory.md). Six integer
+See [goal](core-and-collections.md) and [inventory](core-and-collections.md#operation-inventory). Six integer
 bit-count methods shared duplicated name lists across typing, constant
 evaluation and lowering. The new Rust core package owns lookup, folding and
 optional emission. IR validation remains independent. No source API changes.
@@ -1428,7 +1428,7 @@ are proposed only.
 ### 2026-12-12 — Core integer migration and intrinsic contracts
 
 Local working tree based on `65ca865`, Rust and Cargo 1.98.1. See the
-[inventory](core-inventory.md) and [extension contract](../../../crates/memobits-core/README.md).
+[inventory](core-and-collections.md#operation-inventory) and [extension contract](../../../crates/memobits-core/README.md).
 The two pilots now use the Core path. Analysis resolves 34 integer methods
 once. Seventeen use inline typed IR operations, with dedicated paths for
 traps, scratch locals and aggregate results. Core owns seven built-in
@@ -1468,7 +1468,7 @@ Local verification (Cargo commands used `--locked --offline`):
 
 ### 2026-12-12 — Core String contracts and Wasm32 descriptor
 
-Local changes on the same base. The [String inventory](core-inventory.md)
+Local changes on the same base. The [String inventory](core-and-collections.md#operation-inventory)
 records method selection, allocation and lifetime boundaries. The shared
 descriptor moved from the backend into Core with the same wire layout.
 The position of the allocation header and the byte length of non-ASCII
@@ -1485,7 +1485,7 @@ literals now have explicit regression coverage. No source API changes.
 
 ### 2026-12-12 — Shared descriptor and List storage migration
 
-Local changes on base `65ca865`. The [List inventory](core-inventory.md)
+Local changes on base `65ca865`. The [List inventory](core-and-collections.md#operation-inventory)
 records the heap boundary. Core now emits List capacity, slot append,
 reserve and shrink. The backend passes allocator metadata and function
 indices and selects the helpers used in a module. Source imports and
@@ -1509,7 +1509,7 @@ allocation permissions remain unchanged.
 ### 2026-12-12 — MEM-01 fixed-memory List slice
 
 Local working tree based on `65ca865`. See the
-[language decision](../../language/decisions.md#fixed-memory-and-core-lists-2026-12-12),
+[language decision](../../language/rules.md#11-memory-and-platform-layers),
 [manifest reference](../../language/builtins-and-stdlib.md) and
 [fixed List example](../../../examples/topics/fixed-list/README.md).
 `List<T>` resolves without an import. Legacy imports and a non-generic
@@ -1790,7 +1790,7 @@ the package ABI, growth policy or guest imports.
 The guide now limits the copying map lookup to i32 values. The former
 generic method caused TE022 for string values even when unused. The
 one-page regression checks ownership on refusal and repeated replacement.
-See the [Core inventory](core-inventory.md) for deferred L21 decisions.
+See the [Core inventory](core-and-collections.md#operation-inventory) for deferred L21 decisions.
 
 - Local tests: runtime library with Wasmtime 32, CLI package filter 18,
   alloc_layer 22, fixed_memory_packages 7 (also 7 without default features).
@@ -2290,7 +2290,7 @@ modules returned 42 with either import strategy.
 
 ### 2026-12-14 — Development handoff and status reconciliation
 
-- [Handoff](HANDOFF.md) at 1d23fe3 records the eight implementation commits
+- [Handoff](core-and-collections.md#next-steps) at 1d23fe3 records the eight implementation commits
   through d8c8df4, bundle recovery, the first KeyMap read task, follow-up
   criteria and decision gates. The roadmap, Core plan, inventory and known
   limits now point to the same state. No language or runtime changes.

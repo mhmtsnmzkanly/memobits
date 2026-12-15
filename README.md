@@ -66,14 +66,14 @@ See [CI configuration and validation](.github/CI.md) for the GitHub Actions poli
 Start at the [documentation index](docs/README.md); it groups the documents by
 audience.
 
-- **Using the language:** [accepted decisions](docs/language/decisions.md),
+- **Using the language:** [language rules](docs/language/rules.md),
   [feature inventory](docs/language/feature-inventory.md), the runnable
   [guide](examples/guide/README.md) and the [CLI reference](crates/memobits-cli/README.md).
 - **Working on the compiler (`crates/`):** [architecture and developer guide](docs/compiler/architecture.md),
   [modernization plan](docs/compiler/architecture-modernization/README.md) and the
   per-feature implementation notes in `docs/compiler/features/`.
 - **Status and next steps:** [roadmap](docs/roadmap.md), including remaining work and priorities.
-- **Ideas and historical proposals:** [idea notebook](docs/ideas/README.md).
+- **Planned work and ideas under research:** [roadmap work list](docs/roadmap.md#work-list).
 
 ## Examples
 
@@ -147,7 +147,7 @@ building and its current limits are demonstrated by the [component example](exam
   the stable `u32` returned by `key_id`, not general equality or hashing.
   `KeyMap.take` removes an entry while returning it; a non-removing value read
   is still under design. See the [collections package](libraries/collections/README.md)
-  and [current handoff](docs/compiler/architecture-modernization/HANDOFF.md).
+  and [current handoff](docs/compiler/architecture-modernization/core-and-collections.md#next-steps).
 - `drop(value)` consumes a whole named owned `string`, `List<u8>`, or
   `List<u32>` local or parameter and releases any heap storage it owns.
   Any live borrow or share prevents the drop. The binding is unavailable on
