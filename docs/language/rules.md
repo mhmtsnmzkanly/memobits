@@ -132,6 +132,10 @@ type.
 - Unconstrained integer literals default to `i32`, floats to `f64`.
   Contextual literals are range-checked. Literals accept `0x`, `0b`, `0o`,
   `_` separators and explicit suffixes (`1u64`, `0xFF_u8`, `1.5f32`).
+  Lowercase `f` fixes the type to `f32` on decimal literals including
+  `2f`, `1.5f` and `5e-1_f`. The value uses the same rounding as `f32`.
+  An `f64` context requires an explicit cast (TE002). Binary and octal
+  literals reject float suffixes (SE001). In hexadecimal `f` is a digit.
 - Integer arithmetic is checked in every build: statically proven overflow or
   division failure is a compile error, dynamic failure is a controlled trap.
   `wrapping_*`, `saturating_*`, `checked_*` (returning `T?`) and
@@ -432,8 +436,6 @@ ownership, diagnostics, negative cases and guide tests before it ships. The
 
 **Language.**
 
-- Float literal shorthand suffix `f` (`1.5f`); its exact type is part of the
-  specification.
 - Grouped bindings `let a := 1, b := 2;` and multiple assignment
   `a, b = b, a;` (every right-hand side first, no silent owner copies, no
   overlapping places).

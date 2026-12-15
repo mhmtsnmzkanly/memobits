@@ -41,7 +41,7 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | LANG-10 | Shipped | Payload-free enum values copy and compare by tag by default. | [payload_free_enum_equality_compares_variants](../../examples/guide/src/aggregates.mb) |
 | LANG-11 | Shipped | Associated functions in inherent extensions, called as `Type::name(...)`. | [associated_function_builds_a_value](../../examples/guide/src/aggregates.mb) |
 | LANG-12 | Shipped | String literals passed directly to `borrow string` parameters. | [literals_pass_in_every_borrow_string_position](../../examples/guide/src/text.mb) |
-| LANG-13 | Shipped | Numeric suffixes, `char as u32` and checked `char::from_u32`. | [numeric_literal_suffixes](../../examples/guide/src/numbers.mb), [char_from_u32_round_trips_through_as_u32](../../examples/guide/src/text.mb) |
+| LANG-13 | Shipped | Numeric suffixes including decimal `f` for `f32`, `char as u32` and checked `char::from_u32`. | [float_shorthand](../../examples/guide/src/numbers.mb), [numeric_literal_suffixes](../../examples/guide/src/numbers.mb), [char_from_u32_round_trips_through_as_u32](../../examples/guide/src/text.mb) |
 | LANG-14 | Shipped | Postfix `?` propagates absence or a compatible error. | [postfix_propagate_option](../../examples/guide/src/enums_outcomes.mb), [postfix_propagate_result](../../examples/guide/src/enums_outcomes.mb) |
 | LANG-15 | Shipped | Module-level constant arrays, repetition and lookup. | [const_array_nested_and_repeat](../../examples/guide/src/numbers.mb) |
 | LANG-16 | Shipped | Non-consuming option and outcome predicates. | [predicates_leave_the_receiver_usable](../../examples/guide/src/enums_outcomes.mb) |

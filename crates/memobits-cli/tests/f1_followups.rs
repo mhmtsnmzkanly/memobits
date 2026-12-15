@@ -585,3 +585,19 @@ fn char_from_u32_checks_its_call_shape() {
         "numeric casts require",
     );
 }
+
+#[test]
+fn float_shorthand_has_fixed_single_precision() {
+    let fixture = make_fixture();
+    assert_eq!(
+        fixture.result(
+            "const HALF: f32 = 5e-1f; fn main() -> i32 { let n := 16777217f; assert(n == 16777216f32); ((1.5f - HALF) * 42_f) as i32 }"
+        ),
+        "Result: i32(42)"
+    );
+    fixture.rejects(
+        "fn main() -> f64 { 1.5f }\n",
+        "TE002",
+        "expected f64, found f32",
+    );
+}

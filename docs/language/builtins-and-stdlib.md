@@ -212,6 +212,7 @@ through `Box`.
   bitwise/shift expressions); unconstrained floats default to `f64`. Supports
   `0x`/`0X`, `0b`, `0o`, `_` digit separators, and explicit suffixes
   (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, e.g. `1u64`, `0xFF_u8`, `1.5f32`, `0u32..6`).
+  Decimal `f` is short for `f32`. Radix literals take integer suffixes only.
 
 ### Explicit `as` casts and operator semantics
 

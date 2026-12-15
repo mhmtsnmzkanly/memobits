@@ -375,7 +375,7 @@ test fn module_constants() {
 }
 
 // Numeric literals accept an explicit type suffix (`i8`..`i64`, `u8`..`u64`,
-// `f32`, `f64`), including after radix prefixes and `_` separators.
+// `f32`, `f64`). Only integer suffixes work on radix literals.
 const SUFFIXED_LIMIT: u64 = 1_000_u64 + 24;
 
 test fn numeric_literal_suffixes() {
@@ -389,6 +389,15 @@ test fn numeric_literal_suffixes() {
     assert(lowest == -128i8);
     assert(half == 0.5f32);
     assert(whole == 3.0f64);
+}
+
+// Decimal f is short for f32. In hexadecimal, f is still a digit.
+test fn float_shorthand() {
+    let half := 5e-1f;
+    assert(half == 0.5f32);
+    assert(1.5f + half == 2f);
+    assert(16_777_217_f == 16_777_216f32);
+    assert(0x1f == 31);
 }
 
 test fn suffixed_range_bounds() {

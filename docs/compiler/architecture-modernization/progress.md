@@ -12,7 +12,7 @@ each change. A local pass applies only to the tested revision.
   [A2](#a2-diagnostic-recovery) replaces the F38 name scan and
   [A3](#a3-temporary-receiver-review) records the receiver review.
   [A4](#a4-tuple-transport-design) specifies record-only tuple transport.
-  B1 and C1 are the next independent tracks.
+  B2 and C1 are the next independent tracks.
 - **Collections.** Scoped reads and transfer of record and String pairs
   have local test coverage. Scoped mutation and full MEM-01 acceptance
   remain open. See [Core and collections](core-and-collections.md#next-steps).
@@ -22,6 +22,26 @@ each change. A local pass applies only to the tested revision.
   open. Phases 5 and 6 still require the DG-2 decision.
 
 ## Implementation records
+
+### B1 float suffix
+
+2026-12-15, baseline `738f2bd`. The owner chose `f32`. Normalize decimal
+`f` in the lexer and preserve the written text for diagnostics and formatting.
+No new type, ownership operation, runtime conversion or ABI change is needed.
+Three syntax tests failed before the change. The four `f3_literals` tests
+and the CLI `float_shorthand` test now pass. They cover rounding, typed
+constants, source and standalone execution, type conflicts, invalid suffixes
+and radix boundaries. Astra 6.3 High found no required changes.
+
+Linux, Rust 1.99.0, two jobs and two test threads, incremental compilation
+and debug information disabled. All [local gates](verification.md#local-and-ci-checks)
+passed with `-D warnings` for Clippy. The default workspace passed 2,233
+tests and the light CLI passed 1,152, with zero failures or ignored tests.
+The existing light-only `capped_fixture` warning remains. Both smoke
+scripts passed. The [guide](../../../examples/guide/README.md) passed 318
+tests from source and test Wasm. Source, Wasmi, Wasmtime and Component
+returned `Ok(i32(42))`. Documentation checks covered 108 Markdown files
+and nine routing tests.
 
 ### A4 tuple transport design
 

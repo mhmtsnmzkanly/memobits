@@ -86,7 +86,7 @@ with `is_some()`, `is_none()`, `is_ok()` and `is_err()`; read the payload with
 cannot be the error type of `T ! E`; use Error or a supported derived error.
 Integer literals default to i32 and floating literals to f64 without other
 type context; explicit numeric suffixes (`1u64`, `0xFF_u8`, `1.5f32`, `0u32..6`)
-fix a literal's type directly. Use explicit numeric `as` casts, `char as u32`
+fix a literal's type directly. `1.5f` is short for `1.5f32`. Use explicit numeric `as` casts, `char as u32`
 to extract a Unicode scalar's code point, and `char::from_u32(code)` for `char?`.
 
 For public names across modules use `pub`; fields need their own visibility.

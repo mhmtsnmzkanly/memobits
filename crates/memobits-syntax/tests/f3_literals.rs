@@ -54,6 +54,10 @@ fn suffixed_numeric_literals_record_suffix_and_written_spelling() {
         ("6u16", "6", Some("u16")),
         ("7u32", "7", Some("u32")),
         ("8u64", "8", Some("u64")),
+        ("9f", "9", Some("f32")),
+        ("1.5f", "1.5", Some("f32")),
+        ("1e-3_f", "1e-3", Some("f32")),
+        ("0x1f", "31", None),
         ("9f32", "9", Some("f32")),
         ("10f64", "10", Some("f64")),
         ("1.5f32", "1.5", Some("f32")),
@@ -98,6 +102,18 @@ fn invalid_numeric_suffixes_and_non_expression_suffixes_are_rejected() {
             "integer suffix `i64` is not allowed on a floating-point literal",
         ),
         (
+            "fn f() { let x := 0b10f; }",
+            "floating-point suffix `f` is not allowed on a binary literal",
+        ),
+        (
+            "fn f() { let x := 0o77_f; }",
+            "floating-point suffix `f` is not allowed on a octal literal",
+        ),
+        (
+            "fn f() { let x := 1.5ff; }",
+            "invalid numeric literal suffix `ff`",
+        ),
+        (
             "fn f() { let x := 0b10f32; }",
             "floating-point suffix `f32` is not allowed on a binary literal",
         ),
@@ -132,7 +148,7 @@ fn invalid_numeric_suffixes_and_non_expression_suffixes_are_rejected() {
 
 #[test]
 fn formatter_preserves_numeric_suffixes_and_char_as_u32() {
-    let source = "fn f(c: char) -> u64 {\n    var sum := 0u64;\n    loop i in 0u32..6 {\n        sum += i as u64;\n    }\n    let b := 0xFF_u8;\n    let x := 1.5f32;\n    sum + (c as u32) as u64 + b as u64 + x as u64\n}\n";
+    let source = "fn f(c: char) -> u64 {\n    var sum := 0u64;\n    loop i in 0u32..6 {\n        sum += i as u64;\n    }\n    let b := 0xFF_u8;\n    let x := 1.5f32;\n    let short := 1.5f;\n    sum + (c as u32) as u64 + b as u64 + x as u64\n}\n";
     let formatted =
         memobits_syntax::format::format_source(SourceId(0), source).expect("formats cleanly");
     assert_eq!(formatted, source);

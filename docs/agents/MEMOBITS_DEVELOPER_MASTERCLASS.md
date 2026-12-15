@@ -245,7 +245,7 @@ Declare a function with `fn name(arg: T, other: borrow U) -> R { ... }`. Omit `-
 
 Module constants use an explicit type: `const MAX: u32 = 8;` or `pub const MAX: u32 = 8;`. Supported compile-time values are integer/floating primitives, bool, char and string, from literals/constants and admitted operators; calls, blocks, arrays other than supported const arrays, `if`, `match`, and interpolation of runtime values are not general constant expressions. `u32` constants may size arrays and generic const parameters. Cycles are `LE004`; unsupported constant expressions `LE005`; static overflow/division/shift failures use `LE001`–`LE003`. Constants are in the value namespace and imported/qualified like other public names.
 
-Integer literals default to `i32` when unconstrained (untyped bitwise expressions default `u32`); float literals default to `f64`. Decimal, `0x`, `0b`, `0o`, and underscores are supported. Numeric suffixes such as `42u32`, `0xFF_u8` and `1.5f32` select a type. A literal with an impossible contextual range is rejected.
+Integer literals default to `i32` when unconstrained (untyped bitwise expressions default `u32`); float literals default to `f64`. Decimal, `0x`, `0b`, `0o`, and underscores are supported. Numeric suffixes such as `42u32`, `0xFF_u8` and `1.5f32` (also `1.5f`) select a type. A literal with an impossible contextual range is rejected.
 
 Primitive match patterns support integer, bool, char, string, constants, alternatives `p | q`, and guards. Floats can be matched only by wildcard/binding, not a float literal; float constants are not patterns. Enum variants take precedence over a same-named constant. Alternative patterns must bind the same names/types.
 

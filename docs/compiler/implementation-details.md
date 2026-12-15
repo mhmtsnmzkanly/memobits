@@ -579,8 +579,7 @@ are allowed once cleanup is proven).
   counts and constant folding see the same text as for decimal and are
   unchanged. Spans keep the original spelling. SE001: nothing after a prefix,
   `_` directly after a prefix, a trailing `_`, an invalid digit for the radix
-  (also letters, so `0xFFu8` fails: there are no literal suffixes and none were
-  added), `1e_5` / missing exponent digits, and a radix literal above
+  or an invalid suffix, `1e_5` / missing exponent digits, and a radix literal above
   `u128::MAX`. A malformed literal lexes as `0` to avoid cascading errors.
 - `Self` outside an `extend` block reports only SE002 now: name resolution no
   longer adds NE003 "unknown type 'Self'" at the same span.

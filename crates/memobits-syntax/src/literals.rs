@@ -18,7 +18,7 @@ use std::{fmt, ops::Deref};
 pub struct NumberLiteral {
     /// Decimal digits (or the float text) without separators or suffix.
     pub canonical: String,
-    /// Optional numeric type suffix (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`).
+    /// Optional numeric type suffix. The shorthand `f` is stored as `f32`.
     pub suffix: Option<&'static str>,
     /// The source spelling, only when it differs from `canonical`.
     pub written: Option<String>,
@@ -117,7 +117,7 @@ fn parse_int_suffix(suffix: &str) -> Option<&'static str> {
 
 fn parse_float_suffix(suffix: &str) -> Option<&'static str> {
     match suffix {
-        "f32" => Some("f32"),
+        "f" | "f32" => Some("f32"),
         "f64" => Some("f64"),
         _ => None,
     }
@@ -288,12 +288,12 @@ fn lex_radix(
         if has_digits {
             if let Some(int_suffix) = parse_int_suffix(rest) {
                 (digits_part, Some(int_suffix), None)
-            } else if let Some(float_suffix) = parse_float_suffix(rest) {
+            } else if parse_float_suffix(rest).is_some() {
                 (
                     digits_part,
                     None,
                     Some(format!(
-                        "floating-point suffix `{float_suffix}` is not allowed on a {name} literal"
+                        "floating-point suffix `{rest}` is not allowed on a {name} literal"
                     )),
                 )
             } else if matches!(bad, 'i' | 'u' | 'f') && rest.len() > 1 {

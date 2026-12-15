@@ -264,8 +264,8 @@ an owned argument: the result is staged in a hidden owner released exactly once.
 Integer literals accept `0x`/`0X` hexadecimal, `0b` binary and `0o` octal digits, and `_`
 separates digits of any integer or float literal (not first, last or after a prefix;
 `__` is fine); they are range checked like decimal literals, also in `const` items and
-literal patterns. There are no literal suffixes (`0xFFu8` is a lexical error). A
-misplaced `Self` is reported once (SE002).
+literal patterns. Integer suffixes include `0xFFu8`. On decimal literals,
+`1.5f` and `1.5f32` have the same type and value. A misplaced `Self` is reported once (SE002).
 Contextual empty `[]` and non-empty `[a, b, c]` literals build a List (elements
 run once in written order and move in). `items[i]` is a bounds-checked element
 place: primitives are copied, other elements are used in place (borrow/share
