@@ -2374,3 +2374,20 @@ modules returned 42 with either import strategy.
   the remaining gate is unchanged.
 - Next: scoped exclusive mutable access (handoff step 2), or an IR transport
   rule for record-only tuples if demand appears.
+
+### 2026-12-15 — Verification of both slices; scoped mutable access left open
+
+- At 26943db: `cargo test --locked -j2 --workspace` passed 2,157 tests
+  (0 failed, 0 ignored). Clippy (`--workspace --all-targets`) and
+  `cargo fmt --check` were clean. `mb fmt --check` passed for the collections
+  library and the guide. The guide passed 311/311 tests. Guide source,
+  standalone Wasm (3,700 bytes, run and exec) and component (4,066 bytes)
+  runs all returned Ok(i32(42)). The light build and remote CI were not run.
+- Handoff step 2 (scoped mutable access) is still open. A scratch
+  `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?`
+  worked for String values. Appending and replacing through the writer both
+  worked. A writer capturing the map gave BE005, and returning the reference
+  gave TE017. `V = i32` fails because `.share()` of a primitive field or
+  element is still TE017. Shipping `update` needs a decision on mutable
+  primitive projection references, plus tests for early returns and later
+  reuse. That is more than a small change, so it was not done here.
