@@ -255,11 +255,7 @@ fn recursive_containment_through_arrays_is_rejected() {
 #[test]
 fn field_level_primitive_references_stay_gated_like_array_elements() {
     let f = make_fixture();
-    for statement in [
-        "let r := l.a.x.share();",
-        "let r := l.a.x.borrow();",
-        "let r := a[0].x.share();",
-    ] {
+    for statement in ["let r := l.a.x.share();", "let r := a[0].x.share();"] {
         let message = f.error(
             &format!(
                 "{TYPES}fn main() -> i32 {{\n\
@@ -273,6 +269,47 @@ fn field_level_primitive_references_stay_gated_like_array_elements() {
         assert!(
             message.contains("references to primitive elements"),
             "{message}"
+        );
+    }
+}
+
+#[test]
+fn read_only_primitive_projection_references_run_and_conflict_with_writes() {
+    let f = make_fixture();
+    // Nested fields, fixed-array elements and List elements lend a read-only
+    // reference; a disjoint sibling write is allowed while it is live.
+    assert_eq!(
+        f.result(&format!(
+            "{TYPES}fn read(x: borrow i32) -> i32 {{ x + 0 }}\n\
+             fn main() -> i32 {{\n\
+                 var l := Line {{ a: P {{ x: 10, y: 2 }}, b: P {{ x: 3, y: 4 }} }};\n\
+                 var a := [P {{ x: 0, y: 20 }}; 2];\n\
+                 var items: List<i32> = [];\n\
+                 items.push(-1);\n\
+                 let r := l.a.x.borrow();\n\
+                 l.b.x = 5;\n\
+                 read(r) + read(a[1].y.borrow()) + read(items[0].borrow()) + l.b.x + 8\n\
+             }}"
+        )),
+        "Result: i32(42)"
+    );
+    for statement in [
+        "let r := l.a.x.borrow(); l.a.x = 1; read(r)",
+        "let r := items[0].borrow(); items.push(1); read(r)",
+        "let r := items[0].borrow(); items.clear(); read(r)",
+        "let r := a[0].x.borrow(); a[0] = P { x: 1, y: 1 }; read(r)",
+    ] {
+        f.error(
+            &format!(
+                "{TYPES}fn read(x: borrow i32) -> i32 {{ x + 0 }}\n\
+                 fn main() -> i32 {{\n\
+                 var l := Line {{ a: P {{ x: 1, y: 2 }}, b: P {{ x: 3, y: 4 }} }};\n\
+                 var a := [P {{ x: 0, y: 0 }}; 2];\n\
+                 var items: List<i32> = [];\n\
+                 items.push(1);\n\
+                 {statement}\n}}"
+            ),
+            "BE005",
         );
     }
 }

@@ -4689,6 +4689,7 @@ impl Checker {
             return Ty::Error;
         }
         if is_row
+            && !(access == IrAccess::Borrow && matches!(base_ty, Ty::Primitive(_)))
             && !matches!(
                 base_ty,
                 Ty::String
@@ -4705,12 +4706,17 @@ impl Checker {
             self.error(
                 17,
                 base.span,
-                "borrow/share conversion of an element or field supports sub-aggregates (arrays and structs) only; references to primitive elements and struct fields are not supported",
+                "borrow/share conversion of an element or field supports sub-aggregates (arrays and structs) and read-only `.borrow()` of primitives only; mutable references to primitive elements and struct fields are not supported",
             );
             return Ty::Error;
         }
         let (inner, origin, current_access) = match base_ty {
-            Ty::String | Ty::Array(..) | Ty::Struct(..) | Ty::Tuple(..) | Ty::Enum(..)
+            Ty::Primitive(_)
+            | Ty::String
+            | Ty::Array(..)
+            | Ty::Struct(..)
+            | Ty::Tuple(..)
+            | Ty::Enum(..)
                 if is_row =>
             {
                 let binding = owner_binding.as_ref().expect("row root checked above");

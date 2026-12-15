@@ -2301,3 +2301,42 @@ modules returned 42 with either import strategy.
   exec) and component (4,066 bytes, exec) returned Ok(i32(42)).
 - The full workspace, light build and remote CI remain unverified for this
   handoff. Start with a non-removing KeyMap read as described in the handoff.
+
+### 2026-12-15 — MEM-01 scoped KeyMap read and read-only primitive projection loans
+
+- Scope: handoff step 1. `KeyMap.read<R>(borrow self, key: borrow K,
+  reader: borrow fn(borrow V) -> R) -> R?` lends the stored value to the
+  reader for the duration of the call. A hit returns `Some(result)`; a miss
+  returns `None` without calling the reader. Length, capacity and the stored
+  key are unchanged. No escaping reference, mutable lookup, raw pointer,
+  silent String copy or remove-and-reinsert was added.
+- Probes in a scratch consumer: a constrained copying lookup is not
+  expressible because standalone `extend` has no generic parameters
+  (`extend KeyMap<K, i32> where K: ...` is SE002) and there is no `Copy`
+  bound. The callback compiled for String values but rejected `V = i32`,
+  because `.borrow()` of a primitive field or element was TE017. Lending the
+  whole `(K, V)` pair through a function value hit LE900.
+- Compiler change: read-only `.borrow()` of a primitive field or element of
+  a named owner (`p.x`, `m[i][j]`, `items[i].1`) is now admitted by the
+  checker. Lowering, IR validation and Wasm already handled the loan; the
+  ownership pass treats it as a loan on the owner, so a write to the place,
+  a move of the owner and List push/clear while it is live are BE005, and a
+  disjoint sibling write is allowed. `.share()` of a primitive projection
+  stays TE017. No validation was relaxed.
+- Safety of the read: returning the borrowed value from the reader is
+  TE017, a reader closure that mutates its captures (including the map) is
+  TE017 because the parameter is `borrow fn`, and String `.copy()` is TE017.
+- Tests: guide `collections::key_map_reads_values_without_removing_them`,
+  `collections::key_map_reads_copyable_values` and
+  `ownership::borrow_primitive_fields_and_elements` (310 guide tests);
+  `alloc_layer::key_map_reads_lend_values_without_removal_under_a_fixed_pool`
+  (4,096 reads in one fixed page, no memory growth, source and standalone
+  Wasm, plus the four rejected forms); `nesting_cli` runs and BE005 cases;
+  updated analysis gate tests in `array_results.rs` and `struct_mutation.rs`.
+- Guide source, standalone Wasm (run and exec, 3,700 bytes) and component
+  (4,066 bytes) returned Ok(i32(42)). The test artifact passed all 310 tests.
+- Compatibility: programs that were rejected with TE017 for a primitive
+  `.borrow()` now compile; no accepted program changes meaning. The TE017
+  message now names mutable primitive references.
+- Next: TE017 nested owned tuple destructuring (handoff step 3), then scoped
+  mutable access.

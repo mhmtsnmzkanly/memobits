@@ -133,6 +133,8 @@ fn main() -> i32 {
     scores.put(User { id: 7, revision: 1 }, 10);
     scores.put(User { id: 7, revision: 2 }, 42);
     let query := User { id: 7, revision: 3 };
+    let current := scores.read(query.borrow(), fn(score) => score.copy());
+    assert(current.is_some());
     match scores.take(query.borrow()) {
         Some(entry) => {
             let (original, score) := entry;
@@ -147,8 +149,14 @@ fn main() -> i32 {
 - `contains` checks membership without changing the map. `remove` discards
   the stored pair and reports whether it was present.
 - `take` removes and returns the stored pair. A missing ID returns `None`.
-  All three operations borrow the query. There is no non-removing value
-  lookup in this API.
+  All three operations borrow the query.
+- `read(query.borrow(), reader)` lends the stored value to a
+  `borrow fn(borrow V) -> R` reader and returns `Some(result)`. A missing
+  ID returns `None` without calling the reader. The map, its length,
+  capacity and stored key are unchanged. The loan ends when the reader
+  returns: returning the borrowed value, mutating captures from the reader
+  and copying a String with `.copy()` are TE017. Copy a primitive value out
+  with `fn(value) => value.copy()`; owned values leave the map with `take`.
 - `try_put` returns `None` after insertion or replacement. An existing ID
   keeps its original key and needs no extra slot. If storage for a new
   entry is refused, the map stays unchanged and the caller gets

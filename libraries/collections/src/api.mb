@@ -565,6 +565,21 @@ pub type KeyMap<K, V> where K: KeyIdentity { entries: List<(K, V)> } extend {
         false
     }
 
+    // Lend the stored value to `reader` and return its owned result in Some.
+    // A miss returns None without calling `reader`. The loan ends when
+    // `reader` returns: returning the borrowed value itself is rejected, the
+    // map stays borrowed during the call, and a `borrow fn` closure cannot
+    // mutate its captures. The entry, length and capacity are unchanged.
+    pub fn read<R>(borrow self, key: borrow K, reader: borrow fn(borrow V) -> R) -> R? {
+        let identity := key.key_id() of KeyIdentity;
+        loop i in 0..self.entries.len() {
+            if (self.entries[i].0.key_id() of KeyIdentity) == identity {
+                return Some(reader(self.entries[i].1.borrow()));
+            }
+        }
+        None
+    }
+
     // Keep the first key object on replacement; only its mapped value changes.
     // If reserving a new entry fails, return both incoming owners to the caller.
     pub fn try_put(share self, key: K, value: V) -> (K, V)? {

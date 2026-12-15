@@ -69,6 +69,81 @@ test fn key_map_replaces_values_and_takes_owned_entries() {
     assert(!counts.remove(count_query.borrow()));
 }
 
+// `read` lends the stored value to a `borrow fn(borrow V) -> R` reader and
+// returns its owned result in Some, or None on a miss without calling it.
+// The loan lasts only for the call: returning the reference itself is TE017,
+// a reader that mutates its captures is TE017, and `.copy()` of a String is
+// TE017, so a read never silently copies or removes an entry. Owned values
+// still leave the map through `take`.
+fn note_length(value: borrow string) -> u32 { value.len() }
+
+fn length_or(value: u32?, fallback: u32) -> u32 {
+    match value {
+        Some(length) => length,
+        None => fallback,
+    }
+}
+
+fn count_or(value: i32?, fallback: i32) -> i32 {
+    match value {
+        Some(count) => count,
+        None => fallback,
+    }
+}
+
+test fn key_map_reads_values_without_removing_them() {
+    var notes: KeyMap<KeyedNote, string> = KeyMap::with_capacity(4);
+    let first := KeyedNote { id: 7, note: "first key".concat("") };
+    assert(notes.try_put(first, "original value".concat("")).is_none());
+    let capacity := notes.capacity();
+
+    // Two query records that share an ID find the same entry.
+    let query := KeyedNote { id: 7, note: "query".concat("") };
+    let other := KeyedNote { id: 7, note: "other".concat("") };
+    assert(length_or(notes.read(query.borrow(), note_length), 0) == 14);
+    assert(length_or(notes.read(other.borrow(), fn(value) => value.len() + 1), 0) == 15);
+    assert(notes.len() == 1);
+    assert(notes.capacity() == capacity);
+
+    // An absent ID is a miss.
+    let absent := KeyedNote { id: 8, note: "absent".concat("") };
+    assert(notes.read(absent.borrow(), note_length).is_none());
+
+    // Replacement after a read keeps the first key; the next read sees it.
+    let duplicate := KeyedNote { id: 7, note: "second key".concat("") };
+    assert(notes.try_put(duplicate, "new".concat("")).is_none());
+    assert(length_or(notes.read(query.borrow(), note_length), 0) == 3);
+    match notes.take(query.borrow()) {
+        Some(entry) => {
+            assert(entry.0.note.starts_with("first key"));
+            assert(entry.1.starts_with("new"));
+        }
+        None => assert(false),
+    }
+    assert(query.note.len() == 5);
+}
+
+test fn key_map_reads_copyable_values() {
+    var counts: KeyMap<KeyedNote, i32> = KeyMap::new();
+    let zero_key := KeyedNote { id: 0, note: "zero".concat("") };
+    assert(counts.try_put(zero_key, 0).is_none());
+    let minus_key := KeyedNote { id: 1, note: "minus".concat("") };
+    assert(counts.try_put(minus_key, -1).is_none());
+
+    let zero := KeyedNote { id: 0, note: "lookup".concat("") };
+    let minus := KeyedNote { id: 1, note: "lookup".concat("") };
+    // A stored 0 or -1 is distinct from a miss, which yields the fallback.
+    assert(count_or(counts.read(zero.borrow(), fn(value) => value.copy()), 99) == 0);
+    assert(count_or(counts.read(minus.borrow(), fn(value) => value.copy()), 99) == -1);
+    assert(count_or(counts.read(minus.borrow(), fn(value) => value * 2), 99) == -2);
+    assert(counts.len() == 2);
+
+    // Removal after a read leaves a miss.
+    assert(counts.remove(minus.borrow()));
+    assert(count_or(counts.read(minus.borrow(), fn(value) => value.copy()), 99) == 99);
+    assert(count_or(counts.read(zero.borrow(), fn(value) => value.copy()), 99) == 0);
+}
+
 // List is a Core type. Legacy imports and the qualified spelling below
 // still work. See examples/topics/fixed-list for an alloc = false build.
 // If fixed_heap_pages is omitted, that build estimates reachable compile-time
