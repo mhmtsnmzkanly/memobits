@@ -668,3 +668,62 @@ fn lsp_reports_deep_nesting_as_a_diagnostic() {
     let formatting = packets.iter().find(|packet| packet["id"] == 2).unwrap();
     assert!(formatting.get("result").is_some(), "{formatting:#?}");
 }
+
+#[test]
+fn lsp_reports_ownership_errors_beside_declaration_errors() {
+    let fixture = Fixture::new("memobits-lsp-declaration-errors");
+    fixture.write(
+        "project.toml",
+        "[package]\nname='lsp-errors'\nentry='main::main'\n",
+    );
+    // `broken` has an invalid signature. Its dependents are skipped, so the
+    // move in `dependent` is not reported; `main` is still analyzed.
+    let source = r#"fn broken(var text: borrow string) -> i32 { 1 }
+fn dependent() -> i32 { let owned := "a".concat("b"); take(owned); broken(owned.borrow()) }
+fn take(value: string) {}
+fn main() { let value := "hello".concat("!"); take(value); take(value); }
+"#;
+    fixture.write("src/main.mb", source);
+    let uri = path_to_uri(&fixture.0.join("src/main.mb")).unwrap();
+    let mut input = Vec::new();
+    frame(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":path_to_uri(&fixture.0).unwrap()}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"memobits","version":1,"text":source}}}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
+        &mut input,
+    );
+    frame(
+        json!({"jsonrpc":"2.0","method":"exit","params":null}),
+        &mut input,
+    );
+    let output = fixture.run_with_stdin(&["lsp"], &input);
+    assert!(output.status.success(), "{output:?}");
+    let packets = packets(&output.stdout);
+    let diagnostics = packets
+        .iter()
+        .find(|packet| {
+            packet["method"] == "textDocument/publishDiagnostics" && packet["params"]["uri"] == uri
+        })
+        .unwrap();
+    let published = diagnostics["params"]["diagnostics"].as_array().unwrap();
+    let codes = published
+        .iter()
+        .filter_map(|diagnostic| diagnostic["code"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(codes, ["TE017", "BE001"], "{diagnostics:#?}");
+    assert_eq!(
+        published[1]["range"]["start"]["line"], 3,
+        "{diagnostics:#?}"
+    );
+    assert!(!fixture.0.join("target").exists());
+}
