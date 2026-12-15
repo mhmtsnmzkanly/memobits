@@ -4,9 +4,9 @@ Plan, operation inventory and next steps for the Core operation set, the
 allocation policy (MEM-01) and the List-backed collections. Replaces the former
 `CORE_GOAL.md`, `core-inventory.md` and `HANDOFF.md` (2026-12-15). Read the
 [execution plan](README.md), [progress ledger](progress.md) and
-[verification gates](verification.md) with it. Newer ledger entries supersede
-this page. The Core and platform reorganization and the capability-grant model
-are proposals; individual slices listed here are implemented and tested.
+[verification gates](verification.md) with it. The [language rules](../../language/rules.md)
+define current behavior and distinguish accepted directions from shipped
+features. Use the [roadmap](../../roadmap.md#work-list) for task order.
 
 ## Implemented scope
 
@@ -43,16 +43,16 @@ namespaces remain open.
 
 ## Next steps
 
-Collection queue, in order. Steps 1 and 3 shipped on 2026-12-15 (scoped
-`KeyMap.read` with read-only primitive projection loans, and destructuring and
-transfer of `(record, string)` tuples; see the progress ledger). Only existing
-[language rules](../../language/rules.md) and accepted contracts define
-language behavior.
+These step numbers match the original collection plan. Steps 1 and 3 have
+local verification in the [ledger](progress.md) for scoped `KeyMap.read`,
+read-only loans of primitive projections, and destructuring and transfer of
+`(record, string)` tuples. The remaining steps describe accepted directions
+with open design questions and acceptance checks.
 
 | Step | Work and completion evidence |
 | --- | --- |
 | 2. Mutable access | Scoped exclusive access, for example `update<R>(share self, key: borrow K, writer: borrow fn(share V) -> R) -> R?`. A scratch version works for String values; `V = i32` needs a decision on mutable references to primitive fields and elements (`.share()` of a primitive projection is TE017). Reject overlapping reads, removal, growth or replacement while active. Verify later reuse and early returns. `put` remains the replacement path. |
-| 4. General equality | L21 decision required. Define stable reflexive, symmetric and transitive equality. PartialEq alone is insufficient. Test separate equal representations and unequal values. `Self` in interface declarations produces SE002. Keep ID-based compatibility. |
+| 4. General equality | Specify the L21 contract for stable reflexive, symmetric and transitive equality. `PartialEq` alone is insufficient. Test separate equal representations and unequal values. `Self` in interface declarations produces SE002. Keep ID-based compatibility. |
 | 5. Hashing | Conditional on step 4 and measured demand. Define equal-key hash consistency, collision handling, load and growth limits. Force collisions, failed growth and deletion. Compare with current linear scans before adopting a table. |
 | 6. Iteration | Inventory existing List and array loops. Specify iteration by value or borrow, invalidation and cleanup on break and return. Check duplicate-free visits. Avoid promising order before step 7. |
 | 7. Ordering | Decide whether order is observable after replacement, deletion, reinsertion and growth. Preserve Queue FIFO. Document and test any chosen guarantee. |
@@ -79,78 +79,57 @@ Host-facing operations belong in explicit platform namespaces:
 - `std::web` for web environments, initially browser-provided services such as
   DOM access, events, and web storage. Keep server support unspecified.
 
-A program receives host capabilities through explicit grants. Capability
-availability is independent of `alloc`: enabling allocation does not grant
-console, filesystem, network, entropy, or other host access, and granting a
-host capability does not implicitly enable allocation. The exact grant syntax
-and host contracts remain subject to the accepted language decisions and
-package gates; this document does not establish new source syntax.
+The [accepted host manifest design](../../language/rules.md#15-accepted-not-implemented)
+uses explicit permissions. The current `alloc` switch governs guest memory
+growth. It grants no host access. A host grant cannot turn on memory growth.
 
 Core and platform support should share the same language checks and typed
 contracts as user code, with narrowly audited compiler intrinsics where
-necessary. Keep one string type: read-only literal and view operations may be
-available in Core; owned growth requires allocation. Keep fixed
+necessary. Read-only literal and view operations can avoid allocation.
+Owned string growth can use the allocator in either memory mode. Keep fixed
 `array<T, N>` distinct from variable-length collections such as `List<T>`.
 
 ## Queue
 
-1. **CORE-01 — Operation-flow inventory.** Map every operation family from
-   source spelling and name resolution through type checking, constant
-   evaluation, ownership, typed IR, backend emission, and runtime behavior.
-   Include Core families, allocation and collection families, and host
-   operations for both `std::cli` and `std::web`. Identify duplicated rules,
-   current tests, artifacts, imports, and unresolved decisions. Record what is
-   shipped today separately from proposed behavior.
-2. **CORE-02 — Small primitive pilot.** Based on CORE-01, select a bounded
-   primitive operation (initial candidates: `count_ones` and checked `i32 +`)
-   and define its semantic contract, implementation seam, and parity tests
-   before extraction. Preserve integer widths, overflow behavior, trap sites,
-   evaluation order, and the separate user-defined `Add` path. Compare Wasm
-   output and diagnostics; do not add generic runtime dispatch to primitive
-   operations.
-3. **CORE-03 — Staged Core migration.** Migrate only justified operation
-   families in small independently verifiable slices: remaining scalar
-   operations, strings, arrays, and then allocation-backed collections such as
-   `List`, `Box`, `Map`, `Set`, and `Queue`. Each slice records before-state,
-   positive and negative tests, parity evidence, Wasm size/import changes, and
-   the guide update required for changed or added language behavior. Emit simple
-   Wasm instructions inline; add shared helpers only when they have measured
-   value and avoid unused helpers, extra host imports, or a separate Core
-   binary.
-4. **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
-   embedded List-backed collections, migration diagnostics and fallible
-   collection operations are implemented in bounded slices. Finish verifying
-   the contract: precompute bounded storage where provable, preserve rejected
-   values, and test capacity guards, reuse, exhaustion and nested cleanup.
-   With growth disabled require fixed memory and no memory.grow across source,
-   bundled, external and component boundaries. With growth enabled respect
-   host limits and test failed growth. Reproduce binary echo of an owned
-   string and conflicting source package settings before changing policy.
-   The full acceptance contract remains open; see [next steps](#next-steps).
-5. **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
-   checked numeric operations, conversions, comparisons, UTF-8 and character
-   operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
-   formatting, hashing, search, sorting, deque, priority queue, string builder,
-   and deterministic random operations. Split the work by API family and
-   document tradeoffs. Keep host entropy in platform APIs, not Core.
-6. **STD-01 — Platform capability APIs.** Inventory and stage `std::cli` and
-   `std::web` host operations behind explicit, independently granted
-   capabilities. Start with application-backed console and clock needs, then
-   consider arguments, entropy, environment, files, paths, and network. Verify
-   denied capabilities fail clearly and permitted fixed-buffer console I/O
-   remains usable. Gate each service on its host contract and application
-   evidence.
+The [operation inventory](#operation-inventory) and [archived baselines](progress-through-2026-12-14.md#historical-core-reference)
+record the CORE-01 inventory, CORE-02 primitive pilot and initial CORE-03
+migration. As further families move, trace each operation from resolution
+and type checking through constant evaluation, ownership, typed IR and
+Wasm emission. Preserve trap sites, evaluation order, diagnostics and
+the separate user-defined `Add` path. Measure Wasm size and imports, and
+introduce shared helpers only where they have measurable value.
+
+- **MEM-01 — Allocation and growth policy.** The fixed reusable pool,
+  embedded List-backed collections, migration diagnostics and fallible
+  collection operations are implemented in bounded slices. Finish verifying
+  the contract: precompute bounded storage where provable, preserve rejected
+  values, and test capacity guards, reuse, exhaustion and nested cleanup.
+  With growth disabled require fixed memory and no memory.grow across source,
+  bundled, external and component boundaries. With growth enabled respect
+  host limits and test failed growth. Recheck the existing
+  [package tests](../../../crates/memobits-cli/tests/fixed_memory_packages.rs)
+  for owned string transfers and conflicting source package settings.
+  See [next steps](#next-steps) for the open acceptance checks.
+- **CORE-04 — Remaining common APIs.** Inventory before adding missing math,
+  checked numeric operations, conversions, comparisons, UTF-8 and character
+  operations, text, slices, ranges, iterators, `Option`, `Result`, memory,
+  formatting, hashing, search, sorting, deque, priority queue, string builder,
+  and deterministic random operations. Split the work by API family and
+  document tradeoffs. Keep host entropy in platform APIs, not Core.
+- **STD-01 — Platform capability APIs.** Inventory and stage `std::cli` and
+  `std::web` host operations behind explicit, independently granted
+  capabilities. Start with application-backed console and clock needs, then
+  consider arguments, entropy, environment, files, paths, and network. Verify
+  denied capabilities fail clearly and permitted fixed-buffer console I/O
+  remains usable. Gate each service on its host contract and application
+  evidence.
 
 ## Verification rules
 
-Use the [verification gates](verification.md) and each package's acceptance
-criteria. For every supported language feature that changes behavior, update
-the runnable guide, expected test count, documented source run, and standalone
-Wasm run according to `AGENTS.md`. Keep the guide `main` program small and
-returning `Ok(42)`. Record exact tested revision, commands and outcomes,
-semantic parity, Wasm size and import deltas, open risks, and the next
-unfinished package. Keep deferred decisions explicit. Never infer a release,
-merge, or completed migration from this document.
+Run the [focused collection checks](#focused-verification) during development.
+Use the [verification contract](verification.md) and each package's acceptance
+criteria for closure. Record the tested revision and remaining gaps in the
+[ledger](progress.md).
 
 ## Operation inventory
 
@@ -230,9 +209,14 @@ The resolver makes [embedded collection types](../../../examples/guide/src/core_
 available on demand. The [explicit source dependency](../../../examples/guide/src/collections.mb)
 uses the same implementation. Both paths use ordinary type checking and
 method resolution. No extra host imports are required.
-Each type in the [source package](../../../libraries/collections/README.md) delegates `with_capacity(n)` to `List::with_capacity(n)`.
-The resulting collection starts empty with room for at least `n` elements.
-For recoverable allocation failure, use `new()` followed by `try_reserve(n)`.
+
+In the [source package](../../../libraries/collections/README.md),
+`Set<i32>` and `Map<i32, i32>` use `new_i32()` and `with_capacity_i32(n)`.
+Other variants use `new()` and `with_capacity(n)`. Separate names avoid
+ME005 and preserve type inference for existing text constructors. Capacity
+constructors delegate to `List::with_capacity(n)` and start empty. For
+recoverable failure, use the matching empty constructor and `try_reserve(n)`.
+Text keys compare exact UTF-8 bytes without normalization.
 
 | Type | Representation and lookup | Refusal and ownership |
 | --- | --- | --- |
@@ -255,19 +239,11 @@ A generic field read by value would reject `IntMap<string>` with TE022
 even when lookup is unused. The one-page test returns rejected owned text
 and replaces a value 4,096 times without reserving another slot.
 
-#### Public collection design questions (L21, partially addressed)
-
-| Decision | Evidence and proposed acceptance check |
-| --- | --- |
-| Key equality | Verified collections compare integer keys by value and string keys by exact UTF-8 bytes. `KeyIdentity` opts user types into identity by a stable `u32` projection; this does not provide general `PartialEq` semantics. Any broader equality contract needs a stable equivalence relation and tests with distinct representations of an equal key. Partial equality alone does not establish reflexivity. |
-| Hashing | Linear search needs no hash. Before adding a hash table, require equal keys to hash alike and test collisions between unequal keys. |
-| Ordering | Queue removal must preserve FIFO. Decide separately whether map and set iteration order survives deletion, reinsertion and growth. |
-| Owned lookup | `KeyMap` supports borrowed membership and removal, `take` (removes the entry) and a scoped `read` that lends the value to a reader callback. Scoped mutable access is still open. |
-| Failure | `KeyMap.try_put` returns both incoming owners on reserve refusal; `try_insert_entry` can retry the pair. Test that rejected owners remain recoverable and replacements release the incoming duplicate key and old value once. |
-
-L21 remains deferred for general equality, hashing and ordering. Its explicit
-`u32` identity-projection slice is implemented in the source package. All
-current map and set variants use linear scans.
+`KeyMap.try_insert_entry` takes the option returned by `try_put`. Passing
+`None` does nothing. Refusal or an intervening conflict returns the pending
+pair to the caller. All current maps and sets use linear scans. The
+[open collection steps](#next-steps) cover equality, hashing, mutation,
+iteration and ordering.
 
 ### Other boundaries
 
@@ -290,7 +266,6 @@ current map and set variants use linear scans.
   check runtime overflow and diagnostic locations.
 - [Guide](../../../examples/guide/src/numbers.mb) exercises the public syntax.
 
-
 ### Rust integration changes
 
 The internal IR now carries typed Core operations. Rust consumers matching
@@ -300,133 +275,33 @@ functions, including `rotate` and `bit_count`. Guest imports do not change.
 
 ## Collection reference
 
-### Collection implementation history (to 2026-12-14)
-
-| Commit | Capability or correction |
-| --- | --- |
-| 9e9fe58 | Embedded List-backed collections with local declarations and imports taking priority |
-| 6b9a469 | Migration diagnostics and separate identities for embedded and imported types |
-| 4dc60bb | Exact UTF-8 string keys, duplicate and replacement behavior |
-| 8c272cf | Explicit import and repeated replacement coverage |
-| 6d6f0e1 | Temporary outcome owner registered once, fixing one TE018 failure |
-| 56c819c | Signed integer constructors without breaking inferred text constructors |
-| 3c4639f | Public source interface imports, KeyIdentity and KeySet |
-| d8c8df4 | KeyMap, owned entry recovery, retry, removal and take |
-
-**Baseline evidence at the last implementation step.** 307 guide tests and
-841 selected Rust tests passed. The Rust count combines project, resolve,
-analysis and four CLI suites. Workspace check, formatting and Clippy passed.
-The guide component returned `Ok(i32(42))`. The full workspace, light configuration and
-remote CI were not verified for this tip. Historical full runs do not cover it.
-
-### Source map and invariants
-
-- [Library](../../../libraries/collections/src/api.mb),
-  [manifest](../../../libraries/collections/project.toml) and
-  [usage examples](../../../libraries/collections/README.md).
-  Embedded names are Queue, IntSet, IntMap, Set and Map. Keep legacy List
-  and Box imports working. Do not mix embedded and explicitly imported
-  versions of the same type at a module boundary.
-- Text constructors are `new` and `with_capacity`. Signed constructors are
-  `new_i32` and `with_capacity_i32`. Reusing the same concrete constructor
-  names caused ME005. Fully generic constructors broke inferred text calls.
-  Text compares exact UTF-8 bytes, without normalization. IntSet and IntMap
-  use u32. The concrete Map variants currently map string or i32 to i32.
-- Import KeyIdentity, KeySet and KeyMap through a source dependency.
-  Use both the package import for methods and selected symbols for names.
-  [Guide manifest](../../../examples/guide/project.toml),
-  [explicit tests](../../../examples/guide/src/collections.mb) and
-  [implicit tests](../../../examples/guide/src/core_collections.mb)
-  are working examples. Public interface exports are source-only. Check
-  [package validation](../../../crates/memobits-project/src/graph.rs)
-  and [its tests](../../../crates/memobits-project/src/tests.rs).
-- KeyIdentity.key_id returns the complete stable u32 identity. Equal IDs
-  designate one record. No secondary equality test or hash table exists.
-  KeyMap stores a linear List of pairs. Replacement keeps the original key,
-  discards the incoming duplicate key and replaces the previous value.
-  Queries borrow the key. `contains` checks membership, `remove` discards the
-  pair, and `take` transfers the pair and removes it.
-- `try_put` returns None on success and the original pair in Some on refusal.
-  `try_insert_entry` accepts the whole option and returns the pending pair
-  on refusal or intervening conflict. None is a no-op. Since 2026-12-15 a
-  `(record, string)` pair can also be destructured directly.
-  The [one-page test](../../../crates/memobits-cli/tests/alloc_layer.rs)
-  repeats 4,096 updates, forces refusal, retries and checks the original key.
 - The [resolver](../../../crates/memobits-resolve/src/lib.rs) and
-  [loader](../../../crates/memobits-resolve/src/loader.rs) embed source.
-  Rebuild the CLI after library edits. For ownership changes follow
-  [typed IR](../typed-ir.md), [ownership crate](../../../crates/memobits-ownership/README.md)
-  and [lowering](../../../crates/memobits-analysis/src/lower.rs).
-  Do not weaken validation or register hidden owners twice.
-
-### Work beyond the collection queue
-
-Use the [roadmap](../../roadmap.md), [work packages](work-packages.md),
-[feature inventory](../../language/feature-inventory.md) and
-[2026-12-15 idea review](../../language/rules.md#15-accepted-not-implemented) together.
-Review remaining FW-07/F04 temporary receiver restrictions against current
-tests. Numerous temporary projections and transfers already work. Preserve
-the findings and known limits instead of reopening all completed slices.
-
-| Area | Next decision and evidence |
-| --- | --- |
-| CORE-04 common APIs | Inventory each family against source and tests before adding anything. Group numeric math, checked arithmetic, comparisons and conversions first. Then text, UTF-8, characters, slices, ranges, iterators, Option, Result, formatting and memory helpers. Evaluate search, sorting, deque, priority queue, string builder and deterministic random operations separately. Host entropy belongs to the platform. |
-| Phase 5 optimization | Deferred by DG-2. Obtain an owner decision based on measured runtime or output size. Start with a pass pipeline and effect model. Then evaluate constants, dead code, inlining, bounds, representation, copies, allocation and tail calls. Preserve trap order and compare optimized and baseline results. |
-| Phase 6 library organization | Also deferred by DG-2. Gather duplication evidence before proposing loader, trusted intrinsic, Core and allocation library changes. Reconcile the older layering plan with the newer Core memory policy. Keep compatibility tests and document changes to imports. |
-| Phase 7 language and tools | Review individual deferred candidates, ownership and tooling findings. Check the ledger for completed subsets. A candidate needs a decision before a new language rule is introduced. |
-| STD-01 and Phase 8 | Proposed CLI and web services need concrete consumers and explicit permissions. Inventory console and clock first, then arguments, entropy, environment, files, paths and network as justified. Test both denied access and allowed fixed-buffer use. Keep browser bridges, binary packages and Component interoperability distinct. |
-| Review and delivery | Phases 1–4 and the earlier WP-09 review have local evidence. Repeat the relevant comparisons after substantial changes. Exercise real programs, both Wasm engines, documentation, examples and package boundaries. Record exact revisions and CI outcomes. |
+  [loader](../../../crates/memobits-resolve/src/loader.rs) embed the
+  [library source](../../../libraries/collections/src/api.mb). Rebuild the
+  CLI after library edits. Embedded and imported versions of the same type
+  have distinct identities. Keep them separate at module boundaries.
+- To use `KeyIdentity`, `KeySet` or `KeyMap`, declare a
+  [source dependency](../../../examples/guide/project.toml), import the package
+  for methods and select names as shown in the
+  [guide](../../../examples/guide/src/collections.mb). Check
+  [package validation](../../../crates/memobits-project/src/graph.rs) and
+  [its tests](../../../crates/memobits-project/src/tests.rs) for restrictions
+  on public interface exports.
+- For ownership changes, check [lowering](../../../crates/memobits-analysis/src/lower.rs),
+  [typed IR](../typed-ir.md) and [ownership validation](../../../crates/memobits-ownership/README.md).
+  Register each hidden owner exactly once.
 
 ### Focused verification
 
-From the actual review or development checkout, run a focused baseline.
-The commands below assume a POSIX shell and the default Cargo target path.
-A different guide count is acceptable only when accounted for by later changes.
+From the repository root with the default Cargo target directory, check
+the guide's `KeyMap` operations and the fixed-pool ownership tests.
 
 ```sh
 cargo build --locked -j2 -p memobits-cli
-target/debug/mb test --project examples/guide/project.toml key_map_replaces_values_and_takes_owned_entries
-cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_returns_both_owned_values_when_fixed_pool_growth_is_refused
+target/debug/mb test --project examples/guide/project.toml key_map_
+cargo test --locked -j2 -p memobits-cli --test alloc_layer key_map_
 ```
 
-For each supported behavior change add guide assertions, update the expected
-count in the [guide README](../../../examples/guide/README.md) and keep
-guide main returning Ok(42). Check successful cases and diagnostics.
-
-```sh
-target/debug/mb fmt --check --project libraries/collections/project.toml
-target/debug/mb fmt --check --project examples/guide/project.toml
-target/debug/mb test --project examples/guide/project.toml
-target/debug/mb run --project examples/guide/project.toml
-target/debug/mb build --project examples/guide/project.toml --output target/handoff.wasm
-target/debug/mb run target/handoff.wasm
-target/debug/mb exec target/handoff.wasm
-target/debug/mb build --component --project examples/guide/project.toml --output target/handoff-component.wasm
-target/debug/mb exec target/handoff-component.wasm
-cargo test --locked -j2 -p memobits-project -p memobits-resolve -p memobits-analysis
-cargo test --locked -j2 -p memobits-cli --test cli --test alloc_layer --test fixed_memory_packages --test fw03_followups
-```
-
-For closure use the full [verification contract](verification.md), including
-workspace tests, the documented example corpus, formatting, Clippy and both
-smoke configurations. Run default and light builds sequentially in a shared
-target directory. Restore the default CLI afterwards. Local results do not
-establish remote CI success.
-
-For every slice append a dated ledger entry with scope, tests, failures,
-unverified paths, compatibility impact, artifact differences and the next
-action. Update the relevant library and language docs. Review the diff,
-check links and commands and commit only the intended files. Report the
-revision, counts and any open risks.
-Never include scratch probes, private notes or build artifacts in a source
-commit.
-
-### Pilot baseline
-
-Track F04, numeric inference and ownership regressions against real apps.
-At 65ca865, use a temporary copy of examples/guide/project.toml with only
-src/main.mb. Build with mb build --project and run the standalone Wasm.
-
-- `fn main() -> u32 { let n := 7u32; n.count_ones() }` produced 82 bytes and i32(3).
-- `fn add(x: i32, y: i32) -> i32 { x + y } fn main() -> i32 { add(40, 2) }`
-  produced 426 bytes and i32(42).
+Use the [archived collection history and pilot measurements](progress-through-2026-12-14.md#historical-core-reference)
+to reproduce earlier comparisons. Run the [full checks](verification.md#local-and-ci-checks)
+against the current revision before reporting verification.

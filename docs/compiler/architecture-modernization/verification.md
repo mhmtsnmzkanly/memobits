@@ -8,13 +8,17 @@ to change public behavior or skip existing checks. See the repository's
 
 ## Regression corpus
 
-The stress-test programs are the regression gate for every package: the
-runnable guide (`mb test --project examples/guide/project.toml`) and every
-project under `examples/topics`, `examples/apps` and `examples/games`, run from
-source and as standalone Wasm by
-`cargo test -p memobits-cli --test examples_documented`. A package that changes
-an expected output must say why. Counts are recorded in FW-00 and compared in
-every ledger entry.
+The [documented examples test](../../../crates/memobits-cli/tests/examples_documented.rs)
+covers the guide and each project directly under `examples/topics` or
+`examples/apps`, including [mini-games](../../../examples/apps/mini-games/README.md).
+It compares the project's documented test summary with `mb test` and its
+expected output with both source and standalone Wasm runs. The manifest
+supplies host permissions for standalone examples. Document the reason
+for any change in expected output.
+
+```sh
+cargo test --locked -p memobits-cli --test examples_documented
+```
 
 ## Local and CI checks
 
@@ -34,35 +38,29 @@ cargo build --locked -p memobits-cli --no-default-features
 bash .github/scripts/cli-smoke.sh debug light
 ```
 
-The smoke script chooses mb.exe on Windows with RUNNER_OS=Windows. If running
-locally outside GitHub Actions, set that variable accordingly or invoke the
-equivalent commands manually. Do not run default and light binaries
-concurrently into the same target directory. Use distinct CARGO_TARGET_DIR
-values for parallel builds; the smoke script expects target/<profile>/mb,
-so adapt its invocation or use separate sequential builds.
-For WP-00 specifically:
+Run default and light builds sequentially when sharing the same target
+directory. The smoke script uses `target/<profile>/mb` and chooses `mb.exe`
+when `RUNNER_OS=Windows`. After the light checks, rebuild the default CLI
+before using Wasmtime.
 
-```sh
-cargo test --locked -p memobits-analysis --test package_dependencies
-cargo test --locked -p memobits-analysis --test package_dependencies -- --test-threads=1
-cargo test --locked -p memobits-cli --test lsp
-cargo test --locked -p memobits-cli --test g6_numerics
-cargo test --locked -p memobits-cli --no-default-features --test g6_numerics
-```
+The [Full CI workflow](../../../.github/workflows/full-ci.yml) selects checks
+by change scope. Compiler changes run on Linux x86-64, Windows x86-64 and
+macOS ARM64. Record the actual checks run on the tested revision. Verify
+release CI when release packaging or artifacts change.
 
-The serial run is a diagnostic only. Repeat the default parallel package
-test several times on the affected platform after the fix. Full CI must retain
-Linux x86-64, Windows x86-64 and macOS ARM64, both CLI feature modes, formatting,
-check, Clippy, workspace and CLI tests, and smoke tests. Release CI is required
-at the final checkpoint if release packaging/artifacts are affected. A locally
-passing command does not replace hosted platform CI.
+If package dependency tests become flaky again, compare repeated parallel
+runs of `cargo test --locked -p memobits-analysis --test package_dependencies`
+with a diagnostic run using `-- --test-threads=1`. The [WP-00 archive](progress-through-2026-12-14.md)
+records the original fixture isolation fix and its validation. Keep the
+parallel check for acceptance.
 
 ## Behavioral equivalence
 
-Use the existing [equivalence script](../tools/equivalence.sh) on the same
-example source tree and path with separate baseline/candidate binaries:
-build the baseline in a separate worktree/target directory before changing
-code; use absolute paths for MBBIN and output directories.
+Run the [equivalence script](../tools/equivalence.sh) with both binaries
+against the same example sources at the same path. Build the baseline in
+a separate worktree or target directory. Use absolute paths to the binaries
+and fresh output directories. Run sequentially because the script recreates
+`target/equivalence-work`.
 
 ```sh
 MBBIN=/absolute/path/to/baseline/mb bash docs/compiler/tools/equivalence.sh /tmp/mb-before
@@ -70,10 +68,14 @@ MBBIN=/absolute/path/to/candidate/mb bash docs/compiler/tools/equivalence.sh /tm
 diff -r -x build.log /tmp/mb-before /tmp/mb-after
 ```
 
-Use a disposable checkout: the script recreates target/equivalence-work.
-Inspect captured exit codes as well as stdout/stderr; the script intentionally
-captures failed commands. Existing invalid examples and unsupported modes
-must not be mistaken for new successes. Compare diagnostics (codes, ordering,
+Inspect recorded exit codes even if the directory diff is empty. The script
+records normal and `--tests` hashes in `wasm.sha256` and reports the
+comparison of two test builds for each example in `*.comparetests.exit`.
+After each run, check that `test-build-failures.txt` exists and is empty.
+For any listed project inspect [both build statuses and the byte comparison](../tools/README.md).
+Two snapshots can contain the same failure.
+
+Keep existing invalid examples and unsupported modes visible. Compare diagnostics (codes, ordering,
 spans and stable message contracts), output, exit status, traps, test filtering,
 artifact preservation on failure, exported names/signatures and WIT, metadata
 versions/legacy decoding, deterministic output, and locks/sidecars.
@@ -84,12 +86,26 @@ observable behavior, Wasm validity and resource contracts. Do not normalize
 away meaningful differences. Add targeted source/core/Component and
 binary package parity beyond the script, which does not exhaust these modes.
 
-For a feature change, the guide test count must reflect actual executions,
-not a hard-coded historical count. At the planning baseline it is 187.
-The guide's source and core artifact run return Ok(i32(42)); verify the
-documented Component run where Wasmtime is enabled. Follow AGENTS.md when
-adding/changing language features. Preserve diagnostics and source spans
-for invalid programs as well as successful ones.
+### Guide test artifact
+
+To reproduce a test-module mismatch, use the same CLI and source path
+in fresh processes. Compare bytes and run both test modules. A matching
+test report alone cannot establish byte identity.
+
+```sh
+target/debug/mb build --tests --project examples/guide/project.toml --output target/guide-a.wasm
+target/debug/mb build --tests --project examples/guide/project.toml --output target/guide-b.wasm
+cmp target/guide-a.wasm target/guide-b.wasm
+target/debug/mb test target/guide-a.wasm
+target/debug/mb test target/guide-b.wasm
+```
+
+Check the actual count against the [guide README](../../../examples/guide/README.md).
+For language changes, follow [repository guidance](../../../AGENTS.md) and
+update the tests and documented count together. Verify that the source and
+standalone guide runs return `Ok(i32(42))`, including the documented
+Component run when Wasmtime is enabled. Preserve diagnostics and source
+spans for invalid programs.
 
 ## Ownership and ABI adversarial cases
 
@@ -136,17 +152,19 @@ same-instance tests for lifecycle measurements. If a metric is not exposed,
 implement a focused test-only counter or record the limitation; do not
 invent numbers.
 
-Initial proposed review thresholds (not measured baseline results):
-no added primitive arithmetic dispatch/guest allocations for pure
-refactors; no allocator or memory.grow in known core-only artifacts;
-no regression in memory safety, supported shapes or cleanup; investigate
-repeatable >5% median regression in compiler or guest runtime, artifact size
-or peak guest memory on representative workloads. The 5% threshold is an
-investigation trigger, not automatic acceptance below it. For pure source
-declaration moves target identical Wasm and no measurable runtime cost.
-Report variance and examine outliers; any justified regression requires
-explicit review. Optimization passes need a demonstrated improvement in
-their target metric without violating other invariants.
+Use the following proposed review thresholds when comparing results.
+
+- For pure refactors, add no primitive arithmetic dispatch or guest
+  allocations. Keep allocator helpers out of known allocation-free
+  artifacts and `memory.grow` out of fixed-memory artifacts. For pure
+  source declaration moves, target identical Wasm and no measurable
+  runtime cost.
+- Preserve memory safety, supported shapes and cleanup. Optimization
+  passes need a demonstrated improvement in the target metric.
+- Investigate a repeatable median regression greater than 5% in compiler
+  or guest runtime, artifact size or peak guest memory on representative
+  workloads. Smaller regressions still need review. Report variance and
+  examine outliers.
 
 ## Merge and stop conditions
 

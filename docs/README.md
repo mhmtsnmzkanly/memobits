@@ -1,11 +1,12 @@
 # Memobits documentation
 
-The documents are grouped by who reads them. If you only want to know what
-works today and what comes next, read the [roadmap](roadmap.md).
+Use the [feature inventory](language/feature-inventory.md) for working examples
+and implementation limits, and the [roadmap](roadmap.md#work-list) to choose the
+next task. The [language rules](language/rules.md) define intended behavior.
 
 ```text
 docs/
-  roadmap.md        what is happening now, the ordered work list, research and on-hold items
+  roadmap.md        ordered work, dependencies, research and on-hold items
   language/         for people who write Memobits programs
   compiler/         for people who work on the code in crates/
   agents/           a single learning resource for coding agents
@@ -42,7 +43,7 @@ docs/
 | [builtins-and-stdlib.md](language/builtins-and-stdlib.md) | Built-in functions, `string`/`List`/`array`/`Box`/numeric APIs, `core::ops`, CLI host I/O, and diagnostic prefixes. |
 | [known-limits.md](language/known-limits.md) | Current rules, unshipped features, engine boundaries and reported gaps. |
 | [rules.md](language/rules.md) | The binding language rules by topic: what each feature does, what it must do, and its limits; accepted but unimplemented work; ideas not adopted. |
-| [feature-inventory.md](language/feature-inventory.md) | Every language feature with an ID and a status (Shipped, Partial, Accepted, Planned, Open, Deferred, Rejected). |
+| [feature-inventory.md](language/feature-inventory.md) | Stable feature IDs, implementation status, supported scope and links to tests or checked examples. |
 | [package-dependencies.md](language/package-dependencies.md) | Local source and binary dependencies, package identity and `memobits.lock`. |
 | [component-model-contract.md](language/component-model-contract.md) | Which Memobits shapes cross the WebAssembly Component boundary and how. |
 | [formatting.md](language/formatting.md) | The canonical style enforced by `mb fmt`. |
@@ -60,14 +61,19 @@ docs/
 | [architecture-modernization/](compiler/architecture-modernization/README.md) | Staged refactoring program: open work packages, verification contract, progress ledger and the Core and collections plan. |
 | [tools/](compiler/tools/README.md) | Helper scripts used while developing the compiler. |
 
-Many documents in `compiler/` describe the compiler as it landed at dated
-checkpoints. They say so at the top; for current behavior, trust the
-[roadmap](roadmap.md), the code, the runnable examples and the tests.
+Use the [progress ledger](compiler/architecture-modernization/progress.md)
+for current verification and the [archive through 14 December](compiler/architecture-modernization/progress-through-2026-12-14.md)
+for earlier measurements and records. A historical test count applies only to
+its recorded revision. If a test contradicts a language rule, record the gap
+in [known limits](language/known-limits.md) and investigate before changing
+the rule.
 
 ## Conventions
 
 - Status words (Shipped, Partial, Accepted, Planned, Open, Deferred, Rejected)
   are defined at the top of [language/feature-inventory.md](language/feature-inventory.md).
+- [CI](../.github/CI.md) checks internal links and inventory evidence. Run
+  `python -B .github/scripts/test_ci_scope.py` to exercise the checks.
 - Removed history (development logs, launch records, old reviews) is kept in
   git history, not in the tree. Documents that cite it name the commit.
 - Code, diagnostics and documentation are written in English (see [AGENTS.md](../AGENTS.md)).

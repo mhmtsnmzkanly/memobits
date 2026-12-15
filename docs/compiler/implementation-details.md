@@ -1,6 +1,9 @@
 # Implementation details of shipped language slices
 
-Per-slice implementation records split out of the accepted decisions (`language/decisions.md`): what each shipped slice (G*, H*, F*, E1, R1, T1, A1, S5-1, ...) added, checked and tested. They describe the compiler as it landed, at the dated checkpoints; the binding rules stay in the decisions document.
+These historical notes describe implementation and tests at each dated
+checkpoint. For current behavior, use the [language rules](../language/rules.md)
+and [feature inventory](../language/feature-inventory.md). The
+[progress ledger](architecture-modernization/progress.md) records later changes.
 
 ## Repetition and implementation order
 

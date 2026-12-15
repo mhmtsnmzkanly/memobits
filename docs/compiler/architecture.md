@@ -42,12 +42,14 @@ module's memory. To create `"mémo"`, the program reserves space in that
 same memory and copies the bytes into it. It reads the length, releases the
 space used by the joined text, and returns `5`. The CLI prints the result.
 
-That reservation is what **`alloc`** enables. Memobits puts the allocator
-inside the Wasm module, so this program can allocate without asking the
-outside environment for a function. If the program called the console
-instead, the module would declare a **host import**, and the runner would
-have to supply it. A **Component** can add a typed external interface, for
-example by saying that callers receive an unsigned 32-bit result.
+The allocator runs inside the Wasm module. The program can reserve space
+without calling a host function. The manifest's `alloc` setting controls
+whether guest memory can grow. With `alloc = false`, concatenation uses
+a reusable pool whose size is fixed at instantiation. If the program
+called the console instead, the module would declare a **host import**
+and the runner would have to supply it. A **Component** can add a typed
+external interface, for example by saying that callers receive an unsigned
+32-bit result.
 
 ### Where a new feature starts
 
@@ -139,10 +141,10 @@ described below.
    is available through the parser API. The `mb syntax` command reports parse
    success or diagnostics.
 3. `memobits-resolve` builds the selected module graph and resolves names,
-   imports and visibility. It supplies compiler-defined modules such as
-   `core::ops` and, when enabled, `alloc`. Method selection also depends on
-   type information, so inspecting resolution alone will only establish part
-   of a method call's meaning.
+   imports and visibility. It supplies `core::ops`, embedded collection
+   definitions and legacy `alloc::List` and `alloc::Box` names in both memory
+   modes. Method selection also depends on type information, so resolution
+   alone establishes only part of a method call's meaning.
 
 [Project loading](../../crates/memobits-project/README.md) ·
 [Syntax](../../crates/memobits-syntax/README.md) ·
@@ -276,7 +278,7 @@ interface around its embedded modules.
 
 | Case | What changes | Where to investigate |
 | --- | --- | --- |
-| Core-only project with `[build] alloc = false` | Literal strings and byte reads remain available. Concatenation remains gated. The example uses 17 fixed pages. List programs can reserve additional fixed pages at build time. | Project options, analysis allocation gates, backend memory settings. |
+| Fixed guest memory with `[build] alloc = false` | Literal reads do not allocate. Concatenation, List growth and Box construction can allocate within a reusable fixed pool. The module cannot grow its memory. | [Memory policy](../language/rules.md#11-memory-and-platform-layers), [fixed-pool tests](../../crates/memobits-cli/tests/alloc_layer.rs). |
 | Core Wasm with guest allocation | The walkthrough embeds the allocator and uses guest linear memory. It needs zero host function imports. | Backend heap, string descriptors and cleanup. |
 | Declared host capability | Console imports support integer output and Unicode scalar input/output. Standalone execution uses the manifest to authorize and link each capability. | Manifest validation, extern resolution, emitted import, runtime linker. |
 | WebAssembly Component | The embedded module is adapted to Component types. The walkthrough exposes a scalar `u32` result while its internal string remains guest state. | CLI Component encoder, Component contract, Wasmtime Component runtime. |
@@ -486,8 +488,11 @@ above its own (one `ctz` over the bitmap). `release` recomputes the class from
 the block's capacity and pushes it; both are O(1). Blocks above the limit stay
 on the single exact-size list (`FREE_GLOBAL`, global 4), searched first-fit; a
 small request that finds no small class reuses that list's head before the heap
-grows. There is no splitting or coalescing. Failure semantics are unchanged: a
-reservation that cannot grow memory returns zero without touching any list.
+grows. There is no splitting or coalescing. If no block fits and the
+remaining memory cannot satisfy the request, growth is attempted only in
+growable mode. A failed reservation returns zero. Fallible operations such
+as `try_reserve` report refusal to the caller. Infallible operations such
+as `push` trap if the reservation fails.
 Programs that never use the heap emit no allocator (byte-identical Wasm); heap
 programs grow by about 450 bytes of code plus the 216-byte table.
 

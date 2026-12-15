@@ -7,15 +7,14 @@ A WP may be split into children; no child may change unrelated language
 behavior. Every implementation package adds or preserves targeted regression
 coverage and updates [progress](progress.md).
 
-WP-00, Phase F (FW-00 to FW-07), DG-1 and Phases 1 to 4 (WP-01a to WP-04e)
-are complete and verified locally; their package descriptions were removed on
-2026-12-15 and remain in git history, and their evidence is in the
-[progress ledger](progress.md); the audit files were removed on 2026-12-15 and remain in git history. The former
-WP-07a (deferred ergonomics) and WP-07b (collections and ownership) are
-replaced by the [roadmap work list](../../roadmap.md#work-list) and the
-[collection next steps](core-and-collections.md#next-steps). Phases 5 and 6
-are deferred behind gate DG-2 (see the [execution plan](README.md)).
-
+WP-00, FW-00 through FW-06, DG-1 and Phases 1–4 have local verification
+records in the [archive](progress-through-2026-12-14.md). FW-07 remains
+partially verified. Use the [current ledger](progress.md) for follow-ups.
+The [roadmap work list](../../roadmap.md#work-list) and
+[collection next steps](core-and-collections.md#next-steps) replace the
+old WP-07a and WP-07b descriptions. Earlier descriptions and audit files
+remain in Git history before the 2026-12-15 consolidation. Phases 5 and 6
+remain deferred behind [DG-2](README.md#4-sequence-and-gates).
 
 ## Phase 5 — Verified optimization engine
 
@@ -107,26 +106,29 @@ transitive allocation effects including generics and external boundaries.
 
 ### WP-06c — Alloc library
 
-Dependencies: 06b, 04e. Move alloc templates/declarations only when compatible
-with current imports, then migrate safe algorithms for List/Box/string
-operations by measured slice. Design safe private reserve/release and
-typed element ownership contracts before self-hosted storage. Keep
-allocator and representation primitives compiler-owned until independently
-approved. Preserve iterative Box cleanup, allocation failure and capped
-memory. Acceptance: same public API, moves/loans, recursive release, capacity
-reuse and both engines; alloc=false rejects heap operations; no core-to-alloc
-dependency. Self-hosted List/Box representation is optional research if
-required language capabilities do not yet exist.
+Dependencies: 06b, 04e. Preserve the Core names for List and Box and their
+legacy imports. For each proposed migration of a List, Box or String
+algorithm, measure duplication and define the private reserve, release and
+element ownership contracts. Keep the allocator and representations
+compiler-owned until separately approved. Self-hosted storage is optional
+research.
+
+Acceptance covers API compatibility, moves and loans, iterative Box cleanup,
+capacity reuse and both engines. Exercise the
+[fixed and growable memory contract](core-and-collections.md#queue). With `alloc = false`, allow heap
+operations within the fixed pool and verify that emitted code contains no
+`memory.grow`. Test refusal with recoverable values, exhaustion traps and
+reuse after release. With growth enabled, test host limits and failed growth.
 
 ### WP-06d — Library completeness and validation
 
 Dependencies: 06a–06c. Publish dependency/effect table for every public
 library operation, implementation origin (source/intrinsic), documented
-limits, tests and benchmarks. Evaluate transitive no-alloc checks with
-package/Component adapters: existing core-only guest guarantees must be
-distinguished from ABI copies and host allocations; do not promise arbitrary
-external no-alloc until verified. Remove virtual definitions and duplicate
-paths only once parity established. Acceptance: no reserved namespace
+limits, tests and benchmarks. Distinguish operations that never allocate
+from operations that allocate within fixed memory. Account separately for
+guest allocations, ABI copies and host allocations in package and Component
+adapters. Remove virtual definitions and duplicate
+paths only once parity is established. Acceptance: no reserved namespace
 spoofing, default/alloc=false identical output for known core-only fixture
 where current contract requires; reproducible library loading, updated
 guide/docs, all gates green.
@@ -135,21 +137,24 @@ guide/docs, all gates green.
 
 ### WP-07c — Tooling follow-ups
 
-Dependency: DG-1. Diagnostic hints, formatter stability and session tests are
-done in FW-01 and FW-06. Remaining: LSP URI and workspace consistency first,
-then approved rename, formatting and semantic tokens; package distribution
-(remote registry, ranges, signatures) needs a separate security and identity
-design. Acceptance: multi-root, unsaved documents, Unicode offsets,
-cancellation, platform paths, package isolation; no CLI contract change
-without approval.
+Dependency: DG-1. FW-01 and FW-06 covered diagnostic hints, formatter
+stability and session tests. The [language server](../../../crates/memobits-cli/src/lsp.rs)
+already supports `textDocument/formatting`, with [CLI test coverage](../../../crates/memobits-cli/tests/lsp.rs).
+Resolve URI and workspace consistency first. Then add rename, references
+and semantic tokens. Test multi-root workspaces, unsaved documents,
+Unicode offsets, cancellation, platform paths and package isolation.
+Preserve the CLI contract. Remote package distribution, version ranges
+and signatures need a separate security and identity design.
 
 ## Phase 8 — Outside world
 
 ### WP-08a — Application-driven host capabilities
 
-Dependencies: DG-1 (and 04e if the capability needs the shared ABI planning). The first capability, `write_str`, is chosen from the stress-test applications and delivered as FW-06. Resume existing Stage 5 S5-2c. Select a concrete
-consumer demonstrating need (file access, time or networking are candidates,
-not commitments). Define least-privilege host imports, manifest policy,
+Dependencies: DG-1 and 04e if the capability needs shared ABI planning.
+FW-06 delivered `write_str` for the stress-test applications. Follow the
+[roadmap](../../roadmap.md#work-list) for host manifest and permission
+prerequisites before resuming Stage 5 S5-2c. Select a concrete consumer
+for each service. File access, time and networking remain candidates. Define least-privilege host imports, manifest policy,
 error/EOF/encoding/limits and supported modes; never grant blanket filesystem
 or network access. Keep host and guest allocation effects separate.
 Acceptance: permitted operation succeeds, absent/wrong capability rejected,
@@ -173,7 +178,7 @@ duplication and dependency direction, largest responsibility clusters, ID
 and ownership contracts, optimizer proof boundaries, library layering,
 artifact size, compile/runtime/fuel and memory. Audit any new abstraction
 with one consumer and remove stale compatibility paths. Reconcile
-architecture, README, roadmap, feature inventory, decisions and progress.
+architecture, README, roadmap, feature inventory, language rules and progress.
 Run Full CI on main, release CI where release artifacts are affected, and
 all equivalence/benchmark gates. Deliver final-report.md with evidence,
 remaining risks and explicit next roadmap step. No completion claim if a

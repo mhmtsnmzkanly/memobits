@@ -1,15 +1,10 @@
 # Compiler Architecture Modernization — agent execution plan
 
-Status: proposed implementation program, authorized for planning on 2026-12-06.
-Resequenced on 2026-12-07: stabilize `main`, then fix the problems found by
-the stress-test programs and the accepted language additions (Phase F), and only
-then start architecture work, limited to what measured evidence justifies.
-The plan is written for whoever implements it, a person or an agent; it does
-not assume autonomous execution.
-Planning baseline: main at `98e930665075914c446cf4a1e4117ab5c0e54710` (PR #18).
-No implementation work package is complete merely because this plan exists.
-This is the entry point for an autonomous coding agent. Execute one work
-package (WP) at a time, in dependency order, not the whole program in one diff.
+Start with the [ordered work list](../../roadmap.md#work-list) and the
+[progress ledger](progress.md). This plan describes how to execute and
+verify a package. The [archive through 2026-12-14](progress-through-2026-12-14.md)
+records the original plan and baseline. Check the current revision before
+using any historical result. Work on one bounded package per change.
 
 ## 1. Objective and authority
 
@@ -25,7 +20,7 @@ Read before modifying code:
 - [Repository guidance](../../../AGENTS.md).
 - [Current compiler architecture](../architecture.md).
 - [language rules](../../language/rules.md) and [feature inventory](../../language/feature-inventory.md).
-- [Roadmap](../../roadmap.md) and [agent handoff and remaining work](core-and-collections.md#next-steps).
+- [Roadmap](../../roadmap.md) and [collection work](core-and-collections.md#next-steps).
 - [Typed IR](../typed-ir.md), [ownership validation](../../../crates/memobits-ownership/README.md),
   [Wasm backend](../architecture.md#backend-reference).
 - [Component contract](../../language/component-model-contract.md),
@@ -38,16 +33,17 @@ architecture, not new language semantics. Existing shipped features, accepted
 unshipped features, rejected directions, open candidates and future research
 must remain distinct. Do not revive rejected lifetime syntax, introduce
 implicit copies, silently extend borrowing rules, expose raw pointers, or
-invent an attribute syntax as part of a refactor. Stage 5 is not declared
-complete; its optional new host capability work is deferred behind the
-modernization gates by this proposed sequencing.
+invent an attribute syntax as part of a refactor. Further Stage 5 host capability work needs
+a specific consumer and the [WP-08a prerequisites](work-packages.md#wp-08a--application-driven-host-capabilities).
 
 ## 2. Operating instructions for the agent
 
 1. Fetch the actual main head, PRs and CI; read progress.md and the relevant
    package's prerequisites. Verify the baseline against the live repository,
    not just this planning snapshot. Do not assume a later checkout matches it.
-2. Choose the first unblocked WP (the order is in section 4; do not start a Phase 2+ package while a Phase F gate is open). Write a bounded design and acceptance plan
+2. Choose the first unblocked item in the relevant roadmap track. Check
+   the prerequisites in [open work packages](work-packages.md) and the
+   decision gates below. Write a bounded design and acceptance plan
    identifying files, invariants, affected features, and positive/negative
    tests. Research work packages produce evidence and design, not speculative
    production changes. Preserve existing user work and do not force-push.
@@ -159,63 +155,43 @@ approved. Revalidate ownership, provenance and cleanup on every boundary.
 
 ### Core / alloc / platform
 
-The existing layer decision is authoritative: core is available without a
-guest heap, alloc is optional, platform is explicitly granted host access.
-The proposed physical library uses library/core and library/alloc (and only
-later a platform/std facade if approved). No new source spelling is assumed.
-There is one source `string` type: static literals and read-only byte/scalar
-operations in core, owned copies/growth in alloc. Fixed `array<T,N>` is core,
-but its elements or initializers may require alloc. `List<T>` and `Box<T>`
-remain alloc types and current imports remain compatible. Struct, tuple, enum,
-Option and Result inherit effects from their contents and operations. Do not
-add an implicit allocator just because alloc is enabled.
+Separate three questions when reviewing library code.
 
-Core must not depend on alloc or host services. Alloc may depend on core
-and a small, trusted allocation contract, not platform. Standard library
-source is embedded/versioned/discovered deterministically, not fetched from a
-network or found through arbitrary user paths. Core/library code must use the
-same semantic checks as ordinary code except for explicitly audited private
-intrinsics. Prevent user packages from impersonating reserved modules or
-intrinsic definitions. Keep compiler-owned representations, allocator,
-ownership enforcement, layout, primitive arithmetic and unsafe byte access in
-Rust until a separate proof and benchmark support moving any of them.
+1. **How is a name available?** `List<T>` and `Box<T>` are Core types.
+   Their legacy imports still work. The [collection inventory](core-and-collections.md#list-backed-core-collections)
+   distinguishes embedded names from explicit source dependencies.
+2. **What storage does this operation need?** Literal reads and fixed
+   arrays can avoid allocation. Their elements or initializers may allocate.
+   Owned String growth, List storage, Box payloads and owned closure
+   environments can use the guest allocator in either memory mode.
+   With `alloc = false`, use the fixed reusable pool and emit no
+   `memory.grow`. Check refusal and trap behavior against the
+   [memory rules](../../language/rules.md#11-memory-and-platform-layers).
+3. **What does the host provide?** Neither memory mode grants access to a
+   host service. Keep initialization, storage and host imports independent.
+
+Physical library layering remains behind DG-2. Use deterministic, versioned
+discovery for compiler-provided sources. Keep ordinary language checks in
+force and reserve private intrinsics for explicitly audited operations.
+Prevent user packages from impersonating reserved modules. Keep allocation,
+ownership enforcement, layout, arithmetic and unsafe byte access in Rust
+until proof and measurement justify moving them.
 
 ## 4. Sequence and gates
 
-Principle: problems with evidence first, infrastructure second. The
-stress-test programs (23 interactive projects, 86 recorded findings, held
-outside the repository) and the 2026-12-07 decisions give concrete, testable
-work. The architecture packages below have no equally measured problem yet, so
-they follow the problem fixes and must justify themselves by audit evidence.
-A fix lands on the current structure, keeps its regression tests, and those
-tests carry over if a later package reshapes the code.
+Use the [roadmap](../../roadmap.md#work-list) for task order. Keep
+regression tests when moving the implementation they cover.
 
-| Phase | Packages | Completion gate |
-| --- | --- | --- |
-| 0 Stabilization | WP-00 | Green main Full CI and reproducible baseline |
-| F Findings and accepted additions | FW-00–FW-06 | Regression corpus green, each accepted item shipped with guide tests and updated inventory rows; gate DG-1 |
-| 1 Architecture audit | WP-01a–01d | Reviewed maps, invariants, dependency direction and measurements; starts after DG-1, except the ownership slice (FW-04a), which runs earlier |
-| 2 Compiler foundation | WP-02a–02d | Shared identities, intrinsic and operator contracts, parity; only the packages 01d ranks as justified |
-| 3 Frontend | WP-03a–03d | Bound names and typed facts consumed consistently |
-| 4 Backend and runtime | WP-04a–04e | Validated IR/layout, common ABI and runtime behavior |
-| 5 Optimization | WP-05a–05e | **Deferred behind decision gate DG-2**: starts only if the WP-01c baseline shows a measured problem |
-| 6 Standard library | WP-06a–06d | **Deferred behind decision gate DG-2**: starts only if WP-01d records a measured need |
-| 7 Remaining language ideas | WP-07a–07c | Decision-gated slices that Phase F did not cover |
-| 8 Outside world | WP-08a–08b | Application-driven host capability and interoperability |
-| 9 Final review | WP-09 | Green matrix, parity, benchmarks and updated documentation |
-
-**DG-1 (after Phase F):** re-count the remaining friction, update the feature
-inventory and roadmap, and record which Phase 2+ packages are still justified
-and which findings they would address. Phase 1 scope follows from that record.
-
-**DG-2 (before Phase 5 and 6):** an explicit owner decision backed by baseline
-measurements (WP-01c) or a duplication finding (WP-01b/01d). Without it these
-phases stay deferred and are listed as deferred in the final report.
-
-Do not treat every proposed optimization or API as mandatory to implement.
-Where prerequisites or evidence are insufficient, deliver an explicit design
-decision and defer implementation. Do not reorder safety prerequisites just
-to show visible progress.
+- **DG-1** authorized the measured architecture work in Phases 1–4.
+  [Earlier records](progress-through-2026-12-14.md) include the local
+  verification of those packages. Some FW-07 findings remain open.
+- **DG-2** requires an explicit owner decision backed by baseline
+  measurements (WP-01c) or a duplication finding (WP-01b/01d). Phases
+  5 and 6 stay deferred until then. Check the
+  [package dependencies](work-packages.md) before sequencing work.
+- **Later work** follows the applicable language decisions and consumer
+  requirements. If evidence or prerequisites are missing, record the
+  unresolved decision and revisit it when those conditions change.
 
 ## 5. Completion
 
