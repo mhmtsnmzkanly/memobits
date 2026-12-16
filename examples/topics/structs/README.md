@@ -11,14 +11,12 @@ also checks indexed access and skipped method arguments.
 
 It demonstrates:
 
-- a constructor function, `make_size(width, height) -> Size`: a struct result is
-  an owned value written into storage the caller provides;
-- a function that mutates its argument, `grow(s: share Size, by: i32)`: the call
-  site writes `grow(s.share(), 2)` and `s` must be a `var`; the caller observes
-  the field writes (`s.width += by;`);
-- a function that only reads, `area(s: borrow Size) -> i32`: the call site writes
-  `area(s.borrow())`, the struct stays usable afterwards, and fields are read
-  through the reference;
+- `Size(width, height)` calls the explicit `construct` in `extend Size`.
+  The record uses field shorthand for both parameters.
+- `s.grow(2)` takes `share self` and updates both dimensions of a mutable local.
+- `s.area()` takes `borrow self`. The same method reads array elements in
+  `total_area` without moving them.
+- `Panel { padding: 1, ..base }` takes the optional size from an owned panel.
 - `var` struct bindings and a direct field write (`s.scale = 2;`);
 - literals whose fields are written in a different order from the declaration,
   field reads inside arithmetic and `if` conditions, and a public struct from
@@ -36,8 +34,8 @@ It demonstrates:
 - destructuring (A4): `let Segment { from: start, to: end } := seg;` consumes
   `seg` and binds every field (here two structs) to a new local.
 
-The expected return type supplies the record type in `make_size`. Read a
-primitive field directly on a temporary with `make_size(1, 2).width`.
+The expected return type supplies the record type in `construct`. Read a
+primitive field directly on a temporary with `Size(1, 2).width`.
 A mutable owner can lend a field to a call with `increment(size.width.share())`.
 The exclusive loan ends when the call returns. A field of a named owner cannot move out
 implicitly. Destructure the whole owner or use `replace` on a mutable field. For a public
@@ -71,7 +69,7 @@ Source and standalone Wasm runs print exactly the following on stdout, with empt
 Result: Ok(i32(63))
 ```
 
-The `Ok` value is 31 + 10 + 9 + 9 + 2 + 2. `make_size(3, 4)` builds a 3 by 4 `Size`, `grow`
+The `Ok` value is 31 + 10 + 9 + 9 + 2 + 2. `Size(3, 4)` builds a 3 by 4 `Size`, `grow`
 adds 2 to both sides through the `share` parameter, so `area` sees a 5 by 6
 square: `5 * 6` plus a bonus of 1 because `scale == 2`, gives 31. `p.x * p.y` is
 `2 * 5 = 10`. The segment ends at `(3, 5)` after the write and starts at

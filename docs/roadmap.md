@@ -19,8 +19,9 @@ checks cleanup for temporary parents.
 
 ### Phase F · Language ergonomics
 
-Start from `147cd32`. Each item gets its own commit, guide coverage and
-verification. Unchecked items are design targets, not available syntax.
+The agreed scope from `147cd32` is complete. See the [runnable guide](../examples/guide/README.md)
+for language checks and the [Masterclass](agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#choosing-an-extension)
+for receiver and interface choices. F20 records research only.
 
 - [x] F1 · Named record field shorthand
 - [x] F9 · Expression bodies for functions and methods
@@ -44,7 +45,7 @@ verification. Unchecked items are design targets, not available syntax.
 - [x] F21b · Interface constants and qualified constant implementations
 - [x] F21c · Generic interfaces and qualified specializations
 - [x] F20 · [Research constant functions](compiler/research.md#constant-functions) · proposal only
-- [ ] F17 · Review examples and document idiomatic extensions for contributors
+- [x] F17 · Review examples and document idiomatic extensions for contributors
 
 Skip F10 and F16. Keep F11 and contextual constants on hold.
 Preserve existing ownership and visibility checks, source diagnostics and

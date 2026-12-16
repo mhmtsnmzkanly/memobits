@@ -65,7 +65,7 @@ Interactive examples read standard input. The results below use empty input
 | [host-capability](topics/host-capability/README.md) | Required console permission and an `extern fn` binding | `Host i32: 42` and `Result: i32(7)` |
 | [module-imports](topics/module-imports/README.md) | Direct module imports and extension activation | `Result: Ok(i32(42))` |
 | [numeric](topics/numeric/README.md) | Minimal project with a library `[exports]` | `Result: Ok(i32(42))` |
-| [structs](topics/structs/README.md) | Constructors, disjoint loans and optional panel sizes | `Result: Ok(i32(63))` |
+| [structs](topics/structs/README.md) | Size methods, disjoint loans and owned panel updates | `Result: Ok(i32(63))` |
 | [binary-package](apps/binary-package/README.md) | Binary Wasm library dependency (`codec` + `app`) with cross-memory string and record transfer | `Result: i32(42)` |
 
 ### Text, parsing and formats
@@ -116,7 +116,7 @@ Interactive examples read standard input. The results below use empty input
 | Example | What it shows | Result line |
 |---|---|---|
 | [boids](apps/boids/README.md) | Integer boids flocking over a `List<Boid>` with wrap-around bounds (interactive) | `Result: i32(0)` |
-| [cache-sim](apps/cache-sim/README.md) | Direct-mapped / set-associative LRU cache hit-rate simulator | `Result: Ok(i32(0))` |
+| [cache-sim](apps/cache-sim/README.md) | Public Cache extension and LRU workload comparisons | `Result: Ok(i32(0))` |
 | [heat-wave](apps/heat-wave/README.md) | 1D and 2D finite-difference heat and wave solvers | `Result: Ok(i32(0))` |
 | [life](apps/life/README.md) | Life, HighLife and forest fire with a shared closure-based renderer | `Result: Ok(i32(0))` |
 | [monte-carlo](apps/monte-carlo/README.md) | Monte Carlo estimation of pi plus histogram and running-statistics helpers | `Result: Ok(i32(0))` |

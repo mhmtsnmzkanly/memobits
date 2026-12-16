@@ -15,122 +15,120 @@ pub type Cache {
     pub misses: u32,
 }
 
-pub fn new_cache(sets: u32, ways: u32) -> Cache {
-    assert(sets > 0 && ways > 0 && ways <= MAX_LINES / sets);
-    Cache {
-        sets: sets,
-        ways: ways,
-        tags: [0u32; MAX_LINES],
-        stamps: [0u32; MAX_LINES],
-        clock: 0u32,
-        hits: 0u32,
-        misses: 0u32,
-    }
-}
-
-// Simulate one access; returns true on a hit.
-pub fn access(c: share Cache, addr: u32) -> bool {
-    let block := addr >> LINE_SHIFT;
-    let set := block % c.sets;
-    let tag := block / c.sets + 1u32;
-    let base := set * c.ways;
-    c.clock = c.clock + 1u32;
-    var victim := base;
-    loop w in 0..c.ways {
-        let i := base + w;
-        if c.tags[i] == tag {
-            c.stamps[i] = c.clock;
-            c.hits = c.hits + 1u32;
-            return true;
+pub extend Cache {
+    pub fn construct(sets: u32, ways: u32) -> Self {
+        assert(sets > 0 && ways > 0 && ways <= MAX_LINES / sets);
+        Cache {
+            sets, ways, tags: [0u32; MAX_LINES], stamps: [
+                0u32; MAX_LINES
+            ], clock: 0u32, hits: 0u32, misses: 0u32,
         }
-        // Prefer an invalid line, else the least recently used one.
-        if c.tags[victim] != 0u32 {
-            if c.tags[i] == 0u32 || c.stamps[i] < c.stamps[victim] {
-                victim = i;
+    }
+
+    // Simulate one access; returns true on a hit.
+    pub fn access(share self, addr: u32) -> bool {
+        let block := addr >> LINE_SHIFT;
+        let set := block % self.sets;
+        let tag := block / self.sets + 1u32;
+        let base := set * self.ways;
+        self.clock = self.clock + 1u32;
+        var victim := base;
+        loop w in 0..self.ways {
+            let i := base + w;
+            if self.tags[i] == tag {
+                self.stamps[i] = self.clock;
+                self.hits = self.hits + 1u32;
+                return true;
+            }
+            // Prefer an invalid line, else the least recently used one.
+            if self.tags[victim] != 0u32 {
+                if self.tags[i] == 0u32 || self.stamps[i] < self.stamps[victim] {
+                    victim = i;
+                }
             }
         }
+        self.tags[victim] = tag;
+        self.stamps[victim] = self.clock;
+        self.misses = self.misses + 1u32;
+        false
     }
-    c.tags[victim] = tag;
-    c.stamps[victim] = c.clock;
-    c.misses = c.misses + 1u32;
-    false
-}
 
-// Hit rate in whole percent (0 when nothing was accessed).
-pub fn hit_percent(c: borrow Cache) -> u32 {
-    let total := (c.hits as u64) + (c.misses as u64);
-    if total == 0 {
-        0u32
-    } else {
-        ((c.hits as u64) * 100 / total) as u32
+    // Hit rate in whole percent (0 when nothing was accessed).
+    pub fn hit_percent(borrow self) -> u32 {
+        let total := (self.hits as u64) + (self.misses as u64);
+        if total == 0 {
+            0u32
+        } else {
+            ((self.hits as u64) * 100 / total) as u32
+        }
     }
 }
 
 test fn cold_miss_then_hit() {
-    var c := new_cache(4u32, 1u32);
-    assert(access(c.share(), 0u32) == false);
-    assert(access(c.share(), 0u32));
+    var c := Cache(4u32, 1u32);
+    assert(c.access(0u32) == false);
+    assert(c.access(0u32));
 }
 
 test fn same_line_hits() {
-    var c := new_cache(4u32, 1u32);
-    access(c.share(), 0u32);
-    assert(access(c.share(), 15u32));
-    assert(access(c.share(), 16u32) == false);
+    var c := Cache(4u32, 1u32);
+    c.access(0u32);
+    assert(c.access(15u32));
+    assert(c.access(16u32) == false);
 }
 
 test fn direct_mapped_conflict_thrashes() {
     // 0 and 64 map to set 0 of a 4-set direct-mapped cache.
-    var c := new_cache(4u32, 1u32);
+    var c := Cache(4u32, 1u32);
     loop i in 0..10 {
-        access(c.share(), 0u32);
-        access(c.share(), 64u32);
+        c.access(0u32);
+        c.access(64u32);
     }
     assert(c.hits == 0u32);
     assert(c.misses == 20u32);
 }
 
 test fn two_way_resolves_conflict() {
-    var c := new_cache(2u32, 2u32);
+    var c := Cache(2u32, 2u32);
     loop i in 0..10 {
-        access(c.share(), 0u32);
-        access(c.share(), 32u32);
+        c.access(0u32);
+        c.access(32u32);
     }
     assert(c.misses == 2u32);
     assert(c.hits == 18u32);
-    assert(hit_percent(c.borrow()) == 90u32);
+    assert(c.hit_percent() == 90u32);
 }
 
 test fn lru_evicts_least_recent() {
     // One set, two ways: blocks A=0, B=16, C=32.
-    var c := new_cache(1u32, 2u32);
-    access(c.share(), 0u32);
-    access(c.share(), 16u32);
-    access(c.share(), 0u32);
-    access(c.share(), 32u32);
-    assert(access(c.share(), 0u32));
-    assert(access(c.share(), 16u32) == false);
+    var c := Cache(1u32, 2u32);
+    c.access(0u32);
+    c.access(16u32);
+    c.access(0u32);
+    c.access(32u32);
+    assert(c.access(0u32));
+    assert(c.access(16u32) == false);
 }
 
 test fn lru_cyclic_overflow_never_hits() {
     // Cycling ways+1 blocks defeats LRU entirely.
-    var c := new_cache(1u32, 2u32);
+    var c := Cache(1u32, 2u32);
     loop i in 0..9 {
-        access(c.share(), 0u32);
-        access(c.share(), 16u32);
-        access(c.share(), 32u32);
+        c.access(0u32);
+        c.access(16u32);
+        c.access(32u32);
     }
     assert(c.hits == 0u32);
 }
 
 test fn empty_hit_rate_is_zero() {
-    let c := new_cache(4u32, 1u32);
-    assert(hit_percent(c.borrow()) == 0u32);
+    let c := Cache(4u32, 1u32);
+    assert(c.hit_percent() == 0u32);
 }
 
 test fn hit_rate_widens_both_counters() {
-    var c := new_cache(1, 1);
+    var c := Cache(1, 1);
     c.hits = 3000000000u32;
     c.misses = 2000000000u32;
-    assert(hit_percent(c.borrow()) == 60);
+    assert(c.hit_percent() == 60);
 }

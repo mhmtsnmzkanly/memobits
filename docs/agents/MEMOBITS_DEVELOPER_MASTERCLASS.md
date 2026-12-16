@@ -40,6 +40,36 @@ Use `??` when a missing value has a meaningful fallback. Use `match`
 when both branches need work. See [outcomes](../../examples/guide/src/enums_outcomes.mb)
 for payload binding and [numbers](../../examples/guide/src/numbers.mb) for casts.
 
+### Choosing an extension
+
+Start with the caller. In [structs](../../examples/topics/structs/src/main.mb),
+`Size(3, 4)` calls an explicit `fn construct(width: i32, height: i32) -> Self`.
+The method supplies the scale and uses field shorthand for both dimensions.
+When only padding changes, `Panel { padding: 1, ..base }` consumes the base.
+A call can supply the base too. See `record_update_expressions` in
+[aggregates](../../examples/guide/src/aggregates.mb).
+
+Choose the receiver by asking what the caller can do after the call.
+
+| Call | Receiver | Effect |
+| --- | --- | --- |
+| `s.area()` | `borrow self` | Read the same size again, even through a borrowed array. |
+| `s.grow(2)` | `share self` | Observe the updated dimensions through the original mutable binding. |
+| `job = job.advance();` | `self` | Consume the previous state and bind the returned state. |
+
+In [enums](../../examples/topics/enums/src/main.mb), `Job` owns the transition.
+The free function `run_batch` owns the queue and budget. Try reducing the
+budget from eight turns to seven for two jobs. The last job stays queued.
+
+Across modules, [trace.mb](../../examples/apps/cache-sim/src/trace.mb) uses
+`use cache;` to activate `pub extend Cache`. Export the methods too.
+For an interface, group the implementation in `extend Cart of Subtotal`
+or qualify members inside `extend Cart`. The [generics guide](../../examples/guide/src/generics.mb)
+implements `fn Subtotal::total(borrow self) -> i32` and `fn WithFee::total(borrow self) -> i32`.
+Compare `cart.Subtotal::total()` with `cart.WithFee::total()` to see which
+implementation adds the fee. The same guide selects a conversion with
+`amount.Convert<i32>::convert()` and reads a constant with `GuideScore::Bounded::Step`.
+
 ## 2. Decode a packet and detect duplicates
 
 Run just the [packet test](../../examples/guide/src/core_collections.mb).

@@ -1,5 +1,10 @@
 # cache-sim
 
+`use cache;` activates the public extension in [cache.mb](src/cache.mb).
+`cache::Cache(sets, ways)` checks the layout before allocating lines.
+Trace functions call `c.access(addr)` to update replacement state and
+`c.hit_percent()` to read the counters without consuming the cache.
+
 Direct-mapped / set-associative LRU cache hit-rate simulator (`[host.cli] allocator = "fixed"`).
 
 Modules: `cache.mb` (cache record of `array<u32, MAX_LINES>` tags and LRU stamps, `access`, `hit_percent`),

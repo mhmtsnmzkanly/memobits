@@ -1,6 +1,6 @@
 # Memobits language feature inventory
 
-Status reviewed 2026-12-15. Look up a feature here, then follow its evidence
+Status reviewed 2026-12-16. Look up a feature here, then follow its evidence
 link to a representative test or example. The [rules](rules.md) define the
 intended behavior. [Known limits](known-limits.md) describes current gaps
 and workarounds. The [roadmap](../roadmap.md#work-list) orders remaining
@@ -47,6 +47,12 @@ target/debug/mb test --project examples/guide/project.toml named_arguments_evalu
 | LANG-16 | Shipped | Non-consuming option and outcome predicates. | [predicates_leave_the_receiver_usable](../../examples/guide/src/enums_outcomes.mb) |
 | LANG-17 | Partial | Named arguments and default parameters on direct functions (L01, L02). Explicit arguments evaluate once in written order. | [named_and_default_parameters](../../examples/guide/src/functions.mb), [named_arguments_evaluate_in_source_order](../../examples/guide/src/functions.mb) |
 | LANG-18 | Shipped | Optional access `?.` (L15) skips the remaining chain on absence. `??` (L14) evaluates its fallback only on absence. | [optional_chaining_fields_methods_and_short_circuit](../../examples/guide/src/enums_outcomes.mb), [optional_coalescing](../../examples/guide/src/enums_outcomes.mb) |
+| LANG-19 | Shipped | Field shorthand, owned record updates and explicit constructors. | [field_shorthand_moves_owners_and_copies_scalars](../../examples/guide/src/aggregates.mb), [record_update_expressions](../../examples/guide/src/aggregates.mb), [explicit_record_constructor](../../examples/guide/src/aggregates.mb) |
+| LANG-20 | Shipped | Contextual payloads, conditional and repeated patterns, diverging fallback and lazy `??=`. | [expected_enum_selects_payload](../../examples/guide/src/enums_outcomes.mb), [conditional_payload_bindings](../../examples/guide/src/enums_outcomes.mb), [repeated_payload_bindings](../../examples/guide/src/enums_outcomes.mb), [pattern_binding_fallback](../../examples/guide/src/enums_outcomes.mb), [lazy_optional_assignment](../../examples/guide/src/enums_outcomes.mb) |
+| LANG-21 | Shipped | Indexed iteration over arrays and List. | [indexed_collection_iteration](../../examples/guide/src/collections.mb) |
+| LANG-22 | Shipped | Range membership and numeric constants. | [range_membership](../../examples/guide/src/numbers.mb), [numeric_type_constants](../../examples/guide/src/numbers.mb) |
+| LANG-23 | Shipped | Associated constants and structural patterns on non-generic owners. | [associated_color_constants](../../examples/guide/src/enums_outcomes.mb) |
+| LANG-24 | Shipped | Bounded construction, qualified members, interface constants and generic interfaces with simple type arguments. | [construct_through_a_bound](../../examples/guide/src/generics.mb), [qualified_interface_members](../../examples/guide/src/generics.mb), [interface_constants](../../examples/guide/src/generics.mb), [generic_interface_selection](../../examples/guide/src/generics.mb) |
 
 ## Types, numerics and functions as values
 

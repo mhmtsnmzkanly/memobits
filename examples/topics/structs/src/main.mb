@@ -12,24 +12,26 @@ type Size {
     scale: u8,
 }
 
-// A constructor: a struct result is an owned value.
-fn make_size(width: i32, height: i32) -> Size {
-    { scale: 2, square: true, height: height, width: width }
-}
+extend Size {
+    // A constructor: a struct result is an owned value.
+    fn construct(width: i32, height: i32) -> Self {
+        { scale: 2, square: true, height, width }
+    }
 
-// `share` gives exclusive mutable access: the caller sees the writes.
-fn grow(s: share Size, by: i32) {
-    s.width += by;
-    s.height += by;
-}
+    // `share` gives exclusive mutable access: the caller sees the writes.
+    fn grow(share self, by: i32) {
+        self.width += by;
+        self.height += by;
+    }
 
-// `borrow` is read-only; fields are read through the reference.
-fn area(s: borrow Size) -> i32 {
-    let bonus := if s.scale == 2 { 1 } else { 0 };
-    if s.square {
-        s.width * s.height + bonus
-    } else {
-        0
+    // `borrow` is read-only; fields are read through the reference.
+    fn area(borrow self) -> i32 {
+        let bonus := if self.scale == 2 { 1 } else { 0 };
+        if self.square {
+            self.width * self.height + bonus
+        } else {
+            0
+        }
     }
 }
 
@@ -46,12 +48,12 @@ fn manhattan(p: borrow Point) -> i32 {
 
 // An array of structs is read through a `borrow` parameter, level by level.
 fn total_area(sizes: borrow array<Size, 2>) -> i32 {
-    area(sizes[0].borrow()) + area(sizes[1].borrow())
+    sizes[0].area() + sizes[1].area()
 }
 
 fn main() -> i32 ! Error {
-    var s := make_size(3, 4);
-    grow(s.share(), 2);
+    var s := Size(3, 4);
+    s.grow(2);
     s.scale = 2;
 
     let p := Point { y: 5, x: 2 };
@@ -64,7 +66,7 @@ fn main() -> i32 ! Error {
     let reach := manhattan(seg.to.borrow()) + seg.from.x;
 
     // An array of structs: element 0 is built by a call, element 1 by a literal.
-    var sizes := [make_size(1, 1), Size { width: 2, height: 2, square: true, scale: 2 }];
+    var sizes := [Size(1, 1), Size { width: 2, height: 2, square: true, scale: 2 }];
     sizes[1].width = 3;
     let extra := total_area(sizes.borrow());
 
@@ -80,29 +82,29 @@ fn main() -> i32 ! Error {
     let spread := end.x - start.x;
 
     // `s` is borrowed for the call and stays usable afterwards.
-    Ok(area(s.borrow()) + offset + reach + extra + flat + spread)
+    Ok(s.area() + offset + reach + extra + flat + spread)
 }
 
 // `test fn` items check helpers; `mb test` runs them and `mb run` ignores them.
 test fn grow_is_visible_to_the_caller() {
-    var size := make_size(3, 4);
-    grow(size.share(), 2);
+    var size := Size(3, 4);
+    size.grow(2);
     assert(size.width == 5);
     assert(size.height == 6);
 }
 
 test fn area_includes_the_scale_bonus() {
-    let size := make_size(3, 4);
-    assert(area(size.borrow()) == 13);
+    let size := Size(3, 4);
+    assert(size.area() == 13);
 }
 
 fn increment(value: share i32) { value += 1; }
 
 test fn lend_a_field_for_one_call() {
-    var size := make_size(1, 2);
+    var size := Size(1, 2);
     increment(size.width.share());
     assert(size.width == 2);
-    assert(make_size(1, 2).width == 1);
+    assert(Size(1, 2).width == 1);
 }
 
 type Panel {
@@ -118,7 +120,8 @@ fn content_width(panel: Panel) -> i32 {
 
 test fn optional_size_and_independent_defaults() {
     assert(content_width(Panel { size: None }) == 0);
-    assert(content_width(Panel { size: Some(make_size(12, 4)) }) == 8);
-    assert(content_width(Panel { size: Some(make_size(12, 4)), padding: 1 }) == 10);
-    assert(content_width(Panel { size: Some(make_size(3, 4)) }) == 0);
+    assert(content_width(Panel { size: Some(Size(12, 4)) }) == 8);
+    let base := Panel { size: Some(Size(12, 4)) };
+    assert(content_width(Panel { padding: 1, ..base }) == 10);
+    assert(content_width(Panel { size: Some(Size(3, 4)) }) == 0);
 }

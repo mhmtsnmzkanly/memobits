@@ -9,6 +9,12 @@ small program that combines a few guide features and returns `Ok(42)`. The
 guide is the reference for current syntax, together with the accepted rules in
 [language rules](../../docs/language/rules.md).
 
+Follow [aggregates](src/aggregates.mb) for constructors and record updates,
+[enums and outcomes](src/enums_outcomes.mb) for conditional and repeated
+bindings, fallback patterns and lazy `??=`, and [generics](src/generics.mb)
+for qualified interface implementations. The [Masterclass](../../docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#choosing-an-extension)
+explains when to use each receiver.
+
 From the repository root, run the source and build the standalone artifact in
 a temporary directory:
 

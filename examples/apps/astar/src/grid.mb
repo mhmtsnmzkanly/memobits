@@ -2,7 +2,7 @@
 pub type Grid = array<array<bool, 5>, 5>;
 
 fn inside(x: i32, y: i32) -> bool {
-    0 <= x && x < 5 && 0 <= y && y < 5
+    (x in 0..5) && (y in 0..5)
 }
 
 fn passable(grid: borrow Grid, x: i32, y: i32) -> bool {
@@ -21,20 +21,30 @@ type Frontier {
     distance: array<i32, 25>,
 }
 
-fn lowest(frontier: borrow Frontier, goal_x: i32, goal_y: i32) -> i32? {
-    var best := -1;
-    var best_score := 0;
-    loop cell in 0..25 {
-        if frontier.open[cell] {
-            let score := frontier.distance[cell] + estimate(cell, goal_x, goal_y);
-            // Ties keep the first cell in row-major order.
-            if best < 0 || score < best_score {
-                best = cell;
-                best_score = score;
+extend Frontier {
+    fn construct(start: i32) -> Self {
+        // A reachable shortest path visits at most 25 cells, so 25 means unseen.
+        var frontier := Frontier { open: [false; 25], distance: [25; 25] };
+        frontier.distance[start] = 0;
+        frontier.open[start] = true;
+        frontier
+    }
+
+    fn lowest(borrow self, goal_x: i32, goal_y: i32) -> i32? {
+        var best := -1;
+        var best_score := 0;
+        loop cell in 0..25 {
+            if self.open[cell] {
+                let score := self.distance[cell] + estimate(cell, goal_x, goal_y);
+                // Ties keep the first cell in row-major order.
+                if best < 0 || score < best_score {
+                    best = cell;
+                    best_score = score;
+                }
             }
         }
+        if best < 0 { None } else { Some(best) }
     }
-    if best < 0 { None } else { Some(best) }
 }
 
 pub fn shortest_cost(
@@ -49,15 +59,12 @@ pub fn shortest_cost(
     }
     let start := start_y * 5 + start_x;
     let goal := goal_y * 5 + goal_x;
-    // A reachable shortest path visits at most 25 cells, so 25 means unseen.
-    var frontier := Frontier { open: [false; 25], distance: [25; 25] };
-    frontier.distance[start] = 0;
-    frontier.open[start] = true;
+    var frontier := Frontier(start);
     let dx := [1, -1, 0, 0];
     let dy := [0, 0, 1, -1];
 
     loop {
-        let cell := lowest(frontier.borrow(), goal_x, goal_y)?;
+        let cell := frontier.lowest(goal_x, goal_y)?;
         let cost := frontier.distance[cell];
         // With a consistent heuristic, a cell selected at minimum g + h
         // already has its optimal distance. Stop when we select the goal.

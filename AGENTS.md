@@ -22,6 +22,11 @@ and the package-specific acceptance and CI gates; do not treat proposals as
 shipped. A change to a language rule needs an owner decision and is recorded
 by editing the relevant topic in the rules, not by appending a dated section.
 
+Use `extend` for operations that belong to one type. Prefer `borrow self`
+for queries, `share self` for updates and `self` for consuming transitions.
+Keep orchestration and independent algorithms as free functions. See the
+[worked examples](docs/agents/MEMOBITS_DEVELOPER_MASTERCLASS.md#choosing-an-extension).
+
 Before writing Memobits code, read in this order:
 [quick reference](docs/language/quick-reference.md) (syntax),
 [known limits](docs/language/known-limits.md) (rules that cause diagnostics

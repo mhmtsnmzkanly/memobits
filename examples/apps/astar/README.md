@@ -1,5 +1,9 @@
 # Fixed-grid A* search
 
+`Frontier(start)` opens just the starting cell. Its `lowest` method reads
+the frontier through `borrow self`. The grid search owns the relaxation loop
+and checks both coordinates with range membership before indexing.
+
 The test suite compares every destination against a second implementation
 using breadth-first search with a Core Queue. It repeats all 25 checks
 after closing the gap. The FIFO search marks cells on enqueue, rejects

@@ -2,7 +2,8 @@
 
 The round-robin test puts jobs into a Core Queue and grants one state
 transition per turn. Each job takes four turns. A seven-turn budget leaves
-one of two jobs unfinished. The result is a pair of counts.
+one of two jobs unfinished. The binding `let Some(job) := jobs.dequeue() else { break; };` stops early
+when the queue empties. The result is a pair of counts.
 
 `src/main.mb` declares a
 `Shape` enum and a `Job` state-machine enum and inspects them with `match`.
@@ -18,8 +19,8 @@ It demonstrates:
   bare `_` arm matches every remaining variant (`total`);
 - exhaustiveness: every variant must be matched or a `_` arm must exist;
 - ownership: matching an owned enum consumes it and each bound payload is an
-  owned local, so `advance(j: Job) -> Job` builds the next state in each arm and
-  the loop writes `job = advance(job);`;
+  owned local, so `advance(self) -> Self` builds the next state in each arm and
+  the loop writes `job = job.advance();`;
 - borrowing matches (B3): a scrutinee that cannot be moved is matched in place.
   `is_wide(s: borrow Shape)` matches its reference parameter, and
   `count_corners` matches `tiles[i]` in a loop, an element of a `borrow` array.
@@ -65,7 +66,7 @@ Result: Ok(i32(1094300))
 ```
 
 The `Ok` value is 300 + 4000 + 0 + 1090000. The rectangle `2 x 4` has area 8 and the circle
-of radius 2 has area `3 * 2 * 2 = 12`, so the two areas sum to 20 and `shapes`
+of radius 2 has area `4 * f64::PI`, between 12.56 and 12.57. Thus `shapes`
 is `corners(Shape::Rect(..))`, 4. The job starts `Waiting`, runs `Running(1)`,
 `Running(2)`, `Running(3)`, then the fourth step finishes it with
 `Finished(3 * 100)` and the fifth step keeps it finished, so `total(job)` is
